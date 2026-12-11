@@ -3134,33 +3134,6 @@ export const schemas = {
       updatedAt: { type: "string", format: "date-time" },
     },
   },
-  OrgIntegrationPin: {
-    type: "object",
-    required: [
-      "agent_package_id",
-      "integration_package_id",
-      "connection_ids",
-      "allow_additional_connections",
-      "createdAt",
-      "updatedAt",
-    ],
-    properties: {
-      agent_package_id: { type: "string" },
-      integration_package_id: { type: "string" },
-      connection_ids: {
-        ...connectionIdSetJsonSchema,
-        description:
-          "The floor every run of the agent binds in every team space that holds no admin pin of its own for it, `[]` pinning none.",
-      },
-      allow_additional_connections: {
-        type: "boolean",
-        description:
-          "Whether the run's selection is bound on top of the pinned set, as on a space's admin pin. Never true over `[]`.",
-      },
-      createdAt: { type: "string", format: "date-time" },
-      updatedAt: { type: "string", format: "date-time" },
-    },
-  },
   IntegrationScopeSet: {
     type: "object",
     required: [

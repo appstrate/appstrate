@@ -13513,7 +13513,7 @@
         "operationId": "listIntegrationPins",
         "tags": ["Integrations"],
         "summary": "List admin pins for this integration in this space",
-        "description": "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`). A personal space inherits none.",
+        "description": "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`), listed only for an agent placed in this space. A personal space inherits none.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -13888,9 +13888,9 @@
                     "integration_package_id",
                     "connection_ids",
                     "enforce",
+                    "level",
                     "createdAt",
-                    "updatedAt",
-                    "level"
+                    "updatedAt"
                   ],
                   "properties": {
                     "integration_package_id": {
@@ -13910,6 +13910,11 @@
                     "enforce": {
                       "type": "boolean"
                     },
+                    "level": {
+                      "type": "string",
+                      "enum": ["space", "organization"],
+                      "description": "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -13917,11 +13922,6 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": ["space", "organization"],
-                      "description": "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits."
                     }
                   }
                 }
@@ -14015,9 +14015,9 @@
                     "integration_package_id",
                     "connection_ids",
                     "enforce",
+                    "level",
                     "createdAt",
                     "updatedAt",
-                    "level",
                     "schedules_disabled_count"
                   ],
                   "properties": {
@@ -14038,6 +14038,11 @@
                     "enforce": {
                       "type": "boolean"
                     },
+                    "level": {
+                      "type": "string",
+                      "enum": ["space", "organization"],
+                      "description": "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -14045,11 +14050,6 @@
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": ["space", "organization"],
-                      "description": "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits."
                     },
                     "schedules_disabled_count": {
                       "type": "integer",
@@ -15780,7 +15780,7 @@
         },
         "responses": {
           "200": {
-            "description": "Pinned",
+            "description": "Pinned: the organization's pin as `getOrgIntegrationPin` reads it",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -15792,7 +15792,99 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrgIntegrationPin"
+                  "type": "object",
+                  "required": [
+                    "connection_ids",
+                    "allow_additional_connections",
+                    "overrides",
+                    "connections",
+                    "schedules_disabled_count"
+                  ],
+                  "properties": {
+                    "connection_ids": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "minItems": 0,
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "description": "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "allow_additional_connections": {
+                      "type": "boolean"
+                    },
+                    "overrides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "value", "can_reset"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "object",
+                            "required": ["connection_ids", "allow_additional_connections"],
+                            "properties": {
+                              "connection_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "minItems": 0,
+                                "maxItems": 20,
+                                "uniqueItems": true,
+                                "description": "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted."
+                              },
+                              "allow_additional_connections": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "can_reset": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "label", "owner_name"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "owner_name": {
+                            "type": ["string", "null"]
+                          }
+                        }
+                      }
+                    },
+                    "schedules_disabled_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Always 0: a pin write disables no schedule (closing a pin deletes member pins instead)."
+                    }
+                  }
                 }
               }
             }
@@ -15806,7 +15898,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
-            "description": "The integration is not of the organization, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all."
+            "description": "The integration is not of the organization or not read by the caller in a team space, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all."
           },
           "409": {
             "description": "`connection_additions_conflict`: `allow_additional_connections: true` while a team space where the pin comes in force, and where the agent is active, enforces a default connection set for this integration.",
@@ -15859,7 +15951,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Pin removed, or there was none",
+            "description": "Pin removed, or there was none: the organization's pin as `getOrgIntegrationPin` reads it",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -15872,8 +15964,92 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schedules_disabled_count"],
+                  "required": [
+                    "connection_ids",
+                    "allow_additional_connections",
+                    "overrides",
+                    "connections",
+                    "schedules_disabled_count"
+                  ],
                   "properties": {
+                    "connection_ids": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "minItems": 0,
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "description": "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "allow_additional_connections": {
+                      "type": "boolean"
+                    },
+                    "overrides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "value", "can_reset"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "object",
+                            "required": ["connection_ids", "allow_additional_connections"],
+                            "properties": {
+                              "connection_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "minItems": 0,
+                                "maxItems": 20,
+                                "uniqueItems": true,
+                                "description": "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted."
+                              },
+                              "allow_additional_connections": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "can_reset": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "label", "owner_name"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "owner_name": {
+                            "type": ["string", "null"]
+                          }
+                        }
+                      }
+                    },
                     "schedules_disabled_count": {
                       "type": "integer",
                       "minimum": 0,
@@ -15889,7 +16065,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
-            "description": "The integration is not of the organization, or the agent is unknown or not read by the caller."
+            "description": "The integration is not of the organization or not read by the caller in a team space, or the agent is unknown or not read by the caller."
           }
         }
       }
@@ -16266,7 +16442,7 @@
         },
         "responses": {
           "200": {
-            "description": "Default set: the stored default, and how many schedules the write disabled",
+            "description": "Default set: the organization's default as `getOrgIntegrationDefault` reads it",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16280,38 +16456,90 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "integration_package_id",
                     "connection_ids",
                     "enforce",
-                    "createdAt",
-                    "updatedAt",
+                    "overrides",
+                    "connections",
                     "schedules_disabled_count"
                   ],
                   "properties": {
-                    "integration_package_id": {
-                      "type": "string"
-                    },
                     "connection_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "minItems": 1,
-                      "maxItems": 20,
-                      "uniqueItems": true,
-                      "description": "A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that."
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "description": "A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "enforce": {
                       "type": "boolean"
                     },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
+                    "overrides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "value", "can_reset"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "object",
+                            "required": ["connection_ids", "enforce"],
+                            "properties": {
+                              "connection_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "minItems": 1,
+                                "maxItems": 20,
+                                "uniqueItems": true,
+                                "description": "A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that."
+                              },
+                              "enforce": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "can_reset": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
                     },
-                    "updatedAt": {
-                      "type": "string",
-                      "format": "date-time"
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "label", "owner_name"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "owner_name": {
+                            "type": ["string", "null"]
+                          }
+                        }
+                      }
                     },
                     "schedules_disabled_count": {
                       "type": "integer",
@@ -16332,7 +16560,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
-            "description": "The integration is not of the organization, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all."
+            "description": "The integration is not of the organization or not read by the caller in a team space, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all."
           },
           "409": {
             "description": "`connection_additions_conflict`: `enforce: true` while, in a team space where it comes in force, an admin pin in force of an agent active there lets members add connections.",
@@ -16375,7 +16603,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Default removed, or there was none",
+            "description": "Default removed, or there was none: the organization's default as `getOrgIntegrationDefault` reads it",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16388,8 +16616,92 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["schedules_disabled_count"],
+                  "required": [
+                    "connection_ids",
+                    "enforce",
+                    "overrides",
+                    "connections",
+                    "schedules_disabled_count"
+                  ],
                   "properties": {
+                    "connection_ids": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "minItems": 1,
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "description": "A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "enforce": {
+                      "type": "boolean"
+                    },
+                    "overrides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "value", "can_reset"],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "object",
+                            "required": ["connection_ids", "enforce"],
+                            "properties": {
+                              "connection_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "minItems": 1,
+                                "maxItems": 20,
+                                "uniqueItems": true,
+                                "description": "A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that."
+                              },
+                              "enforce": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "can_reset": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "label", "owner_name"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "owner_name": {
+                            "type": ["string", "null"]
+                          }
+                        }
+                      }
+                    },
                     "schedules_disabled_count": {
                       "type": "integer",
                       "minimum": 0,
@@ -16405,7 +16717,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound",
-            "description": "The integration is not of the organization."
+            "description": "The integration is not of the organization or not read by the caller in a team space."
           }
         }
       }
@@ -47567,48 +47879,6 @@
             "type": "string",
             "enum": ["space", "organization"],
             "description": "Where the pin is stored: `space`, the space's own row (always on a write's response); `organization`, the organization's pin a team space inherits while it holds no admin pin of its own for the agent."
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "OrgIntegrationPin": {
-        "type": "object",
-        "required": [
-          "agent_package_id",
-          "integration_package_id",
-          "connection_ids",
-          "allow_additional_connections",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "agent_package_id": {
-            "type": "string"
-          },
-          "integration_package_id": {
-            "type": "string"
-          },
-          "connection_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "minItems": 0,
-            "maxItems": 20,
-            "uniqueItems": true,
-            "description": "The floor every run of the agent binds in every team space that holds no admin pin of its own for it, `[]` pinning none."
-          },
-          "allow_additional_connections": {
-            "type": "boolean",
-            "description": "Whether the run's selection is bound on top of the pinned set, as on a space's admin pin. Never true over `[]`."
           },
           "createdAt": {
             "type": "string",

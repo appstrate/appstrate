@@ -33,7 +33,8 @@
  * An organization pin or default write or delete takes the organization's governance key shared,
  * then 4 for every team space, then its row; a reset of spaces to either takes 4 for the spaces it
  * names, then their rows. A conversion takes that key exclusively, then 4 for the space and every
- * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row.
+ * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row;
+ * a team space's creation takes it exclusively, then 2.
  * A pin or default write key-shares the connections it names (6) after 4.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before

@@ -39,12 +39,13 @@ import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
-import { upsertSpaceDefault } from "../../../src/services/integration-org-defaults-service.ts";
+import { upsertSpaceDefault } from "../../../src/services/space-integration-defaults-service.ts";
+import { upsertIntegrationPin } from "../../../src/services/integration-pins-service.ts";
 import {
   lockIntegrationGovernance,
-  upsertIntegrationPin,
-} from "../../../src/services/integration-pins-service.ts";
-import { deleteSpace } from "../../../src/services/spaces.ts";
+  lockOrgGovernance,
+} from "../../../src/services/governance-levels.ts";
+import { createSpace, deleteSpace } from "../../../src/services/spaces.ts";
 import {
   setConnectionAccess,
   shareConnection,
@@ -664,6 +665,28 @@ describeRequiresPostgres(
           .from(integrationOrgDefaults)
           .where(eq(integrationOrgDefaults.spaceId, space)),
       ).toEqual([]);
+    });
+
+    it("a team space's creation waits on an organization governance write, which saw every team space", async () => {
+      const locked = Promise.withResolvers<number>();
+      const release = Promise.withResolvers<void>();
+      const writing = db.transaction(async (tx) => {
+        await lockOrgGovernance(tx, ctx.orgId, INTEGRATION);
+        locked.resolve(await backendPid(tx));
+        await release.promise;
+      });
+      writing.catch(locked.reject);
+      const pid = await locked.promise;
+      let settled = false;
+      const creating = createSpace(ctx.orgId, { name: "Nouvelle" }).finally(() => (settled = true));
+      creating.catch(() => {});
+      try {
+        await untilBlockedBy(pid, () => settled);
+      } finally {
+        release.resolve();
+        await writing;
+      }
+      expect((await creating).name).toBe("Nouvelle");
     });
 
     it("a client leaving a space while an admin pin there is written waits on its governance, then refuses (409)", async () => {

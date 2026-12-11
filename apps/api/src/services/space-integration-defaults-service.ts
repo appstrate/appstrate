@@ -35,12 +35,11 @@ import type { Tx } from "../lib/db-helpers.ts";
 import { conflict } from "../lib/errors.ts";
 import {
   activeAgentPlacements,
-  lockIntegrationGovernance,
   purgeMemberPins,
   validatePinTargets,
   type PurgedMemberPin,
-  type Removal,
 } from "./integration-pins-service.ts";
+import { lockIntegrationGovernance, type GovernanceChange } from "./governance-levels.ts";
 import {
   disableSchedulesOfRemovedLayers,
   disableSchedulesSelectingWithin,
@@ -55,13 +54,10 @@ import {
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import { openAdminPinsInForce } from "./admin-pins-in-force.ts";
 
-/** Identical wire shape to {@link SpaceIntegrationDefault}; aliased for the canonical pattern (cf. `PinSummary`). */
-type SpaceDefaultSummary = SpaceIntegrationDefault;
-
 function toSummary(
   row: Omit<DefaultInForce, "level">,
   level: DefaultInForce["level"],
-): SpaceDefaultSummary {
+): SpaceIntegrationDefault {
   return {
     integration_package_id: row.integrationId,
     connection_ids: row.connectionIds,
@@ -76,7 +72,7 @@ function toSummary(
 export async function getSpaceDefault(
   scope: SpaceScope,
   integrationId: string,
-): Promise<SpaceDefaultSummary | null> {
+): Promise<SpaceIntegrationDefault | null> {
   const found = await defaultInForce(db, scope.spaceId, integrationId);
   return found ? toSummary(found, found.level) : null;
 }
@@ -103,13 +99,9 @@ function spaceDefaultKey(scope: SpaceScope, integrationId: string) {
 
 /**
  * The default in force for `integrationId` in each of `spaceIds` goes from `before` to `after`
- * (`null`: none), on `tx`, behind the governance of every space:
- *   - refused with 409 `connection_additions_conflict` when `after` is enforced and an admin pin in
- *     force there, of an agent active there, is open to additions;
- *   - every member pin of the integration there is purged when `before` or `after` is enforced
- *     ({@link purgeMemberPins}), before the schedules are judged;
- *   - with `after` none, the schedules left unnamed are disabled, and, `before` enforced, those
- *     strictly narrowing its floor; `before` enforced and `after` soft, only the latter.
+ * (`null`: none), on `tx`, behind the governance of every space: what {@link purgeMemberPins}
+ * states, the 409 an enforced default meets under an open admin pin of an agent active there, and
+ * the schedules a removed default or floor leaves unnamed or narrowing it disabled.
  */
 export async function applyDefaultTransition(
   tx: Tx,
@@ -194,8 +186,8 @@ export async function upsertSpaceDefault(
   integrationId: string,
   input: DefaultState,
 ): Promise<{
-  previous: SpaceDefaultSummary | null;
-  orgDefault: SpaceDefaultSummary;
+  previous: SpaceIntegrationDefault | null;
+  stored: SpaceIntegrationDefault;
   memberPinsCleared: PurgedMemberPin[];
   disabledScheduleIds: string[];
 }> {
@@ -225,7 +217,7 @@ export async function upsertSpaceDefault(
     );
     return {
       previous: before?.level === "space" ? toSummary(before, "space") : null,
-      orgDefault: toSummary(row!, "space"),
+      stored: toSummary(row!, "space"),
       ...transition,
     };
   });
@@ -240,7 +232,7 @@ export async function removeOwnDefault(
   tx: Tx,
   scope: SpaceScope,
   integrationId: string,
-): Promise<Removal<SpaceDefaultSummary>> {
+): Promise<GovernanceChange<SpaceIntegrationDefault>> {
   const [row] = await tx
     .delete(integrationOrgDefaults)
     .where(spaceDefaultKey(scope, integrationId))
@@ -260,7 +252,7 @@ export async function removeOwnDefault(
 export async function deleteSpaceDefault(
   scope: SpaceScope,
   integrationId: string,
-): Promise<Removal<SpaceDefaultSummary>> {
+): Promise<GovernanceChange<SpaceIntegrationDefault>> {
   return db.transaction(async (tx) => {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
     return removeOwnDefault(tx, scope, integrationId);

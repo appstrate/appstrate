@@ -36,12 +36,9 @@ import {
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
-import {
-  applyAdminPinTransition,
-  lockGovernanceEnteringTeam,
-  type PurgedMemberPin,
-} from "./integration-pins-service.ts";
-import { applyDefaultTransition } from "./integration-org-defaults-service.ts";
+import { applyAdminPinTransition, type PurgedMemberPin } from "./integration-pins-service.ts";
+import { lockGovernanceEnteringTeam, lockOrgGovernanceKey } from "./governance-levels.ts";
+import { applyDefaultTransition } from "./space-integration-defaults-service.ts";
 import { adminPinsInForce } from "./admin-pins-in-force.ts";
 import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
@@ -66,6 +63,8 @@ export async function createSpace(
 ) {
   const id = prefixedId("spc");
   return db.transaction(async (tx) => {
+    // A new team space: no organization governance write may miss it.
+    await lockOrgGovernanceKey(tx, orgId, "exclusive");
     await lockOrganizationRow(tx, orgId);
     const [space] = await tx
       .insert(spaces)

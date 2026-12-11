@@ -16,23 +16,14 @@ import {
   orgIntegrationPins,
   spaces,
 } from "@appstrate/db/schema";
-import type {
-  OrgIntegrationPin,
-  OrgIntegrationPinView,
-  OrgPinnableConnection,
-} from "@appstrate/shared-types";
+import type { OrgIntegrationPinView, OrgPinnableConnection } from "@appstrate/shared-types";
 import type { Tx } from "../lib/db-helpers.ts";
 import { notFound } from "../lib/errors.ts";
-import { noOwnAdminPin, teamSpaceIds } from "./admin-pins-in-force.ts";
+import { noOwnAdminPin } from "./admin-pins-in-force.ts";
+import { lockOrgGovernance, teamSpaceIds, type GovernanceChange } from "./governance-levels.ts";
 import { sharedIntoEveryTeamSpace } from "./connection-reach.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
-import {
-  adminPinWire,
-  applyAdminPinTransition,
-  lockOrgGovernance,
-  type PinState,
-  type PurgedMemberPin,
-} from "./integration-pins-service.ts";
+import { applyAdminPinTransition, type PinState } from "./integration-pins-service.ts";
 import { overridesAmong, type VisibleSpace } from "./org-package-settings.ts";
 
 const pinState = {
@@ -155,11 +146,7 @@ export async function upsertOrgIntegrationPin(
   agentPackageId: string,
   integrationId: string,
   input: PinState,
-): Promise<{
-  previous: PinState | null;
-  pin: OrgIntegrationPin;
-  memberPinsCleared: PurgedMemberPin[];
-}> {
+): Promise<GovernanceChange<PinState>> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
@@ -169,7 +156,7 @@ export async function upsertOrgIntegrationPin(
       .from(orgIntegrationPins)
       .where(orgPinKey(orgId, agentPackageId, integrationId))
       .limit(1);
-    const [row] = await tx
+    await tx
       .insert(orgIntegrationPins)
       .values({ orgId, packageId: agentPackageId, integrationId, ...input })
       .onConflictDoUpdate({
@@ -179,18 +166,19 @@ export async function upsertOrgIntegrationPin(
           orgIntegrationPins.integrationId,
         ],
         set: { ...input, updatedAt: new Date() },
-      })
-      .returning();
-    const { memberPinsCleared } = await applyAdminPinTransition(
-      tx,
-      orgId,
-      inForce,
-      agentPackageId,
-      integrationId,
-      previous ?? null,
-      input,
-    );
-    return { previous: previous ?? null, pin: adminPinWire(row!), memberPinsCleared };
+      });
+    return {
+      previous: previous ?? null,
+      ...(await applyAdminPinTransition(
+        tx,
+        orgId,
+        inForce,
+        agentPackageId,
+        integrationId,
+        previous ?? null,
+        input,
+      )),
+    };
   });
 }
 
@@ -202,11 +190,7 @@ export async function deleteOrgIntegrationPin(
   orgId: string,
   agentPackageId: string,
   integrationId: string,
-): Promise<{
-  previous: PinState | null;
-  memberPinsCleared: PurgedMemberPin[];
-  disabledScheduleIds: string[];
-}> {
+): Promise<GovernanceChange<PinState>> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);

@@ -2055,7 +2055,7 @@ export interface paths {
         };
         /**
          * List admin pins for this integration in this space
-         * @description The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`). A personal space inherits none.
+         * @description The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`), listed only for an agent placed in this space. A personal space inherits none.
          */
         get: operations["listIntegrationPins"];
         put?: never;
@@ -7876,18 +7876,6 @@ export interface components {
             members?: components["schemas"]["OrgMember"][];
             /** @description Empty unless the caller holds members:invite, including any credential scope ceiling. */
             invitations?: components["schemas"]["OrgInvitationInfo"][];
-        };
-        OrgIntegrationPin: {
-            agent_package_id: string;
-            integration_package_id: string;
-            /** @description The floor every run of the agent binds in every team space that holds no admin pin of its own for it, `[]` pinning none. */
-            connection_ids: string[];
-            /** @description Whether the run's selection is bound on top of the pinned set, as on a space's admin pin. Never true over `[]`. */
-            allow_additional_connections: boolean;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
         };
         OrgInvitationInfo: {
             id: string;
@@ -17295,15 +17283,15 @@ export interface operations {
                         /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
                         connection_ids: string[];
                         enforce: boolean;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
                         /**
                          * @description Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.
                          * @enum {string}
                          */
                         level: "space" | "organization";
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
                     };
                 };
             };
@@ -17358,15 +17346,15 @@ export interface operations {
                         /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
                         connection_ids: string[];
                         enforce: boolean;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
                         /**
                          * @description Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.
                          * @enum {string}
                          */
                         level: "space" | "organization";
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
                         /** @description How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise. */
                         schedules_disabled_count: number;
                     };
@@ -23935,7 +23923,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Default set: the stored default, and how many schedules the write disabled */
+            /** @description Default set: the organization's default as `getOrgIntegrationDefault` reads it */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -23944,14 +23932,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        integration_package_id: string;
-                        /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
-                        connection_ids: string[];
+                        connection_ids: string[] | null;
                         enforce: boolean;
-                        /** Format: date-time */
-                        createdAt: string;
-                        /** Format: date-time */
-                        updatedAt: string;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
+                                connection_ids: string[];
+                                enforce: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
                         /** @description How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise. */
                         schedules_disabled_count: number;
                     };
@@ -23960,7 +23958,7 @@ export interface operations {
             /** @description Refused: an empty set, more than 20 ids, or a repeated id (compared case-insensitively). */
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
-            /** @description The integration is not of the organization, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all. */
+            /** @description The integration is not of the organization or not read by the caller in a team space, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all. */
             404: components["responses"]["NotFound"];
             /** @description `connection_additions_conflict`: `enforce: true` while, in a team space where it comes in force, an admin pin in force of an agent active there lets members add connections. */
             409: {
@@ -23992,7 +23990,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default removed, or there was none */
+            /** @description Default removed, or there was none: the organization's default as `getOrgIntegrationDefault` reads it */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -24001,13 +23999,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        connection_ids: string[] | null;
+                        enforce: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
+                                connection_ids: string[];
+                                enforce: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
                         /** @description How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove. */
                         schedules_disabled_count: number;
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
-            /** @description The integration is not of the organization. */
+            /** @description The integration is not of the organization or not read by the caller in a team space. */
             404: components["responses"]["NotFound"];
         };
     };
@@ -24166,7 +24182,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Pinned */
+            /** @description Pinned: the organization's pin as `getOrgIntegrationPin` reads it */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -24174,13 +24190,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgIntegrationPin"];
+                    "application/json": {
+                        connection_ids: string[] | null;
+                        allow_additional_connections: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted. */
+                                connection_ids: string[];
+                                allow_additional_connections: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
+                        /** @description Always 0: a pin write disables no schedule (closing a pin deletes member pins instead). */
+                        schedules_disabled_count: number;
+                    };
                 };
             };
             /** @description Refused: more than 20 ids, or a repeated id (compared case-insensitively), or `allow_additional_connections: true` with `connection_ids: []`. */
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
-            /** @description The integration is not of the organization, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all. */
+            /** @description The integration is not of the organization or not read by the caller in a team space, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all. */
             404: components["responses"]["NotFound"];
             /** @description `connection_additions_conflict`: `allow_additional_connections: true` while a team space where the pin comes in force, and where the agent is active, enforces a default connection set for this integration. */
             409: {
@@ -24214,7 +24251,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pin removed, or there was none */
+            /** @description Pin removed, or there was none: the organization's pin as `getOrgIntegrationPin` reads it */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -24223,13 +24260,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        connection_ids: string[] | null;
+                        allow_additional_connections: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted. */
+                                connection_ids: string[];
+                                allow_additional_connections: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
                         /** @description How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove. */
                         schedules_disabled_count: number;
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
-            /** @description The integration is not of the organization, or the agent is unknown or not read by the caller. */
+            /** @description The integration is not of the organization or not read by the caller in a team space, or the agent is unknown or not read by the caller. */
             404: components["responses"]["NotFound"];
         };
     };

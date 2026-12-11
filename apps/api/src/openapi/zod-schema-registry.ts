@@ -138,7 +138,7 @@ import {
   approveToolsSchema,
   blockToolsSchema,
   setPinSchema,
-  setOrgDefaultSchema,
+  setIntegrationDefaultSchema,
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
   updateConnectionSchema,
@@ -708,7 +708,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/default",
-    jsonSchema: toJsonSchema(setOrgDefaultSchema),
+    jsonSchema: toJsonSchema(setIntegrationDefaultSchema),
     description: "Set integration org default connection",
   },
   {
@@ -792,7 +792,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/org-integrations/{scope}/{name}/default",
-    jsonSchema: toJsonSchema(setOrgDefaultSchema),
+    jsonSchema: toJsonSchema(setIntegrationDefaultSchema),
     description: "Set the organization's default connection set of an integration",
   },
   {

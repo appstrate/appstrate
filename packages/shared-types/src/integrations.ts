@@ -269,6 +269,9 @@ export interface AccessibleIntegrationConnection extends ConnectionReach {
   allowed_actions: ConnectionAction[];
 }
 
+/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
+export type GovernanceLevel = "space" | "organization";
+
 /**
  * A connection pin (`integration_pins`). Wire shape for the
  * `/api/integrations/:packageId/pins` surface (admin pins) and for the
@@ -284,13 +287,10 @@ export interface IntegrationPin {
   /** Whether the pin's agent is active in the space; a pin of an inactive agent still stands. */
   agent_active: boolean;
   /** Where the pin is stored: the space's own row, or the organization's a team space inherits. */
-  level: "space" | "organization";
+  level: GovernanceLevel;
   createdAt: string;
   updatedAt: string;
 }
-
-/** The organization's admin pin of an agent for an integration (`org_integration_pins`). */
-export type OrgIntegrationPin = Omit<IntegrationPin, "agent_active" | "level">;
 
 /** An admin pin's set and openness: what a space overriding the organization's sets. */
 export interface AdminPinValue {
@@ -327,13 +327,10 @@ export interface SpaceIntegrationDefault {
   connection_ids: string[];
   enforce: boolean;
   /** Where the default in force is stored: the space's own row, or the organization's a team space inherits. */
-  level: "space" | "organization";
+  level: GovernanceLevel;
   createdAt: string;
   updatedAt: string;
 }
-
-/** The organization's default connection set for an integration (`org_integration_defaults`). */
-export type OrgIntegrationDefault = Omit<SpaceIntegrationDefault, "level">;
 
 /**
  * The organization's level of an integration's default connection set: its set (`null`: none),

@@ -29,7 +29,7 @@ import {
   getSpaceDefault,
   listSpaceDefaultsForResolver,
   deleteSpaceDefault,
-} from "../../../src/services/integration-org-defaults-service.ts";
+} from "../../../src/services/space-integration-defaults-service.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
 
 const INTEGRATION_ID = "@official/gmail";
@@ -60,7 +60,7 @@ function integrationManifest(): Record<string, unknown> {
   };
 }
 
-describe("integration-org-defaults-service", () => {
+describe("space-integration-defaults-service", () => {
   let ctx: TestContext;
   let scope: SpaceScope;
 
@@ -107,11 +107,11 @@ describe("integration-org-defaults-service", () => {
     const sharedHere = await seedSharedConnection(other, null, [ctx.defaultSpaceId]);
     const sharedElsewhere = await seedSharedConnection(ctx.defaultSpaceId, null, [other]);
 
-    const { orgDefault } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+    const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [sharedHere],
       enforce: false,
     });
-    expect(orgDefault.connection_ids).toEqual([sharedHere]);
+    expect(stored.connection_ids).toEqual([sharedHere]);
     await expect(
       upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [sharedElsewhere],
@@ -124,7 +124,7 @@ describe("integration-org-defaults-service", () => {
     const connId = await seedSharedConnection();
 
     // upsert
-    const { previous, orgDefault: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+    const { previous, stored: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connId],
       enforce: true,
     });
@@ -160,7 +160,7 @@ describe("integration-org-defaults-service", () => {
       connectionIds: [connA],
       enforce: false,
     });
-    const { previous, orgDefault: replaced } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+    const { previous, stored: replaced } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connB],
       enforce: true,
     });
@@ -179,7 +179,7 @@ describe("integration-org-defaults-service", () => {
     const c = await seedSharedConnection(ctx.defaultSpaceId, "c");
     const expected = [c, a, b];
 
-    const { orgDefault: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+    const { stored: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: expected,
       enforce: true,
     });
@@ -249,11 +249,11 @@ describe("integration-org-defaults-service", () => {
       await seedSpacePackage(ctx.defaultSpaceId, AGENT_B, { enabled: false });
       await adminPinRow(AGENT_B, connId, true);
 
-      const { orgDefault } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: true,
       });
-      expect(orgDefault.enforce).toBe(true);
+      expect(stored.enforce).toBe(true);
 
       // Active again, it still counts.
       await seedSpacePackage(ctx.defaultSpaceId, AGENT_B, { enabled: true });
@@ -289,22 +289,22 @@ describe("integration-org-defaults-service", () => {
       await adminPinRow(AGENT_A, connId, false);
       await adminPinRow(AGENT_B, connId, true, other);
 
-      const { orgDefault } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: true,
       });
-      expect(orgDefault.enforce).toBe(true);
+      expect(stored.enforce).toBe(true);
     });
 
     it("accepts a soft default beside an open admin pin", async () => {
       const connId = await seedSharedConnection();
       await adminPinRow(AGENT_A, connId, true);
 
-      const { orgDefault } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: false,
       });
-      expect(orgDefault.enforce).toBe(false);
+      expect(stored.enforce).toBe(false);
     });
   });
 

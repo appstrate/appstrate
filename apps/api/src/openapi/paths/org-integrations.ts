@@ -10,7 +10,7 @@ import {
   agentPackageIdParam,
   orgDefaultConnectionIdSetJsonSchema,
   orgDefaultSetRefusals,
-  orgDefaultWriteSchema,
+  schedulesDisabledCountSchema,
   setDefaultRequestBody,
   approveTools409,
   approveToolsRequestBody,
@@ -20,7 +20,6 @@ import {
   floorRemovalEffect,
   memberPinPurgeRule,
   namingLayerRemovalEffect,
-  namingLayerRemovalSchema,
   setPinRequestBody,
   blockTools409,
   blockToolsRequestBody,
@@ -152,20 +151,24 @@ const resetRequestBody = jsonBody({
   additionalProperties: false,
 });
 
-/** A reset's answer: the view it leaves, and the schedules its removals disabled. */
-const resetAnswerOf = <S extends { required: readonly string[]; properties: object }>(view: S) =>
+/** What a write, delete or reset of the organization's level answers: its read, and `count`. */
+const levelAnswerOf = <S extends { required: readonly string[]; properties: object }>(
+  view: S,
+  count: string,
+) =>
   ({
     ...view,
     required: [...view.required, "schedules_disabled_count"],
     properties: {
       ...view.properties,
-      schedules_disabled_count: {
-        ...namingLayerRemovalSchema.properties.schedules_disabled_count,
-        description:
-          "How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own.",
-      },
+      schedules_disabled_count: { ...schedulesDisabledCountSchema, description: count },
     },
   }) as const;
+
+const REMOVAL_COUNT =
+  "How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove.";
+const RESET_COUNT =
+  "How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own.";
 
 /** What the two resets share, as `POST /api/org-packages/{scope}/{name}/settings/reset` states it. */
 const resetRule = (removal: string) =>
@@ -496,10 +499,15 @@ export const orgIntegrationsPaths = {
       requestBody: setPinRequestBody,
       responses: {
         "200": {
-          description: "Pinned",
+          description: "Pinned: the organization's pin as `getOrgIntegrationPin` reads it",
           headers: STD_RESPONSE_HEADERS,
           content: {
-            "application/json": { schema: { $ref: "#/components/schemas/OrgIntegrationPin" } },
+            "application/json": {
+              schema: levelAnswerOf(
+                orgPinViewSchema,
+                "Always 0: a pin write disables no schedule (closing a pin deletes member pins instead).",
+              ),
+            },
           },
         },
         "400": {
@@ -510,7 +518,7 @@ export const orgIntegrationsPaths = {
         "404": {
           $ref: "#/components/responses/NotFound",
           description:
-            "The integration is not of the organization, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all.",
+            "The integration is not of the organization or not read by the caller in a team space, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all.",
         },
         "409": problem(
           "`connection_additions_conflict`: `allow_additional_connections: true` while a team space where the pin comes in force, and where the agent is active, enforces a default connection set for this integration.",
@@ -528,15 +536,18 @@ export const orgIntegrationsPaths = {
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
         "200": {
-          description: "Pin removed, or there was none",
+          description:
+            "Pin removed, or there was none: the organization's pin as `getOrgIntegrationPin` reads it",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: namingLayerRemovalSchema } },
+          content: {
+            "application/json": { schema: levelAnswerOf(orgPinViewSchema, REMOVAL_COUNT) },
+          },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": {
           $ref: "#/components/responses/NotFound",
           description:
-            "The integration is not of the organization, or the agent is unknown or not read by the caller.",
+            "The integration is not of the organization or not read by the caller in a team space, or the agent is unknown or not read by the caller.",
         },
       },
     },
@@ -557,7 +568,7 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "The organization's pin, with the overrides left",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: resetAnswerOf(orgPinViewSchema) } },
+          content: { "application/json": { schema: levelAnswerOf(orgPinViewSchema, RESET_COUNT) } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -602,9 +613,17 @@ export const orgIntegrationsPaths = {
       requestBody: setDefaultRequestBody,
       responses: {
         "200": {
-          description: "Default set: the stored default, and how many schedules the write disabled",
+          description:
+            "Default set: the organization's default as `getOrgIntegrationDefault` reads it",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: orgDefaultWriteSchema } },
+          content: {
+            "application/json": {
+              schema: levelAnswerOf(
+                orgDefaultViewSchema,
+                "How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise.",
+              ),
+            },
+          },
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
@@ -614,7 +633,7 @@ export const orgIntegrationsPaths = {
         "404": {
           $ref: "#/components/responses/NotFound",
           description:
-            "The integration is not of the organization, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all.",
+            "The integration is not of the organization or not read by the caller in a team space, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all.",
         },
         "409": problem(
           "`connection_additions_conflict`: `enforce: true` while, in a team space where it comes in force, an admin pin in force of an agent active there lets members add connections.",
@@ -632,14 +651,18 @@ export const orgIntegrationsPaths = {
       parameters: [...packageParams],
       responses: {
         "200": {
-          description: "Default removed, or there was none",
+          description:
+            "Default removed, or there was none: the organization's default as `getOrgIntegrationDefault` reads it",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: namingLayerRemovalSchema } },
+          content: {
+            "application/json": { schema: levelAnswerOf(orgDefaultViewSchema, REMOVAL_COUNT) },
+          },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": {
           $ref: "#/components/responses/NotFound",
-          description: "The integration is not of the organization.",
+          description:
+            "The integration is not of the organization or not read by the caller in a team space.",
         },
       },
     },
@@ -659,7 +682,9 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "The organization's default, with the overrides left",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: resetAnswerOf(orgDefaultViewSchema) } },
+          content: {
+            "application/json": { schema: levelAnswerOf(orgDefaultViewSchema, RESET_COUNT) },
+          },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },

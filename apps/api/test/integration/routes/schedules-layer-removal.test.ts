@@ -42,11 +42,9 @@ import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
   deleteSpaceDefault,
   upsertSpaceDefault,
-} from "../../../src/services/integration-org-defaults-service.ts";
-import {
-  deletePin,
-  lockIntegrationGovernance,
-} from "../../../src/services/integration-pins-service.ts";
+} from "../../../src/services/space-integration-defaults-service.ts";
+import { deletePin } from "../../../src/services/integration-pins-service.ts";
+import { lockIntegrationGovernance } from "../../../src/services/governance-levels.ts";
 import {
   disableSchedulesLeftUnnamedByLayers,
   pinLayer,

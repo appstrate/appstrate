@@ -69,7 +69,7 @@ import {
   deleteSpaceDefault,
   getSpaceDefault,
   upsertSpaceDefault,
-} from "../../../src/services/integration-org-defaults-service.ts";
+} from "../../../src/services/space-integration-defaults-service.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { deleteSpace } from "../../../src/services/spaces.ts";
 

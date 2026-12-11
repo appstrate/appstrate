@@ -151,11 +151,6 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "IntegrationPin",
   },
   {
-    specSchemaName: "OrgIntegrationPin",
-    sharedTypeName: "OrgIntegrationPin",
-    description: "OrgIntegrationPin",
-  },
-  {
     path: "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
     method: "get",
     status: "200",

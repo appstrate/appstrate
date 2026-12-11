@@ -232,7 +232,7 @@ import {
   getSpaceDefault,
   upsertSpaceDefault,
   deleteSpaceDefault,
-} from "../services/integration-org-defaults-service.ts";
+} from "../services/space-integration-defaults-service.ts";
 import { oauthStateStore } from "../services/connect/oauth-state-store.ts";
 import { clientMetadataRedirectTag } from "../lib/integration-callback-url.ts";
 import {
@@ -356,7 +356,7 @@ export const setPinSchema = z
     }
   });
 
-export const setOrgDefaultSchema = z
+export const setIntegrationDefaultSchema = z
   .object({
     connection_ids: nonEmptyConnectionIdSetSchema,
     enforce: z.boolean().default(false),
@@ -831,8 +831,8 @@ export function governanceEffectAudit(effect: {
   return { memberPinsCleared, ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}) };
 }
 
-/** The audited view of an org default. */
-export function orgDefaultAudit(
+/** The audited view of a default, the space's or the organization's. */
+export function integrationDefaultAudit(
   def: { connection_ids: string[]; enforce: boolean } | null,
 ): AuditPayload | null {
   return def ? { connectionIds: def.connection_ids, enforce: def.enforce } : null;
@@ -2190,21 +2190,21 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const body = await readJsonBody(c, setOrgDefaultSchema);
+      const body = await readJsonBody(c, setIntegrationDefaultSchema);
       const written = await upsertSpaceDefault(scope, packageId, {
         connectionIds: body.connection_ids,
         enforce: body.enforce,
       });
-      const { orgDefault, disabledScheduleIds } = written;
+      const { stored, disabledScheduleIds } = written;
       await removeScheduleJobs(disabledScheduleIds);
       await recordAuditFromContext(c, {
         action: "integration.org_default.upserted",
         resourceType: "integration_org_default",
         resourceId: packageId,
-        before: orgDefaultAudit(written.previous),
-        after: { ...orgDefaultAudit(orgDefault), ...governanceEffectAudit(written) },
+        before: integrationDefaultAudit(written.previous),
+        after: { ...integrationDefaultAudit(stored), ...governanceEffectAudit(written) },
       });
-      return c.json({ ...orgDefault, schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ ...stored, schedules_disabled_count: disabledScheduleIds.length });
     },
   );
 
@@ -2221,7 +2221,7 @@ export function createIntegrationsRouter() {
           action: "integration.org_default.deleted",
           resourceType: "integration_org_default",
           resourceId: packageId,
-          before: orgDefaultAudit(removed.previous),
+          before: integrationDefaultAudit(removed.previous),
           after: governanceEffectAudit(removed),
         });
       }

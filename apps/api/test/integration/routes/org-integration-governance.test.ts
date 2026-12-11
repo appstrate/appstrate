@@ -46,6 +46,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   convertPersonalSpaceToTeam,
   ensurePersonalSpaceFor,
@@ -55,7 +56,8 @@ import {
   orgPermissions,
   presetPermissions,
 } from "../../../src/lib/permissions.ts";
-import { adminPinsInForce, teamSpaceIds } from "../../../src/services/admin-pins-in-force.ts";
+import { adminPinsInForce } from "../../../src/services/admin-pins-in-force.ts";
+import { teamSpaceIds } from "../../../src/services/governance-levels.ts";
 import { defaultsInForce } from "../../../src/services/defaults-in-force.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
@@ -329,14 +331,6 @@ const auditsOf = (action: string) =>
 
 const auditCount = async (action: string) => (await auditsOf(action)).length;
 
-/** A default of the personal space's own, stored as its door would (no connection reaches it here). */
-const personalDefault = (connectionId: string) =>
-  db.insert(integrationOrgDefaults).values({
-    spaceId: personal,
-    integrationId: INTEGRATION,
-    connectionIds: [connectionId],
-  });
-
 async function ownDefaultSpaces(): Promise<string[]> {
   const rows = await db
     .select({ spaceId: integrationOrgDefaults.spaceId })
@@ -345,19 +339,44 @@ async function ownDefaultSpaces(): Promise<string[]> {
   return rows.map((row) => row.spaceId).sort();
 }
 
+/** A default of the personal space's own, stored as is (no connection reaches it here). */
+const personalDefault = (connectionId: string) =>
+  db
+    .insert(integrationOrgDefaults)
+    .values({ spaceId: personal, integrationId: INTEGRATION, connectionIds: [connectionId] });
+
+async function ownPinSpaces(): Promise<string[]> {
+  const rows = await db
+    .select({ spaceId: integrationPins.spaceId })
+    .from(integrationPins)
+    .where(and(eq(integrationPins.packageId, AGENT), isNull(integrationPins.userId)));
+  return rows.map((row) => row.spaceId).sort();
+}
+
 /**
  * The two layers of the organization's level, for the scenarios they share: `put` stores it
  * naming `ids` (a closed pin, a soft default), `putStrict` a closed pin or an enforced default,
- * `ownPut`/`ownDelete` a team space's own.
+ * `putFloor` an open pin or an enforced default, `ownPut`/`ownDelete` a team space's own, `seedOwn`
+ * a space's own stored as is.
  */
 const LEVELS = [
   {
     level: "pin",
     layer: "admin_pin",
     path: ORG_PIN_PATH,
-    put: (ids: string[]) => putOrgPin(ids),
+    deleted: "integration.pin.deleted",
+    put: (ids: string[], headers?: Record<string, string>) => putOrgPin(ids, false, headers),
     putStrict: (ids: string[]) => putOrgPin(ids),
+    putFloor: (ids: string[]) => putOrgPin(ids, true),
     remove: () => deleteOrgPin(),
+    reset: resetPin,
+    view: async (as?: TestContext) => (await orgPinView(as)).overrides,
+    orgRows: () => db.select().from(orgIntegrationPins),
+    ownSpaces: ownPinSpaces,
+    seedOwn: (spaceId: string, ids: string[]) =>
+      db
+        .insert(integrationPins)
+        .values({ spaceId, packageId: AGENT, integrationId: INTEGRATION, connectionIds: ids }),
     ownPut: (spaceId: string, ids: string[]) => putSpacePin(spaceId, ids),
     ownDelete: deleteSpacePin,
     inForce: async (spaceId: string) => (await spacePins(spaceId))[0] ?? null,
@@ -373,9 +392,19 @@ const LEVELS = [
     level: "default",
     layer: "org_default",
     path: ORG_DEFAULT_PATH,
-    put: (ids: string[]) => putOrgDefault(ids, false),
+    deleted: "integration.org_default.deleted",
+    put: (ids: string[], headers?: Record<string, string>) => putOrgDefault(ids, false, headers),
     putStrict: (ids: string[]) => putOrgDefault(ids, true),
+    putFloor: (ids: string[]) => putOrgDefault(ids, true),
     remove: deleteOrgDefault,
+    reset: resetDefault,
+    view: async (as?: TestContext) => (await orgDefaultView(as)).overrides,
+    orgRows: () => db.select().from(orgIntegrationDefaults),
+    ownSpaces: ownDefaultSpaces,
+    seedOwn: (spaceId: string, ids: string[]) =>
+      db
+        .insert(integrationOrgDefaults)
+        .values({ spaceId, integrationId: INTEGRATION, connectionIds: ids }),
     ownPut: (spaceId: string, ids: string[]) => putSpaceDefault(spaceId, ids, false),
     ownDelete: deleteSpaceDefault,
     inForce: spaceDefault,
@@ -390,6 +419,117 @@ const LEVELS = [
 ] as const;
 
 describe.each(LEVELS)("the organization's $level", (level) => {
+  it("is written with org-integrations:configure only", async () => {
+    const conn = await orgConnection();
+    const spaceAdmin = await memberContext(ctx, "member", "admin");
+    expect((await level.put([conn], orgOnlyHeaders(spaceAdmin))).status).toBe(403);
+  });
+
+  it("refuses a target that is not a connection of the organization shared with every team space", async () => {
+    // Shared with each team space one by one: not with every team space.
+    const sharedOnly = await seedIntegrationConnection(ctx, INTEGRATION);
+    await db
+      .update(integrationConnections)
+      .set({ spaceId: null })
+      .where(eq(integrationConnections.id, sharedOnly));
+    await seedShares(sharedOnly, [ctx.defaultSpaceId, team]);
+    const foreign = await orgConnection({
+      owner: await createTestContext({ orgSlug: "elsewhere" }),
+    });
+    const SECOND = "@orgpin/second";
+    await seedConnectionTestIntegration(ctx, SECOND);
+    const wrongIntegration = await orgConnection({ integrationId: SECOND });
+    // Minted through a client reaching one team space only.
+    const restricted = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "primary",
+      access: { spaceIds: [team] },
+    });
+    const narrow = await orgConnection({ clientRef: restricted });
+
+    for (const id of [sharedOnly, foreign, wrongIntegration, narrow, crypto.randomUUID()]) {
+      await expectProblem(await level.put([id]), 404, { code: "not_found" });
+    }
+    expect(await level.orgRows()).toEqual([]);
+  });
+
+  it("removed, disables the schedules it leaves unnamed where it was in force, and only there; audited once", async () => {
+    const conn = await orgConnection();
+    expect((await level.put([conn])).status).toBe(200);
+    expect((await level.ownPut(ctx.defaultSpaceId, [conn])).status).toBe(200);
+    const inherited = await armedSchedule(team);
+    const ownLayer = await armedSchedule(ctx.defaultSpaceId);
+
+    const res = await level.remove();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ connection_ids: null, schedules_disabled_count: 1 });
+    expect(await scheduleState(inherited.id)).toEqual({
+      enabled: false,
+      reason: "connection_set_unnamed",
+    });
+    expect((await scheduleState(ownLayer.id)).enabled).toBe(true);
+    expect(await level.inForce(team)).toBeNull();
+    expect(await auditCount(level.deleted)).toBe(1);
+
+    expect(await (await level.remove()).json()).toMatchObject({
+      connection_ids: null,
+      schedules_disabled_count: 0,
+    });
+    expect(await auditCount(level.deleted)).toBe(1);
+  });
+
+  it("removed as a floor, purges the member pins and disables the schedules narrowing it", async () => {
+    const [a, b] = [await orgConnection(), await orgConnection()];
+    expect((await level.putFloor([a, b])).status).toBe(200);
+    await seedMemberPin(team, [a]);
+    const narrowing = await armedSchedule(team, [a]);
+    const naming = await armedSchedule(team, [a, b]);
+
+    expect(await (await level.remove()).json()).toMatchObject({ schedules_disabled_count: 1 });
+    expect(await memberPinCount(team)).toBe(0);
+    expect(await scheduleState(narrowing.id)).toEqual({
+      enabled: false,
+      reason: "connection_set_unnamed",
+    });
+    expect((await scheduleState(naming.id)).enabled).toBe(true);
+  });
+
+  it("is reset whole or not at all: refused, nothing written, on a space the caller does not see", async () => {
+    const conn = await orgConnection();
+    const hidden = (await seedSpace({ orgId: ctx.orgId, name: "Direction", visibility: "private" }))
+      .id;
+    for (const spaceId of [ctx.defaultSpaceId, hidden, personal]) {
+      await level.seedOwn(spaceId, [conn]);
+    }
+    const member = await memberContext(ctx, "member", "admin");
+
+    for (const unseen of [hidden, personal, "spc_nope"]) {
+      const res = await level.reset([ctx.defaultSpaceId, unseen], member);
+      await expectProblem(res, 404, { code: "not_found" });
+    }
+    expect(await level.ownSpaces()).toEqual([ctx.defaultSpaceId, hidden, personal].sort());
+    expect(await auditsOf(level.deleted)).toEqual([]);
+  });
+
+  it("is reset whole or not at all: refused on a space where the caller does not configure integrations", async () => {
+    const conn = await orgConnection();
+    for (const spaceId of [ctx.defaultSpaceId, team]) await level.seedOwn(spaceId, [conn]);
+    const member = await memberContext(ctx, "member", "viewer");
+    await seedSpaceMember({ spaceId: team, userId: member.user.id, presetRole: "admin" });
+
+    expect((await level.view(member)).map((o) => [o.id, o.can_reset])).toEqual(
+      expect.arrayContaining([
+        [team, true],
+        [ctx.defaultSpaceId, false],
+      ]),
+    );
+    await expectProblem(await level.reset([team, ctx.defaultSpaceId], member), 403);
+    expect(await level.ownSpaces()).toEqual([ctx.defaultSpaceId, team].sort());
+    expect((await level.reset([team], member)).status).toBe(200);
+    expect(await level.ownSpaces()).toEqual([ctx.defaultSpaceId]);
+  });
+
   it("is in force in every team space holding none of its own, never in a personal one", async () => {
     const conn = await orgConnection();
     expect((await level.put([conn])).status).toBe(200);
@@ -604,34 +744,6 @@ describe("GET /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
 });
 
 describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () => {
-  it("requires org-integrations:configure", async () => {
-    const conn = await orgConnection();
-    const spaceAdmin = await memberContext(ctx, "member", "admin");
-    const res = await putOrgPin([conn], false, orgOnlyHeaders(spaceAdmin));
-    expect(res.status).toBe(403);
-  });
-
-  it("refuses a target that is not a connection of the organization shared with every team space", async () => {
-    // Shared with each team space one by one: not with every team space.
-    const sharedOnly = await seedIntegrationConnection(ctx, INTEGRATION);
-    await db
-      .update(integrationConnections)
-      .set({ spaceId: null })
-      .where(eq(integrationConnections.id, sharedOnly));
-    await seedShares(sharedOnly, [ctx.defaultSpaceId, team]);
-    // Another organization's connection of this very integration.
-    const foreign = await orgConnection({
-      owner: await createTestContext({ orgSlug: "elsewhere" }),
-    });
-    const SECOND = "@orgpin/second";
-    await seedConnectionTestIntegration(ctx, SECOND);
-    const wrongIntegration = await orgConnection({ integrationId: SECOND });
-
-    for (const id of [sharedOnly, foreign, wrongIntegration, crypto.randomUUID()]) {
-      await expectProblem(await putOrgPin([id]), 404, { code: "not_found" });
-    }
-  });
-
   it("refuses a connection whose minting client does not reach every team space, and lists none", async () => {
     const restricted = await seedOAuthClient({
       orgId: ctx.orgId,
@@ -682,14 +794,13 @@ describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
 
     const res = await putOrgPin([orgConn]);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      agent_package_id: AGENT,
-      integration_package_id: INTEGRATION,
-      connection_ids: [orgConn],
-      allow_additional_connections: false,
-      createdAt: expect.any(String),
-      updatedAt: expect.any(String),
-    });
+    // The organization's read, as the settings write answers the settings read (#2542).
+    const { schedules_disabled_count, ...view } = (await res.json()) as OrgPinView & {
+      schedules_disabled_count: number;
+    };
+    expect(schedules_disabled_count).toBe(0);
+    expect(view).toEqual(await orgPinView());
+    expect(view).toMatchObject({ connection_ids: [orgConn], allow_additional_connections: false });
     expect(await memberPinCount(team)).toBe(0);
     expect(await memberPinCount(ctx.defaultSpaceId)).toBe(1);
 
@@ -770,48 +881,6 @@ describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
   });
 });
 
-describe("DELETE /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () => {
-  it("disables the schedules it leaves unnamed where it was in force, and only there; audited once", async () => {
-    const conn = await orgConnection();
-    expect((await putOrgPin([conn])).status).toBe(200);
-    expect((await putSpacePin(ctx.defaultSpaceId, [conn])).status).toBe(200);
-    const inherited = await armedSchedule(team);
-    const ownPinned = await armedSchedule(ctx.defaultSpaceId);
-
-    const res = await deleteOrgPin();
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ schedules_disabled_count: 1 });
-    expect(await scheduleState(inherited.id)).toEqual({
-      enabled: false,
-      reason: "connection_set_unnamed",
-    });
-    expect((await scheduleState(ownPinned.id)).enabled).toBe(true);
-    expect(await spacePins(team)).toEqual([]);
-    expect(await auditCount("integration.pin.deleted")).toBe(1);
-
-    const again = await deleteOrgPin();
-    expect(await again.json()).toEqual({ schedules_disabled_count: 0 });
-    expect(await auditCount("integration.pin.deleted")).toBe(1);
-  });
-
-  it("purges the member pins narrowing its floor in inheriting spaces, and disables the schedules selecting within it", async () => {
-    const [a, b] = [await orgConnection(), await orgConnection()];
-    expect((await putOrgPin([a, b], true)).status).toBe(200);
-    expect((await putMemberPin(team, [a])).status).toBe(200);
-    const narrowing = await armedSchedule(team, [a]);
-    const naming = await armedSchedule(team, [a, b]);
-
-    const res = await deleteOrgPin();
-    expect(await res.json()).toEqual({ schedules_disabled_count: 1 });
-    expect(await memberPinCount(team)).toBe(0);
-    expect(await scheduleState(narrowing.id)).toEqual({
-      enabled: false,
-      reason: "connection_set_unnamed",
-    });
-    expect((await scheduleState(naming.id)).enabled).toBe(true);
-  });
-});
-
 describe("a personal space", () => {
   it("keeps its member pins and schedules through an organization pin write and delete", async () => {
     const [a, b] = [await orgConnection(), await orgConnection()];
@@ -821,7 +890,7 @@ describe("a personal space", () => {
     expect((await putOrgPin([a, b])).status).toBe(200);
     expect(await memberPinCount(personal)).toBe(1);
     expect((await putOrgPin([a, b], true)).status).toBe(200);
-    expect(await (await deleteOrgPin()).json()).toEqual({ schedules_disabled_count: 0 });
+    expect(await (await deleteOrgPin()).json()).toMatchObject({ schedules_disabled_count: 0 });
     expect(await memberPinCount(personal)).toBe(1);
     expect((await scheduleState(schedule.id)).enabled).toBe(true);
   });
@@ -856,6 +925,40 @@ describe("in a team space inheriting the organization's pin", () => {
     };
     expect(await lockIn(team)).toBe("admin_pin");
     expect(await lockIn(ctx.defaultSpaceId)).toBeNull();
+  });
+});
+
+describe("GET /api/integrations/{packageId}/pins", () => {
+  it("lists the organization's pin of an agent placed in the space only", async () => {
+    const conn = await orgConnection();
+    const rh = (await seedSpace({ orgId: ctx.orgId, name: "RH" })).id;
+    const ELSEWHERE = "@orgpin/rh-agent";
+    await seedPackage({ id: ELSEWHERE, orgId: ctx.orgId, homeSpaceId: rh, type: "agent" });
+    await seedSpacePackage(rh, INTEGRATION);
+    expect((await putOrgPin([conn])).status).toBe(200);
+    const put = await app.request(`/api/org-integrations/${INTEGRATION}/pins/${ELSEWHERE}`, {
+      method: "PUT",
+      headers: json(orgOnlyHeaders(ctx)),
+      body: JSON.stringify({ connection_ids: [conn] }),
+    });
+    expect(put.status).toBe(200);
+
+    const agents = async (spaceId: string) =>
+      (await spacePins(spaceId)).map((pin) => pin.agent_package_id);
+    expect(await agents(team)).toEqual([AGENT]);
+    expect(await agents(rh)).toEqual([ELSEWHERE]);
+  });
+});
+
+describe("a team space writing its own pin over the organization's", () => {
+  it("purges the member pins when the organization's pin was closed, its own open", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putOrgPin([floor])).status).toBe(200);
+    await seedMemberPin(team, [mine]);
+
+    // From the pin in force: a closed one, which a member pin never survives.
+    expect((await putSpacePin(team, [floor], true)).status).toBe(200);
+    expect(await memberPinCount(team)).toBe(0);
   });
 });
 
@@ -1010,49 +1113,21 @@ describe("GET /api/org-integrations/{scope}/{name}/default", () => {
 });
 
 describe("PUT /api/org-integrations/{scope}/{name}/default", () => {
-  it("requires org-integrations:configure", async () => {
-    const conn = await orgConnection();
-    const spaceAdmin = await memberContext(ctx, "member", "admin");
-    expect((await putOrgDefault([conn], false, orgOnlyHeaders(spaceAdmin))).status).toBe(403);
-  });
-
-  it("refuses a target that is not a connection of the organization shared with every team space", async () => {
-    const sharedOnly = await seedIntegrationConnection(ctx, INTEGRATION);
-    await db
-      .update(integrationConnections)
-      .set({ spaceId: null })
-      .where(eq(integrationConnections.id, sharedOnly));
-    await seedShares(sharedOnly, [ctx.defaultSpaceId, team]);
-    const foreign = await orgConnection({
-      owner: await createTestContext({ orgSlug: "elsewhere" }),
-    });
-    const restricted = await seedOAuthClient({
-      orgId: ctx.orgId,
-      integrationId: INTEGRATION,
-      authKey: "primary",
-      access: { spaceIds: [team] },
-    });
-    const narrow = await orgConnection({ clientRef: restricted });
-
-    for (const id of [sharedOnly, foreign, narrow, crypto.randomUUID()]) {
-      await expectProblem(await putOrgDefault([id], false), 404, { code: "not_found" });
-    }
+  it("refuses an empty set", async () => {
     expect((await putOrgDefault([], false)).status).toBe(400);
     expect(await db.select().from(orgIntegrationDefaults)).toEqual([]);
   });
 
-  it("answers the stored default; audited at the organization's level", async () => {
+  it("answers the organization's read; audited at the organization's level", async () => {
     const conn = await orgConnection();
     const res = await putOrgDefault([conn], true);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      integration_package_id: INTEGRATION,
-      connection_ids: [conn],
-      enforce: true,
-      createdAt: expect.any(String),
-      updatedAt: expect.any(String),
-      schedules_disabled_count: 0,
-    });
+    const { schedules_disabled_count, ...view } = (await res.json()) as OrgDefaultView & {
+      schedules_disabled_count: number;
+    };
+    expect(schedules_disabled_count).toBe(0);
+    expect(view).toEqual(await orgDefaultView());
+    expect(view).toMatchObject({ connection_ids: [conn], enforce: true });
     const [event] = await auditsOf("integration.org_default.upserted");
     expect(event).toMatchObject({
       spaceId: null,
@@ -1167,49 +1242,6 @@ describe("PUT /api/org-integrations/{scope}/{name}/default", () => {
     await expectProblem(await putMemberPin(team, [conn]), 409, {
       code: "connection_additions_blocked",
     });
-  });
-});
-
-describe("DELETE /api/org-integrations/{scope}/{name}/default", () => {
-  it("disables the schedules it leaves unnamed where it was in force, and only there; audited once", async () => {
-    const conn = await orgConnection();
-    expect((await putOrgDefault([conn], false)).status).toBe(200);
-    expect((await putSpaceDefault(ctx.defaultSpaceId, [conn], false)).status).toBe(200);
-    const inherited = await armedSchedule(team);
-    const ownDefault = await armedSchedule(ctx.defaultSpaceId);
-
-    const res = await deleteOrgDefault();
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ schedules_disabled_count: 1 });
-    expect(await scheduleState(inherited.id)).toEqual({
-      enabled: false,
-      reason: "connection_set_unnamed",
-    });
-    expect((await scheduleState(ownDefault.id)).enabled).toBe(true);
-    expect(await spaceDefault(team)).toBeNull();
-    expect(await auditsOf("integration.org_default.deleted")).toHaveLength(1);
-
-    expect(await (await deleteOrgDefault()).json()).toEqual({ schedules_disabled_count: 0 });
-    expect(await auditsOf("integration.org_default.deleted")).toHaveLength(1);
-  });
-
-  it("enforced, purges the member pins and disables the schedules narrowing its floor", async () => {
-    const [a, b] = [await orgConnection(), await orgConnection()];
-    expect((await putOrgDefault([a, b], true)).status).toBe(200);
-    await db.insert(integrationPins).values({
-      spaceId: team,
-      packageId: AGENT,
-      integrationId: INTEGRATION,
-      userId: ctx.user.id,
-      connectionIds: [a],
-    });
-    const narrowing = await armedSchedule(team, [a]);
-    const naming = await armedSchedule(team, [a, b]);
-
-    expect(await (await deleteOrgDefault()).json()).toEqual({ schedules_disabled_count: 1 });
-    expect(await memberPinCount(team)).toBe(0);
-    expect((await scheduleState(narrowing.id)).enabled).toBe(false);
-    expect((await scheduleState(naming.id)).enabled).toBe(true);
   });
 });
 
@@ -1335,45 +1367,6 @@ describe("POST /api/org-integrations/{scope}/{name}/default/reset", () => {
     expect(event!.after).toMatchObject({ disabledScheduleIds: [narrowing.id] });
   });
 
-  it("is refused whole, nothing written, on a space the caller does not see", async () => {
-    const conn = await orgConnection();
-    const hidden = (await seedSpace({ orgId: ctx.orgId, name: "Direction", visibility: "private" }))
-      .id;
-    await seedSpacePackage(hidden, INTEGRATION);
-    for (const spaceId of [ctx.defaultSpaceId, hidden]) {
-      expect((await putSpaceDefault(spaceId, [conn], false)).status).toBe(200);
-    }
-    await personalDefault(conn);
-    const member = await memberContext(ctx, "member", "admin");
-
-    for (const unseen of [hidden, personal, "spc_nope"]) {
-      const res = await resetDefault([ctx.defaultSpaceId, unseen], member);
-      await expectProblem(res, 404, { code: "not_found" });
-    }
-    expect(await ownDefaultSpaces()).toEqual([ctx.defaultSpaceId, hidden, personal].sort());
-    expect(await auditsOf("integration.org_default.deleted")).toEqual([]);
-  });
-
-  it("is refused whole, nothing written, on a space where the caller does not configure integrations", async () => {
-    const conn = await orgConnection();
-    for (const spaceId of [ctx.defaultSpaceId, team]) {
-      expect((await putSpaceDefault(spaceId, [conn], false)).status).toBe(200);
-    }
-    const member = await memberContext(ctx, "member", "viewer");
-    await seedSpaceMember({ spaceId: team, userId: member.user.id, presetRole: "admin" });
-
-    expect((await orgDefaultView(member)).overrides.map((o) => [o.id, o.can_reset])).toEqual(
-      expect.arrayContaining([
-        [team, true],
-        [ctx.defaultSpaceId, false],
-      ]),
-    );
-    expect(await expectProblem(await resetDefault([team, ctx.defaultSpaceId], member), 403));
-    expect(await ownDefaultSpaces()).toEqual([ctx.defaultSpaceId, team].sort());
-    expect((await resetDefault([team], member)).status).toBe(200);
-    expect(await ownDefaultSpaces()).toEqual([ctx.defaultSpaceId]);
-  });
-
   it("is refused whole when returning one space conflicts with an open admin pin there", async () => {
     const conn = await orgConnection();
     for (const spaceId of [ctx.defaultSpaceId, team]) {
@@ -1441,16 +1434,6 @@ describe("POST /api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset"
     });
   });
 
-  it("is refused whole on an unseen space, and on one the caller does not configure", async () => {
-    const conn = await orgConnection();
-    expect((await putSpacePin(team, [conn])).status).toBe(200);
-    await expectProblem(await resetPin([team, personal]), 404, { code: "not_found" });
-    const viewer = await memberContext(ctx, "member", "viewer");
-    await expectProblem(await resetPin([team], viewer), 403);
-    expect(await spacePins(team)).toMatchObject([{ level: "space" }]);
-    expect(await auditsOf("integration.pin.deleted")).toEqual([]);
-  });
-
   it("is refused whole when the organization's open pin would govern a space enforcing a default", async () => {
     const conn = await orgConnection();
     expect((await putSpacePin(team, [conn])).status).toBe(200);
@@ -1499,6 +1482,21 @@ describe("the resets, by credential", () => {
     }
     expect(await ownDefaultSpaces()).toEqual([team]);
     expect(await spacePins(team)).toMatchObject([{ level: "space" }]);
+  });
+
+  it("judges an MCP instance token per named space, as the session it stands for", async () => {
+    const conn = await orgConnection();
+    // Configures integrations in the default space, not in the team space it names.
+    const member = await memberContext(ctx, "member", "admin");
+    const refused = await mcpInstanceDispatchHeaders(app, member);
+    const owner = await mcpInstanceDispatchHeaders(app, ctx);
+    for (const door of doors) {
+      expect((await door.own(conn)).status).toBe(200);
+      await expectProblem(await reset(door.path, [team], refused), 403);
+      expect((await reset(door.path, [team], owner)).status).toBe(200);
+    }
+    expect(await ownDefaultSpaces()).toEqual([]);
+    expect(await spacePins(team)).toEqual([]);
   });
 
   it("answers 404 to a chat bearer bound to spaces, its own included", async () => {

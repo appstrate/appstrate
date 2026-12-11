@@ -245,7 +245,7 @@ export const orgDefaultConnectionIdSetJsonSchema = {
 } as const;
 
 /** How many schedules a governance write or removal disabled. */
-const schedulesDisabledCountSchema = {
+export const schedulesDisabledCountSchema = {
   type: "integer",
   minimum: 0,
   description:
@@ -327,22 +327,9 @@ export const lockedBySchema = {
     "What binds this connection for every member of the space: `admin_pin` when an admin pin names it (takes precedence), `org_default` when an org default does; null when unlocked. While locked, unsharing or deleting it is refused with 409 `connection_pinned` until an admin removes it from the pin or default.",
 } as const;
 
-// The org default is keyed by (space, integration) ONLY — one set per
+// The default is keyed by (space, integration) ONLY — one set per
 // integration, NOT one per (integration, auth_key): a set may mix auths, and
 // PUT replaces it wholesale.
-/** A stored default connection set, the space's or the organization's. */
-const storedDefaultSchema = {
-  type: "object",
-  required: ["integration_package_id", "connection_ids", "enforce", "createdAt", "updatedAt"],
-  properties: {
-    integration_package_id: { type: "string" },
-    connection_ids: orgDefaultConnectionIdSetJsonSchema,
-    enforce: { type: "boolean" },
-    createdAt: { type: "string", format: "date-time" },
-    updatedAt: { type: "string", format: "date-time" },
-  },
-} as const;
-
 /** The body of a default write, the space's or the organization's. */
 export const setDefaultRequestBody = {
   required: true,
@@ -369,39 +356,42 @@ export const setDefaultRequestBody = {
 /** The default in force in a space, and where it is stored. */
 const integrationOrgDefaultSchema = {
   type: "object",
-  required: [...storedDefaultSchema.required, "level"],
+  required: [
+    "integration_package_id",
+    "connection_ids",
+    "enforce",
+    "level",
+    "createdAt",
+    "updatedAt",
+  ],
   properties: {
-    ...storedDefaultSchema.properties,
+    integration_package_id: { type: "string" },
+    connection_ids: orgDefaultConnectionIdSetJsonSchema,
+    enforce: { type: "boolean" },
     level: {
       type: "string",
       enum: ["space", "organization"],
       description:
         "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.",
     },
+    createdAt: { type: "string", format: "date-time" },
+    updatedAt: { type: "string", format: "date-time" },
   },
 } as const;
 
 /** What writing a default answers: the stored default, and the schedules un-enforcing it disabled. */
-const defaultWriteSchemaOf = <S extends { required: readonly string[]; properties: object }>(
-  stored: S,
-) =>
-  ({
-    type: "object",
-    required: [...stored.required, "schedules_disabled_count"],
-    properties: {
-      ...stored.properties,
-      schedules_disabled_count: {
-        ...schedulesDisabledCountSchema,
-        description:
-          "How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise.",
-      },
+const integrationOrgDefaultWriteSchema = {
+  type: "object",
+  required: [...integrationOrgDefaultSchema.required, "schedules_disabled_count"],
+  properties: {
+    ...integrationOrgDefaultSchema.properties,
+    schedules_disabled_count: {
+      ...schedulesDisabledCountSchema,
+      description:
+        "How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise.",
     },
-  }) as const;
-
-const integrationOrgDefaultWriteSchema = defaultWriteSchemaOf(integrationOrgDefaultSchema);
-
-/** The organization's stored default, as its write answers it. */
-export const orgDefaultWriteSchema = defaultWriteSchemaOf(storedDefaultSchema);
+  },
+} as const;
 
 const integrationSummarySchema = {
   type: "object",
@@ -3335,7 +3325,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "List admin pins for this integration in this space",
       description:
-        "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`). A personal space inherits none.",
+        "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`), listed only for an agent placed in this space. A personal space inherits none.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

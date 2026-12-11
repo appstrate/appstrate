@@ -20,8 +20,10 @@ import {
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
+import type { GovernanceLevel } from "@appstrate/shared-types";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { teamSpaceOf, type GovernanceLevel } from "./admin-pins-in-force.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
+import { teamSpaceOf } from "./governance-levels.ts";
 
 export interface DefaultInForce {
   integrationId: string;
@@ -88,7 +90,7 @@ export function enforcedDefaultInForce(
   return or(exists(own), exists(inherited))!;
 }
 
-/** The defaults in force in `spaceId`, of `integrationIds` when given. */
+/** The defaults in force in `spaceId`, of `integrationIds` when given, by integration. */
 export async function defaultsInForce(
   executor: DbOrTx,
   spaceId: string,
@@ -117,7 +119,7 @@ export async function defaultsInForce(
   return [
     ...own.map((row) => ({ ...row, level: "space" as const })),
     ...inherited.map((row) => ({ ...row, level: "organization" as const })),
-  ];
+  ].sort((a, b) => codeUnitOrder(a.integrationId, b.integrationId));
 }
 
 /** The default in force for one (space, integration), `null` when none governs it. */

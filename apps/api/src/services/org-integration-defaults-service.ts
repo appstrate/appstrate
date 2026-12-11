@@ -11,10 +11,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
-import type { OrgIntegrationDefault, OrgIntegrationDefaultView } from "@appstrate/shared-types";
-import { lockOrgGovernance, type PurgedMemberPin } from "./integration-pins-service.ts";
-import { applyDefaultTransition } from "./integration-org-defaults-service.ts";
-import { teamSpaceIds } from "./admin-pins-in-force.ts";
+import type { OrgIntegrationDefaultView } from "@appstrate/shared-types";
+import { applyDefaultTransition } from "./space-integration-defaults-service.ts";
+import { lockOrgGovernance, teamSpaceIds, type GovernanceChange } from "./governance-levels.ts";
 import { noOwnDefault, type DefaultState } from "./defaults-in-force.ts";
 import {
   listOrgPinnableConnections,
@@ -83,12 +82,7 @@ export async function upsertOrgIntegrationDefault(
   orgId: string,
   integrationId: string,
   input: DefaultState,
-): Promise<{
-  previous: DefaultState | null;
-  orgDefault: OrgIntegrationDefault;
-  memberPinsCleared: PurgedMemberPin[];
-  disabledScheduleIds: string[];
-}> {
+): Promise<GovernanceChange<DefaultState>> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await teamSpaceIds(tx, orgId, noOwnDefault(spaces.id, integrationId));
@@ -97,32 +91,16 @@ export async function upsertOrgIntegrationDefault(
       .select(defaultState)
       .from(orgIntegrationDefaults)
       .where(orgDefaultKey(orgId, integrationId));
-    const [row] = await tx
+    await tx
       .insert(orgIntegrationDefaults)
       .values({ orgId, integrationId, ...input })
       .onConflictDoUpdate({
         target: [orgIntegrationDefaults.orgId, orgIntegrationDefaults.integrationId],
         set: { ...input, updatedAt: new Date() },
-      })
-      .returning();
-    const transition = await applyDefaultTransition(
-      tx,
-      orgId,
-      inForce,
-      integrationId,
-      previous ?? null,
-      input,
-    );
+      });
     return {
       previous: previous ?? null,
-      orgDefault: {
-        integration_package_id: row!.integrationId,
-        connection_ids: row!.connectionIds,
-        enforce: row!.enforce,
-        createdAt: row!.createdAt.toISOString(),
-        updatedAt: row!.updatedAt.toISOString(),
-      },
-      ...transition,
+      ...(await applyDefaultTransition(tx, orgId, inForce, integrationId, previous ?? null, input)),
     };
   });
 }
@@ -134,11 +112,7 @@ export async function upsertOrgIntegrationDefault(
 export async function deleteOrgIntegrationDefault(
   orgId: string,
   integrationId: string,
-): Promise<{
-  previous: DefaultState | null;
-  memberPinsCleared: PurgedMemberPin[];
-  disabledScheduleIds: string[];
-}> {
+): Promise<GovernanceChange<DefaultState>> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await teamSpaceIds(tx, orgId, noOwnDefault(spaces.id, integrationId));

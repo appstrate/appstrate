@@ -6,9 +6,9 @@
  * stands when it commits.
  */
 
-import { and, eq, inArray, type Column } from "drizzle-orm";
+import { and, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationConnections, integrationPins } from "@appstrate/db/schema";
+import { integrationConnections } from "@appstrate/db/schema";
 import type { ConnectionOverrides, ConnectionResolutionError } from "@appstrate/core/integration";
 import { collectAgentReadiness } from "./agent-readiness.ts";
 import {
@@ -23,8 +23,8 @@ import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
 import { sharedInSpace } from "./connection-reach.ts";
 import { conflict, internalError, type ResolutionFieldError } from "../lib/errors.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
-import { lockIntegrationGovernance } from "./integration-pins-service.ts";
-import { adminPinsInForce } from "./admin-pins-in-force.ts";
+import { lockIntegrationGovernance } from "./governance-levels.ts";
+import { pinsBindingActor } from "./admin-pins-in-force.ts";
 import { defaultsInForce } from "./defaults-in-force.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
@@ -281,31 +281,9 @@ async function governanceOf(
   actorUserId: string | null,
   integrationIds?: readonly string[],
 ): Promise<Map<string, string>> {
-  const only = (column: Column) =>
-    integrationIds ? inArray(column, [...integrationIds]) : undefined;
-  const adminPins = (
-    await adminPinsInForce(executor, spaceId, { packageIds: [agentPackageId], integrationIds })
-  ).map((pin) => ({ ...pin, userId: null, flag: pin.allowAdditionalConnections }));
-  const memberPins =
-    actorUserId === null
-      ? []
-      : await executor
-          .select({
-            integrationId: integrationPins.integrationId,
-            userId: integrationPins.userId,
-            connectionIds: integrationPins.connectionIds,
-            flag: integrationPins.allowAdditionalConnections,
-          })
-          .from(integrationPins)
-          .where(
-            and(
-              eq(integrationPins.spaceId, spaceId),
-              eq(integrationPins.packageId, agentPackageId),
-              eq(integrationPins.userId, actorUserId),
-              only(integrationPins.integrationId),
-            ),
-          );
-  const pins = [...adminPins, ...memberPins];
+  const pins = (
+    await pinsBindingActor(executor, spaceId, agentPackageId, actorUserId, integrationIds)
+  ).map((pin) => ({ ...pin, flag: pin.allowAdditionalConnections }));
   const defaults = (await defaultsInForce(executor, spaceId, { integrationIds })).map((row) => ({
     ...row,
     flag: row.enforce,

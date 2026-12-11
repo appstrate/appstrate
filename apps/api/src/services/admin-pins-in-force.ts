@@ -7,25 +7,13 @@
  * the result as it reads an admin pin (`source: admin_pin`), whatever its level.
  */
 
-import {
-  and,
-  asc,
-  eq,
-  inArray,
-  isNull,
-  notExists,
-  sql,
-  type SQL,
-  type SQLWrapper,
-} from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, eq, inArray, isNull, notExists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationPins, orgIntegrationPins, spaces } from "@appstrate/db/schema";
+import type { GovernanceLevel } from "@appstrate/shared-types";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
-
-/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
-export type GovernanceLevel = "space" | "organization";
+import { teamSpaceOf } from "./governance-levels.ts";
 
 export interface AdminPinInForce {
   packageId: string;
@@ -35,15 +23,6 @@ export interface AdminPinInForce {
   level: GovernanceLevel;
   createdAt: Date;
   updatedAt: Date;
-}
-
-/** The covered space, aliased so an outer query may pass a column of `spaces`. */
-const covered = alias(spaces, "covered");
-
-/** `space` (a value, or a column of an outer query) is a team space of the organization `orgId`. */
-export function teamSpaceOf(orgId: SQLWrapper, space: string | SQLWrapper): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${spaces} AS "covered" WHERE ${covered.id} = ${space}
-    AND ${covered.orgId} = ${orgId} AND ${covered.ownerUserId} IS NULL)`;
 }
 
 /** `space` (a value, or a column of an outer query) is a team space of the org pin's organization. */
@@ -122,6 +101,52 @@ export async function adminPinsInForce(
   ].sort((a, b) => codeUnitOrder(a.packageId, b.packageId));
 }
 
+/**
+ * The pins binding an agent's run for an actor in `spaceId`: the admin pins in force (`userId`
+ * null) and the actor's own member pins (none for an end user: pin choices are private per actor).
+ */
+export async function pinsBindingActor(
+  executor: DbOrTx,
+  spaceId: string,
+  agentPackageId: string,
+  actorUserId: string | null,
+  integrationIds?: readonly string[],
+) {
+  const only = integrationIds
+    ? inArray(integrationPins.integrationId, [...integrationIds])
+    : undefined;
+  const [adminPins, memberPins] = await Promise.all([
+    adminPinsInForce(executor, spaceId, { packageIds: [agentPackageId], integrationIds }),
+    actorUserId === null || integrationIds?.length === 0
+      ? []
+      : executor
+          .select({
+            integrationId: integrationPins.integrationId,
+            userId: integrationPins.userId,
+            connectionIds: integrationPins.connectionIds,
+            allowAdditionalConnections: integrationPins.allowAdditionalConnections,
+          })
+          .from(integrationPins)
+          .where(
+            and(
+              eq(integrationPins.spaceId, spaceId),
+              eq(integrationPins.packageId, agentPackageId),
+              eq(integrationPins.userId, actorUserId),
+              only,
+            ),
+          ),
+  ]);
+  return [
+    ...adminPins.map(({ integrationId, connectionIds, allowAdditionalConnections }) => ({
+      integrationId,
+      userId: null as string | null,
+      connectionIds,
+      allowAdditionalConnections,
+    })),
+    ...memberPins,
+  ];
+}
+
 /** The (space, agent) pairs of `spaceIds` whose admin pin in force for `integrationId` is open to additions: one statement. */
 export async function openAdminPinsInForce(
   executor: DbOrTx,
@@ -166,18 +191,4 @@ export async function adminPinInForce(
     integrationIds: [integrationId],
   });
   return pin ?? null;
-}
-
-/** The team spaces of `orgId` by id, those matching `where` (a condition on `spaces.id`) when given. */
-export async function teamSpaceIds(
-  executor: DbOrTx,
-  orgId: string,
-  where?: SQL,
-): Promise<string[]> {
-  const rows = await executor
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), isNull(spaces.ownerUserId), where))
-    .orderBy(asc(spaces.id));
-  return rows.map((row) => row.id);
 }
