@@ -8,9 +8,11 @@ import type { DataColumn } from "../data-table";
 import { rowActionsColumn } from "../row-actions-column";
 import { TableRowActions } from "../table-row-actions";
 import { CellText } from "../table-cells";
-import type { IntegrationConnection, IntegrationPin } from "@appstrate/shared-types";
-import { connectionOptionLabel } from "../../lib/connection-set";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
+import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
+import type { PinnableConnection } from "./connection-checkbox-list";
+import { PinConnectionNames } from "./pin-connection-names";
+import type { EditorPin } from "./use-pin-editor";
 
 /**
  * The pins table: read-only cells, every change through the row's « … » menu. A pin inherited from
@@ -26,22 +28,22 @@ export function usePinColumns({
   onOverride,
   onDelete,
 }: {
-  agentName: (pin: IntegrationPin) => string;
+  agentName: (pin: EditorPin) => string;
   /** The connections shared into this space: the ones a pin can name. */
-  pinnable: IntegrationConnection[];
+  pinnable: PinnableConnection[];
   /** Undefined until read: an unknown connection is then not yet "unavailable". */
-  connections: IntegrationConnection[] | undefined;
+  connections: PinnableConnection[] | undefined;
   /** The connections read is in flight: their cell waits (a failed read says nothing more). */
   connectionsLoading: boolean;
   /** Only the row being deleted shows the spinner. */
-  isDeleting: (pin: IntegrationPin) => boolean;
+  isDeleting: (pin: EditorPin) => boolean;
   /** Undefined while the connections load: the form needs them to tell an unavailable one. */
-  onEdit: ((pin: IntegrationPin) => void) | undefined;
+  onEdit: ((pin: EditorPin) => void) | undefined;
   /** Opens the space's own pin over an inherited one; undefined while the connections load. */
-  onOverride: ((pin: IntegrationPin) => void) | undefined;
+  onOverride: ((pin: EditorPin) => void) | undefined;
   /** Asks to delete: the caller confirms first. */
-  onDelete: (pin: IntegrationPin) => void;
-}): DataColumn<IntegrationPin>[] {
+  onDelete: (pin: EditorPin) => void;
+}): DataColumn<EditorPin>[] {
   const { t } = useTranslation(["settings", "common", "agents"]);
 
   return [
@@ -80,20 +82,14 @@ export function usePinColumns({
         if (connections === undefined) {
           return connectionsLoading ? <Skeleton className="h-4 w-24" /> : <CellText>—</CellText>;
         }
-        const entries = pin.connection_ids.flatMap((id) => {
-          const connection = pinnable.find((c) => c.id === id);
-          if (connection) return [{ id, label: connectionOptionLabel(connection), missing: false }];
-          return [{ id, label: t("integration.admin.unavailableConnection"), missing: true }];
-        });
+        const entries = pinConnectionEntries(
+          pin.connection_ids,
+          pinnable,
+          t("integration.admin.unavailableConnection"),
+        );
         return (
-          <CellText title={entries.map((e) => e.label).join(" · ")}>
-            {entries.map((entry, i) => (
-              <span key={entry.id}>
-                {i > 0 && " · "}
-                {/* No longer shared or deleted: every run of this agent is refused. */}
-                {entry.missing ? <span className="text-warning">{entry.label}</span> : entry.label}
-              </span>
-            ))}
+          <CellText title={pinConnectionsText(entries)}>
+            <PinConnectionNames entries={entries} />
           </CellText>
         );
       },
@@ -105,7 +101,7 @@ export function usePinColumns({
       elastic: true,
       cell: (pin) => <CellText>{t(PIN_MODE_KEYS[pinMode(pin)])}</CellText>,
     },
-    rowActionsColumn((pin: IntegrationPin) => (
+    rowActionsColumn((pin: EditorPin) => (
       <TableRowActions
         menuLabel={t("integration.admin.pinManagement.rowActions", { agent: agentName(pin) })}
         isPending={isDeleting(pin)}

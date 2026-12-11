@@ -26,29 +26,44 @@ import {
 } from "../../lib/admin-pin-payload";
 
 /** A stored admin pin, the space's (with its agent's activity there) or the organization's. */
-type StoredPin = Pick<
+export type StoredPin = Pick<
   IntegrationPin,
   "agent_package_id" | "connection_ids" | "allow_additional_connections"
 > &
   Partial<Pick<IntegrationPin, "agent_active">>;
 
-/** What changes with the level a pin is written at. */
+/**
+ * What changes with the level a pin is written at. The organization's consequences land in the team
+ * spaces inheriting its pin; a space with its own pin keeps it.
+ */
 const LEVEL_KEYS = {
   space: {
     addTitle: "integration.admin.pinManagement.addTitle",
     editTitle: "integration.admin.pinManagement.editTitle",
     deleteTitle: "integration.admin.pinManagement.delete",
     deleteConfirm: "integration.admin.pinManagement.deleteConfirm",
+    deleteOpen: "integration.admin.pinManagement.deleteOpenClearsChoices",
+    deleteClosed: "integration.admin.pinManagement.deleteClosedDisablesSchedules",
     noPinnable: "integration.admin.pinManagement.noPinnableConnections",
+    consequence: PIN_SAVE_CONSEQUENCE_KEYS,
   },
   organization: {
     addTitle: "agents:detail.connectionsTable.setOrganization",
     editTitle: "integration.admin.orgPin.editTitle",
     deleteTitle: "agents:detail.connectionsTable.removeOrganization",
     deleteConfirm: "integration.admin.orgPin.deleteConfirm",
+    deleteOpen: "integration.admin.orgPin.deleteOpenClearsChoices",
+    deleteClosed: "integration.admin.orgPin.deleteClosedDisablesSchedules",
     noPinnable: "integration.admin.orgPin.noPinnableConnections",
+    consequence: {
+      clears_choices: "integration.admin.orgPin.clearsMemberChoices",
+      clears_choices_and_schedules: "integration.admin.orgPin.clearsMemberChoicesAndSchedules",
+    },
   },
-} as const;
+} as const satisfies Record<
+  SettingLevel,
+  { consequence: Record<keyof typeof PIN_SAVE_CONSEQUENCE_KEYS, string> } & Record<string, unknown>
+>;
 
 export interface PinForm {
   /** The pin edited, `null` for a new one. */
@@ -96,8 +111,8 @@ export function PinDeleteConfirm({
       <p className="text-muted-foreground text-sm" data-testid="pin-delete-consequence">
         {t(
           pin.allow_additional_connections
-            ? "integration.admin.pinManagement.deleteOpenClearsChoices"
-            : "integration.admin.pinManagement.deleteClosedDisablesSchedules",
+            ? LEVEL_KEYS[level].deleteOpen
+            : LEVEL_KEYS[level].deleteClosed,
         )}
       </p>
     </ConfirmModal>
@@ -276,7 +291,7 @@ export function PinFormFields({
 
       {verdict.consequence && (
         <p className="text-muted-foreground text-sm" data-testid="pin-form-consequence">
-          {t(PIN_SAVE_CONSEQUENCE_KEYS[verdict.consequence])}
+          {t(LEVEL_KEYS[level].consequence[verdict.consequence])}
         </p>
       )}
     </>

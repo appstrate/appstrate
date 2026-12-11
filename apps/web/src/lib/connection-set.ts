@@ -147,3 +147,30 @@ export function connectionOptionLabel(
 ): string {
   return c.owner_name ? `${c.label} — ${c.owner_name}` : c.label;
 }
+
+/** One connection of a pin, by name. */
+export interface PinConnectionEntry {
+  id: string;
+  label: string;
+  /** Not among the connections the pin may name. */
+  missing: boolean;
+}
+
+/** A pin's connections by name, in its order; `missingLabel` names one `connections` does not hold. */
+export function pinConnectionEntries(
+  ids: readonly string[],
+  connections: readonly Pick<IntegrationConnection, "id" | "label" | "owner_name">[],
+  missingLabel: string,
+): PinConnectionEntry[] {
+  return ids.map((id) => {
+    const connection = connections.find((c) => c.id === id);
+    return connection
+      ? { id, label: connectionOptionLabel(connection), missing: false }
+      : { id, label: missingLabel, missing: true };
+  });
+}
+
+/** The entries as one line of text. */
+export function pinConnectionsText(entries: readonly PinConnectionEntry[]): string {
+  return entries.map((entry) => entry.label).join(" · ");
+}

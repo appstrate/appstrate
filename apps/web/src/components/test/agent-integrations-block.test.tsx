@@ -14,6 +14,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { components } from "../../api/schema";
+import type { EditorPin } from "../integration-detail/use-pin-editor.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -28,10 +29,12 @@ const { $api, client } = await import("../../api/client.ts");
 const { useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
 const { useResetSpacePins } = await import("../../hooks/use-org-integration-pins.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
+const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
+const { toast } = await import("sonner");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
@@ -437,7 +440,16 @@ function renderAs(
     active?: boolean;
     pins?: IntegrationPin[];
     /** The rows of « Tous les espaces », with the organization's pins read. */
-    organization?: { canWrite: boolean; pins: unknown[] };
+    organization?: {
+      canWrite: boolean;
+      pins: unknown[];
+      /** The organization's pins read fails with this instead. */
+      error?: InstanceType<typeof ApiError>;
+      /** The organization's integration index (Gmail, authenticated, by default). */
+      index?: unknown[];
+    };
+    /** The working space's own detail of Gmail. */
+    detail?: Record<string, unknown>;
   } = {},
 ): string {
   const qc = new QueryClient();
@@ -479,18 +491,36 @@ function renderAs(
         manifest: { display_name: "Gmail", auths: { oauth: { type: "oauth2" } } },
         auths: [],
         active: opts.active ?? true,
+        ...opts.detail,
       },
     ],
   );
   const list = (data: unknown[]) => ({ object: "list", data, hasMore: false });
   qc.setQueryData(key("/api/integrations/{packageId}/pins", integration), list(opts.pins ?? []));
+  const orgPinsKey = key("/api/org-integrations/{scope}/{name}/pins", {
+    path: { scope: "@acme", name: "gmail" },
+    query: { agent_package_id: AGENT },
+    header: { "X-Org-Id": ORG },
+  });
+  if (opts.organization?.error) {
+    // The refusal as it settled: this render does not ask again.
+    qc.setDefaultOptions({ queries: { retryOnMount: false } });
+    const query = qc.getQueryCache().build(qc, { queryKey: orgPinsKey });
+    query.setState({
+      ...query.state,
+      status: "error",
+      fetchStatus: "idle",
+      error: opts.organization.error,
+    });
+  } else {
+    qc.setQueryData(orgPinsKey, {
+      pins: opts.organization?.pins ?? [],
+      connections: [ORG_CONNECTION],
+    });
+  }
   qc.setQueryData(
-    key("/api/org-integrations/{scope}/{name}/pins", {
-      path: { scope: "@acme", name: "gmail" },
-      query: { agent_package_id: AGENT },
-      header: { "X-Org-Id": ORG },
-    }),
-    { pins: opts.organization?.pins ?? [], connections: [ORG_CONNECTION] },
+    packageKeys.list("integrations", ORG, ACROSS_SPACES),
+    opts.organization?.index ?? [{ id: GMAIL, name: "Gmail", authenticated: true }],
   );
   qc.setQueryData(key("/api/integrations/{packageId}/connections", integration), list([]));
   qc.setQueryData(
@@ -565,13 +595,13 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
 
   const t = (key: string) => i18n.t(`agents:${key}`);
   function actionsFor(
-    pin: IntegrationPin | undefined,
-    opts: { active?: boolean; loaded?: boolean } = {},
+    pin: EditorPin | undefined,
+    opts: { active?: boolean; loaded?: boolean; level?: "space" | "organization" } = {},
   ) {
     const added: (string | undefined)[] = [];
-    const edited: IntegrationPin[] = [];
-    const overridden: IntegrationPin[] = [];
-    const removed: IntegrationPin[] = [];
+    const edited: EditorPin[] = [];
+    const overridden: EditorPin[] = [];
+    const removed: EditorPin[] = [];
     const loaded = opts.loaded ?? true;
     const actions = pinRowActions({
       t,
@@ -580,6 +610,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       pin,
       agentActive: opts.active ?? true,
       editor: {
+        level: opts.level ?? "space",
         add: loaded ? (agent) => added.push(agent) : undefined,
         edit: loaded ? (p) => edited.push(p) : undefined,
         override: loaded ? (p) => overridden.push(p) : undefined,
@@ -748,6 +779,114 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
   });
 });
 
+describe("AgentIntegrationsBlock — an integration the reader holds in no team space", () => {
+  const ADMIN = ["integrations:read", "integrations:configure"];
+
+  it("says so in one muted sentence for a 404, with no menu", () => {
+    const notFound = new ApiError("not_found", "no team space reads it", 404);
+    const html = renderAs(ADMIN, { organization: { canWrite: true, pins: [], error: notFound } });
+    expect(html).toContain('data-testid="organization-pin-no-team-space"');
+    expect(html).toContain("Cette intégration n’est disponible dans aucun espace d’équipe.");
+    expect(html).not.toContain(MENU);
+    expect(html).not.toContain(errorMessage(notFound));
+  });
+
+  it("CONTROL: any other failure is named as an error", () => {
+    const failure = new ApiError("internal_error", "boom", 500);
+    const html = renderAs(ADMIN, { organization: { canWrite: true, pins: [], error: failure } });
+    expect(html).not.toContain('data-testid="organization-pin-no-team-space"');
+    expect(html).toContain(errorMessage(failure));
+  });
+});
+
+describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore the working space", () => {
+  const ADMIN = ["integrations:read", "integrations:configure"];
+  const organization = (index: unknown[]) => ({ canWrite: true, pins: [], index });
+
+  it("names an integration from the organization's index, not the working space's detail", () => {
+    const html = renderAs(ADMIN, {
+      organization: organization([{ id: GMAIL, name: "Gmail Org", authenticated: true }]),
+      detail: { manifest: { display_name: "Gmail Espace", auths: { oauth: { type: "oauth2" } } } },
+    });
+    expect(html).toContain("Gmail Org");
+    expect(html).not.toContain("Gmail Espace");
+    // The access methods are the working space's read: not shown across spaces.
+    expect(html).not.toContain(i18n.t("settings:integration.auth.type.oauth2"));
+  });
+
+  it("has no row for an integration declaring no auths, whatever the working space reads", () => {
+    const html = renderAs(ADMIN, {
+      organization: organization([{ id: GMAIL, name: "Gmail", authenticated: false }]),
+    });
+    expect(html).not.toContain(`integration-row-${GMAIL}`);
+    expect(html).toContain('data-testid="no-connectable-integration"');
+  });
+
+  it("keeps a row, under its id, for an integration the index does not list", () => {
+    const html = renderAs(ADMIN, {
+      organization: organization([]),
+      detail: { manifest: { display_name: "Gmail Espace" } },
+    });
+    expect(html).toContain(`integration-row-${GMAIL}`);
+    expect(html).toContain(`aria-label="Actions pour ${GMAIL}"`);
+    expect(html).not.toContain("Gmail Espace");
+  });
+
+  it("CONTROL: inside a space, the working space's detail decides both", () => {
+    const named = renderAs(ADMIN, {
+      detail: { manifest: { display_name: "Gmail Espace", auths: { oauth: { type: "oauth2" } } } },
+    });
+    expect(named).toContain("Gmail Espace");
+    const open = renderAs(ADMIN, { detail: { manifest: { display_name: "Gmail" } } });
+    expect(open).not.toContain(`integration-row-${GMAIL}`);
+  });
+});
+
+describe("pinRowActions at the organization's level", () => {
+  const t = (key: string) => i18n.t(`agents:${key}`);
+  const orgEditor = (log: string[]) => ({
+    level: "organization" as const,
+    add: (agent?: string) => log.push(`add ${agent}`),
+    edit: () => log.push("edit"),
+    override: () => log.push("override"),
+    remove: () => log.push("remove"),
+  });
+
+  it("sets the organization's connections when it has none for the agent", () => {
+    const log: string[] = [];
+    const actions = pinRowActions({
+      t,
+      integrationId: GMAIL,
+      agentPackageId: AGENT,
+      pin: undefined,
+      agentActive: true,
+      editor: orgEditor(log),
+    });
+    expect(actions.map((a) => a.label)).toEqual(["Définir les connexions de l’organisation"]);
+    actions[0]!.onSelect!();
+    expect(log).toEqual([`add ${AGENT}`]);
+  });
+
+  it("edits or removes the organization's own pin", () => {
+    const log: string[] = [];
+    const actions = pinRowActions({
+      t,
+      integrationId: GMAIL,
+      agentPackageId: AGENT,
+      pin: adminPin({ level: "organization" }),
+      agentActive: true,
+      editor: orgEditor(log),
+    });
+    expect(actions.map((a) => [a.id, a.label, a.destructive === true])).toEqual([
+      ["edit-pin", "Modifier les connexions de l’organisation", false],
+      ["remove-pin", "Retirer les connexions de l’organisation", true],
+    ]);
+    actions[0]!.onSelect!();
+    actions[1]!.onSelect!();
+    expect(log).toEqual(["edit", "remove"]);
+  });
+});
+
 describe("the admin pin inherited from the organization, inside a space", () => {
   it("is marked « Hérité de l’organisation » beside the row's menu", () => {
     const ADMIN = ["integrations:read", "integrations:configure"];
@@ -798,6 +937,28 @@ describe("the organization's pin writes", () => {
       );
     } finally {
       put.mockRestore();
+    }
+  });
+
+  it("« Rétablir » warns of the schedules disabled where it worked, even when a space refuses", async () => {
+    const refusal = new ApiError("forbidden", "no", 403);
+    const del = spyOn(client, "DELETE")
+      .mockResolvedValueOnce({ data: { schedules_disabled_count: 2 } })
+      .mockRejectedValueOnce(refusal)
+      .mockResolvedValueOnce({ data: { schedules_disabled_count: 1 } });
+    const warning = spyOn(toast, "warning");
+    try {
+      const reset = captured(() => useResetSpacePins(GMAIL, AGENT));
+      reset.reset(["spc_b", "spc_c", "spc_d"]);
+      await Bun.sleep(10);
+      // Every space is asked, the refusal in the middle included.
+      expect(del.mock.calls).toHaveLength(3);
+      expect(warning.mock.calls).toEqual([
+        [i18n.t("agents:schedule.disabledUnnamed", { count: 3 })],
+      ]);
+    } finally {
+      del.mockRestore();
+      warning.mockRestore();
     }
   });
 

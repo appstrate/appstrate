@@ -22,3 +22,23 @@ export function spacePinResetRequests(
     ...spaceHeader(spaceId),
   }));
 }
+
+/**
+ * The answers of {@link spacePinResetRequests}: the schedules disabled across the spaces that
+ * answered, and the first refusal, if any.
+ */
+export function settledPinResets(
+  results: readonly PromiseSettledResult<{ data?: { schedules_disabled_count: number } }>[],
+): { disabled: number; rejected: PromiseRejectedResult | undefined } {
+  return {
+    disabled: results.reduce(
+      (sum, result) =>
+        sum +
+        (result.status === "fulfilled" ? (result.value.data?.schedules_disabled_count ?? 0) : 0),
+      0,
+    ),
+    rejected: results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    ),
+  };
+}

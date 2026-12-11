@@ -160,7 +160,7 @@ describe("the connection rules of each space", () => {
     const html = renderSection(false, undefined, { overview: true });
     expect(html).toContain(t("integration.config.connectionRulesPerSpace"));
     // An agent's specific connections are the organization's, set in the agent's settings.
-    expect(t("integration.config.connectionRulesPerSpace")).toContain("paramètres de l’agent");
+    expect(html).toContain("paramètres de l’agent");
     expect(html).not.toContain('data-testid="org-default-section"');
     expect(html).not.toContain('data-testid="pin-management-section"');
   });

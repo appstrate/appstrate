@@ -3,28 +3,29 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { orgPinRequest, spacePinResetRequests } from "../lib/org-pin-requests";
+import { orgPinRequest, settledPinResets, spacePinResetRequests } from "../lib/org-pin-requests";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { warnSchedulesDisabled } from "./use-schedules";
 
 /**
  * The organization's admin pins of an integration (only `agentPackageId`'s when given), each with
- * the team spaces whose own pin replaces it, and the connections a pin may name.
+ * the team spaces whose own pin replaces it, and the connections a pin may name. No read without
+ * `integrationId`; a 404 when the integration is readable in none of the caller's team spaces.
  */
-export function useOrgIntegrationPins(integrationId: string, agentPackageId?: string) {
+export function useOrgIntegrationPins(integrationId: string | undefined, agentPackageId?: string) {
   const scope = useOrgOnlyScope();
   return $api.useQuery(
     "get",
     "/api/org-integrations/{scope}/{name}/pins",
     {
       params: {
-        path: splitPackageRef(integrationId),
+        path: splitPackageRef(integrationId ?? ""),
         query: { agent_package_id: agentPackageId },
         header: scope.header,
       },
     },
-    { enabled: scope.enabled },
+    { enabled: scope.enabled && !!integrationId },
   );
 }
 
@@ -55,18 +56,17 @@ export function useDeleteOrgIntegrationPin(integrationId: string) {
 export function useResetSpacePins(integrationId: string, agentPackageId: string) {
   const qc = useQueryClient();
   const mutation = useMutation({
-    mutationFn: (spaceIds: readonly string[]) =>
-      Promise.all(
-        spacePinResetRequests(integrationId, agentPackageId, spaceIds).map((request) =>
-          client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", request),
+    // Every space answers: the schedules disabled where it worked are said, then a failure is toasted.
+    mutationFn: async (spaceIds: readonly string[]) => {
+      const { disabled, rejected } = settledPinResets(
+        await Promise.allSettled(
+          spacePinResetRequests(integrationId, agentPackageId, spaceIds).map((request) =>
+            client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", request),
+          ),
         ),
-      ),
-    onSuccess: (responses) => {
-      const disabled = responses.reduce(
-        (sum, { data }) => sum + (data?.schedules_disabled_count ?? 0),
-        0,
       );
       if (disabled > 0) warnSchedulesDisabled(qc, disabled);
+      if (rejected) throw rejected.reason;
     },
     // A partial failure still changed the spaces that answered.
     onSettled: () => invalidateIntegrationQueries(qc),
