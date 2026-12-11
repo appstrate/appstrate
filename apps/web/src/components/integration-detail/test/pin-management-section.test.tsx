@@ -252,6 +252,21 @@ describe("the pins table", () => {
     );
   });
 
+  it("with no authentication method left, lists only the space's own pins, none to add", () => {
+    const section = (pins: IntegrationPin[]) =>
+      renderInSpace(<PinManagementSection packageId={GMAIL} existingOnly />, {
+        pins,
+        connections: [WEB_CONNECTION],
+      });
+    const own = pin({ agent_package_id: "@acme/triage" });
+    const html = section([pin({ level: "organization" }), own]);
+    expect(html).toContain("Triage");
+    expect(html).not.toContain("pin-inherited-@acme/ops");
+    expect(html).not.toContain('data-testid="pin-add"');
+    // Only an inherited pin: nothing to show, the section is gone.
+    expect(section([pin({ level: "organization" })])).toBe("");
+  });
+
   it("offers no edit until the connections load", () => {
     const { columns } = pinColumns({ loaded: false });
     const edit = menuOf(columns, pin())[0]!;

@@ -26,7 +26,7 @@ import { errorMessage } from "../../lib/mutation-error";
 import type { ConnectionSet } from "../../lib/connection-set";
 import { ItemList } from "../item-list";
 import { ErrorState } from "../page-states";
-import { SettingsSkeleton } from "../loading-skeletons";
+import { Waiting } from "../loading-skeletons";
 import { TableRowActions } from "../table-row-actions";
 import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
 import { InheritedBadge } from "../integration-detail/inherited-badge";
@@ -218,7 +218,35 @@ function OrganizationIntegrationRows({
 }: AgentIntegrationsBlockProps & { organization: OrganizationRows }) {
   const { t } = useTranslation("agents");
   const index = usePackageList("integration", true);
-  if (index.isLoading) return <SettingsSkeleton rows={Math.max(entries.length, 1)} />;
+  if (index.isLoading) {
+    return entries.length === 0 ? (
+      empty
+    ) : (
+      <section aria-label={t("detail.connectionsTable.label")}>
+        <Waiting>
+          <ItemList
+            items={entries}
+            itemKey={(entry) => entry.id}
+            renderItem={(entry) => (
+              <IntegrationCard
+                packageId={entry.id}
+                identity={
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <Skeleton className="h-4 w-40" />
+                    <Skeleton className="h-3 w-56 max-w-full" />
+                  </div>
+                }
+                actions={organization.canWrite && <Skeleton className="size-7 rounded-md" />}
+                label={t("detail.connectionsTable.organizationConnections")}
+              >
+                <Skeleton className="h-4 w-48 max-w-full" />
+              </IntegrationCard>
+            )}
+          />
+        </Waiting>
+      </section>
+    );
+  }
   if (index.error) return <ErrorState error={index.error} compact />;
   const byId = new Map(index.data?.map((item) => [item.id, item]));
   const rows = entries.flatMap((entry) => {

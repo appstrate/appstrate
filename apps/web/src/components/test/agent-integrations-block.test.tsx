@@ -935,10 +935,14 @@ describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore t
     expect(html).not.toContain("Gmail Espace");
   });
 
-  it("draws the section's skeleton while the index loads, no row under a raw id", () => {
+  it("draws one card skeleton per integration while the index loads, no raw id shown", () => {
     const html = renderAs(ADMIN, { organization: organization("loading") });
     expect(html).toContain("animate-pulse");
-    expect(html).not.toContain(`integration-row-${GMAIL}`);
+    expect(html).toContain(`data-testid="integration-row-${GMAIL}"`);
+    expect(html).toContain("rounded-lg border");
+    expect(html).toContain(i18n.t("agents:detail.connectionsTable.organizationConnections"));
+    expect(html).not.toContain(`title="${GMAIL}"`);
+    expect(html).not.toContain("h-10 w-full max-w-md");
   });
 
   it("names a failed index read, no row under a raw id", () => {

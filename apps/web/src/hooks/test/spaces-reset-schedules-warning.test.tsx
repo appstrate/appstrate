@@ -31,11 +31,34 @@ await i18nModule.default.changeLanguage("fr");
 const INTEGRATION = "@acme/gmail";
 const AGENT = "@acme/mailer";
 
+const CONNECTION = "11111111-1111-4111-8111-111111111111";
+
+/** The organization's read as the server answers a reset: the view, then `schedules_disabled_count`. */
+function view(flag: "allow_additional_connections" | "enforce") {
+  return {
+    connection_ids: [CONNECTION],
+    [flag]: false,
+    overrides: [
+      {
+        id: "spc_a",
+        name: "Équipe A",
+        value: { connection_ids: [], [flag]: false },
+        can_reset: true,
+      },
+    ],
+    connections: [{ id: CONNECTION, label: "Équipe", owner_name: null }],
+  };
+}
+
 let answered = 0;
+let answeredView: ReturnType<typeof view> = view("enforce");
 const posted: unknown[][] = [];
 const post = spyOn(client, "POST").mockImplementation((async (path: string, init: unknown) => {
   posted.push([path, init]);
-  return { data: { schedules_disabled_count: answered }, response: new Response() };
+  return {
+    data: { ...answeredView, schedules_disabled_count: answered },
+    response: new Response(),
+  };
 }) as never);
 const warned = spyOn(toast, "warning").mockImplementation(() => 0);
 afterAll(() => {
@@ -59,16 +82,24 @@ async function resetSpaces(useReset: () => OverridesReset, spaceIds: readonly st
   };
   while (!settled()) await Bun.sleep(1);
   expect(qc.getMutationCache().getAll()[0]!.state.status).toBe("success");
+  return qc;
 }
 
 const GMAIL = { scope: "@acme", name: "gmail" };
 const RESETS = [
-  ["the default", () => useResetOrgDefaultSpaces(INTEGRATION), "/default/reset", GMAIL],
+  [
+    "the default",
+    () => useResetOrgDefaultSpaces(INTEGRATION),
+    "/default/reset",
+    GMAIL,
+    view("enforce"),
+  ],
   [
     "a pin",
     () => useResetOrgPinSpaces(INTEGRATION, AGENT),
     "/pins/{agentPackageId}/reset",
     { ...GMAIL, agentPackageId: AGENT },
+    view("allow_additional_connections"),
   ],
 ] as const;
 
@@ -78,7 +109,7 @@ beforeEach(() => {
 });
 
 describe("returning spaces to the organization's setting", () => {
-  for (const [what, useReset, door, path] of RESETS) {
+  for (const [what, useReset, door, path, read] of RESETS) {
     it(`sends the spaces of a reset of ${what} in one request, and warns about the schedules it disabled`, async () => {
       answered = 2;
       await resetSpaces(useReset, ["spc_a", "spc_b"]);
@@ -92,6 +123,17 @@ describe("returning spaces to the organization's setting", () => {
       expect(warned.mock.calls[0]![0]).toBe(
         i18nModule.default.t("agents:schedule.disabledUnnamed", { count: 2 }),
       );
+    });
+
+    it(`writes the answered view of ${what} into the organization's cached read`, async () => {
+      answered = 1;
+      answeredView = read;
+      const qc = await resetSpaces(useReset, ["spc_a"]);
+      const cached = qc
+        .getQueryCache()
+        .getAll()
+        .filter((query) => query.state.data !== undefined);
+      expect(cached.map((query) => query.state.data)).toEqual([read]);
     });
 
     it(`says nothing when a reset of ${what} disabled none`, async () => {
