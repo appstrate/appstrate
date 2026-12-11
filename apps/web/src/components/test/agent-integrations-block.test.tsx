@@ -861,6 +861,9 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
     expect(html).toContain(t("detail.connectionsTable.organizationConnections"));
     expect(html).not.toContain(t("detail.connectionsTable.account"));
     expect(html).toContain(`aria-label="${MENU}"`);
+    expect(atOrganization(imposed)).toContain(
+      settings("integration.admin.pinManagement.modeExact"),
+    );
   });
 
   it("says none is set when the organization pins nothing", () => {

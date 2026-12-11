@@ -28,7 +28,12 @@ import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
 import type { ReachAccess } from "../lib/reach-axes";
-import { orgIntegrationRequest, orgPinRequest } from "../lib/org-integration-requests";
+import {
+  orgDefaultRead,
+  orgIntegrationRequest,
+  orgPinRead,
+  orgPinRequest,
+} from "../lib/org-integration-requests";
 import type { SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
@@ -93,8 +98,8 @@ export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey
       return (
         path.startsWith("/api/integrations") ||
         // The organization's pin and default list the spaces whose own replaces them.
-        path === "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}" ||
-        path === "/api/org-integrations/{scope}/{name}/default" ||
+        path === ORG_PIN ||
+        path === ORG_DEFAULT ||
         path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
@@ -103,6 +108,25 @@ export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey
       );
     },
   });
+}
+
+export const ORG_PIN = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
+export const ORG_DEFAULT = "/api/org-integrations/{scope}/{name}/default";
+
+/**
+ * Settles a governance write: warns about the schedules it disabled, and refreshes the integration
+ * reads but `orgRead`, the organization's read its answer is (an org write, delete or reset
+ * answers it), written into its cache.
+ */
+export function settleGovernanceWrite(
+  qc: QueryClient,
+  answer: { schedules_disabled_count?: number },
+  orgRead?: QueryKey,
+): Promise<void> {
+  const { schedules_disabled_count: disabledCount = 0, ...view } = answer;
+  if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
+  if (orgRead) qc.setQueryData(orgRead, view);
+  return invalidateIntegrationQueries(qc, orgRead);
 }
 
 // ─────────────────────────────────────────────
@@ -829,6 +853,7 @@ export function useUpdateIntegrationSettings() {
 /** Writes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
 export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
+  const { header } = useOrgOnlyScope();
   // The body is the WHOLE pin, its set and its additions flag (built by `pinDraftVerdict`): this write
   // replaces both, an absent flag closing the pin.
   return useMutation({
@@ -841,40 +866,47 @@ export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
       agentPackageId: string;
       body: AdminPinBody;
     }) => {
-      if (level === "organization") {
-        await client.PUT("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
-          ...orgPinRequest(packageId, agentPackageId),
-          body,
-        });
-      } else {
+      // Admin pins top the resolver cascade: every readiness verdict moves with them.
+      if (level === "space") {
         await client.PUT("/api/integrations/{packageId}/pins/{agentPackageId}", {
           params: { path: { packageId, agentPackageId } },
           body,
         });
+        return invalidateIntegrationQueries(qc);
       }
+      const answer = await client.PUT(ORG_PIN, {
+        ...orgPinRequest(packageId, agentPackageId),
+        body,
+      });
+      const read = orgPinRead(packageId, agentPackageId, header);
+      return settleGovernanceWrite(
+        qc,
+        answer.data!,
+        $api.queryOptions("get", ORG_PIN, read).queryKey,
+      );
     },
-    // Admin pins top the resolver cascade: every readiness verdict moves with them.
-    onSuccess: () => invalidateIntegrationQueries(qc),
   });
 }
 
 /** Removes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
 export function useDeleteAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
+  const { header } = useOrgOnlyScope();
   return useMutation({
-    mutationFn: async (agentPackageId: string) =>
-      (level === "organization"
-        ? await client.DELETE(
-            "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
-            orgPinRequest(packageId, agentPackageId),
-          )
-        : await client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", {
-            params: { path: { packageId, agentPackageId } },
-          })
-      ).data!,
-    onSuccess: ({ schedules_disabled_count: disabledCount }) => {
-      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
-      void invalidateIntegrationQueries(qc);
+    mutationFn: async (agentPackageId: string) => {
+      if (level === "space") {
+        const answer = await client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", {
+          params: { path: { packageId, agentPackageId } },
+        });
+        return settleGovernanceWrite(qc, answer.data!);
+      }
+      const answer = await client.DELETE(ORG_PIN, orgPinRequest(packageId, agentPackageId));
+      const read = orgPinRead(packageId, agentPackageId, header);
+      return settleGovernanceWrite(
+        qc,
+        answer.data!,
+        $api.queryOptions("get", ORG_PIN, read).queryKey,
+      );
     },
   });
 }
@@ -904,24 +936,29 @@ export function useSpaceIntegrationDefault(packageId: string | undefined) {
  */
 export function useSaveIntegrationDefault(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
+  const { header } = useOrgOnlyScope();
   return useMutation({
+    // An enforced default turned soft, or removed, disables the schedules that only narrowed it;
+    // agent-page picker verdicts depend on the default.
     mutationFn: async (body: StoredDefault | null) => {
-      if (level === "organization") {
-        const path = "/api/org-integrations/{scope}/{name}/default";
-        const init = orgIntegrationRequest(packageId);
-        return (await (body ? client.PUT(path, { ...init, body }) : client.DELETE(path, init)))
-          .data;
+      if (level === "space") {
+        const path = "/api/integrations/{packageId}/default";
+        const init = { params: { path: { packageId } } };
+        const answer = await (body
+          ? client.PUT(path, { ...init, body })
+          : client.DELETE(path, init));
+        return settleGovernanceWrite(qc, answer.data!);
       }
-      const path = "/api/integrations/{packageId}/default";
-      const init = { params: { path: { packageId } } };
-      return (await (body ? client.PUT(path, { ...init, body }) : client.DELETE(path, init))).data;
-    },
-    onSuccess: (answer) => {
-      // An enforced default turned soft, or removed, disables the schedules that only narrowed it.
-      const disabledCount = answer?.schedules_disabled_count ?? 0;
-      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
-      // Agent-page picker verdicts depend on the default.
-      void invalidateIntegrationQueries(qc);
+      const init = orgIntegrationRequest(packageId);
+      const answer = await (body
+        ? client.PUT(ORG_DEFAULT, { ...init, body })
+        : client.DELETE(ORG_DEFAULT, init));
+      const read = orgDefaultRead(packageId, header);
+      return settleGovernanceWrite(
+        qc,
+        answer.data!,
+        $api.queryOptions("get", ORG_DEFAULT, read).queryKey,
+      );
     },
   });
 }

@@ -8,7 +8,11 @@ import { OverridesPill } from "../settings/overrides-pill";
 import { PinConnectionNames } from "../integration-detail/pin-connection-names";
 import { useOrgIntegrationPin, useResetOrgPinSpaces } from "../../hooks/use-org-integrations";
 import { PIN_MODE_KEYS, orgPinOf, pinMode } from "../../lib/admin-pin-payload";
-import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
+import {
+  pinConnectionEntries,
+  pinConnectionsText,
+  type PinConnectionEntry,
+} from "../../lib/connection-set";
 import { sameSet } from "../../lib/strings";
 
 /**
@@ -38,31 +42,27 @@ export function OrganizationPinSummary({
   }
   if (!data) return null;
   const pin = orgPinOf(data);
-  const noConnection = t("integration.admin.pinManagement.noConnection");
   const none = t("integration.admin.orgPin.none");
-  const describe = (set: AdminPinValue, missing: string) => {
-    const names =
-      set.connection_ids.length === 0
-        ? noConnection
-        : pinConnectionsText(pinConnectionEntries(set.connection_ids, data.connections, missing));
-    return set.allow_additional_connections ? `${names} · ${t(PIN_MODE_KEYS.plus)}` : names;
-  };
+  const unavailable = t("integration.admin.unavailableConnection");
+  /** A pin's connections, or « Aucune connexion ». */
+  const names = (set: AdminPinValue, missing: string): PinConnectionEntry[] =>
+    set.connection_ids.length === 0
+      ? [{ id: "none", label: t("integration.admin.pinManagement.noConnection"), missing: false }]
+      : pinConnectionEntries(set.connection_ids, data.connections, missing);
+  /** One line for the pill: the names, then « Toute connexion en plus » when open. */
+  const describe = (set: AdminPinValue, missing: string) =>
+    pinConnectionsText([
+      ...names(set, missing),
+      ...(set.allow_additional_connections
+        ? [{ id: "plus", label: t(PIN_MODE_KEYS.plus), missing: false }]
+        : []),
+    ]);
   return (
     <div className="flex min-w-0 flex-col gap-1.5" data-testid="organization-pin">
       {pin ? (
         <>
           <p className="text-sm break-words">
-            {pin.connection_ids.length === 0 ? (
-              noConnection
-            ) : (
-              <PinConnectionNames
-                entries={pinConnectionEntries(
-                  pin.connection_ids,
-                  data.connections,
-                  t("integration.admin.unavailableConnection"),
-                )}
-              />
-            )}
+            <PinConnectionNames entries={names(pin, unavailable)} />
           </p>
           <p className="text-muted-foreground text-xs">{t(PIN_MODE_KEYS[pinMode(pin)])}</p>
         </>
@@ -78,7 +78,7 @@ export function OrganizationPinSummary({
             overrides={data.overrides}
             organization={{
               value: pin,
-              label: pin ? describe(pin, t("integration.admin.unavailableConnection")) : none,
+              label: pin ? describe(pin, unavailable) : none,
             }}
             // A space's own pin may name a connection shared with that space alone.
             format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}

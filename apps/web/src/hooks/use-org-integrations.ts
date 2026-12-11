@@ -4,14 +4,15 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/
 import type { OrgIntegrationDefaultView, OrgIntegrationPinView } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { nullOn404 } from "../api/errors";
-import { orgIntegrationRequest, orgPinRequest } from "../lib/org-integration-requests";
+import {
+  orgDefaultRead,
+  orgIntegrationRequest,
+  orgPinRead,
+  orgPinRequest,
+} from "../lib/org-integration-requests";
 import { spacesResetBody, type OverridesReset } from "../lib/setting-level";
-import { invalidateIntegrationQueries } from "./use-integrations";
+import { ORG_DEFAULT, ORG_PIN, settleGovernanceWrite } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
-import { warnSchedulesDisabled } from "./use-schedules";
-
-const PIN = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
-const DEFAULT = "/api/org-integrations/{scope}/{name}/default";
 
 /**
  * The organization's admin pin of an agent for an integration (`connection_ids: null`: none), the
@@ -20,24 +21,14 @@ const DEFAULT = "/api/org-integrations/{scope}/{name}/default";
  */
 export function useOrgIntegrationPin(integrationId: string, agentPackageId: string) {
   const scope = useOrgOnlyScope();
-  const init = pinInit(integrationId, agentPackageId, scope.header);
+  const init = orgPinRead(integrationId, agentPackageId, scope.header);
   return useQuery({
     // The generated key (the answer is `null` on a 404), so the pins' path invalidation reaches it.
-    queryKey: [...$api.queryOptions("get", PIN, init).queryKey],
+    queryKey: [...$api.queryOptions("get", ORG_PIN, init).queryKey],
     enabled: scope.enabled,
     queryFn: ({ signal }): Promise<OrgIntegrationPinView | null> =>
-      nullOn404(async () => (await client.GET(PIN, { ...init, signal })).data),
+      nullOn404(async () => (await client.GET(ORG_PIN, { ...init, signal })).data),
   });
-}
-
-type OrgHeader = ReturnType<typeof useOrgOnlyScope>["header"];
-
-function pinInit(integrationId: string, agentPackageId: string, header: OrgHeader) {
-  return { params: { ...orgPinRequest(integrationId, agentPackageId).params, header } };
-}
-
-function defaultInit(integrationId: string, header: OrgHeader) {
-  return { params: { ...orgIntegrationRequest(integrationId).params, header } };
 }
 
 /**
@@ -47,12 +38,12 @@ function defaultInit(integrationId: string, header: OrgHeader) {
  */
 export function useOrgIntegrationDefault(integrationId: string, enabled = true) {
   const scope = useOrgOnlyScope();
-  const init = defaultInit(integrationId, scope.header);
+  const init = orgDefaultRead(integrationId, scope.header);
   return useQuery({
-    queryKey: [...$api.queryOptions("get", DEFAULT, init).queryKey],
+    queryKey: [...$api.queryOptions("get", ORG_DEFAULT, init).queryKey],
     enabled: enabled && scope.enabled,
     queryFn: ({ signal }): Promise<OrgIntegrationDefaultView | null> =>
-      nullOn404(async () => (await client.GET(DEFAULT, { ...init, signal })).data),
+      nullOn404(async () => (await client.GET(ORG_DEFAULT, { ...init, signal })).data),
   });
 }
 
@@ -69,11 +60,7 @@ function useSpacesReset<View>(
   const qc = useQueryClient();
   const mutation = useMutation({
     mutationFn: post,
-    onSuccess: ({ schedules_disabled_count: disabledCount, ...view }) => {
-      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
-      qc.setQueryData(readKey, view);
-      return invalidateIntegrationQueries(qc, readKey);
-    },
+    onSuccess: (answer) => settleGovernanceWrite(qc, answer, readKey),
   });
   return {
     pendingIds: mutation.isPending ? (mutation.variables ?? []) : null,
@@ -85,7 +72,7 @@ function useSpacesReset<View>(
 export function useResetOrgPinSpaces(integrationId: string, agentPackageId: string) {
   const { header } = useOrgOnlyScope();
   return useSpacesReset(
-    $api.queryOptions("get", PIN, pinInit(integrationId, agentPackageId, header)).queryKey,
+    $api.queryOptions("get", ORG_PIN, orgPinRead(integrationId, agentPackageId, header)).queryKey,
     async (spaceIds) =>
       (
         await client.POST("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset", {
@@ -100,7 +87,7 @@ export function useResetOrgPinSpaces(integrationId: string, agentPackageId: stri
 export function useResetOrgDefaultSpaces(integrationId: string) {
   const { header } = useOrgOnlyScope();
   return useSpacesReset(
-    $api.queryOptions("get", DEFAULT, defaultInit(integrationId, header)).queryKey,
+    $api.queryOptions("get", ORG_DEFAULT, orgDefaultRead(integrationId, header)).queryKey,
     async (spaceIds) =>
       (
         await client.POST("/api/org-integrations/{scope}/{name}/default/reset", {
