@@ -52,7 +52,7 @@ const ORGANIZATION_BLOCK = {
 
 export const connectionAccessOperation = {
   description:
-    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. A `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
+    "Owner only. Replaces the whole access of the connection in one transaction (RFC 9110 PUT: both fields are required, the body is the complete state): `all_team_spaces` or the team spaces shared one by one (`space_ids`, sorted and unique). The two never stand together: `space_ids` must be empty while `all_team_spaces` is true (400 `validation_failed` on `space_ids`), and turning the flag on withdraws every share, those the credential cannot name included. With the flag off, a share the credential cannot name, such as one in a space outside its binding, is outside what the body can say and stays. Turning `all_team_spaces` on requires an org-scoped member connection, a user principal, the organization owner/admin role and integrations:connect plus integrations:configure within the credential ceiling: it reaches every current team space and every future one (including personal spaces converted to teams). Turning it off narrows the owner's own consent and needs none of these: it leaves only `space_ids`; it is refused with 409 `connection_pinned` while an organization pin or the organization's default names the connection, whatever `space_ids` keeps. Each space added to `space_ids` needs what `PUT .../shares/{spaceId}` needs (a team space of the organization the owner reaches and the connection can serve, integrations:connect there, and integrations:configure where the integration blocks user connections). A space the change stops serving is refused with 409 `connection_pinned` while an admin pin or an org default of it names the connection; other actors' enabled schedules of that space naming it are disabled (`disabled_reason: connection_unshared`, jobs removed), and so are the owner's own, with the connection dropped from the owner's member pins there, when the owner's own use no longer reaches it there either. A connection never reaches a personal space through a team it is shared with: personal spaces stay isolated. A `space_ids` entry that names a space the organization does not hold or the credential cannot name is a 404, one that names a personal space is `400 validation_failed` with a `space_ids[i]` problem coded `personal_space` (the same answers as the package and OAuth client doors). Idempotent: an identical body writes and audits nothing. Audited as `integration.connection.access_changed` in the connection's own space, or in the organization for an org-scoped connection (`after.leftSpaceIds`, `after.enteredSpaceIds`, and `after.disabledScheduleIds` when schedules were disabled), plus one `integration.connection.space_entered` / `space_left` in each space it began or stopped serving. Policy changes serialize on the organization row. Answers the access as stored; `space_ids` names only the spaces the credential can see.",
   requestBody: {
     required: true,
     content: {
@@ -84,7 +84,7 @@ export const connectionAccessOperation = {
     },
     "409": {
       description:
-        "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
+        "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection, or an organization pin or the organization's default names it while `all_team_spaces` turns off; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
       headers: STD_RESPONSE_HEADERS,
       content: {
         "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
@@ -237,7 +237,7 @@ export const connectionIdSetJsonSchema = {
 } as const;
 
 /** The org default's set: never empty — none for every agent of the space is deactivation. */
-const orgDefaultConnectionIdSetJsonSchema = {
+export const orgDefaultConnectionIdSetJsonSchema = {
   ...connectionIdSetJsonSchema,
   minItems: 1,
   description:
@@ -245,7 +245,7 @@ const orgDefaultConnectionIdSetJsonSchema = {
 } as const;
 
 /** How many schedules a governance write or removal disabled. */
-const schedulesDisabledCountSchema = {
+export const schedulesDisabledCountSchema = {
   type: "integer",
   minimum: 0,
   description:
@@ -264,11 +264,46 @@ export const namingLayerRemovalEffect =
   "The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits.";
 
 /** The schedules removing an imposed floor disables, beyond {@link namingLayerRemovalEffect}. */
-const floorRemovalEffect =
+export const floorRemovalEffect =
   "Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone.";
 
+/** The body of an admin pin write, the space's or the organization's. */
+export const setPinRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["connection_ids"],
+        properties: {
+          connection_ids: {
+            ...connectionIdSetJsonSchema,
+            description:
+              "The WHOLE pinned set, in the order the run binds it — this write replaces it; `[]` pins none (see the set schema). Each connection must belong to this integration and be shared, by the member who owns it, wherever the pin binds (see the operation).",
+          },
+          allow_additional_connections: {
+            type: "boolean",
+            default: false,
+            description:
+              "Whether the run's selection may add to the pinned set. The write replaces it too: absent is `false`, whatever was stored. Refused over `[]` (an empty floor imposes nothing to add to), and while a space where the pin binds enforces a default for this integration (an enforced default is always closed).",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** What deleting a team space's own admin pin does where the organization pins the agent. */
+const inheritedPinReturn =
+  "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 `connection_additions_conflict` when the organization's pin is open and the space enforces a default and runs the agent.";
+
+/** What deleting a team space's own default does where the organization sets one. */
+const inheritedDefaultReturn =
+  "In a team space where the organization sets a default for this integration, the space returns to it instead: the member pins are deleted when either default is enforced, the schedules it names stay enabled, only those strictly narrowing an enforced floor the organization's soft default does not keep are disabled, and it is refused with 409 `connection_additions_conflict` when the organization's default is enforced and an admin pin in force there, of an agent active there, is open to additions.";
+
 /** The member pins a governance write or removal deletes — stated in full on `upsertIntegrationPin` only. */
-const memberPinPurgeRule =
+export const memberPinPurgeRule =
   "A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
 
 /** The pointer the other governance operations carry to {@link memberPinPurgeRule}. */
@@ -283,7 +318,7 @@ export const droppedPinEffect =
 export const connectionSetRefusals = `more than ${MAX_CONNECTIONS_PER_INTEGRATION} ids, or a repeated id (compared case-insensitively)`;
 
 /** {@link connectionSetRefusals} on an org-default write. */
-const orgDefaultSetRefusals = `an empty set, ${connectionSetRefusals}`;
+export const orgDefaultSetRefusals = `an empty set, ${connectionSetRefusals}`;
 
 export const lockedBySchema = {
   type: ["string", "null"],
@@ -292,27 +327,64 @@ export const lockedBySchema = {
     "What binds this connection for every member of the space: `admin_pin` when an admin pin names it (takes precedence), `org_default` when an org default does; null when unlocked. While locked, unsharing or deleting it is refused with 409 `connection_pinned` until an admin removes it from the pin or default.",
 } as const;
 
-// The org default is keyed by (space, integration) ONLY — one set per
+// The default is keyed by (space, integration) ONLY — one set per
 // integration, NOT one per (integration, auth_key): a set may mix auths, and
 // PUT replaces it wholesale.
-const integrationOrgDefaultSchema = {
+/** The body of a default write, the space's or the organization's. */
+export const setDefaultRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        // `enforce` carries a server-side default (`false`), so it is
+        // optional on the wire — the `default` beside it said as much.
+        required: ["connection_ids"],
+        properties: {
+          connection_ids: {
+            ...orgDefaultConnectionIdSetJsonSchema,
+            description: "The WHOLE default set (1 or more ids) — this write replaces it.",
+          },
+          enforce: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The default in force in a space, and where it is stored. */
+const integrationDefaultSchema = {
   type: "object",
-  required: ["integration_package_id", "connection_ids", "enforce", "createdAt", "updatedAt"],
+  required: [
+    "integration_package_id",
+    "connection_ids",
+    "enforce",
+    "level",
+    "createdAt",
+    "updatedAt",
+  ],
   properties: {
     integration_package_id: { type: "string" },
     connection_ids: orgDefaultConnectionIdSetJsonSchema,
     enforce: { type: "boolean" },
+    level: {
+      type: "string",
+      enum: ["space", "organization"],
+      description:
+        "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.",
+    },
     createdAt: { type: "string", format: "date-time" },
     updatedAt: { type: "string", format: "date-time" },
   },
 } as const;
 
-/** What writing an org default answers: the stored default, and the schedules un-enforcing it disabled. */
-const integrationOrgDefaultWriteSchema = {
+/** What writing a default answers: the stored default, and the schedules un-enforcing it disabled. */
+const integrationDefaultWriteSchema = {
   type: "object",
-  required: [...integrationOrgDefaultSchema.required, "schedules_disabled_count"],
+  required: [...integrationDefaultSchema.required, "schedules_disabled_count"],
   properties: {
-    ...integrationOrgDefaultSchema.properties,
+    ...integrationDefaultSchema.properties,
     schedules_disabled_count: {
       ...schedulesDisabledCountSchema,
       description:
@@ -1162,7 +1234,7 @@ const connectKickoffRelayProperties = {
     type: "string",
     format: "uuid",
     description:
-      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. Omitted, the effective default is used and every member connects through it.",
+      "The OAuth client to connect through, a `client_ref` of `GET .../auths/{authKey}/clients`, instead of the effective default (the space's choice, else the organization's default). Only a caller who manages the OAuth clients of the space may send it: `integrations:configure` there; any other caller, an API key included, gets 403 `oauth_client_choice_forbidden`. The client must be one the space could make its default (a manual client reaching it): 400 `invalid_request` on `client_ref` when it is unknown or out of reach, 409 `system_client_unavailable` for an adopted platform client the deployment no longer provides. An auth whose client the platform registers itself, and an auth acquired by `connect.login`, refuse it with 400. The client bounds where the connection serves: a reconnect through a client that does not reach every space the connection is used in is refused with 409 `client_reach_too_narrow`. While an organization pin or the organization's default names the connection, so is one through a client of the organization off the team axis (`all_team_spaces` false), with an empty `space_ids`: what it misses are the team spaces to come. Omitted, the effective default is used and every member connects through it; a reconnect the default cannot serve (none resolves, or it would be refused) keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.",
   },
 } as const;
 
@@ -1216,7 +1288,7 @@ const CONNECT_LOGIN_502 =
 const UNUSABLE_OAUTH_CLIENT_403 =
   "the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).";
 const NO_USABLE_OAUTH_CLIENT_409 =
-  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect whose client does not reach every space the connection is used in is `client_reach_too_narrow`, whose extension member `space_ids` names those spaces.";
+  "None registered is `oauth_client_not_registered`, whose extension member `system_client_refs` lists the platform clients an administrator can adopt (empty when the deployment offers none); several clients reaching the space and none its default (no choice of its own, no organization default reaching it) is `oauth_client_default_missing`. A reconnect through a client that does not reach every space the connection is used in is `client_reach_too_narrow`; its extension member `space_ids` names those spaces. While an organization pin or the organization's default names the connection, a client of the organization off the team axis (`all_team_spaces` false) is refused the same way, with `space_ids` empty. Without a `client_ref`, a reconnect the default cannot serve keeps the connection's current client when that one serves it, and otherwise answers the default's refusal.";
 const CONNECT_LOGIN_403 = `oauth2 declaring \`connect.login\`: ${UNUSABLE_OAUTH_CLIENT_403}`;
 /** An oauth2 `connect.login` whose chosen OAuth client is gone by the token request, on both connect surfaces. */
 const CONNECT_LOGIN_409 = {
@@ -1541,7 +1613,7 @@ const clientAccessErrors = {
   },
   "409": {
     description:
-      "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching.",
+      "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching, or by an organization pin or the organization's default while `all_team_spaces` goes off.",
     headers: STD_RESPONSE_HEADERS,
     content: problemJson,
   },
@@ -2430,7 +2502,7 @@ export const integrationsPaths = {
         "included (`disabled_reason: connection_out_of_client_reach`, overrides kept), and they leave their " +
         "owner's member pins there (an emptied pin is dropped); refused with 409 " +
         "`connection_pinned` while an admin pin or an org default of such a space names one of " +
-        "them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
+        "them, or while an organization pin or the organization's default names one and `all_team_spaces` goes off, whatever spaces stay chosen, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
         "space with no organization default makes it the default; the organization default narrowed " +
         "is refused with 409 `default_client_in_use` while another client reaches every space, and " +
         "otherwise stops being the default. No space choice is written: a space's default is " +
@@ -2521,7 +2593,7 @@ export const integrationsPaths = {
           required: false,
           schema: { type: "string", format: "uuid" },
           description:
-            "A connection of the caller's to reconnect from this space (`connection_id` of `POST .../connect/session`): only the clients reaching this space and every space the connection is used in are listed — its own space, the team spaces it is shared into (the team axis included), and those where its owner's schedules or member pins name it, of those the ones it still reaches. Any other client would be refused with 409 `client_reach_too_narrow`. 404 for a connection the caller cannot reconnect here.",
+            "A connection of the caller's to reconnect from this space (`connection_id` of `POST .../connect/session`): only the clients reaching this space and every space the connection is used in are listed — its own space, the team spaces it is shared into (the team axis included), and those where its owner's schedules or member pins name it, of those the ones it still reaches. While an organization pin or the organization's default names the connection, only the clients reaching every team space (`all_team_spaces`) are listed. Any other client would be refused with 409 `client_reach_too_narrow`. 404 for a connection the caller cannot reconnect here.",
         },
       ],
       responses: {
@@ -3253,6 +3325,8 @@ export const integrationsPaths = {
       operationId: "listIntegrationPins",
       tags: ["Integrations"],
       summary: "List admin pins for this integration in this space",
+      description:
+        "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`), listed only for an agent placed in this space. A personal space inherits none. A space's own pin carries in `organization` the organization's pin it replaces.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3271,7 +3345,32 @@ export const integrationsPaths = {
                   object: { type: "string", enum: ["list"] },
                   data: {
                     type: "array",
-                    items: { $ref: "#/components/schemas/IntegrationPin" },
+                    items: {
+                      allOf: [
+                        { $ref: "#/components/schemas/IntegrationPin" },
+                        {
+                          type: "object",
+                          required: ["organization"],
+                          properties: {
+                            organization: {
+                              anyOf: [
+                                {
+                                  type: "object",
+                                  required: ["connection_ids", "allow_additional_connections"],
+                                  properties: {
+                                    connection_ids: connectionIdSetJsonSchema,
+                                    allow_additional_connections: { type: "boolean" },
+                                  },
+                                },
+                                { type: "null" },
+                              ],
+                              description:
+                                "The organization's pin of the agent this space's own pin replaces (`level: space` in a team space the organization pins it for); `null` when none does, in a personal space, and on the organization's own pin (`level: organization`).",
+                            },
+                          },
+                        },
+                      ],
+                    },
                   },
                   hasMore: { type: "boolean" },
                 },
@@ -3346,31 +3445,7 @@ export const integrationsPaths = {
         packageIdParam,
         agentPackageIdParam,
       ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              required: ["connection_ids"],
-              properties: {
-                connection_ids: {
-                  ...connectionIdSetJsonSchema,
-                  description:
-                    "The WHOLE pinned set, in the order the run binds it — this write replaces it; `[]` pins none (see the set schema). Each connection must belong to this integration, reach this space and be shared into it by the member who owns it.",
-                },
-                allow_additional_connections: {
-                  type: "boolean",
-                  default: false,
-                  description:
-                    "Whether the run's selection may add to the pinned set. The write replaces it too: absent is `false`, whatever was stored. Refused over `[]` (an empty floor imposes nothing to add to), and while the space enforces a default for this integration (an enforced default is always closed).",
-                },
-              },
-              additionalProperties: false,
-            },
-          },
-        },
-      },
+      requestBody: setPinRequestBody,
       responses: {
         "200": {
           description: "Pinned",
@@ -3405,7 +3480,7 @@ export const integrationsPaths = {
       operationId: "deleteIntegrationPin",
       tags: ["Integrations"],
       summary: "Remove an admin pin (admin)",
-      description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect}`,
+      description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedPinReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3419,12 +3494,18 @@ export const integrationsPaths = {
           content: { "application/json": { schema: namingLayerRemovalSchema } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "409": {
+          description:
+            "`connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration and runs the agent.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
       },
     },
   },
   "/api/integrations/{packageId}/default": {
     get: {
-      operationId: "getIntegrationOrgDefault",
+      operationId: "getSpaceIntegrationDefault",
       tags: ["Integrations"],
       summary: "Get the space-wide default connection for this integration",
       description:
@@ -3432,7 +3513,9 @@ export const integrationsPaths = {
         "integration) used by every consuming agent. `enforce: true` locks every member; " +
         "`enforce: false` is overridable by a member pin. Either way the set binds whole: a " +
         "member that is no longer reachable fails the run with `pinned_connection_unavailable` " +
-        "rather than falling through. Returns 204 when unset.",
+        "rather than falling through. Answers the default IN FORCE: in a team space, the space's " +
+        "own, else the organization's (`GET /api/org-integrations/{scope}/{name}/default`), `level` " +
+        "saying which; in a personal space, only its own. Returns 204 when none is in force.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3441,23 +3524,23 @@ export const integrationsPaths = {
       responses: {
         "200": {
           description:
-            "Org default (bare resource — the shape PUT answers, without its `schedules_disabled_count`)",
+            "The default in force (bare resource — the shape PUT answers, without its `schedules_disabled_count`)",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
-              schema: integrationOrgDefaultSchema,
+              schema: integrationDefaultSchema,
             },
           },
         },
         "204": {
-          description: "No org default is set for this integration",
+          description: "No default is in force for this integration in this space",
           headers: STD_RESPONSE_HEADERS,
         },
         "403": { $ref: "#/components/responses/Forbidden" },
       },
     },
     put: {
-      operationId: "upsertIntegrationOrgDefault",
+      operationId: "upsertSpaceIntegrationDefault",
       tags: ["Integrations"],
       summary: "Set the space-wide default connection for this integration (admin)",
       description:
@@ -3467,7 +3550,9 @@ export const integrationsPaths = {
         "the current default rather than adding a second one. Every consuming agent gets the " +
         "default's scopes: bind an agent that needs more to its own connection rather than " +
         "upgrading a default one — a member pin overrides a soft default, and only an admin pin " +
-        "overrides an enforced one. " +
+        "overrides an enforced one. In a team space it replaces the organization's default " +
+        "there, and the write is judged against the default in force before it: the space's own, " +
+        "else the organization's. " +
         memberPinPurgeRef +
         " Writing an enforced default back with `enforce: false` removes the floor it imposed. " +
         floorRemovalEffect +
@@ -3477,32 +3562,12 @@ export const integrationsPaths = {
         { $ref: "#/components/parameters/XSpaceId" },
         packageIdParam,
       ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              // `enforce` carries a server-side default (`false`), so it is
-              // optional on the wire — the `default` beside it said as much.
-              required: ["connection_ids"],
-              properties: {
-                connection_ids: {
-                  ...orgDefaultConnectionIdSetJsonSchema,
-                  description: "The WHOLE default set (1 or more ids) — this write replaces it.",
-                },
-                enforce: { type: "boolean", default: false },
-              },
-              additionalProperties: false,
-            },
-          },
-        },
-      },
+      requestBody: setDefaultRequestBody,
       responses: {
         "200": {
           description: "Default set: the stored default, and how many schedules the write disabled",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: integrationOrgDefaultWriteSchema } },
+          content: { "application/json": { schema: integrationDefaultWriteSchema } },
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
@@ -3516,7 +3581,7 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "`connection_additions_conflict`: `enforce: true` while an admin pin of this integration lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft.",
+            "`connection_additions_conflict`: `enforce: true` while an admin pin in force here (the space's or the organization's) of an agent active here lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -3527,10 +3592,10 @@ export const integrationsPaths = {
       },
     },
     delete: {
-      operationId: "deleteIntegrationOrgDefault",
+      operationId: "deleteSpaceIntegrationDefault",
       tags: ["Integrations"],
       summary: "Remove the space-wide default connection (admin)",
-      description: `Removes the space's default set for this integration, soft or enforced. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect}`,
+      description: `Removes the space's default set for this integration, soft or enforced. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedDefaultReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3543,6 +3608,12 @@ export const integrationsPaths = {
           content: { "application/json": { schema: namingLayerRemovalSchema } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "409": {
+          description:
+            "`connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections.",
+          headers: STD_RESPONSE_HEADERS,
+          content: problemJson,
+        },
       },
     },
   },

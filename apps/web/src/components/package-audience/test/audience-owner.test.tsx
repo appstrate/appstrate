@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The owner block's schedule line: said only once known, and following « Laisser en place »; and
- * the line on an integration's OAuth clients, following that box and the kind of space left.
+ * The owner block: who edits the package and the link to the owner's members; once moving, the
+ * schedule line (said only once known) and the line on an integration's OAuth clients, following
+ * whether the space left keeps it and the kind of space left.
  */
 
 import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { AudienceOwner, ClientsFollowOwner, PreviousHomeSchedules } from "../audience-owner.tsx";
+import settingsFr from "../../../locales/fr/settings.json";
 
 await i18nReady;
 
@@ -82,25 +84,47 @@ describe("AudienceOwner", () => {
     movable: true,
     owner: "spc_next",
     keep: false,
-    keptByOffer: false,
     onOwnerChange: () => {},
-    onKeepChange: () => {},
   };
 
-  it("offers « Laisser en place » when the team home it leaves would lose it", () => {
+  it("says what the move does in the space it leaves, with no box: its row in the list decides", () => {
     const html = render(<AudienceOwner {...props} />);
-    expect(html).toContain('data-testid="move-home-keep"');
-    expect(html).not.toContain("move-home-kept-by-offer");
+    expect(html).toContain('data-testid="move-home-consequences"');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('role="checkbox"');
   });
 
-  it("says the organization's offer keeps it there instead, with no box to tick", () => {
-    const html = render(<AudienceOwner {...props} keptByOffer />);
-    expect(html).not.toContain('data-testid="move-home-keep"');
-    expect(html).toContain("« Maison » le garde, avec ses réglages");
+  const settled = { ...props, owner: undefined };
+  const MEMBERS = 'href="/workspace-settings/members"';
+
+  it("says who edits the package under the owner, with the members link, once", () => {
+    const html = render(<AudienceOwner {...settled} onManageMembers={() => {}} />);
+    expect(html).toContain(settingsFr["packages.homeTeam"]);
+    expect(html.split(MEMBERS).length - 1).toBe(1);
+    const org = render(<AudienceOwner {...settled} home={{ ...props.home, isDefault: true }} />);
+    expect(org).toContain(settingsFr["packages.homeOrg"]);
+    const integration = render(<AudienceOwner {...settled} type="integration" />);
+    expect(integration).toContain(settingsFr["packages.homeTeam_integration"]);
   });
 
-  it("says why the owner is locked for a reader who may not move it", () => {
-    const html = render(<AudienceOwner {...props} owner={undefined} movable={false} />);
-    expect(html).toContain("peuvent en changer le propriétaire");
+  it("links the members only for a reader who may enter a team owner, and names a personal owner for its own reader only", () => {
+    expect(render(<AudienceOwner {...settled} />)).not.toContain(MEMBERS);
+    const me = { ...props.home, personal: true };
+    const own = render(<AudienceOwner {...settled} home={me} onManageMembers={() => {}} />);
+    expect(own).toContain(settingsFr["packages.homePersonal"]);
+    expect(own).not.toContain(MEMBERS);
+    const foreign = render(<AudienceOwner {...settled} home={{ ...me, access: "none" }} />);
+    expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
+  });
+
+  it("says the publisher once moving, not who edits it now", () => {
+    const html = render(<AudienceOwner {...props} onManageMembers={() => {}} />);
+    expect(html).toContain(settingsFr["packages.moveHomePublisher"]);
+    expect(html).not.toContain(settingsFr["packages.homeTeam"]);
+  });
+
+  it("says why the owner is locked when no one is named as editing it", () => {
+    const html = render(<AudienceOwner {...settled} home={undefined} movable={false} />);
+    expect(html).toContain(settingsFr["audience.ownerLocked"]);
   });
 });

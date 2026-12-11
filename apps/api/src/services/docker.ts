@@ -949,8 +949,9 @@ export async function connectContainerToNetwork(
   await assertDockerOk(res, "connect container to network");
 }
 
-export async function removeNetwork(networkId: string): Promise<void> {
-  const res = await dockerFetch(`/networks/${networkId}`, {
+/** Remove a network by id or by name. A network that is already gone is a success. */
+export async function removeNetwork(network: string): Promise<void> {
+  const res = await dockerFetch(`/networks/${encodeURIComponent(network)}`, {
     method: "DELETE",
   });
 

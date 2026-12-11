@@ -13,7 +13,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { encrypt } from "@appstrate/connect";
-import { RUN_LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -22,7 +21,6 @@ import {
   PLATFORM_STOPPED_RUN_ERROR,
   finalizeHostedRunsOnStop,
   finalizeOrphanRun,
-  isHostedLoopInference,
 } from "../../../src/services/run-loop/platform-stop.ts";
 import {
   isHostedRun,
@@ -33,7 +31,6 @@ import {
 } from "../../../src/services/run-tracker.ts";
 import { createRunGate } from "../../../src/services/run-loop/run-gate.ts";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
-import { signRunToken } from "../../../src/lib/run-token.ts";
 import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 
 getTestApp();
@@ -295,36 +292,5 @@ describe("finalizeOrphanRun", () => {
     } finally {
       sandbox.close();
     }
-  });
-});
-
-describe("shutdown gate exemption", () => {
-  const path = `${RUN_LLM_PROXY_MOUNT}/anthropic/v1/messages`;
-  let done: () => void = () => {};
-
-  afterEach(() => done());
-
-  it("lets through a hosted loop's model call", () => {
-    done = registerHostedRun("run_hosted_loop");
-    expect(isHostedLoopInference("POST", path, `Bearer ${signRunToken("run_hosted_loop")}`)).toBe(
-      true,
-    );
-  });
-
-  it("lets nothing else through", () => {
-    done = registerHostedRun("run_hosted_loop");
-    const token = `Bearer ${signRunToken("run_hosted_loop")}`;
-    // A run this process does not host (a container run, another instance's loop).
-    expect(isHostedLoopInference("POST", path, `Bearer ${signRunToken("run_elsewhere")}`)).toBe(
-      false,
-    );
-    // Another mutating route, with the hosted loop's own token.
-    expect(isHostedLoopInference("POST", "/api/runs/run_hosted_loop/events", token)).toBe(false);
-    expect(isHostedLoopInference("POST", `${RUN_LLM_PROXY_MOUNT}-other/x`, token)).toBe(false);
-    expect(isHostedLoopInference("DELETE", path, token)).toBe(false);
-    // A token that does not verify, or none.
-    expect(isHostedLoopInference("POST", path, `Bearer run_hosted_loop.forged`)).toBe(false);
-    expect(isHostedLoopInference("POST", path, undefined)).toBe(false);
-    expect(isHostedLoopInference("POST", path, "Basic abc")).toBe(false);
   });
 });

@@ -20,7 +20,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test"
 import { eq, sql } from "drizzle-orm";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   runs,
   schedules,
@@ -178,7 +178,7 @@ describe("schedule writes — the connection choice is made up front", () => {
         connectionIds: [connectionId],
       });
     } else {
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: INTEGRATION,
         connectionIds: [connectionId],

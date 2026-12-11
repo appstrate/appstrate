@@ -53,12 +53,20 @@ describe("connection_ids cardinality CHECKs", () => {
         min: minItemsOf(connectionIdSetSchema),
         max: MAX_CONNECTIONS_PER_INTEGRATION,
       },
-      integration_org_defaults: {
+      org_integration_pins: {
+        min: minItemsOf(connectionIdSetSchema),
+        max: MAX_CONNECTIONS_PER_INTEGRATION,
+      },
+      space_integration_defaults: {
+        min: minItemsOf(nonEmptyConnectionIdSetSchema),
+        max: MAX_CONNECTIONS_PER_INTEGRATION,
+      },
+      org_integration_defaults: {
         min: minItemsOf(nonEmptyConnectionIdSetSchema),
         max: MAX_CONNECTIONS_PER_INTEGRATION,
       },
     });
     expect(bounds.integration_pins?.min).toBe(0);
-    expect(bounds.integration_org_defaults?.min).toBe(1);
+    expect(bounds.space_integration_defaults?.min).toBe(1);
   });
 });

@@ -98,7 +98,7 @@ import { RailLink } from "./settings/rail-link";
 import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
-import { teamReach, teamSpacePredicate } from "../lib/org-offer-change";
+import { teamSpacePredicate } from "../lib/org-offer-change";
 
 const TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
@@ -396,7 +396,11 @@ export function OrgCatalogueModal({
       icon,
       status: (
         <CatalogueAddButton
-          state={spaceId ? { space: addStateOf(row) } : { reach: teamReach(item) }}
+          state={
+            spaceId
+              ? { space: addStateOf(row) }
+              : { active: !!placement && placement.activeIn.length > 0 }
+          }
           busy={activate.isPending}
           onAdd={() => {
             if (!spaceId) return;
@@ -522,10 +526,6 @@ export function OrgCatalogueModal({
     spaces: teamSpaces,
     currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
-    reachOf: (item) => {
-      const row = rowOf(item);
-      return row ? teamReach(row) : 0;
-    },
   });
   const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));
   const actionsColumn = useCatalogueActionsColumn({

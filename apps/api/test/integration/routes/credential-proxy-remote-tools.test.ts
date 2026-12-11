@@ -14,7 +14,7 @@ import {
   connectionCalls,
   integrationConnections,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationToolSnapshots,
   spacePackages,
   spaces,
@@ -1867,7 +1867,7 @@ describe("the typed tools of a remote MCP integration", () => {
         errors?: Record<string, unknown>[];
       };
     const orgDefault = (connectionIds: string[]) =>
-      db.insert(integrationOrgDefaults).values({
+      db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: ID,
         connectionIds,

@@ -15,14 +15,11 @@
  */
 
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
-import { parseBearer } from "@appstrate/core/bearer";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { RUN_LLM_PROXY_MOUNT } from "@appstrate/runner-pi";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
-import { parseSignedToken } from "../../lib/run-token.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
-import { abortLocalRun, isHostedRun, listHostedRuns } from "../run-tracker.ts";
+import { abortLocalRun, listHostedRuns } from "../run-tracker.ts";
 import { stopWorkloadAndWait } from "../stop-workload.ts";
 import { getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
 import { sealRunGate } from "./run-gate.ts";
@@ -157,21 +154,4 @@ export async function finalizeHostedRunsOnStop(
   }
   await deps.shutdownBackend();
   return { finalized: finalized.length, unstopped };
-}
-
-/**
- * Whether a request reaches the run LLM proxy with the run token of a loop this process hosts:
- * the one mutating request the shutdown gate lets through, so a hosted loop can still call its
- * model during the wait. The token's signature is checked here; the proxy re-verifies it
- * against the run row.
- */
-export function isHostedLoopInference(
-  method: string,
-  path: string,
-  authorization: string | undefined,
-): boolean {
-  if (method !== "POST" || !path.startsWith(`${RUN_LLM_PROXY_MOUNT}/`)) return false;
-  const token = parseBearer(authorization);
-  const runId = token === null ? null : parseSignedToken(token);
-  return runId !== null && isHostedRun(runId);
 }

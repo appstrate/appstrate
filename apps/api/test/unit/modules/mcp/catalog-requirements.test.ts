@@ -533,10 +533,16 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided("the type's read in a space where the package is readable (`GET …/home`'s rule)", [
     [["GET"], "/api/org-packages/{scope}/{name}/settings"],
+    [["GET"], "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}"],
+    [["GET"], "/api/org-integrations/{scope}/{name}/default"],
   ]),
   ...rowDecided(
     "the type's read and `<type>:configure` (`integrations:configure` for the block) in each space the body names",
-    [[["POST"], "/api/org-packages/{scope}/{name}/settings/reset"]],
+    [
+      [["POST"], "/api/org-packages/{scope}/{name}/settings/reset"],
+      [["POST"], "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset"],
+      [["POST"], "/api/org-integrations/{scope}/{name}/default/reset"],
+    ],
   ),
   ...rowDecided("`assertPackageShareAccess`: `<type>:share` in the package's home", [
     [["GET", "POST"], "/api/packages/{scope}/{name}/shares"],

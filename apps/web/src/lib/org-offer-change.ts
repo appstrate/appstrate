@@ -1,22 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The organization offer: one boolean axis, every team space.
-
-import type { LibraryPackageItem } from "../hooks/use-library";
-import { hasOrgAxis } from "./reach-axes";
-
-/**
- * The team spaces the catalogue card counts, as the sheet's summary does: `"all"` when it reaches
- * every team space, those created later included (the offer says so, or, with no offer, the
- * deployment activates it everywhere; a space that switched it off still counts), else the team
- * spaces its access chooses (a system package's own switches aside).
- */
-export function teamReach(
-  item: Pick<LibraryPackageItem, "access" | "active_by_default">,
-): "all" | number {
-  const all = hasOrgAxis(item.access) || item.active_by_default;
-  return all ? "all" : item.access.space_ids.length;
-}
+// Which spaces count as team spaces, for the offer that reaches every one of them.
 
 /** Whether a space is a team space: a space the listing does not resolve counts as one. */
 export function teamSpacePredicate(

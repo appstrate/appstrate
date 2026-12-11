@@ -26,7 +26,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   packages,
 } from "@appstrate/db/schema";
@@ -504,7 +504,7 @@ describe("GET /api/agents/:scope/:name/connection-readiness", () => {
     }
 
     async function orgDefault(enforce: boolean) {
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: INTEGRATION,
         connectionIds: [crypto.randomUUID()],

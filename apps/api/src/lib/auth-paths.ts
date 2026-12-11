@@ -48,7 +48,7 @@ export function skipAuth(
   // (`/api/runs/:id/mcp`). All authenticate via a Standard
   // Webhooks HMAC signature at the route layer — not via JWT / API key /
   // cookie.
-  if (REMOTE_RUN_EVENT_PATH_PATTERN.test(path)) return true;
+  if (RUN_SINK_PATH_PATTERN.test(path)) return true;
   if (publicPaths.has(path)) return true; // module-contributed public paths
   // OAuth model-provider pair-redeem is bearer-only: `Authorization: Bearer appp_…`
   // is the ONLY accepted auth shape. The route handler atomically consumes
@@ -63,4 +63,19 @@ export function skipAuth(
   return false;
 }
 
-const REMOTE_RUN_EVENT_PATH_PATTERN = /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|mcp)$/;
+const RUN_SINK_PATH_PATTERN = /^\/api\/runs\/[^/]+\/(events(\/finalize|\/heartbeat)?|mcp)$/;
+
+/**
+ * Is `path` one of the surfaces a run calls — the sink of a remote run above,
+ * or `/internal/*` (what a sandbox's sidecar reports, and a run's metered
+ * inference at `/internal/llm-proxy`, which a loop this process hosts reaches
+ * by re-entering the app)? Every route behind them authenticates
+ * the RUN at the route layer — sink signature or run token — never a user, so
+ * the path says who may be calling without saying that the call is authentic.
+ *
+ * The shutdown gate keeps these open while in-flight runs drain
+ * (`middleware/shutdown-gate.ts`).
+ */
+export function isRunScopedPath(path: string): boolean {
+  return path.startsWith("/internal/") || RUN_SINK_PATH_PATTERN.test(path);
+}

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AdminPinValue, OrgIntegrationPinView } from "@appstrate/shared-types";
 import type { paths } from "../api/schema";
 import { sameSet } from "./strings";
 
-type AdminPinBody =
+/** An admin pin write's body, the space's or the organization's. */
+export type AdminPinBody =
   paths["/api/integrations/{packageId}/pins/{agentPackageId}"]["put"]["requestBody"]["content"]["application/json"];
 
-/** An admin pin as the pins table holds it: the set it imposes, and whether runs may add to it. */
-interface AdminPinValue {
-  connection_ids: string[];
-  allow_additional_connections: boolean;
+/** The organization's pin in its read: `null` while it sets none (`connection_ids: null`). */
+export function orgPinOf(read: OrgIntegrationPinView): AdminPinValue | null {
+  const { connection_ids, allow_additional_connections } = read;
+  return connection_ids === null ? null : { connection_ids, allow_additional_connections };
 }
 
 /**
@@ -22,6 +24,11 @@ export const PIN_MODES: readonly PinMode[] = ["exact", "plus"];
 
 export function pinMode(pin: { allow_additional_connections: boolean }): PinMode {
   return pin.allow_additional_connections ? "plus" : "exact";
+}
+
+/** Two pins binding the same: the same set (any order), in the same mode. */
+export function samePin(a: AdminPinValue, b: AdminPinValue | null): boolean {
+  return b !== null && pinMode(a) === pinMode(b) && sameSet(a.connection_ids, b.connection_ids);
 }
 
 /** The `settings` label of each mode, and the sentence saying what it lets a run do. */
@@ -96,13 +103,14 @@ export const PIN_SAVE_CONSEQUENCE_KEYS = {
  * refuse whatever its mode (inactive agent, unavailable member) keeps the mode chosen for display
  * and announces nothing; a « plus » refused for another reason reads « exact », whatever was
  * chosen before. An unchanged pin, or a blocked one, has nothing to save. The consequence follows
- * the server: a NEW pin saved in « exact » deletes the members' own choices for the agent (a
- * member pin never survives under it); going from « plus » to « exact » does too and also
- * disables the schedules whose overrides add connections; editing an « exact » pin, or saving in
- * « plus », announces nothing.
+ * the server, from the pin in force before the write (`stored`, else the `inherited` one a team
+ * space's own replaces): saving in « exact » where none was in force deletes the members' own
+ * choices for the agent; going from « plus » to « exact » also disables the schedules whose
+ * overrides add connections; anything else announces nothing.
  */
 export function pinDraftVerdict(input: {
   stored: AdminPinValue | null;
+  inherited?: AdminPinValue | null;
   connectionIds: string[];
   chosenMode: PinMode;
   enforcedDefault: boolean;
@@ -121,17 +129,34 @@ export function pinDraftVerdict(input: {
   const mode: PinMode = refusal === null || blocked ? input.chosenMode : "exact";
   const changed =
     stored === null || pinMode(stored) !== mode || !sameSet(stored.connection_ids, connectionIds);
-  let consequence: keyof typeof PIN_SAVE_CONSEQUENCE_KEYS | null = null;
-  if (changed && !blocked && mode === "exact") {
-    if (stored === null) consequence = "clears_choices";
-    else if (pinMode(stored) === "plus") consequence = "clears_choices_and_schedules";
-  }
   return {
     mode,
     refusal,
     savable: changed && !blocked,
-    consequence,
+    consequence:
+      changed && !blocked ? pinWriteConsequence(stored ?? input.inherited ?? null, mode) : null,
     // The PUT replaces the whole pin, the flag included (absent is « exact », whatever was stored).
     body: { connection_ids: connectionIds, allow_additional_connections: mode === "plus" },
   };
+}
+
+/** The pin in force going from `before` to `after` mode: no member choice survives a closed pin. */
+function pinWriteConsequence(
+  before: AdminPinValue | null,
+  after: PinMode,
+): keyof typeof PIN_SAVE_CONSEQUENCE_KEYS | null {
+  if (after === "plus") return null;
+  if (before === null) return "clears_choices";
+  return pinMode(before) === "plus" ? "clears_choices_and_schedules" : null;
+}
+
+/** The `settings` sentence of a team space's own pin deleted back to the organization's, if any. */
+export function pinResetConsequence(
+  organization: AdminPinValue | null,
+  own: AdminPinValue,
+): string | null {
+  if (organization === null) return "integration.admin.orgPin.resetConsequence";
+  return pinWriteConsequence(own, pinMode(organization))
+    ? "integration.admin.orgPin.resetClearsChoicesAndSchedules"
+    : null;
 }

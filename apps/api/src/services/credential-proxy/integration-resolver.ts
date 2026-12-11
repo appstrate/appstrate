@@ -63,7 +63,7 @@ import {
   loadToolSpacePolicy,
   toolBlockedInSpace,
 } from "../integration-tool-catalog.ts";
-import { listOrgDefaultsForResolver } from "../integration-org-defaults-service.ts";
+import { listSpaceDefaultsForResolver } from "../space-integration-defaults-service.ts";
 import { listActivePackages } from "../space-packages.ts";
 import type { ConnectionVariables } from "../connect/connection-variables.ts";
 import {
@@ -460,13 +460,13 @@ async function projectConnectionsOutsideRun(
   rows: Awaited<ReturnType<typeof listReachableConnections>>,
   manifests: ReadonlyMap<string, IntegrationManifest>,
 ): Promise<ConnectionOutsideRun[]> {
-  const orgDefaults = await listOrgDefaultsForResolver(spaceId);
+  const spaceDefaults = await listSpaceDefaultsForResolver(spaceId);
   const listed = rows.flatMap((row): ConnectionOutsideRun[] => {
     const authDef = manifests.get(row.integrationId)?.auths?.[row.authKey] as
       AfpsManifestAuth | undefined;
     if (!authDef) return [];
-    const orgDefault = orgDefaults[row.integrationId];
-    const enforcedMembers = orgDefault?.enforce ? orgDefault.connectionIds : null;
+    const spaceDefault = spaceDefaults[row.integrationId];
+    const enforcedMembers = spaceDefault?.enforce ? spaceDefault.connectionIds : null;
     if (reach === "usable" && enforcedMembers && !enforcedMembers.includes(row.id)) return [];
     return [
       {

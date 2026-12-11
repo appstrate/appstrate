@@ -8,7 +8,14 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { additionsRefusal, initialPinDraft, pinDraftVerdict, pinMode } from "../admin-pin-payload";
+import {
+  additionsRefusal,
+  initialPinDraft,
+  pinDraftVerdict,
+  pinMode,
+  pinResetConsequence,
+  samePin,
+} from "../admin-pin-payload";
 
 const WEB = "11111111-1111-4111-8111-111111111111";
 const DB = "22222222-2222-4222-8222-222222222222";
@@ -17,6 +24,20 @@ describe("pinMode", () => {
   it("reads « exact » off a closed pin, the default, and « plus » off an open one", () => {
     expect(pinMode({ allow_additional_connections: false })).toBe("exact");
     expect(pinMode({ allow_additional_connections: true })).toBe("plus");
+  });
+});
+
+describe("samePin", () => {
+  const exact = { connection_ids: [WEB, DB], allow_additional_connections: false };
+
+  it("holds for the same set in any order, in the same mode", () => {
+    expect(samePin(exact, { ...exact, connection_ids: [DB, WEB] })).toBe(true);
+  });
+
+  it("fails on another mode, another set, or no pin", () => {
+    expect(samePin(exact, { ...exact, allow_additional_connections: true })).toBe(false);
+    expect(samePin(exact, { ...exact, connection_ids: [WEB] })).toBe(false);
+    expect(samePin(exact, null)).toBe(false);
   });
 });
 
@@ -170,6 +191,30 @@ describe("pinDraftVerdict", () => {
       expect(consequence(true, [WEB, DB], "plus")).toBeNull();
     });
 
+    it("judges a team space's first own pin against the organization's it replaces", () => {
+      const over = (inherited: boolean) => ({ inherited: stored([WEB], inherited) });
+      expect(consequence(null, [WEB], "exact", over(true))).toBe("clears_choices_and_schedules");
+      expect(consequence(null, [DB], "exact", over(true))).toBe("clears_choices_and_schedules");
+      expect(consequence(null, [WEB], "exact", over(false))).toBeNull();
+      expect(consequence(null, [DB], "exact", over(false))).toBeNull();
+      expect(consequence(null, [WEB], "plus", over(false))).toBeNull();
+      expect(consequence(null, [WEB, DB], "plus", over(true))).toBeNull();
+      // The space's own pin, when it has one, is the one in force.
+      expect(consequence(false, [DB], "exact", over(true))).toBeNull();
+    });
+
+    it("still writes the space's own pin when it repeats the organization's", () => {
+      expect(
+        pinDraftVerdict({
+          ...space,
+          stored: null,
+          inherited: stored([WEB], false),
+          connectionIds: [WEB],
+          chosenMode: "exact",
+        }),
+      ).toMatchObject({ savable: true, consequence: null });
+    });
+
     it("announces nothing while the draft is blocked, the mode chosen kept for display", () => {
       const inactive = { agentInactive: true };
       expect(consequence(true, [WEB], "exact", inactive)).toBeNull();
@@ -237,5 +282,33 @@ describe("pinDraftVerdict", () => {
         chosenMode: "exact",
       }),
     ).toMatchObject({ refusal: "inactive_agent", savable: false });
+  });
+});
+
+describe("pinResetConsequence — a team space's own pin deleted, back to the organization's", () => {
+  const pin = (allow_additional_connections: boolean) => ({
+    connection_ids: [WEB],
+    allow_additional_connections,
+  });
+  const EXACT = pin(false);
+  const PLUS = pin(true);
+
+  it("states the full removal where the organization pins nothing, whatever the space's own", () => {
+    for (const own of [EXACT, PLUS]) {
+      expect(pinResetConsequence(null, own)).toBe("integration.admin.orgPin.resetConsequence");
+    }
+  });
+
+  it("clears choices and fails schedules adding connections from an open own pin to a closed one", () => {
+    expect(pinResetConsequence(EXACT, PLUS)).toBe(
+      "integration.admin.orgPin.resetClearsChoicesAndSchedules",
+    );
+  });
+
+  it("states nothing where no member choice is left to clear and no schedule is disabled", () => {
+    // Under a closed own pin no member choice survives; an open organization's pin purges none.
+    expect(pinResetConsequence(EXACT, EXACT)).toBeNull();
+    expect(pinResetConsequence(PLUS, EXACT)).toBeNull();
+    expect(pinResetConsequence(PLUS, PLUS)).toBeNull();
   });
 });

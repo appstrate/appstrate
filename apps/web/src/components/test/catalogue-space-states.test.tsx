@@ -56,14 +56,13 @@ const PACKAGE: LibraryPackageItem = {
 const PLACEMENT = cataloguePlacement(PACKAGE, "spc_on");
 
 /** Each column's cell, rendered on its own, by column id. */
-function cells(everyTeamSpace = false): Record<string, string> {
+function cells(placement = PLACEMENT): Record<string, string> {
   let columns: DataColumn<CardItem>[] = [];
   function Probe(): ReactElement | null {
     columns = useCatalogueSpaceColumns({
       spaces: SPACES,
       currentSpaceId: "spc_on",
-      placementOf: () => PLACEMENT,
-      reachOf: () => (everyTeamSpace ? "all" : 1),
+      placementOf: () => placement,
     });
     return null;
   }
@@ -85,8 +84,10 @@ describe("the map", () => {
     }
   });
 
-  it("counts the team spaces chosen beyond its home, or says « Tous » for every one", () => {
-    expect(html["team-spaces"]).toContain(">1<");
-    expect(cells(true)["team-spaces"]).toContain(`>${settingsFr["catalogue.allTeamsShort"]}<`);
+  it("checks it when it runs in at least one space, and says no count", () => {
+    expect(html.active).toContain(`>${settingsFr["catalogue.activeSomewhere"]}<`);
+    expect(html.active?.replace(/<[^>]*>/g, "")).toBe(settingsFr["catalogue.activeSomewhere"]);
+    const nowhere = cells({ ...PLACEMENT, activeIn: [] }).active;
+    expect(nowhere).toContain(">—<");
   });
 });

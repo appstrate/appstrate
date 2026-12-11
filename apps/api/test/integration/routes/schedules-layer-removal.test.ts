@@ -18,7 +18,7 @@ import {
   auditEvents,
   integrationConnections,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   packages,
   schedules,
@@ -40,15 +40,13 @@ import {
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
-  deleteOrgDefault,
-  upsertOrgDefault,
-} from "../../../src/services/integration-org-defaults-service.ts";
+  deleteSpaceDefault,
+  upsertSpaceDefault,
+} from "../../../src/services/space-integration-defaults-service.ts";
+import { deletePin } from "../../../src/services/integration-pins-service.ts";
+import { lockIntegrationGovernance } from "../../../src/services/governance-levels.ts";
 import {
-  deletePin,
-  lockIntegrationGovernance,
-} from "../../../src/services/integration-pins-service.ts";
-import {
-  disableSchedulesLeftUnnamed,
+  disableSchedulesLeftUnnamedByLayers,
   pinLayer,
   removeNamingLayer,
   schedulesLayerMayName,
@@ -150,8 +148,8 @@ describe("removing the layer that names a schedule's connection set", () => {
 
   const ownPin = (ids: string[], agent = AGENT) => pin(ids, { userId: ctx.user.id, agent });
 
-  async function orgDefault(connectionIds: string[], enforce = false): Promise<void> {
-    await db.insert(integrationOrgDefaults).values({
+  async function spaceDefault(connectionIds: string[], enforce = false): Promise<void> {
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       connectionIds,
@@ -271,7 +269,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("spares a schedule a soft org default still names the set for", async () => {
       const shared = await sharedConnection();
       await ownPin([shared]);
-      await orgDefault([shared]);
+      await spaceDefault([shared]);
       const schedule = await armedSchedule();
 
       expect(await remove(memberPinPath())).toBe(0);
@@ -438,7 +436,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("spares them all when an org default names the set", async () => {
       const shared = await sharedConnection();
       await pin([shared]);
-      await orgDefault([shared]);
+      await spaceDefault([shared]);
       const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
       const spared = [
         await armedSchedule(),
@@ -459,7 +457,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         await seedAgent(PLAIN, null);
         await seedAgent(PINNED);
         const shared = await sharedConnection();
-        await orgDefault([shared], enforce);
+        await spaceDefault([shared], enforce);
         await pin([shared], { agent: PINNED });
         const colleague = await memberContext(ctx, "member");
         await pin([shared], { userId: colleague.user.id });
@@ -508,7 +506,12 @@ describe("removing the layer that names a schedule's connection set", () => {
       });
       expect(res.status, await res.clone().text()).toBe(200);
       expect(await clearedBy("integration.org_default.upserted")).toEqual([
-        { userId: ctx.user.id, agentPackageId: AGENT, connectionIds: [shared] },
+        {
+          spaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          agentPackageId: AGENT,
+          connectionIds: [shared],
+        },
       ]);
 
       // Written past the write rule while the default is enforced: its DELETE purges it too, and
@@ -518,7 +521,12 @@ describe("removing the layer that names a schedule's connection set", () => {
       expect(await remove(ORG_DEFAULT_PATH)).toBe(1);
       expect(await unnamed()).toEqual([relied.id]);
       expect(await clearedBy("integration.org_default.deleted")).toEqual([
-        { userId: colleague.user.id, agentPackageId: OTHER_AGENT, connectionIds: [shared] },
+        {
+          spaceId: ctx.defaultSpaceId,
+          userId: colleague.user.id,
+          agentPackageId: OTHER_AGENT,
+          connectionIds: [shared],
+        },
       ]);
       expect(await db.select().from(integrationPins)).toEqual([]);
     });
@@ -556,7 +564,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       it(`an admin pin DELETE (${open ? "open" : "closed"}) disables the schedules strictly narrowing its floor`, async () => {
         const { floor, a, b, c, within, whole, outside, noKey } = await selections();
         await pin(floor, { open });
-        await orgDefault([a]); // soft: names the set of the schedule with no key
+        await spaceDefault([a]); // soft: names the set of the schedule with no key
         const colleague = await memberContext(ctx, "member");
         const other = await memberContext(ctx, "member");
         const third = await memberContext(ctx, "member");
@@ -591,7 +599,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("an admin pin DELETE under an enforced default leaves them: a floor still governs", async () => {
       const { floor, within } = await selections();
       await pin(floor);
-      await orgDefault(floor, true);
+      await spaceDefault(floor, true);
 
       expect(await remove(ADMIN_PIN_PATH)).toBe(0);
       expect(await stillArmed(within)).toEqual(within.map((s) => s.id));
@@ -601,7 +609,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       const PINNED = "@unnamed/pinned";
       await seedAgent(PINNED);
       const { floor, within, whole, outside, noKey } = await selections();
-      await orgDefault(floor, true);
+      await spaceDefault(floor, true);
       await pin(floor, { agent: PINNED });
       const governed = await armedSchedule({
         packageId: PINNED,
@@ -620,7 +628,7 @@ describe("removing the layer that names a schedule's connection set", () => {
 
     it("writing an enforced default back soft (PUT enforce: false) disables them, and audits them", async () => {
       const { floor, within, whole, outside, noKey } = await selections();
-      await orgDefault(floor, true);
+      await spaceDefault(floor, true);
 
       const put = (enforce: boolean) =>
         app.request(ORG_DEFAULT_PATH, {
@@ -659,10 +667,10 @@ describe("removing the layer that names a schedule's connection set", () => {
 
     it("a soft write racing the enforcing one disables them whenever it lands last", async () => {
       const { floor, within } = await selections();
-      await orgDefault(floor);
+      await spaceDefault(floor);
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
       const write = (enforce: boolean) =>
-        upsertOrgDefault(scope, INTEGRATION, { connectionIds: floor, enforce });
+        upsertSpaceDefault(scope, INTEGRATION, { connectionIds: floor, enforce });
       for (let round = 0; round < 4; round++) {
         // Fired together, in both orders. Soft last removes the floor the enforcing write imposed;
         // its candidates are read before its transaction, so they must not hang on what it reads
@@ -670,7 +678,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         const writes = round % 2 === 0 ? [write(false), write(true)] : [write(true), write(false)];
         await Promise.all(writes);
 
-        const [stored] = await db.select().from(integrationOrgDefaults);
+        const [stored] = await db.select().from(spaceIntegrationDefaults);
         expect(await stillArmed(within)).toEqual(stored!.enforce ? within.map((s) => s.id) : []);
 
         await db
@@ -682,7 +690,7 @@ describe("removing the layer that names a schedule's connection set", () => {
               within.map((s) => s.id),
             ),
           );
-        await db.update(integrationOrgDefaults).set({ enforce: false });
+        await db.update(spaceIntegrationDefaults).set({ enforce: false });
       }
     });
   });
@@ -741,7 +749,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("holds a schedule another layer still names without writing it", async () => {
       const gone = await seedIntegrationConnection(ctx, INTEGRATION);
       await ownPin([gone]);
-      await orgDefault([await sharedConnection()]);
+      await spaceDefault([await sharedConnection()]);
       const schedule = await armedSchedule();
 
       await deleteConnection(gone);
@@ -919,14 +927,14 @@ describe("removing the layer that names a schedule's connection set", () => {
   });
 
   describe("the current layers and atomic removal", () => {
-    for (const kind of ["member_pin", "admin_pin", "org_default"] as const) {
+    for (const kind of ["member_pin", "admin_pin", "space_default"] as const) {
       it(`counts the recreated ${kind} when judging the current connection set`, async () => {
         const connection = await sharedConnection();
-        if (kind === "org_default") await orgDefault([connection]);
+        if (kind === "space_default") await spaceDefault([connection]);
         else await pin([connection], { userId: kind === "member_pin" ? ctx.user.id : null });
         const late = await armedSchedule();
         const current: NamingLayer =
-          kind === "org_default"
+          kind === "space_default"
             ? { kind, spaceId: ctx.defaultSpaceId, integrationId: INTEGRATION }
             : pinLayer(
                 { spaceId: ctx.defaultSpaceId, integrationId: INTEGRATION, agentPackageId: AGENT },
@@ -935,7 +943,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
         const disabled = await db.transaction(async (tx) => {
           await lockIntegrationGovernance(tx, current.spaceId, current.integrationId);
-          return disableSchedulesLeftUnnamed(tx, current, [late.id], "connection_set_unnamed");
+          return disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: current, scheduleIds: [late.id] }],
+            "connection_set_unnamed",
+          );
         });
         expect(disabled).toEqual([]);
         expect((await rowOf(late.id)).enabled).toBe(true);
@@ -981,7 +993,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
       expect(
         await db.transaction((tx) =>
-          disableSchedulesLeftUnnamed(tx, layer(), [late.id], "connection_deleted"),
+          disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: layer(), scheduleIds: [late.id] }],
+            "connection_deleted",
+          ),
         ),
       ).toEqual([late.id]);
       expect(await rowOf(late.id)).toMatchObject({
@@ -992,12 +1008,16 @@ describe("removing the layer that names a schedule's connection set", () => {
     });
 
     it("spares it when another layer names the set by then", async () => {
-      await orgDefault([await sharedConnection()]);
+      await spaceDefault([await sharedConnection()]);
       const late = await armedSchedule();
 
       expect(
         await db.transaction((tx) =>
-          disableSchedulesLeftUnnamed(tx, layer(), [late.id], "connection_deleted"),
+          disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: layer(), scheduleIds: [late.id] }],
+            "connection_deleted",
+          ),
         ),
       ).toEqual([]);
       expect((await rowOf(late.id)).enabled).toBe(true);
@@ -1019,7 +1039,11 @@ describe("removing the layer that names a schedule's connection set", () => {
     function removePinWith(scheduleIds: string[]): Promise<string[]> {
       return db.transaction(async (tx) => {
         await tx.delete(integrationPins);
-        return disableSchedulesLeftUnnamed(tx, pinLayer(), scheduleIds, "connection_set_unnamed");
+        return disableSchedulesLeftUnnamedByLayers(
+          tx,
+          [{ layer: pinLayer(), scheduleIds: scheduleIds }],
+          "connection_set_unnamed",
+        );
       });
     }
 
@@ -1073,10 +1097,10 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("disables a schedule the removal of its other layer spared in between", async () => {
       const shared = await sharedConnection();
       await ownPin([shared]);
-      await orgDefault([shared]);
+      await spaceDefault([shared]);
       const schedule = await armedSchedule();
       const defaultLayer = {
-        kind: "org_default",
+        kind: "space_default",
         spaceId: ctx.defaultSpaceId,
         integrationId: INTEGRATION,
       } as const;
@@ -1085,8 +1109,12 @@ describe("removing the layer that names a schedule's connection set", () => {
       expect(await remove(memberPinPath())).toBe(0);
       expect((await rowOf(schedule.id)).enabled).toBe(true);
       const disabled = await db.transaction(async (tx) => {
-        await tx.delete(integrationOrgDefaults);
-        return disableSchedulesLeftUnnamed(tx, defaultLayer, read, "connection_set_unnamed");
+        await tx.delete(spaceIntegrationDefaults);
+        return disableSchedulesLeftUnnamedByLayers(
+          tx,
+          [{ layer: defaultLayer, scheduleIds: read }],
+          "connection_set_unnamed",
+        );
       });
 
       expect(disabled).toEqual([schedule.id]);
@@ -1100,7 +1128,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it.skipIf(isEmbeddedDb)("disables the schedule once", async () => {
       const shared = await sharedConnection();
       await ownPin([shared]);
-      await orgDefault([shared]);
+      await spaceDefault([shared]);
       const schedule = await armedSchedule();
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
       const holder = (await reservePgConnection())!;
@@ -1110,7 +1138,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         await holder.sql`BEGIN`;
         await holder.sql`SELECT id FROM package_schedules WHERE id = ${schedule.id} FOR UPDATE`;
         const pinRemoval = deletePin(scope, AGENT, INTEGRATION, ctx.user.id);
-        const defaultRemoval = deleteOrgDefault(scope, INTEGRATION);
+        const defaultRemoval = deleteSpaceDefault(scope, INTEGRATION);
         removals.push(pinRemoval, defaultRemoval);
 
         // The second waits on the first's tuple lock, not on the holder: follow the queue. Read
@@ -1183,15 +1211,15 @@ describe("removing the layer that names a schedule's connection set", () => {
       {
         name: "an enforced org default",
         layer: (): NamingLayer => ({
-          kind: "org_default",
+          kind: "space_default",
           spaceId: ctx.defaultSpaceId,
           integrationId: INTEGRATION,
         }),
-        impose: (ids: string[]) => orgDefault(ids, true),
+        impose: (ids: string[]) => spaceDefault(ids, true),
         remove: async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
           const [row] = await tx
-            .delete(integrationOrgDefaults)
-            .returning({ connectionIds: integrationOrgDefaults.connectionIds });
+            .delete(spaceIntegrationDefaults)
+            .returning({ connectionIds: spaceIntegrationDefaults.connectionIds });
           return row;
         },
       },
@@ -1260,7 +1288,7 @@ describe("removing the layer that names a schedule's connection set", () => {
 
     it("a patch judged under a floor removed before it stores is refused, and writes nothing", async () => {
       // A soft default names its set once the pin is gone: the removal leaves the row as it was.
-      await orgDefault([await sharedConnection()]);
+      await spaceDefault([await sharedConnection()]);
       const seeded = await armedSchedule();
       const judged = (await getSchedule(seeded.id, scope(), null, undefined))!;
       const judgedGovernance = await judgedUnderPin();

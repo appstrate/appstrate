@@ -42,8 +42,9 @@ A [remote run](/features/runs#remote-runs) streams signed events to a short-live
 
 ## Restarts and shutdown
 
-- On shutdown the API stops accepting new launches and waits up to 30 seconds for in-flight runs.
-- At boot the platform marks runs that a previous process left `running` or `pending` as failed and cleans up their orphaned sandboxes.
+- On shutdown the API stops accepting new launches and waits up to 30 seconds for in-flight runs. While it waits it still serves what those runs send: model calls, events and the final result (Preview).
+- A run outlives a restart as long as its runner keeps reaching the API. At boot the platform fails only the runs a previous process left `running` or `pending` whose heartbeat is older than `RUN_STALL_THRESHOLD_SECONDS`, and cleans up their sandboxes.
+- On Docker, the containers, network and volume of a run that finished under a different process than the one that launched it are removed within about two minutes (Preview).
 
 ## Operating it
 

@@ -39,8 +39,8 @@ function packageSettingsColumns() {
     // integration (POST /api/integration-connections returns 403), and keeps
     // an actor's own connection from binding unless it is shared with the
     // space. The intended workflow: admin enables this → connects → shares the
-    // connection with the space → makes it the org default
-    // (integration_org_defaults), since the resolver's fallback never binds a
+    // connection with the space → makes it the space default
+    // (space_integration_defaults), since the resolver's fallback never binds a
     // shared connection.
     blockUserConnections: boolean("block_user_connections").notNull().default(false),
   };

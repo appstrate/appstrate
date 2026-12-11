@@ -18,43 +18,73 @@ import {
   overrideRows,
   resetAll,
   type OverrideRow,
+  type OverridesReset,
   type ResetTarget,
-  type SpaceOverride,
+  type SpaceValueOverride,
 } from "../../lib/setting-level";
+
+/** {@link OverridesPill} of one organization setting of `packageId`, reset by `POST …/settings/reset`. */
+export function SettingOverridesPill({
+  packageId,
+  target,
+  ...pill
+}: Omit<OverridesPillProps<unknown>, "reset"> & { packageId: string; target: ResetTarget }) {
+  const reset = useResetOrgPackageSettings(packageId, pill.type, target);
+  return <OverridesPill {...pill} reset={reset} />;
+}
+
+interface OverridesPillProps<T> {
+  type: PackageKind;
+  overrides: readonly SpaceValueOverride<T>[];
+  /** What a space following the organization gets: its value (`null`: none), and that value's name. */
+  organization: { value: T | null; label: string };
+  /** A space's own value, named as the setting names its values. */
+  format: (value: T) => string;
+  same?: (a: T, b: T | null) => boolean;
+  summaryKey?: string;
+  reset: OverridesReset;
+  /** What resetting a space does beyond its value, if anything: its « Rétablir » then asks first. */
+  consequence?: (organization: T | null, own: T) => string | null;
+}
 
 /**
  * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
  * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
- * value, or all at once after a confirmation. Placed through `levelNote`.
+ * value, or all at once after a confirmation; one space too when its reset has a `consequence`.
  */
-export function OverridesPill({
-  packageId,
+export function OverridesPill<T>({
   type,
-  target,
   overrides,
   organization,
   format,
   same,
   summaryKey = "levelOverrides.overriddenIn",
-}: {
-  packageId: string;
-  type: PackageKind;
-  target: ResetTarget;
-  overrides: readonly SpaceOverride[];
-  /** What a space following the organization gets: its value, and that value's name. */
-  organization: { value: unknown; label: string };
-  /** A space's own value, named as the setting names its values. */
-  format: (value: unknown) => string;
-  same?: (a: unknown, b: unknown) => boolean;
-  summaryKey?: string;
-}) {
+  reset,
+  consequence,
+}: OverridesPillProps<T>) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const reset = useResetOrgPackageSettings(packageId, type);
+  const [confirming, setConfirming] = useState<{ spaceId: string | null } | null>(null);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
-  const all = resetAll(t, i18n.language, rows, organization.label);
+  const consequencesOf = (spaceIds: readonly string[]) => [
+    ...new Set(
+      overrides
+        .filter((space) => spaceIds.includes(space.id))
+        .map((space) => consequence?.(organization.value, space.value))
+        .filter((sentence) => sentence != null),
+    ),
+  ];
+  const one = rows.find((row) => row.id === confirming?.spaceId);
+  // A space gone meanwhile closes its confirmation, never widened to every space.
+  const confirmed =
+    confirming &&
+    (confirming.spaceId === null || one) &&
+    resetAll(t, i18n.language, one ? [one] : rows, organization.label);
+  const ask = (spaceId: string | null) => {
+    setOpen(false);
+    setConfirming({ spaceId });
+  };
 
   return (
     <>
@@ -78,23 +108,26 @@ export function OverridesPill({
             organization={organization.label}
             rows={rows}
             pending={reset.pendingIds}
-            onReset={(spaceId) => reset.reset(target, [spaceId])}
-            onResetAll={() => {
-              setOpen(false);
-              setConfirming(true);
-            }}
+            onReset={(spaceId) =>
+              consequencesOf([spaceId]).length > 0 ? ask(spaceId) : reset.reset([spaceId])
+            }
+            onResetAll={() => ask(null)}
           />
         </PopoverContent>
       </Popover>
-      {confirming && (
+      {confirmed && (
         <ConfirmModal
           open
-          onClose={() => setConfirming(false)}
-          onConfirm={() => reset.reset(target, all.ids, () => setConfirming(false))}
-          title={t("levelOverrides.resetAllTitle", { count: all.ids.length })}
-          description={all.description}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => reset.reset(confirmed.ids, () => setConfirming(null))}
+          title={
+            one
+              ? t("levelOverrides.resetOneTitle", { space: one.name })
+              : t("levelOverrides.resetAllTitle", { count: confirmed.ids.length })
+          }
+          description={[confirmed.description, ...consequencesOf(confirmed.ids)].join(" ")}
           confirmLabel={t("levelOverrides.reset")}
-          isPending={reset.isPending}
+          isPending={reset.pendingIds !== null}
         />
       )}
     </>

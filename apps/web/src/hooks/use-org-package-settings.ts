@@ -5,7 +5,12 @@ import { $api, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
-import { resetBody, type ResetTarget, type SettingLevel } from "../lib/setting-level";
+import {
+  resetBody,
+  type OverridesReset,
+  type ResetTarget,
+  type SettingLevel,
+} from "../lib/setting-level";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { useOverviewMode } from "./use-overview-mode";
 import { usePermissions } from "./use-permissions";
@@ -105,7 +110,11 @@ export function useUpdateOrgPackageSettings(packageId: string, type: PackageKind
  * Returns spaces to the organization's value of one setting of `packageId`. The answer is the
  * organization's settings, written into their cache; the space reads it changed are refreshed.
  */
-export function useResetOrgPackageSettings(packageId: string, type: PackageKind) {
+export function useResetOrgPackageSettings(
+  packageId: string,
+  type: PackageKind,
+  target: ResetTarget,
+): OverridesReset {
   const qc = useQueryClient();
   const scope = useOrgOnlyScope();
   const path = splitPackageRef(packageId);
@@ -119,10 +128,8 @@ export function useResetOrgPackageSettings(packageId: string, type: PackageKind)
     },
   });
   return {
-    ...mutation,
-    /** The spaces of the write in flight, none while idle. */
     pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
-    reset: (target: ResetTarget, spaceIds: readonly string[], onSuccess?: () => void) =>
+    reset: (spaceIds, onSuccess) =>
       mutation.mutate({ params: { path }, body: resetBody(target, spaceIds) }, { onSuccess }),
   };
 }

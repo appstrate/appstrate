@@ -1,29 +1,99 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, type ReactNode } from "react";
-import type {
-  ConsumingAgentSummary,
-  IntegrationConnection,
-  IntegrationPin,
-} from "@appstrate/shared-types";
+import type { ConsumingAgentSummary, IntegrationConnection } from "@appstrate/shared-types";
 import {
   useIntegrationPins,
   useIntegrationConnections,
   useAgentsConsumingIntegration,
-  useIntegrationOrgDefault,
-  useDeleteIntegrationPin,
+  useSpaceIntegrationDefault,
+  useDeleteAdminPin,
+  type ListedIntegrationPin,
 } from "../../hooks/use-integrations";
-import { PinDeleteConfirm, PinFormModal, type PinForm } from "./pin-editor";
+import { useOrgIntegrationDefault, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
+import { orgPinOf } from "../../lib/admin-pin-payload";
+import { orgDefaultOf } from "../../lib/connection-set";
+import type { SettingLevel } from "../../lib/setting-level";
+import { PinDeleteConfirm, PinFormModal, type EditorPin, type PinForm } from "./pin-editor";
+import type { PinnableConnection } from "./connection-checkbox-list";
 
 /**
- * An integration's admin pins, as every screen that edits them needs them: the pins, the
- * connections a pin can name (shared into the space), the active agents that use the integration,
- * whether the space default is enforced, and the pin's two dialogs, mounted only while open (closing
- * abandons the draft). The integration page's pins table and the agent's Connexions rows both edit
- * through it, so they open the same form and the same confirmation, and their writes invalidate the
- * same reads (`invalidateIntegrationQueries`: the pins, and every readiness verdict).
+ * The pin's two dialogs at `level`, mounted only while open (closing abandons the draft): the form
+ * and the delete confirmation, whose button deletes. The integration page's pins table and
+ * the agent's Connexions rows open the same two, and their writes invalidate the same reads
+ * (`invalidateIntegrationQueries`: the pins, and every readiness verdict).
  */
-export function usePinEditor(packageId: string): PinEditor {
+function usePinDialogs({
+  packageId,
+  level,
+  pinnable,
+  enforcedDefault,
+  agentName,
+}: {
+  packageId: string;
+  level: SettingLevel;
+  pinnable: PinnableConnection[];
+  /** An enforced default accepts only « exact »: no pin of this integration may leave it meanwhile. */
+  enforcedDefault: boolean;
+  agentName: (agentPackageId: string) => string;
+}) {
+  const deletion = useDeleteAdminPin(packageId, level);
+  const [form, setForm] = useState<PinForm | null>(null);
+  const [toDelete, setToDelete] = useState<EditorPin | null>(null);
+  return {
+    edit: (pin: EditorPin) =>
+      setForm({
+        pin,
+        agents: [
+          { agent_package_id: pin.agent_package_id, display_name: agentName(pin.agent_package_id) },
+        ],
+      }),
+    create: (form: Omit<PinForm, "pin">) => setForm({ pin: null, ...form }),
+    remove: (pin: EditorPin) => setToDelete(pin),
+    // A refusal is toasted by the mutation cache, and closes the confirmation.
+    reset: (pin: EditorPin, onSuccess: () => void) =>
+      void deletion.mutateAsync(pin.agent_package_id).then(onSuccess, () => {}),
+    isDeleting: (pin: EditorPin) =>
+      deletion.isPending && deletion.variables === pin.agent_package_id,
+    dialogs: (
+      <>
+        {form && (
+          <PinFormModal
+            packageId={packageId}
+            level={level}
+            pin={form.pin}
+            prefill={form.prefill}
+            agents={form.agents}
+            agentId={form.agentId}
+            connections={pinnable}
+            enforcedDefault={enforcedDefault}
+            onClose={() => setForm(null)}
+          />
+        )}
+        {/* Mounted only for the pin the menu named: no stale target, and only its button deletes. */}
+        {toDelete && (
+          <PinDeleteConfirm
+            level={level}
+            pin={toDelete}
+            agent={agentName(toDelete.agent_package_id)}
+            isPending={deletion.isPending}
+            onClose={() => setToDelete(null)}
+            onConfirm={() =>
+              deletion.mutate(toDelete.agent_package_id, { onSuccess: () => setToDelete(null) })
+            }
+          />
+        )}
+      </>
+    ),
+  };
+}
+
+/**
+ * An integration's admin pins in the working space, as every screen that edits them needs them:
+ * the space's pins and those it inherits from the organization, the connections shared into it,
+ * its active agents using the integration, whether its default is enforced, and the dialogs.
+ */
+export function useSpacePinEditor(packageId: string): PinEditor {
   const { data: pins, isLoading: pinsLoading, error: pinsError } = useIntegrationPins(packageId);
   const {
     data: connections,
@@ -35,27 +105,30 @@ export function usePinEditor(packageId: string): PinEditor {
     isLoading: agentsLoading,
     error: agentsError,
   } = useAgentsConsumingIntegration(packageId);
-  // An enforced default accepts only « exact »: no pin of this integration may leave it meanwhile.
-  const { data: orgDefault } = useIntegrationOrgDefault(packageId);
-  const deletePin = useDeleteIntegrationPin();
-
-  const [form, setForm] = useState<PinForm | null>(null);
-  const [toDelete, setToDelete] = useState<IntegrationPin | null>(null);
+  const { data: defaultInForce } = useSpaceIntegrationDefault(packageId);
 
   const pinnable = (connections ?? []).filter((c) => c.shared_here);
   const agentName = (id: string) =>
     consumingAgents?.find((a) => a.agent_package_id === id)?.display_name ?? id;
-  const pinned = new Set((pins ?? []).map((p) => p.agent_package_id));
-  const unpinnedAgents = (consumingAgents ?? []).filter((a) => !pinned.has(a.agent_package_id));
   const agentOf = (id: string): ConsumingAgentSummary => ({
     agent_package_id: id,
     display_name: agentName(id),
+  });
+  const pinned = new Set((pins ?? []).map((p) => p.agent_package_id));
+  const unpinnedAgents = (consumingAgents ?? []).filter((a) => !pinned.has(a.agent_package_id));
+  const dialogs = usePinDialogs({
+    packageId,
+    level: "space",
+    pinnable,
+    enforcedDefault: defaultInForce?.enforce === true,
+    agentName,
   });
 
   // Until the connections load, a stored member cannot be told unavailable, nor a set offered.
   const loaded = connections !== undefined;
 
   return {
+    level: "space",
     pins,
     pinsLoading,
     pinsError,
@@ -68,48 +141,29 @@ export function usePinEditor(packageId: string): PinEditor {
     pinnable,
     unpinnedAgents,
     agentName,
-    edit: loaded ? (pin) => setForm({ pin, agents: [agentOf(pin.agent_package_id)] }) : undefined,
+    edit: loaded ? dialogs.edit : undefined,
     add: loaded
       ? (agentId) =>
-          setForm({ pin: null, agents: agentId ? [agentOf(agentId)] : unpinnedAgents, agentId })
+          dialogs.create({ agents: agentId ? [agentOf(agentId)] : unpinnedAgents, agentId })
       : undefined,
-    remove: setToDelete,
-    isDeleting: (pin) => deletePin.isPending && toDelete?.agent_package_id === pin.agent_package_id,
-    dialogs: (
-      <>
-        {form && (
-          <PinFormModal
-            packageId={packageId}
-            pin={form.pin}
-            agents={form.agents}
-            agentId={form.agentId}
-            connections={pinnable}
-            enforcedDefault={orgDefault?.enforce === true}
-            onClose={() => setForm(null)}
-          />
-        )}
-        {/* Mounted only for the pin the menu named: no stale target, and only its button deletes. */}
-        {toDelete && (
-          <PinDeleteConfirm
-            pin={toDelete}
-            agent={agentName(toDelete.agent_package_id)}
-            isPending={deletePin.isPending}
-            onClose={() => setToDelete(null)}
-            onConfirm={() =>
-              deletePin.mutate(
-                { params: { path: { packageId, agentPackageId: toDelete.agent_package_id } } },
-                { onSuccess: () => setToDelete(null) },
-              )
-            }
-          />
-        )}
-      </>
-    ),
+    override: loaded
+      ? (pin) =>
+          dialogs.create({
+            prefill: pin,
+            agents: [agentOf(pin.agent_package_id)],
+            agentId: pin.agent_package_id,
+          })
+      : undefined,
+    remove: dialogs.remove,
+    reset: dialogs.reset,
+    isDeleting: dialogs.isDeleting,
+    dialogs: dialogs.dialogs,
   };
 }
 
 export interface PinEditor {
-  pins: IntegrationPin[] | undefined;
+  level: "space";
+  pins: ListedIntegrationPin[] | undefined;
   pinsLoading: boolean;
   pinsError: unknown;
   /** Undefined while loading: an unknown connection is then not yet "unavailable". */
@@ -124,20 +178,66 @@ export interface PinEditor {
   consumingAgents: ConsumingAgentSummary[] | undefined;
   /** The connections shared into this space: the ones a pin can name. */
   pinnable: IntegrationConnection[];
-  /** The consuming agents without a pin yet. */
+  /** The consuming agents without a pin yet, their own or one they inherit. */
   unpinnedAgents: ConsumingAgentSummary[];
   agentName: (agentPackageId: string) => string;
-  /** Opens the form on a stored pin, its agent fixed. Undefined until the connections load. */
-  edit: ((pin: IntegrationPin) => void) | undefined;
+  /** Opens the form on the space's own pin, its agent fixed. Undefined until the connections load. */
+  edit: ((pin: EditorPin) => void) | undefined;
   /**
    * Opens the form for a new pin: its agent fixed to `agentId`, else chosen among the agents
    * without one. Undefined until the connections load.
    */
   add: ((agentId?: string) => void) | undefined;
-  /** Asks to delete: only the confirmation's button deletes. */
-  remove: (pin: IntegrationPin) => void;
+  /**
+   * Opens the form for the space's own pin of an agent inheriting the organization's, prefilled
+   * with it. Undefined until the connections load.
+   */
+  override: ((pin: EditorPin) => void) | undefined;
+  /** Asks to delete the space's own pin: only the confirmation's button deletes. */
+  remove: (pin: EditorPin) => void;
+  /** Deletes the space's own pin, back to the organization's, then `onSuccess`. */
+  reset: (pin: EditorPin, onSuccess: () => void) => void;
   /** Only the pin being deleted shows the spinner. */
-  isDeleting: (pin: IntegrationPin) => boolean;
+  isDeleting: (pin: EditorPin) => boolean;
   /** The form and the confirmation, for the caller to render. */
   dialogs: ReactNode;
+}
+
+/**
+ * The organization's admin pin of one agent, as its row in « Tous les espaces » edits it: the
+ * read (`null` when the reader holds the integration in no team space), the pin (none while the
+ * organization sets none), and the dialogs naming the connections shared with every team space,
+ * « plus » locked while the organization's default is enforced.
+ */
+export function useOrgPinEditor(packageId: string, agent: ConsumingAgentSummary) {
+  const { data: read, isLoading } = useOrgIntegrationPin(packageId, agent.agent_package_id);
+  const { data: orgDefault } = useOrgIntegrationDefault(packageId);
+  // Until the default is read, « plus » would be offered where the server may refuse it (409).
+  const loaded = read !== undefined && orgDefault !== undefined;
+  const orgPin = read && orgPinOf(read);
+  const pin: EditorPin | undefined = orgPin
+    ? { ...orgPin, agent_package_id: agent.agent_package_id, level: "organization" }
+    : undefined;
+  const dialogs = usePinDialogs({
+    packageId,
+    level: "organization",
+    pinnable: read?.connections ?? [],
+    // The organization's enforced default refuses an open pin; a team space enforcing its own
+    // refuses it too, and the server names it (409).
+    enforcedDefault: orgDefaultOf(orgDefault)?.enforce === true,
+    agentName: () => agent.display_name,
+  });
+  return {
+    level: "organization" as const,
+    read,
+    loading: isLoading,
+    pin,
+    edit: loaded ? dialogs.edit : undefined,
+    add: loaded
+      ? () => dialogs.create({ agents: [agent], agentId: agent.agent_package_id })
+      : undefined,
+    remove: dialogs.remove,
+    isDeleting: dialogs.isDeleting,
+    dialogs: dialogs.dialogs,
+  };
 }

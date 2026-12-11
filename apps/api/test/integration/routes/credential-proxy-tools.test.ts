@@ -12,7 +12,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
@@ -85,7 +85,7 @@ describe("GET /api/credential-proxy/tools", () => {
 
   /** The space's org default of {@link ID}. */
   const orgDefault = (connectionIds: string[], enforce: boolean) =>
-    db.insert(integrationOrgDefaults).values({
+    db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: ID,
       connectionIds,

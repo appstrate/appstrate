@@ -38,7 +38,6 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
-import { setInEachSpace } from "../lib/settings-section-href";
 import {
   inSurface,
   SETTINGS_RAIL_PLACEHOLDER,
@@ -236,9 +235,9 @@ function ListTabBlocks({
 
 /**
  * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
- * in the tab panel's card. `headingOnly`: a section that is its heading alone.
+ * in the tab panel's card.
  */
-function RailPanelBlocks({ headingOnly = false }: { headingOnly?: boolean }) {
+function RailPanelBlocks() {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -261,7 +260,7 @@ function RailPanelBlocks({ headingOnly = false }: { headingOnly?: boolean }) {
                 <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
               </div>
             </header>
-            {!headingOnly && <SettingsSkeleton />}
+            <SettingsSkeleton />
           </div>
         </div>
       </div>
@@ -344,11 +343,6 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
   const { on: overview } = useOverviewMode();
-  // In « Tous les espaces » an agent's Connexions section, named in the address, is its heading
-  // alone: the accounts are chosen in each space.
-  const agentSection = new URLSearchParams(useLocation().search).get("agentSettings");
-  const headingOnly =
-    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection);
   return (
     <DetailPageSkeleton
       title={title}
@@ -361,7 +355,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       split
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks headingOnly={headingOnly} />
+          <RailPanelBlocks />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The deed and state of a Découvrir card: add the package to the working space, or say it is
-// added; in « Tous les espaces », « Gérer l'accès… » beside the team spaces holding it.
+// added; in « Tous les espaces », « Gérer l'accès… » with a check when it runs in a space.
 
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
@@ -23,8 +23,8 @@ function Added({ label }: { label: string }) {
 type AddState =
   /** With a working space: it runs there, the reader may add it there, or neither. */
   | { space: "added" | "addable" | null }
-  /** In « Tous les espaces »: `"all"` team spaces, those created later included, or how many. */
-  | { reach: "all" | number };
+  /** In « Tous les espaces »: whether it runs in at least one space the reader sees, theirs included. */
+  | { active: boolean };
 
 export function CatalogueAddButton({
   state,
@@ -51,26 +51,17 @@ export function CatalogueAddButton({
     );
   }
 
-  const { reach } = state;
-  const label =
-    reach === "all"
-      ? t("catalogue.addedAllTeams")
-      : reach > 0
-        ? t("catalogue.addedCount", { count: reach })
-        : undefined;
-  if (!onOpenAudience) return label ? <Added label={label} /> : null;
+  const check = state.active && (
+    <span className="text-success flex items-center">
+      <Check className="size-4" aria-hidden />
+      <span className="sr-only">{t("catalogue.activeSomewhere")}</span>
+    </span>
+  );
+  if (!onOpenAudience) return check || null;
   return (
     <Button size="sm" variant="outline" className={SLOT} onClick={onOpenAudience}>
       {t("packages.access")}
-      {label && (
-        <>
-          <span aria-hidden className="text-success flex items-center gap-0.5 tabular-nums">
-            <Check />
-            {reach === "all" ? t("catalogue.allTeamsShort") : reach}
-          </span>
-          <span className="sr-only">{label}</span>
-        </>
-      )}
+      {check}
     </Button>
   );
 }
