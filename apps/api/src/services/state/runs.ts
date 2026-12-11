@@ -2201,6 +2201,34 @@ export async function listOrphanRunIds(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/**
+ * Of `runIds`, those this database records as terminal since before
+ * `finishedBefore`. An id it does not know is NOT returned: absence is not
+ * proof of anything (the run may belong to another instance's database).
+ *
+ * This is the ownership proof behind reclaiming a run's leftover workload
+ * resources (`DockerOrchestrator.reapFinishedRuns`): a run this instance
+ * recorded as finished needs none of them any more, whichever process
+ * launched it.
+ */
+export async function listFinishedRunIds(
+  runIds: readonly string[],
+  finishedBefore: Date,
+): Promise<string[]> {
+  if (runIds.length === 0) return [];
+  const rows = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        inArray(runs.id, [...runIds]),
+        inArray(runs.status, [...terminalRunStatusValues]),
+        lt(runs.completedAt, finishedBefore),
+      ),
+    );
+  return rows.map((r) => r.id);
+}
+
 /** Default / max batch sizes for the cursor ledger read (plain clamp, internal service). */
 const LLM_USAGE_LIST_DEFAULT_LIMIT = 500;
 /**

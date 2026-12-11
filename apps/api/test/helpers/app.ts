@@ -28,6 +28,7 @@ import { apiCors } from "../../src/lib/cors.ts";
 import { apiVersion } from "../../src/middleware/api-version.ts";
 import { isSpaceScopedPath, requireSpaceContext } from "../../src/middleware/space-context.ts";
 import { idempotencyGuard } from "../../src/middleware/idempotency-guard.ts";
+import { shutdownGate } from "../../src/middleware/shutdown-gate.ts";
 import { getCachedOrgApiVersion } from "../../src/services/organizations.ts";
 import { initSystemProxies } from "../../src/services/proxy-registry.ts";
 import { initSystemModelProviderKeys } from "../../src/services/model-registry.ts";
@@ -133,7 +134,7 @@ await initAppConfig(); // initializes app config (routes like organizations.ts c
  * Mirrors the production middleware chain from index.ts:
  * CORS → error handler → request ID → Better Auth → API key auth → org context → routes
  *
- * Skips: boot(), static files, SPA fallback, shutdown gate, billing routes.
+ * Skips: boot(), static files, SPA fallback, billing routes.
  */
 export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   // Explicit module list → always return a fresh app (never touches the
@@ -217,6 +218,10 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   // production wiring in `apps/api/src/index.ts`) so no cookie/API-key/org/space
   // middleware runs on it; authorized solely by the signed `?t=` token.
   app.route("/", createFilePreviewRouter());
+
+  // Shutdown gate — same position as production. Transparent until a test
+  // calls `beginShutdownDrain()`.
+  app.use("*", shutdownGate());
 
   // Module-contributed public paths (e.g. inbound webhooks, OIDC login page).
   // The test harness collects from `extraModules` directly — it does not go

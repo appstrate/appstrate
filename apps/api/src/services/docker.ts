@@ -665,6 +665,45 @@ export async function removeContainersByRun(runId: string): Promise<number> {
   return removeContainers(containers.map((c) => c.Id));
 }
 
+/**
+ * Ids of the runs that still hold at least one managed container on this
+ * daemon, whatever its state. The ids are read off a label any process with
+ * daemon access can write, and the daemon may be shared with other Appstrate
+ * instances: they are candidates to check against the caller's own database,
+ * never a list to act on as is.
+ */
+export async function listRunIdsWithContainers(): Promise<string[]> {
+  const containers = await listContainers(["appstrate.managed=true", "appstrate.run"], {
+    all: true,
+  });
+  const runIds = new Set<string>();
+  for (const container of containers) {
+    const runId = container.Labels?.["appstrate.run"];
+    if (runId) runIds.add(runId);
+  }
+  return [...runIds];
+}
+
+/**
+ * Remove everything one run owns on this daemon — its containers whatever
+ * their state (agent, sidecar, the integration runners the sidecar spawned),
+ * then its network and its workspace volume, which Docker refuses to delete
+ * while a container still holds them. Returns the number of containers
+ * removed.
+ *
+ * Same ownership rule as {@link removeContainersByRun}: the caller vouches for
+ * `runId` from its own database. Idempotent — every step treats "already
+ * gone" as done, so it is safe alongside the launcher's own teardown.
+ */
+export async function removeRunResources(runId: string): Promise<number> {
+  const containers = await removeContainersByRun(runId);
+  await Promise.allSettled([
+    removeNetwork(`${EXEC_NETWORK_PREFIX}${runId}`),
+    removeVolume(`${WORKSPACE_VOLUME_PREFIX}${runId}`),
+  ]);
+  return containers;
+}
+
 // --- Docker Network operations ---
 
 export async function createNetwork(
@@ -752,8 +791,9 @@ export async function connectContainerToNetwork(
   await assertDockerOk(res, "connect container to network");
 }
 
-export async function removeNetwork(networkId: string): Promise<void> {
-  const res = await dockerFetch(`/networks/${networkId}`, {
+/** Remove a network by id or by name. A network that is already gone is a success. */
+export async function removeNetwork(network: string): Promise<void> {
+  const res = await dockerFetch(`/networks/${encodeURIComponent(network)}`, {
     method: "DELETE",
   });
 
@@ -978,9 +1018,14 @@ async function removeVolumesMatching(predicate: (name: string) => boolean): Prom
  *   any state a future Engine adds) — preserved. Docker's prune spares
  *   these as well.
  *
- * Runs this instance DOES own are not this pass's job: the boot sequence
- * stops them by id first (`listOrphanRunIds` → `stopByRunId`), which turns
- * them into `exited` rows that the next branch here reclaims.
+ * Runs this instance DOES own are not this pass's job, because for those it
+ * holds the proof this pass lacks — its own database. The boot sequence stops
+ * the ones it declares orphaned by id first (`listOrphanRunIds` →
+ * `stopByRunId`), which turns them into `exited` rows that the next branch
+ * here reclaims; and whatever a run it records as FINISHED still holds — a
+ * sidecar left `running` because the launcher died before its teardown — goes
+ * through {@link removeRunResources}, driven by
+ * `DockerOrchestrator.reapFinishedRuns`.
  */
 function isReclaimableContainer(
   container: Pick<ListedContainer, "State" | "Created">,
