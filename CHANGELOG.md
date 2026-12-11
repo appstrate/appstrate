@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+1. After the release, while the platform runs, run `0072-chat-run-notice-links.ts`, dry run then `--apply` (`set -a && . ./.env && set +a && bun scripts/migration/0072-chat-run-notice-links.ts [--apply]`). Display only, not a boot guard: until it has run, the run link of a chat notice posted before the upgrade (a run that finished after the turn that launched it) opens the not-found page, the dashboard's addresses having moved to `/o/<org>/…`. A notice whose run no longer exists keeps its link and is counted (`scripts/migration/README.md`, "0072").
+
 ### Upgrade and client changes
 
 - `@appstrate/clickup-mcp` 1.2.8 matches ClickUp's remote MCP server again: it declares the eight ClickUp Brain tools the server now exposes (`clickup_ask_brain`, `clickup_get_brain_response`, `clickup_get_brain_controls`, `clickup_prepare_brain_upload`, `clickup_get_brain_upload`, `clickup_get_brain_upload_part`, `clickup_complete_brain_upload`, `clickup_cancel_brain_upload`), all in `default_tools` since none deletes anything, and drops `clickup_get_profile`, which the server no longer lists. An agent that named `clickup_get_profile` in its tool selection no longer gets it (#2630).

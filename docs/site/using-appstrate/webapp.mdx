@@ -7,14 +7,14 @@ description: "A tour of the Appstrate dashboard: navigation, agents, runs, integ
   The redesigned navigation and dashboard described on this page are not yet in the latest release.
 </Callout>
 
-The webapp is the dashboard served by the instance itself, at `http://localhost:3000` on a local install. It uses the same [authentication](/api/authentication) as the REST API (cookie sessions), is available in French and English (change it under **Account → Appearance**), and shows each person only the pages their role can reach.
+The webapp is the dashboard served by the instance itself, at `http://localhost:3000` on a local install. It uses the same [authentication](/api/authentication) as the REST API (cookie sessions), is available in French and English (change it under **Account › Appearance**), and shows each person only the pages their role can reach.
 
 ## First login
 
 Who can sign up depends on how the instance was set up (see [Install](/get-started/install#who-can-sign-up)):
 
 - **Open instance.** Anyone with the URL can create an account. Each new account is guided through creating its own organization, and becomes its owner. A new account never joins an existing organization on its own.
-- **Invitation-only instance.** The first owner claims the instance at `/claim` with the installer's token. After that, people join through an invitation, sent from **Settings → Organization settings → Users**. A person with no organization and no invitation sees a "waiting for an invitation" page.
+- **Invitation-only instance.** The first owner claims the instance at `/claim` with the installer's token. After that, people join through an invitation, sent from **Settings › Organization settings › Users**. A person with no organization and no invitation sees a "waiting for an invitation" page.
 
 Sign-in methods depend on configuration: email and password, plus Google or GitHub when the operator enabled them, and magic links or email verification when SMTP is configured.
 
@@ -75,7 +75,7 @@ A tab appears only when the instance has the feature and your role can open it. 
 
 On a computer, getting-started cards sit above **Catalog**: connect a service, create with the chat, invite colleagues, schedule your agents, explore the catalog. They take turns every few seconds and hold still while the pointer is on them; the edge of the card behind shows the next one, and clicking it stops the turns. A card goes away once its step is done or when you close it with its **×**. Closed cards stay closed in that browser. The cards are hidden on a phone and on a short screen.
 
-The user menu opens **Preferences**, the theme, the documentation, a help link and the **API Documentation** (Swagger UI of your instance), and lets you sign out. The bell at the top right of the page shows notifications about your runs, and each page shows a breadcrumb and an **Actions** menu in its header. On a phone the navigation is a sheet opened from the menu button, and the bell sits in that sheet's first row, next to its close button; a dot on the menu button says there is something unread.
+The user menu opens **Account**, the theme, the documentation, a help link and the **API Documentation** (Swagger UI of your instance), and lets you sign out. The bell at the top right of the page shows notifications about your runs, and each page shows a breadcrumb and an **Actions** menu in its header. On a phone the navigation is a sheet opened from the menu button, and the bell sits in that sheet's first row, next to its close button; a dot on the menu button says there is something unread.
 
 ## Agents and runs
 
@@ -97,7 +97,7 @@ The sheet's **Actions** menu holds what bears on the package itself: **Manage ac
 
 Each index page (Agents, Skills, Integrations) has an **Actions** menu in its header: **Browse the catalog**, **Import** and **New agent** (or **New skill**, **New integration**). **New** opens a choice: **Create manually** (a short form, the rest is set on the package sheet), **Build with Chat**, **Import a package** (an `.afps` or `.zip` archive or a GitHub URL), and for an integration first **From an MCP URL** (Preview), which guides you from the address of a remote MCP server to an integration and its tools. A new agent opens on the **Definition** tab of its package sheet, a new skill on its **Files** tab, a new integration on its page in the Studio. A local integration, which carries its own MCP server, is created manually or imported (an `.afps` archive). Packages have a draft you edit, and versions you publish from it.
 
-Agents that use integrations need a **connection** for each. Connect your accounts from the agent's Connections section or from the integration's page. **Account → My connections** lists them, in every organization, to edit a connection's label, choose the spaces it is shared with, or disconnect it. A run is refused until each required integration has a working connection, and one whose sign-in expired is flagged for reconnection. When several connections could serve an integration, the run form, the schedule form and the agent's Connections section offer the same connection menu to choose one, and an administrator can impose connections that members cannot remove. See [How integrations work](/integrations/how-integrations-work).
+Agents that use integrations need a **connection** for each. Connect your accounts from the agent's Connections section or from the integration's page. **Account › My connections** lists them, in every organization, to edit a connection's label, choose the spaces it is shared with, or disconnect it. A run is refused until each required integration has a working connection, and one whose sign-in expired is flagged for reconnection. When several connections could serve an integration, the run form, the schedule form and the agent's Connections section offer the same connection menu to choose one, and an administrator can impose connections that members cannot remove. See [How integrations work](/integrations/how-integrations-work).
 
 ## Spaces and the catalog
 
@@ -129,7 +129,7 @@ A page appears only when the instance has the feature and your role can open it.
 
 ## Account
 
-**Account** holds what is yours in every organization, outside any one of them. **Preferences**, in the user menu, opens it, with the same save rules and a **Back** link to where you were working. A page lives under an organization's address only if what it shows is that organization's.
+**Account** holds what is yours in every organization, outside any one of them. **Account**, in the user menu, opens it, with the same save rules and a **Back** link to where you were working. A page lives under an organization's address only if what it shows is that organization's.
 
 | Page           | Purpose                                                                                                                                       |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

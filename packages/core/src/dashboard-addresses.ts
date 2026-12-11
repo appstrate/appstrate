@@ -15,15 +15,7 @@
 
 /** A page of the organization's settings, under `/o/<org>/settings/`. */
 export type OrgSettingsSection =
-  | "general"
-  | "members"
-  | "roles"
-  | "spaces"
-  | "models"
-  | "proxies"
-  | "oauth"
-  | "access-grants"
-  | "billing";
+  "general" | "members" | "roles" | "spaces" | "models" | "proxies" | "oauth" | "billing";
 
 /** `section` of an organization's settings: `/o/<org>/settings/<section>`. */
 export function orgSettingsPath(orgSlug: string, section: OrgSettingsSection): string {

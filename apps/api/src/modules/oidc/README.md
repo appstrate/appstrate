@@ -178,7 +178,7 @@ A refresh token a client revokes itself at `/oauth2/revoke` is deleted once Bett
 
 | Method | Path                                      | Auth         | Permission             | Purpose                                                                                                                                                                                        |
 | ------ | ----------------------------------------- | ------------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/auth/access-grants`                 | session only | —                      | The caller's grants, both kinds. Backs Account → Apps, and the caller's own list on Settings → Here → Apps.                                                                                    |
+| GET    | `/api/auth/access-grants`                 | session only | —                      | The caller's grants, both kinds. Backs Account › Apps, and the caller's own list on Settings › Here › Apps.                                                                                    |
 | POST   | `/api/auth/access-grants/revoke`          | session only | —                      | End one grant by `{ id }`. CLI reason: `user_revoked`.                                                                                                                                         |
 | POST   | `/api/auth/access-grants/revoke-all`      | session only | —                      | End every grant of the caller. CLI reason: `user_revoked_all`.                                                                                                                                 |
 | GET    | `/api/orgs/:orgId/access-grants`          | session/key  | `access-grants:read`   | The grants reaching `orgId` held by its current members: their CLI sessions, and their MCP grants on the org's endpoint or a space the admin can see (another member's personal space is not). |
@@ -250,7 +250,7 @@ Validation happens at resolve time and never throws: a missing, malformed, or un
 
 ## Enabling OAuth for a space
 
-**Admin UI:** Studio sidebar, one space selected → Workspace → End users → SSO tab → "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
+**Admin UI:** Studio sidebar, one space selected › Workspace › End users › SSO tab › "New client". Captures the name + redirect URIs; displays `clientId` + `clientSecret` exactly once. Subsequent operations (rotate secret, disable, delete, update URIs) happen through the same tab.
 
 **Headless:** `POST /api/oauth/clients` with an admin API key carrying `oauth-clients:write` and the `X-Org-Id` header set. The body is a discriminated union on `level`:
 

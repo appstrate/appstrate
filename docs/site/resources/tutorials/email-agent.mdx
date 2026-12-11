@@ -23,7 +23,7 @@ It uses two **integrations** (Gmail and Slack), a prompt, an input, an output sc
 ## Prerequisites
 
 - A running Appstrate instance and an account in it ([Get Started quickstart](/get-started/quickstart)).
-- A model the agent can run on. In **Settings → Organization settings → Models**, add one with **Add a configuration**, connect it, and pick it as the **Default model** (onboarding does the same).
+- A model the agent can run on. In **Settings › Organization settings › Models**, add one with **Add a configuration**, connect it, and pick it as the **Default model** (onboarding does the same).
 - A Google account for Gmail and a Slack workspace where you may add an app.
 - The **Gmail (API)** and **Slack (API)** integrations active in your space, with an OAuth client for each. On a deployment that ships shared OAuth apps, such as Appstrate Cloud, there is nothing to configure. On a self-hosted instance, an administrator registers an OAuth client per integration, as in step 2.
 
@@ -51,7 +51,7 @@ An OAuth integration needs a client registered with the vendor. If the integrati
 
 ### Create the agent
 
-Open **Agents**, then **Actions → New agent** and choose **Create manually**. Fill the short form: the **Display name** `Email daily digest`, the **Identifier (slug)** `email-daily-digest`, a short description and the **Prompt**. The package scope is your organization's, set automatically, so the agent's id becomes `@your-org/email-daily-digest`. The new agent opens on its package sheet, on the **Definition** tab.
+Open **Agents**, then **Actions › New agent** and choose **Create manually**. Fill the short form: the **Display name** `Email daily digest`, the **Identifier (slug)** `email-daily-digest`, a short description and the **Prompt**. The package scope is your organization's, set automatically, so the agent's id becomes `@your-org/email-daily-digest`. The new agent opens on its package sheet, on the **Definition** tab.
 
 The prompt (it is stored in `prompt.md`, which you can edit later in the **Files** tab of the package sheet):
 
@@ -89,7 +89,7 @@ Then set the rest on the **Definition** tab of the package sheet, in the **AFPS 
 
 ### Connect your accounts
 
-Open the agent from **Agents**, then **Configuration → Connections**, which lists the integrations it depends on. Click **Connect** next to Gmail, sign in with Google, and approve read access. Do the same for Slack and choose your workspace. In Slack, invite the app to the channel you will post in (`/invite @your-app` in the channel), or the post is refused.
+Open the agent from **Agents**, then **Configuration › Connections**, which lists the integrations it depends on. Click **Connect** next to Gmail, sign in with Google, and approve read access. Do the same for Slack and choose your workspace. In Slack, invite the app to the channel you will post in (`/invite @your-app` in the channel), or the post is refused.
 
 You can also start a connection from the API. This returns a short-lived hosted link to open in a browser:
 
@@ -172,7 +172,7 @@ The agent returns it through the `output` tool, which the runner adds because th
 
 ### Schedule it
 
-On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Configuration → Schedules**). Check that the form targets **Email daily digest**. Set a **Name** (optional), the **Cron expression** `0 8 * * 1-5`, and your **Timezone**. The page also offers presets, such as _Mon-Fri 9am_. The schedule shows its **Next run**.
+On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Configuration › Schedules**). Check that the form targets **Email daily digest**. Set a **Name** (optional), the **Cron expression** `0 8 * * 1-5`, and your **Timezone**. The page also offers presets, such as _Mon-Fri 9am_. The schedule shows its **Next run**.
 
 From the API:
 
@@ -212,7 +212,7 @@ curl -X POST "http://localhost:3000/api/webhooks" \
   }'
 ```
 
-Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing in the Studio sidebar, under **Workspace → Webhooks**, when the space is selected.
+Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing in the Studio sidebar, under **Workspace › Webhooks**, when the space is selected.
 
 </Step>
 
