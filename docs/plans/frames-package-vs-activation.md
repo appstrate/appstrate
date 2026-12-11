@@ -1,6 +1,6 @@
 # Four frames, the scope in the address, and a package separated from its activation
 
-Status: **in progress** (issue #2652). Read on `main` at `d26c0e6f1`.
+Status: **implemented** (issue #2652). Read on `main` at `d26c0e6f1`.
 
 ## 1. The problem
 
@@ -36,26 +36,38 @@ A package is **one** organization-level object; its **activation** in a space is
 - Elsewhere it is **shown** read-only, with a link to the place where it is edited.
 
 The address says **what is shown**. Storage only keeps **where the buttons lead** (last
-organization, last space: what `/` opens, what the Studio tab opens).
+organization, last scope, last space: what `/` and `/o/<org>` open, what a split button offers first).
 
 ## 3. The four frames
 
-| Frame        | What it is for                                          | Content                                                                                         |
-| ------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Instance     | Getting into the product                                | sign-in, sign-up, invitation, onboarding, claim                                                 |
-| Account      | What concerns the person only, outside any organization | general preferences, appearance, security, devices                                              |
-| Organization | What holds for every space                              | catalogue, package sheets, members, roles, spaces, models, proxies, OAuth, billing, « Moi ici » |
-| Work         | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                      |
+| Frame        | What it is for                                          | Content                                                                                                                                             |
+| ------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Instance     | Getting into the product                                | sign-in, sign-up, invitation, onboarding, claim                                                                                                     |
+| Account      | What concerns the person only, outside any organization | general preferences, appearance, security, the person's connections and apps, across every organization                                             |
+| Organization | What holds for every space                              | two layouts: the Catalogue (catalogue, package sheets) and the Settings (members, roles, spaces, models, proxies, OAuth, billing, then « Moi ici ») |
+| Work         | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                                                                          |
 
 Chat and Studio stay side by side: two products of the same frame
-(`components/product-tabs.tsx`). The space selector there is a filter: one space, or « Tous les
-espaces ». Space settings belong to the Work frame.
+(`components/product-tabs.tsx`). The space selector there picks the space segment of the address,
+for both: one space, or « Tous les espaces » (`all`). A space's settings belong to the Work frame:
+a third group of the Studio sidebar, « Espace de travail » (Général, Membres, Clés API, Webhooks, Utilisateurs finaux), present only
+when one space is selected and absent under « Tous les espaces ».
 
-No routed page is rendered in a dialog any more. Action dialogs stay (« Gérer l'accès… »,
+The Organization frame draws two layouts, each reached from its own entry of the Work sidebar:
+the Catalogue (« Catalogue »: agents, skills, integrations, and each package's sheet) and the
+Settings (« Paramètres »: the organization's settings, then « Moi ici », the reader's own pages in
+this organization).
+
+A page lives under `/o/<org>` only if what it shows is that organization's. What the person holds
+across organizations (their connections, their CLI sessions and MCP clients) lives in the Account
+frame, even when it is reached from an organization.
+
+No routed page is rendered in a dialog. Action dialogs stay (« Gérer l'accès… »,
 confirmations).
 
-Scope (the address) and frame (the chrome) are two distinct axes; a route declares both. The chat
-is the case that shows it: an organization address, rendered in the Work frame.
+Scope (the address) and frame (the chrome) are two distinct axes; a route declares both. The
+Studio and the chat share the Work frame and the scope segment `/s/<all|space>`; the catalogue,
+the settings and « Moi ici » are organization addresses, in the Organization frame.
 
 ## 4. Inventory, resource by resource
 
@@ -103,35 +115,41 @@ whole organization, and it blocks deletion whatever the space.
 
 ### 5.1 Shape
 
-| Frame                     | Address                                                                      | Examples                                                                                            |
-| ------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Instance                  | no organization, except the onboarding steps of an organization just created | `/login`, `/invite/<token>`, `/onboarding/create`, `/o/tractr/onboarding/model`                     |
-| Account                   | no organization                                                              | `/account/general`, `/account/appearance`, `/account/security`, `/account/devices`                  |
-| Organization              | `/o/<org>/…`                                                                 | `/o/tractr/catalogue/skill`, `/o/tractr/packages/@tractr/veille`, `/o/tractr/settings/members`      |
-| Organization, « Moi ici » | `/o/<org>/me/…`                                                              | `/o/tractr/me/access`, `/o/tractr/me/connections`, `/o/tractr/me/mcp-access`, `/o/tractr/me/models` |
-| Work, Chat                | `/o/<org>/chat/…`                                                            | `/o/tractr/chat/<id>`                                                                               |
-| Work, Studio, every space | `/o/<org>/s/all/…`                                                           | `/o/tractr/s/all/agents`, `/o/tractr/s/all/agents/@tractr/veille`                                   |
-| Work, Studio, one space   | `/o/<org>/s/<space>/…`                                                       | `/o/tractr/s/spc_…/agents/@tractr/veille`, `/o/tractr/s/spc_…/settings/api-keys`                    |
+| Frame                     | Address                                                                      | Examples                                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Instance                  | no organization, except the onboarding steps of an organization just created | `/login`, `/invite/<token>`, `/onboarding/create`, `/o/tractr/onboarding/model`                |
+| Account                   | no organization                                                              | `/account/general`, `/account/security`, `/account/connections`, `/account/devices`            |
+| Organization              | `/o/<org>/…`                                                                 | `/o/tractr/catalogue/skill`, `/o/tractr/packages/@tractr/veille`, `/o/tractr/settings/members` |
+| Organization, « Moi ici » | `/o/<org>/me/…`                                                              | `/o/tractr/me/access`, `/o/tractr/me/apps`, `/o/tractr/me/models`                              |
+| Work, Chat                | `/o/<org>/s/<space>/chat/…`                                                  | `/o/tractr/s/all/chat`, `/o/tractr/s/spc_…/chat/<id>`                                          |
+| Work, Studio, every space | `/o/<org>/s/all/…`                                                           | `/o/tractr/s/all/agents`, `/o/tractr/s/all/agents/@tractr/veille`                              |
+| Work, Studio, one space   | `/o/<org>/s/<space>/…`                                                       | `/o/tractr/s/spc_…/agents/@tractr/veille`, `/o/tractr/s/spc_…/settings/api-keys`               |
 
 - **The space is mandatory in every Studio address**; `all` stands for « Tous les espaces ».
   « Tous les espaces » is no longer a mode kept in memory: it is the value `all` of the segment.
   Switching space replaces that segment, the rest of the address does not move.
-- **The frame reads in the address**: `/s/` = Studio, `/chat` = Chat, the rest of `/o/<org>/` =
-  Organization.
+- **The frame reads in the address**: `/s/<space>/chat` = Chat, the rest of `/s/` = Studio, the
+  rest of `/o/<org>/` = Organization.
 - **Route files follow the frame**: one route table per frame (instance, account, organization,
   work), each declaring its access next to its routes.
-- **One parent route for the Studio**, `/o/:org/s/:space`: its children link relatively, the frame
-  reads the parameter and sets `X-Space-Id` (none under `all`).
+- **One scope segment for the Work frame**, `/o/:org/s/:space`: the Studio's pages and the chat sit
+  under it, the frame reads the parameter and sets `X-Space-Id` (none under `all`).
 - Every Studio page declares the scopes it accepts: lists and package pages accept `all` and a
   space; space settings accept a space only and answer 404 under `/s/all`.
-- **Chat: organization address, Work frame.** A conversation has one address and renders next to
-  the Studio with the same sidebar. The space selector filters the conversation list there, as
-  today (`useChatFilter`): that is navigation, it stays in storage and out of the address.
+- **Chat: a page of the address's scope, Work frame**, like the Studio:
+  `/o/<org>/s/<all|space>/chat[/<conversation>]`. The space filters the conversation list and is
+  the origin of a new conversation; under `all` the list holds every conversation. A conversation
+  opened under a space it does not belong to answers not found. The chat keeps no space of its own
+  in state.
 - The list filter stays a query parameter, under `all` only (`/s/all/agents?space=team`,
   `?space=a,b`): it narrows an organization view, it does not enter a space.
-- **Preferences split.** Four pages depend on no organization and go to the Account frame:
-  general, appearance, security, devices. Four depend on one and go under `/o/<org>/me/`: my
-  access (was `/org-settings/my-access`), connections, MCP access, personal models.
+- **Preferences split.** Five pages depend on no organization and live in the Account frame:
+  general, appearance, security, my connections (`/account/connections`: every connection the
+  person owns, in all organizations) and the person's apps (`/account/devices`: CLI and GitHub
+  Action sessions, which belong to no organization, and the MCP clients of every organization).
+  Three depend on one and live under `/o/<org>/me/`: my access, apps (one page: how to connect an
+  MCP client, the clients the reader authorized here, and, for a holder of `access-grants:read`,
+  every member's; it links to the account's apps), personal models.
 - **A single-space resource opened from `all`** (run, schedule, file, notification) **stays under
   `all`, without naming its space** (`/s/all/agents/@a/b/runs/<id>`). The API finds the space that
   holds it; the page takes the space from the loaded resource for its logs and its actions. The
@@ -166,10 +184,10 @@ answers the not-found screen.
 The route is the only source of `X-Org-Id`, and of `X-Space-Id` wherever the address names a
 space. Two tabs on two organizations each send their own. Storage keeps the last organization and,
 per account and organization, the last Studio scope (`all` or a space id) and the last single
-space: what `/`, the organization switcher and the Studio tab open, and what a button that must
-pick a space offers first.
+space. The remembered scope only picks which address `/o/<org>` opens (the chat or the Studio, in
+that scope); the last single space is what a button that must pick a space offers first.
 
-Where the address names no space (`all`, the chat, the Organization frame), a request that must
+Where the address names no space (`all`, the Organization frame), a request that must
 name one names it explicitly, and **what a page shows never depends on a remembered space**:
 
 - a list reads the organization-wide endpoints;
@@ -178,7 +196,7 @@ name one names it explicitly, and **what a page shows never depends on a remembe
 - a package page reads the package in a space derived from the package itself: the one picked on
   the page, else its home, else the reader's personal space, else the first that holds it;
 - an action runs in the space its button names (`actInSpace`), which the split buttons default to
-  the last single space; the chat's selector is such a target for a new conversation.
+  the last single space; a new conversation takes the space of its address as its origin.
 
 ### 5.4 Old addresses
 
@@ -193,7 +211,7 @@ Every former address (`/agents`, `/catalogue`, `/org-settings/…`, `/workspace-
 | Optional space (`/o/tractr/agents` = every space)               | same shape as organization pages, the frame no longer reads; Studio pages mounted twice |
 | Segment without `/s/` (`/o/tractr/all/agents`)                  | the space at the same rank as `chat`, `catalogue`, `settings`: as many words to reserve |
 | Space as a query parameter                                      | lost at the first link that forgets it                                                  |
-| Chat under the space segment                                    | a conversation would have as many addresses as spaces                                   |
+| Chat at the organization level (`/o/<org>/chat`)                | its space filter would live in storage, out of the address the Studio already names     |
 | Run opened from `all`: enter its space                          | the selector flips on every click (GitLab, Azure DevOps shape)                          |
 | Run opened from `all`: stay and name the space (`?space=spc_…`) | a parameter never to lose; no platform found does it                                    |
 
@@ -218,10 +236,12 @@ delete (disabled while an agent depends on it: `GET /api/library` carries `used_
 
 ### 6.2 Agent page (Work frame, Studio)
 
-Tabs: Aperçu · Runs · Mémoire · **Configuration** (was « Paramètres »).
+Tabs: Aperçu · Runs · Mémoire · **Configuration**.
 
-Configuration keeps only the group of that name: model, proxy, run size, inputs, connections,
-schedules. Under `all` these sections edit the organization level, as today.
+Configuration holds what is set in a space: model, proxy, run size, inputs, connections,
+schedules. A section with nothing to configure is not shown: connections when the agent declares
+no integration, inputs when it declares no input. Under `all` these sections edit the organization
+level.
 
 Aperçu shows the definition read-only, with « Voir le package ».
 
@@ -240,7 +260,9 @@ definition move to the sheet.
 
 ### 6.5 Studio sidebar
 
-Unchanged: Tableau de bord, Fichiers, Runs · Agents, Skills, Intégrations, Planifications.
+Tableau de bord, Fichiers, Runs · Agents, Skills, Intégrations, Planifications · Espace de
+travail (Général, Membres, Clés API, Webhooks, Utilisateurs finaux), the last group only when one
+space is selected.
 
 ### 6.6 Getting back to work
 
@@ -259,7 +281,7 @@ left. Filters in the address survive; the scroll position does not.
 
 - **A reader who reaches one space only.** `/o/<org>/s/all/…` shows what the reader reaches, with
   no special case: the lists across spaces are already graded per space by the API.
-- **Space settings under `all`.** 404; the sidebar hides the entry.
+- **Space settings under `all`.** 404; the sidebar draws no « Espace de travail » group.
 - **Switching scope on a single-space resource page** (a run under one space, switched to another
   space) lands on the parent list in the new scope.
 
@@ -276,13 +298,13 @@ One pull request, committed phase by phase:
 
 ## 9. Rejected
 
-| Idea                                      | Why                                                                                   |
-| ----------------------------------------- | ------------------------------------------------------------------------------------- |
-| Take Skills out of the Studio sidebar     | the list answers « what is active here? », a space question                           |
-| Rename « Intégrations » to « Connexions » | collides with the connections of the preferences                                      |
-| Chat in the Organization frame            | Chat and Studio are two products of one frame; only its address is organization-level |
-| Every preference under the organization   | four of them depend on no organization                                                |
-| Keep the dialog, make it larger           | cramped editor, stacked dialogs                                                       |
+| Idea                                      | Why                                                                    |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| Take Skills out of the Studio sidebar     | the list answers « what is active here? », a space question            |
+| Rename « Intégrations » to « Connexions » | collides with the connections of the preferences                       |
+| Chat in the Organization frame            | Chat and Studio are two products of one frame, under one scope segment |
+| Every preference under the organization   | five of them depend on no organization                                 |
+| Keep the dialog, make it larger           | cramped editor, stacked dialogs                                        |
 
 ## 10. Market references
 

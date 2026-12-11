@@ -239,7 +239,7 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
 function deadPresetError(presetId: string): ModelResolutionError {
   return new ModelResolutionError(
     `Preset "${presetId}" can no longer be used for inference`,
-    "Its credential needs to be reconnected in Settings → Models. Pick another preset, or run with --model-source env.",
+    "Its credential needs to be reconnected (Settings › Here › My model keys for your own, Settings › Organization settings › Models for the organization's). Pick another preset, or run with --model-source env.",
   );
 }
 
@@ -247,7 +247,7 @@ function pickPreset(presets: ModelPreset[], requestedId?: string): ModelPreset {
   if (presets.length === 0) {
     throw new ModelResolutionError(
       "No model presets are available on this Appstrate instance",
-      "Ask an admin to configure one in Settings → Models, or run with --model-source env.",
+      "Ask an admin to configure one in Settings › Organization settings › Models, or run with --model-source env.",
     );
   }
   if (requestedId) {
@@ -273,7 +273,7 @@ function pickPreset(presets: ModelPreset[], requestedId?: string): ModelPreset {
   if (!defaultPreset) {
     throw new ModelResolutionError(
       "No default preset is set on this instance",
-      "Pass --model <preset-id>, or ask an admin to mark a default in Settings → Models.",
+      "Pass --model <preset-id>, or ask an admin to mark a default in Settings › Organization settings › Models.",
     );
   }
   return defaultPreset;

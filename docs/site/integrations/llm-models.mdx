@@ -86,18 +86,18 @@ A provider's offer comes from the model registry that ships with your platform v
 
 ## Organization connections and personal connections
 
-A connection belongs to the organization (the default) or to one member. A personal connection is created with `"owner_type": "user"` on `POST /api/model-provider-credentials`, which takes the `model-provider-credentials:connect` permission, and joins a configuration like any other (`config_id`). It serves only its owner's own calls. Members manage theirs under **Preferences**.
+A connection belongs to the organization (the default) or to one member. A personal connection is created with `"owner_type": "user"` on `POST /api/model-provider-credentials`, which takes the `model-provider-credentials:connect` permission, and joins a configuration like any other (`config_id`). It serves only its owner's own calls. Members manage theirs under **Settings → Here → My model keys**.
 
 Each configuration is provided by exactly one side: `provided_by` on `POST` and `PATCH /api/model-configs`, `organization` (the default) or `members`. Only the connections of that side serve its models.
 
 - **`organization`**: the organization's connections serve every caller. A personal connection serves nothing there: adding, testing or reconnecting one is refused with `409 model_config_provided_by_organization`.
 - **`members`**: each member's own connection serves that member's calls. An organization connection serves nothing there, and adding, testing or reconnecting one is refused with `409 model_config_provided_by_members`.
 
-Within the serving side, one connection of the model's configuration serves the call. Several are tried in a fixed order: a subscription before an API key, then the oldest first. `GET /api/model-provider-credentials` lists them in that order, and **Settings › Models** numbers them. The rule is detailed in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
+Within the serving side, one connection of the model's configuration serves the call. Several are tried in a fixed order: a subscription before an API key, then the oldest first. `GET /api/model-provider-credentials` lists them in that order, and **Settings → Organization settings → Models** numbers them. The rule is detailed in [`MODEL_ALIASES.md`](https://github.com/appstrate/appstrate/blob/main/docs/architecture/MODEL_ALIASES.md).
 
 ### Suspending a connection
 
-Whoever may edit a connection can set it aside: `PATCH /api/model-provider-credentials/{id}` with `{"suspended": true}`, or « Suspendre » in its menu. A suspended connection serves no call and the next one of its configuration does; `{"suspended": false}` (« Réactiver ») puts it back in its place. Its secret stays stored, a subscription keeps being refreshed, and it can still be tested. Use it when a connection has reached its quota or must be kept out of service for a while: nothing is detected or switched automatically.
+Whoever may edit a connection can set it aside: `PATCH /api/model-provider-credentials/{id}` with `{"suspended": true}`, or **Suspend** in its menu. A suspended connection serves no call and the next one of its configuration does; `{"suspended": false}` (**Resume**) puts it back in its place. Its secret stays stored, a subscription keeps being refreshed, and it can still be tested. Use it when a connection has reached its quota or must be kept out of service for a while: nothing is detected or switched automatically.
 
 When every connection of the serving side is suspended, the configuration reads `suspended` (`org_connection` / `own_connection`) and its models are refused like those of a configuration with no connection.
 
@@ -118,7 +118,7 @@ Only a signed-in user pays from a personal connection. API keys, end-users, sche
 - `409 model_config_has_connections` while connections of the side being left exist (the problem carries `connection_count`): delete them first.
 - `409 model_config_holds_aliases` when switching to `members` while aliased models belong to the configuration (the problem carries `alias_count`).
 
-Nothing else blocks a switch to `members`, though it takes the configuration's models away from schedules, API-key runs and agents running without a member: they fail with `409 model_credential_required` from then on. A caller who can read the organization's credentials gets `pinned_agent_count` (agents whose switched-on space placement pins a model of the configuration) and `pinned_schedule_count` (enabled schedules of an agent active in their space whose effective model, the schedule's override, else the agent's space pin, else the organization default, is one; an agent switched off in a space counts for neither) on each configuration, `null` otherwise. The **Settings › Models** dialog « Changer qui fournit la connexion » shows both numbers before saving.
+Nothing else blocks a switch to `members`, though it takes the configuration's models away from schedules, API-key runs and agents running without a member: they fail with `409 model_credential_required` from then on. A caller who can read the organization's credentials gets `pinned_agent_count` (agents whose switched-on space placement pins a model of the configuration) and `pinned_schedule_count` (enabled schedules of an agent active in their space whose effective model, the schedule's override, else the agent's space pin, else the organization default, is one; an agent switched off in a space counts for neither) on each configuration, `null` otherwise. The **Settings → Organization settings → Models** dialog **Change who provides the connection** shows both numbers before saving.
 
 ### Subscriptions as organization connections
 
@@ -166,7 +166,7 @@ Both are optional. Left unset they inherit, and an unset reasoning level resolve
 
 ### Where to set them
 
-- **On an agent.** Open the agent, then the **Default settings** tab (it needs the `agents:configure` permission). The **Models** card has the model select, a **Temperature** slider, a **Reasoning level** selector and a **Save model settings** button. The values apply to every run of the agent in that space.
+- **On an agent.** Open the agent, then the **Model** section of its **Configuration** tab (it needs the `agents:configure` permission). It has the model select, a **Temperature** slider and a **Reasoning level** selector. The values apply to every run of the agent in that space.
 - **For one run or one schedule.** The **Run with options** dialog and the schedule form carry the same two controls. Empty fields inherit the agent's defaults.
 - **In the chat.** The chat's model picker ("Model and generation") has the same controls.
 - **Through the API.** `generation` on `PATCH /api/agents/{scope}/{name}/model` and on the run request, and `generation_config_override` on schedules, each with `temperature` and `reasoning_level`. See [Agents](/features/agents#model-proxy-and-generation-settings) and [Runs](/features/runs).

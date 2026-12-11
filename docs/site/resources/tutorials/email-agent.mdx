@@ -23,7 +23,7 @@ It uses two **integrations** (Gmail and Slack), a prompt, an input, an output sc
 ## Prerequisites
 
 - A running Appstrate instance and an account in it ([Get Started quickstart](/get-started/quickstart)).
-- A model the agent can run on. In **Settings → Organization → Models**, add a provider key with **Add key**, enable a model, and make it the default (onboarding does the same).
+- A model the agent can run on. In **Settings → Organization settings → Models**, add one with **Add a configuration**, connect it, and pick it as the **Default model** (onboarding does the same).
 - A Google account for Gmail and a Slack workspace where you may add an app.
 - The **Gmail (API)** and **Slack (API)** integrations active in your space, with an OAuth client for each. On a deployment that ships shared OAuth apps, such as Appstrate Cloud, there is nothing to configure. On a self-hosted instance, an administrator registers an OAuth client per integration, as in step 2.
 
@@ -51,9 +51,9 @@ An OAuth integration needs a client registered with the vendor. If the integrati
 
 ### Create the agent
 
-Open **Agents**, then **Actions → New agent** and choose **Create manually**. Fill the short form: the **Display name** `Email daily digest`, the **Identifier (slug)** `email-daily-digest`, a short description and the **Prompt**. The package scope is your organization's, set automatically, so the agent's id becomes `@your-org/email-daily-digest`.
+Open **Agents**, then **Actions → New agent** and choose **Create manually**. Fill the short form: the **Display name** `Email daily digest`, the **Identifier (slug)** `email-daily-digest`, a short description and the **Prompt**. The package scope is your organization's, set automatically, so the agent's id becomes `@your-org/email-daily-digest`. The new agent opens on its package sheet, on the **Definition** tab.
 
-The prompt (it is stored in `prompt.md`, which you can edit later under **Settings → Files**):
+The prompt (it is stored in `prompt.md`, which you can edit later in the **Files** tab of the package sheet):
 
 ```markdown
 You summarize unread emails and post a digest to Slack.
@@ -77,11 +77,9 @@ If there are no unread emails, post "No unread emails in the last 24h" and
 return emailCount 0.
 ```
 
-Then set the rest in the agent's **Settings** tab, in the **AFPS package** group of its left rail. Each section has a save bar: click **Save** when you change something.
+Then set the rest on the **Definition** tab of the package sheet, in the **AFPS package** rail. Each section has a save bar: click **Save** when you change something. To come back to the sheet later, open the agent from **Agents** and click **View package** on its **Overview** tab.
 
 **Schemas**: under **Input**, click **Add a field**. Set the **Key** to `channel`, a default of `daily-digest`, and a **Description** such as _Slack channel to post in_. The output schema comes in step 6.
-
-**Tools**: tick `output` (it is required for an output schema) and, if you like, `log`, which lets the agent report progress in real time.
 
 **Integrations**: add **Gmail (API)** and **Slack (API)**. For each, use **Edit allowed tools** and tick **Generic API call (api_call)**, which lets the agent call the vendor's HTTP API with the credential injected for it. For Slack, also open **Advanced: pin extra scopes** and pin **Send messages** (`chat:write`): `api_call` on Slack only requests the scope to read channels. Gmail needs nothing extra, because `api_call` on Gmail already requests read access (its consent screen also lists permission to send mail, which this agent never uses). Confirm with **Apply**.
 
@@ -91,7 +89,7 @@ Then set the rest in the agent's **Settings** tab, in the **AFPS package** group
 
 ### Connect your accounts
 
-Open the agent, then **Settings → Configuration → Connections**, which lists the integrations it depends on. Click **Connect** next to Gmail, sign in with Google, and approve read access. Do the same for Slack and choose your workspace. In Slack, invite the app to the channel you will post in (`/invite @your-app` in the channel), or the post is refused.
+Open the agent from **Agents**, then **Configuration → Connections**, which lists the integrations it depends on. Click **Connect** next to Gmail, sign in with Google, and approve read access. Do the same for Slack and choose your workspace. In Slack, invite the app to the channel you will post in (`/invite @your-app` in the channel), or the post is refused.
 
 You can also start a connection from the API. This returns a short-lived hosted link to open in a browser:
 
@@ -138,7 +136,7 @@ curl -N "http://localhost:3000/api/realtime/runs/$RUN_ID?token=$APPSTRATE_KEY"
 
 ### Add an output schema
 
-An output schema makes the result structured and validated. Open **Settings → Files**, edit `manifest.json`, add an `output` member at the top level of the manifest, apply it and save. Excerpt of the agent manifest:
+An output schema makes the result structured and validated. On the package sheet, open the **Files** tab, edit `manifest.json`, add an `output` member at the top level of the manifest, apply it and save. Excerpt of the agent manifest:
 
 ```json
 "output": {
@@ -174,7 +172,7 @@ The agent returns it through the `output` tool, which the runner adds because th
 
 ### Schedule it
 
-On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Settings → Configuration → Schedules**). Check that the form targets **Email daily digest**. Set a **Name** (optional), the **Cron expression** `0 8 * * 1-5`, and your **Timezone**. The page also offers presets, such as _Mon-Fri 9am_. The schedule shows its **Next run**.
+On the agent page, open the **Actions** menu and choose **New schedule** (an agent with no schedule also offers it under **Configuration → Schedules**). Check that the form targets **Email daily digest**. Set a **Name** (optional), the **Cron expression** `0 8 * * 1-5`, and your **Timezone**. The page also offers presets, such as _Mon-Fri 9am_. The schedule shows its **Next run**.
 
 From the API:
 
@@ -214,7 +212,7 @@ curl -X POST "http://localhost:3000/api/webhooks" \
   }'
 ```
 
-Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing under **Settings → Workspace → Webhooks**.
+Save the `whsec_...` secret from the response and verify signatures on your side. See [Webhooks](/features/webhooks). The dashboard has the same thing in the Studio sidebar, under **Workspace → Webhooks**, when the space is selected.
 
 </Step>
 
