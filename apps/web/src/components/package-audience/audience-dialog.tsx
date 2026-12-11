@@ -107,10 +107,13 @@ export function PackageAudienceDialog({
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
   // Only a team space keeps its row once it no longer owns the package: the row's tick is whether
-  // the move leaves the package there, ticked until the reader unticks it. The offer to every team
-  // space keeps it whatever the tick (`PUT …/home` turns its row into an offer row). A home that
-  // holds no row has nothing to keep: an ordinary space of the list.
+  // the move leaves the package there. A move changes the owner, not the mode: « Propriétaire
+  // uniquement » leaves it unticked, « Espaces choisis » ticked, until the reader says otherwise.
+  // The offer to every team space keeps it whatever the tick (`PUT …/home` turns its row into an
+  // offer row). A home that holds no row has nothing to keep: an ordinary space of the list.
   const leavingTeam = !!homeListed && !homeListed.personal;
+  const ownOnly =
+    !!loaded && !loaded.access.all_team_spaces && loaded.access.space_ids.length === 0;
   const leaving = loaded?.placements.find((entry) => entry.space_id === homeId);
   const leftHolds = leavingTeam && !!leaving && leaving.state !== "none";
   const offerKeeps = !!loaded?.access.all_team_spaces || !!choice?.all_team_spaces;
@@ -118,7 +121,7 @@ export function PackageAudienceDialog({
     owner && homeId && owner !== homeId
       ? {
           spaceId: owner,
-          keep: leavingTeam && (offerKeeps || ticks[homeId] !== false),
+          keep: leavingTeam && (offerKeeps || (ticks[homeId] ?? !ownOnly)),
           leavingTeam,
         }
       : null;
@@ -198,7 +201,7 @@ export function PackageAudienceDialog({
     setMoved(false);
   };
 
-  // The members page edits the current space: reaching the home's means standing in it.
+  // The members page edits the current space: reaching the owner's means standing in it.
   const manageMembers =
     homeId &&
     homeListed &&
@@ -258,6 +261,7 @@ export function PackageAudienceDialog({
                 // What the save leaves there: the move's keep, or the access unticking it.
                 keep={!!plan.rows.find((row) => row.previous)?.checked}
                 disabled={pending}
+                onManageMembers={move ? undefined : manageMembers}
                 onOwnerChange={(spaceId) => {
                   edit();
                   setOwner(spaceId === homeId ? undefined : spaceId);
@@ -269,7 +273,6 @@ export function PackageAudienceDialog({
               type={loaded.type}
               home={ownerListed}
               personalSpace={personalListed}
-              onManageMembers={move ? undefined : manageMembers}
               disabled={pending}
               offerEditable={mayOffer(loaded)}
               hint={missingIn}
