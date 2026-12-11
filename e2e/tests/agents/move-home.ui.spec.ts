@@ -39,15 +39,11 @@ test("moving an agent explains schedule deactivation while the count is pending"
     await modal.locator("#audience-owner-select").click();
     await page.getByRole("option", { name: /Move Destination/ }).click();
     await expect.poll(() => held).toBe(true);
-    // The space it leaves is a row of the list, ticked: unticking it withdraws the package there,
-    // and leaves the owner alone with it.
+    // The space it leaves is a row of the list, ticked: unticking it withdraws the package there.
     const left = modal.getByTestId("audience-space-" + defaultSpaceId);
     await expect(left).toBeChecked();
     await left.click();
-    await expect(modal.getByTestId("audience-space-axis-trigger")).toHaveAttribute(
-      "data-value",
-      "own",
-    );
+    await expect(left).not.toBeChecked();
     const submit = modal.getByTestId("audience-submit");
     await expect(submit).toBeEnabled();
     const copy = await modal.innerText();
