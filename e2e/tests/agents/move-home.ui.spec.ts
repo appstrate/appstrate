@@ -10,7 +10,7 @@ test("moving an agent explains schedule deactivation while the count is pending"
   apiClient,
   browserCtx,
 }) => {
-  const { orgId, orgSlug } = browserCtx.org;
+  const { orgId, orgSlug, defaultSpaceId } = browserCtx.org;
   const scope = "@" + orgSlug;
   const name = "hello-world";
   const pkg = scope + "/" + name;
@@ -39,7 +39,15 @@ test("moving an agent explains schedule deactivation while the count is pending"
     await modal.locator("#audience-owner-select").click();
     await page.getByRole("option", { name: /Move Destination/ }).click();
     await expect.poll(() => held).toBe(true);
-    await modal.locator("#audience-owner-keep").click();
+    // The space it leaves is a row of the list, ticked: unticking it withdraws the package there,
+    // and leaves the owner alone with it.
+    const left = modal.getByTestId("audience-space-" + defaultSpaceId);
+    await expect(left).toBeChecked();
+    await left.click();
+    await expect(modal.getByTestId("audience-space-axis-trigger")).toHaveAttribute(
+      "data-value",
+      "own",
+    );
     const submit = modal.getByTestId("audience-submit");
     await expect(submit).toBeEnabled();
     const copy = await modal.innerText();
@@ -50,6 +58,9 @@ test("moving an agent explains schedule deactivation while the count is pending"
       (r) => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/home"),
     );
     await submit.click();
+    // Withdrawing it is a narrowing: the confirmation names the space it leaves.
+    await expect(page.getByTestId("reach-narrowing-spaces")).toBeVisible();
+    await page.getByRole("button", { name: /Réduire l'accès|Narrow access/ }).click();
     const res = await saved;
     expect(res.status(), await res.text()).toBe(200);
     const after = await apiClient.get("/schedules/" + schedule.id);
