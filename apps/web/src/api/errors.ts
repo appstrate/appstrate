@@ -33,3 +33,13 @@ export function isTransientError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
   return error.status >= 500 || error.status === 408 || error.status === 429;
 }
+
+/** A read whose 404 means "none": `null` instead of the error. */
+export async function nullOn404<T>(read: () => Promise<T | undefined>): Promise<T | null> {
+  try {
+    return (await read()) ?? null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}

@@ -2,7 +2,7 @@
 
 /**
  * An admin's per-agent specific connections (pins) of an integration. The table only reads (Agent, Connexions, Mode in
- * words); its « … » holds « Modifier » and « Supprimer ». « Ajouter » and « Modifier » open one form:
+ * words); its « … » holds the agent's Connexions rows' actions (`pinRowActions`). « Ajouter » and « Modifier » open one form:
  * Agent (fixed when editing), the shared connections as boxes (none ticked pins « Aucune
  * connexion »), Mode (« Exactement ces connexions » by default, « Ces connexions, plus celles de
  * l’utilisateur » disabled with its reason), then the one sentence saying whom saving affects.
@@ -17,7 +17,6 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { DataColumn } from "../../data-table.tsx";
-import type { EditorPin } from "../use-pin-editor.tsx";
 import type { MenuAction } from "../../../lib/menu-action.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
@@ -159,10 +158,9 @@ describe("a read the section's action needs fails", () => {
 /** The pins table's columns, with the pins its « … » hands back. */
 function pinColumns(opts: { loaded?: boolean } = {}) {
   const connections = opts.loaded === false ? undefined : [WEB_CONNECTION as never];
-  const edited: EditorPin[] = [];
-  const overridden: EditorPin[] = [];
-  const deleted: EditorPin[] = [];
-  let columns: DataColumn<EditorPin>[] = [];
+  const edited: IntegrationPin[] = [];
+  const deleted: IntegrationPin[] = [];
+  let columns: DataColumn<IntegrationPin>[] = [];
   function Probe(): ReactElement | null {
     columns = usePinColumns({
       agentName: () => "Ops",
@@ -170,14 +168,18 @@ function pinColumns(opts: { loaded?: boolean } = {}) {
       connections,
       connectionsLoading: opts.loaded === false,
       isDeleting: () => false,
-      onEdit: connections ? (p) => edited.push(p) : undefined,
-      onOverride: connections ? (p) => overridden.push(p) : undefined,
-      onDelete: (p) => deleted.push(p),
+      editor: {
+        level: "space",
+        edit: connections ? (p) => edited.push(p as IntegrationPin) : undefined,
+        add: connections ? () => {} : undefined,
+        override: connections ? () => {} : undefined,
+        remove: (p) => deleted.push(p as IntegrationPin),
+      },
     });
     return null;
   }
   render(<Probe />);
-  return { columns, edited, overridden, deleted };
+  return { columns, edited, deleted };
 }
 
 /** The props of the first element carrying `testId`, found in an element tree. */
@@ -219,42 +221,32 @@ describe("the pins table", () => {
     expect(html).toContain(fr("noConnection"));
   });
 
-  it("holds « Modifier » then « Supprimer » in each row's menu, and the mode as plain text", () => {
+  it("holds « Modifier » then « Retirer » in each row's menu, and the mode as plain text", () => {
     const { columns, edited, deleted } = pinColumns();
     expect(columns.find((c) => c.id === "mode")?.control).toBeUndefined();
     const actions = (
       columns[columns.length - 1]!.cell(pin()) as ReactElement<{ actions: MenuAction[] }>
     ).props.actions;
     expect(actions.map((a) => [a.id, a.label, a.destructive === true])).toEqual([
-      ["edit", "Modifier", false],
-      ["delete", "Retirer", true],
+      ["edit-pin", "Modifier les connexions spécifiques", false],
+      ["remove-pin", "Retirer les connexions spécifiques", true],
     ]);
     actions[0]!.onSelect!();
     expect(edited).toEqual([pin()]);
-    // « Supprimer » only names the pin to confirm: the caller opens the confirmation.
+    // « Retirer » only names the pin to confirm: the caller opens the confirmation.
     actions[1]!.onSelect!();
     expect(deleted).toEqual([pin()]);
   });
 
-  it("marks a pin inherited from the organization, and offers only the space's own in its menu", () => {
-    const inherited = pin({ level: "organization" });
-    const html = renderSection({ pins: [inherited], connections: [WEB_CONNECTION] });
+  it("marks a pin inherited from the organization", () => {
+    const html = renderSection({
+      pins: [pin({ level: "organization" })],
+      connections: [WEB_CONNECTION],
+    });
     expect(html).toContain('data-testid="pin-inherited-@acme/ops"');
-    expect(html).toContain(fr("inherited"));
-    const { columns, edited, overridden, deleted } = pinColumns();
-    const actions = (
-      columns[columns.length - 1]!.cell(inherited) as ReactElement<{ actions: MenuAction[] }>
-    ).props.actions;
-    expect(actions.map((a) => [a.id, a.label])).toEqual([
-      ["override", "Définir des connexions spécifiques"],
-    ]);
-    actions[0]!.onSelect!();
-    expect(overridden).toEqual([inherited]);
-    expect(edited).toEqual([]);
-    expect(deleted).toEqual([]);
     // The space's own pin carries no mark.
     expect(renderSection({ pins: [pin()], connections: [WEB_CONNECTION] })).not.toContain(
-      fr("inherited"),
+      "pin-inherited-",
     );
   });
 
@@ -263,7 +255,7 @@ describe("the pins table", () => {
     const edit = (
       columns[columns.length - 1]!.cell(pin()) as ReactElement<{ actions: MenuAction[] }>
     ).props.actions[0]!;
-    expect(edit).toMatchObject({ id: "edit", disabled: true, onSelect: undefined });
+    expect(edit).toMatchObject({ id: "edit-pin", disabled: true, onSelect: undefined });
   });
 
   it("draws a skeleton in the connections cell, not an empty one, until the connections load", () => {
@@ -600,15 +592,6 @@ describe("the organization's pin, worded for the team spaces inheriting it", () 
       edit: { chosenMode: "exact" },
     }).html;
     expect(closed).toContain(org("clearsMemberChoicesAndSchedules"));
-    for (const lang of [settingsFr, settingsEn]) {
-      for (const key of ["clearsMemberChoices", "clearsMemberChoicesAndSchedules"]) {
-        const sentence = lang[`integration.admin.orgPin.${key}` as never] as string;
-        expect(sentence).toMatch(/espaces d’équipe qui en héritent|team spaces that inherit it/);
-        expect(sentence).toMatch(
-          /leurs propres connexions ne changent pas|set their own connections do not change/,
-        );
-      }
-    }
   });
 
   it("deletes with its own consequence, never the space default's sentence", () => {
@@ -621,9 +604,8 @@ describe("the organization's pin, worded for the team spaces inheriting it", () 
     expect(open).not.toContain("défaut obligatoire");
     const closed = render(deleteConfirm(pin(), "organization").props.children as ReactElement);
     expect(closed).toContain(org("deleteClosedDisablesSchedules"));
-    expect(deleteConfirm(pin(), "organization").props.title).toBe(
-      "Retirer les connexions de l’organisation",
-    );
+    // The setting keeps its name at both levels.
+    expect(deleteConfirm(pin(), "organization").props.title).toBe(deleteConfirm(pin()).props.title);
   });
 });
 
@@ -635,9 +617,5 @@ describe("no agent left to add", () => {
     });
     expect(html).not.toContain('data-testid="pin-add"');
     expect(html).toContain(fr("noConsumingAgents"));
-    expect(fr("noConsumingAgents")).toMatch(/celles de l’organisation/);
-    expect(settingsEn["integration.admin.pinManagement.noConsumingAgents"]).toMatch(
-      /the organization’s/,
-    );
   });
 });

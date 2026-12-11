@@ -37,7 +37,8 @@ const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { packageDetailQueryOptions } = await import("../../../hooks/use-packages.ts");
 const { $api } = await import("../../../api/client.ts");
-const { ACROSS_SPACES, persistenceKeys, scheduleKeys } = await import("../../../lib/query-keys.ts");
+const { ACROSS_SPACES, packageKeys, persistenceKeys, scheduleKeys } =
+  await import("../../../lib/query-keys.ts");
 const { formatDateField } = await import("../../../lib/format-date.ts");
 const { AgentSchedulesTab, AgentMemoryTab } = await import("../../package-detail/agent-tabs.tsx");
 const { AgentOverviewTab } = await import("../agent-overview-tab.tsx");
@@ -253,28 +254,24 @@ describe("the configuration view", () => {
       integrations: [{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }],
     },
   });
-  /** The configuration's Connexions in the mode, the organization's pins of Gmail read. */
-  function connectionsIn(spaces: readonly unknown[], pins: unknown[]) {
+  /** The configuration's Connexions in the mode, the organization's index and pin of Gmail read. */
+  function connectionsIn(spaces: readonly unknown[]) {
     const qc = memberSpaceClient(spaces);
+    qc.setQueryData(packageKeys.list("integrations", "org_1", ACROSS_SPACES), [
+      { id: GMAIL, name: "Gmail", authenticated: true },
+    ]);
     qc.setQueryData(
-      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/pins", {
+      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
         params: {
-          path: { scope: "@acme", name: "gmail" },
-          query: { agent_package_id: PACKAGE_ID },
+          path: { scope: "@acme", name: "gmail", agentPackageId: PACKAGE_ID },
           header: { "X-Org-Id": "org_1" },
         },
       }).queryKey,
       {
-        pins,
-        connections: [
-          {
-            id: "c_1",
-            label: "Équipe",
-            auth_key: "oauth",
-            owner_name: null,
-            needs_reconnection: false,
-          },
-        ],
+        connection_ids: ["c_1"],
+        allow_additional_connections: false,
+        overrides: [],
+        connections: [{ id: "c_1", label: "Équipe", owner_name: null }],
       },
     );
     return renderInSpace(
@@ -282,25 +279,13 @@ describe("the configuration view", () => {
       { overview: true, queryClient: qc },
     );
   }
-  const PIN = {
-    agent_package_id: PACKAGE_ID,
-    integration_package_id: GMAIL,
-    connection_ids: ["c_1"],
-    allow_additional_connections: false,
-    createdAt: "2026-12-11T00:00:00Z",
-    updatedAt: "2026-12-11T00:00:00Z",
-    overrides: [],
-  };
-  const MENU = `aria-label="${t("detail.connectionsTable.rowActions").replace("{{integration}}", GMAIL)}"`;
+  const MENU = `aria-label="${t("detail.connectionsTable.rowActions").replace("{{integration}}", "Gmail")}"`;
 
   it("edits the organization's connections in the mode, saying where they apply", () => {
-    const html = connectionsIn(
-      [
-        testSpace("spc_a", [...READS, "integrations:read", "org-integrations:configure"]),
-        ...SPACES.slice(1),
-      ],
-      [PIN],
-    );
+    const html = connectionsIn([
+      testSpace("spc_a", [...READS, "integrations:read", "org-integrations:configure"]),
+      ...SPACES.slice(1),
+    ]);
     expect(html).toContain(t("detail.configuration.connectionsOrganization"));
     expect(html).not.toContain(t("detail.configuration.connectionsDescription"));
     expect(html).toContain('data-testid="organization-pin"');
@@ -309,10 +294,10 @@ describe("the configuration view", () => {
   });
 
   it("reads them as text without org-integrations:configure", () => {
-    const html = connectionsIn(
-      [testSpace("spc_a", [...READS, "integrations:read"]), ...SPACES.slice(1)],
-      [PIN],
-    );
+    const html = connectionsIn([
+      testSpace("spc_a", [...READS, "integrations:read"]),
+      ...SPACES.slice(1),
+    ]);
     expect(html).toContain(">Équipe<");
     expect(html).not.toContain(MENU);
   });

@@ -264,11 +264,10 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    settings never ask for a space: the switcher decides the level (`useSettingLevel`,
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
-   with a space selected, the space's own. What is only ever a space's (an agent's connections,
-   an integration's default connection and exceptions) is one plain sentence in the mode, saying
-   it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
-   the skeleton draws an agent's connections as their heading alone). So are an integration's
-   OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
+   with a space selected, the space's own. What is only ever a space's (an integration's default
+   connection) is one plain sentence in the mode, saying it is set in each space: no picker, no
+   button. So are an integration's OAuth clients for a reader without `org-integrations:configure`.
+   An agent's specific connections have both levels, in its Connexions section. An integration's tool review in the mode is the
    organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that

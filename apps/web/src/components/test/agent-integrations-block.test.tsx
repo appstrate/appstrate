@@ -413,10 +413,19 @@ const MENU = "Actions pour Gmail";
 const ORG_CONNECTION = {
   id: "11111111-1111-4111-8111-111111111111",
   label: "Équipe",
-  auth_key: "oauth",
   owner_name: "Bob",
-  needs_reconnection: false,
 };
+
+/** The organization's pin read of the agent for Gmail: none set unless `over` says so. */
+function orgView(over: Record<string, unknown> = {}) {
+  return {
+    connection_ids: null,
+    allow_additional_connections: false,
+    overrides: [],
+    connections: [ORG_CONNECTION],
+    ...over,
+  };
+}
 
 function adminPin(over: Partial<IntegrationPin> = {}): IntegrationPin {
   return {
@@ -432,6 +441,10 @@ function adminPin(over: Partial<IntegrationPin> = {}): IntegrationPin {
   };
 }
 
+/** A read as seeded: its answer, a failure, or a fetch in flight. */
+type Seeded =
+  unknown[] | Record<string, unknown> | null | InstanceType<typeof ApiError> | "loading";
+
 /** The agent's rows for a caller holding `permissions` in the space, its pins and agents read. */
 function renderAs(
   permissions: string[],
@@ -439,14 +452,13 @@ function renderAs(
     schedule?: boolean;
     active?: boolean;
     pins?: IntegrationPin[];
-    /** The rows of « Tous les espaces », with the organization's pins read. */
+    /** The rows of « Tous les espaces ». */
     organization?: {
       canWrite: boolean;
-      pins: unknown[];
-      /** The organization's pins read fails with this instead. */
-      error?: InstanceType<typeof ApiError>;
+      /** The organization's pin read (`orgView()` by default): `null` for a 404, or a failure. */
+      read?: Seeded;
       /** The organization's integration index (Gmail, authenticated, by default). */
-      index?: unknown[];
+      index?: Seeded;
     };
     /** The working space's own detail of Gmail. */
     detail?: Record<string, unknown>;
@@ -497,28 +509,26 @@ function renderAs(
   );
   const list = (data: unknown[]) => ({ object: "list", data, hasMore: false });
   qc.setQueryData(key("/api/integrations/{packageId}/pins", integration), list(opts.pins ?? []));
-  const orgPinsKey = key("/api/org-integrations/{scope}/{name}/pins", {
-    path: { scope: "@acme", name: "gmail" },
-    query: { agent_package_id: AGENT },
-    header: { "X-Org-Id": ORG },
-  });
-  if (opts.organization?.error) {
-    // The refusal as it settled: this render does not ask again.
-    qc.setDefaultOptions({ queries: { retryOnMount: false } });
-    const query = qc.getQueryCache().build(qc, { queryKey: orgPinsKey });
-    query.setState({
-      ...query.state,
-      status: "error",
-      fetchStatus: "idle",
-      error: opts.organization.error,
-    });
-  } else {
-    qc.setQueryData(orgPinsKey, {
-      pins: opts.organization?.pins ?? [],
-      connections: [ORG_CONNECTION],
-    });
-  }
-  qc.setQueryData(
+  // A failure or a fetch in flight as it stands: this render does not ask again.
+  qc.setDefaultOptions({ queries: { retryOnMount: false } });
+  const seed = (queryKey: readonly unknown[], value: Seeded) => {
+    if (value instanceof ApiError || value === "loading") {
+      const query = qc.getQueryCache().build(qc, { queryKey });
+      query.setState(
+        value === "loading"
+          ? { ...query.state, fetchStatus: "fetching" }
+          : { ...query.state, status: "error", fetchStatus: "idle", error: value },
+      );
+    } else qc.setQueryData(queryKey, value);
+  };
+  seed(
+    key("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
+      path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
+      header: { "X-Org-Id": ORG },
+    }),
+    opts.organization?.read === undefined ? orgView() : opts.organization.read,
+  );
+  seed(
     packageKeys.list("integrations", ORG, ACROSS_SPACES),
     opts.organization?.index ?? [{ id: GMAIL, name: "Gmail", authenticated: true }],
   );
@@ -593,7 +603,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     expect(html).not.toContain(MENU);
   });
 
-  const t = (key: string) => i18n.t(`agents:${key}`);
+  const t = (key: string) => i18n.t(key);
   function actionsFor(
     pin: EditorPin | undefined,
     opts: { active?: boolean; loaded?: boolean; level?: "space" | "organization" } = {},
@@ -605,7 +615,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     const loaded = opts.loaded ?? true;
     const actions = pinRowActions({
       t,
-      integrationId: GMAIL,
+      testKey: GMAIL,
       agentPackageId: AGENT,
       pin,
       agentActive: opts.active ?? true,
@@ -665,6 +675,18 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     expect(actionsFor(inherited, { loaded: false }).actions[0]).toMatchObject({ disabled: true });
   });
 
+  it("names the organization's own pin as a space's, edited or removed", () => {
+    const own = adminPin({ level: "organization" });
+    const { actions, edited, removed } = actionsFor(own, { level: "organization" });
+    expect(actions.map((a) => [a.id, a.label])).toEqual([
+      ["edit-pin", "Modifier les connexions spécifiques"],
+      ["remove-pin", "Retirer les connexions spécifiques"],
+    ]);
+    actions[0]!.onSelect!();
+    actions[1]!.onSelect!();
+    expect([edited, removed]).toEqual([[own], [own]]);
+  });
+
   it("opens the integration page's form with this agent chosen and fixed", () => {
     let tree: ReactNode = null;
     function Probe(): null {
@@ -720,88 +742,88 @@ describe("bindsConnection — which integrations have a row", () => {
 
 describe("AgentIntegrationsBlock — the organization's connections in « Tous les espaces »", () => {
   const ADMIN = ["integrations:read", "integrations:configure"];
-  const orgPin = (over: Record<string, unknown> = {}) => ({
-    agent_package_id: AGENT,
-    integration_package_id: GMAIL,
-    connection_ids: [ORG_CONNECTION.id],
-    allow_additional_connections: false,
-    createdAt: "2026-12-11T10:00:00Z",
-    updatedAt: "2026-12-11T10:00:00Z",
-    overrides: [],
-    ...over,
-  });
   const settings = (key: string) => i18n.t(`settings:${key}`);
   const t = (key: string) => i18n.t(`agents:${key}`);
+  const own = { connection_ids: [], allow_additional_connections: false };
+  const overrides = [
+    { id: "spc_b", name: "Studio", value: own, can_reset: true },
+    { id: "spc_c", name: "Coffre", value: own, can_reset: true },
+  ];
 
   it("reads the connections the organization imposes and whether members add theirs, no picker", () => {
     const html = renderAs(ADMIN, {
-      organization: { canWrite: true, pins: [orgPin({ allow_additional_connections: true })] },
+      organization: {
+        canWrite: true,
+        read: orgView({ connection_ids: [ORG_CONNECTION.id], allow_additional_connections: true }),
+      },
     });
     expect(html).toContain('data-testid="organization-pin"');
     expect(html).toContain("Équipe — Bob");
     expect(html).toContain(settings("integration.admin.pinManagement.modePlus"));
-    expect(html).toContain("Connexions de l’organisation");
+    expect(html).toContain(t("detail.connectionsTable.organizationConnections"));
     expect(html).not.toContain(t("detail.connectionsTable.account"));
     expect(html).toContain(`aria-label="${MENU}"`);
   });
 
-  it("says none is imposed when the organization pins nothing", () => {
-    const html = renderAs(ADMIN, { organization: { canWrite: true, pins: [] } });
-    expect(html).toContain("Aucune connexion imposée");
+  it("says none is set when the organization pins nothing", () => {
+    const html = renderAs(ADMIN, { organization: { canWrite: true } });
+    expect(html).toContain('data-testid="organization-pin-none"');
+    expect(html).not.toContain("Équipe — Bob");
   });
 
   it("reads as text without org-integrations:configure: no menu", () => {
-    const html = renderAs(ADMIN, { organization: { canWrite: false, pins: [orgPin()] } });
+    const html = renderAs(ADMIN, {
+      organization: { canWrite: false, read: orgView({ connection_ids: [ORG_CONNECTION.id] }) },
+    });
     expect(html).toContain("Équipe — Bob");
     expect(html).not.toContain(MENU);
   });
 
   it("counts the spaces setting their own connections in the overrides pill", () => {
-    const own = { connection_ids: [], allow_additional_connections: false, can_reset: true };
     const html = renderAs(ADMIN, {
       organization: {
         canWrite: true,
-        pins: [
-          orgPin({
-            overrides: [
-              { id: "spc_b", name: "Studio", ...own },
-              { id: "spc_c", name: "Coffre", ...own },
-            ],
-          }),
-        ],
+        read: orgView({ connection_ids: [ORG_CONNECTION.id], overrides }),
       },
     });
     expect(html).toContain('data-testid="overrides-pill"');
     expect(html).toContain("Réécrit dans 2 espaces");
-    expect(renderAs(ADMIN, { organization: { canWrite: true, pins: [orgPin()] } })).not.toContain(
-      "overrides-pill",
-    );
+    expect(
+      renderAs(ADMIN, {
+        organization: { canWrite: true, read: orgView({ connection_ids: [ORG_CONNECTION.id] }) },
+      }),
+    ).not.toContain("overrides-pill");
+  });
+
+  it("counts them too when the organization sets none", () => {
+    const html = renderAs(ADMIN, {
+      organization: { canWrite: true, read: orgView({ overrides }) },
+    });
+    expect(html).toContain('data-testid="organization-pin-none"');
+    expect(html).toContain("Réécrit dans 2 espaces");
   });
 });
 
-describe("AgentIntegrationsBlock — an integration the reader holds in no team space", () => {
+describe("AgentIntegrationsBlock — an organization's pin the reader cannot read", () => {
   const ADMIN = ["integrations:read", "integrations:configure"];
 
-  it("says so in one muted sentence for a 404, with no menu", () => {
-    const notFound = new ApiError("not_found", "no team space reads it", 404);
-    const html = renderAs(ADMIN, { organization: { canWrite: true, pins: [], error: notFound } });
-    expect(html).toContain('data-testid="organization-pin-no-team-space"');
-    expect(html).toContain("Cette intégration n’est disponible dans aucun espace d’équipe.");
+  it("says so in one muted sentence for a 404 (read as none), with no menu", () => {
+    const html = renderAs(ADMIN, { organization: { canWrite: true, read: null } });
+    expect(html).toContain('data-testid="organization-pin-unreadable"');
     expect(html).not.toContain(MENU);
-    expect(html).not.toContain(errorMessage(notFound));
   });
 
   it("CONTROL: any other failure is named as an error", () => {
     const failure = new ApiError("internal_error", "boom", 500);
-    const html = renderAs(ADMIN, { organization: { canWrite: true, pins: [], error: failure } });
-    expect(html).not.toContain('data-testid="organization-pin-no-team-space"');
+    const html = renderAs(ADMIN, { organization: { canWrite: true, read: failure } });
+    expect(html).not.toContain('data-testid="organization-pin-unreadable"');
     expect(html).toContain(errorMessage(failure));
   });
 });
 
 describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore the working space", () => {
   const ADMIN = ["integrations:read", "integrations:configure"];
-  const organization = (index: unknown[]) => ({ canWrite: true, pins: [], index });
+  const organization = (index: Seeded) => ({ canWrite: true, index });
 
   it("names an integration from the organization's index, not the working space's detail", () => {
     const html = renderAs(ADMIN, {
@@ -832,6 +854,19 @@ describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore t
     expect(html).not.toContain("Gmail Espace");
   });
 
+  it("draws the section's skeleton while the index loads, no row under a raw id", () => {
+    const html = renderAs(ADMIN, { organization: organization("loading") });
+    expect(html).toContain("animate-pulse");
+    expect(html).not.toContain(`integration-row-${GMAIL}`);
+  });
+
+  it("names a failed index read, no row under a raw id", () => {
+    const failure = new ApiError("internal_error", "boom", 500);
+    const html = renderAs(ADMIN, { organization: organization(failure) });
+    expect(html).toContain(errorMessage(failure));
+    expect(html).not.toContain(`integration-row-${GMAIL}`);
+  });
+
   it("CONTROL: inside a space, the working space's detail decides both", () => {
     const named = renderAs(ADMIN, {
       detail: { manifest: { display_name: "Gmail Espace", auths: { oauth: { type: "oauth2" } } } },
@@ -842,70 +877,30 @@ describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore t
   });
 });
 
-describe("pinRowActions at the organization's level", () => {
-  const t = (key: string) => i18n.t(`agents:${key}`);
-  const orgEditor = (log: string[]) => ({
-    level: "organization" as const,
-    add: (agent?: string) => log.push(`add ${agent}`),
-    edit: () => log.push("edit"),
-    override: () => log.push("override"),
-    remove: () => log.push("remove"),
-  });
-
-  it("sets the organization's connections when it has none for the agent", () => {
-    const log: string[] = [];
-    const actions = pinRowActions({
-      t,
-      integrationId: GMAIL,
-      agentPackageId: AGENT,
-      pin: undefined,
-      agentActive: true,
-      editor: orgEditor(log),
-    });
-    expect(actions.map((a) => a.label)).toEqual(["Définir les connexions de l’organisation"]);
-    actions[0]!.onSelect!();
-    expect(log).toEqual([`add ${AGENT}`]);
-  });
-
-  it("edits or removes the organization's own pin", () => {
-    const log: string[] = [];
-    const actions = pinRowActions({
-      t,
-      integrationId: GMAIL,
-      agentPackageId: AGENT,
-      pin: adminPin({ level: "organization" }),
-      agentActive: true,
-      editor: orgEditor(log),
-    });
-    expect(actions.map((a) => [a.id, a.label, a.destructive === true])).toEqual([
-      ["edit-pin", "Modifier les connexions de l’organisation", false],
-      ["remove-pin", "Retirer les connexions de l’organisation", true],
-    ]);
-    actions[0]!.onSelect!();
-    actions[1]!.onSelect!();
-    expect(log).toEqual(["edit", "remove"]);
-  });
-});
-
 describe("the admin pin inherited from the organization, inside a space", () => {
   it("is marked « Hérité de l’organisation » beside the row's menu", () => {
     const ADMIN = ["integrations:read", "integrations:configure"];
     const html = renderAs(ADMIN, { pins: [adminPin({ level: "organization" })] });
     expect(html).toContain(`data-testid="pin-inherited-${GMAIL}"`);
-    expect(html).toContain("Hérité de l’organisation");
-    expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain("Hérité de l’organisation");
+    expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain(`pin-inherited-${GMAIL}`);
   });
 });
 
-/** Runs `hook` once in a render and hands back what it returned. */
-function captured<T>(hook: () => T): T {
+/** Runs `hook` once in a render (on `queryClient`) and hands back what it returned. */
+function captured<T>(hook: () => T, queryClient = new QueryClient()): T {
   let value: T | undefined;
   function Probe(): null {
     value = hook();
     return null;
   }
-  render(<Probe />, { queryClient: new QueryClient() });
+  render(<Probe />, { queryClient });
   return value!;
+}
+
+/** Resolves once `done` holds, failing after a bounded number of turns. */
+async function waitFor(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 100 && !done(); turn++) await Bun.sleep(1);
+  expect(done()).toBe(true);
 }
 
 describe("the organization's pin writes", () => {
@@ -940,22 +935,26 @@ describe("the organization's pin writes", () => {
     }
   });
 
-  it("« Rétablir » warns of the schedules disabled where it worked, even when a space refuses", async () => {
+  it("« Rétablir » warns of the schedules disabled where it worked, then fails on the first refusal", async () => {
     const refusal = new ApiError("forbidden", "no", 403);
     const del = spyOn(client, "DELETE")
       .mockResolvedValueOnce({ data: { schedules_disabled_count: 2 } })
       .mockRejectedValueOnce(refusal)
+      .mockRejectedValueOnce(new ApiError("forbidden", "later", 403))
       .mockResolvedValueOnce({ data: { schedules_disabled_count: 1 } });
     const warning = spyOn(toast, "warning");
+    const qc = new QueryClient();
     try {
-      const reset = captured(() => useResetSpacePins(GMAIL, AGENT));
-      reset.reset(["spc_b", "spc_c", "spc_d"]);
-      await Bun.sleep(10);
-      // Every space is asked, the refusal in the middle included.
-      expect(del.mock.calls).toHaveLength(3);
+      const reset = captured(() => useResetSpacePins(GMAIL, AGENT), qc);
+      reset.reset(["spc_b", "spc_c", "spc_d", "spc_e"]);
+      const settled = () => qc.getMutationCache().getAll()[0]?.state.status === "error";
+      await waitFor(settled);
+      // Every space is asked, the refusals in the middle included.
+      expect(del.mock.calls).toHaveLength(4);
       expect(warning.mock.calls).toEqual([
         [i18n.t("agents:schedule.disabledUnnamed", { count: 3 })],
       ]);
+      expect(qc.getMutationCache().getAll()[0]?.state.error).toBe(refusal);
     } finally {
       del.mockRestore();
       warning.mockRestore();
@@ -970,7 +969,7 @@ describe("the organization's pin writes", () => {
       const reset = captured(() => useResetSpacePins(GMAIL, AGENT));
       // Rendered without a DOM, the observer is not subscribed: a mutate callback never fires.
       reset.reset(["spc_b", "spc_c"]);
-      await Bun.sleep(0);
+      await waitFor(() => del.mock.calls.length === 2);
       const params = { path: { packageId: GMAIL, agentPackageId: AGENT } };
       expect(del.mock.calls).toEqual([
         [

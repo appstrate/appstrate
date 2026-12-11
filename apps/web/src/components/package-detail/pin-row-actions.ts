@@ -3,76 +3,85 @@
 import { Pencil, Pin, PinOff } from "lucide-react";
 import type { MenuAction } from "../../lib/menu-action";
 import type { SettingLevel } from "../../lib/setting-level";
-import type { EditorPin, PinEditor } from "../integration-detail/use-pin-editor";
+import type { EditorPin } from "../integration-detail/use-pin-editor";
 
-/** The `agents` label of each action, by the level the editor writes. */
-const ACTION_KEYS = {
-  space: {
-    set: "detail.connectionsTable.imposeConnections",
-    edit: "detail.connectionsTable.editImposed",
-    remove: "detail.connectionsTable.removePin",
-  },
-  organization: {
-    set: "detail.connectionsTable.setOrganization",
-    edit: "detail.connectionsTable.editOrganization",
-    remove: "detail.connectionsTable.removeOrganization",
-  },
-} as const satisfies Record<SettingLevel, Record<"set" | "edit" | "remove", string>>;
+interface PinActionsEditor {
+  level: SettingLevel;
+  edit: ((pin: EditorPin) => void) | undefined;
+  add: ((agentId?: string) => void) | undefined;
+  override?: ((pin: EditorPin) => void) | undefined;
+  remove: (pin: EditorPin) => void;
+}
+
+/** A pin the editor's level inherits (the organization's, read in a space), not its own. */
+export function isInherited(pin: EditorPin, level: SettingLevel): boolean {
+  return pin.level !== level;
+}
 
 /**
- * Setting a pin at the editor's level when the agent has none there, or inherits the
- * organization's (the space's own, from the organization's set), else editing or removing its own.
- * No « Définir » for an agent not active in the space, which the server refuses to pin; editing
- * waits for the connections; removing only opens the confirmation.
+ * Opening a pin at the editor's level: its own is edited, an inherited one opens the level's own,
+ * prefilled with it. Undefined until the editor can open its form (the connections loaded).
+ */
+export function openPin(pin: EditorPin, editor: PinActionsEditor): (() => void) | undefined {
+  const open = isInherited(pin, editor.level) ? editor.override : editor.edit;
+  return open && (() => open(pin));
+}
+
+/**
+ * « Définir des connexions spécifiques » when the agent has no pin at the editor's level (none, or
+ * one it inherits), else « Modifier » and « Retirer » its own: the same three names at both levels.
+ * No « Définir » for an agent not active in the space (`agentActive: false`), which the server
+ * refuses to pin; removing only opens the confirmation. Test ids end with `testKey`.
  */
 export function pinRowActions({
   t,
-  integrationId,
+  testKey,
   agentPackageId,
   pin,
-  agentActive,
-  editor: { level, edit, add, override, remove },
+  agentActive = true,
+  editor,
 }: {
   t: (key: string) => string;
-  integrationId: string;
+  testKey: string;
   agentPackageId: string;
   /** This agent's pin of the integration, if any. */
   pin: EditorPin | undefined;
-  /** Whether the agent is among the integration's consuming agents (active in the space). */
-  agentActive: boolean;
-  editor: Pick<PinEditor, "level" | "edit" | "add" | "override" | "remove">;
+  /** Whether the agent is active in the space; the organization's level has no such condition. */
+  agentActive?: boolean;
+  editor: PinActionsEditor;
 }): MenuAction[] {
-  const keys = ACTION_KEYS[level];
-  if (!pin || pin.level !== level) {
-    const open = pin ? override && (() => override(pin)) : add && (() => add(agentPackageId));
+  if (!pin || isInherited(pin, editor.level)) {
+    const { add } = editor;
+    const open = pin ? openPin(pin, editor) : add && (() => add(agentPackageId));
     return [
       {
         id: "impose",
-        label: t(keys.set),
+        label: t("agents:detail.connectionsTable.imposeConnections"),
         icon: Pin,
         onSelect: open,
         disabled: !open,
         hidden: !agentActive,
-        testId: `pin-impose-${integrationId}`,
+        testId: `pin-impose-${testKey}`,
       },
     ];
   }
+  const edit = openPin(pin, editor);
   return [
     {
       id: "edit-pin",
-      label: t(keys.edit),
+      label: t("agents:detail.connectionsTable.editImposed"),
       icon: Pencil,
-      onSelect: edit ? () => edit(pin) : undefined,
+      onSelect: edit,
       disabled: !edit,
-      testId: `pin-edit-${integrationId}`,
+      testId: `pin-edit-${testKey}`,
     },
     {
       id: "remove-pin",
-      label: t(keys.remove),
+      label: t("agents:detail.connectionsTable.removePin"),
       icon: PinOff,
-      onSelect: () => remove(pin),
+      onSelect: () => editor.remove(pin),
       destructive: true,
-      testId: `pin-remove-${integrationId}`,
+      testId: `pin-remove-${testKey}`,
     },
   ];
 }

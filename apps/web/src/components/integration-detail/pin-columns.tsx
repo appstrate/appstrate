@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Pencil, Pin, Trash2 } from "lucide-react";
-import { Badge } from "@appstrate/ui/components/badge";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { DataColumn } from "../data-table";
 import { rowActionsColumn } from "../row-actions-column";
@@ -10,13 +8,15 @@ import { TableRowActions } from "../table-row-actions";
 import { CellText } from "../table-cells";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
 import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
-import type { PinnableConnection } from "./connection-checkbox-list";
+import type { IntegrationConnection, IntegrationPin } from "@appstrate/shared-types";
 import { PinConnectionNames } from "./pin-connection-names";
-import type { EditorPin } from "./use-pin-editor";
+import { InheritedPinBadge } from "./inherited-pin-badge";
+import { pinRowActions } from "../package-detail/pin-row-actions";
+import type { PinEditor } from "./use-pin-editor";
 
 /**
- * The pins table: read-only cells, every change through the row's « … » menu. A pin inherited from
- * the organization is marked so, and only replaced by the space's own (`onOverride`).
+ * The pins table: read-only cells, every change through the row's « … » menu (`pinRowActions`, the
+ * agent's Connexions rows' too). A pin inherited from the organization is marked so.
  */
 export function usePinColumns({
   agentName,
@@ -24,27 +24,21 @@ export function usePinColumns({
   connections,
   connectionsLoading,
   isDeleting,
-  onEdit,
-  onOverride,
-  onDelete,
+  editor,
 }: {
-  agentName: (pin: EditorPin) => string;
+  agentName: (pin: IntegrationPin) => string;
   /** The connections shared into this space: the ones a pin can name. */
-  pinnable: PinnableConnection[];
+  pinnable: IntegrationConnection[];
   /** Undefined until read: an unknown connection is then not yet "unavailable". */
-  connections: PinnableConnection[] | undefined;
+  connections: IntegrationConnection[] | undefined;
   /** The connections read is in flight: their cell waits (a failed read says nothing more). */
   connectionsLoading: boolean;
   /** Only the row being deleted shows the spinner. */
-  isDeleting: (pin: EditorPin) => boolean;
-  /** Undefined while the connections load: the form needs them to tell an unavailable one. */
-  onEdit: ((pin: EditorPin) => void) | undefined;
-  /** Opens the space's own pin over an inherited one; undefined while the connections load. */
-  onOverride: ((pin: EditorPin) => void) | undefined;
-  /** Asks to delete: the caller confirms first. */
-  onDelete: (pin: EditorPin) => void;
-}): DataColumn<EditorPin>[] {
-  const { t } = useTranslation(["settings", "common", "agents"]);
+  isDeleting: (pin: IntegrationPin) => boolean;
+  /** Each row's actions: deleting only asks, the caller confirms first. */
+  editor: Pick<PinEditor, "level" | "edit" | "add" | "override" | "remove">;
+}): DataColumn<IntegrationPin>[] {
+  const { t } = useTranslation("settings");
 
   return [
     {
@@ -57,15 +51,7 @@ export function usePinColumns({
           <CellText strong title={agentName(pin)}>
             {agentName(pin)}
           </CellText>
-          {pin.level === "organization" && (
-            <Badge
-              variant="secondary"
-              className="shrink-0"
-              data-testid={`pin-inherited-${pin.agent_package_id}`}
-            >
-              {t("integration.admin.pinManagement.inherited")}
-            </Badge>
-          )}
+          <InheritedPinBadge pin={pin} level={editor.level} testKey={pin.agent_package_id} />
         </span>
       ),
     },
@@ -101,41 +87,18 @@ export function usePinColumns({
       elastic: true,
       cell: (pin) => <CellText>{t(PIN_MODE_KEYS[pinMode(pin)])}</CellText>,
     },
-    rowActionsColumn((pin: EditorPin) => (
+    rowActionsColumn((pin: IntegrationPin) => (
       <TableRowActions
         menuLabel={t("integration.admin.pinManagement.rowActions", { agent: agentName(pin) })}
         isPending={isDeleting(pin)}
-        actions={
-          pin.level === "organization"
-            ? [
-                {
-                  id: "override",
-                  label: t("detail.connectionsTable.imposeConnections", { ns: "agents" }),
-                  icon: Pin,
-                  onSelect: onOverride ? () => onOverride(pin) : undefined,
-                  disabled: onOverride === undefined,
-                  testId: `pin-override-${pin.agent_package_id}`,
-                },
-              ]
-            : [
-                {
-                  id: "edit",
-                  label: t("btn.edit", { ns: "common" }),
-                  icon: Pencil,
-                  onSelect: onEdit ? () => onEdit(pin) : undefined,
-                  disabled: onEdit === undefined,
-                  testId: `pin-edit-${pin.agent_package_id}`,
-                },
-                {
-                  id: "delete",
-                  label: t("btn.remove", { ns: "common" }),
-                  icon: Trash2,
-                  onSelect: () => onDelete(pin),
-                  destructive: true,
-                  testId: `pin-delete-${pin.agent_package_id}`,
-                },
-              ]
-        }
+        actions={pinRowActions({
+          t,
+          testKey: pin.agent_package_id,
+          agentPackageId: pin.agent_package_id,
+          pin,
+          agentActive: pin.agent_active,
+          editor,
+        })}
       />
     )),
   ];

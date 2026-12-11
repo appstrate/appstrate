@@ -22,8 +22,8 @@ import { PinManagementSection } from "./pin-management-section";
  * configurer.
  *
  * In « Tous les espaces » who may create a connection is the organization's (it holds in every
- * space, which cannot lift it), and the default and the exceptions, each space's own, are only
- * said to be set there. `existingOnly` (no authentication method left): the default and the
+ * space, which cannot lift it); one sentence says the default is set in each space and an agent's
+ * specific connections in its settings, for the organization. `existingOnly` (no authentication method left): the default and the
  * exceptions show only what is stored, so a configurer can still remove it.
  */
 export function AccessRulesSection({

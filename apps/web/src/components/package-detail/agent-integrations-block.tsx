@@ -15,6 +15,7 @@ import {
   type IntegrationSummaryWire,
 } from "../../hooks/use-integrations";
 import { usePermissions } from "../../hooks/use-permissions";
+import type { ConsumingAgentSummary } from "@appstrate/shared-types";
 import { bindsConnection } from "./binds-connection";
 import { ActivateButton } from "../activate-integration-button";
 import {
@@ -24,8 +25,11 @@ import {
 import { errorMessage } from "../../lib/mutation-error";
 import type { ConnectionSet } from "../../lib/connection-set";
 import { ItemList } from "../item-list";
+import { ErrorState } from "../page-states";
+import { SettingsSkeleton } from "../loading-skeletons";
 import { TableRowActions } from "../table-row-actions";
-import { usePinEditor, type PinEditorScope } from "../integration-detail/use-pin-editor";
+import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
+import { InheritedPinBadge } from "../integration-detail/inherited-pin-badge";
 import { pinRowActions } from "./pin-row-actions";
 import { OrganizationPinSummary } from "./organization-pin";
 import { usePackageList } from "../../hooks/use-packages";
@@ -76,30 +80,21 @@ interface DetailState {
   notPlaced: boolean;
 }
 
-/** Across spaces, nothing is read from the working space. */
-const NO_SPACE_READ: DetailState = {
-  detail: undefined,
-  isLoading: false,
-  error: null,
-  notPlaced: false,
-};
-
-/** One declared integration, its name, and its own detail read. */
+/** One declared integration and its own detail read. */
 interface IntegrationRow {
   entry: AgentIntegrationEntry;
-  name: string;
   state: DetailState;
 }
 
+const displayNameOf = ({ entry, state }: IntegrationRow) =>
+  state.detail?.manifest.display_name ?? entry.id;
+
 /**
- * Connection status for every declared integration. In a space, driven by the server's
- * `IntegrationAgentResolution` from the bulk `connection-readiness` query (the same verdict as the
- * launch badge and the run-kickoff 409); in « Tous les espaces », the organization's pin of each.
- *
- * One self-contained block per integration, stacked, so a phone keeps every part without
+ * One self-contained block per declared integration, stacked, so a phone keeps every part without
  * scrolling: name, id and access on the left, status and the admin's « … » on the right (the pin
- * of the integration for this agent at the level read, edited in the same dialogs as the integration
- * page's pins table), and the connections cell under them at full width.
+ * of the integration for this agent at the level read, edited in the same dialogs as the
+ * integration page's pins table), and the connections cell under them at full width. In a space,
+ * the working space's readiness and picker; in « Tous les espaces », the organization's pin.
  */
 export function AgentIntegrationsBlock(props: AgentIntegrationsBlockProps) {
   return props.organization ? (
@@ -110,18 +105,29 @@ export function AgentIntegrationsBlock(props: AgentIntegrationsBlockProps) {
 }
 
 /**
- * A space's rows: the picker shows for every integration, even inert ones; whether one BLOCKS the
- * run is the server's `run_blocking` flag. The filtered catalogue returns activity and manifests
- * for the exact dependency IDs.
+ * Connection status for every declared integration, driven by the server's
+ * `IntegrationAgentResolution` from the bulk `connection-readiness` query (the same verdict as the
+ * launch badge and the run-kickoff 409). The picker shows for every integration, even inert ones;
+ * whether one BLOCKS the run is the server's `run_blocking` flag. The filtered catalogue returns
+ * activity and manifests for the exact dependency IDs. The admin's « … » needs
+ * `integrations:configure`, and the integration active in the space.
  */
-function SpaceIntegrationRows(props: AgentIntegrationsBlockProps) {
-  const { entries, agentPackageId, scheduleOverrides } = props;
+function SpaceIntegrationRows({
+  entries,
+  agentPackageId,
+  scheduleOverrides,
+  empty,
+}: AgentIntegrationsBlockProps) {
+  const { t } = useTranslation(["agents", "settings"]);
+  const { can } = usePermissions();
   const details = useIntegrationsById(entries.map((entry) => entry.id));
   const { data: readiness } = useAgentConnectionReadiness(
     scheduleOverrides ? agentPackageId : undefined,
     scheduleOverrides?.version,
     scheduleOverrides?.scheduleId,
   );
+  // A pin binds the agent, whatever a schedule overrides: its rows offer none.
+  const canPin = !scheduleOverrides && can("integrations:configure");
 
   const byId = new Map(details.data?.map((row) => [row.id, row]));
   const rows: IntegrationRow[] = entries
@@ -129,7 +135,6 @@ function SpaceIntegrationRows(props: AgentIntegrationsBlockProps) {
       const detail = byId.get(entry.id);
       return {
         entry,
-        name: detail?.manifest.display_name ?? entry.id,
         state: {
           detail,
           isLoading: details.isLoading || (!detail && details.isPlaceholderData),
@@ -147,38 +152,6 @@ function SpaceIntegrationRows(props: AgentIntegrationsBlockProps) {
           readiness?.integrations.find((item) => item.integration_package_id === entry.id),
       ),
     );
-  return <IntegrationRowList {...props} rows={rows} />;
-}
-
-/**
- * The rows of « Tous les espaces », read from the organization's integration index, never from the
- * working space: an integration declaring no auths (`authenticated: false`, AFPS §7.2) has none,
- * one the index does not list keeps its row under its id.
- */
-function OrganizationIntegrationRows(
-  props: AgentIntegrationsBlockProps & { organization: OrganizationRows },
-) {
-  const index = usePackageList("integration", true);
-  const byId = new Map(index.data?.map((item) => [item.id, item]));
-  const rows: IntegrationRow[] = props.entries.flatMap((entry) => {
-    const item = byId.get(entry.id);
-    if (item?.authenticated === false) return [];
-    return [{ entry, name: item?.name ?? entry.id, state: NO_SPACE_READ }];
-  });
-  return <IntegrationRowList {...props} rows={rows} />;
-}
-
-function IntegrationRowList({
-  rows,
-  agentPackageId,
-  scheduleOverrides,
-  organization,
-  empty,
-}: AgentIntegrationsBlockProps & { rows: IntegrationRow[] }) {
-  const { t } = useTranslation(["agents", "settings"]);
-  const { can } = usePermissions();
-  // A pin binds the agent, whatever a schedule overrides: its rows offer none.
-  const canPin = !scheduleOverrides && can("integrations:configure");
   if (rows.length === 0) return empty;
 
   return (
@@ -187,33 +160,19 @@ function IntegrationRowList({
         items={rows}
         itemKey={(row) => row.entry.id}
         renderItem={(row) => (
-          <div
-            className="bg-card rounded-lg border p-3"
-            data-testid={`integration-row-${row.entry.id}`}
-          >
-            <div className="flex items-start gap-2">
+          <IntegrationCard
+            packageId={row.entry.id}
+            identity={
               <IntegrationIdentity
                 packageId={row.entry.id}
-                displayName={row.name}
+                displayName={displayNameOf(row)}
                 required={row.entry.required === true}
-                state={organization ? undefined : row.state}
+                state={row.state}
               />
-              <div className="flex shrink-0 items-center gap-1">
-                {organization?.canWrite && (
-                  <IntegrationPinActions
-                    integrationId={row.entry.id}
-                    integrationName={row.name}
-                    agentPackageId={agentPackageId}
-                    scope={{
-                      level: "organization",
-                      agent: {
-                        agent_package_id: agentPackageId,
-                        display_name: organization.agentName,
-                      },
-                    }}
-                  />
-                )}
-                {!scheduleOverrides && !organization && (
+            }
+            actions={
+              <>
+                {!scheduleOverrides && (
                   <IntegrationStatusCell
                     packageId={row.entry.id}
                     // Optimistic while the detail loads so the status does not flash inactive.
@@ -222,38 +181,24 @@ function IntegrationRowList({
                   />
                 )}
                 {/* A pin binds an integration placed in the space: none to write for an inactive one. */}
-                {canPin && !organization && row.state.detail?.active === true && (
+                {canPin && row.state.detail?.active === true && (
                   <IntegrationPinActions
                     integrationId={row.entry.id}
-                    integrationName={row.name}
+                    integrationName={displayNameOf(row)}
                     agentPackageId={agentPackageId}
                   />
                 )}
-              </div>
-            </div>
-            <div className="mt-3 min-w-0">
-              <p className="text-muted-foreground mb-1 text-xs">
-                {t(
-                  organization
-                    ? "detail.connectionsTable.organizationConnections"
-                    : "detail.connectionsTable.account",
-                )}
-              </p>
-              {organization ? (
-                <OrganizationPinSummary
-                  integrationId={row.entry.id}
-                  agentPackageId={agentPackageId}
-                />
-              ) : (
-                <IntegrationConnectionCell
-                  entry={row.entry}
-                  state={row.state}
-                  agentPackageId={agentPackageId}
-                  scheduleOverrides={scheduleOverrides}
-                />
-              )}
-            </div>
-          </div>
+              </>
+            }
+            label={t("detail.connectionsTable.account")}
+          >
+            <IntegrationConnectionCell
+              entry={row.entry}
+              state={row.state}
+              agentPackageId={agentPackageId}
+              scheduleOverrides={scheduleOverrides}
+            />
+          </IntegrationCard>
         )}
       />
     </section>
@@ -261,41 +206,151 @@ function IntegrationRowList({
 }
 
 /**
- * The admin pin of one integration for this agent at `scope`'s level, in the row's « … », through
- * the integration page's own form and confirmation. Nothing until the pins and the agents a pin can
- * be written for are read.
+ * The rows of « Tous les espaces », read from the organization's integration index, never from the
+ * working space: an integration declaring no auths (`authenticated: false`, AFPS §7.2) has none,
+ * one the index does not list keeps its row under its id.
+ */
+function OrganizationIntegrationRows({
+  entries,
+  agentPackageId,
+  organization,
+  empty,
+}: AgentIntegrationsBlockProps & { organization: OrganizationRows }) {
+  const { t } = useTranslation("agents");
+  const index = usePackageList("integration", true);
+  if (index.isLoading) return <SettingsSkeleton rows={Math.max(entries.length, 1)} />;
+  if (index.error) return <ErrorState error={index.error} compact />;
+  const byId = new Map(index.data?.map((item) => [item.id, item]));
+  const rows = entries.flatMap((entry) => {
+    const item = byId.get(entry.id);
+    return item?.authenticated === false ? [] : [{ entry, name: item?.name ?? entry.id }];
+  });
+  if (rows.length === 0) return empty;
+  const agent = { agent_package_id: agentPackageId, display_name: organization.agentName };
+
+  return (
+    <section aria-label={t("detail.connectionsTable.label")}>
+      <ItemList
+        items={rows}
+        itemKey={(row) => row.entry.id}
+        renderItem={(row) => (
+          <IntegrationCard
+            packageId={row.entry.id}
+            identity={
+              <IntegrationIdentity
+                packageId={row.entry.id}
+                displayName={row.name}
+                required={row.entry.required === true}
+              />
+            }
+            actions={
+              organization.canWrite && (
+                <OrganizationPinActions
+                  integrationId={row.entry.id}
+                  integrationName={row.name}
+                  agent={agent}
+                />
+              )
+            }
+            label={t("detail.connectionsTable.organizationConnections")}
+          >
+            <OrganizationPinSummary integrationId={row.entry.id} agentPackageId={agentPackageId} />
+          </IntegrationCard>
+        )}
+      />
+    </section>
+  );
+}
+
+/** One integration's block: its identity and actions, then its connections under `label`. */
+function IntegrationCard({
+  packageId,
+  identity,
+  actions,
+  label,
+  children,
+}: {
+  packageId: string;
+  identity: ReactNode;
+  actions: ReactNode;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="bg-card rounded-lg border p-3" data-testid={`integration-row-${packageId}`}>
+      <div className="flex items-start gap-2">
+        {identity}
+        <div className="flex shrink-0 items-center gap-1">{actions}</div>
+      </div>
+      <div className="mt-3 min-w-0">
+        <p className="text-muted-foreground mb-1 text-xs">{label}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The space's admin pin of one integration for this agent, in the row's « … », through the
+ * integration page's own form and confirmation, marked when inherited from the organization.
+ * Nothing until the pins and the agents using the integration are read.
  */
 function IntegrationPinActions({
   integrationId,
   integrationName,
   agentPackageId,
-  scope,
 }: {
   integrationId: string;
   integrationName: string;
   agentPackageId: string;
-  scope?: PinEditorScope;
 }) {
-  const { t } = useTranslation(["agents", "settings"]);
-  const editor = usePinEditor(integrationId, scope);
+  const { t } = useTranslation("agents");
+  const editor = useSpacePinEditor(integrationId);
   if (!editor.pins || !editor.consumingAgents) return null;
   const pin = editor.pins.find((p) => p.agent_package_id === agentPackageId);
   return (
     <>
-      {pin && pin.level !== editor.level && (
-        <Badge variant="secondary" data-testid={`pin-inherited-${integrationId}`}>
-          {t("integration.admin.pinManagement.inherited", { ns: "settings" })}
-        </Badge>
-      )}
+      <InheritedPinBadge pin={pin} level={editor.level} testKey={integrationId} />
       <TableRowActions
         menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
         isPending={pin ? editor.isDeleting(pin) : false}
         actions={pinRowActions({
           t,
-          integrationId,
+          testKey: integrationId,
           agentPackageId,
           pin,
           agentActive: editor.consumingAgents.some((a) => a.agent_package_id === agentPackageId),
+          editor,
+        })}
+      />
+      {editor.dialogs}
+    </>
+  );
+}
+
+/** The organization's pin of one integration for this agent, in the row's « … ». Nothing until read. */
+function OrganizationPinActions({
+  integrationId,
+  integrationName,
+  agent,
+}: {
+  integrationId: string;
+  integrationName: string;
+  agent: ConsumingAgentSummary;
+}) {
+  const { t } = useTranslation("agents");
+  const editor = useOrgPinEditor(integrationId, agent);
+  if (!editor.read) return null;
+  return (
+    <>
+      <TableRowActions
+        menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
+        isPending={editor.pin ? editor.isDeleting(editor.pin) : false}
+        actions={pinRowActions({
+          t,
+          testKey: integrationId,
+          agentPackageId: agent.agent_package_id,
+          pin: editor.pin,
           editor,
         })}
       />
@@ -482,8 +537,8 @@ function IntegrationIdentity({
   packageId: string;
   displayName: string;
   required: boolean;
-  /** Undefined across spaces: the access methods are read from the working space. */
-  state: DetailState | undefined;
+  /** Absent across spaces: the access methods are read from the working space. */
+  state?: DetailState;
 }) {
   const { t } = useTranslation("agents");
   return (

@@ -31,15 +31,6 @@ export type IntegrationSettingsSection =
   | "auth-methods"
   | "tools";
 
-/**
- * Whether an integration's settings section, in « Tous les espaces », says in one sentence that
- * what it holds is set in each space: its OAuth clients (`authentication`) for a reader who does
- * not configure the organization's (`configuresOrganization`, read only there).
- */
-export function setInEachSpace(section: string, configuresOrganization = false): boolean {
-  return section === "authentication" && !configuresOrganization;
-}
-
 /** `extra` names what opens inside the section: a file, a modal. */
 type Extra = Record<string, string>;
 

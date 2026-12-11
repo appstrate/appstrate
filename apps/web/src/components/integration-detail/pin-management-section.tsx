@@ -7,7 +7,8 @@ import { SettingsHeading } from "../settings/settings-heading";
 import { DataTable } from "../data-table";
 import { ErrorState } from "../page-states";
 import { usePinColumns } from "./pin-columns";
-import { usePinEditor } from "./use-pin-editor";
+import { useSpacePinEditor } from "./use-pin-editor";
+import { openPin } from "../package-detail/pin-row-actions";
 
 /**
  * Per-agent pins: one per (agent, integration), holding the whole imposed SET and its mode (runs
@@ -15,8 +16,8 @@ import { usePinEditor } from "./use-pin-editor";
  * org default in place, these are per-agent EXCEPTIONS. An empty set pins "no connection"; whether
  * that blocks a run is the running version's `required` to say. The table only reads: a pin is
  * added and edited in one form modal, and deleted only through its confirmation, the same two the
- * agent's Connexions rows open (`usePinEditor`). A pin inherited from the organization opens as
- * the space's own, prefilled with it.
+ * agent's Connexions rows open (`useSpacePinEditor`). A pin inherited from the organization opens
+ * as the space's own, prefilled with it.
  */
 export function PinManagementSection({
   packageId,
@@ -26,7 +27,7 @@ export function PinManagementSection({
   existingOnly?: boolean;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const editor = usePinEditor(packageId);
+  const editor = useSpacePinEditor(packageId);
 
   const columns = usePinColumns({
     agentName: (pin) => editor.agentName(pin.agent_package_id),
@@ -34,9 +35,7 @@ export function PinManagementSection({
     connections: editor.connections,
     connectionsLoading: editor.connectionsLoading,
     isDeleting: editor.isDeleting,
-    onEdit: editor.edit,
-    onOverride: editor.override,
-    onDelete: editor.remove,
+    editor,
   });
 
   if (existingOnly && editor.pins?.length === 0) return null;
@@ -56,11 +55,8 @@ export function PinManagementSection({
           columns={columns}
           rows={editor.pins ?? []}
           rowKey={(pin) => pin.agent_package_id}
-          rowAction={
-            editor.edit &&
-            editor.override &&
-            ((pin) => (pin.level === "organization" ? editor.override : editor.edit)?.(pin))
-          }
+          rowAction={(pin) => openPin(pin, editor)?.()}
+          rowActionable={(pin) => openPin(pin, editor) !== undefined}
           isLoading={editor.pinsLoading || editor.agentsLoading}
           failure={editor.pinsError}
           empty={

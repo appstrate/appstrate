@@ -33,14 +33,11 @@ export type StoredPin = Pick<
   Partial<Pick<IntegrationPin, "agent_active">>;
 
 /**
- * What changes with the level a pin is written at. The organization's consequences land in the team
- * spaces inheriting its pin; a space with its own pin keeps it.
+ * The consequence sentences, by the level a pin is written at: the organization's land in the team
+ * spaces inheriting its pin, a space with its own pin keeping it. The setting keeps its name.
  */
 const LEVEL_KEYS = {
   space: {
-    addTitle: "integration.admin.pinManagement.addTitle",
-    editTitle: "integration.admin.pinManagement.editTitle",
-    deleteTitle: "integration.admin.pinManagement.delete",
     deleteConfirm: "integration.admin.pinManagement.deleteConfirm",
     deleteOpen: "integration.admin.pinManagement.deleteOpenClearsChoices",
     deleteClosed: "integration.admin.pinManagement.deleteClosedDisablesSchedules",
@@ -48,9 +45,6 @@ const LEVEL_KEYS = {
     consequence: PIN_SAVE_CONSEQUENCE_KEYS,
   },
   organization: {
-    addTitle: "agents:detail.connectionsTable.setOrganization",
-    editTitle: "integration.admin.orgPin.editTitle",
-    deleteTitle: "agents:detail.connectionsTable.removeOrganization",
     deleteConfirm: "integration.admin.orgPin.deleteConfirm",
     deleteOpen: "integration.admin.orgPin.deleteOpenClearsChoices",
     deleteClosed: "integration.admin.orgPin.deleteClosedDisablesSchedules",
@@ -103,7 +97,7 @@ export function PinDeleteConfirm({
       open
       onClose={onClose}
       onConfirm={onConfirm}
-      title={t(LEVEL_KEYS[level].deleteTitle)}
+      title={t("integration.admin.pinManagement.delete")}
       description={t(LEVEL_KEYS[level].deleteConfirm, { agent })}
       confirmLabel={t("btn.remove", { ns: "common" })}
       isPending={isPending}
@@ -168,10 +162,10 @@ export function PinFormModal({
     <FormModal
       title={
         pin
-          ? t(LEVEL_KEYS[level].editTitle, {
+          ? t("integration.admin.pinManagement.editTitle", {
               agent: agents[0]?.display_name ?? pin.agent_package_id,
             })
-          : t(LEVEL_KEYS[level].addTitle)
+          : t("integration.admin.pinManagement.addTitle")
       }
       onClose={onClose}
       onSubmit={(event) => {

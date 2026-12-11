@@ -86,8 +86,8 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
-        // The organization's pins list the spaces whose own pin replaces them.
-        path === "/api/org-integrations/{scope}/{name}/pins" ||
+        // The organization's pin lists the spaces whose own pin replaces it.
+        path === "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}" ||
         path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
