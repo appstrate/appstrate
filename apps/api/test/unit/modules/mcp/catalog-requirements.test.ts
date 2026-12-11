@@ -543,7 +543,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided("the type's read in a space where the package is readable (`GET …/home`'s rule)", [
     [["GET"], "/api/org-packages/{scope}/{name}/settings"],
-    [["GET"], "/api/org-integrations/{scope}/{name}/pins"],
+    [["GET"], "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}"],
   ]),
   ...rowDecided(
     "the type's read and `<type>:configure` (`integrations:configure` for the block) in each space the body names",

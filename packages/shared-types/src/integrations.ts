@@ -289,33 +289,40 @@ export interface IntegrationPin {
   updatedAt: string;
 }
 
+/** The organization's admin pin of an agent for an integration (`org_integration_pins`). */
+export type OrgIntegrationPin = Omit<IntegrationPin, "agent_active" | "level">;
+
+/** An admin pin's set and openness: what a space overriding the organization's sets. */
+export interface AdminPinValue {
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+}
+
 /** A space whose own admin pin replaces the organization's for an agent. */
 export interface OrgIntegrationPinOverride {
   id: string;
   name: string;
-  connection_ids: string[];
-  allow_additional_connections: boolean;
+  value: AdminPinValue;
   /** The caller may delete the space's pin, returning the space to the organization's. */
   can_reset: boolean;
-}
-
-/** The organization's admin pin of an agent for an integration (`org_integration_pins`). */
-export interface OrgIntegrationPin {
-  agent_package_id: string;
-  integration_package_id: string;
-  connection_ids: string[];
-  allow_additional_connections: boolean;
-  createdAt: string;
-  updatedAt: string;
 }
 
 /** A connection an organization pin may name: of the organization, shared with every team space. */
 export interface OrgPinnableConnection {
   id: string;
   label: string;
-  auth_key: string;
   owner_name: string | null;
-  needs_reconnection: boolean;
+}
+
+/**
+ * The organization's level of an agent's admin pin for an integration: its set (`null`: none),
+ * the team spaces overriding it with their own, and the connections it may name.
+ */
+export interface OrgIntegrationPinView {
+  connection_ids: string[] | null;
+  allow_additional_connections: boolean;
+  overrides: OrgIntegrationPinOverride[];
+  connections: OrgPinnableConnection[];
 }
 
 /**

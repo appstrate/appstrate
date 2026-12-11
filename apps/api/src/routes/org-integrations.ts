@@ -24,11 +24,11 @@ import { removeScheduleJobs } from "../services/scheduler.ts";
 import { pinAuditResourceId } from "../services/integration-pins-service.ts";
 import {
   deleteOrgIntegrationPin,
-  listOrgIntegrationPins,
+  readOrgIntegrationPin,
   upsertOrgIntegrationPin,
 } from "../services/org-integration-pins-service.ts";
 import { loadConfigurable } from "./org-packages.ts";
-import { readablePackageIds } from "../lib/package-access.ts";
+import { assertCatalogPackageRead } from "../lib/package-access.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -180,37 +180,31 @@ export function createOrgIntegrationsRouter() {
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
 
-  const pinsPath = "/:scope{@[^/]+}/:name/pins";
-  const pinPath = `${pinsPath}/:agentPackageId{@[^/]+/[^/]+}`;
+  const pinPath = "/:scope{@[^/]+}/:name/pins/:agentPackageId{@[^/]+/[^/]+}";
+  /** 404 an agent the caller does not read, as an unknown id, before any read or write. */
+  const readableAgent = async (c: Context<AppEnv>) => {
+    const agentPackageId = c.req.param("agentPackageId")!;
+    const agent = await assertCatalogPackageRead(c, agentPackageId);
+    if (agent.type !== "agent") throw notFound(`Package '${agentPackageId}' not found`);
+    return agentPackageId;
+  };
   // Read as `GET /api/org-packages/…/settings` reads, from the caller's team spaces only (where an
-  // org pin is in force), and naming only the agents the caller reads.
-  router.get(pinsPath, requireAnyCeiling(["integrations:read"]), async (c) => {
+  // org pin is in force).
+  router.get(pinPath, requireAnyCeiling(["integrations:read"]), async (c) => {
     const { orgId } = getOrgScope(c);
     const integration = await loadConfigurable(c, packageIdOf(c), { teamSpacesOnly: true });
     if (integration.type !== "integration") {
       throw notFound(`Integration '${integration.id}' not found`);
     }
-    const agentPackageId = c.req.query("agent_package_id");
-    const listing = await listOrgIntegrationPins(
-      orgId,
-      integration.id,
-      integration.visibleSpaces,
-      agentPackageId || undefined,
+    const agentPackageId = await readableAgent(c);
+    return c.json(
+      await readOrgIntegrationPin(orgId, agentPackageId, integration.id, integration.visibleSpaces),
     );
-    const readable = await readablePackageIds(
-      c,
-      "agent",
-      listing.pins.map((pin) => pin.agent_package_id),
-    );
-    return c.json({
-      ...listing,
-      pins: listing.pins.filter((pin) => readable.has(pin.agent_package_id)),
-    });
   });
   router.put(pinPath, configure, orgWide, async (c) => {
     const { orgId } = getOrgScope(c);
     const integrationId = packageIdOf(c);
-    const agentPackageId = c.req.param("agentPackageId")!;
+    const agentPackageId = await readableAgent(c);
     await loadManifestOrThrow({ orgId }, integrationId);
     const body = await readJsonBody(c, setPinSchema);
     const { previous, pin, memberPinsCleared } = await upsertOrgIntegrationPin(
@@ -228,18 +222,17 @@ export function createOrgIntegrationsRouter() {
       resourceId: pinAuditResourceId(agentPackageId, integrationId),
       before: previous,
       after: {
-        level: "organization",
         connectionIds: pin.connection_ids,
         allowAdditionalConnections: pin.allow_additional_connections,
         memberPinsCleared,
       },
     });
-    return c.json({ ...pin, member_pins_cleared: memberPinsCleared.length });
+    return c.json(pin);
   });
   router.delete(pinPath, configure, orgWide, async (c) => {
     const { orgId } = getOrgScope(c);
     const integrationId = packageIdOf(c);
-    const agentPackageId = c.req.param("agentPackageId")!;
+    const agentPackageId = await readableAgent(c);
     await loadManifestOrThrow({ orgId }, integrationId);
     const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgIntegrationPin(
       orgId,
@@ -254,16 +247,12 @@ export function createOrgIntegrationsRouter() {
         resourceId: pinAuditResourceId(agentPackageId, integrationId),
         before: previous,
         after: {
-          level: "organization",
           memberPinsCleared,
           ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
         },
       });
     }
-    return c.json({
-      member_pins_cleared: memberPinsCleared.length,
-      schedules_disabled_count: disabledScheduleIds.length,
-    });
+    return c.json({ schedules_disabled_count: disabledScheduleIds.length });
   });
   return router;
 }

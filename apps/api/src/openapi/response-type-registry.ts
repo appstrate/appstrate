@@ -156,6 +156,13 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "OrgIntegrationPin",
   },
   {
+    path: "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
+    method: "get",
+    status: "200",
+    sharedTypeName: "OrgIntegrationPinView",
+    description: "GET org integration pin ↔ OrgIntegrationPinView",
+  },
+  {
     specSchemaName: "ReachAccess",
     sharedTypeName: "ReachAccessWire",
     description: "ReachAccess ↔ ReachAccessWire (package, OAuth client and connection access)",

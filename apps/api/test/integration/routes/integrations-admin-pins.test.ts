@@ -825,7 +825,12 @@ describe("/api/integrations/:packageId admin surface", () => {
             connectionIds: [connId],
             allowAdditionalConnections: true,
             memberPinsCleared: [
-              { userId: ctx.user.id, agentPackageId: AGENT, connectionIds: [connId] },
+              {
+                spaceId: ctx.defaultSpaceId,
+                userId: ctx.user.id,
+                agentPackageId: AGENT,
+                connectionIds: [connId],
+              },
             ],
           },
         });
@@ -844,7 +849,12 @@ describe("/api/integrations/:packageId admin surface", () => {
           before: { connectionIds: [connId], allowAdditionalConnections: false },
           after: {
             memberPinsCleared: [
-              { userId: ctx.user.id, agentPackageId: AGENT, connectionIds: [connId] },
+              {
+                spaceId: ctx.defaultSpaceId,
+                userId: ctx.user.id,
+                agentPackageId: AGENT,
+                connectionIds: [connId],
+              },
             ],
           },
         });

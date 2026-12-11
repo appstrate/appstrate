@@ -22,6 +22,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { integrationPins, orgIntegrationPins, spaces } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 
 /** Where an admin pin in force is stored: the space's own row, or the organization's. */
 export type AdminPinLevel = "space" | "organization";
@@ -45,23 +46,32 @@ export function orgPinCovers(space: string | SQLWrapper): SQL {
     AND ${covered.orgId} = ${orgIntegrationPins.orgId} AND ${covered.ownerUserId} IS NULL)`;
 }
 
+/** `space` holds no admin pin of its own for (`packageId`, `integrationId`), values or columns. */
+export function noOwnAdminPin(
+  space: string | SQLWrapper,
+  packageId: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+): SQL {
+  return notExists(
+    db
+      .select({ one: sql`1` })
+      .from(integrationPins)
+      .where(
+        and(
+          sql`${integrationPins.spaceId} = ${space}`,
+          sql`${integrationPins.packageId} = ${packageId}`,
+          sql`${integrationPins.integrationId} = ${integrationId}`,
+          isNull(integrationPins.userId),
+        ),
+      ),
+  );
+}
+
 /** The org pin row is in force in `space`: it covers it and the space holds no admin pin of its own. */
 export function orgPinInForceIn(space: string | SQLWrapper): SQL {
   return and(
     orgPinCovers(space),
-    notExists(
-      db
-        .select({ one: sql`1` })
-        .from(integrationPins)
-        .where(
-          and(
-            sql`${integrationPins.spaceId} = ${space}`,
-            eq(integrationPins.packageId, orgIntegrationPins.packageId),
-            eq(integrationPins.integrationId, orgIntegrationPins.integrationId),
-            isNull(integrationPins.userId),
-          ),
-        ),
-    ),
+    noOwnAdminPin(space, orgIntegrationPins.packageId, orgIntegrationPins.integrationId),
   )!;
 }
 
@@ -104,7 +114,7 @@ export async function adminPinsInForce(
   return [
     ...own.map((row) => ({ ...row, level: "space" as const })),
     ...inherited.map((row) => ({ ...row, level: "organization" as const })),
-  ].sort((a, b) => (a.packageId < b.packageId ? -1 : a.packageId > b.packageId ? 1 : 0));
+  ].sort((a, b) => codeUnitOrder(a.packageId, b.packageId));
 }
 
 /** The admin pin in force for one (space, agent, integration), `null` when none governs it. */
@@ -145,19 +155,7 @@ export async function spacesInheritingOrgPin(
       and(
         eq(spaces.orgId, orgId),
         isNull(spaces.ownerUserId),
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(integrationPins)
-            .where(
-              and(
-                eq(integrationPins.spaceId, spaces.id),
-                eq(integrationPins.packageId, agentPackageId),
-                eq(integrationPins.integrationId, integrationId),
-                isNull(integrationPins.userId),
-              ),
-            ),
-        ),
+        noOwnAdminPin(spaces.id, agentPackageId, integrationId),
       ),
     )
     .orderBy(asc(spaces.id));

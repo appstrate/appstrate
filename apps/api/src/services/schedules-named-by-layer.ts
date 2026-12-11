@@ -51,7 +51,7 @@ import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { fetchIntegrationManifest } from "./integration-service.ts";
-import { orgPinCovers } from "./admin-pins-in-force.ts";
+import { noOwnAdminPin, orgPinCovers } from "./admin-pins-in-force.ts";
 
 /** A layer naming `integrationId`'s set in a space: its org default, or a pin on one agent. */
 export type NamingLayer = { spaceId: string; integrationId: string } & (
@@ -101,15 +101,6 @@ function hasOverrideKey(integrationId: string | SQLWrapper): SQL {
 
 function noOverrideKey(integrationId: string | SQLWrapper): SQL {
   return sql`NOT ${hasOverrideKey(integrationId)}`;
-}
-
-/** The schedules of `layer`'s scope: its space, and its agent (and member) for a pin. */
-function inLayerScope(layer: NamingLayer): SQL | undefined {
-  return and(
-    eq(schedules.spaceId, layer.spaceId),
-    layer.kind === "org_default" ? undefined : eq(schedules.packageId, layer.agentPackageId),
-    layer.kind === "member_pin" ? eq(schedules.userId, layer.userId) : undefined,
-  );
 }
 
 /** No layer but `layer` names the enabled schedule's set: what a preview of its removal reads. */
@@ -177,24 +168,32 @@ function namedByNoLayer(
   )!;
 }
 
-/** `layers` as the row source `ly(space_id, package_id, user_id, integration_id)`: one bind parameter. */
+/**
+ * `layers` as the row source `ly(n, space_id, package_id, user_id, integration_id)`, `n` its index
+ * in `layers`: one bind parameter.
+ */
 function layerRows(layers: readonly NamingLayer[]): SQL {
-  const rows = layers.map((layer) => ({
+  const rows = layers.map((layer, n) => ({
+    n,
     space_id: layer.spaceId,
     package_id: layer.kind === "org_default" ? null : layer.agentPackageId,
     user_id: layer.kind === "member_pin" ? layer.userId : null,
     integration_id: layer.integrationId,
   }));
   return sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
-    AS ly(space_id text, package_id text, user_id text, integration_id text)`;
+    AS ly(n int, space_id text, package_id text, user_id text, integration_id text)`;
 }
 
-/** The schedule is in the scope of a layer of `layers` ({@link inLayerScope}): one bind parameter. */
-function inSomeLayerScope(layers: readonly NamingLayer[]): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${layerRows(layers)}
-    WHERE ly.space_id = ${schedules.spaceId}
+/** The schedule is in the `ly` row's scope: its space, and its agent (and member) for a pin. */
+function inLyScope(): SQL {
+  return sql`ly.space_id = ${schedules.spaceId}
     AND (ly.package_id IS NULL OR ly.package_id = ${schedules.packageId})
-    AND (ly.user_id IS NULL OR ly.user_id = ${schedules.userId}))`;
+    AND (ly.user_id IS NULL OR ly.user_id = ${schedules.userId})`;
+}
+
+/** The schedule is in the scope of a layer of `layers` ({@link inLyScope}): one bind parameter. */
+function inSomeLayerScope(layers: readonly NamingLayer[]): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${layerRows(layers)} WHERE ${inLyScope()})`;
 }
 
 /**
@@ -248,7 +247,7 @@ export async function schedulesLayerMayName(
   return (await schedulesLayersMayName([layer], executor))[0]!;
 }
 
-/** The schedule row is in `layer`'s scope: {@link inLayerScope} on a read row. */
+/** The schedule row is in `layer`'s scope: {@link inLyScope} on a read row. */
 function rowInLayerScope(schedule: ScheduleRow, layer: NamingLayer): boolean {
   if (schedule.spaceId !== layer.spaceId) return false;
   if (layer.kind === "org_default") return true;
@@ -295,19 +294,10 @@ export async function schedulesLeftUnnamedWithout(layer: NamingLayer): Promise<s
 }
 
 /**
- * Disable, with `reason`, those of `scheduleIds` ({@link schedulesLayerMayName}) that `layer`,
- * gone from `tx`, leaves unnamed. Returns them, whose jobs the caller removes once committed.
+ * Disable, with `reason`, those of each layer's `scheduleIds` ({@link schedulesLayersMayName})
+ * that the layer, gone from `tx`, leaves unnamed: two statements, one bind each. Returns them,
+ * whose jobs the caller removes once committed.
  */
-export async function disableSchedulesLeftUnnamed(
-  tx: Tx,
-  layer: NamingLayer,
-  scheduleIds: readonly string[],
-  reason: ScheduleDisabledReason,
-): Promise<string[]> {
-  return disableSchedulesLeftUnnamedByLayers(tx, [{ layer, scheduleIds }], reason);
-}
-
-/** {@link disableSchedulesLeftUnnamed} for several removed layers at once: two statements, one bind each. */
 export async function disableSchedulesLeftUnnamedByLayers(
   tx: Tx,
   judged: readonly { layer: NamingLayer; scheduleIds: readonly string[] }[],
@@ -352,21 +342,9 @@ export function withinFloor(selection: readonly string[], floor: readonly string
 }
 
 /** No admin pin in force on the schedule's agent and no enforced org default governs `integrationId`. */
-function leftUngoverned(integrationId: string): SQL {
+function leftUngoverned(integrationId: string | SQLWrapper): SQL {
   return and(
-    notExists(
-      db
-        .select({ one: sql`1` })
-        .from(integrationPins)
-        .where(
-          and(
-            eq(integrationPins.spaceId, schedules.spaceId),
-            eq(integrationPins.packageId, schedules.packageId),
-            eq(integrationPins.integrationId, integrationId),
-            isNull(integrationPins.userId),
-          ),
-        ),
-    ),
+    noOwnAdminPin(schedules.spaceId, schedules.packageId, integrationId),
     noOrgPinCovering(integrationId),
     notExists(
       db
@@ -375,7 +353,7 @@ function leftUngoverned(integrationId: string): SQL {
         .where(
           and(
             eq(integrationOrgDefaults.spaceId, schedules.spaceId),
-            eq(integrationOrgDefaults.integrationId, integrationId),
+            sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
             eq(integrationOrgDefaults.enforce, true),
           ),
         ),
@@ -384,36 +362,48 @@ function leftUngoverned(integrationId: string): SQL {
 }
 
 /**
- * Disable, with `connection_set_unnamed`, the enabled schedules of `layer`'s scope left ungoverned
- * in `tx` whose `connection_overrides` set for its integration strictly narrows the removed
- * `floor`. Read here, on `tx`, behind the caller's `lockIntegrationGovernance`, never from a read
- * made before the transaction: a schedule written in between would keep a selection whose meaning
- * the removal changed. Returns them, whose jobs the caller removes once committed.
+ * Disable, with `connection_set_unnamed`, the enabled schedules of each removed layer's scope left
+ * ungoverned in `tx` whose `connection_overrides` set for its integration strictly narrows the
+ * layer's removed `floor`: two statements, one bind each. Read here, on `tx`, behind the caller's
+ * `lockIntegrationGovernance`, never from a read made before the transaction: a schedule written in
+ * between would keep a selection whose meaning the removal changed. Returns them, whose jobs the
+ * caller removes once committed.
  */
 export async function disableSchedulesSelectingWithin(
   tx: Tx,
-  layer: NamingLayer,
-  floor: readonly string[],
+  removed: readonly { layer: NamingLayer; floor: readonly string[] }[],
 ): Promise<string[]> {
-  if (floor.length === 0) return [];
-  const selecting = and(inLayerScope(layer), hasOverrideKey(layer.integrationId));
-  // Locked, then read by a second statement: see disableSchedulesLeftUnnamed.
+  const judged = removed.filter(({ floor }) => floor.length > 0);
+  if (judged.length === 0) return [];
+  const ly = layerRows(judged.map(({ layer }) => layer));
+  const selecting = and(inLyScope(), hasOverrideKey(sql`ly.integration_id`));
+  // Locked, then read by a second statement: see disableSchedulesLeftUnnamedByLayers.
   await tx
     .select({ id: schedules.id })
     .from(schedules)
-    .where(selecting)
+    .where(sql`EXISTS (SELECT 1 FROM ${ly} WHERE ${selecting})`)
     .orderBy(asc(schedules.id))
     .for("update");
   const rows = await tx
-    .select({ id: schedules.id, connectionOverrides: schedules.connectionOverrides })
-    .from(schedules)
-    .where(and(selecting, eq(schedules.enabled, true), leftUngoverned(layer.integrationId)));
-  const ids = rows
-    .filter((row) => {
-      const selection = row.connectionOverrides?.[layer.integrationId];
-      return selection !== undefined && withinFloor(selection, floor);
+    .select({
+      id: schedules.id,
+      connectionOverrides: schedules.connectionOverrides,
+      n: sql<number>`ly.n`.mapWith(Number),
     })
-    .map((row) => row.id);
+    .from(schedules)
+    .innerJoin(ly, selecting!)
+    .where(and(eq(schedules.enabled, true), leftUngoverned(sql`ly.integration_id`)));
+  const ids = [
+    ...new Set(
+      rows
+        .filter((row) => {
+          const { layer, floor } = judged[row.n]!;
+          const selection = row.connectionOverrides?.[layer.integrationId];
+          return selection !== undefined && withinFloor(selection, floor);
+        })
+        .map((row) => row.id),
+    ),
+  ];
   await disableSchedules(tx, ids, "connection_set_unnamed");
   return ids;
 }
@@ -458,11 +448,11 @@ export async function disableSchedulesOfRemovedLayers(
     removed.map(({ layer }, i) => ({ layer, scheduleIds: mayName[i]! })),
     "connection_set_unnamed",
   );
-  const selectingWithin: string[] = [];
-  for (const { layer, removedFloor } of removed) {
-    if (removedFloor) {
-      selectingWithin.push(...(await disableSchedulesSelectingWithin(tx, layer, removedFloor)));
-    }
-  }
+  const selectingWithin = await disableSchedulesSelectingWithin(
+    tx,
+    removed.flatMap(({ layer, removedFloor }) =>
+      removedFloor ? [{ layer, floor: removedFloor }] : [],
+    ),
+  );
   return [...unnamed, ...selectingWithin];
 }

@@ -24,7 +24,7 @@
  * every member pin of its integration, so its writes purge them (`purgeMemberPins` states the rule).
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults } from "@appstrate/db/schema";
 import type { IntegrationOrgDefault } from "@appstrate/shared-types";
@@ -109,12 +109,27 @@ export async function isDefaultEnforced(
   scope: SpaceScope,
   integrationId: string,
 ): Promise<boolean> {
-  const [enforced] = await tx
-    .select({ id: integrationOrgDefaults.id })
+  return (await spacesEnforcingDefault(tx, [scope.spaceId], integrationId)).size > 0;
+}
+
+/** {@link isDefaultEnforced} for each of `spaceIds`, in one statement: those that enforce one. */
+export async function spacesEnforcingDefault(
+  tx: Tx,
+  spaceIds: readonly string[],
+  integrationId: string,
+): Promise<Set<string>> {
+  if (spaceIds.length === 0) return new Set();
+  const rows = await tx
+    .select({ spaceId: integrationOrgDefaults.spaceId })
     .from(integrationOrgDefaults)
-    .where(and(orgDefaultKey(scope, integrationId), eq(integrationOrgDefaults.enforce, true)))
-    .limit(1);
-  return enforced !== undefined;
+    .where(
+      and(
+        inArray(integrationOrgDefaults.spaceId, [...spaceIds]),
+        eq(integrationOrgDefaults.integrationId, integrationId),
+        eq(integrationOrgDefaults.enforce, true),
+      ),
+    );
+  return new Set(rows.map((row) => row.spaceId));
 }
 
 function orgDefaultLayer(scope: SpaceScope, integrationId: string): NamingLayer {
@@ -184,16 +199,14 @@ export async function upsertOrgDefault(
       .returning();
     const memberPinsCleared =
       previous?.enforce || input.enforce
-        ? await purgeMemberPins(tx, scope, integrationId, null)
+        ? await purgeMemberPins(tx, [scope.spaceId], integrationId, null)
         : [];
     // Only a soft write over an enforced default removes a floor.
     const disabledScheduleIds =
       previous?.enforce && !input.enforce
-        ? await disableSchedulesSelectingWithin(
-            tx,
-            orgDefaultLayer(scope, integrationId),
-            previous.connectionIds,
-          )
+        ? await disableSchedulesSelectingWithin(tx, [
+            { layer: orgDefaultLayer(scope, integrationId), floor: previous.connectionIds },
+          ])
         : [];
     return {
       previous: previous ? toSummary(previous) : null,
@@ -250,7 +263,7 @@ export async function deleteOrgDefault(
       if (!row?.enforce) return { previous: row ? toSummary(row) : null, memberPinsCleared: [] };
       return {
         previous: toSummary(row),
-        memberPinsCleared: await purgeMemberPins(tx, scope, integrationId, null),
+        memberPinsCleared: await purgeMemberPins(tx, [scope.spaceId], integrationId, null),
         removedFloor: row.connectionIds,
       };
     },

@@ -55,8 +55,10 @@ export type {
   OAuthClientAction,
   ReachAccessWire,
   IntegrationPin,
+  AdminPinValue,
   OrgIntegrationPin,
   OrgIntegrationPinOverride,
+  OrgIntegrationPinView,
   OrgPinnableConnection,
   IntegrationSummary,
 } from "./integrations.ts";

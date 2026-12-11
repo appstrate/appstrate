@@ -1160,8 +1160,13 @@ describe("integration-pins-service — DB access/ownership", () => {
 
         expect(await memberPins()).toEqual((purges ? controls : [...controls, ...triple]).sort());
         const cleared = [
-          { userId: memberId, agentPackageId: AGENT, connectionIds: mine },
-          { userId: colleague, agentPackageId: AGENT, connectionIds: theirs },
+          { spaceId: scope.spaceId, userId: memberId, agentPackageId: AGENT, connectionIds: mine },
+          {
+            spaceId: scope.spaceId,
+            userId: colleague,
+            agentPackageId: AGENT,
+            connectionIds: theirs,
+          },
         ].sort((a, b) => a.userId.localeCompare(b.userId));
         expect(memberPinsCleared).toEqual(purges ? cleared : []);
       });

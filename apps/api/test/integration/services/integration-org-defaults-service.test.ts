@@ -415,10 +415,12 @@ describe("integration-org-defaults-service", () => {
           { userId: ctx.user.id, agentPackageId: OTHER_AGENT, connectionIds: [addition] },
           { userId: ctx.user.id, agentPackageId: PINNED, connectionIds: [addition] },
           { userId: colleague, agentPackageId: OPEN_PINNED, connectionIds: [addition] },
-        ].sort(
-          (a, b) =>
-            a.agentPackageId.localeCompare(b.agentPackageId) || a.userId.localeCompare(b.userId),
-        );
+        ]
+          .map((pin) => ({ spaceId: scope.spaceId, ...pin }))
+          .sort(
+            (a, b) =>
+              a.agentPackageId.localeCompare(b.agentPackageId) || a.userId.localeCompare(b.userId),
+          );
         expect(memberPinsCleared).toEqual(purges ? cleared : []);
         // The admin pin itself is never touched.
         const adminPins = await db

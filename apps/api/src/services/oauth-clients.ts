@@ -30,6 +30,7 @@
  * `org_package_settings` row, and nothing else.
  * A reset of spaces' settings to the organization's (`resetSpaceSettings`) takes 1 FOR SHARE, then
  * the spaces' `space_packages` rows (7) in space id order, and nothing else.
+ * An organization pin write or delete takes 4 for every team space, then its row.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before
  * its home write key-shares the new home's space row. A space deletion locks

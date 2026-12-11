@@ -157,7 +157,8 @@ import {
   pinLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
-import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
+import { lockIntegrationGovernances } from "./integration-pins-service.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import {
   actorIdentityOf,
   candidateOf,

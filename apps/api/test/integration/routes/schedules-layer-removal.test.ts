@@ -48,7 +48,7 @@ import {
   lockIntegrationGovernance,
 } from "../../../src/services/integration-pins-service.ts";
 import {
-  disableSchedulesLeftUnnamed,
+  disableSchedulesLeftUnnamedByLayers,
   pinLayer,
   removeNamingLayer,
   schedulesLayerMayName,
@@ -508,7 +508,12 @@ describe("removing the layer that names a schedule's connection set", () => {
       });
       expect(res.status, await res.clone().text()).toBe(200);
       expect(await clearedBy("integration.org_default.upserted")).toEqual([
-        { userId: ctx.user.id, agentPackageId: AGENT, connectionIds: [shared] },
+        {
+          spaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          agentPackageId: AGENT,
+          connectionIds: [shared],
+        },
       ]);
 
       // Written past the write rule while the default is enforced: its DELETE purges it too, and
@@ -518,7 +523,12 @@ describe("removing the layer that names a schedule's connection set", () => {
       expect(await remove(ORG_DEFAULT_PATH)).toBe(1);
       expect(await unnamed()).toEqual([relied.id]);
       expect(await clearedBy("integration.org_default.deleted")).toEqual([
-        { userId: colleague.user.id, agentPackageId: OTHER_AGENT, connectionIds: [shared] },
+        {
+          spaceId: ctx.defaultSpaceId,
+          userId: colleague.user.id,
+          agentPackageId: OTHER_AGENT,
+          connectionIds: [shared],
+        },
       ]);
       expect(await db.select().from(integrationPins)).toEqual([]);
     });
@@ -935,7 +945,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
         const disabled = await db.transaction(async (tx) => {
           await lockIntegrationGovernance(tx, current.spaceId, current.integrationId);
-          return disableSchedulesLeftUnnamed(tx, current, [late.id], "connection_set_unnamed");
+          return disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: current, scheduleIds: [late.id] }],
+            "connection_set_unnamed",
+          );
         });
         expect(disabled).toEqual([]);
         expect((await rowOf(late.id)).enabled).toBe(true);
@@ -981,7 +995,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
       expect(
         await db.transaction((tx) =>
-          disableSchedulesLeftUnnamed(tx, layer(), [late.id], "connection_deleted"),
+          disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: layer(), scheduleIds: [late.id] }],
+            "connection_deleted",
+          ),
         ),
       ).toEqual([late.id]);
       expect(await rowOf(late.id)).toMatchObject({
@@ -997,7 +1015,11 @@ describe("removing the layer that names a schedule's connection set", () => {
 
       expect(
         await db.transaction((tx) =>
-          disableSchedulesLeftUnnamed(tx, layer(), [late.id], "connection_deleted"),
+          disableSchedulesLeftUnnamedByLayers(
+            tx,
+            [{ layer: layer(), scheduleIds: [late.id] }],
+            "connection_deleted",
+          ),
         ),
       ).toEqual([]);
       expect((await rowOf(late.id)).enabled).toBe(true);
@@ -1019,7 +1041,11 @@ describe("removing the layer that names a schedule's connection set", () => {
     function removePinWith(scheduleIds: string[]): Promise<string[]> {
       return db.transaction(async (tx) => {
         await tx.delete(integrationPins);
-        return disableSchedulesLeftUnnamed(tx, pinLayer(), scheduleIds, "connection_set_unnamed");
+        return disableSchedulesLeftUnnamedByLayers(
+          tx,
+          [{ layer: pinLayer(), scheduleIds: scheduleIds }],
+          "connection_set_unnamed",
+        );
       });
     }
 
@@ -1086,7 +1112,11 @@ describe("removing the layer that names a schedule's connection set", () => {
       expect((await rowOf(schedule.id)).enabled).toBe(true);
       const disabled = await db.transaction(async (tx) => {
         await tx.delete(integrationOrgDefaults);
-        return disableSchedulesLeftUnnamed(tx, defaultLayer, read, "connection_set_unnamed");
+        return disableSchedulesLeftUnnamedByLayers(
+          tx,
+          [{ layer: defaultLayer, scheduleIds: read }],
+          "connection_set_unnamed",
+        );
       });
 
       expect(disabled).toEqual([schedule.id]);

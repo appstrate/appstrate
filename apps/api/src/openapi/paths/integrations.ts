@@ -245,7 +245,7 @@ const orgDefaultConnectionIdSetJsonSchema = {
 } as const;
 
 /** How many schedules a governance write or removal disabled. */
-export const schedulesDisabledCountSchema = {
+const schedulesDisabledCountSchema = {
   type: "integer",
   minimum: 0,
   description:

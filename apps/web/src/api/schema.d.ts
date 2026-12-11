@@ -3416,26 +3416,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/org-integrations/{scope}/{name}/pins": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the organization's admin pins of an integration
-         * @description The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`). Each pin lists in `overrides` the team spaces the caller sees (with `integrations:read`) whose own admin pin replaces it, with `can_reset` when the caller configures integrations there. `connections` lists the connections a pin may name: of the organization, of this integration, shared with every team space (`all_team_spaces`). Readable with `integrations:read` in a team space where the integration is readable (404 otherwise), as the organization's settings of a package are from team spaces; `pins` keeps only the agents the caller reads.
-         */
-        get: operations["listOrgIntegrationPins"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}": {
         parameters: {
             query?: never;
@@ -3443,10 +3423,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the organization's admin pin of an agent for an integration
+         * @description The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`). `connection_ids` is `null` when the organization pins none. `overrides` lists the team spaces the caller sees (with `integrations:read`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with `can_reset` when the caller configures integrations there. `connections` lists the connections a pin may name: of the organization, of this integration, shared with every team space (`all_team_spaces`) and minted, when through a registered OAuth client, by one reaching every team space (its team axis). Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an agent the caller does not read, as for an unknown one.
+         */
+        get: operations["getOrgIntegrationPin"];
         /**
          * Pin a set of connections to an agent for every team space
-         * @description The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`). Each connection must be of the organization, of this integration, shared with every team space (`all_team_spaces`), and serve each team space where the pin comes in force and the agent is active. In each space where it is in force, the write has the effect of the space's own pin write there: A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`). Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).
+         * @description The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`). Each connection must be of the organization, of this integration, shared with every team space (`all_team_spaces`) and, when minted through a registered OAuth client, by one reaching every team space (its team axis): the connections `getOrgIntegrationPin` lists. In each space where it is in force, the write has the effect of the space's own pin write there: A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`). Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).
          */
         put: operations["upsertOrgIntegrationPin"];
         post?: never;
@@ -23785,12 +23769,9 @@ export interface operations {
             };
         };
     };
-    listOrgIntegrationPins: {
+    getOrgIntegrationPin: {
         parameters: {
-            query?: {
-                /** @description Only the pin of this agent. */
-                agent_package_id?: string;
-            };
+            query?: never;
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
@@ -23800,12 +23781,14 @@ export interface operations {
                 scope: components["parameters"]["PackageScope"];
                 /** @description Package name */
                 name: components["parameters"]["PackageName"];
+                /** @description Agent package id (e.g. `@acme/my-agent`). */
+                agentPackageId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The organization's pins and the connections they may name */
+            /** @description The organization's pin, the spaces overriding it, and the connections it may name */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -23814,23 +23797,23 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        pins: (components["schemas"]["OrgIntegrationPin"] & {
-                            overrides: {
-                                id: string;
-                                name: string;
+                        connection_ids: string[] | null;
+                        allow_additional_connections: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
                                 /** @description A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted. */
                                 connection_ids: string[];
                                 allow_additional_connections: boolean;
-                                can_reset: boolean;
-                            }[];
-                        })[];
+                            };
+                            can_reset: boolean;
+                        }[];
                         connections: {
                             /** Format: uuid */
                             id: string;
                             label: string;
-                            auth_key: string;
                             owner_name: string | null;
-                            needs_reconnection: boolean;
                         }[];
                     };
                 };
@@ -23878,16 +23861,13 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgIntegrationPin"] & {
-                        /** @description How many member pins the write deleted across the spaces where the pin is or was in force; the audit names each (`memberPinsCleared`, with its `spaceId`). */
-                        member_pins_cleared: number;
-                    };
+                    "application/json": components["schemas"]["OrgIntegrationPin"];
                 };
             };
             /** @description Refused: more than 20 ids, or a repeated id (compared case-insensitively), or `allow_additional_connections: true` with `connection_ids: []`. */
             400: components["responses"]["ValidationError"];
             403: components["responses"]["Forbidden"];
-            /** @description The integration or the agent is not of the organization, or a connection id is unknown, of another integration, not shared with every team space, or does not serve a team space where the pin comes in force — one answer for all. */
+            /** @description The integration is not of the organization, the agent is unknown or not read by the caller, or a connection id is not one `getOrgIntegrationPin` lists — one answer for all. */
             404: components["responses"]["NotFound"];
             /** @description `connection_additions_conflict`: `allow_additional_connections: true` while a team space where the pin comes in force, and where the agent is active, enforces a default connection set for this integration. */
             409: {
@@ -23930,14 +23910,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description How many member pins the write deleted across the spaces where the pin is or was in force; the audit names each (`memberPinsCleared`, with its `spaceId`). */
-                        member_pins_cleared: number;
                         /** @description How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove. */
                         schedules_disabled_count: number;
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
+            /** @description The integration is not of the organization, or the agent is unknown or not read by the caller. */
             404: components["responses"]["NotFound"];
         };
     };

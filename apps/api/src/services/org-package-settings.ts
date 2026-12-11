@@ -111,6 +111,11 @@ export interface VisibleSpace {
   canReset: boolean;
 }
 
+/** The order overrides are listed in: by space name, then id. */
+export function byName(a: VisibleSpace, b: VisibleSpace): number {
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
 /** A space keeping its own value of a setting, and that value as stored. */
 interface SpaceOverride extends VisibleSpace {
   value: unknown;
@@ -210,9 +215,7 @@ export async function listSettingOverrides(
       ),
     );
   const byId = new Map(rows.map((row) => [row.spaceId, row]));
-  const ordered = [...visible].sort(
-    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-  );
+  const ordered = [...visible].sort(byName);
   for (const space of ordered) {
     const row = byId.get(space.id);
     if (!row) continue;
