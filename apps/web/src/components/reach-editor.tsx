@@ -6,7 +6,9 @@
  * uniquement »), « Toute l'organisation » (the team axis) or « Espaces choisis ». The list shows
  * under « Espaces choisis », and under « Toute l'organisation » too, where the caller ticks and
  * locks what the axis covers; under its own reach only the rows always listed (the owner). A row
- * may carry a control at its end (a switch), under a column header the caller names. A package's
+ * is one line: its checkbox, the space with its tags (« Propriétaire », the caller's markers), a
+ * note under it only when the caller has one, and a control at its end (a switch), under a column
+ * header the caller names. A package's
  * audience, an OAuth client's access and a connection's sharing each hand it their own data,
  * permissions and sentences; it reports and owns no state of theirs.
  */
@@ -15,6 +17,7 @@ import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { Input } from "@appstrate/ui/components/input";
+import { Label } from "@appstrate/ui/components/label";
 import {
   Select,
   SelectContent,
@@ -25,6 +28,7 @@ import {
 import { CheckboxField } from "./app-ui/checkbox-field";
 import { TextSkeleton } from "./loading-skeletons";
 import { SpaceName } from "./space-name";
+import { SpaceTag } from "./here-badge";
 import { spaceLabel } from "../lib/space-label";
 import { isListedSpace, type TeamSpace } from "../lib/team-space";
 import type { ReachMode } from "../lib/reach-axes";
@@ -35,13 +39,13 @@ interface ReachRow {
   checked: boolean;
   /** This row alone cannot be changed (a space the reader may not act in). */
   disabled?: boolean;
-  /** The subject's owner space: « Espace propriétaire » under the name, listed in every mode and kept by the search. */
+  /** The subject's owner space: tagged « Propriétaire », listed in every mode and kept by the search. */
   owner?: boolean;
   /** Listed in every mode and kept by the search, like the owner (the reader's personal space). */
   pinned?: boolean;
-  /** Follows the name (« Ici »). */
+  /** Follows the name and its owner tag (« Ici », « Ancien propriétaire »). */
   marker?: ReactNode;
-  /** Under the name, each child one line. */
+  /** Under the name, each child one line: what the controls cannot say. */
   description?: ReactNode;
   /** A control at the end of the row. */
   action?: ReactNode;
@@ -100,14 +104,14 @@ function ReachRowItem({
 }) {
   const { t } = useTranslation("settings");
   const id = useId();
-  const lines = (row.owner || row.description) && (
-    <span className="grid gap-1">
-      {row.owner && <span>{t("reach.owner")}</span>}
-      {row.description}
-    </span>
+  const tags = (row.owner || row.marker) && (
+    <>
+      {row.owner && <SpaceTag>{t("reach.owner")}</SpaceTag>}
+      {row.marker}
+    </>
   );
   return (
-    <li className="flex items-start justify-between gap-2 px-3 py-2.5">
+    <li className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
       <CheckboxField
         id={id}
         className="min-w-0"
@@ -118,16 +122,16 @@ function ReachRowItem({
         label={
           isListedSpace(row.space) ? (
             <SpaceName space={row.space} size="md">
-              {row.marker}
+              {tags}
             </SpaceName>
           ) : (
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate">{row.space.name}</span>
-              {row.marker}
+              {tags}
             </span>
           )
         }
-        description={lines || undefined}
+        description={row.description || undefined}
       />
       {row.action}
     </li>
@@ -158,33 +162,37 @@ export function ReachEditor({
       (listed && (!needle || spaceLabel(row.space, t).toLocaleLowerCase().includes(needle))),
   );
   const empty = listed && (needle ? shown.every(pinnedRow) : shown.length === 0);
+  // The header stays out of the scrolling list: the scrollbar never runs over it, and the frame's
+  // rounded corners clip both.
   const list = shown.length > 0 && (
-    <ul
-      aria-label={t("reach.team.list")}
-      className="divide-border max-h-[min(18rem,36svh)] divide-y overflow-y-auto rounded-lg border"
-    >
+    <div className="overflow-hidden rounded-lg border">
       {columns && (
-        <li
+        <div
           aria-hidden
-          className="bg-muted/40 text-muted-foreground sticky top-0 z-10 flex justify-between gap-2 px-3 py-1.5 text-xs font-medium backdrop-blur"
+          className="bg-muted/40 text-muted-foreground flex justify-between gap-3 border-b px-3 py-1.5 text-xs font-medium"
         >
           <span>{columns.tick}</span>
           <span>{columns.action}</span>
-        </li>
+        </div>
       )}
-      {shown.map((row) => (
-        <ReachRowItem
-          key={row.space.id}
-          row={row}
-          testId={`${testId}-${row.space.id}`}
-          disabled={disabled}
-          onToggle={(checked) => {
-            setPicked(true);
-            onToggle(row.space.id, checked);
-          }}
-        />
-      ))}
-    </ul>
+      <ul
+        aria-label={t("reach.team.list")}
+        className="divide-border max-h-[min(18rem,36svh)] divide-y overflow-y-auto"
+      >
+        {shown.map((row) => (
+          <ReachRowItem
+            key={row.space.id}
+            row={row}
+            testId={`${testId}-${row.space.id}`}
+            disabled={disabled}
+            onToggle={(checked) => {
+              setPicked(true);
+              onToggle(row.space.id, checked);
+            }}
+          />
+        ))}
+      </ul>
+    </div>
   );
 
   return (
@@ -235,7 +243,7 @@ export function ReachEditor({
   );
 }
 
-/** The three modes as one select; the chosen one's sentence under it. */
+/** The three modes as one select under its label, like any field; the chosen one's sentence under it. */
 function ModeChoice({
   modes,
   mode,
@@ -273,8 +281,12 @@ function ModeChoice({
   ];
   const locked = disabled || !modes.onChange;
   const current = options.find((option) => option.mode === mode);
+  const id = useId();
   return (
     <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id} className="mb-0.5">
+        {t("reach.mode.label")}
+      </Label>
       <Select<ReachMode>
         value={mode}
         onValueChange={onPick}
@@ -284,7 +296,7 @@ function ModeChoice({
         {...{ "data-testid": `${testId}-axis` }}
       >
         <SelectTrigger
-          aria-label={t("reach.team.title")}
+          id={id}
           className={cn("h-9", locked ? "cursor-not-allowed" : "cursor-pointer")}
           data-testid={`${testId}-axis-trigger`}
           data-value={mode}

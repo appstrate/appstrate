@@ -149,7 +149,7 @@ describe("AudienceReach", () => {
     );
   });
 
-  it("names the owner a move leaves, its tick free, and what unticking it does", () => {
+  it("tags the owner a move leaves, its tick free, and says what unticking it does", () => {
     const left = (checked: boolean) =>
       space("spc_left", {
         ...(checked ? { after: "active", verb: "remove" } : { after: "off", verb: "share" }),
@@ -203,41 +203,22 @@ describe("AudienceReach", () => {
 
 describe("AudienceReach owner row", () => {
   const OWNER = settingsFr["reach.owner"];
-  const MEMBERS = 'href="/workspace-settings/members"';
   const listed = (o: Partial<HomeListed> = {}): HomeListed => ({
     ...{ id: "spc_home", name: "Maison", personal: false, icon: null, color: null },
     ...{ isDefault: false, access: "member" as const, ...o },
   });
   const homeRow = space("spc_home", { after: "active", verb: null, home: true });
   const plan = { ...props().plan, rows: [homeRow, ...ROWS] };
-  const withHome = (o: Partial<Props> = {}) =>
-    props({ plan, home: listed(), onManageMembers: () => {}, ...o });
+  const withHome = (o: Partial<Props> = {}) => props({ plan, home: listed(), ...o });
 
-  it("marks the home row as the owner, with who edits the package and the members link, once", () => {
+  it("tags the home row « Propriétaire » once, on its line: who edits it is the owner block's", () => {
     const out = render(<AudienceReach {...withHome()} />);
     expect(count(out, OWNER)).toBe(1);
-    expect(out).toContain(settingsFr["packages.homeTeam"]);
-    expect(out).toContain(settingsFr["packages.homeManageMembers"]);
-    expect(count(out, MEMBERS)).toBe(1);
-    expect(out.indexOf(OWNER)).toBeLessThan(out.indexOf(settingsFr["packages.homeTeam"]));
-    expect(out).not.toContain("audience-owner");
-    const org = render(<AudienceReach {...withHome({ home: listed({ isDefault: true }) })} />);
-    expect(org).toContain(settingsFr["packages.homeOrg"]);
-    const integration = render(<AudienceReach {...withHome({ type: "integration" })} />);
-    expect(integration).toContain(settingsFr["packages.homeTeam_integration"]);
+    expect(out).not.toContain(settingsFr["packages.homeTeam"]);
+    expect(out).not.toContain('href="/workspace-settings/members"');
   });
 
-  it("links the members only for a reader who may enter the home, and says nothing of a home the listing lacks", () => {
-    expect(render(<AudienceReach {...withHome({ onManageMembers: undefined })} />)).not.toContain(
-      MEMBERS,
-    );
-    const unlisted = render(<AudienceReach {...withHome({ home: undefined })} />);
-    expect(unlisted).toContain(OWNER);
-    expect(unlisted).not.toContain(settingsFr["packages.homeTeam"]);
-    expect(unlisted).not.toContain(MEMBERS);
-  });
-
-  it("ticks the home, locked, its note after who edits", () => {
+  it("ticks the home, locked, its note under it", () => {
     let items = new Map<string, TestIdProps>();
     function Probe() {
       items = elementsByTestId(AudienceReach(withHome()));
@@ -245,8 +226,7 @@ describe("AudienceReach owner row", () => {
     }
     render(<Probe />);
     expect(items.get("audience-space-spc_home")).toMatchObject({ checked: true, disabled: true });
-    const out = render(<AudienceReach {...withHome()} />);
-    expect(out.indexOf(settingsFr["packages.homeTeam"])).toBeLessThan(out.indexOf(">hint<"));
+    expect(render(<AudienceReach {...withHome()} />)).toContain(">hint<");
   });
 
   it("keeps the home row first under every team space", () => {
@@ -261,26 +241,21 @@ describe("AudienceReach owner row", () => {
     expect(count(out, OWNER)).toBe(1);
   });
 
-  it("draws a personal home as the first row of the team list, ticked, locked, its sentence for the reader's own only", () => {
+  it("draws a personal home as the first row of the team list, ticked, locked, tagged", () => {
     const me = listed({ id: "spc_me", personal: true });
-    const personal = (o: Partial<Props>) => props({ home: me, ...o });
     let items = new Map<string, TestIdProps>();
     function Probe() {
-      items = elementsByTestId(AudienceReach(personal({})));
+      items = elementsByTestId(AudienceReach(props({ home: me })));
       return null;
     }
     render(<Probe />);
     expect(items.get("audience-space-spc_me")).toMatchObject({ checked: true, disabled: true });
-    const own = render(<AudienceReach {...personal({ onManageMembers: () => {} })} />);
+    const own = render(<AudienceReach {...props({ home: me })} />);
     expect(own.indexOf("audience-space-spc_me")).toBeLessThan(
       own.indexOf("audience-space-spc_live"),
     );
     expect(own).toContain(OWNER);
-    expect(own).toContain(settingsFr["packages.homePersonal"]);
-    expect(own).not.toContain(MEMBERS);
-    const foreign = render(<AudienceReach {...personal({ home: { ...me, access: "none" } })} />);
-    expect(foreign).toContain(OWNER);
-    expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
+    expect(own).not.toContain(settingsFr["packages.homePersonal"]);
   });
 });
 

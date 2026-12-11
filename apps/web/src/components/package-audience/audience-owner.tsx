@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The owner block of « Accès »: the space that owns the package, picked among those the reader may
-// move it to, and, once another is picked, what the move does in the space it leaves (its schedules,
-// an integration's OAuth clients, who publishes next). Whether that space keeps the package is its
+// move it to, with who edits it there and the link to its members; once another is picked, what the
+// move does in the space it leaves (its schedules, an integration's OAuth clients, who publishes
+// next). Whether that space keeps the package is its
 // row's tick in the list below. Written first on « Enregistrer » (`PUT …/home`).
 
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
 import { OptionSelect } from "@/components/app-ui/option-select";
@@ -14,11 +17,21 @@ import { OwnerSpaceName } from "../owner-space-name";
 import { Waiting } from "../loading-skeletons";
 import { SkeletonLine } from "../skeleton-line";
 import { spaceLabel } from "../../lib/space-label";
-import { packageOwnerName } from "../../lib/package-owner";
+import { homeOwnerKind, packageOwnerName } from "../../lib/package-owner";
+import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { previousHomeSchedules } from "../../lib/package-home";
 import { useSchedules } from "../../hooks/use-schedules";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import type { HomeListed } from "./audience-reach";
+
+const WHO_EDITS: Record<
+  ReturnType<typeof homeOwnerKind>,
+  (t: TFunction, type: PackageType) => string
+> = {
+  organization: (t, context) => t("packages.homeOrg", { context }),
+  team: (t, context) => t("packages.homeTeam", { context }),
+  personal: (t) => t("packages.homePersonal"),
+};
 
 /** What the move does to the schedules of the space being left; follows its row's tick live. */
 export function PreviousHomeSchedules({
@@ -88,6 +101,7 @@ export function AudienceOwner({
   owner,
   keep,
   disabled,
+  onManageMembers,
   onOwnerChange,
 }: {
   packageId: string;
@@ -103,6 +117,8 @@ export function AudienceOwner({
   /** The space it leaves keeps it once saved: its row in the list stays ticked. */
   keep: boolean;
   disabled?: boolean;
+  /** Stands in the owner space; absent when the reader cannot enter it. */
+  onManageMembers?: () => void;
   onOwnerChange: (spaceId: string) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -124,19 +140,32 @@ export function AudienceOwner({
     textValue: packageOwnerName(space, t),
   }));
   const left = home && spaceLabel(home, t);
+  const kind = home && homeOwnerKind(home);
+  // A personal home that is not the reader's own gets no sentence: « yours » would be false.
+  const whoEdits =
+    kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
+  // A personal space takes no other member (`personal_space_has_no_members`).
+  const members = kind !== "personal" && onManageMembers && (
+    <Link to="/workspace-settings/members" onClick={onManageMembers} className="underline">
+      {t("packages.homeManageMembers", { context: type })}
+    </Link>
+  );
   return (
     <div className="flex flex-col gap-2" data-testid="audience-owner">
       <FormItem
         id="audience-owner-select"
         label={t("audience.owner")}
         hint={
-          moving
-            ? t("packages.moveHomePublisher")
-            : !movable
-              ? t("audience.ownerLocked")
-              : destinations.length === 0
-                ? t("packages.moveHomeEmpty")
-                : undefined
+          moving ? (
+            t("packages.moveHomePublisher")
+          ) : (
+            <>
+              {whoEdits ?? (!movable && t("audience.ownerLocked"))} {members}
+              {movable && destinations.length === 0 && (
+                <span className="block">{t("packages.moveHomeEmpty")}</span>
+              )}
+            </>
+          )
         }
       >
         <OptionSelect
@@ -157,7 +186,10 @@ export function AudienceOwner({
   );
 }
 
-/** « Accès » while the library loads: the owner select, the mode select and the list of spaces. */
+/**
+ * « Accès » while the library loads: the owner select and who edits it, the mode select under its
+ * label and the list of spaces under its column header.
+ */
 export function AudienceSkeleton() {
   const field = <Skeleton className="h-9 w-full rounded-md" />;
   return (
@@ -165,14 +197,20 @@ export function AudienceSkeleton() {
       <div className="flex flex-col gap-2">
         <SkeletonLine className="w-24 text-sm" />
         {field}
+        <SkeletonLine className="w-72 text-sm" />
       </div>
       <div className="flex flex-col gap-1.5">
+        <SkeletonLine className="mb-0.5 w-28 text-sm" />
         {field}
         <SkeletonLine className="w-64 text-xs" />
       </div>
-      <div className="divide-border divide-y rounded-lg border">
+      <div className="divide-border divide-y overflow-hidden rounded-lg border">
+        <div className="bg-muted/40 flex justify-between gap-3 px-3 py-1.5">
+          <SkeletonLine className="w-12 text-xs" />
+          <SkeletonLine className="w-12 text-xs" />
+        </div>
         {Array.from({ length: 4 }, (_, index) => (
-          <div key={index} className="flex items-center justify-between gap-2 px-3 py-2.5">
+          <div key={index} className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
             <span className="flex items-center gap-2">
               <Skeleton className="size-4 rounded-sm" />
               <Skeleton className="size-6 rounded-lg" />
