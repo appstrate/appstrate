@@ -87,10 +87,8 @@ import {
   authKeysServingSelection,
   authKeyServingNoSelectedTool,
 } from "./integration-manifest-helpers.ts";
-import {
-  listSpaceDefaultsForResolver,
-  type SpaceDefaultPick,
-} from "./integration-org-defaults-service.ts";
+import { listSpaceDefaultsForResolver } from "./integration-org-defaults-service.ts";
+import type { DefaultState } from "./defaults-in-force.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
 import { adminPinsInForce } from "./admin-pins-in-force.ts";
 
@@ -164,7 +162,7 @@ interface ResolveConnectionsInput {
   pins: ResolverPin[];
   launchOverrides?: LaunchOverrides | null;
   /** Per integration; `enforce` makes it the floor (absent an admin pin), else the soft default. */
-  orgDefaults?: Record<string, SpaceDefaultPick> | null;
+  orgDefaults?: Record<string, DefaultState> | null;
   actorUserId?: string | null;
   actorEndUserId?: string | null;
   /** Also resolve INERT integrations (never spawned): the agent-page picker still manages them. */
@@ -321,7 +319,7 @@ interface ResolveOneArgs {
   agentTools: readonly string[] | "*";
   agentScopes: readonly string[];
   adminPin: { ids: readonly string[]; allowsAdditions: boolean } | null;
-  orgDefault: SpaceDefaultPick | null;
+  orgDefault: DefaultState | null;
   launchOverride: { ids: readonly string[]; source: LaunchOverrides["source"] } | null;
   memberPinIds: readonly string[] | null;
   /** This integration's rows that survived the auth filters. */

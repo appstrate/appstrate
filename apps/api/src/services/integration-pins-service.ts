@@ -89,12 +89,7 @@ import {
   removeNamingLayer,
   withinFloor,
 } from "./schedules-named-by-layer.ts";
-import {
-  adminPinInForce,
-  adminPinsInForce,
-  teamSpaceIds,
-  type AdminPinInForce,
-} from "./admin-pins-in-force.ts";
+import { adminPinInForce, adminPinsInForce, teamSpaceIds } from "./admin-pins-in-force.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
@@ -165,8 +160,10 @@ export function pinAudit(connectionIds: string[] | null): AuditPayload | null {
 /** A pin row's set and whether the run's selection may add to it — an admin pin's audited state. */
 export type PinState = { connectionIds: string[]; allowAdditionalConnections: boolean };
 
-/** {@link PinState} of a pin's wire summary. */
-export function adminPinAudit(pin: PinSummary): PinState {
+/** {@link PinState} of an admin pin on the wire, the space's or the organization's. */
+export function adminPinAudit(
+  pin: Pick<OrgIntegrationPin, "connection_ids" | "allow_additional_connections">,
+): PinState {
   return {
     connectionIds: pin.connection_ids,
     allowAdditionalConnections: pin.allow_additional_connections,
@@ -187,10 +184,6 @@ export function adminPinWire(
   };
 }
 
-function toPinSummary(pin: AdminPinInForce, agentActive: boolean): PinSummary {
-  return { ...adminPinWire(pin), agent_active: agentActive, level: pin.level };
-}
-
 /** The pairs of `spaceIds` × `agentPackageIds` where the agent is active (activePackagesFilter). */
 export async function activeAgentPlacements(
   executor: DbOrTx,
@@ -208,16 +201,6 @@ export async function activeAgentPlacements(
     );
 }
 
-/** Of `agentPackageIds`, those active in the scope's space. */
-async function agentsActiveHere(
-  executor: DbOrTx,
-  scope: SpaceScope,
-  agentPackageIds: readonly string[],
-): Promise<Set<string>> {
-  const rows = await activeAgentPlacements(executor, scope.orgId, [scope.spaceId], agentPackageIds);
-  return new Set(rows.map((row) => row.agentPackageId));
-}
-
 /**
  * List every admin pin in force for a (space, integration) ({@link adminPinsInForce}), the space's
  * own and those it inherits from the organization (`level`), each with whether its agent is ACTIVE
@@ -228,12 +211,14 @@ export async function listIntegrationPins(
   integrationId: string,
 ): Promise<PinSummary[]> {
   const pins = await adminPinsInForce(db, scope.spaceId, { integrationIds: [integrationId] });
-  const active = await agentsActiveHere(
-    db,
-    scope,
-    pins.map((pin) => pin.packageId),
-  );
-  return pins.map((pin) => toPinSummary(pin, active.has(pin.packageId)));
+  const ids = pins.map((pin) => pin.packageId);
+  const placements = await activeAgentPlacements(db, scope.orgId, [scope.spaceId], ids);
+  const active = new Set(placements.map((row) => row.agentPackageId));
+  return pins.map((pin) => ({
+    ...adminPinWire(pin),
+    agent_active: active.has(pin.packageId),
+    level: pin.level,
+  }));
 }
 
 /**
@@ -736,7 +721,7 @@ export async function removeOwnAdminPin(
 }
 
 /** What a reset did in one space where it removed something: the space door's removal there. */
-export type SpaceReset<P> = Removal<P> & { spaceId: string; previous: P };
+type SpaceReset<P> = Removal<P> & { spaceId: string; previous: P };
 
 /**
  * `remove` each of `spaceIds`'s own row, as its delete door does, in one transaction behind the

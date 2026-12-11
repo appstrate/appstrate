@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A space's own default connection set per (space, integration) — the `org_default` name
- * predates the organization's level — admin CRUD, the resolver-facing aggregator, and the
+ * A space's own default connection set per (space, integration) — `org_default` on the wire, the
+ * organization's own being `org_integration_defaults` — admin CRUD, the resolver-facing aggregator, and the
  * transition every change of the default in force applies (`defaults-in-force.ts`: a team space
  * holding none inherits the organization's, `org-integration-defaults-service.ts`).
  *
@@ -58,11 +58,6 @@ import { openAdminPinsInForce } from "./admin-pins-in-force.ts";
 /** Identical wire shape to {@link SpaceIntegrationDefault}; aliased for the canonical pattern (cf. `PinSummary`). */
 type SpaceDefaultSummary = SpaceIntegrationDefault;
 
-export interface SpaceDefaultPick {
-  connectionIds: string[];
-  enforce: boolean;
-}
-
 function toSummary(
   row: Omit<DefaultInForce, "level">,
   level: DefaultInForce["level"],
@@ -92,7 +87,7 @@ export async function getSpaceDefault(
  */
 export async function listSpaceDefaultsForResolver(
   spaceId: string,
-): Promise<Record<string, SpaceDefaultPick>> {
+): Promise<Record<string, DefaultState>> {
   const rows = await defaultsInForce(db, spaceId);
   return Object.fromEntries(
     rows.map((r) => [r.integrationId, { connectionIds: r.connectionIds, enforce: r.enforce }]),

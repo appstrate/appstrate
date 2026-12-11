@@ -112,8 +112,23 @@ export interface VisibleSpace {
 }
 
 /** The order overrides are listed in: by space name, then id. */
-export function byName(a: VisibleSpace, b: VisibleSpace): number {
+function byName(a: VisibleSpace, b: VisibleSpace): number {
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+/** The spaces of `seen` holding a row of `own`, by name, each with `value(row)`: a view's `overrides`. */
+export function overridesAmong<R extends { spaceId: string }, V>(
+  seen: readonly VisibleSpace[],
+  own: readonly R[],
+  value: (row: R) => V,
+): { id: string; name: string; value: V; can_reset: boolean }[] {
+  const bySpace = new Map(own.map((row) => [row.spaceId, row]));
+  return [...seen].sort(byName).flatMap((space) => {
+    const row = bySpace.get(space.id);
+    return row
+      ? [{ id: space.id, name: space.name, value: value(row), can_reset: space.canReset }]
+      : [];
+  });
 }
 
 /** A space keeping its own value of a setting, and that value as stored. */

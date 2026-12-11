@@ -10,16 +10,17 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationOrgDefaults, orgIntegrationDefaults } from "@appstrate/db/schema";
+import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
 import type { OrgIntegrationDefault, OrgIntegrationDefaultView } from "@appstrate/shared-types";
 import { lockOrgGovernance, type PurgedMemberPin } from "./integration-pins-service.ts";
 import { applyDefaultTransition } from "./integration-org-defaults-service.ts";
-import { spacesInheritingOrgDefault, type DefaultState } from "./defaults-in-force.ts";
+import { teamSpaceIds } from "./admin-pins-in-force.ts";
+import { noOwnDefault, type DefaultState } from "./defaults-in-force.ts";
 import {
   listOrgPinnableConnections,
   validateOrgPinTargets,
 } from "./org-integration-pins-service.ts";
-import { byName, type VisibleSpace } from "./org-package-settings.ts";
+import { overridesAmong, type VisibleSpace } from "./org-package-settings.ts";
 
 const defaultState = {
   connectionIds: orgIntegrationDefaults.connectionIds,
@@ -45,36 +46,31 @@ export async function readOrgIntegrationDefault(
 ): Promise<OrgIntegrationDefaultView> {
   const [[stored], own, connections] = await Promise.all([
     db.select(defaultState).from(orgIntegrationDefaults).where(orgDefaultKey(orgId, integrationId)),
-    seen.length === 0
-      ? []
-      : db
-          .select({
-            spaceId: integrationOrgDefaults.spaceId,
-            connectionIds: integrationOrgDefaults.connectionIds,
-            enforce: integrationOrgDefaults.enforce,
-          })
-          .from(integrationOrgDefaults)
-          .where(
-            and(
-              inArray(
-                integrationOrgDefaults.spaceId,
-                seen.map((space) => space.id),
-              ),
-              eq(integrationOrgDefaults.integrationId, integrationId),
-            ),
+    db
+      .select({
+        spaceId: integrationOrgDefaults.spaceId,
+        connectionIds: integrationOrgDefaults.connectionIds,
+        enforce: integrationOrgDefaults.enforce,
+      })
+      .from(integrationOrgDefaults)
+      .where(
+        and(
+          inArray(
+            integrationOrgDefaults.spaceId,
+            seen.map((space) => space.id),
           ),
+          eq(integrationOrgDefaults.integrationId, integrationId),
+        ),
+      ),
     listOrgPinnableConnections(orgId, integrationId),
   ]);
-  const ownBySpace = new Map(own.map((row) => [row.spaceId, row]));
   return {
     connection_ids: stored?.connectionIds ?? null,
     enforce: stored?.enforce ?? false,
-    overrides: [...seen].sort(byName).flatMap((space) => {
-      const row = ownBySpace.get(space.id);
-      if (!row) return [];
-      const value = { connection_ids: row.connectionIds, enforce: row.enforce };
-      return [{ id: space.id, name: space.name, value, can_reset: space.canReset }];
-    }),
+    overrides: overridesAmong(seen, own, (row) => ({
+      connection_ids: row.connectionIds,
+      enforce: row.enforce,
+    })),
     connections,
   };
 }
@@ -95,7 +91,7 @@ export async function upsertOrgIntegrationDefault(
 }> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
-    const inForce = await spacesInheritingOrgDefault(tx, orgId, integrationId);
+    const inForce = await teamSpaceIds(tx, orgId, noOwnDefault(spaces.id, integrationId));
     await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds);
     const [previous] = await tx
       .select(defaultState)
@@ -145,7 +141,7 @@ export async function deleteOrgIntegrationDefault(
 }> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
-    const inForce = await spacesInheritingOrgDefault(tx, orgId, integrationId);
+    const inForce = await teamSpaceIds(tx, orgId, noOwnDefault(spaces.id, integrationId));
     const [row] = await tx
       .delete(orgIntegrationDefaults)
       .where(orgDefaultKey(orgId, integrationId))

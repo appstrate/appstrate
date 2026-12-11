@@ -19,16 +19,15 @@ const ORG_LEVEL_PREFIXES = ["/api/org-integrations", "/api/org-packages"] as con
 const ORG_LEVEL_WRITES = ["PUT /api/models/default", "PUT /api/proxies/default"] as const;
 
 /**
- * Routes under a prefix that write no level of their own: the handler judges each named space,
- * and a credential confined to a space resets that space's own overrides.
+ * Routes under a prefix that write no level of their own: the handler judges each named space.
  */
 const PER_SPACE_EXEMPT: Readonly<Record<string, string>> = {
   "POST /api/org-packages/:scope/:name/settings/reset":
     "clears the overrides of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
   "POST /api/org-integrations/:scope/:name/pins/:agentPackageId/reset":
-    "deletes the own admin pins of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
+    "deletes the own admin pins of the spaces it names, each judged in the handler; a space-confined credential is refused there, never holding integrations:configure",
   "POST /api/org-integrations/:scope/:name/default/reset":
-    "deletes the own defaults of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
+    "deletes the own defaults of the spaces it names, each judged in the handler; a space-confined credential is refused there, never holding integrations:configure",
 };
 
 const normalize = (path: string) => path.replace(/\{.*?\}(?=\/|$)/g, "");

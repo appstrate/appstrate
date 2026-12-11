@@ -296,7 +296,7 @@ export const setPinRequestBody = {
 
 /** What deleting a team space's own admin pin does where the organization pins the agent. */
 const inheritedPinReturn =
-  "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 when the organization's pin is open and the space enforces a default.";
+  "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 `connection_additions_conflict` when the organization's pin is open and the space enforces a default and runs the agent.";
 
 /** What deleting a team space's own default does where the organization sets one. */
 const inheritedDefaultReturn =
@@ -3480,13 +3480,9 @@ export const integrationsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "409": {
           description:
-            "`connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration.",
+            "`connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration and runs the agent.",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
+          content: problemJson,
         },
       },
     },
@@ -3600,11 +3596,7 @@ export const integrationsPaths = {
           description:
             "`connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections.",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
+          content: problemJson,
         },
       },
     },

@@ -5,6 +5,7 @@ import {
   OBSERVED_TOOLS_MAX_COUNT,
 } from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { problemContent } from "../responses.ts";
 import {
   agentPackageIdParam,
   orgDefaultConnectionIdSetJsonSchema,
@@ -68,9 +69,7 @@ const scopeSetConflict = {
 const problem = (description: string) => ({
   description,
   headers: STD_RESPONSE_HEADERS,
-  content: {
-    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-  },
+  content: problemContent,
 });
 
 const ORG_PIN_SCOPE =
@@ -95,57 +94,45 @@ const orgPinnableConnectionsSchema = {
   },
 } as const;
 
-/** The team spaces overriding the organization's level with `value`, as the caller sees them. */
-const overridesSchemaOf = (value: object) =>
-  ({
-    type: "array",
-    items: {
-      type: "object",
-      required: ["id", "name", "value", "can_reset"],
-      properties: {
-        id: { type: "string" },
-        name: { type: "string" },
-        value,
-        can_reset: { type: "boolean" },
+/**
+ * The organization's level of a setting (`connection_ids` and `flag`), the team spaces the caller
+ * sees overriding it with their own `value`, and the connections it may name.
+ */
+const orgLevelViewOf = (
+  connectionIdSet: object,
+  flag: "allow_additional_connections" | "enforce",
+) => {
+  const value = {
+    type: "object",
+    required: ["connection_ids", flag],
+    properties: { connection_ids: connectionIdSet, [flag]: { type: "boolean" } },
+  };
+  return {
+    type: "object",
+    required: ["connection_ids", flag, "overrides", "connections"],
+    properties: {
+      connection_ids: { anyOf: [connectionIdSet, { type: "null" }] },
+      [flag]: { type: "boolean" },
+      overrides: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "name", "value", "can_reset"],
+          properties: {
+            id: { type: "string" },
+            name: { type: "string" },
+            value,
+            can_reset: { type: "boolean" },
+          },
+        },
       },
+      connections: orgPinnableConnectionsSchema,
     },
-  }) as const;
+  } as const;
+};
 
-const orgPinViewSchema = {
-  type: "object",
-  required: ["connection_ids", "allow_additional_connections", "overrides", "connections"],
-  properties: {
-    connection_ids: { anyOf: [connectionIdSetJsonSchema, { type: "null" }] },
-    allow_additional_connections: { type: "boolean" },
-    overrides: overridesSchemaOf({
-      type: "object",
-      required: ["connection_ids", "allow_additional_connections"],
-      properties: {
-        connection_ids: connectionIdSetJsonSchema,
-        allow_additional_connections: { type: "boolean" },
-      },
-    }),
-    connections: orgPinnableConnectionsSchema,
-  },
-} as const;
-
-const orgDefaultViewSchema = {
-  type: "object",
-  required: ["connection_ids", "enforce", "overrides", "connections"],
-  properties: {
-    connection_ids: { anyOf: [orgDefaultConnectionIdSetJsonSchema, { type: "null" }] },
-    enforce: { type: "boolean" },
-    overrides: overridesSchemaOf({
-      type: "object",
-      required: ["connection_ids", "enforce"],
-      properties: {
-        connection_ids: orgDefaultConnectionIdSetJsonSchema,
-        enforce: { type: "boolean" },
-      },
-    }),
-    connections: orgPinnableConnectionsSchema,
-  },
-} as const;
+const orgPinViewSchema = orgLevelViewOf(connectionIdSetJsonSchema, "allow_additional_connections");
+const orgDefaultViewSchema = orgLevelViewOf(orgDefaultConnectionIdSetJsonSchema, "enforce");
 
 const ORG_DEFAULT_SCOPE =
   "The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`.";

@@ -168,33 +168,16 @@ export async function adminPinInForce(
   return pin ?? null;
 }
 
-/** The team spaces of `orgId`, by id: those an org pin covers. */
-export async function teamSpaceIds(executor: DbOrTx, orgId: string): Promise<string[]> {
-  const rows = await executor
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(and(eq(spaces.orgId, orgId), isNull(spaces.ownerUserId)))
-    .orderBy(asc(spaces.id));
-  return rows.map((row) => row.id);
-}
-
-/** The team spaces of `orgId` holding no admin pin of their own for (agent, integration). */
-export async function spacesInheritingOrgPin(
+/** The team spaces of `orgId` by id, those matching `where` (a condition on `spaces.id`) when given. */
+export async function teamSpaceIds(
   executor: DbOrTx,
   orgId: string,
-  agentPackageId: string,
-  integrationId: string,
+  where?: SQL,
 ): Promise<string[]> {
   const rows = await executor
     .select({ id: spaces.id })
     .from(spaces)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        isNull(spaces.ownerUserId),
-        noOwnAdminPin(spaces.id, agentPackageId, integrationId),
-      ),
-    )
+    .where(and(eq(spaces.orgId, orgId), isNull(spaces.ownerUserId), where))
     .orderBy(asc(spaces.id));
   return rows.map((row) => row.id);
 }

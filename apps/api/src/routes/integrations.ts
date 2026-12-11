@@ -219,6 +219,7 @@ import {
   pinAuditResourceId,
   setBlockUserConnections,
   upsertIntegrationPin,
+  type PurgedMemberPin,
 } from "../services/integration-pins-service.ts";
 import {
   renameConnection,
@@ -819,6 +820,15 @@ function assertMayChooseClient(c: Context<AppEnv>): void {
       detail: "Choosing the OAuth client of a connection requires integrations:configure",
     });
   }
+}
+
+/** The audited effect of a governance write or removal: the member pins it purged, the schedules it disabled. */
+export function governanceEffectAudit(effect: {
+  memberPinsCleared: PurgedMemberPin[];
+  disabledScheduleIds: string[];
+}): AuditPayload {
+  const { memberPinsCleared, disabledScheduleIds } = effect;
+  return { memberPinsCleared, ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}) };
 }
 
 /** The audited view of an org default. */
@@ -2139,26 +2149,18 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const agentPackageId = c.req.param("agentPackageId")!;
       const scope = getSpaceScope(c);
-      const { previous, memberPinsCleared, disabledScheduleIds } = await deletePin(
-        scope,
-        agentPackageId,
-        packageId,
-        null,
-      );
-      await removeScheduleJobs(disabledScheduleIds);
-      if (previous) {
+      const removed = await deletePin(scope, agentPackageId, packageId, null);
+      await removeScheduleJobs(removed.disabledScheduleIds);
+      if (removed.previous) {
         await recordAuditFromContext(c, {
           action: "integration.pin.deleted",
           resourceType: "integration_pin",
           resourceId: pinAuditResourceId(agentPackageId, packageId),
-          before: previous,
-          after: {
-            memberPinsCleared,
-            ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          },
+          before: removed.previous,
+          after: governanceEffectAudit(removed),
         });
       }
-      return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
     },
   );
 
@@ -2189,22 +2191,18 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
       const body = await readJsonBody(c, setOrgDefaultSchema);
-      const { previous, orgDefault, memberPinsCleared, disabledScheduleIds } =
-        await upsertSpaceDefault(scope, packageId, {
-          connectionIds: body.connection_ids,
-          enforce: body.enforce,
-        });
+      const written = await upsertSpaceDefault(scope, packageId, {
+        connectionIds: body.connection_ids,
+        enforce: body.enforce,
+      });
+      const { orgDefault, disabledScheduleIds } = written;
       await removeScheduleJobs(disabledScheduleIds);
       await recordAuditFromContext(c, {
         action: "integration.org_default.upserted",
         resourceType: "integration_org_default",
         resourceId: packageId,
-        before: orgDefaultAudit(previous),
-        after: {
-          ...orgDefaultAudit(orgDefault),
-          memberPinsCleared,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-        },
+        before: orgDefaultAudit(written.previous),
+        after: { ...orgDefaultAudit(orgDefault), ...governanceEffectAudit(written) },
       });
       return c.json({ ...orgDefault, schedules_disabled_count: disabledScheduleIds.length });
     },
@@ -2216,24 +2214,18 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const { previous, memberPinsCleared, disabledScheduleIds } = await deleteSpaceDefault(
-        scope,
-        packageId,
-      );
-      await removeScheduleJobs(disabledScheduleIds);
-      if (previous) {
+      const removed = await deleteSpaceDefault(scope, packageId);
+      await removeScheduleJobs(removed.disabledScheduleIds);
+      if (removed.previous) {
         await recordAuditFromContext(c, {
           action: "integration.org_default.deleted",
           resourceType: "integration_org_default",
           resourceId: packageId,
-          before: orgDefaultAudit(previous),
-          after: {
-            memberPinsCleared,
-            ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          },
+          before: orgDefaultAudit(removed.previous),
+          after: governanceEffectAudit(removed),
         });
       }
-      return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
     },
   );
 

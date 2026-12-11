@@ -101,8 +101,8 @@ import {
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
-import { orgPinCovers, orgPinInForceIn } from "./admin-pins-in-force.ts";
-import { orgDefaultCovers, orgDefaultInForceIn } from "./defaults-in-force.ts";
+import { orgPinCovers, orgPinInForceIn, teamSpaceOf } from "./admin-pins-in-force.ts";
+import { orgDefaultCovers, orgDefaultInForceIn, type DefaultState } from "./defaults-in-force.ts";
 import {
   authClientFlags,
   readOAuthClientRegistrations,
@@ -169,10 +169,7 @@ import {
   toLaunchOverrides,
   translateResolutionError,
 } from "./integration-connection-resolver.ts";
-import {
-  listSpaceDefaultsForResolver,
-  type SpaceDefaultPick,
-} from "./integration-org-defaults-service.ts";
+import { listSpaceDefaultsForResolver } from "./integration-org-defaults-service.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import type { IntegrationAuthStatus } from "@appstrate/shared-types";
@@ -448,7 +445,7 @@ type ConnectionSelectionContext = {
    * The space's org defaults, when the caller already read them (the detail's verdict): outside a
    * run they are then not read again. Never mutated.
    */
-  orgDefaults?: Record<string, SpaceDefaultPick>;
+  orgDefaults?: Record<string, DefaultState>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
   /** How the caller names a connection; the header when omitted. */
@@ -493,7 +490,7 @@ async function selectConnection(
   const param = connectionParam(context.naming);
   let rows: SelectableRow[];
   // A run's bound set passed governance at kickoff, and the `own` reach skips every layer.
-  let orgDefaults: Record<string, SpaceDefaultPick> | null = null;
+  let orgDefaults: Record<string, DefaultState> | null = null;
   if (run) {
     const bound = await run.boundSet();
     if (named) {
@@ -652,7 +649,7 @@ async function proxyConnectionOutcome(
     spaceId: string;
     actor: Actor;
     reach: ReachOutsideRun;
-    orgDefaults: Record<string, SpaceDefaultPick>;
+    orgDefaults: Record<string, DefaultState>;
   },
 ): Promise<{
   status: ProxyConnectionStatus;
@@ -2297,46 +2294,38 @@ export async function connectionLocks(
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
-  const pins = await executor
-    .select({ connectionIds: integrationPins.connectionIds })
-    .from(integrationPins)
-    .where(
+  const naming = (
+    table:
+      | typeof integrationPins
+      | typeof orgIntegrationPins
+      | typeof integrationOrgDefaults
+      | typeof orgIntegrationDefaults,
+    inForce: SQL | undefined,
+  ) =>
+    executor
+      .select({ connectionIds: table.connectionIds })
+      .from(table)
+      .where(and(inForce, arrayOverlaps(table.connectionIds, [...ids])));
+  const here = (inSpace: (spaceId: string) => SQL) =>
+    inSpaceId === undefined ? undefined : inSpace(inSpaceId);
+  const [pins, orgPins, defaults, orgDefaults] = await Promise.all([
+    naming(
+      integrationPins,
       and(
         isNull(integrationPins.userId),
-        inSpaceId === undefined ? undefined : eq(integrationPins.spaceId, inSpaceId),
-        arrayOverlaps(integrationPins.connectionIds, [...ids]),
+        here((id) => eq(integrationPins.spaceId, id)),
       ),
-    );
-  const orgPins = await executor
-    .select({ connectionIds: orgIntegrationPins.connectionIds })
-    .from(orgIntegrationPins)
-    .where(
-      and(
-        inSpaceId === undefined ? undefined : orgPinInForceIn(inSpaceId),
-        arrayOverlaps(orgIntegrationPins.connectionIds, [...ids]),
-      ),
-    );
-  const orgDefaults = await executor
-    .select({ connectionIds: integrationOrgDefaults.connectionIds })
-    .from(integrationOrgDefaults)
-    .where(
-      and(
-        inSpaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, inSpaceId),
-        arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
-      ),
-    );
-  const inheritedDefaults = await executor
-    .select({ connectionIds: orgIntegrationDefaults.connectionIds })
-    .from(orgIntegrationDefaults)
-    .where(
-      and(
-        inSpaceId === undefined ? undefined : orgDefaultInForceIn(inSpaceId),
-        arrayOverlaps(orgIntegrationDefaults.connectionIds, [...ids]),
-      ),
-    );
+    ),
+    naming(orgIntegrationPins, here(orgPinInForceIn)),
+    naming(
+      integrationOrgDefaults,
+      here((id) => eq(integrationOrgDefaults.spaceId, id)),
+    ),
+    naming(orgIntegrationDefaults, here(orgDefaultInForceIn)),
+  ]);
   const wanted = new Set(ids);
   // Pins last, so they overwrite a default naming the same id.
-  for (const row of [...orgDefaults, ...inheritedDefaults]) {
+  for (const row of [...defaults, ...orgDefaults]) {
     for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "org_default");
   }
   for (const row of [...pins, ...orgPins]) {
@@ -2573,6 +2562,19 @@ export async function assertUnpinnedWhereLeaving(
   refused: (spaceId: string) => string,
 ): Promise<void> {
   if (leaving.length === 0) return;
+  /** The first space of `leaving` where an organization row of `table` names the leaving connection. */
+  const orgLevelNaming = async (
+    table: typeof orgIntegrationPins | typeof orgIntegrationDefaults,
+  ) => {
+    const [row] = await tx
+      .select({ spaceId: sql<string>`lv.space_id` })
+      .from(table)
+      .innerJoin(sql`${leavingRows(leaving)}`, sql`${table.connectionIds} @> ARRAY[lv.id]`)
+      .where(teamSpaceOf(table.orgId, sql`lv.space_id`))
+      .orderBy(sql`lv.space_id`)
+      .limit(1);
+    return row?.spaceId;
+  };
   const [pin] = await tx
     .select({ spaceId: integrationPins.spaceId })
     .from(integrationPins)
@@ -2580,17 +2582,8 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(asc(integrationPins.spaceId))
     .limit(1);
   if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
-  const [orgPin] = await tx
-    .select({ spaceId: sql<string>`lv.space_id` })
-    .from(orgIntegrationPins)
-    .innerJoin(
-      sql`${leavingRows(leaving)}`,
-      sql`${orgIntegrationPins.connectionIds} @> ARRAY[lv.id]`,
-    )
-    .where(orgPinCovers(sql`lv.space_id`))
-    .orderBy(sql`lv.space_id`)
-    .limit(1);
-  if (orgPin) throw connectionPinned(refused(orgPin.spaceId), "admin_pin");
+  const orgPinSpace = await orgLevelNaming(orgIntegrationPins);
+  if (orgPinSpace) throw connectionPinned(refused(orgPinSpace), "admin_pin");
   const [spaceDefault] = await tx
     .select({ spaceId: integrationOrgDefaults.spaceId })
     .from(integrationOrgDefaults)
@@ -2598,17 +2591,8 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(asc(integrationOrgDefaults.spaceId))
     .limit(1);
   if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
-  const [orgDefault] = await tx
-    .select({ spaceId: sql<string>`lv.space_id` })
-    .from(orgIntegrationDefaults)
-    .innerJoin(
-      sql`${leavingRows(leaving)}`,
-      sql`${orgIntegrationDefaults.connectionIds} @> ARRAY[lv.id]`,
-    )
-    .where(orgDefaultCovers(sql`lv.space_id`))
-    .orderBy(sql`lv.space_id`)
-    .limit(1);
-  if (orgDefault) throw connectionPinned(refused(orgDefault.spaceId), "org_default");
+  const orgDefaultSpace = await orgLevelNaming(orgIntegrationDefaults);
+  if (orgDefaultSpace) throw connectionPinned(refused(orgDefaultSpace), "org_default");
 }
 
 /**
@@ -2622,26 +2606,26 @@ export async function assertNoOrgLevelNames(
   refused: string,
 ): Promise<void> {
   const c = integrationConnections;
-  const naming = (table: typeof orgIntegrationPins | typeof orgIntegrationDefaults) =>
-    and(
-      eq(table.orgId, connection.orgId),
-      "id" in connection
-        ? arrayContains(table.connectionIds, [connection.id])
-        : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
-            AND ${table.connectionIds} @> ARRAY[${c.id}])`,
-    );
-  const [orgPin] = await tx
-    .select({ orgId: orgIntegrationPins.orgId })
-    .from(orgIntegrationPins)
-    .where(naming(orgIntegrationPins))
-    .limit(1);
-  if (orgPin) throw connectionPinned(refused, "admin_pin");
-  const [orgDefault] = await tx
-    .select({ orgId: orgIntegrationDefaults.orgId })
-    .from(orgIntegrationDefaults)
-    .where(naming(orgIntegrationDefaults))
-    .limit(1);
-  if (orgDefault) throw connectionPinned(refused, "org_default");
+  const levels = [
+    [orgIntegrationPins, "admin_pin"],
+    [orgIntegrationDefaults, "org_default"],
+  ] as const;
+  for (const [table, layer] of levels) {
+    const [naming] = await tx
+      .select({ orgId: table.orgId })
+      .from(table)
+      .where(
+        and(
+          eq(table.orgId, connection.orgId),
+          "id" in connection
+            ? arrayContains(table.connectionIds, [connection.id])
+            : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
+                AND ${table.connectionIds} @> ARRAY[${c.id}])`,
+        ),
+      )
+      .limit(1);
+    if (naming) throw connectionPinned(refused, layer);
+  }
 }
 
 /**

@@ -586,32 +586,24 @@ export async function convertPersonalSpaceToTeam(
       );
     // Read once the space is a team space.
     const memberPinsCleared: PurgedMemberPin[] = [];
-    for (const inherited of await defaultsInForce(tx, spaceId)) {
-      if (inherited.level !== "organization") continue;
-      const { integrationId } = inherited;
-      const transition = await applyDefaultTransition(
-        tx,
-        orgId,
-        [spaceId],
-        integrationId,
-        null,
-        inherited,
-      );
-      memberPinsCleared.push(...transition.memberPinsCleared);
+    for (const def of await defaultsInForce(tx, spaceId)) {
+      if (def.level !== "organization") continue;
+      const done = await applyDefaultTransition(tx, orgId, [spaceId], def.integrationId, null, def);
+      memberPinsCleared.push(...done.memberPinsCleared);
     }
-    for (const inherited of await adminPinsInForce(tx, spaceId)) {
-      if (inherited.level !== "organization") continue;
-      const { packageId, integrationId } = inherited;
-      const transition = await applyAdminPinTransition(
+    for (const pin of await adminPinsInForce(tx, spaceId)) {
+      if (pin.level !== "organization") continue;
+      const { packageId, integrationId } = pin;
+      const done = await applyAdminPinTransition(
         tx,
         orgId,
         [spaceId],
         packageId,
         integrationId,
         null,
-        inherited,
+        pin,
       );
-      memberPinsCleared.push(...transition.memberPinsCleared);
+      memberPinsCleared.push(...done.memberPinsCleared);
     }
     return { space: space!, memberPinsCleared };
   });

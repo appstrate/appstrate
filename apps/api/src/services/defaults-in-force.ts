@@ -9,11 +9,9 @@
 
 import {
   and,
-  asc,
   eq,
   exists,
   inArray,
-  isNull,
   notExists,
   or,
   sql,
@@ -43,7 +41,7 @@ export function orgDefaultCovers(space: string | SQLWrapper): SQL {
 }
 
 /** `space` holds no default of its own for `integrationId`, values or columns. */
-function noOwnDefault(space: string | SQLWrapper, integrationId: string | SQLWrapper): SQL {
+export function noOwnDefault(space: string | SQLWrapper, integrationId: string | SQLWrapper): SQL {
   return notExists(
     db
       .select({ one: sql`1` })
@@ -146,24 +144,4 @@ export async function spacesEnforcingDefault(
       and(inArray(spaces.id, [...spaceIds]), enforcedDefaultInForce(spaces.id, integrationId)),
     );
   return new Set(rows.map((row) => row.id));
-}
-
-/** The team spaces of `orgId` holding no default of their own for `integrationId`. */
-export async function spacesInheritingOrgDefault(
-  executor: DbOrTx,
-  orgId: string,
-  integrationId: string,
-): Promise<string[]> {
-  const rows = await executor
-    .select({ id: spaces.id })
-    .from(spaces)
-    .where(
-      and(
-        eq(spaces.orgId, orgId),
-        isNull(spaces.ownerUserId),
-        noOwnDefault(spaces.id, integrationId),
-      ),
-    )
-    .orderBy(asc(spaces.id));
-  return rows.map((row) => row.id);
 }

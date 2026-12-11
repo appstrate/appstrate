@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's default connection set (#2650): `GET`/`PUT`/`DELETE
- * /api/org-integrations/{scope}/{name}/default`, and the resets of team spaces to it and to the
- * organization's admin pin (`POST …/default/reset`, `POST …/pins/{agentPackageId}/reset`). The
- * default in force in a team space is its own, else the organization's; a personal space inherits
- * none (`services/defaults-in-force.ts`).
+ * The organization's level of connection governance (#2650): its admin pins (`GET`/`PUT`/`DELETE
+ * /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`), its default connection sets
+ * (`…/default`), and the resets of team spaces to either (`POST …/reset`). What is in force in a
+ * team space is its own, else the organization's; a personal space inherits none
+ * (`services/admin-pins-in-force.ts`, `services/defaults-in-force.ts`).
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
@@ -32,6 +32,7 @@ import {
 import {
   seedApiKey,
   seedOAuthClient,
+  seedPackage,
   seedSchedule,
   seedSpace,
   seedSpaceMember,
@@ -44,34 +45,36 @@ import {
   seedIntegrationConnection,
 } from "../../helpers/run-connection-fixtures.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
   convertPersonalSpaceToTeam,
   ensurePersonalSpaceFor,
 } from "../../../src/services/spaces.ts";
-import { loopbackHeaders } from "../../helpers/loopback.ts";
 import {
   getApiKeyAllowedScopes,
   orgPermissions,
   presetPermissions,
 } from "../../../src/lib/permissions.ts";
-import { teamSpaceIds } from "../../../src/services/admin-pins-in-force.ts";
+import { adminPinsInForce, teamSpaceIds } from "../../../src/services/admin-pins-in-force.ts";
 import { defaultsInForce } from "../../../src/services/defaults-in-force.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
+import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 
 const app = getTestApp();
 
-const AGENT = "@orgdef/agent";
-const INTEGRATION = "@orgdef/svc";
+const AGENT = "@orgpin/agent";
+const INTEGRATION = "@orgpin/svc";
+const ORG_PIN_PATH = `/api/org-integrations/${INTEGRATION}/pins/${AGENT}`;
 const ORG_DEFAULT_PATH = `/api/org-integrations/${INTEGRATION}/default`;
 
 let ctx: TestContext;
-/** A second team space running the agent, holding no default of its own unless a test writes one. */
+/** A second team space running the agent, holding no layer of its own unless a test writes one. */
 let team: string;
 let personal: string;
 
 beforeEach(async () => {
   await truncateAll();
-  ctx = await createTestContext({ orgSlug: "orgdef" });
+  ctx = await createTestContext({ orgSlug: "orgpin" });
   await seedConnectionTestIntegration(ctx, INTEGRATION);
   await seedSchedulableAgent({
     id: AGENT,
@@ -83,7 +86,7 @@ beforeEach(async () => {
       version: "1.0.0",
       type: "agent",
       schema_version: "0.2",
-      display_name: "Org default agent",
+      display_name: "Org governance agent",
       dependencies: { integrations: { [INTEGRATION]: "^1.0.0" } },
       integrations_configuration: { [INTEGRATION]: { tools: ["search"] } },
     },
@@ -96,7 +99,10 @@ beforeEach(async () => {
   }
 });
 
-/** A connection of `owner`'s organization shared with every team space: what an org default may name. */
+/**
+ * A connection of `owner`'s organization shared with every team space: what an organization pin
+ * or default may name (unless `clientRef` names a client reaching fewer).
+ */
 async function orgConnection(
   opts: { owner?: TestContext; integrationId?: string; clientRef?: string } = {},
 ): Promise<string> {
@@ -116,6 +122,49 @@ const json = (headers: Record<string, string>) => ({
   "Content-Type": "application/json",
 });
 
+function putOrgPin(
+  connectionIds: string[],
+  open = false,
+  headers: Record<string, string> = orgOnlyHeaders(ctx),
+) {
+  return app.request(ORG_PIN_PATH, {
+    method: "PUT",
+    headers: json(headers),
+    body: JSON.stringify({ connection_ids: connectionIds, allow_additional_connections: open }),
+  });
+}
+
+const deleteOrgPin = (agent = AGENT) =>
+  app.request(`/api/org-integrations/${INTEGRATION}/pins/${agent}`, {
+    method: "DELETE",
+    headers: orgOnlyHeaders(ctx),
+  });
+
+const getOrgPin = (as: TestContext = ctx, agent = AGENT, integration = INTEGRATION) =>
+  app.request(`/api/org-integrations/${integration}/pins/${agent}`, {
+    headers: orgOnlyHeaders(as),
+  });
+
+/** The organization's level as its `GET` answers it, `S` the setting of a space overriding it. */
+interface OrgLevelView<S> {
+  connection_ids: string[] | null;
+  overrides: Array<{ id: string; name: string; value: S; can_reset: boolean }>;
+  connections: Array<{ id: string; label: string; owner_name: string | null }>;
+}
+type OrgPinView = OrgLevelView<{
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+}> & { allow_additional_connections: boolean };
+type OrgDefaultView = OrgLevelView<{ connection_ids: string[]; enforce: boolean }> & {
+  enforce: boolean;
+};
+
+async function orgPinView(as: TestContext = ctx): Promise<OrgPinView> {
+  const res = await getOrgPin(as);
+  expect(res.status).toBe(200);
+  return (await res.json()) as OrgPinView;
+}
+
 function putOrgDefault(
   connectionIds: string[],
   enforce: boolean,
@@ -131,25 +180,11 @@ function putOrgDefault(
 const deleteOrgDefault = () =>
   app.request(ORG_DEFAULT_PATH, { method: "DELETE", headers: orgOnlyHeaders(ctx) });
 
-interface OrgDefaultView {
-  connection_ids: string[] | null;
-  enforce: boolean;
-  overrides: Array<{
-    id: string;
-    name: string;
-    value: { connection_ids: string[]; enforce: boolean };
-    can_reset: boolean;
-  }>;
-  connections: Array<{ id: string; label: string; owner_name: string | null }>;
-}
-
 async function orgDefaultView(as: TestContext = ctx): Promise<OrgDefaultView> {
   const res = await app.request(ORG_DEFAULT_PATH, { headers: orgOnlyHeaders(as) });
   expect(res.status).toBe(200);
   return (await res.json()) as OrgDefaultView;
 }
-
-const PIN_RESET_PATH = `/api/org-integrations/${INTEGRATION}/pins/${AGENT}/reset`;
 
 function reset(path: string, spaceIds: string[], headers: Record<string, string>) {
   return app.request(path, {
@@ -163,7 +198,36 @@ const resetDefault = (spaceIds: string[], as: TestContext = ctx) =>
   reset(`${ORG_DEFAULT_PATH}/reset`, spaceIds, orgOnlyHeaders(as));
 
 const resetPin = (spaceIds: string[], as: TestContext = ctx) =>
-  reset(PIN_RESET_PATH, spaceIds, orgOnlyHeaders(as));
+  reset(`${ORG_PIN_PATH}/reset`, spaceIds, orgOnlyHeaders(as));
+
+function putSpacePin(spaceId: string, connectionIds: string[], open = false) {
+  return app.request(`/api/integrations/${INTEGRATION}/pins/${AGENT}`, {
+    method: "PUT",
+    headers: json(inSpace(spaceId)),
+    body: JSON.stringify({ connection_ids: connectionIds, allow_additional_connections: open }),
+  });
+}
+
+const deleteSpacePin = (spaceId: string) =>
+  app.request(`/api/integrations/${INTEGRATION}/pins/${AGENT}`, {
+    method: "DELETE",
+    headers: inSpace(spaceId),
+  });
+
+interface SpacePinDTO {
+  agent_package_id: string;
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+  level: string;
+}
+
+async function spacePins(spaceId: string): Promise<SpacePinDTO[]> {
+  const res = await app.request(`/api/integrations/${INTEGRATION}/pins`, {
+    headers: inSpace(spaceId),
+  });
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { data: SpacePinDTO[] }).data;
+}
 
 function putSpaceDefault(spaceId: string, connectionIds: string[], enforce: boolean) {
   return app.request(`/api/integrations/${INTEGRATION}/default`, {
@@ -188,30 +252,6 @@ async function spaceDefault(spaceId: string) {
   return (await res.json()) as { connection_ids: string[]; enforce: boolean; level: string };
 }
 
-function putOrgPin(connectionIds: string[], open: boolean) {
-  return app.request(`/api/org-integrations/${INTEGRATION}/pins/${AGENT}`, {
-    method: "PUT",
-    headers: json(orgOnlyHeaders(ctx)),
-    body: JSON.stringify({ connection_ids: connectionIds, allow_additional_connections: open }),
-  });
-}
-
-function putSpacePin(spaceId: string, connectionIds: string[], open = false) {
-  return app.request(`/api/integrations/${INTEGRATION}/pins/${AGENT}`, {
-    method: "PUT",
-    headers: json(inSpace(spaceId)),
-    body: JSON.stringify({ connection_ids: connectionIds, allow_additional_connections: open }),
-  });
-}
-
-async function spacePins(spaceId: string) {
-  const res = await app.request(`/api/integrations/${INTEGRATION}/pins`, {
-    headers: inSpace(spaceId),
-  });
-  expect(res.status).toBe(200);
-  return ((await res.json()) as { data: Array<{ connection_ids: string[]; level: string }> }).data;
-}
-
 function putMemberPin(spaceId: string, connectionIds: string[]) {
   return app.request(`/api/me/integration-pins/${AGENT}/integrations/${INTEGRATION}`, {
     method: "PUT",
@@ -232,6 +272,17 @@ async function memberPinCount(spaceId: string): Promise<number> {
       ),
     );
   return rows.length;
+}
+
+/** A member pin stored as is, bypassing the write rule (one a closed pin would refuse). */
+async function seedMemberPin(spaceId: string, connectionIds: string[]): Promise<void> {
+  await db.insert(integrationPins).values({
+    spaceId,
+    packageId: AGENT,
+    integrationId: INTEGRATION,
+    userId: ctx.user.id,
+    connectionIds,
+  });
 }
 
 async function resolution(spaceId: string) {
@@ -276,6 +327,8 @@ async function scheduleState(id: string) {
 const auditsOf = (action: string) =>
   db.select().from(auditEvents).where(eq(auditEvents.action, action)).orderBy(auditEvents.id);
 
+const auditCount = async (action: string) => (await auditsOf(action)).length;
+
 /** A default of the personal space's own, stored as its door would (no connection reaches it here). */
 const personalDefault = (connectionId: string) =>
   db.insert(integrationOrgDefaults).values({
@@ -292,45 +345,92 @@ async function ownDefaultSpaces(): Promise<string[]> {
   return rows.map((row) => row.spaceId).sort();
 }
 
-describe("the default in force", () => {
-  it("is the organization's in every team space holding none of its own, never in a personal one", async () => {
+/**
+ * The two layers of the organization's level, for the scenarios they share: `put` stores it
+ * naming `ids` (a closed pin, a soft default), `putStrict` a closed pin or an enforced default,
+ * `ownPut`/`ownDelete` a team space's own.
+ */
+const LEVELS = [
+  {
+    level: "pin",
+    layer: "admin_pin",
+    path: ORG_PIN_PATH,
+    put: (ids: string[]) => putOrgPin(ids),
+    putStrict: (ids: string[]) => putOrgPin(ids),
+    remove: () => deleteOrgPin(),
+    ownPut: (spaceId: string, ids: string[]) => putSpacePin(spaceId, ids),
+    ownDelete: deleteSpacePin,
+    inForce: async (spaceId: string) => (await spacePins(spaceId))[0] ?? null,
+    wire: { agent_package_id: AGENT },
+    verdict: () => ({}),
+    seedOrgRow: (orgId: string) =>
+      db
+        .insert(orgIntegrationPins)
+        .values({ orgId, packageId: AGENT, integrationId: INTEGRATION, connectionIds: [] }),
+    rowsInForce: (spaceId: string) => adminPinsInForce(db, spaceId),
+  },
+  {
+    level: "default",
+    layer: "org_default",
+    path: ORG_DEFAULT_PATH,
+    put: (ids: string[]) => putOrgDefault(ids, false),
+    putStrict: (ids: string[]) => putOrgDefault(ids, true),
+    remove: deleteOrgDefault,
+    ownPut: (spaceId: string, ids: string[]) => putSpaceDefault(spaceId, ids, false),
+    ownDelete: deleteSpaceDefault,
+    inForce: spaceDefault,
+    wire: { enforce: false },
+    verdict: (conn: string) => ({ org_default_connection_ids: [conn] }),
+    seedOrgRow: (orgId: string) =>
+      db
+        .insert(orgIntegrationDefaults)
+        .values({ orgId, integrationId: INTEGRATION, connectionIds: [crypto.randomUUID()] }),
+    rowsInForce: (spaceId: string) => defaultsInForce(db, spaceId),
+  },
+] as const;
+
+describe.each(LEVELS)("the organization's $level", (level) => {
+  it("is in force in every team space holding none of its own, never in a personal one", async () => {
     const conn = await orgConnection();
-    expect((await putOrgDefault([conn], false)).status).toBe(200);
+    expect((await level.put([conn])).status).toBe(200);
 
     for (const spaceId of [ctx.defaultSpaceId, team]) {
-      expect(await spaceDefault(spaceId)).toMatchObject({
+      expect(await level.inForce(spaceId)).toMatchObject({
+        ...level.wire,
         connection_ids: [conn],
-        enforce: false,
         level: "organization",
       });
-      const verdict = await resolution(spaceId);
-      expect(verdict.source).toBe("org_default");
-      expect(verdict.resolved_connection_ids).toEqual([conn]);
-      expect(verdict.org_default_connection_ids).toEqual([conn]);
+      expect(await resolution(spaceId)).toMatchObject({
+        ...level.verdict(conn),
+        source: level.layer,
+        resolved_connection_ids: [conn],
+      });
     }
-    expect(await spaceDefault(personal)).toBeNull();
-    expect((await resolution(personal)).source).not.toBe("org_default");
+    expect(await level.inForce(personal)).toBeNull();
+    expect((await resolution(personal)).source).not.toBe(level.layer);
   });
 
-  it("gives way to a space's own default, and comes back when the space deletes it", async () => {
+  it("gives way to a space's own, and comes back when the space deletes it", async () => {
     const [orgConn, spaceConn] = [await orgConnection(), await orgConnection()];
-    expect((await putOrgDefault([orgConn], false)).status).toBe(200);
-    expect((await putSpaceDefault(team, [spaceConn], false)).status).toBe(200);
+    expect((await level.put([orgConn])).status).toBe(200);
+    expect((await level.ownPut(team, [spaceConn])).status).toBe(200);
 
-    expect(await spaceDefault(team)).toMatchObject({ connection_ids: [spaceConn], level: "space" });
+    expect(await level.inForce(team)).toMatchObject({
+      connection_ids: [spaceConn],
+      level: "space",
+    });
     expect((await resolution(team)).resolved_connection_ids).toEqual([spaceConn]);
     expect((await resolution(ctx.defaultSpaceId)).resolved_connection_ids).toEqual([orgConn]);
 
-    expect((await deleteSpaceDefault(team)).status).toBe(200);
-    expect(await spaceDefault(team)).toMatchObject({
+    expect((await level.ownDelete(team)).status).toBe(200);
+    expect(await level.inForce(team)).toMatchObject({
       connection_ids: [orgConn],
       level: "organization",
     });
   });
 
   it("governs a schedule write in a team space, not in a personal one", async () => {
-    const conn = await orgConnection();
-    expect((await putOrgDefault([conn], true)).status).toBe(200);
+    expect((await level.putStrict([await orgConnection()])).status).toBe(200);
 
     const governed = async (spaceId: string) =>
       (await readScheduleGovernance(spaceId, AGENT, ctx.user.id)).layers.has(INTEGRATION);
@@ -338,6 +438,488 @@ describe("the default in force", () => {
     expect(await governed(personal)).toBe(false);
   });
 
+  it("is never another organization's", async () => {
+    const other = await createTestContext({ orgSlug: "elsewhere" });
+    await level.seedOrgRow(ctx.orgId);
+
+    expect(await level.rowsInForce(team)).toHaveLength(1);
+    expect(await level.rowsInForce(other.defaultSpaceId)).toEqual([]);
+    const res = await app.request(level.path, { headers: orgOnlyHeaders(other) });
+    expect(res.status).toBe(404);
+  });
+
+  describe("a connection it names", () => {
+    it("cannot be deleted while it does", async () => {
+      const conn = await orgConnection();
+      expect((await level.put([conn])).status).toBe(200);
+
+      const del = () =>
+        app.request(`/api/me/connections/${conn}`, { method: "DELETE", headers: authHeaders(ctx) });
+      await expectProblem(await del(), 409, { code: "connection_pinned" });
+      expect((await level.remove()).status).toBe(200);
+      expect((await del()).status).toBe(204);
+    });
+
+    it("cannot stop being shared with every team space even while it keeps every current one", async () => {
+      const conn = await orgConnection();
+      expect((await level.put([conn])).status).toBe(200);
+      const everyTeamSpace = await teamSpaceIds(db, ctx.orgId);
+      expect(everyTeamSpace).toContain(team);
+
+      const narrow = await app.request(`/api/me/connections/${conn}/access`, {
+        method: "PUT",
+        headers: json(authHeaders(ctx)),
+        body: JSON.stringify({ all_team_spaces: false, space_ids: everyTeamSpace }),
+      });
+      await expectProblem(narrow, 409, { code: "connection_pinned" });
+      const [row] = await db
+        .select({ allTeamSpaces: integrationConnections.allTeamSpaces })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.id, conn));
+      expect(row!.allTeamSpaces).toBe(true);
+    });
+
+    it("keeps its minting client on the team axis even while it keeps every current team space", async () => {
+      const mint = () =>
+        seedOAuthClient({
+          orgId: ctx.orgId,
+          integrationId: INTEGRATION,
+          authKey: "primary",
+          access: { allTeamSpaces: true },
+        });
+      const [namedClient, freeClient] = [await mint(), await mint()];
+      expect((await level.put([await orgConnection({ clientRef: namedClient })])).status).toBe(200);
+      await orgConnection({ clientRef: freeClient });
+      const chosen = (await teamSpaceIds(db, ctx.orgId)).filter((id) => id !== ctx.defaultSpaceId);
+      expect(chosen).toContain(team);
+
+      const narrow = (clientId: string) =>
+        app.request(`/api/integrations/${INTEGRATION}/oauth-clients/${clientId}/access`, {
+          method: "PUT",
+          headers: json(inSpace(ctx.defaultSpaceId)),
+          body: JSON.stringify({ all_team_spaces: false, space_ids: chosen }),
+        });
+      await expectProblem(await narrow(namedClient), 409, { code: "connection_pinned" });
+      expect((await narrow(freeClient)).status).toBe(200);
+    });
+  });
+});
+
+describe("GET /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () => {
+  it("answers the organization's pin, the spaces whose own pin replaces it, and the connections a pin may name", async () => {
+    const [orgConn, spaceConn] = [await orgConnection(), await orgConnection()];
+    const sharedOnly = await seedIntegrationConnection(ctx, INTEGRATION);
+    await seedShares(sharedOnly, [ctx.defaultSpaceId]);
+    expect((await putOrgPin([orgConn])).status).toBe(200);
+    expect((await putSpacePin(team, [spaceConn], true)).status).toBe(200);
+
+    const view = await orgPinView();
+    expect(view).toMatchObject({
+      connection_ids: [orgConn],
+      allow_additional_connections: false,
+      overrides: [
+        {
+          id: team,
+          name: "Ventes",
+          value: { connection_ids: [spaceConn], allow_additional_connections: true },
+          can_reset: true,
+        },
+      ],
+    });
+    expect(view.connections.map((c) => c.id).sort()).toEqual([orgConn, spaceConn].sort());
+    expect(Object.keys(view.connections[0]!).sort()).toEqual(["id", "label", "owner_name"]);
+  });
+
+  it("lists the spaces setting their own pin while the organization sets none", async () => {
+    const conn = await orgConnection();
+    expect((await putSpacePin(team, [conn])).status).toBe(200);
+
+    expect(await orgPinView()).toMatchObject({
+      connection_ids: null,
+      allow_additional_connections: false,
+      overrides: [{ id: team, value: { connection_ids: [conn] } }],
+    });
+  });
+
+  it("names only the spaces the caller sees, each resettable where it configures integrations", async () => {
+    const conn = await orgConnection();
+    const closed = (await seedSpace({ orgId: ctx.orgId, name: "Direction", visibility: "closed" }))
+      .id;
+    await seedSpaceMember({ spaceId: closed, userId: ctx.user.id, presetRole: "admin" });
+    await seedSpacePackage(closed, AGENT);
+    await seedSpacePackage(closed, INTEGRATION);
+    for (const spaceId of [closed, team]) {
+      await db.insert(integrationPins).values({
+        spaceId,
+        packageId: AGENT,
+        integrationId: INTEGRATION,
+        userId: null,
+        connectionIds: [conn],
+      });
+    }
+
+    const seen = async (as: TestContext) =>
+      (await orgPinView(as)).overrides.map(({ id, can_reset }) => ({ id, can_reset }));
+    expect(await seen(ctx)).toEqual([
+      { id: closed, can_reset: true },
+      { id: team, can_reset: true },
+    ]);
+    expect(await seen(await memberContext(ctx, "member", "viewer"))).toEqual([
+      { id: team, can_reset: false },
+    ]);
+  });
+
+  it("is readable with integrations:read, and 404 on a package that is not an integration", async () => {
+    const viewer = await memberContext(ctx, "member", "viewer");
+    expect((await getOrgPin(viewer)).status).toBe(200);
+    expect((await getOrgPin(viewer, AGENT, AGENT)).status).toBe(404);
+  });
+
+  it("is 404 to a caller reading the integration in no team space, its personal one included", async () => {
+    // A guest reaches no open team space by default.
+    const member = await memberContext(ctx, "guest");
+    const own = (await ensurePersonalSpaceFor(ctx.orgId, member.user.id)).id;
+    await seedSpacePackage(own, INTEGRATION);
+    expect(
+      (
+        await app.request(`/api/integrations/${INTEGRATION}/pins`, {
+          headers: inSpace(own, member),
+        })
+      ).status,
+    ).toBe(200);
+
+    expect((await getOrgPin(member)).status).toBe(404);
+  });
+
+  it("is 404 for an agent the caller does not read, as for an unknown one", async () => {
+    // A draft in the admin's personal space: no one else reads it (RBAC spec §3.6).
+    const PRIVATE = "@orgpin/private";
+    await seedPackage({ id: PRIVATE, orgId: ctx.orgId, homeSpaceId: personal, type: "agent" });
+    const viewer = await memberContext(ctx, "member", "viewer");
+
+    expect((await getOrgPin(ctx, PRIVATE)).status).toBe(200);
+    await expectProblem(await getOrgPin(viewer, PRIVATE), 404, { code: "not_found" });
+    await expectProblem(await getOrgPin(viewer, "@orgpin/nope"), 404, { code: "not_found" });
+  });
+});
+
+describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () => {
+  it("requires org-integrations:configure", async () => {
+    const conn = await orgConnection();
+    const spaceAdmin = await memberContext(ctx, "member", "admin");
+    const res = await putOrgPin([conn], false, orgOnlyHeaders(spaceAdmin));
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses a target that is not a connection of the organization shared with every team space", async () => {
+    // Shared with each team space one by one: not with every team space.
+    const sharedOnly = await seedIntegrationConnection(ctx, INTEGRATION);
+    await db
+      .update(integrationConnections)
+      .set({ spaceId: null })
+      .where(eq(integrationConnections.id, sharedOnly));
+    await seedShares(sharedOnly, [ctx.defaultSpaceId, team]);
+    // Another organization's connection of this very integration.
+    const foreign = await orgConnection({
+      owner: await createTestContext({ orgSlug: "elsewhere" }),
+    });
+    const SECOND = "@orgpin/second";
+    await seedConnectionTestIntegration(ctx, SECOND);
+    const wrongIntegration = await orgConnection({ integrationId: SECOND });
+
+    for (const id of [sharedOnly, foreign, wrongIntegration, crypto.randomUUID()]) {
+      await expectProblem(await putOrgPin([id]), 404, { code: "not_found" });
+    }
+  });
+
+  it("refuses a connection whose minting client does not reach every team space, and lists none", async () => {
+    const restricted = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "primary",
+      access: { spaceIds: [team] },
+    });
+    const everywhere = await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "primary",
+      access: { allTeamSpaces: true },
+    });
+    const narrow = await orgConnection({ clientRef: restricted });
+    const wide = await orgConnection({ clientRef: everywhere });
+
+    await expectProblem(await putOrgPin([narrow]), 404, { code: "not_found" });
+    expect((await putOrgPin([wide])).status).toBe(200);
+    expect((await orgPinView()).connections.map((c) => c.id)).toEqual([wide]);
+  });
+
+  it("refuses more than the cap, an open pin to none, a non-integration", async () => {
+    const tooMany = Array.from({ length: MAX_CONNECTIONS_PER_INTEGRATION + 1 }, () =>
+      crypto.randomUUID(),
+    );
+    expect((await putOrgPin(tooMany)).status).toBe(400);
+    expect((await putOrgPin([], true)).status).toBe(400);
+    await seedPackage({
+      id: "@orgpin/skill",
+      orgId: ctx.orgId,
+      homeSpaceId: ctx.defaultSpaceId,
+      type: "skill",
+    });
+    const notIntegration = await app.request(`/api/org-integrations/@orgpin/skill/pins/${AGENT}`, {
+      method: "PUT",
+      headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ connection_ids: [] }),
+    });
+    expect(notIntegration.status).toBe(404);
+  });
+
+  it("purges the member pins it masks where it is in force, and only there; audited", async () => {
+    const [orgConn, mine] = [await orgConnection(), await orgConnection()];
+    // The default space keeps its own open pin: the organization's is not in force there.
+    expect((await putSpacePin(ctx.defaultSpaceId, [orgConn], true)).status).toBe(200);
+    expect((await putMemberPin(ctx.defaultSpaceId, [mine])).status).toBe(200);
+    expect((await putMemberPin(team, [mine])).status).toBe(200);
+
+    const res = await putOrgPin([orgConn]);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      agent_package_id: AGENT,
+      integration_package_id: INTEGRATION,
+      connection_ids: [orgConn],
+      allow_additional_connections: false,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(await memberPinCount(team)).toBe(0);
+    expect(await memberPinCount(ctx.defaultSpaceId)).toBe(1);
+
+    const [event] = await db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "integration.pin.upserted"), isNull(auditEvents.spaceId)));
+    expect(event).toMatchObject({
+      resourceId: `${INTEGRATION}#${AGENT}`,
+      before: null,
+      after: {
+        connectionIds: [orgConn],
+        allowAdditionalConnections: false,
+        memberPinsCleared: [{ spaceId: team, userId: ctx.user.id, connectionIds: [mine] }],
+      },
+    });
+  });
+
+  it("keeps the member pins in inheriting spaces when stored open over none or an open one", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putMemberPin(team, [mine])).status).toBe(200);
+
+    expect((await putOrgPin([floor], true)).status).toBe(200);
+    expect((await putOrgPin([floor, mine], true)).status).toBe(200);
+    expect(await memberPinCount(team)).toBe(1);
+  });
+
+  it("purges the member pins in inheriting spaces when opening a closed pin", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putOrgPin([floor])).status).toBe(200);
+    await seedMemberPin(team, [mine]);
+
+    expect((await putOrgPin([floor], true)).status).toBe(200);
+    expect(await memberPinCount(team)).toBe(0);
+  });
+
+  it("refuses to open where it would come in force over an enforced default, and blocks enforcing one under it", async () => {
+    const conn = await orgConnection();
+    expect((await putSpaceDefault(team, [conn], true)).status).toBe(200);
+    await expectProblem(await putOrgPin([conn], true), 409, {
+      code: "connection_additions_conflict",
+    });
+    expect((await putOrgPin([conn])).status).toBe(200);
+
+    expect((await putSpaceDefault(team, [conn], false)).status).toBe(200);
+    expect((await putOrgPin([conn], true)).status).toBe(200);
+    await expectProblem(await putSpaceDefault(team, [conn], true), 409, {
+      code: "connection_additions_conflict",
+    });
+  });
+
+  it("opens over an enforced default of a space where the agent is inactive", async () => {
+    const conn = await orgConnection();
+    expect((await putSpaceDefault(team, [conn], true)).status).toBe(200);
+    await seedSpacePackage(team, AGENT, { enabled: false });
+
+    expect((await putOrgPin([conn], true)).status).toBe(200);
+  });
+
+  it("is 404 on an agent the caller does not read, as on an unknown one", async () => {
+    const conn = await orgConnection();
+    const member = await memberContext(ctx, "member");
+    const theirs = (await ensurePersonalSpaceFor(ctx.orgId, member.user.id)).id;
+    const DRAFT = "@orgpin/their-draft";
+    await seedPackage({ id: DRAFT, orgId: ctx.orgId, homeSpaceId: theirs, type: "agent" });
+
+    for (const id of [DRAFT, "@orgpin/nope", INTEGRATION]) {
+      const put = await app.request(`/api/org-integrations/${INTEGRATION}/pins/${id}`, {
+        method: "PUT",
+        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ connection_ids: [conn] }),
+      });
+      const problem = await expectProblem(put, 404, { code: "not_found" });
+      expect(problem.detail).toBe(`Package '${id}' not found`);
+      await expectProblem(await deleteOrgPin(id), 404, { code: "not_found" });
+    }
+    expect(await db.select().from(orgIntegrationPins)).toEqual([]);
+  });
+});
+
+describe("DELETE /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () => {
+  it("disables the schedules it leaves unnamed where it was in force, and only there; audited once", async () => {
+    const conn = await orgConnection();
+    expect((await putOrgPin([conn])).status).toBe(200);
+    expect((await putSpacePin(ctx.defaultSpaceId, [conn])).status).toBe(200);
+    const inherited = await armedSchedule(team);
+    const ownPinned = await armedSchedule(ctx.defaultSpaceId);
+
+    const res = await deleteOrgPin();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ schedules_disabled_count: 1 });
+    expect(await scheduleState(inherited.id)).toEqual({
+      enabled: false,
+      reason: "connection_set_unnamed",
+    });
+    expect((await scheduleState(ownPinned.id)).enabled).toBe(true);
+    expect(await spacePins(team)).toEqual([]);
+    expect(await auditCount("integration.pin.deleted")).toBe(1);
+
+    const again = await deleteOrgPin();
+    expect(await again.json()).toEqual({ schedules_disabled_count: 0 });
+    expect(await auditCount("integration.pin.deleted")).toBe(1);
+  });
+
+  it("purges the member pins narrowing its floor in inheriting spaces, and disables the schedules selecting within it", async () => {
+    const [a, b] = [await orgConnection(), await orgConnection()];
+    expect((await putOrgPin([a, b], true)).status).toBe(200);
+    expect((await putMemberPin(team, [a])).status).toBe(200);
+    const narrowing = await armedSchedule(team, [a]);
+    const naming = await armedSchedule(team, [a, b]);
+
+    const res = await deleteOrgPin();
+    expect(await res.json()).toEqual({ schedules_disabled_count: 1 });
+    expect(await memberPinCount(team)).toBe(0);
+    expect(await scheduleState(narrowing.id)).toEqual({
+      enabled: false,
+      reason: "connection_set_unnamed",
+    });
+    expect((await scheduleState(naming.id)).enabled).toBe(true);
+  });
+});
+
+describe("a personal space", () => {
+  it("keeps its member pins and schedules through an organization pin write and delete", async () => {
+    const [a, b] = [await orgConnection(), await orgConnection()];
+    expect((await putMemberPin(personal, [a])).status).toBe(200);
+    const schedule = await armedSchedule(personal, [a]);
+
+    expect((await putOrgPin([a, b])).status).toBe(200);
+    expect(await memberPinCount(personal)).toBe(1);
+    expect((await putOrgPin([a, b], true)).status).toBe(200);
+    expect(await (await deleteOrgPin()).json()).toEqual({ schedules_disabled_count: 0 });
+    expect(await memberPinCount(personal)).toBe(1);
+    expect((await scheduleState(schedule.id)).enabled).toBe(true);
+  });
+});
+
+describe("in a team space inheriting the organization's pin", () => {
+  it("a member pin is refused under a closed pin, and accepted under an open one", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putOrgPin([floor])).status).toBe(200);
+    await expectProblem(await putMemberPin(team, [mine]), 409, {
+      code: "connection_additions_blocked",
+    });
+
+    expect((await putOrgPin([floor], true)).status).toBe(200);
+    expect((await putMemberPin(team, [mine])).status).toBe(200);
+  });
+
+  it("its connections are locked by the admin pin, where it is in force only", async () => {
+    const colleague = await memberContext(ctx, "admin");
+    const conn = await orgConnection({ owner: colleague });
+    expect((await putOrgPin([conn])).status).toBe(200);
+    // The default space keeps a pin of its own: the organization's is not in force there.
+    expect((await putSpacePin(ctx.defaultSpaceId, [])).status).toBe(200);
+
+    const lockIn = async (spaceId: string) => {
+      const res = await app.request(`/api/integrations/${INTEGRATION}/connections`, {
+        headers: inSpace(spaceId),
+      });
+      expect(res.status).toBe(200);
+      const { data } = (await res.json()) as { data: Array<{ id: string; locked_by: string }> };
+      return data.find((row) => row.id === conn)?.locked_by;
+    };
+    expect(await lockIn(team)).toBe("admin_pin");
+    expect(await lockIn(ctx.defaultSpaceId)).toBeNull();
+  });
+});
+
+describe("a team space deleting its own pin returns to the organization's", () => {
+  it("keeps the member pins and the schedules when both pins are open", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putSpacePin(team, [floor], true)).status).toBe(200);
+    expect((await putMemberPin(team, [mine])).status).toBe(200);
+    expect((await putOrgPin([floor], true)).status).toBe(200);
+    const schedule = await armedSchedule(team);
+
+    const res = await deleteSpacePin(team);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ schedules_disabled_count: 0 });
+    expect(await memberPinCount(team)).toBe(1);
+    expect((await scheduleState(schedule.id)).enabled).toBe(true);
+  });
+
+  it("keeps the schedules the organization's pin names, both pins closed", async () => {
+    const conn = await orgConnection();
+    expect((await putSpacePin(team, [conn])).status).toBe(200);
+    expect((await putOrgPin([conn])).status).toBe(200);
+    const schedule = await armedSchedule(team);
+
+    const res = await deleteSpacePin(team);
+    expect(await res.json()).toEqual({ schedules_disabled_count: 0 });
+    expect((await scheduleState(schedule.id)).enabled).toBe(true);
+  });
+
+  it("purges the member pins when the organization's pin is closed", async () => {
+    const [floor, mine] = [await orgConnection(), await orgConnection()];
+    expect((await putSpacePin(team, [floor], true)).status).toBe(200);
+    expect((await putMemberPin(team, [mine])).status).toBe(200);
+    expect((await putOrgPin([floor])).status).toBe(200);
+
+    expect((await deleteSpacePin(team)).status).toBe(200);
+    expect(await memberPinCount(team)).toBe(0);
+  });
+
+  it("is refused while the organization's pin is open and the space enforces a default", async () => {
+    const conn = await orgConnection();
+    expect((await putSpacePin(team, [conn])).status).toBe(200);
+    expect((await putSpaceDefault(team, [conn], true)).status).toBe(200);
+    expect((await putOrgPin([conn], true)).status).toBe(200);
+
+    await expectProblem(await deleteSpacePin(team), 409, {
+      code: "connection_additions_conflict",
+    });
+    expect(await spacePins(team)).toMatchObject([{ level: "space" }]);
+  });
+
+  it("is not refused by the space's enforced default when the agent is inactive there", async () => {
+    const conn = await orgConnection();
+    expect((await putSpacePin(team, [conn])).status).toBe(200);
+    expect((await putSpaceDefault(team, [conn], true)).status).toBe(200);
+    expect((await putOrgPin([conn], true)).status).toBe(200);
+    await seedSpacePackage(team, AGENT, { enabled: false });
+
+    expect((await deleteSpacePin(team)).status).toBe(200);
+    expect(await spacePins(team)).toMatchObject([{ level: "organization", agent_active: false }]);
+  });
+});
+
+describe("the default in force", () => {
   it("keeps naming a team space's schedules when another layer goes, never a personal space's", async () => {
     const conn = await orgConnection();
     expect((await putOrgDefault([conn], false)).status).toBe(200);
@@ -381,20 +963,6 @@ describe("the default in force", () => {
     };
     expect(await lockIn(team)).toBe("org_default");
     expect(await lockIn(ctx.defaultSpaceId)).toBeNull();
-  });
-
-  it("is never another organization's", async () => {
-    const other = await createTestContext({ orgSlug: "elsewhere" });
-    await db.insert(orgIntegrationDefaults).values({
-      orgId: ctx.orgId,
-      integrationId: INTEGRATION,
-      connectionIds: [crypto.randomUUID()],
-    });
-
-    expect(await defaultsInForce(db, team)).toHaveLength(1);
-    expect(await defaultsInForce(db, other.defaultSpaceId)).toEqual([]);
-    const res = await app.request(ORG_DEFAULT_PATH, { headers: orgOnlyHeaders(other) });
-    expect(res.status).toBe(404);
   });
 });
 
@@ -706,57 +1274,6 @@ describe("a space default written in a team space inheriting the organization's"
   });
 });
 
-describe("a connection an organization default names", () => {
-  it("cannot be deleted while it does", async () => {
-    const conn = await orgConnection();
-    expect((await putOrgDefault([conn], false)).status).toBe(200);
-
-    const del = () =>
-      app.request(`/api/me/connections/${conn}`, { method: "DELETE", headers: authHeaders(ctx) });
-    await expectProblem(await del(), 409, { code: "connection_pinned" });
-    expect((await deleteOrgDefault()).status).toBe(200);
-    expect((await del()).status).toBe(204);
-  });
-
-  it("cannot stop being shared with every team space even while it keeps every current one", async () => {
-    const conn = await orgConnection();
-    expect((await putOrgDefault([conn], false)).status).toBe(200);
-    const everyTeamSpace = await teamSpaceIds(db, ctx.orgId);
-
-    const narrow = await app.request(`/api/me/connections/${conn}/access`, {
-      method: "PUT",
-      headers: json(authHeaders(ctx)),
-      body: JSON.stringify({ all_team_spaces: false, space_ids: everyTeamSpace }),
-    });
-    await expectProblem(narrow, 409, { code: "connection_pinned" });
-  });
-
-  it("keeps its minting client on the team axis even while it keeps every current team space", async () => {
-    const mint = () =>
-      seedOAuthClient({
-        orgId: ctx.orgId,
-        integrationId: INTEGRATION,
-        authKey: "primary",
-        access: { allTeamSpaces: true },
-      });
-    const [namedClient, freeClient] = [await mint(), await mint()];
-    expect(
-      (await putOrgDefault([await orgConnection({ clientRef: namedClient })], false)).status,
-    ).toBe(200);
-    await orgConnection({ clientRef: freeClient });
-    const chosen = (await teamSpaceIds(db, ctx.orgId)).filter((id) => id !== ctx.defaultSpaceId);
-
-    const narrow = (clientId: string) =>
-      app.request(`/api/integrations/${INTEGRATION}/oauth-clients/${clientId}/access`, {
-        method: "PUT",
-        headers: json(inSpace(ctx.defaultSpaceId)),
-        body: JSON.stringify({ all_team_spaces: false, space_ids: chosen }),
-      });
-    await expectProblem(await narrow(namedClient), 409, { code: "connection_pinned" });
-    expect((await narrow(freeClient)).status).toBe(200);
-  });
-});
-
 describe("POST /api/org-integrations/{scope}/{name}/default/reset", () => {
   it("returns each named space to the organization's default; one audit per space", async () => {
     const [orgConn, spaceConn] = [await orgConnection(), await orgConnection()];
@@ -947,7 +1464,7 @@ describe("POST /api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset"
   });
 
   it("is 404 for an agent the caller does not read", async () => {
-    const res = await app.request(`/api/org-integrations/${INTEGRATION}/pins/@orgdef/nope/reset`, {
+    const res = await app.request(`/api/org-integrations/${INTEGRATION}/pins/@orgpin/nope/reset`, {
       method: "POST",
       headers: json(orgOnlyHeaders(ctx)),
       body: JSON.stringify({ space_ids: [team] }),
@@ -962,7 +1479,7 @@ describe("the resets, by credential", () => {
       path: `${ORG_DEFAULT_PATH}/reset`,
       own: (conn: string) => putSpaceDefault(team, [conn], false),
     },
-    { path: PIN_RESET_PATH, own: (conn: string) => putSpacePin(team, [conn]) },
+    { path: `${ORG_PIN_PATH}/reset`, own: (conn: string) => putSpacePin(team, [conn]) },
   ];
 
   it("answers 403 to an API key, its own space included: it never holds integrations:configure", async () => {

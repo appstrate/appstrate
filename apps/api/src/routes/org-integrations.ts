@@ -23,11 +23,15 @@ import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import {
+  adminPinAudit,
   pinAuditResourceId,
   removeOwnAdminPin,
   resetSpaces,
-  type SpaceReset,
+  type Removal,
 } from "../services/integration-pins-service.ts";
+import type { VisibleSpace } from "../services/org-package-settings.ts";
+import type { Tx } from "../lib/db-helpers.ts";
+import type { SpaceScope } from "../lib/scope.ts";
 import { removeOwnDefault } from "../services/integration-org-defaults-service.ts";
 import {
   deleteOrgIntegrationPin,
@@ -50,6 +54,7 @@ import {
 } from "../services/integration-scope-sets.ts";
 import {
   clientCaller,
+  governanceEffectAudit,
   oauthClientListHandlers,
   orgDefaultAudit,
   setOrgDefaultClientSchema,
@@ -216,30 +221,42 @@ export function createOrgIntegrationsRouter() {
     }
     return integration;
   };
-  /** The audits of a reset: the space door's removal, once per space it removed something in. */
-  const recordResets = <P>(
+  /**
+   * Remove the own row of each space the body names, as that space's delete door does, and audit
+   * it as that door does; answers the schedules disabled, every space summed. Decided per named
+   * space, as `POST /api/org-packages/…/settings/reset`: the space door's `integrations:configure`.
+   */
+  const resetSpacesTo = async <P>(
     c: Context<AppEnv>,
-    written: SpaceReset<P>[],
+    integration: { id: string; visibleSpaces: VisibleSpace[] },
+    remove: (tx: Tx, scope: SpaceScope) => Promise<Removal<P>>,
     audit: { action: string; resourceType: string; resourceId: string },
     before: (previous: P) => AuditPayload | null,
-  ) =>
-    recordAuditsFromContext(
+  ) => {
+    const { orgId } = getOrgScope(c);
+    const body = await readJsonBody(c, orgIntegrationResetSchema);
+    assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
+    const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
+      remove(tx, { orgId, spaceId }),
+    );
+    const disabled = written.flatMap((space) => space.disabledScheduleIds);
+    await removeScheduleJobs(disabled);
+    await recordAuditsFromContext(
       c,
       written.map((space) => ({
         ...audit,
         before: before(space.previous),
-        after: {
-          memberPinsCleared: space.memberPinsCleared,
-          ...(space.disabledScheduleIds.length > 0
-            ? { disabledScheduleIds: space.disabledScheduleIds }
-            : {}),
-        },
+        after: governanceEffectAudit(space),
         spaceIdOverride: space.spaceId,
       })),
     );
+    return disabled.length;
+  };
   const resetGuard = requireAnyCeiling(["integrations:configure"]);
-  const disabledCount = (written: SpaceReset<unknown>[]) =>
-    written.reduce((sum, space) => sum + space.disabledScheduleIds.length, 0);
+  const pinResource = (c: Context<AppEnv>, agentPackageId: string) => ({
+    resourceType: "integration_pin",
+    resourceId: pinAuditResourceId(agentPackageId, packageIdOf(c)),
+  });
 
   router.get(pinPath, requireAnyCeiling(["integrations:read"]), async (c) => {
     const { orgId } = getOrgScope(c);
@@ -265,15 +282,10 @@ export function createOrgIntegrationsRouter() {
       },
     );
     await recordAuditFromContext(c, {
+      ...pinResource(c, agentPackageId),
       action: "integration.pin.upserted",
-      resourceType: "integration_pin",
-      resourceId: pinAuditResourceId(agentPackageId, integrationId),
       before: previous,
-      after: {
-        connectionIds: pin.connection_ids,
-        allowAdditionalConnections: pin.allow_additional_connections,
-        memberPinsCleared,
-      },
+      after: { ...adminPinAudit(pin), memberPinsCleared },
     });
     return c.json(pin);
   });
@@ -282,61 +294,38 @@ export function createOrgIntegrationsRouter() {
     const integrationId = packageIdOf(c);
     const agentPackageId = await readableAgent(c);
     await loadManifestOrThrow({ orgId }, integrationId);
-    const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgIntegrationPin(
-      orgId,
-      agentPackageId,
-      integrationId,
-    );
-    await removeScheduleJobs(disabledScheduleIds);
-    if (previous) {
+    const removed = await deleteOrgIntegrationPin(orgId, agentPackageId, integrationId);
+    await removeScheduleJobs(removed.disabledScheduleIds);
+    if (removed.previous) {
       await recordAuditFromContext(c, {
+        ...pinResource(c, agentPackageId),
         action: "integration.pin.deleted",
-        resourceType: "integration_pin",
-        resourceId: pinAuditResourceId(agentPackageId, integrationId),
-        before: previous,
-        after: {
-          memberPinsCleared,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-        },
+        before: removed.previous,
+        after: governanceEffectAudit(removed),
       });
     }
-    return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+    return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
   });
-  // Decided per named space in the handler, as `POST /api/org-packages/…/settings/reset`: the space
-  // door's `integrations:configure` there.
   router.post(`${pinPath}/reset`, resetGuard, async (c) => {
     const { orgId } = getOrgScope(c);
     const integration = await configurableIntegration(c);
     const agentPackageId = await readableAgent(c);
-    const body = await readJsonBody(c, orgIntegrationResetSchema);
-    assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
-    const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
-      removeOwnAdminPin(tx, { orgId, spaceId }, agentPackageId, integration.id),
-    );
-    await removeScheduleJobs(written.flatMap((space) => space.disabledScheduleIds));
-    await recordResets(
+    const disabled = await resetSpacesTo(
       c,
-      written,
-      {
-        action: "integration.pin.deleted",
-        resourceType: "integration_pin",
-        resourceId: pinAuditResourceId(agentPackageId, integration.id),
-      },
+      integration,
+      (tx, scope) => removeOwnAdminPin(tx, scope, agentPackageId, integration.id),
+      { ...pinResource(c, agentPackageId), action: "integration.pin.deleted" },
       (previous) => previous,
     );
+    const { visibleSpaces } = integration;
     return c.json({
-      ...(await readOrgIntegrationPin(
-        orgId,
-        agentPackageId,
-        integration.id,
-        integration.visibleSpaces,
-      )),
-      schedules_disabled_count: disabledCount(written),
+      ...(await readOrgIntegrationPin(orgId, agentPackageId, integration.id, visibleSpaces)),
+      schedules_disabled_count: disabled,
     });
   });
 
   const defaultPath = "/:scope{@[^/]+}/:name/default";
-  const defaultAudit = (c: Context<AppEnv>) => ({
+  const defaultResource = (c: Context<AppEnv>) => ({
     resourceType: "integration_org_default",
     resourceId: packageIdOf(c),
   });
@@ -352,21 +341,17 @@ export function createOrgIntegrationsRouter() {
     const integrationId = packageIdOf(c);
     await loadManifestOrThrow({ orgId }, integrationId);
     const body = await readJsonBody(c, setOrgDefaultSchema);
-    const { previous, orgDefault, memberPinsCleared, disabledScheduleIds } =
-      await upsertOrgIntegrationDefault(orgId, integrationId, {
-        connectionIds: body.connection_ids,
-        enforce: body.enforce,
-      });
+    const written = await upsertOrgIntegrationDefault(orgId, integrationId, {
+      connectionIds: body.connection_ids,
+      enforce: body.enforce,
+    });
+    const { orgDefault, disabledScheduleIds } = written;
     await removeScheduleJobs(disabledScheduleIds);
     await recordAuditFromContext(c, {
-      ...defaultAudit(c),
+      ...defaultResource(c),
       action: "integration.org_default.upserted",
-      before: previous,
-      after: {
-        ...orgDefaultAudit(orgDefault),
-        memberPinsCleared,
-        ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-      },
+      before: written.previous,
+      after: { ...orgDefaultAudit(orgDefault), ...governanceEffectAudit(written) },
     });
     return c.json({ ...orgDefault, schedules_disabled_count: disabledScheduleIds.length });
   });
@@ -374,43 +359,31 @@ export function createOrgIntegrationsRouter() {
     const { orgId } = getOrgScope(c);
     const integrationId = packageIdOf(c);
     await loadManifestOrThrow({ orgId }, integrationId);
-    const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgIntegrationDefault(
-      orgId,
-      integrationId,
-    );
-    await removeScheduleJobs(disabledScheduleIds);
-    if (previous) {
+    const removed = await deleteOrgIntegrationDefault(orgId, integrationId);
+    await removeScheduleJobs(removed.disabledScheduleIds);
+    if (removed.previous) {
       await recordAuditFromContext(c, {
-        ...defaultAudit(c),
+        ...defaultResource(c),
         action: "integration.org_default.deleted",
-        before: previous,
-        after: {
-          memberPinsCleared,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-        },
+        before: removed.previous,
+        after: governanceEffectAudit(removed),
       });
     }
-    return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+    return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
   });
-  // Decided per named space in the handler, as the pin's reset.
   router.post(`${defaultPath}/reset`, resetGuard, async (c) => {
     const { orgId } = getOrgScope(c);
     const integration = await configurableIntegration(c);
-    const body = await readJsonBody(c, orgIntegrationResetSchema);
-    assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
-    const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
-      removeOwnDefault(tx, { orgId, spaceId }, integration.id),
-    );
-    await removeScheduleJobs(written.flatMap((space) => space.disabledScheduleIds));
-    await recordResets(
+    const disabled = await resetSpacesTo(
       c,
-      written,
-      { ...defaultAudit(c), action: "integration.org_default.deleted" },
+      integration,
+      (tx, scope) => removeOwnDefault(tx, scope, integration.id),
+      { ...defaultResource(c), action: "integration.org_default.deleted" },
       orgDefaultAudit,
     );
     return c.json({
       ...(await readOrgIntegrationDefault(orgId, integration.id, integration.visibleSpaces)),
-      schedules_disabled_count: disabledCount(written),
+      schedules_disabled_count: disabled,
     });
   });
   return router;

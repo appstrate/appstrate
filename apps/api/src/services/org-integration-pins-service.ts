@@ -14,6 +14,7 @@ import {
   integrationConnections as c,
   integrationPins,
   orgIntegrationPins,
+  spaces,
 } from "@appstrate/db/schema";
 import type {
   OrgIntegrationPin,
@@ -22,7 +23,7 @@ import type {
 } from "@appstrate/shared-types";
 import type { Tx } from "../lib/db-helpers.ts";
 import { notFound } from "../lib/errors.ts";
-import { spacesInheritingOrgPin } from "./admin-pins-in-force.ts";
+import { noOwnAdminPin, teamSpaceIds } from "./admin-pins-in-force.ts";
 import { sharedIntoEveryTeamSpace } from "./connection-reach.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import {
@@ -32,7 +33,7 @@ import {
   type PinState,
   type PurgedMemberPin,
 } from "./integration-pins-service.ts";
-import { byName, type VisibleSpace } from "./org-package-settings.ts";
+import { overridesAmong, type VisibleSpace } from "./org-package-settings.ts";
 
 const pinState = {
   connectionIds: orgIntegrationPins.connectionIds,
@@ -45,6 +46,11 @@ function orgPinKey(orgId: string, agentPackageId: string, integrationId: string)
     eq(orgIntegrationPins.packageId, agentPackageId),
     eq(orgIntegrationPins.integrationId, integrationId),
   );
+}
+
+/** The team spaces of `orgId` holding no admin pin of their own for (agent, integration). */
+function inheritingSpaces(tx: Tx, orgId: string, agentPackageId: string, integrationId: string) {
+  return teamSpaceIds(tx, orgId, noOwnAdminPin(spaces.id, agentPackageId, integrationId));
 }
 
 /**
@@ -64,41 +70,33 @@ export async function readOrgIntegrationPin(
       .from(orgIntegrationPins)
       .where(orgPinKey(orgId, agentPackageId, integrationId))
       .limit(1),
-    seen.length === 0
-      ? []
-      : db
-          .select({
-            spaceId: integrationPins.spaceId,
-            connectionIds: integrationPins.connectionIds,
-            allowAdditionalConnections: integrationPins.allowAdditionalConnections,
-          })
-          .from(integrationPins)
-          .where(
-            and(
-              inArray(
-                integrationPins.spaceId,
-                seen.map((space) => space.id),
-              ),
-              eq(integrationPins.packageId, agentPackageId),
-              eq(integrationPins.integrationId, integrationId),
-              isNull(integrationPins.userId),
-            ),
+    db
+      .select({
+        spaceId: integrationPins.spaceId,
+        connectionIds: integrationPins.connectionIds,
+        allowAdditionalConnections: integrationPins.allowAdditionalConnections,
+      })
+      .from(integrationPins)
+      .where(
+        and(
+          inArray(
+            integrationPins.spaceId,
+            seen.map((space) => space.id),
           ),
+          eq(integrationPins.packageId, agentPackageId),
+          eq(integrationPins.integrationId, integrationId),
+          isNull(integrationPins.userId),
+        ),
+      ),
     listOrgPinnableConnections(orgId, integrationId),
   ]);
-  const ownBySpace = new Map(own.map((row) => [row.spaceId, row]));
   return {
     connection_ids: pin?.connectionIds ?? null,
     allow_additional_connections: pin?.allowAdditionalConnections ?? false,
-    overrides: [...seen].sort(byName).flatMap((space) => {
-      const row = ownBySpace.get(space.id);
-      if (!row) return [];
-      const value = {
-        connection_ids: row.connectionIds,
-        allow_additional_connections: row.allowAdditionalConnections,
-      };
-      return [{ id: space.id, name: space.name, value, can_reset: space.canReset }];
-    }),
+    overrides: overridesAmong(seen, own, (row) => ({
+      connection_ids: row.connectionIds,
+      allow_additional_connections: row.allowAdditionalConnections,
+    })),
     connections,
   };
 }
@@ -164,7 +162,7 @@ export async function upsertOrgIntegrationPin(
 }> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
-    const inForce = await spacesInheritingOrgPin(tx, orgId, agentPackageId, integrationId);
+    const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
     await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds);
     const [previous] = await tx
       .select(pinState)
@@ -211,7 +209,7 @@ export async function deleteOrgIntegrationPin(
 }> {
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
-    const inForce = await spacesInheritingOrgPin(tx, orgId, agentPackageId, integrationId);
+    const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
     const [row] = await tx
       .delete(orgIntegrationPins)
       .where(orgPinKey(orgId, agentPackageId, integrationId))
