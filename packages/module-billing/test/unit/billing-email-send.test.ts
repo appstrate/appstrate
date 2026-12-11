@@ -18,6 +18,7 @@ describe("sendBillingEmail", () => {
       getRecipients: async () => recipients,
       // `getOrgName` is required at this module's @appstrate/core floor; `null` is its
       // documented "org no longer exists" answer — emails then carry no label.
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });
@@ -76,6 +77,7 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
+      getOrgSlug: async () => "acme",
       getOrgName: async () => "Acme Corp",
     });
 
@@ -99,6 +101,7 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
+      getOrgSlug: async () => "acme",
       getOrgName: async () => {
         throw new Error("platform DB unavailable");
       },
@@ -140,6 +143,7 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
 
@@ -165,6 +169,7 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
 
@@ -193,6 +198,7 @@ describe("sendBillingEmail", () => {
           throw new Error("SMTP down");
         },
         getRecipients: async () => ["a@example.com"],
+        getOrgSlug: async () => "acme",
         getOrgName: async () => null,
       });
 

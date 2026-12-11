@@ -5,7 +5,8 @@ import { getBillingDb } from "../db.ts";
 import { billingAccounts } from "../../drizzle/schema.ts";
 import { eq } from "drizzle-orm";
 
-export async function createPortalSession(orgId: string, appUrl: string): Promise<string> {
+/** `returnUrl` is absolute: where the portal's « return » link leads. */
+export async function createPortalSession(orgId: string, returnUrl: string): Promise<string> {
   const db = getBillingDb();
   const [account] = await db
     .select({ stripeCustomerId: billingAccounts.stripeCustomerId })
@@ -16,7 +17,7 @@ export async function createPortalSession(orgId: string, appUrl: string): Promis
 
   const session = await getStripe().billingPortal.sessions.create({
     customer: account.stripeCustomerId,
-    return_url: `${appUrl}/org-settings/billing`,
+    return_url: returnUrl,
   });
 
   return session.url;

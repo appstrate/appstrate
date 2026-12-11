@@ -205,7 +205,7 @@ describe("platform auth e-mails (SMTP on)", () => {
       const newEmail = `new-${crypto.randomUUID()}@example.test`;
 
       // What the settings page sends (`EMAIL_CHANGE_CALLBACK_URL`).
-      const callbackURL = "/preferences/general?email_change=1";
+      const callbackURL = "/account/general?email_change=1";
 
       const toCurrent = await captureMails(async () => {
         const res = await postAuth("/change-email", { newEmail, callbackURL }, account.cookie);
@@ -242,7 +242,7 @@ describe("platform auth e-mails (SMTP on)", () => {
     it("a link that cannot be honoured returns to the settings page with the error", async () => {
       const account = await createTestUser({ emailVerified: true });
       const newEmail = `new-${crypto.randomUUID()}@example.test`;
-      const callbackURL = "/preferences/general?email_change=1";
+      const callbackURL = "/account/general?email_change=1";
       const [mail] = await captureMails(() =>
         postAuth("/change-email", { newEmail, callbackURL }, account.cookie),
       );
@@ -255,14 +255,14 @@ describe("platform auth e-mails (SMTP on)", () => {
 
       expect(res.status).toBe(302);
       const location = new URL(res.headers.get("location")!, "http://x");
-      expect(location.pathname).toBe("/preferences/general");
+      expect(location.pathname).toBe("/account/general");
       expect(location.searchParams.get("email_change")).toBe("1");
       expect(location.searchParams.get("error")).toBe("INVALID_TOKEN");
     });
   });
 
   describe("email change towards an address the environment names", () => {
-    const callbackURL = "/preferences/general?email_change=1";
+    const callbackURL = "/account/general?email_change=1";
     const savedOwner = process.env.AUTH_BOOTSTRAP_OWNER_EMAIL;
 
     function nameOwner(email: string | undefined) {
@@ -377,7 +377,7 @@ describe("platform auth e-mails (SMTP on)", () => {
 
       expect(res.status).toBe(302);
       const location = new URL(res.headers.get("location")!, "http://x");
-      expect(location.pathname).toBe("/preferences/general");
+      expect(location.pathname).toBe("/account/general");
       expect(location.searchParams.get("email_change")).toBe("1");
       expect(location.searchParams.get("error")).toBe("email_change_refused");
       expect(await sessionEmail(account.cookie)).toBe(account.email);

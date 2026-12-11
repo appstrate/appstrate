@@ -930,7 +930,7 @@ surface that picks a model uses this component.
   section, a rail item with a lock.
 - A role refusal has one form (`roleRefusalText`): the role named, the smallest preset keeping its
   rights and adding the need (catalogue readable), whom to ask (space admin; org admin for a
-  personal space), and « Voir mon accès » to `/org-settings/my-access?spaceRights=<id>`.
+  personal space), and « Voir mon accès » to `/o/<org>/me/access?spaceRights=<id>`.
 - The « view as » preview (`ViewAsBanner`) is on every shell and on a refusal
   with no shell around it (the chat), and the product tabs judge the persona on its
   grants alone (its own conversations do not count).
@@ -968,7 +968,7 @@ surface that picks a model uses this component.
   (`components/file-viewer.tsx`, by the server's `preview_kind`; its HTML sandbox
   is `allow-scripts` only, never loosen it). A file list is `DocumentListPanel`
   (table, cards or compact list); every row opens the file's one page, the reader
-  (`pages/file-reader.tsx`, `/files/:fileId?org=…&space=…`, built by `fileReaderPath`),
+  (`pages/file-reader.tsx`, `/o/<org>/s/<space|all>/files/<id>`, built by `fileReaderPath`),
   never a modal, from every list and every space.
 - **A package's files** are one explorer in Paramètres › Explorer
   (`components/package-files/`: `FileTree` is a virtualised WAI-ARIA tree,

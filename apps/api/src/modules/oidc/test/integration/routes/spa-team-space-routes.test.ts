@@ -32,7 +32,7 @@ const CREATE_IN_PERSONAL_SPACE: Record<
   string,
   (ctx: TestContext, personalId: string) => Response | Promise<Response>
 > = {
-  "/workspace-settings/end-users/sso": (ctx, personalId) =>
+  "/o/:org/s/:space/settings/end-users/sso": (ctx, personalId) =>
     app.request("/api/oauth/clients", {
       method: "POST",
       headers: {

@@ -27,3 +27,22 @@ describe("ModuleInitContext.getOrgName", () => {
     expect(await ctx.getOrgName(crypto.randomUUID())).toBeNull();
   });
 });
+
+/** `ctx.getOrgSlug` names the `<org>` segment of the dashboard addresses a module writes. */
+describe("ModuleInitContext.getOrgSlug", () => {
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  it("resolves the organization slug", async () => {
+    const { orgId } = await createTestContext({ orgSlug: "acme-slug" });
+
+    const ctx = buildModuleInitContext();
+    expect(await ctx.getOrgSlug(orgId)).toBe("acme-slug");
+  });
+
+  it("returns null for an unknown org id", async () => {
+    const ctx = buildModuleInitContext();
+    expect(await ctx.getOrgSlug(crypto.randomUUID())).toBeNull();
+  });
+});

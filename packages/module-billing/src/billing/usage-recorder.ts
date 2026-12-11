@@ -10,11 +10,10 @@ import {
 import { eq, sql, type SQL } from "drizzle-orm";
 import type { LlmUsageLedgerRow, PlatformServices } from "@appstrate/core/module";
 import { logger } from "../logger.ts";
-import { getAppUrl, getPlatformServices } from "../platform.ts";
+import { getPlatformServices } from "../platform.ts";
 import { getBillingEnv, LEDGER_LIST_MAX_LIMIT } from "../env.ts";
 import { dollarsToCredits, CREDITS_PER_DOLLAR } from "../credits.ts";
-import { sendBillingEmail } from "../emails/send.ts";
-import { billingSettingsUrl } from "../emails/layout.ts";
+import { orgBillingSettingsUrl, sendBillingEmail } from "../emails/send.ts";
 import { getPlans, isPlanId } from "../config.ts";
 
 /** Threshold at which we send a quota warning email (80%) */
@@ -796,14 +795,19 @@ function emitQuotaSignals(debit: AccountDebit): void {
 
     if (previousPercent < QUOTA_WARNING_THRESHOLD && currentPercent >= QUOTA_WARNING_THRESHOLD) {
       const plan = isPlanId(planId) ? getPlans()[planId] : undefined;
-      sendBillingEmail(orgId, "quota-warning", {
-        planName: plan?.name ?? planId,
-        usagePercent: Math.round(currentPercent * 100),
-        creditsUsed,
-        creditQuota,
-        upgradeUrl: billingSettingsUrl(getAppUrl()),
-        locale: "fr",
-      });
+      void orgBillingSettingsUrl(orgId)
+        .then((upgradeUrl) => {
+          if (!upgradeUrl) return;
+          sendBillingEmail(orgId, "quota-warning", {
+            planName: plan?.name ?? planId,
+            usagePercent: Math.round(currentPercent * 100),
+            creditsUsed,
+            creditQuota,
+            upgradeUrl,
+            locale: "fr",
+          });
+        })
+        .catch((err) => logger.error("Failed to send billing email", { err, orgId }));
     }
   }
 }

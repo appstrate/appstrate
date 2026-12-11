@@ -201,8 +201,8 @@ describe.skipIf(!SECRET_KEY)("Stripe live contract", () => {
         customer: customer.id,
         mode: "subscription",
         line_items: [{ price: starterPriceId, quantity: 1 }],
-        success_url: "https://example.test/org-settings/billing",
-        cancel_url: "https://example.test/org-settings/billing",
+        success_url: "https://example.test/o/acme/settings/billing",
+        cancel_url: "https://example.test/o/acme/settings/billing",
       });
       expect(driftedPaths(defaultCheckoutResponse(), session)).toEqual([]);
     });
@@ -210,7 +210,7 @@ describe.skipIf(!SECRET_KEY)("Stripe live contract", () => {
     it("billing portal session", async () => {
       const session = await stripe.billingPortal.sessions.create({
         customer: customer.id,
-        return_url: "https://example.test/org-settings/billing",
+        return_url: "https://example.test/o/acme/settings/billing",
       });
       expect(driftedPaths(defaultPortalResponse(), session)).toEqual([]);
     });

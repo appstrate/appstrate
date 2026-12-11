@@ -233,7 +233,11 @@ describe("billing contact", () => {
     it("carries the billing contact as the customer email", async () => {
       await seedBillingAccount({ orgId, billingEmail: "billing@example.com" });
 
-      await createCheckoutSession(orgId, "starter", "http://localhost:3000");
+      await createCheckoutSession(
+        orgId,
+        "starter",
+        "http://localhost:3000/o/acme/settings/billing",
+      );
 
       const create = requests.find((r) => r.method === "POST" && r.path === "/v1/customers");
       expect(create?.body?.email).toBe("billing@example.com");
@@ -242,7 +246,11 @@ describe("billing contact", () => {
     it("falls back to the org owner when no contact is set", async () => {
       await seedBillingAccount({ orgId });
 
-      await createCheckoutSession(orgId, "starter", "http://localhost:3000");
+      await createCheckoutSession(
+        orgId,
+        "starter",
+        "http://localhost:3000/o/acme/settings/billing",
+      );
 
       const create = requests.find((r) => r.method === "POST" && r.path === "/v1/customers");
       expect(create?.body?.email).toBe("owner@example.com");
@@ -252,7 +260,11 @@ describe("billing contact", () => {
       await seedBillingAccount({ orgId });
       seedOrgMembers(orgId, []);
 
-      await createCheckoutSession(orgId, "starter", "http://localhost:3000");
+      await createCheckoutSession(
+        orgId,
+        "starter",
+        "http://localhost:3000/o/acme/settings/billing",
+      );
 
       const create = requests.find((r) => r.method === "POST" && r.path === "/v1/customers");
       expect(create?.body?.email).toBeUndefined();

@@ -11,7 +11,7 @@ useBillingTestSeams();
 
 describe("createPortalSession", () => {
   const orgId = "00000000-0000-4000-a000-000000000030";
-  const appUrl = "http://localhost:3000";
+  const returnUrl = "http://localhost:3000/o/acme/settings/billing";
 
   beforeEach(async () => {
     await truncateBillingTables();
@@ -24,7 +24,7 @@ describe("createPortalSession", () => {
       stripeCustomerId: "cus_portal_001",
     });
 
-    const url = await createPortalSession(orgId, appUrl);
+    const url = await createPortalSession(orgId, returnUrl);
 
     expect(url).toBe("https://billing.stripe.com/test");
 
@@ -40,7 +40,7 @@ describe("createPortalSession", () => {
       stripeCustomerId: null,
     });
 
-    await expect(createPortalSession(orgId, appUrl)).rejects.toThrow(
+    await expect(createPortalSession(orgId, returnUrl)).rejects.toThrow(
       "No Stripe customer for this org",
     );
   });
@@ -48,7 +48,7 @@ describe("createPortalSession", () => {
   it("throws when no billing account exists for the org", async () => {
     const unknownOrg = "00000000-0000-4000-a000-000000000099";
 
-    await expect(createPortalSession(unknownOrg, appUrl)).rejects.toThrow(
+    await expect(createPortalSession(unknownOrg, returnUrl)).rejects.toThrow(
       "No Stripe customer for this org",
     );
   });
@@ -59,7 +59,7 @@ describe("createPortalSession", () => {
       stripeCustomerId: "cus_portal_002",
     });
 
-    await createPortalSession(orgId, appUrl);
+    await createPortalSession(orgId, returnUrl);
 
     const portalReq = requests.find(
       (r) => r.method === "POST" && r.path === "/v1/billing_portal/sessions",
@@ -67,6 +67,6 @@ describe("createPortalSession", () => {
     expect(portalReq).toBeDefined();
     expect(portalReq!.body).toBeDefined();
     expect(portalReq!.body!["customer"]).toBe("cus_portal_002");
-    expect(portalReq!.body!["return_url"]).toBe("http://localhost:3000/org-settings/billing");
+    expect(portalReq!.body!["return_url"]).toBe(returnUrl);
   });
 });

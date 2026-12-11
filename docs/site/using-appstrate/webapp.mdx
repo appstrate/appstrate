@@ -24,10 +24,23 @@ Onboarding for a new organization has three steps: create the organization (a de
 
 The app opens on the chat when your role can write in it, and on the Studio's dashboard otherwise. A role without the Studio opens on the chat whenever it can open it. Signing in, finishing onboarding or accepting an invitation lands on the same page. Switching organization keeps you in the product you were using.
 
+Every page's address names what it shows:
+
+| Address                               | What it shows                                                                                                                                                                                      |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/o/<org>/s/<space>/…`                | The Studio: agents, skills, integrations, runs, files, schedules and the space's settings. `<space>` is a space id (`spc_…`) or `all`, every space you reach (space settings take a space id only) |
+| `/o/<org>/chat`, `/o/<org>/chat/<id>` | The chat, and one conversation                                                                                                                                                                     |
+| `/o/<org>/catalogue/<type>`           | The catalog of one kind of package                                                                                                                                                                 |
+| `/o/<org>/settings/<page>`            | The organization's settings                                                                                                                                                                        |
+| `/o/<org>/me/<page>`                  | What concerns you in this organization: your access, your connections, MCP access, your model keys                                                                                                 |
+| `/account/<page>`                     | Your account, in no organization: general, appearance, security, devices                                                                                                                           |
+
+`<org>` is the organization's slug: renaming the slug breaks the addresses saved with the old one. A run, a schedule, a file or a notification opens under its own space or under `all`. An address the app does not know, or one naming an organization or a space you cannot open, shows the not-found page.
+
 The sidebar has four parts, top to bottom:
 
 - **The organization switcher** at its head. It lists your organizations and, for the one you open, its spaces (the switcher calls them workspaces). Picking one applies the organization and the space together. Each organization and space shows its own icon and color (Preview).
-- **Chat and Studio tabs.** **Chat** comes first: it swaps the sidebar for your conversations and the [assistant](/using-appstrate/chat), with a badge for unread ones. **Studio** is the management console below; its dashboard is at `/dashboard`. The Chat tab only appears when the chat module is on and your role can write in the chat, or already has conversations to reread.
+- **Chat and Studio tabs.** **Chat** comes first: it swaps the sidebar for your conversations and the [assistant](/using-appstrate/chat), with a badge for unread ones. **Studio** is the management console below; its dashboard is at `/o/<organization slug>/s/<space>/dashboard`. The Chat tab only appears when the chat module is on and your role can write in the chat, or already has conversations to reread.
 - **The Studio navigation.** Two groups, each shown only for the pages your role can reach:
 
 | Group    | Page             | What you do here                                                                                                                                                                                                                                                            |

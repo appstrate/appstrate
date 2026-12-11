@@ -37,6 +37,7 @@ describe("webhook billing emails", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => ["billing@test.com"],
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });
@@ -272,6 +273,46 @@ describe("webhook billing emails", () => {
 
       expect(sentEmails).toHaveLength(1);
       expect(sentEmails[0]!.subject).toContain("Echec de paiement");
+      // The call to action opens the organization's billing page, named by its slug.
+      expect(sentEmails[0]!.html).toContain('href="http://localhost:3000/o/acme/settings/billing"');
+    });
+
+    it("sends nothing for an org the platform no longer knows: no page to send anyone to", async () => {
+      initBillingEmail({
+        sendMail: async (to, subject, html) => {
+          sentEmails.push({ to, subject, html });
+        },
+        getRecipients: async () => ["billing@test.com"],
+        getOrgSlug: async () => null,
+        getOrgName: async () => null,
+      });
+      await seedBillingAccount({
+        orgId,
+        planId: "starter",
+        stripeCustomerId: "cus_email_fail_002",
+        stripeSubscriptionId: "sub_email_fail_002",
+        subscriptionStatus: "active",
+      });
+
+      const { body, signature } = signedEvent({
+        id: "evt_email_fail_002",
+        type: "invoice.payment_failed",
+        data: {
+          object: invoiceEventObject({
+            id: "in_email_fail_002",
+            customer: "cus_email_fail_002",
+            subscription: null,
+            billingReason: "subscription_cycle",
+            amountDue: 2900,
+            attemptCount: 1,
+          }),
+        },
+      });
+
+      await handleWebhook(body, signature);
+      await new Promise((r) => setTimeout(r, 100));
+
+      expect(sentEmails).toHaveLength(0);
     });
   });
 
@@ -388,6 +429,7 @@ describe("webhook billing emails", () => {
           sentEmails.push({ to, subject, html });
         },
         getRecipients: async () => ["billing@test.com", "cfo@test.com"],
+        getOrgSlug: async () => "acme",
         getOrgName: async () => null,
       });
 
