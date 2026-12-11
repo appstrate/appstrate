@@ -23,6 +23,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { IntegrationDefaultSection } = await import("../integration-default-section.tsx");
 const { AccessRulesSection } = await import("../access-rules-section.tsx");
+const { findElement } = await import("../../../test/testid-walker.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { $api, client } = await import("../../../api/client.ts");
@@ -42,25 +43,18 @@ const SHARED = "11111111-1111-4111-8111-111111111111";
 const ORG_CONNECTION = "22222222-2222-4222-8222-222222222222";
 const GONE = "33333333-3333-4333-8333-333333333333";
 const SPACE_DOOR = "/api/integrations/{packageId}/default";
+/** A team space setting its own default. */
+const VENTES = {
+  id: "spc_v",
+  name: "Ventes",
+  value: { connection_ids: [SHARED], enforce: false },
+  can_reset: true,
+};
 const ORG_DOOR = "/api/org-integrations/{scope}/{name}/default";
 
+/** A connection shared into the space, as far as the section reads it. */
 function connection(id: string, label = "web"): IntegrationConnection {
-  return {
-    id,
-    auth_key: "primary",
-    account_id: "root@web",
-    label,
-    owner_user_id: "usr_me",
-    owner_end_user_id: null,
-    owner_name: "Moi",
-    scopes_granted: [],
-    scope: "org",
-    spaceId: null,
-    shared_here: true,
-    shared_space_ids: [SPACE_ID],
-    origin_space_id: null,
-    needs_reconnection: false,
-  } as unknown as IntegrationConnection;
+  return { id, label, owner_name: "Moi", shared_here: true } as IntegrationConnection;
 }
 
 function orgView(over: Partial<OrgIntegrationDefaultView> = {}): OrgIntegrationDefaultView {
@@ -71,6 +65,11 @@ function orgView(over: Partial<OrgIntegrationDefaultView> = {}): OrgIntegrationD
     connections: [{ id: ORG_CONNECTION, label: "équipe", owner_name: "Moi" }],
     ...over,
   };
+}
+
+/** The typed client's key, `[method, path, init]`, for the working space's reads. */
+function scoped(path: string) {
+  return ["get", path, { params: { path: { packageId: INTEGRATION }, header: HEADER } }];
 }
 
 interface Fixture {
@@ -109,12 +108,6 @@ function seeded(storedIds: string[], fixture: Fixture) {
   ]);
   // A failed read stays failed while rendering, as after its retries.
   qc.setDefaultOptions({ queries: { retryOnMount: false } });
-  // The typed client's key, `[method, path, init]`, for the working space's reads.
-  const scoped = (path: string) => [
-    "get",
-    path,
-    { params: { path: { packageId: INTEGRATION }, header: HEADER } },
-  ];
   qc.setQueryData(
     scoped(SPACE_DOOR),
     level === null
@@ -159,11 +152,7 @@ const ORG_KEY = $api.queryOptions("get", ORG_DOOR, {
 }).queryKey;
 
 /** The working space's default in force, as `useSpaceIntegrationDefault` keys it. */
-const SPACE_KEY = [
-  "get",
-  SPACE_DOOR,
-  { params: { path: { packageId: INTEGRATION }, header: HEADER } },
-];
+const SPACE_KEY = scoped(SPACE_DOOR);
 
 const inSpace = (fixture: Fixture) => ({
   overview: fixture.overview ?? false,
@@ -228,22 +217,9 @@ function form(
   return props;
 }
 
-/** The first element of a tree (plain elements only) whose props satisfy `match`. */
-function propsWhere(
-  node: unknown,
-  match: (props: Record<string, unknown>) => boolean,
-): Record<string, unknown> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = propsWhere(child, match);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (match(node.props)) return node.props;
-  return propsWhere(node.props.children, match);
-}
+/** The props of the first element of a tree whose props satisfy `match`. */
+const propsWhere = (node: ReactNode, match: (props: Record<string, unknown>) => boolean) =>
+  findElement(node, (element) => match(element.props))?.props;
 
 /**
  * The editor as rendered after `act` edits it once: the editor's hooks run in the probe, so an
@@ -494,16 +470,28 @@ describe("the organization's default, inside a team space", () => {
     expect(html).not.toContain(INHERITED);
     expect(form([SHARED], fixture)?.offersChoice).toBe(true);
   });
+
+  it("is spoken of as the organization's, not the space's", () => {
+    const html = section([GONE, ORG_CONNECTION], [], { level: "organization", enforce: true });
+    expect(html).toContain(
+      settingsFr["integration.admin.orgDefault.organization.unavailableWarning_one"],
+    );
+    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
+    expect(html).toContain(
+      settingsFr["integration.admin.orgDefault.organization.clearsMemberChoices"],
+    );
+    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+  });
+
+  it("CONTROL: the space's own is spoken of as the space's", () => {
+    const html = section([GONE, SHARED], [], { enforce: true });
+    expect(html).toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
+    expect(html).toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+  });
 });
 
 describe("the organization's default, in « Tous les espaces »", () => {
   const AT_ORG = { overview: true } as const;
-  const VENTES = {
-    id: "spc_v",
-    name: "Ventes",
-    value: { connection_ids: [SHARED], enforce: false },
-    can_reset: true,
-  };
 
   it("reads the organization's: its connections as boxes, not the working space's", () => {
     const html = section([SHARED], [], { ...AT_ORG, organization: orgView({ enforce: true }) });
@@ -542,18 +530,12 @@ describe("the organization's default, in « Tous les espaces »", () => {
     ).toContain(pill);
   });
 
-  it("returns the chosen spaces through `…/default/reset`, in one request", async () => {
-    const note = form([SHARED], { ...AT_ORG, organization: orgView({ overrides: [VENTES] }) })!
-      .note as { props: { reset: { reset: (spaceIds: string[]) => void } } };
-    expect(await sent("POST", () => note.props.reset.reset(["spc_v", "spc_m"]))).toEqual([
-      [
-        "/api/org-integrations/{scope}/{name}/default/reset",
-        {
-          params: { path: { scope: "@acme", name: "gmail" } },
-          body: { space_ids: ["spc_v", "spc_m"] },
-        },
-      ],
-    ]);
+  it("names what a space returning to it gets: the members' choice", () => {
+    const note = form([SHARED], {
+      overview: true,
+      organization: orgView({ connection_ids: null, overrides: [VENTES] }),
+    })!.note as { props: { organization: { label: string } } };
+    expect(note.props.organization.label).toBe(settingsFr["integration.admin.usage.choice"]);
   });
 });
 
@@ -619,53 +601,10 @@ describe("an integration with no authentication method left", () => {
       retiredAuth: true,
       organization: orgView({
         connection_ids: null,
-        overrides: [
-          {
-            id: "spc_v",
-            name: "Ventes",
-            value: { connection_ids: [SHARED], enforce: false },
-            can_reset: true,
-          },
-        ],
+        overrides: [VENTES],
       }),
     });
     expect(html).toContain('data-testid="overrides-pill"');
-  });
-});
-
-describe("the organization's default inherited by a team space", () => {
-  it("is spoken of as the organization's, not the space's", () => {
-    const html = section([GONE, ORG_CONNECTION], [], { level: "organization", enforce: true });
-    expect(html).toContain(
-      settingsFr["integration.admin.orgDefault.organization.unavailableWarning_one"],
-    );
-    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
-    expect(html).toContain(
-      settingsFr["integration.admin.orgDefault.organization.clearsMemberChoices"],
-    );
-    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
-  });
-
-  it("CONTROL: the space's own is spoken of as the space's", () => {
-    const html = section([GONE, SHARED], [], { enforce: true });
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
-  });
-});
-
-describe("the overrides pill without an organization's default", () => {
-  it("names what a space returning to it gets: the members' choice", () => {
-    const VENTES = {
-      id: "spc_v",
-      name: "Ventes",
-      value: { connection_ids: [SHARED], enforce: false },
-      can_reset: true,
-    };
-    const note = form([SHARED], {
-      overview: true,
-      organization: orgView({ connection_ids: null, overrides: [VENTES] }),
-    })!.note as { props: { organization: { label: string } } };
-    expect(note.props.organization.label).toBe(settingsFr["integration.admin.usage.choice"]);
   });
 });
 
@@ -695,12 +634,6 @@ describe("a reader of the organization's default", () => {
 
 describe("a write's reads", () => {
   const view = orgView({ connection_ids: [ORG_CONNECTION], enforce: true });
-  const VENTES = {
-    id: "spc_v",
-    name: "Ventes",
-    value: { connection_ids: [SHARED], enforce: false },
-    can_reset: true,
-  };
 
   it("a reset puts the organization's answer in its read and refreshes the spaces' reads only", async () => {
     const fixture = { overview: true, organization: orgView({ overrides: [VENTES] }) };

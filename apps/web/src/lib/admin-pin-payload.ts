@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AdminPinValue, OrgIntegrationPinView } from "@appstrate/shared-types";
 import type { paths } from "../api/schema";
 import { sameSet } from "./strings";
 
@@ -7,10 +8,10 @@ import { sameSet } from "./strings";
 export type AdminPinBody =
   paths["/api/integrations/{packageId}/pins/{agentPackageId}"]["put"]["requestBody"]["content"]["application/json"];
 
-/** An admin pin as the pins table holds it: the set it imposes, and whether runs may add to it. */
-interface AdminPinValue {
-  connection_ids: string[];
-  allow_additional_connections: boolean;
+/** The organization's pin in its read: `null` while it sets none (`connection_ids: null`). */
+export function orgPinOf(read: OrgIntegrationPinView): AdminPinValue | null {
+  const { connection_ids, allow_additional_connections } = read;
+  return connection_ids === null ? null : { connection_ids, allow_additional_connections };
 }
 
 /**

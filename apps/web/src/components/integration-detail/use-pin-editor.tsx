@@ -5,31 +5,24 @@ import type {
   ConsumingAgentSummary,
   IntegrationConnection,
   IntegrationPin,
-  OrgIntegrationPinView,
 } from "@appstrate/shared-types";
 import {
   useIntegrationPins,
   useIntegrationConnections,
   useAgentsConsumingIntegration,
   useSpaceIntegrationDefault,
-  useDeleteIntegrationPin,
+  useDeleteAdminPin,
 } from "../../hooks/use-integrations";
-import {
-  useDeleteOrgIntegrationPin,
-  useOrgIntegrationDefault,
-  useOrgIntegrationPin,
-} from "../../hooks/use-org-integrations";
+import { useOrgIntegrationDefault, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
+import { orgPinOf } from "../../lib/admin-pin-payload";
 import { orgDefaultOf } from "../../lib/connection-set";
 import type { SettingLevel } from "../../lib/setting-level";
-import { PinDeleteConfirm, PinFormModal, type PinForm, type StoredPin } from "./pin-editor";
+import { PinDeleteConfirm, PinFormModal, type EditorPin, type PinForm } from "./pin-editor";
 import type { PinnableConnection } from "./connection-checkbox-list";
-
-/** A pin as an editor holds it: a space's (its own, or inherited from the organization), or the organization's. */
-export type EditorPin = StoredPin & Pick<IntegrationPin, "level">;
 
 /**
  * The pin's two dialogs at `level`, mounted only while open (closing abandons the draft): the form
- * and the delete confirmation, whose button runs `deletion`. The integration page's pins table and
+ * and the delete confirmation, whose button deletes. The integration page's pins table and
  * the agent's Connexions rows open the same two, and their writes invalidate the same reads
  * (`invalidateIntegrationQueries`: the pins, and every readiness verdict).
  */
@@ -39,7 +32,6 @@ function usePinDialogs({
   pinnable,
   enforcedDefault,
   agentName,
-  deletion,
 }: {
   packageId: string;
   level: SettingLevel;
@@ -47,11 +39,8 @@ function usePinDialogs({
   /** An enforced default accepts only « exact »: no pin of this integration may leave it meanwhile. */
   enforcedDefault: boolean;
   agentName: (agentPackageId: string) => string;
-  deletion: {
-    isPending: boolean;
-    remove: (agentPackageId: string, onSuccess: () => void) => void;
-  };
 }) {
+  const deletion = useDeleteAdminPin(packageId, level);
   const [form, setForm] = useState<PinForm | null>(null);
   const [toDelete, setToDelete] = useState<EditorPin | null>(null);
   return {
@@ -89,7 +78,9 @@ function usePinDialogs({
             agent={agentName(toDelete.agent_package_id)}
             isPending={deletion.isPending}
             onClose={() => setToDelete(null)}
-            onConfirm={() => deletion.remove(toDelete.agent_package_id, () => setToDelete(null))}
+            onConfirm={() =>
+              deletion.mutate(toDelete.agent_package_id, { onSuccess: () => setToDelete(null) })
+            }
           />
         )}
       </>
@@ -115,7 +106,6 @@ export function useSpacePinEditor(packageId: string): PinEditor {
     error: agentsError,
   } = useAgentsConsumingIntegration(packageId);
   const { data: defaultInForce } = useSpaceIntegrationDefault(packageId);
-  const deletePin = useDeleteIntegrationPin();
 
   const pinnable = (connections ?? []).filter((c) => c.shared_here);
   const agentName = (id: string) =>
@@ -132,11 +122,6 @@ export function useSpacePinEditor(packageId: string): PinEditor {
     pinnable,
     enforcedDefault: defaultInForce?.enforce === true,
     agentName,
-    deletion: {
-      isPending: deletePin.isPending,
-      remove: (agentPackageId, onSuccess) =>
-        deletePin.mutate({ params: { path: { packageId, agentPackageId } } }, { onSuccess }),
-    },
   });
 
   // Until the connections load, a stored member cannot be told unavailable, nor a set offered.
@@ -224,7 +209,10 @@ export interface PinEditor {
 export function useOrgPinEditor(packageId: string, agent: ConsumingAgentSummary) {
   const { data: read } = useOrgIntegrationPin(packageId, agent.agent_package_id);
   const { data: orgDefault } = useOrgIntegrationDefault(packageId);
-  const deletion = useDeleteOrgIntegrationPin(packageId);
+  const orgPin = read && orgPinOf(read);
+  const pin: EditorPin | undefined = orgPin
+    ? { ...orgPin, agent_package_id: agent.agent_package_id, level: "organization" }
+    : undefined;
   const dialogs = usePinDialogs({
     packageId,
     level: "organization",
@@ -233,26 +221,15 @@ export function useOrgPinEditor(packageId: string, agent: ConsumingAgentSummary)
     // refuses it too, and the server names it (409).
     enforcedDefault: orgDefaultOf(orgDefault)?.enforce === true,
     agentName: () => agent.display_name,
-    deletion,
   });
   return {
     level: "organization" as const,
     read,
-    pin: read ? orgPinOf(read, agent.agent_package_id) : undefined,
+    pin,
     edit: dialogs.edit,
     add: () => dialogs.create({ agents: [agent], agentId: agent.agent_package_id }),
     remove: dialogs.remove,
     isDeleting: dialogs.isDeleting,
     dialogs: dialogs.dialogs,
-  };
-}
-
-function orgPinOf(read: OrgIntegrationPinView, agentPackageId: string): EditorPin | undefined {
-  if (read.connection_ids === null) return undefined;
-  return {
-    agent_package_id: agentPackageId,
-    connection_ids: read.connection_ids,
-    allow_additional_connections: read.allow_additional_connections,
-    level: "organization",
   };
 }

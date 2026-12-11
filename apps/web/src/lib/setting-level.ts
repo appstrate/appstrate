@@ -73,6 +73,13 @@ export function spacesResetBody(spaceIds: readonly string[]): { space_ids: strin
   return { space_ids: [...spaceIds] };
 }
 
+/** How the overrides pill returns spaces to the organization's value. */
+export interface OverridesReset {
+  /** The spaces of the reset in flight, null while idle. */
+  pendingIds: readonly string[] | null;
+  reset: (spaceIds: readonly string[], onSuccess?: () => void) => void;
+}
+
 /** One space of the overrides popover: its value as its setting names values, and what it may do. */
 export interface OverrideRow {
   id: string;

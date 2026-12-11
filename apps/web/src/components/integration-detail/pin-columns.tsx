@@ -8,37 +8,34 @@ import { TableRowActions } from "../table-row-actions";
 import { CellText } from "../table-cells";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
 import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
-import type { IntegrationConnection, IntegrationPin } from "@appstrate/shared-types";
+import type { IntegrationPin } from "@appstrate/shared-types";
 import { PinConnectionNames } from "./pin-connection-names";
-import { InheritedPinBadge } from "./inherited-pin-badge";
-import { pinRowActions } from "../package-detail/pin-row-actions";
+import { InheritedBadge } from "./inherited-badge";
+import { isInherited, pinRowActions } from "../package-detail/pin-row-actions";
 import type { PinEditor } from "./use-pin-editor";
 
 /**
  * The pins table: read-only cells, every change through the row's « … » menu (`pinRowActions`, the
  * agent's Connexions rows' too). A pin inherited from the organization is marked so.
  */
-export function usePinColumns({
-  agentName,
-  pinnable,
-  connections,
-  connectionsLoading,
-  isDeleting,
-  editor,
-}: {
-  agentName: (pin: IntegrationPin) => string;
-  /** The connections shared into this space: the ones a pin can name. */
-  pinnable: IntegrationConnection[];
-  /** Undefined until read: an unknown connection is then not yet "unavailable". */
-  connections: IntegrationConnection[] | undefined;
-  /** The connections read is in flight: their cell waits (a failed read says nothing more). */
-  connectionsLoading: boolean;
-  /** Only the row being deleted shows the spinner. */
-  isDeleting: (pin: IntegrationPin) => boolean;
-  /** Each row's actions: deleting only asks, the caller confirms first. */
-  editor: Pick<PinEditor, "level" | "edit" | "add" | "override" | "remove">;
-}): DataColumn<IntegrationPin>[] {
+export function usePinColumns(
+  editor: Pick<
+    PinEditor,
+    | "level"
+    | "agentName"
+    | "pinnable"
+    | "connections"
+    | "connectionsLoading"
+    | "isDeleting"
+    | "edit"
+    | "add"
+    | "override"
+    | "remove"
+  >,
+): DataColumn<IntegrationPin>[] {
   const { t } = useTranslation("settings");
+  const { connections, connectionsLoading, pinnable, isDeleting } = editor;
+  const agentName = (pin: IntegrationPin) => editor.agentName(pin.agent_package_id);
 
   return [
     {
@@ -51,7 +48,9 @@ export function usePinColumns({
           <CellText strong title={agentName(pin)}>
             {agentName(pin)}
           </CellText>
-          <InheritedPinBadge pin={pin} level={editor.level} testKey={pin.agent_package_id} />
+          {isInherited(pin, editor.level) && (
+            <InheritedBadge testId={`pin-inherited-${pin.agent_package_id}`} />
+          )}
         </span>
       ),
     },

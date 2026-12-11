@@ -29,8 +29,8 @@ import { ErrorState } from "../page-states";
 import { SettingsSkeleton } from "../loading-skeletons";
 import { TableRowActions } from "../table-row-actions";
 import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
-import { InheritedPinBadge } from "../integration-detail/inherited-pin-badge";
-import { pinRowActions } from "./pin-row-actions";
+import { InheritedBadge } from "../integration-detail/inherited-badge";
+import { isInherited, pinRowActions } from "./pin-row-actions";
 import { OrganizationPinSummary } from "./organization-pin";
 import { usePackageList } from "../../hooks/use-packages";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
@@ -310,7 +310,9 @@ function IntegrationPinActions({
   const pin = editor.pins.find((p) => p.agent_package_id === agentPackageId);
   return (
     <>
-      <InheritedPinBadge pin={pin} level={editor.level} testKey={integrationId} />
+      {pin && isInherited(pin, editor.level) && (
+        <InheritedBadge testId={`pin-inherited-${integrationId}`} />
+      )}
       <TableRowActions
         menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
         isPending={pin ? editor.isDeleting(pin) : false}

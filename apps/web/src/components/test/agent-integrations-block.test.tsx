@@ -10,11 +10,11 @@
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { components } from "../../api/schema";
-import type { EditorPin } from "../integration-detail/use-pin-editor.tsx";
+import type { EditorPin } from "../integration-detail/pin-editor.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -27,11 +27,11 @@ const { useOrgPinEditor } = await import("../integration-detail/use-pin-editor.t
 const { orgStore } = await import("../../stores/org-store.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api, client } = await import("../../api/client.ts");
-const { useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
-const { useResetOrgPinSpaces } = await import("../../hooks/use-org-integrations.ts");
+const { useDeleteAdminPin, useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
 const { render } = await import("../../test/render.tsx");
+const { findElement } = await import("../../test/testid-walker.tsx");
 const i18nModule = await import("../../i18n.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
@@ -410,6 +410,7 @@ const ORG = "org_a";
 const SPACE = "spc_a";
 const scoped = { "X-Org-Id": ORG, "X-Space-Id": SPACE };
 const MENU = "Actions pour Gmail";
+const ADMIN = ["integrations:read", "integrations:configure"];
 const ORG_CONNECTION = {
   id: "11111111-1111-4111-8111-111111111111",
   label: "Équipe",
@@ -687,37 +688,51 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     expect([edited, removed]).toEqual([[own], [own]]);
   });
 
-  it("defines the organization's pin of an agent it sets none for, on the form fixed to it", () => {
+  /**
+   * The organization's pin editor of the agent for Gmail, on its pin and default reads (`seed`),
+   * after its first row action ran: the update in render re-renders in the same pass, a DOM-less
+   * render's one way to see the form.
+   */
+  function orgEditorOpened(seed: { pin?: unknown; orgDefault?: unknown }) {
     const qc = new QueryClient();
-    qc.setQueryData(
-      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
-        params: {
-          path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
-          header: { "X-Org-Id": ORG },
-        },
-      }).queryKey,
-      orgView(),
-    );
+    const path = { scope: "@acme", name: "gmail" };
+    const header = { "X-Org-Id": ORG };
+    if (seed.pin) {
+      const read = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
+      const params = { path: { ...path, agentPackageId: AGENT }, header };
+      qc.setQueryData($api.queryOptions("get", read, { params }).queryKey, seed.pin);
+    }
+    if (seed.orgDefault) {
+      const read = "/api/org-integrations/{scope}/{name}/default";
+      qc.setQueryData(
+        $api.queryOptions("get", read, { params: { path, header } }).queryKey,
+        seed.orgDefault,
+      );
+    }
     const org = spyOn(orgStore, "getInitialState").mockReturnValue({
       ...orgStore.getInitialState(),
       id: ORG,
     });
-    let read: unknown;
-    let actions: ReturnType<typeof pinRowActions> = [];
-    let form: unknown;
-    // The update in render re-renders in the same pass: a DOM-less render's one way to see the form.
+    let opened: {
+      read: unknown;
+      actions: ReturnType<typeof pinRowActions>;
+      form?: Record<string, unknown>;
+    };
     let acted = false;
     function Probe(): null {
       const editor = useOrgPinEditor(GMAIL, { agent_package_id: AGENT, display_name: "Mailer" });
-      read = editor.read;
-      actions = pinRowActions({
+      const actions = pinRowActions({
         t,
         testKey: GMAIL,
         agentPackageId: AGENT,
         pin: editor.pin,
         editor,
       });
-      form = findElement(editor.dialogs, PinFormModal)?.props;
+      opened = {
+        read: editor.read,
+        actions,
+        form: findElement(editor.dialogs, (el) => el.type === PinFormModal)?.props,
+      };
       if (!acted) {
         acted = true;
         actions[0]?.onSelect?.();
@@ -729,43 +744,21 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     } finally {
       org.mockRestore();
     }
+    return opened!;
+  }
+
+  it("defines the organization's pin of an agent it sets none for, on the form fixed to it", () => {
+    const { read, actions, form } = orgEditorOpened({ pin: orgView() });
     expect(read).toBeDefined();
     expect(actions.map((a) => [a.id, a.hidden === true])).toEqual([["impose", false]]);
     expect(form).toMatchObject({ level: "organization", pin: null, agentId: AGENT });
   });
 
   it("locks « plus » in the organization's form while the organization's default is enforced", () => {
-    /** The form's `enforcedDefault` under the organization's default `connection_ids`/`enforce`. */
-    const enforcedDefault = (orgDefault: { connection_ids: string[] | null; enforce: boolean }) => {
-      const qc = new QueryClient();
-      qc.setQueryData(
-        $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/default", {
-          params: { path: { scope: "@acme", name: "gmail" }, header: { "X-Org-Id": ORG } },
-        }).queryKey,
-        { ...orgDefault, overrides: [], connections: [ORG_CONNECTION] },
-      );
-      const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-        ...orgStore.getInitialState(),
-        id: ORG,
-      });
-      let form: { enforcedDefault?: boolean } | undefined;
-      let acted = false;
-      function Probe(): null {
-        const editor = useOrgPinEditor(GMAIL, { agent_package_id: AGENT, display_name: "Mailer" });
-        form = findElement(editor.dialogs, PinFormModal)?.props;
-        if (!acted) {
-          acted = true;
-          editor.add();
-        }
-        return null;
-      }
-      try {
-        render(<Probe />, { queryClient: qc });
-      } finally {
-        org.mockRestore();
-      }
-      return form?.enforcedDefault;
-    };
+    const enforcedDefault = (orgDefault: { connection_ids: string[] | null; enforce: boolean }) =>
+      orgEditorOpened({
+        orgDefault: { ...orgDefault, overrides: [], connections: [ORG_CONNECTION] },
+      }).form?.enforcedDefault;
     const ids = [ORG_CONNECTION.id];
     expect(enforcedDefault({ connection_ids: ids, enforce: true })).toBe(true);
     expect(enforcedDefault({ connection_ids: ids, enforce: false })).toBe(false);
@@ -783,6 +776,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
             agent_package_id: AGENT,
             connection_ids: [ORG_CONNECTION.id],
             allow_additional_connections: true,
+            level: "organization",
           },
           agents: [{ agent_package_id: AGENT, display_name: "Mailer" }],
           agentId: AGENT,
@@ -790,7 +784,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
           enforcedDefault: true,
           onClose: () => {},
         });
-        return findElement(tree, PinFormFields) ?? null;
+        return findElement(tree, (el) => el.type === PinFormFields) ?? null;
       }
       return render(<Probe />);
     };
@@ -811,6 +805,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     function Probe(): null {
       tree = PinFormModal({
         packageId: GMAIL,
+        level: "space",
         pin: null,
         agents: [{ agent_package_id: AGENT, display_name: "Mailer" }],
         agentId: AGENT,
@@ -821,27 +816,10 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       return null;
     }
     render(<Probe />);
-    const fields = findElement(tree, PinFormFields);
+    const fields = findElement(tree, (el) => el.type === PinFormFields);
     expect(fields?.props).toMatchObject({ agentFixed: true, draft: { agent: AGENT } });
   });
 });
-
-/** The first element of `type` in an element tree. */
-function findElement<P>(
-  node: ReactNode,
-  type: (props: P) => ReactNode,
-): ReactElement<P> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findElement(child, type);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
-  if (node.type === type) return node as unknown as ReactElement<P>;
-  return findElement(node.props.children, type);
-}
 
 describe("bindsConnection — which integrations have a row", () => {
   const authed = { manifest: { auths: { oauth: { type: "oauth2" } } } } as never;
@@ -859,8 +837,11 @@ describe("bindsConnection — which integrations have a row", () => {
   });
 });
 
+/** The rows of « Tous les espaces » on the organization's pin `read`, for a writer unless `canWrite` is false. */
+const atOrganization = (read?: Seeded, canWrite = true) =>
+  renderAs(ADMIN, { organization: { canWrite, read } });
+
 describe("AgentIntegrationsBlock — the organization's connections in « Tous les espaces »", () => {
-  const ADMIN = ["integrations:read", "integrations:configure"];
   const settings = (key: string) => i18n.t(`settings:${key}`);
   const t = (key: string) => i18n.t(`agents:${key}`);
   const own = { connection_ids: [], allow_additional_connections: false };
@@ -868,14 +849,12 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
     { id: "spc_b", name: "Studio", value: own, can_reset: true },
     { id: "spc_c", name: "Coffre", value: own, can_reset: true },
   ];
+  const imposed = orgView({ connection_ids: [ORG_CONNECTION.id] });
 
   it("reads the connections the organization imposes and whether members add theirs, no picker", () => {
-    const html = renderAs(ADMIN, {
-      organization: {
-        canWrite: true,
-        read: orgView({ connection_ids: [ORG_CONNECTION.id], allow_additional_connections: true }),
-      },
-    });
+    const html = atOrganization(
+      orgView({ connection_ids: [ORG_CONNECTION.id], allow_additional_connections: true }),
+    );
     expect(html).toContain('data-testid="organization-pin"');
     expect(html).toContain("Équipe — Bob");
     expect(html).toContain(settings("integration.admin.pinManagement.modePlus"));
@@ -885,63 +864,43 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
   });
 
   it("says none is set when the organization pins nothing", () => {
-    const html = renderAs(ADMIN, { organization: { canWrite: true } });
+    const html = atOrganization();
     expect(html).toContain('data-testid="organization-pin-none"');
     expect(html).not.toContain("Équipe — Bob");
   });
 
   it("reads as text without org-integrations:configure: no menu", () => {
-    const html = renderAs(ADMIN, {
-      organization: { canWrite: false, read: orgView({ connection_ids: [ORG_CONNECTION.id] }) },
-    });
+    const html = atOrganization(imposed, false);
     expect(html).toContain("Équipe — Bob");
     expect(html).not.toContain(MENU);
   });
 
-  it("counts the spaces setting their own connections in the overrides pill", () => {
-    const html = renderAs(ADMIN, {
-      organization: {
-        canWrite: true,
-        read: orgView({ connection_ids: [ORG_CONNECTION.id], overrides }),
-      },
-    });
-    expect(html).toContain('data-testid="overrides-pill"');
-    expect(html).toContain("Réécrit dans 2 espaces");
-    expect(
-      renderAs(ADMIN, {
-        organization: { canWrite: true, read: orgView({ connection_ids: [ORG_CONNECTION.id] }) },
-      }),
-    ).not.toContain("overrides-pill");
-  });
-
-  it("counts them too when the organization sets none", () => {
-    const html = renderAs(ADMIN, {
-      organization: { canWrite: true, read: orgView({ overrides }) },
-    });
-    expect(html).toContain('data-testid="organization-pin-none"');
-    expect(html).toContain("Réécrit dans 2 espaces");
+  it("counts the spaces setting their own connections in the overrides pill, whether the organization sets one or none", () => {
+    expect(atOrganization({ ...imposed, overrides })).toContain("Réécrit dans 2 espaces");
+    const none = atOrganization(orgView({ overrides }));
+    expect(none).toContain('data-testid="organization-pin-none"');
+    expect(none).toContain('data-testid="overrides-pill"');
+    expect(none).toContain("Réécrit dans 2 espaces");
+    expect(atOrganization(imposed)).not.toContain("overrides-pill");
   });
 });
 
 describe("AgentIntegrationsBlock — an organization's pin the reader cannot read", () => {
-  const ADMIN = ["integrations:read", "integrations:configure"];
-
   it("says so in one muted sentence for a 404 (read as none), with no menu", () => {
-    const html = renderAs(ADMIN, { organization: { canWrite: true, read: null } });
+    const html = atOrganization(null);
     expect(html).toContain('data-testid="organization-pin-unreadable"');
     expect(html).not.toContain(MENU);
   });
 
   it("CONTROL: any other failure is named as an error", () => {
     const failure = new ApiError("internal_error", "boom", 500);
-    const html = renderAs(ADMIN, { organization: { canWrite: true, read: failure } });
+    const html = atOrganization(failure);
     expect(html).not.toContain('data-testid="organization-pin-unreadable"');
     expect(html).toContain(errorMessage(failure));
   });
 });
 
 describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore the working space", () => {
-  const ADMIN = ["integrations:read", "integrations:configure"];
   const organization = (index: Seeded) => ({ canWrite: true, index });
 
   it("names an integration from the organization's index, not the working space's detail", () => {
@@ -998,79 +957,47 @@ describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore t
 
 describe("the admin pin inherited from the organization, inside a space", () => {
   it("is marked « Hérité de l’organisation » beside the row's menu", () => {
-    const ADMIN = ["integrations:read", "integrations:configure"];
     const html = renderAs(ADMIN, { pins: [adminPin({ level: "organization" })] });
     expect(html).toContain(`data-testid="pin-inherited-${GMAIL}"`);
     expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain(`pin-inherited-${GMAIL}`);
   });
 });
 
-/** Runs `hook` once in a render (on `queryClient`) and hands back what it returned. */
-function captured<T>(hook: () => T, queryClient = new QueryClient()): T {
-  let value: T | undefined;
-  function Probe(): null {
-    value = hook();
-    return null;
-  }
-  render(<Probe />, { queryClient });
-  return value!;
-}
-
-/** Resolves once `done` holds, failing after a bounded number of turns. */
-async function waitFor(done: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 100 && !done(); turn++) await Bun.sleep(1);
-  expect(done()).toBe(true);
-}
-
-describe("the organization's pin writes", () => {
-  it("PUTs the whole pin on the organization's door for the agent", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: {} });
-    try {
-      const upsert = captured(() => useUpsertAdminPin(GMAIL, "organization"));
-      const body = { connection_ids: [ORG_CONNECTION.id], allow_additional_connections: true };
-      await upsert.mutateAsync({ agentPackageId: AGENT, body });
-      expect(put.mock.calls).toEqual([
-        [
-          "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
-          { params: { path: { scope: "@acme", name: "gmail", agentPackageId: AGENT } }, body },
-        ],
-      ] as never);
-    } finally {
-      put.mockRestore();
-    }
-  });
-
-  it("CONTROL: the space's level PUTs on the space's door", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: {} });
-    try {
-      const upsert = captured(() => useUpsertAdminPin(GMAIL, "space"));
-      const body = { connection_ids: [], allow_additional_connections: false };
-      await upsert.mutateAsync({ agentPackageId: AGENT, body });
-      expect((put.mock.calls as unknown[][])[0]?.[0]).toBe(
+describe("an admin pin's writes", () => {
+  it("PUT the whole pin, and DELETE it, on the door of its level, for the agent", async () => {
+    const body = { connection_ids: [ORG_CONNECTION.id], allow_additional_connections: true };
+    const doors = [
+      [
+        "organization",
+        "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
+        { scope: "@acme", name: "gmail", agentPackageId: AGENT },
+      ],
+      [
+        "space",
         "/api/integrations/{packageId}/pins/{agentPackageId}",
-      );
-    } finally {
-      put.mockRestore();
-    }
-  });
-
-  it("« Rétablir » sends the chosen spaces to the organization's reset door, in one request", async () => {
-    const post = spyOn(client, "POST").mockResolvedValue({ data: {} });
-    try {
-      const reset = captured(() => useResetOrgPinSpaces(GMAIL, AGENT));
-      reset.reset(["spc_b", "spc_c"]);
-      await waitFor(() => post.mock.calls.length === 1);
-      expect(post.mock.calls).toEqual([
-        [
-          "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset",
-          {
-            params: { path: { scope: "@acme", name: "gmail", agentPackageId: AGENT } },
-            body: { space_ids: ["spc_b", "spc_c"] },
-          },
-        ],
-      ] as never);
-    } finally {
-      post.mockRestore();
+        { packageId: GMAIL, agentPackageId: AGENT },
+      ],
+    ] as const;
+    for (const [level, door, path] of doors) {
+      const put = spyOn(client, "PUT").mockResolvedValue({ data: {} });
+      const del = spyOn(client, "DELETE").mockResolvedValue({
+        data: { schedules_disabled_count: 0 },
+      });
+      try {
+        let writes!: [ReturnType<typeof useUpsertAdminPin>, ReturnType<typeof useDeleteAdminPin>];
+        function Probe(): null {
+          writes = [useUpsertAdminPin(GMAIL, level), useDeleteAdminPin(GMAIL, level)];
+          return null;
+        }
+        render(<Probe />, { queryClient: new QueryClient() });
+        await writes[0].mutateAsync({ agentPackageId: AGENT, body });
+        await writes[1].mutateAsync(AGENT);
+        expect(put.mock.calls).toEqual([[door, { params: { path }, body }]] as never);
+        expect(del.mock.calls).toEqual([[door, { params: { path } }]] as never);
+      } finally {
+        put.mockRestore();
+        del.mockRestore();
+      }
     }
   });
 });

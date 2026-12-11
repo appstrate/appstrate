@@ -858,9 +858,20 @@ export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
   });
 }
 
-export function useDeleteIntegrationPin() {
+/** Removes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
+export function useDeleteAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
-  return $api.useMutation("delete", "/api/integrations/{packageId}/pins/{agentPackageId}", {
+  return useMutation({
+    mutationFn: async (agentPackageId: string) =>
+      (level === "organization"
+        ? await client.DELETE(
+            "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
+            orgPinRequest(packageId, agentPackageId),
+          )
+        : await client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", {
+            params: { path: { packageId, agentPackageId } },
+          })
+      ).data!,
     onSuccess: ({ schedules_disabled_count: disabledCount }) => {
       if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
       void invalidateIntegrationQueries(qc);

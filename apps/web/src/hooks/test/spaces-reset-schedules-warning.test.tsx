@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Returning spaces to the organization's default or pin of an integration removes their own floor,
- * which may disable schedules: both reset doors warn with the count the server answers
- * (`schedules_disabled_count`), as every other default and pin write does, and say nothing at 0.
+ * Returning spaces to the organization's default or pin of an integration is one request on its
+ * reset door naming the spaces. It removes their own floor, which may disable schedules: both
+ * doors warn with the count the server answers (`schedules_disabled_count`), as every other
+ * default and pin write does, and say nothing at 0.
  *
  * No DOM: a probe captures each hook during a static render (no observer subscribes, so a reset's
  * own `onSuccess` never fires: the test waits on the mutation cache), the typed client's POST is
@@ -13,7 +14,7 @@
 import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { OverridesReset } from "../../components/settings/overrides-pill.tsx";
+import type { OverridesReset } from "../../lib/setting-level.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -31,9 +32,9 @@ const INTEGRATION = "@acme/gmail";
 const AGENT = "@acme/mailer";
 
 let answered = 0;
-const posted: string[] = [];
-const post = spyOn(client, "POST").mockImplementation((async (path: string) => {
-  posted.push(path);
+const posted: unknown[][] = [];
+const post = spyOn(client, "POST").mockImplementation((async (path: string, init: unknown) => {
+  posted.push([path, init]);
   return { data: { schedules_disabled_count: answered }, response: new Response() };
 }) as never);
 const warned = spyOn(toast, "warning").mockImplementation(() => 0);
@@ -60,9 +61,15 @@ async function resetSpaces(useReset: () => OverridesReset, spaceIds: readonly st
   expect(qc.getMutationCache().getAll()[0]!.state.status).toBe("success");
 }
 
+const GMAIL = { scope: "@acme", name: "gmail" };
 const RESETS = [
-  ["the default", () => useResetOrgDefaultSpaces(INTEGRATION), "/default/reset"],
-  ["a pin", () => useResetOrgPinSpaces(INTEGRATION, AGENT), "/pins/{agentPackageId}/reset"],
+  ["the default", () => useResetOrgDefaultSpaces(INTEGRATION), "/default/reset", GMAIL],
+  [
+    "a pin",
+    () => useResetOrgPinSpaces(INTEGRATION, AGENT),
+    "/pins/{agentPackageId}/reset",
+    { ...GMAIL, agentPackageId: AGENT },
+  ],
 ] as const;
 
 beforeEach(() => {
@@ -71,11 +78,16 @@ beforeEach(() => {
 });
 
 describe("returning spaces to the organization's setting", () => {
-  for (const [what, useReset, door] of RESETS) {
-    it(`warns about the schedules a reset of ${what} disabled`, async () => {
+  for (const [what, useReset, door, path] of RESETS) {
+    it(`sends the spaces of a reset of ${what} in one request, and warns about the schedules it disabled`, async () => {
       answered = 2;
       await resetSpaces(useReset, ["spc_a", "spc_b"]);
-      expect(posted).toEqual([`/api/org-integrations/{scope}/{name}${door}`]);
+      expect(posted).toEqual([
+        [
+          `/api/org-integrations/{scope}/{name}${door}`,
+          { params: { path }, body: { space_ids: ["spc_a", "spc_b"] } },
+        ],
+      ]);
       expect(warned).toHaveBeenCalledTimes(1);
       expect(warned.mock.calls[0]![0]).toBe(
         i18nModule.default.t("agents:schedule.disabledUnnamed", { count: 2 }),

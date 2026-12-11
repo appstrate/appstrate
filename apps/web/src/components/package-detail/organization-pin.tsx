@@ -7,7 +7,7 @@ import { ErrorState } from "../page-states";
 import { OverridesPill } from "../settings/overrides-pill";
 import { PinConnectionNames } from "../integration-detail/pin-connection-names";
 import { useOrgIntegrationPin, useResetOrgPinSpaces } from "../../hooks/use-org-integrations";
-import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
+import { PIN_MODE_KEYS, orgPinOf, pinMode } from "../../lib/admin-pin-payload";
 import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
 import { sameSet } from "../../lib/strings";
 
@@ -37,13 +37,7 @@ export function OrganizationPinSummary({
     );
   }
   if (!data) return null;
-  const pin: AdminPinValue | null =
-    data.connection_ids === null
-      ? null
-      : {
-          connection_ids: data.connection_ids,
-          allow_additional_connections: data.allow_additional_connections,
-        };
+  const pin = orgPinOf(data);
   const noConnection = t("integration.admin.pinManagement.noConnection");
   const none = t("integration.admin.orgPin.none");
   const describe = (set: AdminPinValue, missing: string) => {

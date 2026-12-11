@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
@@ -40,6 +39,7 @@ import { OverridesPill } from "../settings/overrides-pill";
 import { ErrorState } from "../page-states";
 import { SelectOrText } from "../settings/select-or-text";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
+import { InheritedBadge } from "./inherited-badge";
 
 /**
  * An integration's default connections — the baseline every consuming agent uses unless a pin
@@ -70,6 +70,7 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
   const { inPersonalSpace } = usePermissions();
   const inForce = useSpaceIntegrationDefault(packageId);
   const own = inForce.data?.level === "space";
+  const inherited = inForce.data?.level === "organization";
   const readsOrganization = own && !inPersonalSpace;
   const organization = useOrgIntegrationDefault(packageId, readsOrganization);
   const { data: connections, isLoading: connectionsLoading } = useIntegrationConnections(packageId);
@@ -79,11 +80,11 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
 
   // Without an authentication method left, the space can neither remove nor replace the
   // organization's default it inherits: there is nothing to show.
-  if (existingOnly && inForce.data?.level === "organization") return null;
+  if (existingOnly && inherited) return null;
 
   const stored: StoredDefault | null = inForce.data ?? null;
   // The organization's default reaching this space: the one in force, or the one its own replaces.
-  const organizationValue = !own
+  const organizationValue = inherited
     ? stored
     : readsOrganization
       ? orgDefaultOf(organization.data)
@@ -117,7 +118,7 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
   return (
     <DefaultForm
       level="space"
-      origin={stored && !own ? "organization" : "space"}
+      origin={inherited ? "organization" : "space"}
       canWrite
       stored={stored}
       loading={inForce.isLoading || connectionsLoading || organization.isLoading}
@@ -128,19 +129,10 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
       connections={connections?.filter((c) => c.shared_here)}
       offersChoice={!organizationValue}
       openPinAgents={openPinAgents}
-      note={
-        stored &&
-        !own && (
-          <Badge variant="secondary" data-testid="org-default-inherited">
-            {t("integration.admin.pinManagement.inherited")}
-          </Badge>
-        )
-      }
+      note={inherited && <InheritedBadge testId="org-default-inherited" />}
       organizationNote={organizationText}
       pending={write.isPending}
-      save={async (value) => {
-        await write.mutateAsync(value);
-      }}
+      save={write.mutateAsync}
     />
   );
 }
@@ -203,9 +195,7 @@ function OrganizationDefault({
         )
       }
       pending={write.isPending}
-      save={async (value) => {
-        await write.mutateAsync(value);
-      }}
+      save={write.mutateAsync}
     />
   );
 }
@@ -277,7 +267,7 @@ function DefaultForm({
   /** In a space setting its own: the organization's value, with « Rétablir » removing the space's own. */
   organizationNote?: string | null;
   pending: boolean;
-  save: (value: StoredDefault | null) => Promise<void>;
+  save: (value: StoredDefault | null) => Promise<unknown>;
 }) {
   const { t } = useTranslation("settings");
   const shared = connections ?? [];
@@ -417,7 +407,6 @@ function DefaultForm({
                 {t(clears)}
               </p>
             )}
-            {/* What only a writer can act on. */}
             {canWrite &&
               (shared.length === 0 ? (
                 <p className="text-muted-foreground text-xs italic">

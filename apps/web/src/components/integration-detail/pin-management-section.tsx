@@ -29,14 +29,7 @@ export function PinManagementSection({
   const { t } = useTranslation(["settings", "common"]);
   const editor = useSpacePinEditor(packageId);
 
-  const columns = usePinColumns({
-    agentName: (pin) => editor.agentName(pin.agent_package_id),
-    pinnable: editor.pinnable,
-    connections: editor.connections,
-    connectionsLoading: editor.connectionsLoading,
-    isDeleting: editor.isDeleting,
-    editor,
-  });
+  const columns = usePinColumns(editor);
 
   if (existingOnly && editor.pins?.length === 0) return null;
 

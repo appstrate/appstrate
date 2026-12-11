@@ -13,7 +13,7 @@
  */
 
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { DataColumn } from "../../data-table.tsx";
@@ -25,6 +25,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const i18nModule = await import("../../../i18n.ts");
 const { $api } = await import("../../../api/client.ts");
 const { render } = await import("../../../test/render.tsx");
+const { findElement } = await import("../../../test/testid-walker.tsx");
 const { ApiError } = await import("../../../api/errors.ts");
 const { spaceStore } = await import("../../../stores/space-store.ts");
 const { usePinColumns } = await import("../pin-columns.tsx");
@@ -174,18 +175,16 @@ function pinColumns(opts: { loaded?: boolean } = {}) {
   let columns: DataColumn<IntegrationPin>[] = [];
   function Probe(): ReactElement | null {
     columns = usePinColumns({
+      level: "space",
       agentName: () => "Ops",
       pinnable: connections ?? [],
       connections,
       connectionsLoading: opts.loaded === false,
       isDeleting: () => false,
-      editor: {
-        level: "space",
-        edit: connections ? (p) => edited.push(p as IntegrationPin) : undefined,
-        add: connections ? () => {} : undefined,
-        override: connections ? () => {} : undefined,
-        remove: (p) => deleted.push(p as IntegrationPin),
-      },
+      edit: connections ? (p) => edited.push(p as IntegrationPin) : undefined,
+      add: connections ? () => {} : undefined,
+      override: connections ? () => {} : undefined,
+      remove: (p) => deleted.push(p as IntegrationPin),
     });
     return null;
   }
@@ -194,18 +193,12 @@ function pinColumns(opts: { loaded?: boolean } = {}) {
 }
 
 /** The props of the first element carrying `testId`, found in an element tree. */
-function propsOf(node: ReactNode, testId: string): Record<string, unknown> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = propsOf(child, testId);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (node.props["data-testid"] === testId) return node.props;
-  return propsOf(node.props.children as ReactNode, testId);
-}
+const propsOf = (node: ReactNode, testId: string) =>
+  findElement(node, (element) => element.props["data-testid"] === testId)?.props;
+
+/** The actions of `row`'s « … » in the pins table. */
+const menuOf = (columns: DataColumn<IntegrationPin>[], row: IntegrationPin) =>
+  (columns[columns.length - 1]!.cell(row) as ReactElement<{ actions: MenuAction[] }>).props.actions;
 
 describe("the pins table", () => {
   it("reads Agent, Connexions and Mode, with no control in its cells", () => {
@@ -235,9 +228,7 @@ describe("the pins table", () => {
   it("holds « Modifier » then « Retirer » in each row's menu, and the mode as plain text", () => {
     const { columns, edited, deleted } = pinColumns();
     expect(columns.find((c) => c.id === "mode")?.control).toBeUndefined();
-    const actions = (
-      columns[columns.length - 1]!.cell(pin()) as ReactElement<{ actions: MenuAction[] }>
-    ).props.actions;
+    const actions = menuOf(columns, pin());
     expect(actions.map((a) => [a.id, a.label, a.destructive === true])).toEqual([
       ["edit-pin", "Modifier les connexions spécifiques", false],
       ["remove-pin", "Retirer les connexions spécifiques", true],
@@ -263,9 +254,7 @@ describe("the pins table", () => {
 
   it("offers no edit until the connections load", () => {
     const { columns } = pinColumns({ loaded: false });
-    const edit = (
-      columns[columns.length - 1]!.cell(pin()) as ReactElement<{ actions: MenuAction[] }>
-    ).props.actions[0]!;
+    const edit = menuOf(columns, pin())[0]!;
     expect(edit).toMatchObject({ id: "edit-pin", disabled: true, onSelect: undefined });
   });
 
@@ -294,22 +283,6 @@ describe("the pins table", () => {
   });
 });
 
-type Element = ReactElement<Record<string, unknown>>;
-
-/** The first element of an element tree `match` accepts. */
-function findIn(node: ReactNode, match: (element: Element) => boolean): Element | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findIn(child, match);
-      if (found) return found;
-    }
-    return undefined;
-  }
-  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
-  if (match(node)) return node;
-  return findIn(node.props.children as ReactNode, match);
-}
-
 interface PinsTable {
   columns: DataColumn<IntegrationPin>[];
   rowAction: (pin: IntegrationPin) => void;
@@ -326,8 +299,8 @@ function sectionOn(stored: IntegrationPin, act?: (table: PinsTable) => void) {
   let acted = false;
   function Probe(): null {
     const tree = PinManagementSection({ packageId: GMAIL });
-    table = findIn(tree, (el) => "rowAction" in el.props)?.props as unknown as PinsTable;
-    form = findIn(tree, (el) => el.type === PinFormModal)?.props;
+    table = findElement(tree, (el) => "rowAction" in el.props)?.props as unknown as PinsTable;
+    form = findElement(tree, (el) => el.type === PinFormModal)?.props;
     if (act && !acted) {
       acted = true;
       act(table);
@@ -337,10 +310,6 @@ function sectionOn(stored: IntegrationPin, act?: (table: PinsTable) => void) {
   renderInSpace(<Probe />, { pins: [stored], connections: [WEB_CONNECTION] });
   return { table: table!, form };
 }
-
-const menuOf = (table: PinsTable, row: IntegrationPin) =>
-  (table.columns[table.columns.length - 1]!.cell(row) as ReactElement<{ actions: MenuAction[] }>)
-    .props.actions;
 
 describe("a pin inherited from the organization, in the pins table", () => {
   const inherited = pin({ level: "organization", allow_additional_connections: true });
@@ -354,7 +323,7 @@ describe("a pin inherited from the organization, in the pins table", () => {
     });
     expect(byRow.form).toMatchObject(own);
     const byMenu = sectionOn(inherited, (table) =>
-      menuOf(table, inherited).find((a) => a.id === "impose")!.onSelect!(),
+      menuOf(table.columns, inherited).find((a) => a.id === "impose")!.onSelect!(),
     );
     expect(byMenu.form).toMatchObject(own);
   });
@@ -362,7 +331,7 @@ describe("a pin inherited from the organization, in the pins table", () => {
   it("offers nothing for an agent not active in the space: no menu, and no row click", () => {
     const inactive = { ...inherited, agent_active: false };
     const { table } = sectionOn(inactive);
-    expect(menuOf(table, inactive).filter((a) => !a.hidden)).toEqual([]);
+    expect(menuOf(table.columns, inactive).filter((a) => !a.hidden)).toEqual([]);
     expect(table.rowActionable(inactive)).toBe(false);
   });
 });
@@ -393,7 +362,7 @@ function formFields(
   const patches: unknown[] = [];
   const element = (
     <PinFormFields
-      level={opts.level}
+      level={opts.level ?? "space"}
       agentFixed={stored !== null}
       agents={[{ agent_package_id: AGENT, display_name: "Ops" }]}
       connections={connections}

@@ -5,8 +5,7 @@ import type { OrgIntegrationDefaultView, OrgIntegrationPinView } from "@appstrat
 import { $api, client } from "../api/client";
 import { nullOn404 } from "../api/errors";
 import { orgIntegrationRequest, orgPinRequest } from "../lib/org-integration-requests";
-import { spacesResetBody } from "../lib/setting-level";
-import type { OverridesReset } from "../components/settings/overrides-pill";
+import { spacesResetBody, type OverridesReset } from "../lib/setting-level";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { warnSchedulesDisabled } from "./use-schedules";
@@ -57,22 +56,6 @@ export function useOrgIntegrationDefault(integrationId: string, enabled = true) 
   });
 }
 
-/** Removes the organization's pin of an agent: the team spaces it held fall back to their own rules. */
-export function useDeleteOrgIntegrationPin(integrationId: string) {
-  const qc = useQueryClient();
-  const mutation = $api.useMutation("delete", PIN, {
-    onSuccess: ({ schedules_disabled_count: disabledCount }) => {
-      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
-      void invalidateIntegrationQueries(qc);
-    },
-  });
-  return {
-    isPending: mutation.isPending,
-    remove: (agentPackageId: string, onSuccess: () => void) =>
-      mutation.mutate(orgPinRequest(integrationId, agentPackageId), { onSuccess }),
-  };
-}
-
 /**
  * Returns spaces to the organization's value through `post`, one request (whole or nothing), and
  * says how many schedules the spaces' own removed floors disabled. The answer is the
@@ -93,7 +76,6 @@ function useSpacesReset<View>(
     },
   });
   return {
-    isPending: mutation.isPending,
     pendingIds: mutation.isPending ? (mutation.variables ?? []) : null,
     reset: (spaceIds, onSuccess) => mutation.mutate(spaceIds, { onSuccess }),
   };

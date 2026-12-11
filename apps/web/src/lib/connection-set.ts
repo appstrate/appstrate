@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
+import type { SpaceIntegrationDefault } from "@appstrate/shared-types";
 import type { IntegrationConnection } from "../hooks/use-integrations";
 import type { RunOverridesValue } from "./schedule-payload";
 import { sameSet } from "./strings";
@@ -79,10 +80,7 @@ export function connectionSetToSave(input: {
 }
 
 /** An integration's stored default, at either level: its set, and whether it is imposed. */
-export interface StoredDefault {
-  connection_ids: string[];
-  enforce: boolean;
-}
+export type StoredDefault = Pick<SpaceIntegrationDefault, "connection_ids" | "enforce">;
 
 /** The organization's default in its read (`connection_ids: null`: none), `null` too while the read is not there. */
 export function orgDefaultOf(
@@ -110,7 +108,7 @@ export function defaultDraft(stored: StoredDefault | null): DefaultDraft {
  * draft (`discard`), which saved would write it back. A refusal keeps the draft (it is toasted).
  */
 export function restoreDefault(
-  save: (value: null) => Promise<void>,
+  save: (value: null) => Promise<unknown>,
   discard: () => void,
 ): Promise<void> {
   return save(null).then(discard, () => {});

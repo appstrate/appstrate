@@ -18,17 +18,10 @@ import {
   overrideRows,
   resetAll,
   type OverrideRow,
+  type OverridesReset,
   type ResetTarget,
   type SpaceValueOverride,
 } from "../../lib/setting-level";
-
-/** How the pill returns spaces to the organization's value. */
-export interface OverridesReset {
-  /** The spaces of the reset in flight, null while idle. */
-  pendingIds: readonly string[] | null;
-  isPending: boolean;
-  reset: (spaceIds: readonly string[], onSuccess?: () => void) => void;
-}
 
 /** {@link OverridesPill} of one organization setting of `packageId`, reset by `POST …/settings/reset`. */
 export function SettingOverridesPill({
@@ -36,17 +29,8 @@ export function SettingOverridesPill({
   target,
   ...pill
 }: Omit<OverridesPillProps<unknown>, "reset"> & { packageId: string; target: ResetTarget }) {
-  const reset = useResetOrgPackageSettings(packageId, pill.type);
-  return (
-    <OverridesPill
-      {...pill}
-      reset={{
-        pendingIds: reset.pendingIds,
-        isPending: reset.isPending,
-        reset: (spaceIds, onSuccess) => reset.reset(target, spaceIds, onSuccess),
-      }}
-    />
-  );
+  const reset = useResetOrgPackageSettings(packageId, pill.type, target);
+  return <OverridesPill {...pill} reset={reset} />;
 }
 
 interface OverridesPillProps<T> {
@@ -120,7 +104,7 @@ export function OverridesPill<T>({
           title={t("levelOverrides.resetAllTitle", { count: all.ids.length })}
           description={all.description}
           confirmLabel={t("levelOverrides.reset")}
-          isPending={reset.isPending}
+          isPending={reset.pendingIds !== null}
         />
       )}
     </>

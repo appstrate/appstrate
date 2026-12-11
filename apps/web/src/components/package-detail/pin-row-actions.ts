@@ -3,7 +3,7 @@
 import { Pencil, Pin, PinOff } from "lucide-react";
 import type { MenuAction } from "../../lib/menu-action";
 import type { SettingLevel } from "../../lib/setting-level";
-import type { EditorPin } from "../integration-detail/use-pin-editor";
+import type { EditorPin } from "../integration-detail/pin-editor";
 
 interface PinActionsEditor {
   level: SettingLevel;

@@ -25,10 +25,10 @@ import {
   type PinMode,
 } from "../../lib/admin-pin-payload";
 
-/** A stored admin pin, the space's (with its agent's activity there) or the organization's. */
-export type StoredPin = Pick<
+/** A stored admin pin: a space's (its own, or the organization's it inherits), or the organization's. */
+export type EditorPin = Pick<
   IntegrationPin,
-  "agent_package_id" | "connection_ids" | "allow_additional_connections"
+  "agent_package_id" | "connection_ids" | "allow_additional_connections" | "level"
 > &
   Partial<Pick<IntegrationPin, "agent_active">>;
 
@@ -63,9 +63,9 @@ const LEVEL_KEYS = {
 
 export interface PinForm {
   /** The pin edited, `null` for a new one. */
-  pin: StoredPin | null;
+  pin: EditorPin | null;
   /** A new pin's starting set: the organization's a space replaces with its own. */
-  prefill?: StoredPin;
+  prefill?: EditorPin;
   /** The agent of the pin edited, the one a new pin is for, or the agents without a pin. */
   agents: ConsumingAgentSummary[];
   /** A new pin's agent, fixed by the screen that opened the form (the agent's own page). */
@@ -81,14 +81,14 @@ export interface PinForm {
 export function PinDeleteConfirm({
   pin,
   agent,
-  level = "space",
+  level,
   isPending,
   onClose,
   onConfirm,
 }: {
-  pin: StoredPin;
+  pin: EditorPin;
   agent: string;
-  level?: SettingLevel;
+  level: SettingLevel;
   isPending: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -117,8 +117,7 @@ export function PinDeleteConfirm({
 
 interface PinFormProps extends PinForm {
   packageId: string;
-  /** Where the pin is written: the working space (default), or the organization. */
-  level?: SettingLevel;
+  level: SettingLevel;
   /** The connections the pin may name: shared into the space, or with every team space. */
   connections: PinnableConnection[];
   enforcedDefault: boolean;
@@ -128,7 +127,7 @@ interface PinFormProps extends PinForm {
 /** Adds or edits one pin: its agent, its set, its mode; one PUT on submit. */
 export function PinFormModal({
   packageId,
-  level = "space",
+  level,
   pin,
   prefill,
   agents,
@@ -200,7 +199,7 @@ export function PinFormModal({
 
 /** The fields, without the dialog chrome (a dialog renders nothing without a DOM). */
 export function PinFormFields({
-  level = "space",
+  level,
   agentFixed,
   agents,
   connections,
@@ -209,7 +208,7 @@ export function PinFormFields({
   verdict,
   onChange,
 }: {
-  level?: SettingLevel;
+  level: SettingLevel;
   /** An edited pin keeps its agent (another agent is another pin), and the agent's page pins that agent. */
   agentFixed: boolean;
   agents: PinForm["agents"];
