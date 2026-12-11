@@ -429,12 +429,18 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     writes the additions only: an imposed id is never part of an override or a member pin, and
     unticking every addition means « no addition » (`null` for the member's pin, `[]` in an
     override), never « no connection »;
-  - the sets an admin imposes on an integration page (the space default and the agents' specific
+  - the sets an admin imposes on an integration page (the default and the agents' specific
     connections): `ConnectionCheckboxList` (`integration-detail/connection-checkbox-list.tsx`, the
     shared connections, capped, a stored member no longer shared listed as « Connexion
-    indisponible »: ticked it can be unticked, never ticked again). The space default
-    (`OrgDefaultSection`) lists it beside its usage select (an empty set is « no default », which
-    the select says), the set and its enforcement mode saved together by the section's save bar.
+    indisponible »: ticked it can be unticked, never ticked again). The default
+    (`OrgDefaultSection`, one editor at the reader's level) lists it beside its usage select (an
+    empty set is « no default », which the select says), the set and its enforcement mode saved
+    together by the section's save bar. In « Tous les espaces » it is the organization's (the
+    connections shared with every team space), the team spaces setting their own in the overrides
+    pill, reset through `…/default/reset`; in a team space the organization's reads « Hérité de
+    l’organisation » until edited (no « choisie par l’utilisateur »: the space cannot leave it but
+    by its own), and the space's own says « Organisation : X · Rétablir »; a personal space has its
+    own alone.
     The **specific connections per agent** (`PinManagementSection`) are a read-only `DataTable`
     (Agent, Connexions, Mode in words) whose « … » holds the agent's Connexions rows' actions
     (`pinRowActions`, below), a click on the row opening what its menu opens (`openPin`: nothing

@@ -18,13 +18,14 @@ import { PinManagementSection } from "./pin-management-section";
 
 /**
  * Paramètres › Règles de connexion: who may create a connection, the permission sets proposed
- * when one is created (`scopeSets`), the space's default and the per-agent exceptions. Set by a
- * configurer.
+ * when one is created (`scopeSets`), the default connections and the per-agent exceptions. Set by
+ * a configurer.
  *
- * In « Tous les espaces » who may create a connection is the organization's (it holds in every
- * space, which cannot lift it); one sentence says the default is set in each space and an agent's
- * specific connections in its settings, for the organization. `existingOnly` (no authentication method left): the default and the
- * exceptions show only what is stored, so a configurer can still remove it.
+ * In « Tous les espaces » who may create a connection and the default connections are the
+ * organization's (the block holds in every space, which cannot lift it; the default in every team
+ * space without its own); one sentence says an agent's specific connections are set, for the
+ * organization, in its settings. `existingOnly` (no authentication method left): the default and
+ * the exceptions show only what is stored, so a configurer can still remove it.
  */
 export function AccessRulesSection({
   packageId,
@@ -52,15 +53,13 @@ export function AccessRulesSection({
         <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
       )}
       {scopeSets}
+      <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
       {atOrg ? (
-        <p className="text-muted-foreground text-sm" data-testid="connection-rules-per-space">
-          {t("integration.config.connectionRulesPerSpace")}
+        <p className="text-muted-foreground text-sm" data-testid="agent-connections-per-agent">
+          {t("integration.config.agentConnectionsInAgentSettings")}
         </p>
       ) : (
-        <>
-          <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
-          <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
-        </>
+        <PinManagementSection packageId={packageId} existingOnly={existingOnly} />
       )}
     </div>
   );

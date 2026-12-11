@@ -14,10 +14,7 @@ import {
   useIntegrationOrgDefault,
   useDeleteIntegrationPin,
 } from "../../hooks/use-integrations";
-import {
-  useDeleteOrgIntegrationPin,
-  useOrgIntegrationPin,
-} from "../../hooks/use-org-integration-pins";
+import { useDeleteOrgIntegrationPin, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
 import type { SettingLevel } from "../../lib/setting-level";
 import { PinDeleteConfirm, PinFormModal, type PinForm, type StoredPin } from "./pin-editor";
 import type { PinnableConnection } from "./connection-checkbox-list";

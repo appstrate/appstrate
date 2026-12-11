@@ -78,6 +78,36 @@ export function connectionSetToSave(input: {
   return unchanged ? undefined : value;
 }
 
+/** An integration's default as its editor holds it: members choose (none), soft, or enforced. */
+export interface DefaultDraft {
+  connection_ids: string[];
+  mode: "choice" | "default" | "forced";
+}
+
+/** The draft a stored default (`null`: none) opens. */
+export function defaultDraft(
+  stored: { connection_ids: string[]; enforce: boolean } | null,
+): DefaultDraft {
+  if (!stored) return { connection_ids: [], mode: "choice" };
+  return { connection_ids: stored.connection_ids, mode: stored.enforce ? "forced" : "default" };
+}
+
+/** Two defaults binding the same: the same set (any order), enforced alike. */
+export function sameDefault(
+  a: { connection_ids: readonly string[]; enforce: boolean },
+  b: { connection_ids: readonly string[]; enforce: boolean } | null,
+): boolean {
+  return b !== null && a.enforce === b.enforce && sameSet(a.connection_ids, b.connection_ids);
+}
+
+/** The default a draft writes (the PUT body), `null` for none: « choice », or no connection ticked. */
+export function defaultToSave(
+  draft: DefaultDraft,
+): { connection_ids: string[]; enforce: boolean } | null {
+  if (draft.mode === "choice" || draft.connection_ids.length === 0) return null;
+  return { connection_ids: [...draft.connection_ids], enforce: draft.mode === "forced" };
+}
+
 /**
  * What the connection picker's « Enregistrer » writes for its ticks: a member's pin
  * (`overrideMode` false) or a schedule's override (true). Under an imposed set (`imposedIds`: an

@@ -23,7 +23,7 @@ import {
 } from "../../lib/setting-level";
 
 /** How the pill returns spaces to the organization's value. */
-interface OverridesReset {
+export interface OverridesReset {
   /** The spaces of the reset in flight, null while idle. */
   pendingIds: readonly string[] | null;
   isPending: boolean;

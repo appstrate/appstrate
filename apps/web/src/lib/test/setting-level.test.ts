@@ -22,6 +22,7 @@ import {
   resetAll,
   resetBody,
   spaceModelBody,
+  spacesResetBody,
 } from "../setting-level";
 
 await i18nReady;
@@ -144,6 +145,12 @@ describe("resetBody", () => {
       field: "city",
       space_ids: ["spc_v"],
     });
+  });
+});
+
+describe("spacesResetBody", () => {
+  it("sends the spaces alone: an integration's default or an agent's pin names no setting", () => {
+    expect(spacesResetBody(["spc_v", "spc_m"])).toEqual({ space_ids: ["spc_v", "spc_m"] });
   });
 });
 

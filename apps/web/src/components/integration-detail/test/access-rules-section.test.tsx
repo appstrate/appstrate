@@ -3,10 +3,10 @@
 /**
  * Paramètres › Règles de connexion: who may create connections is the integration's
  * `block_user_connections` switch alone (an enforced space default does not lock it), beside the
- * permission sets, the space default and the per-agent exceptions. A block the organization set
- * holds in the space; in « Tous les espaces » the switch is the organization's, and the default
- * and the exceptions are only said to be set in each space, with a pill counting the spaces that
- * block on their own while the organization does not.
+ * permission sets, the default connections and the per-agent exceptions. A block the organization
+ * set holds in the space; in « Tous les espaces » the switch and the default are the
+ * organization's, the exceptions only said to be set in each agent's settings, with a pill
+ * counting the spaces that block on their own while the organization does not.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -57,7 +57,18 @@ function renderSection(
         header: { "X-Org-Id": ORG_ID, "X-Space-Id": SPACE_ID },
       },
     }).queryKey,
-    { integration_id: INTEGRATION, connection_ids: ["conn_1"], enforce: true },
+    {
+      integration_package_id: INTEGRATION,
+      connection_ids: ["conn_1"],
+      enforce: true,
+      level: "space",
+    },
+  );
+  queryClient.setQueryData(
+    $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/default", {
+      params: { path: { scope: "@acme", name: "gmail" }, header: { "X-Org-Id": ORG_ID } },
+    }).queryKey,
+    { connection_ids: null, enforce: false, overrides: [], connections: [] },
   );
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/org-packages/{scope}/{name}/settings", {
@@ -155,11 +166,11 @@ describe("an organization's block", () => {
   });
 });
 
-describe("the connection rules of each space", () => {
-  it("are one sentence in « Tous les espaces »: no default, no exceptions to pick", () => {
+describe("the connection rules in « Tous les espaces »", () => {
+  it("hold the organization's default, and one sentence sending the exceptions to each agent", () => {
     const html = renderSection(false, undefined, { overview: true });
-    expect(html).toContain(t("integration.config.connectionRulesPerSpace"));
-    expect(html).not.toContain('data-testid="org-default-section"');
+    expect(html).toContain('data-testid="org-default-section"');
+    expect(html).toContain(t("integration.config.agentConnectionsInAgentSettings"));
     expect(html).not.toContain('data-testid="pin-management-section"');
   });
 });

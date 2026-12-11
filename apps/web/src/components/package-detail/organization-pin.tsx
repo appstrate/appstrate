@@ -6,7 +6,7 @@ import type { AdminPinValue } from "@appstrate/shared-types";
 import { ErrorState } from "../page-states";
 import { OverridesPill } from "../settings/overrides-pill";
 import { PinConnectionNames } from "../integration-detail/pin-connection-names";
-import { useOrgIntegrationPin, useResetSpacePins } from "../../hooks/use-org-integration-pins";
+import { useOrgIntegrationPin, useResetOrgPinSpaces } from "../../hooks/use-org-integrations";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
 import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
 import { sameSet } from "../../lib/strings";
@@ -14,7 +14,7 @@ import { sameSet } from "../../lib/strings";
 /**
  * Under an integration of the agent in « Tous les espaces »: the connections the organization
  * imposes in every team space without its own (or none), whether members may add theirs, and the
- * spaces setting their own, each returned to the organization's by deleting it there. Unreadable
+ * spaces setting their own, returned to the organization's by its reset door. Unreadable
  * (404: the reader reads the integration in none of their team spaces), it says so.
  */
 export function OrganizationPinSummary({
@@ -26,7 +26,7 @@ export function OrganizationPinSummary({
 }) {
   const { t } = useTranslation("settings");
   const { data, isLoading, error } = useOrgIntegrationPin(integrationId, agentPackageId);
-  const reset = useResetSpacePins(integrationId, agentPackageId);
+  const reset = useResetOrgPinSpaces(integrationId, agentPackageId);
   if (isLoading) return <Skeleton className="h-5 w-40" />;
   if (error) return <ErrorState error={error} compact />;
   if (data === null) {

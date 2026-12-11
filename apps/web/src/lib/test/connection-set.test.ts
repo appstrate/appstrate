@@ -12,7 +12,10 @@ import {
   toggleCapped,
   keepAvailable,
   connectionSetToSave,
+  defaultDraft,
+  defaultToSave,
   pickerSetToSave,
+  sameDefault,
   imposedThenAdded,
   placeCreatedConnection,
   shownConnectionPick,
@@ -334,5 +337,37 @@ describe("withDeclaredConnections", () => {
 
   it("keeps every key while the declared set is unknown", () => {
     expect(withDeclaredConnections(overrides, undefined)).toBe(overrides);
+  });
+});
+
+describe("an integration's default", () => {
+  it("opens « choice » without one, else its set in its mode", () => {
+    expect(defaultDraft(null)).toEqual({ connection_ids: [], mode: "choice" });
+    expect(defaultDraft({ connection_ids: ["a"], enforce: true })).toEqual({
+      connection_ids: ["a"],
+      mode: "forced",
+    });
+    expect(defaultDraft({ connection_ids: ["a"], enforce: false }).mode).toBe("default");
+  });
+
+  it("writes the set with its enforcement, or nothing under « choice » or with no connection", () => {
+    expect(defaultToSave({ connection_ids: ["a", "b"], mode: "forced" })).toEqual({
+      connection_ids: ["a", "b"],
+      enforce: true,
+    });
+    expect(defaultToSave({ connection_ids: ["a"], mode: "default" })).toEqual({
+      connection_ids: ["a"],
+      enforce: false,
+    });
+    expect(defaultToSave({ connection_ids: ["a"], mode: "choice" })).toBeNull();
+    expect(defaultToSave({ connection_ids: [], mode: "forced" })).toBeNull();
+  });
+
+  it("binds the same when the set (in any order) and the enforcement match", () => {
+    const value = { connection_ids: ["a", "b"], enforce: true };
+    expect(sameDefault(value, { connection_ids: ["b", "a"], enforce: true })).toBe(true);
+    expect(sameDefault(value, { connection_ids: ["a", "b"], enforce: false })).toBe(false);
+    expect(sameDefault(value, { connection_ids: ["a"], enforce: true })).toBe(false);
+    expect(sameDefault(value, null)).toBe(false);
   });
 });

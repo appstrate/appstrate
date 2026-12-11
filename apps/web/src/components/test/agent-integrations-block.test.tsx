@@ -28,14 +28,13 @@ const { orgStore } = await import("../../stores/org-store.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api, client } = await import("../../api/client.ts");
 const { useUpsertAdminPin } = await import("../../hooks/use-integrations.ts");
-const { useResetSpacePins } = await import("../../hooks/use-org-integration-pins.ts");
+const { useResetOrgPinSpaces } = await import("../../hooks/use-org-integrations.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { ACROSS_SPACES, packageKeys } = await import("../../lib/query-keys.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
-const { toast } = await import("sonner");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
@@ -983,54 +982,23 @@ describe("the organization's pin writes", () => {
     }
   });
 
-  it("« Rétablir » warns of the schedules disabled where it worked, then fails on the first refusal", async () => {
-    const refusal = new ApiError("forbidden", "no", 403);
-    const del = spyOn(client, "DELETE")
-      .mockResolvedValueOnce({ data: { schedules_disabled_count: 2 } })
-      .mockRejectedValueOnce(refusal)
-      .mockRejectedValueOnce(new ApiError("forbidden", "later", 403))
-      .mockResolvedValueOnce({ data: { schedules_disabled_count: 1 } });
-    const warning = spyOn(toast, "warning");
-    const qc = new QueryClient();
+  it("« Rétablir » sends the chosen spaces to the organization's reset door, in one request", async () => {
+    const post = spyOn(client, "POST").mockResolvedValue({ data: {} });
     try {
-      const reset = captured(() => useResetSpacePins(GMAIL, AGENT), qc);
-      reset.reset(["spc_b", "spc_c", "spc_d", "spc_e"]);
-      const settled = () => qc.getMutationCache().getAll()[0]?.state.status === "error";
-      await waitFor(settled);
-      // Every space is asked, the refusals in the middle included.
-      expect(del.mock.calls).toHaveLength(4);
-      expect(warning.mock.calls).toEqual([
-        [i18n.t("agents:schedule.disabledUnnamed", { count: 3 })],
-      ]);
-      expect(qc.getMutationCache().getAll()[0]?.state.error).toBe(refusal);
-    } finally {
-      del.mockRestore();
-      warning.mockRestore();
-    }
-  });
-
-  it("« Rétablir » deletes each space's own pin, sent in that space", async () => {
-    const del = spyOn(client, "DELETE").mockResolvedValue({
-      data: { schedules_disabled_count: 0 },
-    });
-    try {
-      const reset = captured(() => useResetSpacePins(GMAIL, AGENT));
-      // Rendered without a DOM, the observer is not subscribed: a mutate callback never fires.
+      const reset = captured(() => useResetOrgPinSpaces(GMAIL, AGENT));
       reset.reset(["spc_b", "spc_c"]);
-      await waitFor(() => del.mock.calls.length === 2);
-      const params = { path: { packageId: GMAIL, agentPackageId: AGENT } };
-      expect(del.mock.calls).toEqual([
+      await waitFor(() => post.mock.calls.length === 1);
+      expect(post.mock.calls).toEqual([
         [
-          "/api/integrations/{packageId}/pins/{agentPackageId}",
-          { params, headers: { "X-Space-Id": "spc_b" } },
-        ],
-        [
-          "/api/integrations/{packageId}/pins/{agentPackageId}",
-          { params, headers: { "X-Space-Id": "spc_c" } },
+          "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset",
+          {
+            params: { path: { scope: "@acme", name: "gmail", agentPackageId: AGENT } },
+            body: { space_ids: ["spc_b", "spc_c"] },
+          },
         ],
       ] as never);
     } finally {
-      del.mockRestore();
+      post.mockRestore();
     }
   });
 });

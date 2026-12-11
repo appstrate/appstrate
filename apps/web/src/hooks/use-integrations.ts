@@ -26,7 +26,7 @@ import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
 import type { ReachAccess } from "../lib/reach-axes";
-import { orgPinRequest } from "../lib/org-pin-requests";
+import { orgIntegrationRequest, orgPinRequest } from "../lib/org-integration-requests";
 import type { SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 
@@ -86,8 +86,9 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
-        // The organization's pin lists the spaces whose own pin replaces it.
+        // The organization's pin and default list the spaces whose own replaces them.
         path === "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}" ||
+        path === "/api/org-integrations/{scope}/{name}/default" ||
         path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
@@ -863,6 +864,7 @@ export function useDeleteIntegrationPin() {
 
 // ─── Org default connection (cross-agent governance) ───────────────────────
 
+/** The default in force in the working space: its own, or the organization's (`level`). */
 export function useIntegrationOrgDefault(packageId: string | undefined) {
   const scope = useSpaceReadScope("integrations:read");
   return $api.useQuery(
@@ -879,24 +881,29 @@ export function useIntegrationOrgDefault(packageId: string | undefined) {
   );
 }
 
-export function useUpsertIntegrationOrgDefault() {
+/**
+ * Writes the default of `packageId` at `level` — the WHOLE set, which replaces it — or removes it
+ * (`null`): the working space's own, or the organization's.
+ */
+export function useSaveIntegrationDefault(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
-  // The body is the WHOLE default set — this write replaces it.
-  return $api.useMutation("put", "/api/integrations/{packageId}/default", {
-    onSuccess: ({ schedules_disabled_count: disabledCount }) => {
-      // An enforced default turned soft disables the schedules whose overrides only narrowed it.
-      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
-      // Agent-page picker verdicts depend on the org default.
-      void invalidateIntegrationQueries(qc);
+  return useMutation({
+    mutationFn: async (body: { connection_ids: string[]; enforce: boolean } | null) => {
+      if (level === "organization") {
+        const path = "/api/org-integrations/{scope}/{name}/default";
+        const init = orgIntegrationRequest(packageId);
+        return (await (body ? client.PUT(path, { ...init, body }) : client.DELETE(path, init)))
+          .data;
+      }
+      const path = "/api/integrations/{packageId}/default";
+      const init = { params: { path: { packageId } } };
+      return (await (body ? client.PUT(path, { ...init, body }) : client.DELETE(path, init))).data;
     },
-  });
-}
-
-export function useDeleteIntegrationOrgDefault() {
-  const qc = useQueryClient();
-  return $api.useMutation("delete", "/api/integrations/{packageId}/default", {
-    onSuccess: ({ schedules_disabled_count: disabledCount }) => {
+    onSuccess: (answer) => {
+      // An enforced default turned soft, or removed, disables the schedules that only narrowed it.
+      const disabledCount = answer?.schedules_disabled_count ?? 0;
       if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
+      // Agent-page picker verdicts depend on the default.
       void invalidateIntegrationQueries(qc);
     },
   });

@@ -65,7 +65,12 @@ export type ResetTarget =
 
 /** `POST …/settings/reset`: `target` in `spaceIds`, `field` only for an input value. */
 export function resetBody(target: ResetTarget, spaceIds: readonly string[]): ResetBody {
-  return { ...target, space_ids: [...spaceIds] };
+  return { ...target, ...spacesResetBody(spaceIds) };
+}
+
+/** `POST …/default/reset` and `…/pins/{agentPackageId}/reset` of an integration: the spaces alone. */
+export function spacesResetBody(spaceIds: readonly string[]): { space_ids: string[] } {
+  return { space_ids: [...spaceIds] };
 }
 
 /** One space of the overrides popover: its value as its setting names values, and what it may do. */
