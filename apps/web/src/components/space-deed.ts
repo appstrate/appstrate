@@ -9,7 +9,7 @@
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { usePageSpaceReason } from "../hooks/use-role-refusal";
-import type { useSpaceAction } from "../hooks/use-space-action";
+import type { SpaceAct, useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
 
@@ -29,10 +29,7 @@ export interface SpaceDeed {
 }
 
 /** `useSpaceAction`'s verdict as a deed: `act` performed in the space the action enters. */
-export function deedOfAction(
-  action: ReturnType<typeof useSpaceAction>,
-  act: () => void,
-): SpaceDeed {
+export function deedOfAction(action: ReturnType<typeof useSpaceAction>, act: SpaceAct): SpaceDeed {
   return {
     offered: action.offered,
     disabled: !action.ready,

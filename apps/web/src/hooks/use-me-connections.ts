@@ -9,10 +9,17 @@ import { connectionCounter } from "../lib/connection-count";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useCurrentOrgId } from "./use-org";
 import { invalidateSchedules } from "./use-schedules";
+import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 
-/** The caller's connections across every org/space, grouped by source package (no header context). */
+/**
+ * The caller's connections across every org/space, grouped by source package. A page of a previewed
+ * organization reads them as the persona, the Account frame as the reader: two keys
+ * (`personaInit`), so neither is ever served the other's answer.
+ */
 export function useMyConnections(enabled = true) {
-  return $api.useQuery("get", "/api/me/connections", {}, { enabled, select: (e) => e.data });
+  const orgId = useCurrentOrgId();
+  const init = personaInit(orgId, useViewAsHeaderFor(orgId));
+  return $api.useQuery("get", "/api/me/connections", init, { enabled, select: (e) => e.data });
 }
 
 /**

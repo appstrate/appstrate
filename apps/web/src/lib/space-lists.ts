@@ -6,11 +6,31 @@
  */
 
 import { chatActsIn } from "@appstrate/core/chat-contract";
+import { ALL_SPACES, type StudioSpace } from "./addresses";
 import { grantsRoute, ROUTE_ACCESS, type RoutePath } from "./route-access";
 
 /** Only `member` access enters: scoping to a listed `access: "none"` space 403s every request. */
 export function isSpaceEnterable(space: { access: string }): boolean {
   return space.access === "member";
+}
+
+/** What the Studio scope gate answers on an address's space segment. */
+export type StudioScopeVerdict = "accepted" | "pending" | "refused";
+
+/**
+ * The Studio scope gate's verdict (`SpaceScopeGate`), and the only scope the Work frame remembers:
+ * a segment the grammar refuses (`null`) is refused, `all` always opens, a space once the listing
+ * shows it enterable; `failed`, the listing's read failed.
+ */
+export function studioScopeVerdict(
+  space: StudioSpace | null,
+  spaces: readonly { id: string; access: string }[] | undefined,
+  failed: boolean,
+): StudioScopeVerdict {
+  if (space === null) return "refused";
+  if (space === ALL_SPACES) return "accepted";
+  if (!spaces) return failed ? "refused" : "pending";
+  return spaces.some((s) => s.id === space && isSpaceEnterable(s)) ? "accepted" : "refused";
 }
 
 /** A route its permissions open, which a space's permission set can therefore admit. */

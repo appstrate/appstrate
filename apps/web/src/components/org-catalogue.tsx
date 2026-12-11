@@ -13,22 +13,22 @@
  * A row opens the package's sheet (`/o/<org>/packages/…`), the organization's page of the package,
  * not a Studio page: a Studio address is in one space, and the catalogue is the organization's.
  *
- * It names no space of its own: nothing is « here » (`useHereSpaceId`), its lists span the
- * reader's spaces, and every deed names its space: « Ajouter » and the bulk activation are split
- * buttons with a choice of space (`useCatalogueSpace`), the request naming the one chosen.
+ * It names no space of its own and reads none from the scope the reader last worked in: nothing is
+ * « here » (`useHereSpaceId`), its lists span the reader's spaces, a card's one deed is « Gérer
+ * l'accès… », which decides every space at once, and the table's bulk activation installs into the
+ * space the reader picks (`useCatalogueSpace`), the request naming it.
  */
-import { PendingButton } from "@/components/app-ui/pending-button";
 import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId } from "../hooks/use-overview-mode";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
-import { SpacePicker } from "./page-space-picker";
+import { catalogueBulkTarget } from "../lib/catalogue-space";
+import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import type { CatalogueActs } from "./catalogue-row";
@@ -47,13 +47,7 @@ import {
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../hooks/use-library";
-import {
-  activationGate,
-  audienceActivation,
-  catalogueAdd,
-  catalogueRowOpens,
-  type AddedThroughAudience,
-} from "../lib/catalogue-gates";
+import { activationGate, catalogueAdd, catalogueRowOpens } from "../lib/catalogue-gates";
 import {
   cataloguePlacement,
   detailSpace,
@@ -68,8 +62,7 @@ import { IntegrationSourceLabel } from "./integration-source-label";
 import { CollectionTabs } from "./detail-tabs";
 import type { CardItem } from "../lib/package-card-item";
 import { PackageCardSkeleton } from "./package-card";
-import { CatalogueAddButton } from "./catalogue-add-button";
-import { catalogueAddDraws, type AddState } from "../lib/catalogue-add";
+import { CatalogueCardAccess } from "./catalogue-card-access";
 import { PackageCollection } from "./package-collection";
 import { usePackageNameColumn } from "./package-columns";
 import { useColumnVisibility } from "../stores/column-visibility-store";
@@ -115,11 +108,8 @@ export function OrgCatalogue({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the catalogue claims no space; the « Par espace » map names the space of every state.
-  // What it adds to is the space chosen on the page (`into`), never a default of the request: none
-  // for a reader working across « Tous les espaces » (`catalogueSpaceId`).
   const spaceId = useHereSpaceId();
   const into = useCatalogueSpace(active);
-  const addSpaceId = into.spaceId;
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const activate = useSetPackageActive();
@@ -207,20 +197,19 @@ export function OrgCatalogue({
     return !!placement && !placement.unplaced;
   });
   const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
-  /** Runs in the space « Ajouter » acts in: its placement there is switched on. */
-  const runsInAddSpace = (item: Pick<CardItem, "id">) => {
-    const placement = placementById.get(item.id);
-    return !!placement && !!addSpaceId && placementIn(placement, addSpaceId) === "active";
-  };
-  /** « Ajouter » in the chosen space, by `catalogueAdd`: `null` once it runs there or with no space. */
-  const addOf = (item: CardItem) => {
+  /**
+   * The bulk activation switches a row on in `target` only where it is not running there and
+   * `catalogueAdd` says « activate »: a package whose activation asks « Accès » is decided there.
+   */
+  const canActivateIn = (item: Pick<CardItem, "id">, target: string) => {
     const row = rowOf(item);
-    return row && addSpaceId && !runsInAddSpace(item) ? catalogueAdd(row, addSpaceId) : null;
+    const placement = placementById.get(item.id);
+    if (!row || !placement || placementIn(placement, target) === "active") return false;
+    return catalogueAdd(row, target) === "activate";
   };
-  /** A row joins a bulk activation only when « Ajouter » switches it on: « Accès » asks one at a time. */
-  const canActivate = (item: CardItem) => addOf(item) === "activate";
-  const addStateOf = (item: CardItem) =>
-    runsInAddSpace(item) ? "added" : addOf(item) ? "addable" : null;
+  /** A row may be ticked when some space the reader may install into would switch it on. */
+  const canActivate = (item: CardItem) =>
+    into.spaces.some((space) => canActivateIn(item, space.id));
   const deedsOfRow = useCatalogueDeeds();
 
   const deedsOf = (item: Pick<CardItem, "id">) => {
@@ -243,18 +232,7 @@ export function OrgCatalogue({
       : undefined,
   );
   const accessRow = access.target;
-  // Set by « Ajouter » only: any other opening of « Accès » edits the access alone.
-  const [addedThroughAudience, setAddedThroughAudience] = useState<AddedThroughAudience | null>(
-    null,
-  );
-  const openAccess = (packageId: string, addingIn: string | null = null) => {
-    setAddedThroughAudience(addingIn ? { packageId, spaceId: addingIn } : null);
-    access.open(packageId);
-  };
-  const closeAccess = () => {
-    setAddedThroughAudience(null);
-    access.close();
-  };
+  const openAccess = (packageId: string) => access.open(packageId);
   const [removing, setRemoving] = useState<RemovalTarget | null>(null);
   // « Retirer » acts in the current space only (`revokeHere`).
   const revokeHere = (item: CardItem) => {
@@ -323,30 +301,23 @@ export function OrgCatalogue({
     // Only the placement in the space on screen: another space's share says nothing here.
     const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
     const sourceKind = item.source_kind ?? undefined;
-    const addState: AddState = addSpaceId
-      ? { space: addStateOf(row) }
-      : { active: !!placement && placement.activeIn.length > 0 };
+    const runsSomewhere = !!placement && placement.activeIn.length > 0;
     const canOpenAudience = deedsOfRow(item).audience;
     return {
       ...row,
       icon,
       // The deed sits in the footer row, at the card's end as « … » sits at the row's end in the
-      // table: beside the title it took the width the name and the description need.
-      actions: catalogueAddDraws(addState, canOpenAudience) ? (
-        <div className="ml-auto flex min-w-0 justify-end">
-          <CatalogueAddButton
-            state={addState}
-            into={{ spaces: into.spaces, space: into.space, onPick: into.pick }}
-            busy={activate.isPending}
-            onAdd={() => {
-              if (!addSpaceId) return;
-              if (addOf(row) === "audience") openAccess(item.id, addSpaceId);
-              else void onSetActive(row, addSpaceId, true);
-            }}
-            onOpenAudience={canOpenAudience ? () => openAccess(item.id) : undefined}
-          />
-        </div>
-      ) : undefined,
+      // table: beside the title it took the width the name and the description need. Nothing to
+      // draw, no footer row.
+      actions:
+        runsSomewhere || canOpenAudience ? (
+          <div className="ml-auto flex min-w-0 justify-end">
+            <CatalogueCardAccess
+              active={runsSomewhere}
+              onOpenAudience={canOpenAudience ? () => openAccess(item.id) : undefined}
+            />
+          </div>
+        ) : undefined,
       meta: (
         <>
           <span className="truncate">
@@ -371,6 +342,16 @@ export function OrgCatalogue({
   const activatable = offered.filter(canActivate).map((item) => item.id);
   const allSelected = activatable.length > 0 && activatable.every((id) => selected.has(id));
   const picked = offered.filter((item) => selected.has(item.id));
+  // The picker offers the spaces where part of the selection switches on; the target is the
+  // reader's pick among them (`catalogueBulkTarget`), and only the rows it switches on are counted.
+  const bulkSpaces = into.spaces.filter((space) =>
+    picked.some((item) => canActivateIn(item, space.id)),
+  );
+  const bulkTargetId = catalogueBulkTarget(bulkSpaces, into.picked);
+  const bulkTarget = bulkSpaces.find((space) => space.id === bulkTargetId);
+  const bulkRows = bulkTargetId
+    ? picked.filter((item) => canActivateIn(item, bulkTargetId))
+    : picked;
   const openSheet = (item: Pick<CardItem, "id">) => navigate(sheet(item.id));
 
   const { columns: nameColumns, menu: columnMenu } = useColumnVisibility(`catalogue-${active}`, [
@@ -435,10 +416,10 @@ export function OrgCatalogue({
     setActive(item, targetSpaceId, next);
   };
 
-  /** The ticked rows, each through the door of the card's « Ajouter ». */
+  /** The ticked rows that switch on in the picked space, each asked its closure. */
   const activatePicked = () => {
-    if (!addSpaceId) return;
-    for (const item of picked) void onSetActive(item, addSpaceId, true);
+    if (!bulkTargetId) return;
+    for (const item of bulkRows) void onSetActive(item, bulkTargetId, true);
     setSelected(new Set());
   };
 
@@ -540,8 +521,7 @@ export function OrgCatalogue({
         cardRun={false}
         cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} action />}
         columns={[
-          // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
-          // either.
+          // No row any space of the reader's would switch on: no tick, no « tout cocher ».
           ...(activatable.length > 0 ? [selectColumn] : []),
           ...nameColumns,
           originColumn,
@@ -561,18 +541,14 @@ export function OrgCatalogue({
           <>
             {viewSwitcher}
             {layout === "table" && picked.length > 0 ? (
-              <ButtonGroup seamless>
-                <PendingButton
-                  type="button"
-                  size="sm"
-                  pending={activate.isPending}
-                  disabled={!addSpaceId}
-                  onClick={activatePicked}
-                >
-                  {t("catalogue.activateSelection", { count: picked.length })}
-                </PendingButton>
-                <SpacePicker spaces={into.spaces} space={into.space} onPick={into.pick} />
-              </ButtonGroup>
+              <CatalogueBulkActivate
+                count={bulkRows.length}
+                spaces={bulkSpaces}
+                target={bulkTarget}
+                onPick={into.pick}
+                pending={activate.isPending}
+                onActivate={activatePicked}
+              />
             ) : null}
           </>
         }
@@ -609,9 +585,8 @@ export function OrgCatalogue({
       {accessRow && (
         <PackageAudienceDialog
           item={accessRow}
-          activation={audienceActivation(addedThroughAudience, accessRow.id)}
           beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
-          onClose={closeAccess}
+          onClose={access.close}
         />
       )}
     </>

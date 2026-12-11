@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
 import { Lock, SearchX } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -9,10 +11,9 @@ import { usePermissions } from "../hooks/use-permissions";
 import { useRouteVerdict } from "../hooks/use-can-reach";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
-import { useSpaces } from "../hooks/use-spaces";
-import { ALL_SPACES } from "../lib/addresses";
+import { useStudioScopeVerdict } from "../hooks/use-current-space";
+import { cacheHoldsOtherOrg, cacheOrgStore, settleCacheOrg } from "../lib/cache-org";
 import { acceptsScope, type RoutePath } from "../lib/route-access";
-import { isSpaceEnterable } from "../lib/space-lists";
 import { routeOf } from "../lib/route-match";
 import { EmptyState } from "./page-states";
 
@@ -87,11 +88,21 @@ export function NotFoundPage() {
 /**
  * `/o/:org`: the organization the address names, resolved against the reader's list. An unknown
  * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
+ *
+ * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
+ * address changed. While it still holds another organization's answers, the pages are unmounted
+ * (the pending render); the layout effect then drops those answers before paint, and the pages
+ * mount again on an empty cache, so none reads the previous organization's rows.
  */
 export function OrgScopeGate({ pending }: { pending: ReactNode }) {
   const { loading } = useOrg();
   const orgId = useCurrentOrgId();
-  if (orgId) return <Outlet />;
+  const queryClient = useQueryClient();
+  const cachedOrg = useStore(cacheOrgStore, (s) => s.orgId);
+  useLayoutEffect(() => {
+    if (orgId) settleCacheOrg(queryClient, orgId);
+  }, [orgId, queryClient]);
+  if (orgId) return cacheHoldsOtherOrg(cachedOrg, orgId) ? <>{pending}</> : <Outlet />;
   return loading ? <>{pending}</> : <NotFoundPage />;
 }
 
@@ -100,11 +111,7 @@ export function OrgScopeGate({ pending }: { pending: ReactNode }) {
  * the not-found screen; `all` always opens.
  */
 export function SpaceScopeGate({ pending }: { pending: ReactNode }) {
-  const space = useStudioSpace();
-  const { data: spaces, isError } = useSpaces();
-  if (space === null) return <NotFoundPage />;
-  if (space === ALL_SPACES) return <Outlet />;
-  if (!spaces && !isError) return <>{pending}</>;
-  const enterable = spaces?.some((s) => s.id === space && isSpaceEnterable(s));
-  return enterable ? <Outlet /> : <NotFoundPage />;
+  const { verdict } = useStudioScopeVerdict();
+  if (verdict === "pending") return <>{pending}</>;
+  return verdict === "accepted" ? <Outlet /> : <NotFoundPage />;
 }

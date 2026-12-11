@@ -11,7 +11,6 @@ import { describe, expect, it } from "bun:test";
 import {
   activationGate,
   audienceLineShown,
-  audienceActivation,
   catalogueAdd,
   catalogueRowOpens,
   homeOpensAudience,
@@ -326,18 +325,6 @@ describe("catalogueAdd", () => {
       catalogueAdd(packageRow("agent", running, { activation: verdict("forbidden") }), "spc_new"),
     ).toBeNull();
     expect(catalogueAdd(packageRow("agent", running, { activation: [] }), "spc_new")).toBeNull();
-  });
-});
-
-describe("audienceActivation", () => {
-  it("activates where « Ajouter » opened « Accès », for that package only", () => {
-    const added = { packageId: "@org/example", spaceId: "spc_b" };
-    expect(audienceActivation(added, "@org/example")).toEqual({ spaceId: "spc_b" });
-    expect(audienceActivation(added, "@org/other")).toBeUndefined();
-  });
-
-  it("only edits the access when « Accès » was opened any other way", () => {
-    expect(audienceActivation(null, "@org/example")).toBeUndefined();
   });
 });
 

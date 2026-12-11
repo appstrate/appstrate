@@ -155,7 +155,8 @@ export function revokableHere(
 }
 
 /**
- * What « Ajouter » does in a team space for a package not running there: `audience` opens « Accès »
+ * What switching a package on does in a team space where it is not running (the catalogue's bulk
+ * activation joins only `activate`): `audience` opens « Accès »
  * when activating asks the audience first ({@link audienceAsked}), `activate` switches it on,
  * `null` when the reader may do neither.
  */
@@ -169,23 +170,6 @@ export function catalogueAdd(
   const gate = activationGate(pkg, spaceId, true);
   if (audienceAsked(pkg, gate, pkg)) return "audience";
   return gate.allowed ? "activate" : null;
-}
-
-/** The space « Ajouter » was clicked in for a package whose activation asks « Accès » first. */
-export interface AddedThroughAudience {
-  packageId: string;
-  spaceId: string;
-}
-
-/**
- * « Accès » on `packageId` activates where « Ajouter » opened it, as the package page's « Activer »
- * does; opened any other way (« Gérer l'accès… », a link), it only edits the access.
- */
-export function audienceActivation(
-  added: AddedThroughAudience | null,
-  packageId: string,
-): { spaceId: string } | undefined {
-  return added?.packageId === packageId ? { spaceId: added.spaceId } : undefined;
 }
 
 /**

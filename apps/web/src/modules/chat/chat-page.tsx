@@ -25,7 +25,7 @@ import {
   type OpenThreadItem,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
-import { useActiveSession } from "@appstrate/module-chat/unread";
+import { useActiveSessionRead } from "@appstrate/module-chat/unread";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
@@ -41,6 +41,8 @@ import { ALL_SPACES, runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
+import { ResourceErrorState } from "../../components/page-states";
+import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
 import { useUploadInSpace } from "../../hooks/use-upload";
@@ -131,10 +133,16 @@ export function ChatModulePage() {
   // A conversation the address's scope does not hold is not found here, unless it left that scope
   // while open: it then follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
-  const conversation = useActiveSession(transport, conversationId ?? "", !!conversationId);
+  const { session: conversation, error: conversationError } = useActiveSessionRead(
+    transport,
+    conversationId ?? "",
+    !!conversationId,
+  );
+  // Until its spaces are read, a conversation opened cold in a space waits above the thread, which
+  // would load its history.
   const { outcome: scopeOutcome, markStarted } = useConversationScope(
     conversationId,
-    conversation?.space_ids,
+    conversation === null ? null : conversation?.space_ids,
     space,
   );
   useEffect(() => {
@@ -228,6 +236,13 @@ export function ChatModulePage() {
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
   if (scopeOutcome === "notFound") return <NotFoundPage />;
+  if (scopeOutcome === "pending") {
+    return conversationError ? (
+      <ResourceErrorState error={conversationError} />
+    ) : (
+      <ChatConversationSkeleton />
+    );
+  }
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
   // boot) — so tools are always available when the chat is reachable.

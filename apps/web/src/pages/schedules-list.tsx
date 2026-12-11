@@ -8,7 +8,7 @@ import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
-import { useSpaceAction } from "../hooks/use-space-action";
+import { useActingHold, useSpaceAction, type ActingLease } from "../hooks/use-space-action";
 import { PageHeader } from "../components/page-header";
 import {
   EmptyState,
@@ -45,7 +45,12 @@ export function SchedulesListPage() {
 
   // The form reads the agents and their settings in that space: under « Tous les espaces » the
   // address names none, the action's target does (`create.run`).
-  const openNew = () => setNewSchedule({ spaceId: currentRequestScope("write").spaceId });
+  // The form writes in that space while it is open, and no longer.
+  const acting = useActingHold(newSchedule !== null);
+  const openNew = (lease: ActingLease) => {
+    acting.hold(lease);
+    setNewSchedule({ spaceId: currentRequestScope("write").spaceId });
+  };
   const createAction: MenuAction = {
     id: "create",
     label: t("schedules.create"),

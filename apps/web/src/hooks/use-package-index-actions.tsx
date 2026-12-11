@@ -11,14 +11,15 @@ import type { MenuAction } from "../lib/menu-action";
 import { useCreationHandoff } from "./use-creation-handoff";
 import { usePermissions } from "./use-permissions";
 import { useOrgSlug } from "./use-scope";
-import { useSpaceAction, useSpacesFor } from "./use-space-action";
+import { useActingHold, useSpaceAction, useSpacesFor, type ActingLease } from "./use-space-action";
 
 /**
  * A package index's deeds: browse the catalogue (the page's primary deed), import, create —
  * each a write on the type, offered where a space grants it and opened in the space the action
- * entered (in « Tous les espaces », the page's).
+ * entered (in « Tous les espaces », the page's). `creating`: the page's creation dialog, opened
+ * from the chooser, is open — part of the same action.
  */
-export function usePackageIndexActions(type: PackageType, createLabel: string) {
+export function usePackageIndexActions(type: PackageType, createLabel: string, creating: boolean) {
   const { t } = useTranslation(["settings", "common"]);
   const { can } = usePermissions();
   const org = useOrgSlug();
@@ -28,17 +29,26 @@ export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const canCreate = can(write);
   const creation = useCreationHandoff(type, canCreate);
   const [importing, setImporting] = useState(false);
+  // The chooser and the dialogs it leads to write in the space the action entered, while open.
+  const acting = useActingHold(creation.isOpen || importing || creating);
 
   const createAction: MenuAction = {
     id: "create",
     label: createLabel,
     icon: Plus,
-    onSelect: () => create.run(creation.open),
+    onSelect: () =>
+      create.run((lease) => {
+        acting.hold(lease);
+        creation.open();
+      }),
     hidden: !create.offered,
     disabled: !create.ready,
     reason: create.reason,
   };
-  const openImport = () => setImporting(true);
+  const openImport = (lease: ActingLease) => {
+    acting.hold(lease);
+    setImporting(true);
+  };
   const actionsMenu = (
     <PageActionsMenu
       inPageSpace="menu"

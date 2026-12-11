@@ -240,7 +240,7 @@ package sheet follows the same order in its page column (`components/package-she
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
    other than « active in its home space » — never the current version), the
-   object's id in `meta`, the page's ancestors in `trail`, the `tabs`, and in
+   line under the title, the page's ancestors in `trail`, the `tabs`, and in
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
    page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
@@ -253,6 +253,18 @@ package sheet follows the same order in its page column (`components/package-she
    (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from its own
    `className` (`text-primary`, `text-destructive`). A link that loses its label
    under `lg` becomes a square icon (`max-lg:w-8 max-lg:px-0`).
+   The line under the title (`DetailBarLine`) has one order on every package page
+   (`AgentDetailBar`, `PackageDetailBar`): the package's id (`packageId`), « · dans » and the
+   resource's `spaces` (only when spaces follow), then the rest of `meta` (« Intégré »,
+   « Appartient à … »). The id is the door to the package's sheet: for a reader the
+   sheet opens for (`useSheetOpens`), `DetailBarId` draws it as a chip linking to
+   the sheet (neutral fill, border, book icon, the id in mono truncating inside,
+   a chevron; named « Voir dans le catalogue : @scope/name »; 44 px tall on touch, 20 px
+   under `desktop-pointer:`), its copy button beside it and never inside the link.
+   For anyone else the id is plain mono text with its copy button: no dead link.
+   A page with no package (a run, a schedule, a file) opens the line with its
+   spaces, a dot, then its `meta`. `DetailBarSkeleton` draws the same line, a
+   chip-shaped block first when `packageId` is set.
    `PageHeader` with `variant="collection"` is for level-one pages only (lists and the
    dashboard): title and actions, followed by the toolbar at the same spacing on every list.
    `description` is a status line (the dashboard's date and running count), never an
@@ -289,6 +301,13 @@ package sheet follows the same order in its page column (`components/package-she
    of the spaces the reader may move it to, with « Laisser en place » and what the move does),
    who has access (« Propriétaire uniquement », « Toute l'organisation », « Espaces choisis ») and,
    on each space's row, the « Activé » switch.
+   The catalogue (`components/org-catalogue.tsx`) is an organization page: it reads no remembered
+   scope. A Découvrir card's footer draws one control, « Gérer l'accès… » (with a check when the
+   package runs in a space the reader sees), the check alone for a reader the dialog is not open
+   to, and no footer row otherwise; never a split button nor a space picker. The table's
+   « Installer la sélection » is its one deed that names a space: the picker starts empty, the
+   reader's pick is the target, and until then the button is disabled with the reason written
+   beside it (`components/catalogue-bulk-activate.tsx`).
 
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`

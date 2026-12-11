@@ -122,7 +122,7 @@ function PackageIndexBody({
   const shownItems = narrowed?.rows;
   const words = presentation(type, t);
   const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions(type, words.create);
+    usePackageIndexActions(type, words.create, creating !== null);
   // An id that resolves to nothing (typo, out of reach) is not offered: the draft stays plain.
   const integrationDetail = useIntegrationDetail(
     creation.isOpen ? (creation.integrationId ?? undefined) : undefined,

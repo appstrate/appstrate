@@ -45,9 +45,9 @@ export function useSpaceEntry(
       setEntering(true);
       try {
         const seeds = await Promise.all(readsIn(spaceId).map((read) => read(qc)));
-        return () => {
+        return (lease) => {
           for (const seed of seeds) seed();
-          act();
+          act(lease);
         };
       } catch (error) {
         toast.error(t("error.generic"));

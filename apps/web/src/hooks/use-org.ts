@@ -221,17 +221,19 @@ export function useOrg() {
     if (currentOrgId) rememberOrg(currentOrgId);
   }, [currentOrgId]);
 
-  /** Leaves for another organization's home: the address is the selection. */
+  /**
+   * Leaves for another organization's home: the address is the selection, and the cache follows
+   * it there (`OrgScopeGate`). A preview belongs to the organization left: it ends.
+   */
   const switchOrg = useCallback(
     (orgId: string) => {
       if (orgId === currentOrgId) return;
       const target = orgs.find((o) => o.id === orgId);
       if (!target) return;
       exitViewAs();
-      removeOrgScopedQueries(queryClient);
       navigate(orgHomePath(target.slug));
     },
-    [currentOrgId, orgs, queryClient, navigate],
+    [currentOrgId, orgs, navigate],
   );
 
   /** Steps out of an org the caller left or deleted; dropped from the cache first so `/` cannot re-pick it. */

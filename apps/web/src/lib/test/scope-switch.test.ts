@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import type { StudioSpace } from "../addresses.ts";
 import { chatScopeOutcome, conversationInScope, spaceSwitchTarget } from "../scope-switch.ts";
 
 const at = (pathname: string, search = "", hash = "") => ({ pathname, search, hash });
@@ -92,16 +93,37 @@ describe("conversationInScope", () => {
 });
 
 describe("chatScopeOutcome", () => {
+  const outcome = (
+    spaceIds: readonly string[] | null | undefined,
+    space: StudioSpace,
+    seenInScope: boolean,
+  ) => chatScopeOutcome({ spaceIds, space, seenInScope });
+
   it("shows a conversation in scope, seen or not", () => {
-    expect(chatScopeOutcome({ inScope: true, seenInScope: false })).toBe("show");
-    expect(chatScopeOutcome({ inScope: true, seenInScope: true })).toBe("show");
+    expect(outcome(["spc_a"], "spc_a", false)).toBe("show");
+    expect(outcome(["spc_a"], "spc_a", true)).toBe("show");
+    expect(outcome([], "spc_a", false)).toBe("show");
+    expect(outcome(["spc_b"], "all", false)).toBe("show");
   });
 
   it("answers not-found for one first met outside the scope", () => {
-    expect(chatScopeOutcome({ inScope: false, seenInScope: false })).toBe("notFound");
+    expect(outcome(["spc_b"], "spc_a", false)).toBe("notFound");
   });
 
   it("follows one that left the scope while open to « Tous les espaces »", () => {
-    expect(chatScopeOutcome({ inScope: false, seenInScope: true })).toBe("toAll");
+    expect(outcome(["spc_b"], "spc_a", true)).toBe("toAll");
+  });
+
+  it("waits for the spaces of one opened cold in a space", () => {
+    expect(outcome(undefined, "spc_a", false)).toBe("pending");
+  });
+
+  it("does not wait under « Tous les espaces », nor for one the page started or showed here", () => {
+    expect(outcome(undefined, "all", false)).toBe("show");
+    expect(outcome(undefined, "spc_a", true)).toBe("show");
+  });
+
+  it("leaves a conversation the server does not hold to the thread", () => {
+    expect(outcome(null, "spc_a", false)).toBe("show");
   });
 });

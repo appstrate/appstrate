@@ -14,6 +14,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
+  // A new conversation's composer reads the pointer.
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
@@ -25,8 +27,9 @@ const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
 const crumbTitle = await import("./chat-crumb-title.ts");
-const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
+const { fetchSessionsPage, historyQueryKey, sessionQueryKey, sessionsQueryKey } =
   await import("../../../../../packages/module-chat/src/ui/sessions.ts");
+const { ApiError } = await import("../../api/errors.ts");
 const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
 const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
@@ -97,12 +100,19 @@ const row = (id: string, title: string, spaceIds: string[]) => ({
  * the trails it published.
  */
 function conversationPage(
-  id: string,
+  id: string | null,
   {
     overview,
     listed = [],
     detail,
-  }: { overview: boolean; listed?: ReturnType<typeof row>[]; detail?: ReturnType<typeof row> },
+    detailError,
+  }: {
+    overview: boolean;
+    listed?: ReturnType<typeof row>[];
+    detail?: ReturnType<typeof row>;
+    /** The conversation's own read failed with it. */
+    detailError?: Error;
+  },
 ) {
   const trail = spyOn(crumbTitle, "chatTrailEntries");
   // The thread reads the page's visibility: a document, no DOM or effects.
@@ -116,22 +126,35 @@ function conversationPage(
       space("spc_a", ["chat:read", "chat:write"]),
       space("spc_b", ["chat:read", "chat:write"]),
     ]);
-    queryClient.setQueryData(sessionsQueryKey(overview ? null : "spc_a"), {
+    queryClient.setQueryData(sessionsQueryKey("org_1", overview ? null : "spc_a"), {
       pages: [{ data: listed, hasMore: false }],
       pageParams: [undefined],
     });
     if (detail) {
       queryClient.setQueryData(sessionQueryKey("org_1", id), { ...detail, messages: [] });
     }
+    if (detailError) {
+      // Failed for good: the mount does not read it again.
+      queryClient.setQueryDefaults(sessionQueryKey("org_1", id), { retryOnMount: false });
+      queryClient
+        .getQueryCache()
+        .build(queryClient, { queryKey: sessionQueryKey("org_1", id) })
+        .setState({ status: "error", error: detailError });
+    }
     const html = renderInSpace(
       <SidebarProvider>
         <Routes>
+          <Route path="/o/:org/s/:space/chat" element={<ChatModulePage />} />
           <Route path="/o/:org/s/:space/chat/:conversationId" element={<ChatModulePage />} />
         </Routes>
       </SidebarProvider>,
-      { queryClient, overview, rest: `chat/${id}`, readSpace: false },
+      { queryClient, overview, rest: id ? `chat/${id}` : "chat", readSpace: false },
     );
-    return { html, trails: trail.mock.calls };
+    // The thread's history read: its entry exists once the thread mounted.
+    const historyRead = id
+      ? queryClient.getQueryCache().find({ queryKey: historyQueryKey("org_1", id) }) !== undefined
+      : false;
+    return { html, trails: trail.mock.calls, historyRead };
   } finally {
     trail.mockRestore();
     if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
@@ -173,6 +196,35 @@ describe("a conversation and the address's scope", () => {
       expect(html).not.toContain(NOT_FOUND);
       expect(trails).toContainEqual(["Chat", "Partagée", false, "/o/acme/s/spc_a/chat"]);
     }
+  });
+
+  it("holds a conversation opened cold in a space on its skeleton until its spaces are read", () => {
+    const { html, trails, historyRead } = conversationPage("chs_4", { overview: false });
+    expect(html).toContain("Chargement...");
+    expect(html).not.toContain(NOT_FOUND);
+    expect(trails).toEqual([]);
+    expect(historyRead).toBe(false);
+  });
+
+  it("answers a failed read of its spaces with the resource error, not the thread", () => {
+    const { html, historyRead } = conversationPage("chs_4", {
+      overview: false,
+      detailError: new ApiError("forbidden", "Forbidden", 403),
+    });
+    expect(html).toContain("Élément introuvable ou inaccessible.");
+    expect(historyRead).toBe(false);
+  });
+
+  it("opens the thread under « Tous les espaces » before its spaces are read", () => {
+    const { html, historyRead } = conversationPage("chs_4", { overview: true });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(historyRead).toBe(true);
+  });
+
+  it("opens a new conversation in a space at once", () => {
+    const { html } = conversationPage(null, { overview: false });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(html).not.toContain("Élément introuvable ou inaccessible.");
   });
 });
 

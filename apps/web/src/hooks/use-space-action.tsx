@@ -6,7 +6,7 @@
  * it is the working space's action, unchanged.
  */
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { routeVerdict } from "../lib/route-access";
 import type { SpaceNeed } from "../lib/role-refusal";
 import { spacesWhere, type SpaceGate } from "../lib/space-lists";
@@ -22,24 +22,79 @@ import { usePageSpaceReason } from "./use-role-refusal";
 import { useSpaces } from "./use-spaces";
 
 /**
+ * What an action gets from the space it entered (`actInSpace`): that space is the write target
+ * while the action runs, and no longer. `keep()` holds it past the act's return, for a flow that
+ * writes later (a dialog, a launch); the returned release ends it ({@link useActingHold}). An act
+ * that never calls `keep` is settled once it returns.
+ */
+export interface ActingLease {
+  keep: () => () => void;
+}
+
+/** An action, run in the space it entered. */
+export type SpaceAct = (lease: ActingLease) => void;
+
+function noRelease(): void {}
+const NOTHING_HELD: ActingLease = { keep: () => noRelease };
+
+/**
  * Performs `act` in `spaceId`: at once in the working space, else after entering it (behind the
- * unsaved-drafts question). Exported for its test.
+ * unsaved-drafts question). Where entering names a write target without moving the address (« Tous
+ * les espaces », a package sheet), the target is put back as it was when the action settles: a
+ * later write naming no space never lands in the space an earlier action chose. Exported for its
+ * test.
  */
 export function actInSpace(
   spaceId: string,
-  act: () => void,
-  switchSpace: (spaceId: string) => void,
+  act: SpaceAct,
+  switchSpace: (spaceId: string) => (() => void) | undefined,
 ): void {
-  if (spaceId === currentRequestScope("write").spaceId) return act();
+  if (spaceId === currentRequestScope("write").spaceId) return act(NOTHING_HELD);
   requestScopeChange(() => {
-    switchSpace(spaceId);
-    act();
+    const release = switchSpace(spaceId) ?? noRelease;
+    let kept = false;
+    act({
+      keep: () => {
+        kept = true;
+        return release;
+      },
+    });
+    if (!kept) release();
   });
 }
 
-function useActInSpace(): (spaceId: string, act: () => void) => void {
+function useActInSpace(): (spaceId: string, act: SpaceAct) => void {
   const { switchSpace } = useSpaceSwitcher();
   return useCallback((spaceId, act) => actInSpace(spaceId, act, switchSpace), [switchSpace]);
+}
+
+/**
+ * Holds an action's space while the flow it opened is `open` (its dialog, its launch, its
+ * recovery): `hold(lease)` from the act; the space is released when `open` turns false, on unmount,
+ * or by `release()` for an act that ends without opening anything.
+ */
+export function useActingHold(open: boolean): {
+  hold: (lease: ActingLease) => void;
+  release: () => void;
+} {
+  const held = useRef<(() => void) | null>(null);
+  const release = useCallback(() => {
+    const end = held.current;
+    held.current = null;
+    end?.();
+  }, []);
+  const hold = useCallback(
+    (lease: ActingLease) => {
+      release();
+      held.current = lease.keep();
+    },
+    [release],
+  );
+  useEffect(() => {
+    if (!open) release();
+  }, [open, release]);
+  useEffect(() => release, [release]);
+  return { hold, release };
 }
 
 /**
@@ -81,7 +136,7 @@ interface SpaceActionOptions {
    * Before entering another space, reads what the redrawn screen needs and resolves to the `act`
    * to run once entered; a failed read (it reports itself) runs nothing.
    */
-  prepare?: (spaceId: string, act: () => void) => Promise<() => void>;
+  prepare?: (spaceId: string, act: SpaceAct) => Promise<SpaceAct>;
 }
 
 /**
@@ -103,7 +158,7 @@ export function useSpaceAction(
   const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
   const reason = usePageSpaceReason(page, on && !target, need, among);
 
-  const actIn = (spaceId: string, act: () => void) => {
+  const actIn = (spaceId: string, act: SpaceAct) => {
     if (!prepare || spaceId === currentRequestScope("write").spaceId)
       return actInSpace(spaceId, act);
     prepare(spaceId, act).then(
@@ -112,12 +167,12 @@ export function useSpaceAction(
     );
   };
 
-  const run = (act: () => void) => {
-    if (!on) return act();
+  const run = (act: SpaceAct) => {
+    if (!on) return act(NOTHING_HELD);
     if (target) actIn(target.id, act);
   };
 
-  const runIn = (spaceId: string, act: () => void) => {
+  const runIn = (spaceId: string, act: SpaceAct) => {
     if (targets.some((space) => space.id === spaceId)) actIn(spaceId, act);
   };
 

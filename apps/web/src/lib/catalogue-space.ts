@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The space the catalogue adds to. The Organization frame names none, so its « Ajouter » and its
- * bulk activation are split buttons with a choice of space, as a package page's « Lancer dans… »
- * is: the eligible spaces and the default are the pure half, the pick lives in the page.
+ * The space the catalogue's bulk activation acts in. The catalogue is an organization page: it
+ * names no space and remembers none, so the target is the reader's explicit pick, never a default
+ * drawn from the scope they last worked in.
  */
 
 import type { PackageType } from "@appstrate/core/validation";
-import { ALL_SPACES, type StudioSpace } from "./addresses";
 import { maySetPackageActive, type SpaceGrant } from "./package-permissions";
-import { pageSpaceId } from "./page-space";
 import { spacesWhere } from "./space-lists";
 
 interface ListedSpace extends SpaceGrant {
@@ -29,18 +27,14 @@ export function catalogueSpaces<S extends ListedSpace>(
 }
 
 /**
- * The space a catalogue page adds to, among its `eligible` ones: the pick, else the last single
- * space the reader worked in (`lastSpaceOf`), else their own personal space (`pageSpaceId`), else
- * the first eligible. `null` when none is eligible, and for a reader working across « Tous les
- * espaces » (`lastScope`): one space would not be theirs to pick, so a card offers « Gérer
- * l'accès… », which names the spaces.
+ * The space the bulk activation installs into, among the `candidates` where part of the selection
+ * can be switched on: the pick while it is one of them, the only candidate when there is no choice
+ * to make, else `null` (the button waits for a pick).
  */
-export function catalogueSpaceId(
-  eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],
+export function catalogueBulkTarget(
+  candidates: readonly { id: string }[],
   picked: string | null,
-  lastSpace: string | null,
-  lastScope: StudioSpace | null,
 ): string | null {
-  if (lastScope === ALL_SPACES) return null;
-  return pageSpaceId(eligible, picked, lastSpace) ?? eligible[0]?.id ?? null;
+  if (picked && candidates.some((space) => space.id === picked)) return picked;
+  return candidates.length === 1 ? (candidates[0]?.id ?? null) : null;
 }

@@ -29,9 +29,11 @@ const {
   enterViewAs,
   exitViewAs,
   getViewAsHeader,
+  personaInit,
   readStoredPreview,
   takeViewAsStopped,
   toViewAsPersona,
+  viewAsHeaderFor,
 } = await import("../view-as-store.ts");
 const { LOCAL_STORAGE_KEYS, storageKey } = await import("@appstrate/ui/local-storage");
 const STORAGE_KEY = storageKey(LOCAL_STORAGE_KEYS.viewAs);
@@ -39,7 +41,7 @@ const { orgKeys } = await import("../../lib/query-keys.ts");
 const { learnOrgSlugs, orgSlugStore } = await import("../../lib/request-scope.ts");
 const { queryClient } = await import("../../lib/query-client.ts");
 const { $api } = await import("../../api/client.ts");
-const { buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
+const { addressScopingHeaders, buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
 const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
@@ -118,6 +120,46 @@ describe("view-as store", () => {
     showing("/o/other/s/spc_1/agents");
     expect(getViewAsHeader()).toBeNull();
     expect(buildScopingHeaders()["X-View-As"]).toBeUndefined();
+  });
+
+  // The Account frame is the reader's own: no persona header there (`/api/me/*` would answer
+  // `400 invalid_view_as`, the request naming no organization), and the preview is still on back
+  // in the organization.
+  it("is silent in the Account frame, and on again back in the organization", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const serialized = getViewAsHeader();
+    showing("/account/connections");
+    expect(getViewAsHeader()).toBeNull();
+    expect(addressScopingHeaders("GET")).toEqual({});
+    // A callback built on the page left (a stale reactive value) carries none either.
+    expect(buildScopingHeaders(serialized)).toEqual({});
+    // A read that names the previewed organization itself is still the reader's own there.
+    expect(viewAsHeaderFor("org_a")).toBeNull();
+    expect(viewAsStore.getState().persona).toEqual(PERSONA);
+    showing("/o/acme/settings/general");
+    expect(getViewAsHeader()).toBe(serialized);
+  });
+
+  it("follows the organization a request names: never toward another one", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const serialized = getViewAsHeader();
+    expect(viewAsHeaderFor("org_a")).toBe(serialized);
+    expect(viewAsHeaderFor("org_b")).toBeNull();
+    expect(viewAsHeaderFor(null)).toBeNull();
+    // On the other organization's page, a stale persona from the previewed one is not sent.
+    showing("/o/other/s/spc_1/agents");
+    expect(buildScopingHeaders(serialized)["X-View-As"]).toBeUndefined();
+  });
+
+  it("keys a read of the account's own list apart under a preview", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const key = (init: ReturnType<typeof personaInit>) =>
+      $api.queryOptions("get", "/api/me/connections", init).queryKey;
+    const account = key(personaInit(null, viewAsHeaderFor(null)));
+    const previewed = key(personaInit("org_a", viewAsHeaderFor("org_a")));
+    expect(account).toEqual(["get", "/api/me/connections", {}]);
+    expect(previewed).not.toEqual(account);
+    expect(personaInit("org_a", null)).toEqual({});
   });
 
   it("rides on the scoping headers for the previewed organization", () => {

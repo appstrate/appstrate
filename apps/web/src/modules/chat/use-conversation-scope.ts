@@ -12,17 +12,19 @@ import {
  * The open conversation against the address's scope (`chatScopeOutcome`). The page remembers ONE
  * conversation of ONE scope as seen in it: its row read in scope, or `markStarted` (the page
  * started or picked it here, before its row is read). Another conversation, or this one under
- * another space, starts cold. An unread row (`spaceIds` undefined) shows and marks nothing.
+ * another space, starts cold: unread (`spaceIds` undefined), it waits for its row. No conversation
+ * open (a new one) shows.
  */
 export function useConversationScope(
   conversationId: string | undefined,
-  spaceIds: readonly string[] | undefined,
+  spaceIds: readonly string[] | null | undefined,
   space: StudioSpace | null,
 ): { outcome: ChatScopeOutcome; markStarted: (id: string) => void } {
-  const key = conversationId && space ? scopeKey(space, conversationId) : null;
+  const open = conversationId && space ? { space, key: scopeKey(space, conversationId) } : null;
   const [seenKey, setSeenKey] = useState<string | null>(null);
-  const inScope = spaceIds === undefined || space === null || conversationInScope(spaceIds, space);
-  if (key !== null && spaceIds !== undefined && inScope && seenKey !== key) setSeenKey(key);
+  if (open && spaceIds && conversationInScope(spaceIds, open.space) && seenKey !== open.key) {
+    setSeenKey(open.key);
+  }
   const markStarted = useCallback(
     (id: string) => {
       if (space) setSeenKey(scopeKey(space, id));
@@ -30,7 +32,9 @@ export function useConversationScope(
     [space],
   );
   return {
-    outcome: chatScopeOutcome({ inScope, seenInScope: key !== null && seenKey === key }),
+    outcome: open
+      ? chatScopeOutcome({ spaceIds, space: open.space, seenInScope: seenKey === open.key })
+      : "show",
     markStarted,
   };
 }

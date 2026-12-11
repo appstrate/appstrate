@@ -8,10 +8,11 @@
  * organization the last Work scope (`all` or a space: where the organization's home opens the
  * chat or the Studio, and where the Organization frame's links into the Work frame lead) and the
  * last single space (what the split buttons « Lancer » / « Ajouter à » default to). In memory (per
- * tab): the « acting space », the transient target `actInSpace` names for the write it runs under
- * « Tous les espaces » or on a package sheet, forgotten when the page changes; never what a page
- * reads (`lib/request-scope.ts`) — and the last Work address left for the Organization or Account
- * frame (their « Retour »).
+ * tab): the « acting space », the transient target `actInSpace` names for the writes of the
+ * action it runs under « Tous les espaces » or on a package sheet, put back when that action
+ * settles (`leaseActingSpace`) and forgotten when the page changes; never what a page reads
+ * (`lib/request-scope.ts`) — and the last Work address left for the Organization or Account frame
+ * (their « Retour »).
  */
 
 import { createStore } from "zustand/vanilla";
@@ -63,7 +64,7 @@ interface ScopeMemoryState {
   lastSpace: Record<string, string>;
   /**
    * Per organization id, the space the next write targets where the address names none (« Tous les
-   * espaces », a package sheet): chosen by `actInSpace` for the action it runs.
+   * espaces », a package sheet): chosen by `actInSpace` for the action it runs, while it runs.
    */
   acting: Record<string, string>;
   /** The last Work address the reader left, per organization id. */
@@ -128,6 +129,30 @@ export function actingSpaceOf(orgId: string): string | null {
   return scopeMemoryStore.getState().acting[orgId] ?? null;
 }
 
+/** Per organization id, the actions holding an acting space and the target from before the first. */
+const actingLeases = new Map<string, { baseline: string | null; open: number }>();
+
+/**
+ * Makes `spaceId` the acting space of `orgId` for one action; the returned release (idempotent)
+ * ends it. When the last action holding one ends, the target from before the first comes back
+ * (none under « Tous les espaces », the space a package sheet reads in).
+ */
+export function leaseActingSpace(orgId: string, spaceId: string): () => void {
+  const lease = actingLeases.get(orgId) ?? { baseline: actingSpaceOf(orgId), open: 0 };
+  lease.open++;
+  actingLeases.set(orgId, lease);
+  setActingSpace(orgId, spaceId);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    lease.open--;
+    if (lease.open > 0 || actingLeases.get(orgId) !== lease) return;
+    actingLeases.delete(orgId);
+    setActingSpace(orgId, lease.baseline);
+  };
+}
+
 export function rememberWorkAddress(orgId: string, address: string): void {
   const { workReturn } = scopeMemoryStore.getState();
   if (workReturn[orgId] === address) return;
@@ -137,5 +162,6 @@ export function rememberWorkAddress(orgId: string, address: string): void {
 /** Session teardown: what the next account must not inherit in this tab. The persisted maps are keyed by account. */
 export function forgetScopeMemory(): void {
   rememberOrg(null);
+  actingLeases.clear();
   scopeMemoryStore.setState({ acting: {}, workReturn: {} });
 }

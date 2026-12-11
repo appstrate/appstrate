@@ -70,8 +70,8 @@ describe("the products toggle", () => {
             ],
             pageParams: [undefined],
           });
-          queryClient.setQueryData(["chat", "sessions", "spc_a"], list(1));
-          queryClient.setQueryData(["chat", "sessions", null], list(3));
+          queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], list(1));
+          queryClient.setQueryData(["chat", "sessions", "org_1", null], list(3));
         },
       });
     const chatter = OTHER_ACTING;

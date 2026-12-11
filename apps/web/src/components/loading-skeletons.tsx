@@ -166,6 +166,7 @@ export function DetailPageSkeleton({
   trail,
   tabCount,
   panel,
+  packageId,
   meta,
   spaces,
   actions,
@@ -177,7 +178,9 @@ export function DetailPageSkeleton({
   split?: boolean;
   /** Whether the page draws an action at the bar's end (`DetailBarSkeleton`). */
   actions?: boolean;
-  /** Whether the page draws a line under its title (`DetailBarSkeleton`). */
+  /** Whether that line opens with a package's id (`DetailBarSkeleton`). */
+  packageId?: boolean;
+  /** Whether the page draws other meta on that line (`DetailBarSkeleton`). */
   meta?: boolean;
   /** Whether that line opens with the resource's spaces (`DetailBarSkeleton`). */
   spaces?: boolean;
@@ -190,6 +193,7 @@ export function DetailPageSkeleton({
         title={title}
         trail={trail}
         tabCount={tabCount}
+        packageId={packageId}
         meta={meta}
         spaces={spaces}
         actions={actions}
@@ -356,9 +360,12 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
       trail={[listCrumb]}
       // An agent offers four tabs (Aperçu, Runs, Mémoire, Configuration), an integration three.
       tabCount={type === "agent" ? 4 : 3}
-      // A package's line opens with the spaces it is active in where the reader reaches one, as
-      // most do: a package active nowhere they reach draws none, which only its detail says.
+      // A package's line opens with its id, then the spaces it is active in where the reader
+      // reaches one, as most do: a package active nowhere they reach draws none, which only its
+      // detail says. Its origin is drawn only on wide screens, and only for some: not waited for.
+      packageId
       spaces
+      meta={false}
       split
       panel={
         tab === CONFIGURATION_TAB ? (

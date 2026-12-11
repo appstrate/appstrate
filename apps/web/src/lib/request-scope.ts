@@ -9,9 +9,9 @@
  * its call site (the package page's space, a resource's own space, a row's space), so what a page
  * shows never depends on a remembered space, and a read that forgets it is refused by the server.
  * A WRITE there takes the tab's in-memory « acting space » (`scope-memory-store`): the transient
- * target `actInSpace` just chose for the action it runs, none until it has. A package sheet acts
- * across spaces as « Tous les espaces » does: its reads name their space at the call site, its
- * writes take the acting space. The rest of the Organization frame sends the organization only,
+ * target `actInSpace` chose for the action it runs, while that action runs, none otherwise. A
+ * package sheet acts across spaces as « Tous les espaces » does: its reads name their space at the
+ * call site, its writes take the acting space, the space it reads in outside an action. The rest of the Organization frame sends the organization only,
  * the Account frame nothing.
  */
 

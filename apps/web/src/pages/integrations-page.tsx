@@ -70,9 +70,9 @@ export function IntegrationsPage() {
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
-  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions("integration", t("integrations.create"));
   const [creating, setCreating] = useState(false);
+  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
+    usePackageIndexActions("integration", t("integrations.create"), creating);
 
   const origins = list.values("origin", INTEGRATION_ORIGINS);
   const sources = list.values("source", INTEGRATION_SOURCES);

@@ -56,7 +56,7 @@ function render(activeId: string | null = null): string {
     updatedAt: new Date().toISOString(),
     space_ids: ["spc_a"],
   });
-  qc.setQueryData<SessionsCache>(sessionsQueryKey("spc_a"), {
+  qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [{ data: [row("chs_1", "Budget"), row("chs_2", "Roadmap")], hasMore: false }],
     pageParams: [undefined],
   });

@@ -5,8 +5,10 @@ import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
 import { useCurrentOrgId } from "./use-org";
 import { useCurrentSpaceId, useLastSpaceId } from "./use-current-space";
-import { usePermissions } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
+import { useSpaces } from "./use-spaces";
+import { isSpaceId } from "../lib/addresses";
+import { isSpaceEnterable } from "../lib/space-lists";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { invalidateNotificationQueries } from "./use-notifications";
 import { parseSseFrames } from "@appstrate/core/sse";
@@ -300,17 +302,63 @@ export async function reconnectUntilRefused(
   }
 }
 
+/** A listed space as the global stream chooses it and its channels. */
+interface SyncSpace {
+  id: string;
+  access: string;
+  personal: boolean;
+  permissions: readonly string[];
+}
+
+/**
+ * The space the global stream listens in: the page's, else under « Tous les espaces » one the
+ * reader can enter — the last single space worked in, else their personal space, else the first
+ * listed; none before the listing answers or when no space is enterable. Exported for its test.
+ */
+export function globalSyncSpace(
+  page: { spaceId: string | null; all: boolean; lastSpaceId: string | null },
+  spaces: readonly SyncSpace[] | undefined,
+): string | null {
+  if (page.spaceId) return page.spaceId;
+  if (!page.all || !spaces) return null;
+  const enterable = spaces.filter(isSpaceEnterable);
+  const chosen =
+    enterable.find((space) => space.id === page.lastSpaceId) ??
+    enterable.find((space) => space.personal) ??
+    enterable[0];
+  return chosen?.id ?? null;
+}
+
 /**
  * The space the global stream listens in. It is one space's (the server requires it). Under
- * « Tous les espaces » the address names none: it listens in the reader's last single space, for
- * its runs and for the org- and actor-wide channels (connections, conversations); the lists
- * spanning spaces poll the others.
+ * « Tous les espaces » the address names none: {@link globalSyncSpace} picks one, whose runs and
+ * whose org- and actor-wide channels (connections, conversations) the stream carries; the other
+ * spaces' runs reach the lists spanning spaces by their polls only.
  */
 function useGlobalSyncSpace(): string | null {
   const lastSpaceId = useLastSpaceId();
   const pageSpaceId = useCurrentSpaceId();
   const all = useAllSpaces();
-  return pageSpaceId ?? (all ? lastSpaceId : null);
+  const { data: spaces } = useSpaces();
+  return globalSyncSpace({ spaceId: pageSpaceId, all, lastSpaceId }, spaces);
+}
+
+/**
+ * Whether `spaceId`'s grants, as the listing gives them, read runs: what a stream opened there may
+ * ask for, whatever the page's own grants (the organization's under « Tous les espaces »). `null`
+ * until the listing shows the space, and for a space the reader cannot enter. Exported for its test.
+ */
+export function readsRunsIn(
+  spaceId: string | null,
+  spaces: readonly SyncSpace[] | undefined,
+): boolean | null {
+  const space = spaceId ? spaces?.find((s) => s.id === spaceId && isSpaceEnterable(s)) : undefined;
+  return space ? canReadRuns((permission) => space.permissions.includes(permission)) : null;
+}
+
+function useReadsRunsIn(spaceId: string | null): boolean | null {
+  const { data: spaces } = useSpaces();
+  return readsRunsIn(spaceId, spaces);
 }
 
 /**
@@ -433,13 +481,15 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 /** Global SSE subscription on run, connection and conversation changes, mounted once in the Work frame. */
 export function useGlobalRunSync() {
   const spaceId = useGlobalSyncSpace();
-  const { can, ready } = usePermissions();
+  const readsRuns = useReadsRunsIn(spaceId);
   const canReach = useCanReach();
   const chat = useChatPath();
-  // Null until the grants load, or the stream opens without `run_update` and reopens.
-  const channels = ready
-    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach(chat()) })
-    : null;
+  // Asked of the space the stream opens in. Null until its grants are listed, or the stream opens
+  // without `run_update` and reopens.
+  const channels =
+    readsRuns !== null && isSpaceId(spaceId)
+      ? globalStreamChannels({ readsRuns, readsChat: canReach(chat(undefined, spaceId)) })
+      : null;
   useRunStream(spaceId, channels);
 }
 
@@ -450,7 +500,7 @@ export function useGlobalRunSync() {
  */
 export function useReadSpaceRunSync(readSpace: string | null) {
   const globalSpace = useGlobalSyncSpace();
-  const { can, ready } = usePermissions();
-  const channels = ready && canReadRuns(can) ? "run_update" : null;
-  useRunStream(extraSyncSpace(readSpace, globalSpace), channels);
+  const spaceId = extraSyncSpace(readSpace, globalSpace);
+  const channels = useReadsRunsIn(spaceId) ? "run_update" : null;
+  useRunStream(spaceId, channels);
 }

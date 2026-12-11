@@ -100,8 +100,8 @@ function PackageSheetBody({
   const orgId = useCurrentOrgId();
   const readSpace = useCurrentSpaceId();
   // A write that names no space (the draft's editors, a definition's helpers) acts in the space the
-  // sheet reads in, its home whenever the reader lists it, where the server judges it anyway. A
-  // space picked to act in (« Lancer dans… ») lasts until the address changes.
+  // sheet reads in, its home whenever the reader lists it. A space picked to act in (« Lancer
+  // dans… ») is that action's only, and this one comes back when it settles (`actInSpace`).
   useEffect(() => {
     if (orgId) setActingSpace(orgId, readSpace);
   }, [orgId, pathname, readSpace]);

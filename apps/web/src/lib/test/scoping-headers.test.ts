@@ -1,27 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { missingScopingHeaders } from "../scoping-headers.ts";
+import { applyScopingHeaders } from "../scoping-headers.ts";
 
 const CURRENT = { "X-Org-Id": "org_a", "X-Space-Id": "spc_1", "X-View-As": "org_role=member" };
 
-describe("missingScopingHeaders", () => {
+/** The headers a request leaves with, `present` being those its call site set. */
+function completed(present: Record<string, string>, scoping: Record<string, string> = CURRENT) {
+  const headers = new Headers(present);
+  applyScopingHeaders(headers, scoping);
+  return Object.fromEntries(headers.entries());
+}
+
+describe("applyScopingHeaders", () => {
   it("fills every header a request lacks", () => {
-    expect(missingScopingHeaders(new Headers(), CURRENT)).toEqual(CURRENT);
+    expect(completed({})).toEqual({
+      "x-org-id": "org_a",
+      "x-space-id": "spc_1",
+      "x-view-as": "org_role=member",
+    });
   });
 
-  it("keeps the persona on a request that names the current scope", () => {
-    const present = new Headers({ "X-Org-Id": "org_a", "X-Space-Id": "spc_1" });
-    expect(missingScopingHeaders(present, CURRENT)).toEqual({ "X-View-As": "org_role=member" });
+  it("keeps the persona on a request that names the previewed organization", () => {
+    expect(completed({ "X-Org-Id": "org_a", "X-Space-Id": "spc_1" })["x-view-as"]).toBe(
+      "org_role=member",
+    );
   });
 
   it("keeps the persona on another space of the same organization", () => {
-    const present = new Headers({ "X-Org-Id": "org_a", "X-Space-Id": "spc_2" });
-    expect(missingScopingHeaders(present, CURRENT)).toEqual({ "X-View-As": "org_role=member" });
+    expect(completed({ "X-Org-Id": "org_a", "X-Space-Id": "spc_2" })["x-view-as"]).toBe(
+      "org_role=member",
+    );
   });
 
   it("drops the persona on a request that names another organization", () => {
-    const present = new Headers({ "X-Org-Id": "org_b", "X-Space-Id": "spc_9" });
-    expect(missingScopingHeaders(present, CURRENT)).toEqual({});
+    expect(completed({ "X-Org-Id": "org_b", "X-Space-Id": "spc_9" })).toEqual({
+      "x-org-id": "org_b",
+      "x-space-id": "spc_9",
+    });
+  });
+
+  // `400 invalid_view_as`: a persona names no organization of its own.
+  it("sends no persona on a request that names no organization, whoever set it", () => {
+    expect(completed({}, {})).toEqual({});
+    expect(completed({ "X-View-As": "org_role=member" }, {})).toEqual({});
   });
 });

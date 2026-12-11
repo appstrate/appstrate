@@ -225,7 +225,7 @@ export function PackageCardSkeleton({
   action = false,
 }: {
   runnable?: boolean;
-  /** The footer row's button, at the card's end (the catalogue's « Ajouter »). */
+  /** The footer row's button, at the card's end (the catalogue's « Gérer l'accès… »). */
   action?: boolean;
   /** The stack of an agent's integration logos beside the version. */
   integrations?: boolean;
@@ -265,7 +265,7 @@ export function PackageCardSkeleton({
         <>
           <div className="min-h-3" aria-hidden />
           <div className="border-border mt-auto flex min-h-8 items-center justify-end border-t pt-3">
-            <Skeleton className="h-7 w-40 rounded-md" />
+            <Skeleton className="h-7 w-28 rounded-md" />
           </div>
         </>
       )}

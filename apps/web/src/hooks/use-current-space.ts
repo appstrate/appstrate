@@ -14,17 +14,18 @@ import {
   type StudioSpace,
 } from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";
+import { studioScopeVerdict, type StudioScopeVerdict } from "../lib/space-lists";
 import { conversationSpacesOf } from "../modules/chat/conversation-spaces";
 import { authStore } from "../stores/auth-store";
 import {
-  lastScopeOf,
   lastSpaceOf,
+  leaseActingSpace,
   rememberStudioScope,
   scopeMemoryStore,
   setActingSpace,
 } from "../stores/scope-memory-store";
-import { useAddress, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
-import { useOwnPersonalSpaceId } from "./use-spaces";
+import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "./use-scope";
+import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
 export { useCurrentSpaceId } from "./use-scope";
 
@@ -38,15 +39,6 @@ export function useLastSpaceId(): string | null {
   const userId = useStore(authStore, (s) => s.user?.id);
   return useStore(scopeMemoryStore, (s) =>
     userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
-  );
-}
-
-/** The last Studio scope the reader worked in, in this organization: a space, `all`, or `null`. */
-export function useLastScope(): StudioSpace | null {
-  const orgId = useCurrentOrgId();
-  const userId = useStore(authStore, (s) => s.user?.id);
-  return useStore(scopeMemoryStore, (s) =>
-    userId && orgId ? lastScopeOf(s, userId, orgId) : null,
   );
 }
 
@@ -87,7 +79,8 @@ export function useSpaceLink(): (
 /**
  * `switchSpace` acts in a space: where the address names one, it moves to the same page in the new
  * space (`spaceSwitchTarget`); under « Tous les espaces » (and on a package sheet) it only names the
- * next write's target and the page stays; from the Organization frame it opens the Studio there.
+ * write target of the action about to run, and answers the release that ends it
+ * (`leaseActingSpace`); from the Organization frame it opens the Studio there.
  * `goToScope` is the space selector's: it changes the Work address, « Tous les espaces » included,
  * keeping an open conversation when the new scope holds it.
  */
@@ -111,13 +104,16 @@ export function useSpaceSwitcher() {
   );
 
   const switchSpace = useCallback(
-    (spaceId: string) => {
+    (spaceId: string): (() => void) | undefined => {
       if (!isSpaceId(spaceId)) return;
-      if (address.frame === "studio" && address.space !== ALL_SPACES) return goToScope(spaceId);
+      if (address.frame === "studio" && address.space !== ALL_SPACES) {
+        goToScope(spaceId);
+        return;
+      }
       // Under « Tous les espaces », the target of the action about to run: no read moves.
-      if (address.frame === "studio" && orgId) return setActingSpace(orgId, spaceId);
+      if (address.frame === "studio" && orgId) return leaseActingSpace(orgId, spaceId);
       // A package sheet acts across spaces as « Tous les espaces » does.
-      if (isSheetAddress(address) && orgId) return setActingSpace(orgId, spaceId);
+      if (isSheetAddress(address) && orgId) return leaseActingSpace(orgId, spaceId);
       if (address.frame === "organization")
         navigate(studioPath({ org: address.org, space: spaceId }));
     },
@@ -127,24 +123,34 @@ export function useSpaceSwitcher() {
   return { switchSpace, goToScope };
 }
 
+/** The Studio address's space segment and the scope gate's verdict on it (`studioScopeVerdict`). */
+export function useStudioScopeVerdict(): {
+  space: StudioSpace | null;
+  verdict: StudioScopeVerdict;
+} {
+  const space = useStudioSpace();
+  const { data: spaces, isError } = useSpaces();
+  return { space, verdict: studioScopeVerdict(space, spaces, isError) };
+}
+
 /**
- * The Work frame's scope bookkeeping (render inside it): a Work address is remembered as the last
- * scope; under « Tous les espaces » an action's target is forgotten when the page changes.
+ * The Work frame's scope bookkeeping (render inside it, above the scope gate): the scope the gate
+ * accepts is remembered as the last scope, never one it refuses; under « Tous les espaces » an
+ * action's target is forgotten when the page changes.
  */
 export function useWorkScope(): void {
-  const address = useAddress();
   const { pathname } = useLocation();
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
-  const named = address.frame === "studio" ? address.space : null;
+  const { space, verdict } = useStudioScopeVerdict();
+  const accepted = verdict === "accepted" ? space : null;
 
   useEffect(() => {
-    if (userId && orgId && named) rememberStudioScope(userId, orgId, named);
-  }, [userId, orgId, named]);
+    if (userId && orgId && accepted) rememberStudioScope(userId, orgId, accepted);
+  }, [userId, orgId, accepted]);
 
-  // Under « Tous les espaces » an action's target lasts until the page changes: the next write of
-  // another page names its own (`actInSpace`) or is refused, never sent to the last one's.
-  const allSpaces = named === ALL_SPACES;
+  // Backstop of the action's own release (`actInSpace`): a target never outlives its page.
+  const allSpaces = space === ALL_SPACES;
   useEffect(() => {
     if (allSpaces && orgId) setActingSpace(orgId, null);
   }, [allSpaces, orgId, pathname]);

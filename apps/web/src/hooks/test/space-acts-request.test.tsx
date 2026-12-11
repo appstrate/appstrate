@@ -99,9 +99,11 @@ describe("entering a space to act there", () => {
     const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
     const qc = renderInMode(<action.Probe />, "spc_c");
     let entered: unknown = "not run";
+    let actedIn: string | null = null;
     expect(action.current!.ready).toBe(true);
 
     action.current!.run(() => {
+      actedIn = actingSpaceOf("org_1");
       entered = qc.getQueryData(
         packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_c" }, PACKAGE_ID)
           .queryKey,
@@ -113,7 +115,9 @@ describe("entering a space to act there", () => {
     const [path, init] = get.mock.calls[0] as [string, { headers?: Record<string, string> }];
     expect(path).toBe("/api/packages/agents/{scope}/{name}");
     expect(init.headers?.["X-Space-Id"]).toBe("spc_c");
-    expect(actingSpaceOf("org_1")).toBe("spc_c");
+    expect(actedIn as string | null).toBe("spc_c");
+    // An act that keeps nothing settles when it returns: the target it ran in is not kept.
+    expect(actingSpaceOf("org_1")).toBe("spc_a");
     expect((entered as { id?: string } | undefined)?.id).toBe(PACKAGE_ID);
   });
 

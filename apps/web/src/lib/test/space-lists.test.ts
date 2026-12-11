@@ -21,6 +21,7 @@ const {
   overviewOffered,
   isSpaceEnterable,
   spacesWhere,
+  studioScopeVerdict,
 } = await import("../space-lists.ts");
 
 const space = (id: string, permissions: string[], access = "member") => ({
@@ -367,5 +368,25 @@ describe("isSpaceEnterable", () => {
       space("spc_closed", ["runs:read"], "none"),
     ];
     expect(spaces.filter(isSpaceEnterable).map((s) => s.id)).toEqual(["spc_a", "spc_blind"]);
+  });
+});
+
+describe("studioScopeVerdict", () => {
+  const listed = [space("spc_a", []), space("spc_closed", [], "none")];
+
+  it("accepts « Tous les espaces » whatever the listing", () => {
+    expect(studioScopeVerdict("all", undefined, false)).toBe("accepted");
+  });
+
+  it("accepts a space the listing shows enterable, refuses one it does not", () => {
+    expect(studioScopeVerdict("spc_a", listed, false)).toBe("accepted");
+    expect(studioScopeVerdict("spc_closed", listed, false)).toBe("refused");
+    expect(studioScopeVerdict("spc_unknown", listed, false)).toBe("refused");
+  });
+
+  it("waits for the listing, refuses when it failed or the segment is not a scope", () => {
+    expect(studioScopeVerdict("spc_a", undefined, false)).toBe("pending");
+    expect(studioScopeVerdict("spc_a", undefined, true)).toBe("refused");
+    expect(studioScopeVerdict(null, listed, false)).toBe("refused");
   });
 });

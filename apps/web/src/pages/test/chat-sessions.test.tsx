@@ -116,7 +116,7 @@ describe("chat page session scope", () => {
   it("derives unread markers from the same space cache as its conversation list", () => {
     const qc = new QueryClient();
     qc.setQueryData(
-      sessionsQueryKey("spc_a"),
+      sessionsQueryKey("org_1", "spc_a"),
       cache([
         conversation("chat_active", "Active conversation", true),
         conversation("chat_unread", "Unread in A", true),
@@ -124,7 +124,7 @@ describe("chat page session scope", () => {
       ]),
     );
     qc.setQueryData(
-      sessionsQueryKey("spc_b"),
+      sessionsQueryKey("org_1", "spc_b"),
       cache([conversation("chat_other", "Only in B", true)]),
     );
 
@@ -144,7 +144,7 @@ describe("chat page session scope", () => {
 describe("chat surfaces held to the caller's grants", () => {
   it("tells a read-only caller with no conversations nothing about sending one", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), cache([]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), cache([]));
 
     const readOnly = renderConversationList(qc, (p) => p === "chat:read");
     expect(readOnly).toContain("threads.emptyReadOnly");

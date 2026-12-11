@@ -86,6 +86,8 @@
   "btn.add": "Add",
   "btn.edit": "Edit",
   "detail.viewInCatalogue": "View in the catalogue",
+  "detail.viewInCatalogueOf": "View in the catalogue: {{id}}",
+  "detail.in": "in",
   "btn.rename": "Rename",
   "btn.confirm": "Confirm",
   "btn.back": "Back",

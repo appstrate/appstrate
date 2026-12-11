@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { spacePackagePermission } from "@appstrate/core/permissions";
-import { catalogueSpaceId, catalogueSpaces } from "../catalogue-space.ts";
+import { catalogueBulkTarget, catalogueSpaces } from "../catalogue-space.ts";
 
 const AGENT_ACTIVATE = spacePackagePermission("agent", "activate");
 const SKILL_ACTIVATE = spacePackagePermission("skill", "activate");
@@ -40,33 +40,20 @@ describe("catalogueSpaces", () => {
   });
 });
 
-describe("catalogueSpaceId", () => {
-  const eligible = [TEAM, MINE, OTHER];
+describe("catalogueBulkTarget", () => {
+  const candidates = [TEAM, MINE, OTHER];
 
-  it("adds to no space for a reader working across « Tous les espaces »", () => {
-    expect(catalogueSpaceId(eligible, "spc_team", "spc_other", "all")).toBeNull();
-    expect(catalogueSpaceId(eligible, null, "spc_other", "spc_other")).toBe("spc_other");
+  it("is the reader's pick, never a default, while there is a choice", () => {
+    expect(catalogueBulkTarget(candidates, null)).toBeNull();
+    expect(catalogueBulkTarget(candidates, "spc_other")).toBe("spc_other");
   });
 
-  it("defaults to the last single space when it is eligible", () => {
-    expect(catalogueSpaceId(eligible, null, "spc_other", null)).toBe("spc_other");
+  it("drops a pick that is not a candidate", () => {
+    expect(catalogueBulkTarget(candidates, "spc_gone")).toBeNull();
   });
 
-  it("falls back to the reader's personal space when the last one is not eligible", () => {
-    expect(catalogueSpaceId(eligible, null, "spc_gone", null)).toBe("spc_me");
-    expect(catalogueSpaceId(eligible, null, null, null)).toBe("spc_me");
-  });
-
-  it("falls back to the first eligible space with no personal one", () => {
-    expect(catalogueSpaceId([TEAM, OTHER], null, "spc_gone", null)).toBe("spc_team");
-  });
-
-  it("lets an eligible pick outvote the default, and ignores an ineligible one", () => {
-    expect(catalogueSpaceId(eligible, "spc_team", "spc_other", null)).toBe("spc_team");
-    expect(catalogueSpaceId(eligible, "spc_gone", "spc_other", null)).toBe("spc_other");
-  });
-
-  it("has no space when none is eligible", () => {
-    expect(catalogueSpaceId([], "spc_team", "spc_other", null)).toBeNull();
+  it("is the only candidate when there is no choice, and none without one", () => {
+    expect(catalogueBulkTarget([TEAM], null)).toBe("spc_team");
+    expect(catalogueBulkTarget([], "spc_team")).toBeNull();
   });
 });

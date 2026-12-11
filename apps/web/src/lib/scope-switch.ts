@@ -30,21 +30,28 @@ export function conversationInScope(spaceIds: readonly string[], space: StudioSp
 }
 
 /** What the chat page does with its open conversation in the address's scope. */
-export type ChatScopeOutcome = "show" | "notFound" | "toAll";
+export type ChatScopeOutcome = "show" | "pending" | "notFound" | "toAll";
 
 /**
- * A conversation in scope shows. Out of it, one the page already showed in this scope (it left
- * during the session: a turn touched other spaces only) follows to « Tous les espaces », so it
- * never turns into not-found under the reader's eyes; one first met outside it is not found.
+ * `spaceIds`: the spaces the open conversation touched; `undefined` while unread, `null` when the
+ * server holds no such conversation (the thread says so itself). A conversation in scope shows.
+ * Out of it, one the page already showed in this scope (it left during the session: a turn touched
+ * other spaces only) follows to « Tous les espaces », so it never turns into not-found under the
+ * reader's eyes; one first met outside it is not found. Unread, it waits, unless the scope holds
+ * every conversation or the page started or showed it here.
  */
 export function chatScopeOutcome({
-  inScope,
+  spaceIds,
+  space,
   seenInScope,
 }: {
-  inScope: boolean;
+  spaceIds: readonly string[] | null | undefined;
+  space: StudioSpace;
   seenInScope: boolean;
 }): ChatScopeOutcome {
-  if (inScope) return "show";
+  if (spaceIds === null) return "show";
+  if (spaceIds === undefined) return space === ALL_SPACES || seenInScope ? "show" : "pending";
+  if (conversationInScope(spaceIds, space)) return "show";
   return seenInScope ? "toAll" : "notFound";
 }
 

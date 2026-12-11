@@ -60,7 +60,7 @@ function activeRow(qc: QueryClient, persisted = true): SessionSummary | undefine
 describe("the open conversation's server row", () => {
   it("is the conversation itself when the filtered list lacks it", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), list([]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([]));
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc)).toMatchObject({
       generating: false,
@@ -71,7 +71,7 @@ describe("the open conversation's server row", () => {
 
   it("is the list's row when the list holds it (fresher during a local turn)", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), list([{ ...row, generating: true }]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([{ ...row, generating: true }]));
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc)?.generating).toBe(true);
   });

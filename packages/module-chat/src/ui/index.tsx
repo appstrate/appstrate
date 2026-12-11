@@ -86,8 +86,8 @@ import {
   sessionQuery,
   sessionQueryKey,
   sessionSeedQuery,
+  orgSessionsQueryKey,
   sessionsQueryKey,
-  SESSIONS_QUERY_KEY,
   startTurnRow,
   stopSession,
   type SessionHistory,
@@ -338,10 +338,12 @@ export function ChatPage({
   useEffect(() => {
     // Marking read is a write (`chat:write`); a read-only caller keeps the dot.
     if (!visible || !canWrite || !transport || !activeRow?.unread) return;
-    queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
-      patchSessionsCache(prev, (rows) =>
-        rows.map((s) => (s.id === activeId ? { ...s, unread: false } : s)),
-      ),
+    queryClient.setQueryData<SessionsCache>(
+      sessionsQueryKey(transport.orgId, filterSpaceId),
+      (prev) =>
+        patchSessionsCache(prev, (rows) =>
+          rows.map((s) => (s.id === activeId ? { ...s, unread: false } : s)),
+        ),
     );
     queryClient.setQueryData<SessionHistory | null>(
       sessionQueryKey(transport.orgId, activeId),
@@ -662,6 +664,7 @@ function ConversationInner({
       }),
     [uploadFile, t, getAttachTarget],
   );
+  const listOrgId = transport?.orgId;
   const filterSpaceId = transport?.spaceId ?? null;
   // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
   const getScope = useLatest(scope);
@@ -858,9 +861,10 @@ function ConversationInner({
   useEffect(() => () => withdrawLiveConversation(id), [id]);
   const wasGenerating = useRef(false);
   useEffect(() => {
+    const listKey = sessionsQueryKey(listOrgId, filterSpaceId);
     if (generating) {
       const scope = getScope();
-      queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
+      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         startTurnRow(prev, {
           id,
           created: isPersisted ? null : scope,
@@ -868,15 +872,15 @@ function ConversationInner({
         }),
       );
     } else if (wasGenerating.current) {
-      queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
+      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         patchSessionsCache(prev, (rows) =>
           rows.map((s) => (s.id === id ? { ...s, generating: false } : s)),
         ),
       );
-      void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
     }
     wasGenerating.current = generating;
-  }, [generating, id, isPersisted, filterSpaceId, getScope, queryClient]);
+  }, [generating, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
 
   // On the first message of a brand-new conversation, lazily adopt its id into
   // the URL (the server creates the session on that same POST). `id` is stable

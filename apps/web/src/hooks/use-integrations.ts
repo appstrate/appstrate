@@ -25,6 +25,7 @@ import type {
 import { $api, client, type paths } from "../api/client";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
+import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
@@ -1031,6 +1032,9 @@ export function useConnectionAudience(
   enabled: boolean,
 ) {
   const header = scopeHeader(door.orgId, door.spaceId);
+  // The account's door names no organization in its route: the persona, when the page previews
+  // the connection's organization, rides in its init (key) like on the account list.
+  const persona = personaInit(door.orgId, useViewAsHeaderFor(door.orgId));
   // One query per door: literal paths keep the client typed.
   const viaSpace = $api.useQuery(
     "get",
@@ -1041,7 +1045,7 @@ export function useConnectionAudience(
   const viaAccount = $api.useQuery(
     "get",
     "/api/me/connections/{connectionId}/audience",
-    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } } },
+    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } }, ...persona },
     { enabled: enabled && !door.packageId, staleTime: 60_000 },
   );
   return door.packageId ? viaSpace : viaAccount;

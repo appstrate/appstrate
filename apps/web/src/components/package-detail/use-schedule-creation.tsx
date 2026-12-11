@@ -4,6 +4,7 @@ import { useState } from "react";
 import { schemaHasFileFields } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
+import { useActingHold } from "../../hooks/use-space-action";
 import { NewScheduleModal } from "../new-schedule-modal";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { currentRequestScope } from "../../lib/request-scope";
@@ -18,8 +19,13 @@ export function useScheduleCreation(packageId: string, detail: AgentDetail | und
   // Open: the space the action chose, where the dialog reads the agent and creates the schedule.
   const [open, setOpen] = useState<{ spaceId: string | null } | null>(null);
   const action = useAgentSpaceAction(packageId, "schedules:write", detail?.space_ids);
+  // The dialog writes in the space the action entered, and only while it is open.
+  const acting = useActingHold(open !== null);
   const deed: SpaceDeed = {
-    ...deedOfAction(action, () => setOpen({ spaceId: currentRequestScope("write").spaceId })),
+    ...deedOfAction(action, (lease) => {
+      acting.hold(lease);
+      setOpen({ spaceId: currentRequestScope("write").spaceId });
+    }),
     offered: action.offered && !schemaHasFileFields(detail?.input?.schema),
   };
   const dialog = open ? (

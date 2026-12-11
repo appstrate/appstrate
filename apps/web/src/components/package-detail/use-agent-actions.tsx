@@ -14,7 +14,7 @@ import {
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { useSpacesFor } from "../../hooks/use-space-action";
+import { useActingHold, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
 import { ConfirmModal } from "../confirm-modal";
@@ -63,6 +63,10 @@ export function useAgentActions(packageId: string) {
     spaceId: string;
   } | null>(null);
   const [runOptionsOpen, setRunOptionsOpen] = useState(false);
+  // « Lancer avec options » writes in the space it entered until its dialog, launch and recovery end.
+  const runOptionsActing = useActingHold(
+    runOptionsOpen || launcher.isPending || launcher.refusal !== null,
+  );
 
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
@@ -130,7 +134,10 @@ export function useAgentActions(packageId: string) {
 
   const deeds = {
     // Opened once in the space: the modal reads the agent of the space entered.
-    runWithOptions: deedOfAction(runSpace, () => setRunOptionsOpen(true)),
+    runWithOptions: deedOfAction(runSpace, (lease) => {
+      runOptionsActing.hold(lease);
+      setRunOptionsOpen(true);
+    }),
     addSchedule: schedule.deed,
     clearRuns,
     clearMemories,

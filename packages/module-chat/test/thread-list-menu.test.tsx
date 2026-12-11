@@ -32,7 +32,7 @@ const budget: SessionSummary = {
 
 function render(node: React.ReactElement): string {
   const qc = new QueryClient();
-  qc.setQueryData<SessionsCache>(sessionsQueryKey("spc_a"), {
+  qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [{ data: [budget], hasMore: false }],
     pageParams: [undefined],
   });
