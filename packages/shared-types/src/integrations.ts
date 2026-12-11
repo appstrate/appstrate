@@ -326,8 +326,30 @@ export interface IntegrationOrgDefault {
   integration_package_id: string;
   connection_ids: string[];
   enforce: boolean;
+  /** Where the default in force is stored: the space's own row, or the organization's a team space inherits. */
+  level: "space" | "organization";
   createdAt: string;
   updatedAt: string;
+}
+
+/** The organization's default connection set for an integration (`org_integration_defaults`). */
+export type OrgIntegrationDefault = Omit<IntegrationOrgDefault, "level">;
+
+/**
+ * The organization's level of an integration's default connection set: its set (`null`: none),
+ * the team spaces overriding it with their own, and the connections it may name.
+ */
+export interface OrgIntegrationDefaultView {
+  connection_ids: string[] | null;
+  enforce: boolean;
+  /** The team spaces whose own default replaces it; `can_reset`: the caller may delete it. */
+  overrides: {
+    id: string;
+    name: string;
+    value: Pick<IntegrationOrgDefault, "connection_ids" | "enforce">;
+    can_reset: boolean;
+  }[];
+  connections: OrgPinnableConnection[];
 }
 
 /**

@@ -61,6 +61,10 @@ describe("connection_ids cardinality CHECKs", () => {
         min: minItemsOf(nonEmptyConnectionIdSetSchema),
         max: MAX_CONNECTIONS_PER_INTEGRATION,
       },
+      org_integration_defaults: {
+        min: minItemsOf(nonEmptyConnectionIdSetSchema),
+        max: MAX_CONNECTIONS_PER_INTEGRATION,
+      },
     });
     expect(bounds.integration_pins?.min).toBe(0);
     expect(bounds.integration_org_defaults?.min).toBe(1);

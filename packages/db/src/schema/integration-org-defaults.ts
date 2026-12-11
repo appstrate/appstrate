@@ -43,10 +43,34 @@ import {
   index,
   uniqueIndex,
   check,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
 import { packages } from "./packages.ts";
+
+/** A default's set and strength, at either level. */
+function defaultSetColumns() {
+  return {
+    /** The set every agent binds by default. Each id names a member's shared connection. */
+    connectionIds: uuid("connection_ids").array().notNull(),
+    /** true = force (locks members); false = soft default (members can deviate). */
+    enforce: boolean("enforce").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  };
+}
+
+/** The check on {@link defaultSetColumns}, named after `tableName`. */
+function defaultSetCheck(tableName: string) {
+  // 20 = `MAX_CONNECTIONS_PER_INTEGRATION`, spelled out: the schema must not
+  // pull `@appstrate/core/integration`'s AFPS graph into drizzle-kit.
+  return check(
+    `${tableName}_connection_ids_cardinality`,
+    sql`cardinality(connection_ids) BETWEEN 1 AND 20`,
+  );
+}
 
 export const integrationOrgDefaults = pgTable(
   "integration_org_defaults",
@@ -59,23 +83,41 @@ export const integrationOrgDefaults = pgTable(
     integrationId: text("integration_package_id")
       .notNull()
       .references(() => packages.id, { onDelete: "cascade" }),
-    /** The set every agent binds by default. Each id names a member's shared connection. */
-    connectionIds: uuid("connection_ids").array().notNull(),
-    /** true = org-wide force (locks members); false = soft default (members can deviate). */
-    enforce: boolean("enforce").notNull().default(false),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    ...defaultSetColumns(),
   },
   (table) => [
     // One default per (space, integration).
     uniqueIndex("idx_integration_org_defaults_unique").on(table.spaceId, table.integrationId),
     // Reverse lookup (`connection_ids @> …`) for the unshare guard.
     index("idx_integration_org_defaults_connection_ids").using("gin", table.connectionIds),
-    // 20 = `MAX_CONNECTIONS_PER_INTEGRATION`, spelled out: the schema must not
-    // pull `@appstrate/core/integration`'s AFPS graph into drizzle-kit.
-    check(
-      "integration_org_defaults_connection_ids_cardinality",
-      sql`cardinality(connection_ids) BETWEEN 1 AND 20`,
-    ),
+    defaultSetCheck("integration_org_defaults"),
+  ],
+);
+
+/**
+ * The organization's default per integration, inherited by every TEAM space holding no default of
+ * its own for it; a personal space never inherits it. One rule decides the default in force:
+ * `apps/api/src/services/defaults-in-force.ts`. Targets are connections of the organization
+ * shared with every team space (`all_team_spaces`).
+ */
+export const orgIntegrationDefaults = pgTable(
+  "org_integration_defaults",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    integrationId: text("integration_package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    ...defaultSetColumns(),
+  },
+  (table) => [
+    primaryKey({
+      name: "org_integration_defaults_pk",
+      columns: [table.orgId, table.integrationId],
+    }),
+    index("idx_org_integration_defaults_integration_id").on(table.integrationId),
+    index("idx_org_integration_defaults_connection_ids").using("gin", table.connectionIds),
+    defaultSetCheck("org_integration_defaults"),
   ],
 );

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Default connection set per (space, integration) — a space rule despite the
- * `org_default` name — admin CRUD + the resolver-facing aggregator.
+ * A space's own default connection set per (space, integration) — the `org_default` name
+ * predates the organization's level — admin CRUD, the resolver-facing aggregator, and the
+ * transition every change of the default in force applies (`defaults-in-force.ts`: a team space
+ * holding none inherits the organization's, `org-integration-defaults-service.ts`).
  *
  * The default is the cross-agent governance baseline: one row covers every
  * agent that consumes the integration, instead of one `integration_pins`
@@ -24,7 +26,7 @@
  * every member pin of its integration, so its writes purge them (`purgeMemberPins` states the rule).
  */
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults } from "@appstrate/db/schema";
 import type { IntegrationOrgDefault } from "@appstrate/shared-types";
@@ -34,15 +36,24 @@ import { conflict } from "../lib/errors.ts";
 import {
   listOpenAdminPinAgents,
   lockIntegrationGovernance,
+  lockIntegrationGovernances,
   purgeMemberPins,
   validatePinTargets,
   type PurgedMemberPin,
+  type SpaceReset,
 } from "./integration-pins-service.ts";
 import {
+  disableSchedulesOfRemovedLayers,
   disableSchedulesSelectingWithin,
-  removeNamingLayer,
   type NamingLayer,
 } from "./schedules-named-by-layer.ts";
+import {
+  defaultInForce,
+  defaultsInForce,
+  type DefaultInForce,
+  type DefaultState,
+} from "./defaults-in-force.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 
 /** Identical wire shape to {@link IntegrationOrgDefault}; aliased for the canonical pattern (cf. `PinSummary`). */
 type OrgDefaultSummary = IntegrationOrgDefault;
@@ -52,88 +63,40 @@ export interface OrgDefaultPick {
   enforce: boolean;
 }
 
-interface UpsertOrgDefaultInput {
-  connectionIds: string[];
-  enforce: boolean;
-}
-
-function toSummary(row: typeof integrationOrgDefaults.$inferSelect): OrgDefaultSummary {
+function toSummary(
+  row: Omit<DefaultInForce, "level">,
+  level: DefaultInForce["level"],
+): OrgDefaultSummary {
   return {
     integration_package_id: row.integrationId,
     connection_ids: row.connectionIds,
     enforce: row.enforce,
+    level,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-/** The org default for (space, integration), or null when unset. */
+/** The default in force for (space, integration), the space's own or the organization's; null when none. */
 export async function getOrgDefault(
   scope: SpaceScope,
   integrationId: string,
 ): Promise<OrgDefaultSummary | null> {
-  const [row] = await db
-    .select()
-    .from(integrationOrgDefaults)
-    .where(orgDefaultKey(scope, integrationId))
-    .limit(1);
-  return row ? toSummary(row) : null;
+  const found = await defaultInForce(db, scope.spaceId, integrationId);
+  return found ? toSummary(found, found.level) : null;
 }
 
 /**
- * Resolver-facing map for one space: integrationId → {connectionIds,
+ * Resolver-facing map for one space: integrationId → the default in force {connectionIds,
  * enforce}. Loaded alongside pins in `resolveConnectionsForRun`.
  */
 export async function listOrgDefaultsForResolver(
   spaceId: string,
 ): Promise<Record<string, OrgDefaultPick>> {
-  const rows = await db
-    .select({
-      integrationId: integrationOrgDefaults.integrationId,
-      connectionIds: integrationOrgDefaults.connectionIds,
-      enforce: integrationOrgDefaults.enforce,
-    })
-    .from(integrationOrgDefaults)
-    .where(eq(integrationOrgDefaults.spaceId, spaceId));
+  const rows = await defaultsInForce(db, spaceId);
   return Object.fromEntries(
     rows.map((r) => [r.integrationId, { connectionIds: r.connectionIds, enforce: r.enforce }]),
   );
-}
-
-/**
- * Whether the space enforces a default for the integration, read on `tx` — the one read of it the
- * governance writers make, behind `lockIntegrationGovernance`.
- */
-export async function isDefaultEnforced(
-  tx: Tx,
-  scope: SpaceScope,
-  integrationId: string,
-): Promise<boolean> {
-  return (await spacesEnforcingDefault(tx, [scope.spaceId], integrationId)).size > 0;
-}
-
-/** {@link isDefaultEnforced} for each of `spaceIds`, in one statement: those that enforce one. */
-export async function spacesEnforcingDefault(
-  tx: Tx,
-  spaceIds: readonly string[],
-  integrationId: string,
-): Promise<Set<string>> {
-  if (spaceIds.length === 0) return new Set();
-  const rows = await tx
-    .select({ spaceId: integrationOrgDefaults.spaceId })
-    .from(integrationOrgDefaults)
-    .where(
-      and(
-        inArray(integrationOrgDefaults.spaceId, [...spaceIds]),
-        eq(integrationOrgDefaults.integrationId, integrationId),
-        eq(integrationOrgDefaults.enforce, true),
-      ),
-    );
-  return new Set(rows.map((row) => row.spaceId));
-}
-
-function orgDefaultLayer(scope: SpaceScope, integrationId: string): NamingLayer {
-  return { kind: "org_default", spaceId: scope.spaceId, integrationId };
 }
 
 function orgDefaultKey(scope: SpaceScope, integrationId: string) {
@@ -144,21 +107,84 @@ function orgDefaultKey(scope: SpaceScope, integrationId: string) {
 }
 
 /**
- * Set or replace the org default for (space, integration); `previous` is the one it replaced.
- * Enforcing it is refused while an admin pin of the integration is open to additions. The checks
- * (the targets' too) and the write are one transaction behind the lock the admin pin upsert takes too
- * ({@link lockIntegrationGovernance}), so a concurrent pin write cannot slip an open pin in between;
- * every statement runs on `tx` (PGlite has one connection: a query on `db` would wait on this very
- * transaction). Purges the member pins it masks ({@link purgeMemberPins}); the default still names
- * every schedule, so none is left unnamed. Writing an enforced default back soft disables the
- * schedules strictly narrowing the floor it imposed, read and disabled in the same transaction
- * (`disableSchedulesSelectingWithin`): whether the stored default is enforced is a fact only the
- * transaction may read.
+ * The default in force for `integrationId` in each of `spaceIds` goes from `before` to `after`
+ * (`null`: none), on `tx`, behind the governance of every space:
+ *   - refused with 409 `connection_additions_conflict` when `after` is enforced and an admin pin in
+ *     force there, of an agent active there, is open to additions;
+ *   - every member pin of the integration there is purged when `before` or `after` is enforced
+ *     ({@link purgeMemberPins}), before the schedules are judged;
+ *   - with `after` none, the schedules left unnamed are disabled, and, `before` enforced, those
+ *     strictly narrowing its floor; `before` enforced and `after` soft, only the latter.
+ */
+export async function applyDefaultTransition(
+  tx: Tx,
+  orgId: string,
+  spaceIds: readonly string[],
+  integrationId: string,
+  before: DefaultState | null,
+  after: DefaultState | null,
+): Promise<{ memberPinsCleared: PurgedMemberPin[]; disabledScheduleIds: string[] }> {
+  if (after?.enforce) await assertNoOpenAdminPin(tx, orgId, spaceIds, integrationId);
+  const memberPinsCleared =
+    before?.enforce || after?.enforce
+      ? await purgeMemberPins(tx, spaceIds, integrationId, null)
+      : [];
+  const layers = spaceIds.map((spaceId): NamingLayer => ({
+    kind: "org_default",
+    spaceId,
+    integrationId,
+  }));
+  const floor = before?.enforce ? before.connectionIds : null;
+  let disabledScheduleIds: string[] = [];
+  if (before !== null && after === null) {
+    disabledScheduleIds = await disableSchedulesOfRemovedLayers(
+      tx,
+      layers.map((layer) => ({ layer, removedFloor: floor })),
+    );
+  } else if (floor && after && !after.enforce) {
+    disabledScheduleIds = await disableSchedulesSelectingWithin(
+      tx,
+      layers.map((layer) => ({ layer, floor })),
+    );
+  }
+  return { memberPinsCleared, disabledScheduleIds };
+}
+
+/**
+ * 409 `connection_additions_conflict` naming every agent ACTIVE in the first space of `spaceIds`
+ * holding one whose admin pin in force is open to additions ({@link listOpenAdminPinAgents}).
+ */
+async function assertNoOpenAdminPin(
+  tx: Tx,
+  orgId: string,
+  spaceIds: readonly string[],
+  integrationId: string,
+): Promise<void> {
+  for (const spaceId of spaceIds) {
+    const open = await listOpenAdminPinAgents(tx, { orgId, spaceId }, integrationId);
+    if (open.length === 0) continue;
+    const agents = open.map((id) => `'${id}'`).join(", ");
+    const pins =
+      open.length === 1 ? `the admin pin of ${agents} lets` : `the admin pins of ${agents} let`;
+    throw conflict(
+      "connection_additions_conflict",
+      `The default connection set of '${integrationId}' cannot be enforced in space '${spaceId}' while ${pins} members add connections: an enforced default is always closed. Close them to additions first.`,
+    );
+  }
+}
+
+/**
+ * Set or replace the space's own default for (space, integration); `previous` is the one it
+ * replaced. The default in force there goes from the one before (its own, else the organization's)
+ * to it ({@link applyDefaultTransition}). The checks (the targets' too) and the write are one
+ * transaction behind the lock the admin pin upsert takes too ({@link lockIntegrationGovernance}),
+ * so a concurrent pin write cannot slip an open pin in between; every statement runs on `tx`
+ * (PGlite has one connection: a query on `db` would wait on this very transaction).
  */
 export async function upsertOrgDefault(
   scope: SpaceScope,
   integrationId: string,
-  input: UpsertOrgDefaultInput,
+  input: DefaultState,
 ): Promise<{
   previous: OrgDefaultSummary | null;
   orgDefault: OrgDefaultSummary;
@@ -170,79 +196,62 @@ export async function upsertOrgDefault(
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
     // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
     await validatePinTargets(scope, integrationId, input.connectionIds, {}, tx);
-    if (input.enforce) await assertNoOpenAdminPin(tx, scope, integrationId);
-    const [previous] = await tx
-      .select()
-      .from(integrationOrgDefaults)
-      .where(orgDefaultKey(scope, integrationId))
-      .limit(1);
+    const before = await defaultInForce(tx, scope.spaceId, integrationId);
     // Atomic upsert on the (space, integration) unique index: two concurrent first writers cannot
     // have the loser's INSERT throw a raw unique violation.
     const [row] = await tx
       .insert(integrationOrgDefaults)
-      .values({
-        spaceId: scope.spaceId,
-        integrationId,
-        connectionIds: input.connectionIds,
-        enforce: input.enforce,
-        createdAt: now,
-        updatedAt: now,
-      })
+      .values({ spaceId: scope.spaceId, integrationId, ...input, createdAt: now, updatedAt: now })
       .onConflictDoUpdate({
         target: [integrationOrgDefaults.spaceId, integrationOrgDefaults.integrationId],
-        set: {
-          connectionIds: input.connectionIds,
-          enforce: input.enforce,
-          updatedAt: now,
-        },
+        set: { ...input, updatedAt: now },
       })
       .returning();
-    const memberPinsCleared =
-      previous?.enforce || input.enforce
-        ? await purgeMemberPins(tx, [scope.spaceId], integrationId, null)
-        : [];
-    // Only a soft write over an enforced default removes a floor.
-    const disabledScheduleIds =
-      previous?.enforce && !input.enforce
-        ? await disableSchedulesSelectingWithin(tx, [
-            { layer: orgDefaultLayer(scope, integrationId), floor: previous.connectionIds },
-          ])
-        : [];
+    const transition = await applyDefaultTransition(
+      tx,
+      scope.orgId,
+      [scope.spaceId],
+      integrationId,
+      before,
+      input,
+    );
     return {
-      previous: previous ? toSummary(previous) : null,
-      orgDefault: toSummary(row!),
-      memberPinsCleared,
-      disabledScheduleIds,
+      previous: before?.level === "space" ? toSummary(before, "space") : null,
+      orgDefault: toSummary(row!, "space"),
+      ...transition,
     };
   });
 }
 
 /**
- * 409 `connection_additions_conflict` naming every agent ACTIVE here whose admin pin is open to
- * additions ({@link listOpenAdminPinAgents}).
+ * Delete the space's own default on `tx`, behind the caller's governance lock: the default in force
+ * goes from it to the organization's where it covers the space, else none
+ * ({@link applyDefaultTransition}).
  */
-async function assertNoOpenAdminPin(
+async function removeOwnDefault(
   tx: Tx,
   scope: SpaceScope,
   integrationId: string,
-): Promise<void> {
-  const open = await listOpenAdminPinAgents(tx, scope, integrationId);
-  if (open.length === 0) return;
-  const agents = open.map((id) => `'${id}'`).join(", ");
-  const pins =
-    open.length === 1 ? `the admin pin of ${agents} lets` : `the admin pins of ${agents} let`;
-  throw conflict(
-    "connection_additions_conflict",
-    `The default connection set of '${integrationId}' cannot be enforced while ${pins} members add connections: an enforced default is always closed. Close them to additions first.`,
-  );
+): Promise<{
+  previous: OrgDefaultSummary | null;
+  memberPinsCleared: PurgedMemberPin[];
+  disabledScheduleIds: string[];
+}> {
+  const [row] = await tx
+    .delete(integrationOrgDefaults)
+    .where(orgDefaultKey(scope, integrationId))
+    .returning();
+  if (!row) return { previous: null, memberPinsCleared: [], disabledScheduleIds: [] };
+  const after = await defaultInForce(tx, scope.spaceId, integrationId);
+  return {
+    previous: toSummary(row, "space"),
+    ...(await applyDefaultTransition(tx, scope.orgId, [scope.spaceId], integrationId, row, after)),
+  };
 }
 
 /**
- * Delete the org default and disable the schedules that leaves unnamed, and, for an enforced one,
- * those strictly narrowing the floor it imposed ({@link removeNamingLayer}); `previous` is the one
- * removed, `null` when none was set. An enforced one purges the member pins it masked
- * ({@link purgeMemberPins}) before the schedules are judged: a schedule that relied on one is
- * disabled as unnamed with the rest.
+ * Delete the space's own default ({@link removeOwnDefault}); `previous` is the one removed, `null`
+ * when none was set.
  */
 export async function deleteOrgDefault(
   scope: SpaceScope,
@@ -252,21 +261,37 @@ export async function deleteOrgDefault(
   memberPinsCleared: PurgedMemberPin[];
   disabledScheduleIds: string[];
 }> {
-  const { previous, memberPinsCleared, disabledScheduleIds } = await removeNamingLayer(
-    orgDefaultLayer(scope, integrationId),
-    async (tx) => {
-      await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
-      const [row] = await tx
-        .delete(integrationOrgDefaults)
-        .where(orgDefaultKey(scope, integrationId))
-        .returning();
-      if (!row?.enforce) return { previous: row ? toSummary(row) : null, memberPinsCleared: [] };
-      return {
-        previous: toSummary(row),
-        memberPinsCleared: await purgeMemberPins(tx, [scope.spaceId], integrationId, null),
-        removedFloor: row.connectionIds,
-      };
-    },
-  );
-  return { previous, memberPinsCleared, disabledScheduleIds };
+  return db.transaction(async (tx) => {
+    await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+    return removeOwnDefault(tx, scope, integrationId);
+  });
+}
+
+/**
+ * Return each of `spaceIds` to the organization's default of `integrationId`: its own default is
+ * deleted as the space's delete door does ({@link removeOwnDefault}), in one transaction behind the
+ * governance of every named space. A space holding no default of its own is left as is, and
+ * absent from the answer.
+ */
+export async function resetSpaceDefaults(
+  orgId: string,
+  spaceIds: readonly string[],
+  integrationId: string,
+): Promise<SpaceReset<OrgDefaultSummary>[]> {
+  return db.transaction(async (tx) => {
+    await lockIntegrationGovernances(
+      tx,
+      spaceIds.map((spaceId) => ({ spaceId, integrationId })),
+    );
+    const written: SpaceReset<OrgDefaultSummary>[] = [];
+    for (const spaceId of [...spaceIds].sort(codeUnitOrder)) {
+      const { previous, ...removed } = await removeOwnDefault(
+        tx,
+        { orgId, spaceId },
+        integrationId,
+      );
+      if (previous) written.push({ spaceId, previous, ...removed });
+    }
+    return written;
+  });
 }

@@ -40,10 +40,15 @@ export interface AdminPinInForce {
 /** The covered space, aliased so an outer query may pass a column of `spaces`. */
 const covered = alias(spaces, "covered");
 
+/** `space` (a value, or a column of an outer query) is a team space of the organization `orgId`. */
+export function teamSpaceOf(orgId: SQLWrapper, space: string | SQLWrapper): SQL {
+  return sql`EXISTS (SELECT 1 FROM ${spaces} AS "covered" WHERE ${covered.id} = ${space}
+    AND ${covered.orgId} = ${orgId} AND ${covered.ownerUserId} IS NULL)`;
+}
+
 /** `space` (a value, or a column of an outer query) is a team space of the org pin's organization. */
 export function orgPinCovers(space: string | SQLWrapper): SQL {
-  return sql`EXISTS (SELECT 1 FROM ${spaces} AS "covered" WHERE ${covered.id} = ${space}
-    AND ${covered.orgId} = ${orgIntegrationPins.orgId} AND ${covered.ownerUserId} IS NULL)`;
+  return teamSpaceOf(orgIntegrationPins.orgId, space);
 }
 
 /** `space` holds no admin pin of its own for (`packageId`, `integrationId`), values or columns. */

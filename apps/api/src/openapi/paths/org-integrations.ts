@@ -7,6 +7,10 @@ import {
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import {
   agentPackageIdParam,
+  orgDefaultConnectionIdSetJsonSchema,
+  orgDefaultSetRefusals,
+  orgDefaultWriteSchema,
+  setDefaultRequestBody,
   approveTools409,
   approveToolsRequestBody,
   authKeyParam,
@@ -76,6 +80,96 @@ const jsonBody = (schema: object) => ({
   required: true,
   content: { "application/json": { schema } },
 });
+
+/** A connection an organization pin or default may name. */
+const orgPinnableConnectionsSchema = {
+  type: "array",
+  items: {
+    type: "object",
+    required: ["id", "label", "owner_name"],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      label: { type: "string" },
+      owner_name: { type: ["string", "null"] },
+    },
+  },
+} as const;
+
+/** The team spaces overriding the organization's level with `value`, as the caller sees them. */
+const overridesSchemaOf = (value: object) =>
+  ({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["id", "name", "value", "can_reset"],
+      properties: {
+        id: { type: "string" },
+        name: { type: "string" },
+        value,
+        can_reset: { type: "boolean" },
+      },
+    },
+  }) as const;
+
+const orgPinViewSchema = {
+  type: "object",
+  required: ["connection_ids", "allow_additional_connections", "overrides", "connections"],
+  properties: {
+    connection_ids: { anyOf: [connectionIdSetJsonSchema, { type: "null" }] },
+    allow_additional_connections: { type: "boolean" },
+    overrides: overridesSchemaOf({
+      type: "object",
+      required: ["connection_ids", "allow_additional_connections"],
+      properties: {
+        connection_ids: connectionIdSetJsonSchema,
+        allow_additional_connections: { type: "boolean" },
+      },
+    }),
+    connections: orgPinnableConnectionsSchema,
+  },
+} as const;
+
+const orgDefaultViewSchema = {
+  type: "object",
+  required: ["connection_ids", "enforce", "overrides", "connections"],
+  properties: {
+    connection_ids: { anyOf: [orgDefaultConnectionIdSetJsonSchema, { type: "null" }] },
+    enforce: { type: "boolean" },
+    overrides: overridesSchemaOf({
+      type: "object",
+      required: ["connection_ids", "enforce"],
+      properties: {
+        connection_ids: orgDefaultConnectionIdSetJsonSchema,
+        enforce: { type: "boolean" },
+      },
+    }),
+    connections: orgPinnableConnectionsSchema,
+  },
+} as const;
+
+const ORG_DEFAULT_SCOPE =
+  "The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`.";
+
+/** The body of a reset of team spaces to the organization's level. */
+const resetRequestBody = jsonBody({
+  type: "object",
+  required: ["space_ids"],
+  properties: {
+    space_ids: {
+      type: "array",
+      items: { type: "string", minLength: 1 },
+      minItems: 1,
+      uniqueItems: true,
+    },
+  },
+  additionalProperties: false,
+});
+
+/** What the two resets share, as `POST /api/org-packages/{scope}/{name}/settings/reset` states it. */
+const resetRule = (removal: string) =>
+  `In each space of \`space_ids\`, one transaction for all, behind the governance of every named space: ${removal} A named space holding none of its own is left as is, and audits nothing. ` +
+  "The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. " +
+  "An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.";
 
 export const orgIntegrationsPaths = {
   "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients": {
@@ -379,51 +473,7 @@ export const orgIntegrationsPaths = {
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
-              schema: {
-                type: "object",
-                required: [
-                  "connection_ids",
-                  "allow_additional_connections",
-                  "overrides",
-                  "connections",
-                ],
-                properties: {
-                  connection_ids: { anyOf: [connectionIdSetJsonSchema, { type: "null" }] },
-                  allow_additional_connections: { type: "boolean" },
-                  overrides: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      required: ["id", "name", "value", "can_reset"],
-                      properties: {
-                        id: { type: "string" },
-                        name: { type: "string" },
-                        value: {
-                          type: "object",
-                          required: ["connection_ids", "allow_additional_connections"],
-                          properties: {
-                            connection_ids: connectionIdSetJsonSchema,
-                            allow_additional_connections: { type: "boolean" },
-                          },
-                        },
-                        can_reset: { type: "boolean" },
-                      },
-                    },
-                  },
-                  connections: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      required: ["id", "label", "owner_name"],
-                      properties: {
-                        id: { type: "string", format: "uuid" },
-                        label: { type: "string" },
-                        owner_name: { type: ["string", "null"] },
-                      },
-                    },
-                  },
-                },
-              },
+              schema: orgPinViewSchema,
             },
           },
         },
@@ -486,6 +536,135 @@ export const orgIntegrationsPaths = {
           description:
             "The integration is not of the organization, or the agent is unknown or not read by the caller.",
         },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset": {
+    post: {
+      operationId: "resetOrgIntegrationPinSpaces",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Return team spaces to the organization's admin pin of an agent",
+      description:
+        resetRule(
+          "the space's own admin pin of the agent for this integration is deleted, as `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` deletes it there (the member pins and schedules it governs follow that door's rule, the organization's pin in force after it), and audited as that door audits it (`integration.pin.deleted`), with that space's id.",
+        ) + " 404 for an agent the caller does not read, as for an unknown one.",
+      parameters: [...packageParams, agentPackageIdParam],
+      requestBody: resetRequestBody,
+      responses: {
+        "200": {
+          description: "The organization's pin, with the overrides left",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: orgPinViewSchema } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": problem(
+          "`connection_additions_conflict`: a space would return to the organization's open pin while it enforces a default for this integration and runs the agent. Nothing is written.",
+        ),
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/default": {
+    get: {
+      operationId: "getOrgIntegrationDefault",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Read the organization's default connection set of an integration",
+      description:
+        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, as \`getOrgIntegrationPin\` lists them. ` +
+        "Readable with `integrations:read` in a team space where the integration is readable.",
+      parameters: [...packageParams],
+      responses: {
+        "200": {
+          description:
+            "The organization's default, the spaces overriding it, and the connections it may name",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: orgDefaultViewSchema } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+    put: {
+      operationId: "upsertOrgIntegrationDefault",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Set the default connection set of an integration for every team space",
+      description:
+        `${ORG_DEFAULT_SCOPE} Each connection must be one \`getOrgIntegrationDefault\` lists. ` +
+        "In each space where it is in force, the write has the effect of the space's own default write there (`upsertIntegrationOrgDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. " +
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams],
+      requestBody: setDefaultRequestBody,
+      responses: {
+        "200": {
+          description: "Default set: the stored default, and how many schedules the write disabled",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: orgDefaultWriteSchema } },
+        },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: `Refused: ${orgDefaultSetRefusals}.`,
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": {
+          $ref: "#/components/responses/NotFound",
+          description:
+            "The integration is not of the organization, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all.",
+        },
+        "409": problem(
+          "`connection_additions_conflict`: `enforce: true` while, in a team space where it comes in force, an admin pin in force of an agent active there lets members add connections.",
+        ),
+      },
+    },
+    delete: {
+      operationId: "deleteOrgIntegrationDefault",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Remove the organization's default connection set of an integration",
+      description:
+        `In each team space where it was in force, the removal has the effect of removing the space's own default there (\`deleteIntegrationOrgDefault\`): ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams],
+      responses: {
+        "200": {
+          description: "Default removed, or there was none",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: namingLayerRemovalSchema } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": {
+          $ref: "#/components/responses/NotFound",
+          description: "The integration is not of the organization.",
+        },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/default/reset": {
+    post: {
+      operationId: "resetOrgIntegrationDefaultSpaces",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Return team spaces to the organization's default connection set",
+      description: resetRule(
+        "the space's own default for this integration is deleted, as `DELETE /api/integrations/{packageId}/default` deletes it there (the organization's default in force after it), and audited as that door audits it (`integration.org_default.deleted`), with that space's id.",
+      ),
+      parameters: [...packageParams],
+      requestBody: resetRequestBody,
+      responses: {
+        "200": {
+          description: "The organization's default, with the overrides left",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: orgDefaultViewSchema } },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+        "409": problem(
+          "`connection_additions_conflict`: a space would return to the organization's enforced default while an admin pin in force there, of an agent active there, lets members add connections. Nothing is written.",
+        ),
       },
     },
   },

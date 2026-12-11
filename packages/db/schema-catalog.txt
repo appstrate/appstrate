@@ -457,6 +457,12 @@ column oidc_end_user_profiles.email_verified boolean not null default false
 column oidc_end_user_profiles.end_user_id text not null
 column oidc_end_user_profiles.status text not null default 'active'::text
 column oidc_end_user_profiles.updated_at timestamp with time zone not null default now()
+column org_integration_defaults.connection_ids uuid[] not null
+column org_integration_defaults.created_at timestamp with time zone not null default now()
+column org_integration_defaults.enforce boolean not null default false
+column org_integration_defaults.integration_package_id text not null
+column org_integration_defaults.org_id uuid not null
+column org_integration_defaults.updated_at timestamp with time zone not null default now()
 column org_integration_pins.allow_additional_connections boolean not null default false
 column org_integration_pins.connection_ids uuid[] not null
 column org_integration_pins.created_at timestamp with time zone not null default now()
@@ -1021,6 +1027,10 @@ constraint oidc_end_user_profiles oidc_end_user_profiles_auth_user_id_user_id_fk
 constraint oidc_end_user_profiles oidc_end_user_profiles_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE CASCADE
 constraint oidc_end_user_profiles oidc_end_user_profiles_pkey PRIMARY KEY (end_user_id)
 constraint oidc_end_user_profiles oidc_end_user_profiles_status_valid CHECK ((status = ANY (ARRAY['active'::text, 'suspended'::text])))
+constraint org_integration_defaults org_integration_defaults_connection_ids_cardinality CHECK (((cardinality(connection_ids) >= 1) AND (cardinality(connection_ids) <= 20)))
+constraint org_integration_defaults org_integration_defaults_integration_package_id_packages_id_fk FOREIGN KEY (integration_package_id) REFERENCES packages(id) ON DELETE CASCADE
+constraint org_integration_defaults org_integration_defaults_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint org_integration_defaults org_integration_defaults_pk PRIMARY KEY (org_id, integration_package_id)
 constraint org_integration_pins org_integration_pins_additions_need_imposed CHECK (((NOT allow_additional_connections) OR (cardinality(connection_ids) > 0)))
 constraint org_integration_pins org_integration_pins_connection_ids_cardinality CHECK (((cardinality(connection_ids) >= 0) AND (cardinality(connection_ids) <= 20)))
 constraint org_integration_pins org_integration_pins_integration_package_id_packages_id_fk FOREIGN KEY (integration_package_id) REFERENCES packages(id) ON DELETE CASCADE
@@ -1285,6 +1295,8 @@ index CREATE INDEX idx_oauth_refresh_tokens_client ON public.oauth_refresh_token
 index CREATE INDEX idx_oauth_refresh_tokens_session ON public.oauth_refresh_tokens USING btree (session_id)
 index CREATE INDEX idx_oauth_refresh_tokens_user ON public.oauth_refresh_tokens USING btree (user_id)
 index CREATE INDEX idx_oidc_profiles_auth_user ON public.oidc_end_user_profiles USING btree (auth_user_id)
+index CREATE INDEX idx_org_integration_defaults_connection_ids ON public.org_integration_defaults USING gin (connection_ids)
+index CREATE INDEX idx_org_integration_defaults_integration_id ON public.org_integration_defaults USING btree (integration_package_id)
 index CREATE INDEX idx_org_integration_pins_connection_ids ON public.org_integration_pins USING gin (connection_ids)
 index CREATE INDEX idx_org_integration_pins_integration_id ON public.org_integration_pins USING btree (integration_package_id)
 index CREATE INDEX idx_org_integration_pins_package_id ON public.org_integration_pins USING btree (package_id)
@@ -1417,6 +1429,7 @@ index CREATE UNIQUE INDEX oauth_refresh_tokens_token_unique ON public.oauth_refr
 index CREATE UNIQUE INDEX oauth_resources_identifier_unique ON public.oauth_resources USING btree (identifier)
 index CREATE UNIQUE INDEX oauth_resources_pkey ON public.oauth_resources USING btree (id)
 index CREATE UNIQUE INDEX oidc_end_user_profiles_pkey ON public.oidc_end_user_profiles USING btree (end_user_id)
+index CREATE UNIQUE INDEX org_integration_defaults_pk ON public.org_integration_defaults USING btree (org_id, integration_package_id)
 index CREATE UNIQUE INDEX org_integration_pins_pk ON public.org_integration_pins USING btree (org_id, package_id, integration_package_id)
 index CREATE UNIQUE INDEX org_invitations_pkey ON public.org_invitations USING btree (id)
 index CREATE UNIQUE INDEX org_invitations_token_unique ON public.org_invitations USING btree (token)

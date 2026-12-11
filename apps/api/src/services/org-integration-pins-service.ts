@@ -22,13 +22,13 @@ import type {
 } from "@appstrate/shared-types";
 import type { Tx } from "../lib/db-helpers.ts";
 import { notFound } from "../lib/errors.ts";
-import { spacesInheritingOrgPin, teamSpaceIds } from "./admin-pins-in-force.ts";
+import { spacesInheritingOrgPin } from "./admin-pins-in-force.ts";
 import { sharedIntoEveryTeamSpace } from "./connection-reach.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import {
   adminPinWire,
   applyAdminPinTransition,
-  lockIntegrationGovernances,
+  lockOrgGovernance,
   type PinState,
   type PurgedMemberPin,
 } from "./integration-pins-service.ts";
@@ -104,8 +104,8 @@ export async function readOrgIntegrationPin(
   };
 }
 
-/** The connections an organization pin of `integrationId` may name ({@link pinnableByOrg}). */
-async function listOrgPinnableConnections(
+/** The connections an organization pin or default of `integrationId` may name ({@link pinnableByOrg}). */
+export async function listOrgPinnableConnections(
   orgId: string,
   integrationId: string,
 ): Promise<OrgPinnableConnection[]> {
@@ -124,10 +124,10 @@ function pinnableByOrg(orgId: string, integrationId: string) {
 }
 
 /**
- * Every id is a connection the organization's pin may name ({@link pinnableByOrg}, the rule the
- * listing applies): one 404 naming the first refused id, as a space pin write refuses.
+ * Every id is a connection the organization's pin or default may name ({@link pinnableByOrg}, the
+ * rule the listing applies): one 404 naming the first refused id, as a space pin write refuses.
  */
-async function validateOrgPinTargets(
+export async function validateOrgPinTargets(
   tx: Tx,
   orgId: string,
   integrationId: string,
@@ -143,15 +143,6 @@ async function validateOrgPinTargets(
   if (refused === undefined) return;
   throw notFound(
     `Connection '${refused}' is not a connection of ${integrationId} shared with every team space of this organization`,
-  );
-}
-
-/** Take the governance of every team space of the organization for `integrationId`, first. */
-async function lockOrgGovernance(tx: Tx, orgId: string, integrationId: string): Promise<void> {
-  const teams = await teamSpaceIds(tx, orgId);
-  await lockIntegrationGovernances(
-    tx,
-    teams.map((spaceId) => ({ spaceId, integrationId })),
   );
 }
 

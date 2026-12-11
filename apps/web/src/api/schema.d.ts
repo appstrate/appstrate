@@ -1963,18 +1963,18 @@ export interface paths {
         };
         /**
          * Get the space-wide default connection for this integration
-         * @description The cross-agent governance baseline: one default connection set per (space, integration) used by every consuming agent. `enforce: true` locks every member; `enforce: false` is overridable by a member pin. Either way the set binds whole: a member that is no longer reachable fails the run with `pinned_connection_unavailable` rather than falling through. Returns 204 when unset.
+         * @description The cross-agent governance baseline: one default connection set per (space, integration) used by every consuming agent. `enforce: true` locks every member; `enforce: false` is overridable by a member pin. Either way the set binds whole: a member that is no longer reachable fails the run with `pinned_connection_unavailable` rather than falling through. Answers the default IN FORCE: in a team space, the space's own, else the organization's (`GET /api/org-integrations/{scope}/{name}/default`), `level` saying which; in a personal space, only its own. Returns 204 when none is in force.
          */
         get: operations["getIntegrationOrgDefault"];
         /**
          * Set the space-wide default connection for this integration (admin)
-         * @description Replace the (space, integration) default connection SET. Keyed per-integration, NOT per-auth: the body carries the WHOLE set and this write replaces it, `enforce` included. Selecting connections of a different auth type replaces the current default rather than adding a second one. Every consuming agent gets the default's scopes: bind an agent that needs more to its own connection rather than upgrading a default one — a member pin overrides a soft default, and only an admin pin overrides an enforced one. It deletes the member pins it masks, by the rule stated on `upsertIntegrationPin`; the audit records each one (`memberPinsCleared`). Writing an enforced default back with `enforce: false` removes the floor it imposed. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone. Their jobs are removed once it commits; the response counts them (`schedules_disabled_count`) and the audit record lists them (`disabledScheduleIds`).
+         * @description Replace the (space, integration) default connection SET. Keyed per-integration, NOT per-auth: the body carries the WHOLE set and this write replaces it, `enforce` included. Selecting connections of a different auth type replaces the current default rather than adding a second one. Every consuming agent gets the default's scopes: bind an agent that needs more to its own connection rather than upgrading a default one — a member pin overrides a soft default, and only an admin pin overrides an enforced one. In a team space it replaces the organization's default there, and the write is judged against the default in force before it: the space's own, else the organization's. It deletes the member pins it masks, by the rule stated on `upsertIntegrationPin`; the audit records each one (`memberPinsCleared`). Writing an enforced default back with `enforce: false` removes the floor it imposed. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone. Their jobs are removed once it commits; the response counts them (`schedules_disabled_count`) and the audit record lists them (`disabledScheduleIds`).
          */
         put: operations["upsertIntegrationOrgDefault"];
         post?: never;
         /**
          * Remove the space-wide default connection (admin)
-         * @description Removes the space's default set for this integration, soft or enforced. It deletes the member pins it masks, by the rule stated on `upsertIntegrationPin`; the audit records each one (`memberPinsCleared`). The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits. A schedule that relied on a deleted member pin is disabled with them. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone.
+         * @description Removes the space's default set for this integration, soft or enforced. It deletes the member pins it masks, by the rule stated on `upsertIntegrationPin`; the audit records each one (`memberPinsCleared`). The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits. A schedule that relied on a deleted member pin is disabled with them. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone. In a team space where the organization sets a default for this integration, the space returns to it instead: the member pins are deleted when either default is enforced, the schedules it names stay enabled, only those strictly narrowing an enforced floor the organization's soft default does not keep are disabled, and it is refused with 409 `connection_additions_conflict` when the organization's default is enforced and an admin pin in force there, of an agent active there, is open to additions.
          */
         delete: operations["deleteIntegrationOrgDefault"];
         options?: never;
@@ -3416,6 +3416,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/org-integrations/{scope}/{name}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the organization's default connection set of an integration
+         * @description The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`. `connection_ids` is `null` when the organization sets none. `overrides` lists the team spaces the caller sees (with `integrations:read`) holding a default of their own, whether or not the organization sets one, by name, with `can_reset` when the caller configures integrations there. `connections` lists the connections it may name, as `getOrgIntegrationPin` lists them. Readable with `integrations:read` in a team space where the integration is readable.
+         */
+        get: operations["getOrgIntegrationDefault"];
+        /**
+         * Set the default connection set of an integration for every team space
+         * @description The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`. Each connection must be one `getOrgIntegrationDefault` lists. In each space where it is in force, the write has the effect of the space's own default write there (`upsertIntegrationOrgDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).
+         */
+        put: operations["upsertOrgIntegrationDefault"];
+        post?: never;
+        /**
+         * Remove the organization's default connection set of an integration
+         * @description In each team space where it was in force, the removal has the effect of removing the space's own default there (`deleteIntegrationOrgDefault`): The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).
+         */
+        delete: operations["deleteOrgIntegrationDefault"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/default/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return team spaces to the organization's default connection set
+         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own default for this integration is deleted, as `DELETE /api/integrations/{packageId}/default` deletes it there (the organization's default in force after it), and audited as that door audits it (`integration.org_default.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.
+         */
+        post: operations["resetOrgIntegrationDefaultSpaces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}": {
         parameters: {
             query?: never;
@@ -3439,6 +3487,26 @@ export interface paths {
          * @description In each team space where it was in force, the removal has the effect of removing the space's own admin pin there: the member pins it masked are deleted by the rule stated on `upsertIntegrationPin`, and The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits. Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone. Requires `org-integrations:configure`, which is never granted to an API key. Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces).
          */
         delete: operations["deleteOrgIntegrationPin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return team spaces to the organization's admin pin of an agent
+         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own admin pin of the agent for this integration is deleted, as `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` deletes it there (the member pins and schedules it governs follow that door's rule, the organization's pin in force after it), and audited as that door audits it (`integration.pin.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for an agent the caller does not read, as for an unknown one.
+         */
+        post: operations["resetOrgIntegrationPinSpaces"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -17214,7 +17282,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Org default (bare resource — the shape PUT answers, without its `schedules_disabled_count`) */
+            /** @description The default in force (bare resource — the shape PUT answers, without its `schedules_disabled_count`) */
             200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17231,10 +17299,15 @@ export interface operations {
                         createdAt: string;
                         /** Format: date-time */
                         updatedAt: string;
+                        /**
+                         * @description Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.
+                         * @enum {string}
+                         */
+                        level: "space" | "organization";
                     };
                 };
             };
-            /** @description No org default is set for this integration */
+            /** @description No default is in force for this integration in this space */
             204: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17289,6 +17362,11 @@ export interface operations {
                         createdAt: string;
                         /** Format: date-time */
                         updatedAt: string;
+                        /**
+                         * @description Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.
+                         * @enum {string}
+                         */
+                        level: "space" | "organization";
                         /** @description How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise. */
                         schedules_disabled_count: number;
                     };
@@ -17299,7 +17377,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description A connection id that is unknown, not shared into this space by a member (an end user's connection never is), of another integration, or that does not reach this space — one answer for all, so an id cannot be probed. */
             404: components["responses"]["NotFound"];
-            /** @description `connection_additions_conflict`: `enforce: true` while an admin pin of this integration lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft. */
+            /** @description `connection_additions_conflict`: `enforce: true` while an admin pin in force here (the space's or the organization's) of an agent active here lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -17344,6 +17422,17 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            /** @description `connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     syncIntegrationFromServer: {
@@ -23769,6 +23858,228 @@ export interface operations {
             };
         };
     };
+    getOrgIntegrationDefault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's default, the spaces overriding it, and the connections it may name */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection_ids: string[] | null;
+                        enforce: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
+                                connection_ids: string[];
+                                enforce: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    upsertOrgIntegrationDefault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The WHOLE default set (1 or more ids) — this write replaces it. */
+                    connection_ids: string[];
+                    /** @default false */
+                    enforce?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Default set: the stored default, and how many schedules the write disabled */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        integration_package_id: string;
+                        /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
+                        connection_ids: string[];
+                        enforce: boolean;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                        /** @description How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise. */
+                        schedules_disabled_count: number;
+                    };
+                };
+            };
+            /** @description Refused: an empty set, more than 20 ids, or a repeated id (compared case-insensitively). */
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            /** @description The integration is not of the organization, or a connection id is not one `getOrgIntegrationDefault` lists — one answer for all. */
+            404: components["responses"]["NotFound"];
+            /** @description `connection_additions_conflict`: `enforce: true` while, in a team space where it comes in force, an admin pin in force of an agent active there lets members add connections. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteOrgIntegrationDefault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default removed, or there was none */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description How many schedules the removal disabled (`disabled_reason: connection_set_unnamed`); 0 when there was nothing to remove. */
+                        schedules_disabled_count: number;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description The integration is not of the organization. */
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resetOrgIntegrationDefaultSpaces: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    space_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The organization's default, with the overrides left */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection_ids: string[] | null;
+                        enforce: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set of 1 or more ids. An org default spans every agent of the space, so it cannot bind none: deactivating the integration in the space does that. */
+                                connection_ids: string[];
+                                enforce: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `connection_additions_conflict`: a space would return to the organization's enforced default while an admin pin in force there, of an agent active there, lets members add connections. Nothing is written. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     getOrgIntegrationPin: {
         parameters: {
             query?: never;
@@ -23918,6 +24229,77 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description The integration is not of the organization, or the agent is unknown or not read by the caller. */
             404: components["responses"]["NotFound"];
+        };
+    };
+    resetOrgIntegrationPinSpaces: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
+                "X-Org-Id"?: components["parameters"]["XOrgId"];
+            };
+            path: {
+                /** @description Package scope (e.g. @myorg) */
+                scope: components["parameters"]["PackageScope"];
+                /** @description Package name */
+                name: components["parameters"]["PackageName"];
+                /** @description Agent package id (e.g. `@acme/my-agent`). */
+                agentPackageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    space_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The organization's pin, with the overrides left */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection_ids: string[] | null;
+                        allow_additional_connections: boolean;
+                        overrides: {
+                            id: string;
+                            name: string;
+                            value: {
+                                /** @description A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted. */
+                                connection_ids: string[];
+                                allow_additional_connections: boolean;
+                            };
+                            can_reset: boolean;
+                        }[];
+                        connections: {
+                            /** Format: uuid */
+                            id: string;
+                            label: string;
+                            owner_name: string | null;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `connection_additions_conflict`: a space would return to the organization's open pin while it enforces a default for this integration and runs the agent. Nothing is written. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     deleteOrgIntegrationScopeSet: {

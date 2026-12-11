@@ -37,6 +37,7 @@ import {
   integrationOauthClients,
   integrationOrgDefaults,
   integrationPins,
+  orgIntegrationDefaults,
   orgIntegrationPins,
   orgPackageSettings,
   packages,
@@ -101,6 +102,7 @@ import {
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
 import { orgPinCovers, orgPinInForceIn } from "./admin-pins-in-force.ts";
+import { orgDefaultCovers, orgDefaultInForceIn } from "./defaults-in-force.ts";
 import {
   authClientFlags,
   readOAuthClientRegistrations,
@@ -2283,9 +2285,10 @@ export async function listUsableIntegrationsForActor(
 type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 
 /**
- * Which of `ids` an admin pin or an org default names (the pin wins), in `inSpaceId` when given
- * (an admin pin in force there, the organization's included), else anywhere: each binds whole, so
- * neither may lose a member. A member pin never locks — its owner's next run reports the loss.
+ * Which of `ids` an admin pin or a default names (the pin wins), in `inSpaceId` when given (the
+ * admin pin and default in force there, the organization's included), else anywhere: each binds
+ * whole, so neither may lose a member. A member pin never locks — its owner's next run reports the
+ * loss.
  */
 export async function connectionLocks(
   executor: DbOrTx,
@@ -2322,9 +2325,18 @@ export async function connectionLocks(
         arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
       ),
     );
+  const inheritedDefaults = await executor
+    .select({ connectionIds: orgIntegrationDefaults.connectionIds })
+    .from(orgIntegrationDefaults)
+    .where(
+      and(
+        inSpaceId === undefined ? undefined : orgDefaultInForceIn(inSpaceId),
+        arrayOverlaps(orgIntegrationDefaults.connectionIds, [...ids]),
+      ),
+    );
   const wanted = new Set(ids);
   // Pins last, so they overwrite a default naming the same id.
-  for (const row of orgDefaults) {
+  for (const row of [...orgDefaults, ...inheritedDefaults]) {
     for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "org_default");
   }
   for (const row of [...pins, ...orgPins]) {
@@ -2551,9 +2563,9 @@ function namesLeavingConnection(
 }
 
 /**
- * 409 `connection_pinned` while an admin pin or an org default of a space of `leaving` names the
- * connection leaving it, or an organization pin naming it covers that space (a team space): one
- * check over the whole set. `refused` words the refusal for that space.
+ * 409 `connection_pinned` while an admin pin or a default of a space of `leaving` names the
+ * connection leaving it, or an organization pin or default naming it covers that space (a team
+ * space): one check per layer over the whole set. `refused` words the refusal for that space.
  */
 export async function assertUnpinnedWhereLeaving(
   tx: Tx,
@@ -2579,40 +2591,57 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(sql`lv.space_id`)
     .limit(1);
   if (orgPin) throw connectionPinned(refused(orgPin.spaceId), "admin_pin");
-  const [orgDefault] = await tx
+  const [spaceDefault] = await tx
     .select({ spaceId: integrationOrgDefaults.spaceId })
     .from(integrationOrgDefaults)
     .where(namesLeavingConnection(leaving, integrationOrgDefaults))
     .orderBy(asc(integrationOrgDefaults.spaceId))
     .limit(1);
+  if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
+  const [orgDefault] = await tx
+    .select({ spaceId: sql<string>`lv.space_id` })
+    .from(orgIntegrationDefaults)
+    .innerJoin(
+      sql`${leavingRows(leaving)}`,
+      sql`${orgIntegrationDefaults.connectionIds} @> ARRAY[lv.id]`,
+    )
+    .where(orgDefaultCovers(sql`lv.space_id`))
+    .orderBy(sql`lv.space_id`)
+    .limit(1);
   if (orgDefault) throw connectionPinned(refused(orgDefault.spaceId), "org_default");
 }
 
 /**
- * 409 `connection_pinned` while an organization pin names the connection, or one matching `minted`:
- * such a pin is in force in every team space, future ones included, so the connection keeps
- * `all_team_spaces`, and so does its minting client.
+ * 409 `connection_pinned` while an organization pin or default names the connection, or one
+ * matching `minted`: either is in force in every team space, future ones included, so the
+ * connection keeps `all_team_spaces`, and so does its minting client.
  */
-export async function assertNoOrgPinNames(
+export async function assertNoOrgLevelNames(
   tx: Tx,
   connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
   refused: string,
 ): Promise<void> {
   const c = integrationConnections;
+  const naming = (table: typeof orgIntegrationPins | typeof orgIntegrationDefaults) =>
+    and(
+      eq(table.orgId, connection.orgId),
+      "id" in connection
+        ? arrayContains(table.connectionIds, [connection.id])
+        : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
+            AND ${table.connectionIds} @> ARRAY[${c.id}])`,
+    );
   const [orgPin] = await tx
-    .select({ packageId: orgIntegrationPins.packageId })
+    .select({ orgId: orgIntegrationPins.orgId })
     .from(orgIntegrationPins)
-    .where(
-      and(
-        eq(orgIntegrationPins.orgId, connection.orgId),
-        "id" in connection
-          ? arrayContains(orgIntegrationPins.connectionIds, [connection.id])
-          : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
-              AND ${orgIntegrationPins.connectionIds} @> ARRAY[${c.id}])`,
-      ),
-    )
+    .where(naming(orgIntegrationPins))
     .limit(1);
   if (orgPin) throw connectionPinned(refused, "admin_pin");
+  const [orgDefault] = await tx
+    .select({ orgId: orgIntegrationDefaults.orgId })
+    .from(orgIntegrationDefaults)
+    .where(naming(orgIntegrationDefaults))
+    .limit(1);
+  if (orgDefault) throw connectionPinned(refused, "org_default");
 }
 
 /**
@@ -2665,7 +2694,7 @@ async function ownerStillReaches(
 /**
  * The connections matching `minted` leaving `spaceIds`, where they are named: a connection scoped
  * to a space leaves it, an org-scoped one the team spaces and its owner's personal space; of those,
- * the spaces where a pin (an organization pin covering the space included), an org default or a
+ * the spaces where a pin or a default (the organization's covering the space included) or a
  * schedule names it, the only rows a leaving touches.
  * One statement, whatever the number of connections and spaces.
  */
@@ -2699,6 +2728,8 @@ export async function connectionsLeavingWhereNamed(
           named(integrationOrgDefaults),
           sql`EXISTS (SELECT 1 FROM ${orgIntegrationPins}
             WHERE ${orgIntegrationPins.connectionIds} @> ARRAY[${c.id}] AND ${orgPinCovers(spaces.id)})`,
+          sql`EXISTS (SELECT 1 FROM ${orgIntegrationDefaults}
+            WHERE ${orgIntegrationDefaults.connectionIds} @> ARRAY[${c.id}] AND ${orgDefaultCovers(spaces.id)})`,
           sql`EXISTS (SELECT 1 FROM ${schedules} WHERE ${schedules.spaceId} = ${spaces.id}
             AND ${scheduleOverridesName(c.id)})`,
         ),

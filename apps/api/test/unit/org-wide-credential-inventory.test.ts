@@ -25,6 +25,10 @@ const ORG_LEVEL_WRITES = ["PUT /api/models/default", "PUT /api/proxies/default"]
 const PER_SPACE_EXEMPT: Readonly<Record<string, string>> = {
   "POST /api/org-packages/:scope/:name/settings/reset":
     "clears the overrides of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
+  "POST /api/org-integrations/:scope/:name/pins/:agentPackageId/reset":
+    "deletes the own admin pins of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
+  "POST /api/org-integrations/:scope/:name/default/reset":
+    "deletes the own defaults of the spaces it names, each judged in the handler; a space-confined credential resets its own space",
 };
 
 const normalize = (path: string) => path.replace(/\{.*?\}(?=\/|$)/g, "");

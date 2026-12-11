@@ -73,15 +73,18 @@ const SPACE_CONFIGURE = {
   integration: "integrations:configure",
 } as const;
 
+/** The spaces a reset to the organization's level names: at least one, each once. */
+export const resetSpaceIdsSchema = z
+  .array(z.string().min(1))
+  .min(1)
+  .refine((ids) => new Set(ids).size === ids.length, "space_ids must be unique");
+
 /** Body of `POST /api/org-packages/{scope}/{name}/settings/reset`: the PATCH's spellings. */
 export const orgPackageSettingsResetSchema = z
   .object({
     setting: z.enum(["model", "proxy", "run_size", "block_user_connections", "value"]),
     field: z.string().min(1).optional(),
-    space_ids: z
-      .array(z.string().min(1))
-      .min(1)
-      .refine((ids) => new Set(ids).size === ids.length, "space_ids must be unique"),
+    space_ids: resetSpaceIdsSchema,
   })
   .strict()
   .refine((body) => (body.setting === "value") === (body.field !== undefined), {
@@ -170,6 +173,23 @@ export async function loadConfigurable(
     }
   }
   throw notFound(`Package '${packageId}' not found`);
+}
+
+/**
+ * A reset names spaces the caller sees, each one it may reset — the whole request or nothing: an
+ * unseen space is a 404, as an unknown one (not confirmed to exist), and a space where the caller
+ * lacks `permission` (its `can_reset` false) a 403.
+ */
+export function assertResettable(
+  c: Context<AppEnv>,
+  visibleSpaces: readonly VisibleSpace[],
+  spaceIds: readonly string[],
+  permission: string,
+): void {
+  const visible = new Map(visibleSpaces.map((space) => [space.id, space]));
+  const unseen = spaceIds.find((id) => !visible.has(id));
+  if (unseen) throw notFound(`Space '${unseen}' not found in this organization`);
+  if (spaceIds.some((id) => !visible.get(id)!.canReset)) throw permissionDenied(c, permission);
 }
 
 /** The agent's input schema, as `PUT …/input-settings` holds its values to it. */
@@ -275,13 +295,7 @@ export function createOrgPackagesRouter() {
       if (reset.type !== pkg.type) {
         throw invalidRequest(`An ${pkg.type} has no setting '${body.setting}'`, "setting");
       }
-      // The whole request or nothing: an unseen space is not confirmed to exist.
-      const visible = new Map(pkg.visibleSpaces.map((space) => [space.id, space]));
-      const unseen = body.space_ids.find((id) => !visible.has(id));
-      if (unseen) throw notFound(`Space '${unseen}' not found in this organization`);
-      if (body.space_ids.some((id) => !visible.get(id)!.canReset)) {
-        throw permissionDenied(c, SPACE_CONFIGURE[pkg.type]);
-      }
+      assertResettable(c, pkg.visibleSpaces, body.space_ids, SPACE_CONFIGURE[pkg.type]);
 
       const target: ResetTarget =
         reset.setting === "value"

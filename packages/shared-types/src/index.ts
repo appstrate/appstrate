@@ -56,6 +56,8 @@ export type {
   ReachAccessWire,
   IntegrationPin,
   AdminPinValue,
+  OrgIntegrationDefault,
+  OrgIntegrationDefaultView,
   OrgIntegrationPin,
   OrgIntegrationPinView,
   OrgPinnableConnection,

@@ -237,7 +237,7 @@ export const connectionIdSetJsonSchema = {
 } as const;
 
 /** The org default's set: never empty — none for every agent of the space is deactivation. */
-const orgDefaultConnectionIdSetJsonSchema = {
+export const orgDefaultConnectionIdSetJsonSchema = {
   ...connectionIdSetJsonSchema,
   minItems: 1,
   description:
@@ -298,6 +298,10 @@ export const setPinRequestBody = {
 const inheritedPinReturn =
   "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 when the organization's pin is open and the space enforces a default.";
 
+/** What deleting a team space's own default does where the organization sets one. */
+const inheritedDefaultReturn =
+  "In a team space where the organization sets a default for this integration, the space returns to it instead: the member pins are deleted when either default is enforced, the schedules it names stay enabled, only those strictly narrowing an enforced floor the organization's soft default does not keep are disabled, and it is refused with 409 `connection_additions_conflict` when the organization's default is enforced and an admin pin in force there, of an agent active there, is open to additions.";
+
 /** The member pins a governance write or removal deletes — stated in full on `upsertIntegrationPin` only. */
 export const memberPinPurgeRule =
   "A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
@@ -314,7 +318,7 @@ export const droppedPinEffect =
 export const connectionSetRefusals = `more than ${MAX_CONNECTIONS_PER_INTEGRATION} ids, or a repeated id (compared case-insensitively)`;
 
 /** {@link connectionSetRefusals} on an org-default write. */
-const orgDefaultSetRefusals = `an empty set, ${connectionSetRefusals}`;
+export const orgDefaultSetRefusals = `an empty set, ${connectionSetRefusals}`;
 
 export const lockedBySchema = {
   type: ["string", "null"],
@@ -326,7 +330,8 @@ export const lockedBySchema = {
 // The org default is keyed by (space, integration) ONLY — one set per
 // integration, NOT one per (integration, auth_key): a set may mix auths, and
 // PUT replaces it wholesale.
-const integrationOrgDefaultSchema = {
+/** A stored default connection set, the space's or the organization's. */
+const storedDefaultSchema = {
   type: "object",
   required: ["integration_package_id", "connection_ids", "enforce", "createdAt", "updatedAt"],
   properties: {
@@ -338,19 +343,65 @@ const integrationOrgDefaultSchema = {
   },
 } as const;
 
-/** What writing an org default answers: the stored default, and the schedules un-enforcing it disabled. */
-const integrationOrgDefaultWriteSchema = {
-  type: "object",
-  required: [...integrationOrgDefaultSchema.required, "schedules_disabled_count"],
-  properties: {
-    ...integrationOrgDefaultSchema.properties,
-    schedules_disabled_count: {
-      ...schedulesDisabledCountSchema,
-      description:
-        "How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise.",
+/** The body of a default write, the space's or the organization's. */
+export const setDefaultRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        // `enforce` carries a server-side default (`false`), so it is
+        // optional on the wire — the `default` beside it said as much.
+        required: ["connection_ids"],
+        properties: {
+          connection_ids: {
+            ...orgDefaultConnectionIdSetJsonSchema,
+            description: "The WHOLE default set (1 or more ids) — this write replaces it.",
+          },
+          enforce: { type: "boolean", default: false },
+        },
+        additionalProperties: false,
+      },
     },
   },
 } as const;
+
+/** The default in force in a space, and where it is stored. */
+const integrationOrgDefaultSchema = {
+  type: "object",
+  required: [...storedDefaultSchema.required, "level"],
+  properties: {
+    ...storedDefaultSchema.properties,
+    level: {
+      type: "string",
+      enum: ["space", "organization"],
+      description:
+        "Where the default in force is stored: the space's own, or the organization's a team space holding none inherits.",
+    },
+  },
+} as const;
+
+/** What writing a default answers: the stored default, and the schedules un-enforcing it disabled. */
+const defaultWriteSchemaOf = <S extends { required: readonly string[]; properties: object }>(
+  stored: S,
+) =>
+  ({
+    type: "object",
+    required: [...stored.required, "schedules_disabled_count"],
+    properties: {
+      ...stored.properties,
+      schedules_disabled_count: {
+        ...schedulesDisabledCountSchema,
+        description:
+          "How many schedules the write disabled (`disabled_reason: connection_set_unnamed`): only writing an enforced default back with `enforce: false` disables any; 0 otherwise.",
+      },
+    },
+  }) as const;
+
+const integrationOrgDefaultWriteSchema = defaultWriteSchemaOf(integrationOrgDefaultSchema);
+
+/** The organization's stored default, as its write answers it. */
+export const orgDefaultWriteSchema = defaultWriteSchemaOf(storedDefaultSchema);
 
 const integrationSummarySchema = {
   type: "object",
@@ -3450,7 +3501,9 @@ export const integrationsPaths = {
         "integration) used by every consuming agent. `enforce: true` locks every member; " +
         "`enforce: false` is overridable by a member pin. Either way the set binds whole: a " +
         "member that is no longer reachable fails the run with `pinned_connection_unavailable` " +
-        "rather than falling through. Returns 204 when unset.",
+        "rather than falling through. Answers the default IN FORCE: in a team space, the space's " +
+        "own, else the organization's (`GET /api/org-integrations/{scope}/{name}/default`), `level` " +
+        "saying which; in a personal space, only its own. Returns 204 when none is in force.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3459,7 +3512,7 @@ export const integrationsPaths = {
       responses: {
         "200": {
           description:
-            "Org default (bare resource — the shape PUT answers, without its `schedules_disabled_count`)",
+            "The default in force (bare resource — the shape PUT answers, without its `schedules_disabled_count`)",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/json": {
@@ -3468,7 +3521,7 @@ export const integrationsPaths = {
           },
         },
         "204": {
-          description: "No org default is set for this integration",
+          description: "No default is in force for this integration in this space",
           headers: STD_RESPONSE_HEADERS,
         },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -3485,7 +3538,9 @@ export const integrationsPaths = {
         "the current default rather than adding a second one. Every consuming agent gets the " +
         "default's scopes: bind an agent that needs more to its own connection rather than " +
         "upgrading a default one — a member pin overrides a soft default, and only an admin pin " +
-        "overrides an enforced one. " +
+        "overrides an enforced one. In a team space it replaces the organization's default " +
+        "there, and the write is judged against the default in force before it: the space's own, " +
+        "else the organization's. " +
         memberPinPurgeRef +
         " Writing an enforced default back with `enforce: false` removes the floor it imposed. " +
         floorRemovalEffect +
@@ -3495,27 +3550,7 @@ export const integrationsPaths = {
         { $ref: "#/components/parameters/XSpaceId" },
         packageIdParam,
       ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              // `enforce` carries a server-side default (`false`), so it is
-              // optional on the wire — the `default` beside it said as much.
-              required: ["connection_ids"],
-              properties: {
-                connection_ids: {
-                  ...orgDefaultConnectionIdSetJsonSchema,
-                  description: "The WHOLE default set (1 or more ids) — this write replaces it.",
-                },
-                enforce: { type: "boolean", default: false },
-              },
-              additionalProperties: false,
-            },
-          },
-        },
-      },
+      requestBody: setDefaultRequestBody,
       responses: {
         "200": {
           description: "Default set: the stored default, and how many schedules the write disabled",
@@ -3534,7 +3569,7 @@ export const integrationsPaths = {
         },
         "409": {
           description:
-            "`connection_additions_conflict`: `enforce: true` while an admin pin of this integration lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft.",
+            "`connection_additions_conflict`: `enforce: true` while an admin pin in force here (the space's or the organization's) of an agent active here lets members add connections; `detail` names the agents. An enforced default is always closed: close those pins to additions, or keep the default soft.",
           headers: STD_RESPONSE_HEADERS,
           content: {
             "application/problem+json": {
@@ -3548,7 +3583,7 @@ export const integrationsPaths = {
       operationId: "deleteIntegrationOrgDefault",
       tags: ["Integrations"],
       summary: "Remove the space-wide default connection (admin)",
-      description: `Removes the space's default set for this integration, soft or enforced. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect}`,
+      description: `Removes the space's default set for this integration, soft or enforced. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedDefaultReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3561,6 +3596,16 @@ export const integrationsPaths = {
           content: { "application/json": { schema: namingLayerRemovalSchema } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "409": {
+          description:
+            "`connection_additions_conflict`: the space would return to the organization's enforced default while an admin pin in force there lets members add connections.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },

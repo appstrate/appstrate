@@ -51,11 +51,8 @@ import type { ValidationFieldError } from "../lib/errors.ts";
 import { getPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { fetchIntegrationManifest, resolveRunIntegrationVersions } from "./integration-service.ts";
-import {
-  getOrgDefault,
-  isDefaultEnforced,
-  spacesEnforcingDefault,
-} from "./integration-org-defaults-service.ts";
+import { getOrgDefault } from "./integration-org-defaults-service.ts";
+import { defaultInForce, spacesEnforcingDefault } from "./defaults-in-force.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import {
   connectionReach,
@@ -84,8 +81,18 @@ import type {
 } from "@appstrate/core/integration";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
-import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
-import { adminPinInForce, adminPinsInForce, type AdminPinInForce } from "./admin-pins-in-force.ts";
+import {
+  disableSchedulesOfRemovedLayers,
+  pinLayer,
+  removeNamingLayer,
+  withinFloor,
+} from "./schedules-named-by-layer.ts";
+import {
+  adminPinInForce,
+  adminPinsInForce,
+  teamSpaceIds,
+  type AdminPinInForce,
+} from "./admin-pins-in-force.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
@@ -494,6 +501,22 @@ export async function lockIntegrationGovernances(
 }
 
 /**
+ * {@link lockIntegrationGovernances} of every team space of `orgId` for `integrationId`, first: the
+ * lock an organization-level governance write takes, in force wherever a team space sets none.
+ */
+export async function lockOrgGovernance(
+  tx: Tx,
+  orgId: string,
+  integrationId: string,
+): Promise<void> {
+  const teams = await teamSpaceIds(tx, orgId);
+  await lockIntegrationGovernances(
+    tx,
+    teams.map((spaceId) => ({ spaceId, integrationId })),
+  );
+}
+
+/**
  * Raw SQL: `onConflictDoUpdate` cannot target the index's `coalesce`; the
  * returned row goes through drizzle's column mappers (drivers differ). The
  * governance lock, the target and governance checks, the write and the purge it
@@ -596,7 +619,7 @@ async function assertMemberPinBinds(
   connectionIds: readonly string[],
 ): Promise<void> {
   const adminPin = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
-  const enforced = await isDefaultEnforced(tx, scope, integrationId);
+  const enforced = (await defaultInForce(tx, scope.spaceId, integrationId))?.enforce ?? false;
   if (!adminPin && !enforced) return;
   if (!additionsOpen(adminPin?.allowAdditionalConnections ?? false, enforced)) {
     const governance = adminPin
@@ -644,6 +667,7 @@ export async function deletePin(
     pinLayer(pin, userId),
     async (tx) => {
       await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+      if (userId === null) return removeOwnAdminPin(tx, scope, agentPackageId, integrationId);
       const [row] = await tx
         .delete(integrationPins)
         .where(pinKey(scope, agentPackageId, integrationId, userId))
@@ -651,23 +675,95 @@ export async function deletePin(
           connectionIds: integrationPins.connectionIds,
           allowAdditionalConnections: integrationPins.allowAdditionalConnections,
         });
-      if (!row || userId !== null) return { previous: row ?? null, memberPinsCleared: [] };
-      const after = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
-      return {
-        previous: row,
-        ...(await applyAdminPinTransition(
-          tx,
-          scope.orgId,
-          [scope.spaceId],
-          agentPackageId,
-          integrationId,
-          row,
-          after,
-        )),
-      };
+      return { previous: row ?? null, memberPinsCleared: [] };
     },
   );
   return { previous, memberPinsCleared, disabledScheduleIds };
+}
+
+/**
+ * Delete the space's own admin pin of (agent, integration) on `tx`, behind the caller's governance
+ * lock: the admin pin in force goes from it to the one in force after it, the organization's in a
+ * team space where it pins the agent, else none ({@link applyAdminPinTransition}).
+ */
+async function removeOwnAdminPin(
+  tx: Tx,
+  scope: SpaceScope,
+  agentPackageId: string,
+  integrationId: string,
+): Promise<{
+  previous: PinState | null;
+  memberPinsCleared: PurgedMemberPin[];
+  removedFloor?: string[] | null;
+}> {
+  const [row] = await tx
+    .delete(integrationPins)
+    .where(pinKey(scope, agentPackageId, integrationId, null))
+    .returning({
+      connectionIds: integrationPins.connectionIds,
+      allowAdditionalConnections: integrationPins.allowAdditionalConnections,
+    });
+  if (!row) return { previous: null, memberPinsCleared: [] };
+  const after = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
+  return {
+    previous: row,
+    ...(await applyAdminPinTransition(
+      tx,
+      scope.orgId,
+      [scope.spaceId],
+      agentPackageId,
+      integrationId,
+      row,
+      after,
+    )),
+  };
+}
+
+/** What a reset did in one space where it removed something: the space door's removal there. */
+export interface SpaceReset<P> {
+  spaceId: string;
+  previous: P;
+  memberPinsCleared: PurgedMemberPin[];
+  disabledScheduleIds: string[];
+}
+
+/**
+ * Return each of `spaceIds` to the organization's admin pin of (agent, integration): its own pin is
+ * deleted as the space's delete door does ({@link deletePin}), in one transaction behind the
+ * governance of every named space. A space holding no pin of its own is left as is, and absent
+ * from the answer.
+ */
+export async function resetSpaceAdminPins(
+  orgId: string,
+  spaceIds: readonly string[],
+  agentPackageId: string,
+  integrationId: string,
+): Promise<SpaceReset<PinState>[]> {
+  return db.transaction(async (tx) => {
+    await lockIntegrationGovernances(
+      tx,
+      spaceIds.map((spaceId) => ({ spaceId, integrationId })),
+    );
+    const written: SpaceReset<PinState>[] = [];
+    for (const spaceId of [...spaceIds].sort(codeUnitOrder)) {
+      const scope = { orgId, spaceId };
+      const removed = await removeOwnAdminPin(tx, scope, agentPackageId, integrationId);
+      if (removed.previous === null) continue;
+      const disabledScheduleIds = await disableSchedulesOfRemovedLayers(tx, [
+        {
+          layer: pinLayer({ spaceId, agentPackageId, integrationId }, null),
+          removedFloor: removed.removedFloor,
+        },
+      ]);
+      written.push({
+        spaceId,
+        previous: removed.previous,
+        memberPinsCleared: removed.memberPinsCleared,
+        disabledScheduleIds,
+      });
+    }
+    return written;
+  });
 }
 
 /**

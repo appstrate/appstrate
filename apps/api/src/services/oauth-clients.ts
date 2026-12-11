@@ -30,7 +30,8 @@
  * `org_package_settings` row, and nothing else.
  * A reset of spaces' settings to the organization's (`resetSpaceSettings`) takes 1 FOR SHARE, then
  * the spaces' `space_packages` rows (7) in space id order, and nothing else.
- * An organization pin write or delete takes 4 for every team space, then its row.
+ * An organization pin or default write or delete takes 4 for every team space, then its row; a
+ * reset of spaces to either takes 4 for the spaces it names, then their rows.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before
  * its home write key-shares the new home's space row. A space deletion locks
@@ -140,7 +141,7 @@ import {
 } from "./space-reach.ts";
 import {
   assertConnectionsUnpinned,
-  assertNoOrgPinNames,
+  assertNoOrgLevelNames,
   assertUnpinnedWhereLeaving,
   connectionsLeavingWhereNamed,
   deletedConnectionOwner,
@@ -1587,7 +1588,8 @@ export async function setIntegrationOAuthClientAccess(
     );
     // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on
     // it, and on the governance of each space left, where a pin write checks its targets. Dropping
-    // the team axis also takes every team space's, where an organization pin write checks its own.
+    // the team axis also takes every team space's, where an organization pin or default write
+    // checks its own.
     const axisOff = before.allTeamSpaces && !after.allTeamSpaces;
     const governed = axisOff ? all.filter((space) => space.kind === "team").map((s) => s.id) : [];
     await lockGovernanceOfMinted(
@@ -1600,10 +1602,10 @@ export async function setIntegrationOAuthClientAccess(
       })),
     );
     if (axisOff) {
-      await assertNoOrgPinNames(
+      await assertNoOrgLevelNames(
         tx,
         { minted: mintedBy(orgId, [row.id]), orgId },
-        `OAuth client '${row.id}' cannot stop reaching every team space: an organization pin names a connection it minted`,
+        `OAuth client '${row.id}' cannot stop reaching every team space: an organization pin or default names a connection it minted`,
       );
     }
 

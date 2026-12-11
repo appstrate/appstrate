@@ -822,7 +822,7 @@ function assertMayChooseClient(c: Context<AppEnv>): void {
 }
 
 /** The audited view of an org default. */
-function orgDefaultAudit(
+export function orgDefaultAudit(
   def: { connection_ids: string[]; enforce: boolean } | null,
 ): AuditPayload | null {
   return def ? { connectionIds: def.connection_ids, enforce: def.enforce } : null;

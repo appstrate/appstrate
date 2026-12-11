@@ -8,11 +8,7 @@
 
 import { and, eq, inArray, type Column } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import {
-  integrationConnections,
-  integrationOrgDefaults,
-  integrationPins,
-} from "@appstrate/db/schema";
+import { integrationConnections, integrationPins } from "@appstrate/db/schema";
 import type { ConnectionOverrides, ConnectionResolutionError } from "@appstrate/core/integration";
 import { collectAgentReadiness } from "./agent-readiness.ts";
 import {
@@ -29,6 +25,7 @@ import { conflict, internalError, type ResolutionFieldError } from "../lib/error
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { lockIntegrationGovernance } from "./integration-pins-service.ts";
 import { adminPinsInForce } from "./admin-pins-in-force.ts";
+import { defaultsInForce } from "./defaults-in-force.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 
@@ -268,8 +265,8 @@ async function withUnsharedRowsMasked(
 
 /**
  * What governed each integration's connection set for an agent and a schedule actor in a space when
- * a schedule write was judged: per integration, its admin pin (ids, additions allowed), the space's
- * default (ids, enforced) and the actor's member pin (ids; a user actor only, end users pin
+ * a schedule write was judged: per integration, its admin pin (ids, additions allowed), the default
+ * in force (ids, enforced) and the actor's member pin (ids; a user actor only, end users pin
  * nothing), as one comparable value. An integration with none has no entry.
  */
 export type ScheduleGovernance = {
@@ -309,16 +306,10 @@ async function governanceOf(
             ),
           );
   const pins = [...adminPins, ...memberPins];
-  const defaults = await executor
-    .select({
-      integrationId: integrationOrgDefaults.integrationId,
-      connectionIds: integrationOrgDefaults.connectionIds,
-      flag: integrationOrgDefaults.enforce,
-    })
-    .from(integrationOrgDefaults)
-    .where(
-      and(eq(integrationOrgDefaults.spaceId, spaceId), only(integrationOrgDefaults.integrationId)),
-    );
+  const defaults = (await defaultsInForce(executor, spaceId, { integrationIds })).map((row) => ({
+    ...row,
+    flag: row.enforce,
+  }));
   const layer = (row: { connectionIds: string[]; flag: boolean } | undefined) =>
     row ? [row.connectionIds.map((id) => id.toLowerCase()).sort(), row.flag] : null;
   const pinOf = (integrationId: string, member: boolean) =>

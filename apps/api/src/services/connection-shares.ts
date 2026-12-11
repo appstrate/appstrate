@@ -37,7 +37,7 @@ import {
   type ConnectionShare,
 } from "./space-members.ts";
 import {
-  assertNoOrgPinNames,
+  assertNoOrgLevelNames,
   assertUnpinnedWhereLeaving,
   forgetConnectionsInSpaces,
   assertClientReaches,
@@ -508,7 +508,7 @@ export async function setConnectionAccess(
     const owner = actorFromIds(row.userId, row.endUserId)!;
     const leaving = left.map((inSpaceId) => ({ id: connectionId, owner, inSpaceId }));
     if (before.allTeamSpaces && !after.allTeamSpaces) {
-      await assertNoOrgPinNames(
+      await assertNoOrgLevelNames(
         tx,
         row,
         "Connection cannot stop being shared with every team space",

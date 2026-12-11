@@ -26,6 +26,7 @@ import {
   eq,
   inArray,
   isNull,
+  not,
   notExists,
   or,
   sql,
@@ -36,6 +37,7 @@ import { db } from "@appstrate/db/client";
 import {
   integrationOrgDefaults,
   integrationPins,
+  orgIntegrationDefaults,
   orgIntegrationPins,
   schedules,
   type ScheduleDisabledReason,
@@ -52,6 +54,7 @@ import { disableSchedules } from "./schedules-naming-connection.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { fetchIntegrationManifest } from "./integration-service.ts";
 import { noOwnAdminPin, orgPinCovers } from "./admin-pins-in-force.ts";
+import { enforcedDefaultInForce, orgDefaultCovers } from "./defaults-in-force.ts";
 
 /** A layer naming `integrationId`'s set in a space: its org default, or a pin on one agent. */
 export type NamingLayer = { spaceId: string; integrationId: string } & (
@@ -125,10 +128,26 @@ function noOrgPinCovering(integrationId: string | SQLWrapper): SQL {
   );
 }
 
+/** No org default for `integrationId` covers the schedule's space (a team space). */
+function noOrgDefaultCovering(integrationId: string | SQLWrapper): SQL {
+  return notExists(
+    db
+      .select({ one: sql`1` })
+      .from(orgIntegrationDefaults)
+      .where(
+        and(
+          sql`${orgIntegrationDefaults.integrationId} = ${integrationId}`,
+          orgDefaultCovers(schedules.spaceId),
+        ),
+      ),
+  );
+}
+
 /**
  * The enabled schedule names no set for `integrationId` (a value, or a column of an outer query):
  * no key of its own, no pin of its agent (the admin's or its member's, the organization's in a team
- * space), no org default; a pin or default matching `besidesPin` / `besidesOrgDefault` aside.
+ * space), no default (the organization's in a team space); a pin or default matching `besidesPin` /
+ * `besidesOrgDefault` aside.
  */
 function namedByNoLayer(
   integrationId: string | SQLWrapper,
@@ -165,6 +184,7 @@ function namedByNoLayer(
           ),
         ),
     ),
+    noOrgDefaultCovering(integrationId),
   )!;
 }
 
@@ -341,23 +361,12 @@ export function withinFloor(selection: readonly string[], floor: readonly string
   return chosen.size < imposed.size && [...chosen].every((id) => imposed.has(id));
 }
 
-/** No admin pin in force on the schedule's agent and no enforced org default governs `integrationId`. */
+/** No admin pin in force on the schedule's agent and no enforced default in force governs `integrationId`. */
 function leftUngoverned(integrationId: string | SQLWrapper): SQL {
   return and(
     noOwnAdminPin(schedules.spaceId, schedules.packageId, integrationId),
     noOrgPinCovering(integrationId),
-    notExists(
-      db
-        .select({ one: sql`1` })
-        .from(integrationOrgDefaults)
-        .where(
-          and(
-            eq(integrationOrgDefaults.spaceId, schedules.spaceId),
-            sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
-            eq(integrationOrgDefaults.enforce, true),
-          ),
-        ),
-    ),
+    not(enforcedDefaultInForce(schedules.spaceId, integrationId)),
   )!;
 }
 
