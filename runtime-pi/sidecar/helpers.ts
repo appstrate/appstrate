@@ -22,7 +22,10 @@ import { networkInterfaces } from "node:os";
 // Compiled default for the inter-chunk idle bound, shared with the platform LLM
 // gateway. Imported (not just re-exported) because the env override below falls
 // back to it.
-import { DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS } from "@appstrate/connect/proxy-primitives";
+import {
+  DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS,
+  DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS,
+} from "@appstrate/connect/proxy-primitives";
 
 // Accepts both simple IDs (gmail) and scoped IDs (@appstrate/gmail)
 export const INTEGRATION_ID_RE = /^(@[a-z0-9][a-z0-9-]*\/)?[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
@@ -67,7 +70,7 @@ const LLM_PROXY_TIMEOUT_MS = 1_800_000; // 30 minutes for the whole LLM exchange
  */
 const LLM_FIRST_RESPONSE_TIMEOUT_MS = readPositiveIntEnv(
   "SIDECAR_LLM_FIRST_RESPONSE_TIMEOUT_MS",
-  60_000,
+  DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS,
   { unit: "ms" },
 );
 
@@ -140,15 +143,6 @@ export function llmUpstreamAbort(extra?: AbortSignal): {
   if (extra) signals.push(extra);
   return { signal: AbortSignal.any(signals), firstResponse: () => clearTimeout(timer) };
 }
-
-/**
- * Default cap on simultaneous `api_call` MCP invocations per run.
- * Three matches the typical browsing concurrency a single LLM turn can
- * usefully exploit while leaving headroom under most providers' per-IP
- * rate limits. Operators can override via
- * `SIDECAR_API_CALL_CONCURRENCY`.
- */
-export const DEFAULT_API_CALL_CONCURRENCY = 3;
 
 // Absolute hard-cap for any body-size env override, single-sourced from
 // `@appstrate/afps-runtime/resolvers` — it applies the same ceiling to the

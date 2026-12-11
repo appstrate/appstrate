@@ -25,6 +25,7 @@ import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mo
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { usePageSpace } from "../../hooks/use-page-space";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
+import { useAgentRunSize } from "../../hooks/use-run-size";
 import {
   AGENT_DEFINITION_SECTIONS,
   type AgentDefinitionSection,
@@ -129,17 +130,19 @@ export function AgentSettingsView({
   // is marked with a lock and its panel says why (`RoleLimitNotice`). Only a
   // section that does not apply to this agent at all leaves the rail.
   const isSystem = detail.source === "system";
+  const { data: runSize } = useAgentRunSize(packageId);
   const sectionGrants = {
     grants: (permission: string) => !!grants[permission],
     readsSchedules,
     canEditDefinition,
     isSystem,
+    sandboxed: runSize?.sandboxed !== false,
   };
   const visible = (section: AgentSettingsSection) => agentSectionVisible(section, sectionGrants);
   const groups = AGENT_SETTINGS_GROUPS.map((group) => ({
     title: t(group.labelKey),
     items: group.items
-      .filter((item) => agentSettingsApplies(item.id, isSystem))
+      .filter((item) => agentSettingsApplies(item.id, sectionGrants))
       .map((item) => ({
         id: item.id,
         icon: SECTION_ICONS[item.id],

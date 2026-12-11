@@ -27,9 +27,11 @@ import {
 } from "@appstrate/mcp-transport";
 import { McpHost, normaliseNamespace } from "../mcp-host.ts";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
-import { BlobStore } from "../blob-store.ts";
-import { TokenBudget } from "../token-budget.ts";
-import type { ToolOutputBudgetDeps } from "../tool-output-spill.ts";
+import {
+  BlobStore,
+  TokenBudget,
+  type ToolOutputBudgetDeps,
+} from "@appstrate/runner-pi/large-result";
 import { allocateMcpToolName } from "@appstrate/core/naming";
 
 /**

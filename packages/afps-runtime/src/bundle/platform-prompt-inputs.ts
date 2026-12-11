@@ -31,6 +31,7 @@ import type {
   PlatformPromptSchema,
 } from "./platform-prompt.ts";
 import { PI_INTEGRATIONS_DIR } from "./workspace-layout.ts";
+import { integrationDocUri, skillsFromBundle } from "./bundle-resources.ts";
 import { readIntegrationRefs } from "../resolvers/integration-api-call.ts";
 import { resolvePackageRef } from "../resolvers/bundle-adapter.ts";
 import { readDeclaredOutputSchema } from "@appstrate/afps-shared/output-schema";
@@ -89,12 +90,15 @@ function asPromptSchema(
  * declaration order: a member pulled in by a skill is not the agent's.
  * The member is found by the rule the `api_call` wiring uses; when the
  * bundle carries it, it adds `description` and the `location` of its
- * `INTEGRATION.md` as the runner materialises it under
- * {@link PI_INTEGRATIONS_DIR}. A declared integration without a member
+ * `INTEGRATION.md` (`locate`; by default the path the runner materialises it
+ * at under {@link PI_INTEGRATIONS_DIR}). A declared integration without a member
  * (skipped as optional) still yields `{ id }`, so a host can list an
  * integration it started even when its doc is not in the bundle.
  */
-export function integrationsFromBundle(bundle: Bundle): PlatformPromptIntegration[] {
+export function integrationsFromBundle(
+  bundle: Bundle,
+  locate: (integrationId: string) => string = (id) => `${PI_INTEGRATIONS_DIR}/${id}/INTEGRATION.md`,
+): PlatformPromptIntegration[] {
   return readIntegrationRefs(bundle).map((ref) => {
     const entry: PlatformPromptIntegration = { id: ref.name };
     const pkg = resolvePackageRef(bundle, ref);
@@ -102,20 +106,26 @@ export function integrationsFromBundle(bundle: Bundle): PlatformPromptIntegratio
     const description = (pkg.manifest as Record<string, unknown>)["description"];
     if (typeof description === "string") entry.description = description;
     if (pkg.files.has("INTEGRATION.md")) {
-      entry.location = `${PI_INTEGRATIONS_DIR}/${ref.name}/INTEGRATION.md`;
+      entry.location = locate(ref.name);
     }
     return entry;
   });
 }
 
 export type BuildPlatformPromptInputsOverrides = Partial<
-  Omit<PlatformPromptOptions, "context" | "integrations">
+  Omit<PlatformPromptOptions, "context" | "integrations" | "noSandbox">
 > & {
   /**
    * Ids of the integrations this run actually starts. The catalog lists
    * the bundle's integrations whose id is in this set; absent, it lists none.
    */
   availableIntegrationIds?: Iterable<string>;
+  /**
+   * The run has no sandbox, and this tool reads a document by URI: the prompt
+   * takes its no-sandbox form, with the bundle's skills and integration docs
+   * located by their URI (`bundle-resources.ts`).
+   */
+  noSandboxReadTool?: string;
 };
 
 /**
@@ -140,7 +150,7 @@ export function buildPlatformPromptInputs(
   const root = bundle.packages.get(bundle.root);
   const rootManifest = root?.manifest as Record<string, unknown> | undefined;
 
-  const { availableIntegrationIds, ...promptOverrides } = overrides;
+  const { availableIntegrationIds, noSandboxReadTool, ...promptOverrides } = overrides;
   const available = new Set(availableIntegrationIds ?? []);
 
   const inputSchema = asPromptSchema(readInputSchema(rootManifest));
@@ -152,7 +162,13 @@ export function buildPlatformPromptInputs(
     ...(readTimeoutSeconds(bundle) !== undefined
       ? { timeoutSeconds: readTimeoutSeconds(bundle)! }
       : {}),
-    integrations: integrationsFromBundle(bundle).filter((integ) => available.has(integ.id)),
+    integrations: integrationsFromBundle(
+      bundle,
+      noSandboxReadTool !== undefined ? integrationDocUri : undefined,
+    ).filter((integ) => available.has(integ.id)),
+    ...(noSandboxReadTool !== undefined
+      ? { noSandbox: { readTool: noSandboxReadTool, skills: skillsFromBundle(bundle) } }
+      : {}),
     ...(inputSchema ? { inputSchema } : {}),
     ...(outputSchema ? { outputSchema } : {}),
   };

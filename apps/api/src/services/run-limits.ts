@@ -237,6 +237,8 @@ export function effectiveRunSize(
 export interface RunSizeSettings {
   readonly default_size: RunSize;
   readonly applied: boolean;
+  /** Whether a run of the agent has a machine to size ({@link runIsSized}). */
+  readonly sandboxed: boolean;
   readonly sizes: readonly {
     readonly size: RunSize;
     readonly memory_mb: number;
@@ -248,17 +250,32 @@ export interface RunSizeSettings {
 }
 
 /**
- * What a run gets of none, whether the backend applies sizes at all, and every size of the
- * catalogue with its allocation and whether the operator ceiling allows it. The size in force is
- * the resource's `in_force` (`scalarsInForce`).
+ * Whether a run of an agent whose declared integrations have these source kinds
+ * (`getIntegrationSourceKind`) gets a machine to size: a declared integration with a local source
+ * runs the agent in its container, and one without runs in the platform process, which no size
+ * applies to. Phase 3 narrows it to the integration whose runner asks for the size
+ * (`_meta["dev.appstrate/runner"].sized`).
+ */
+export function runIsSized(sourceKinds: Iterable<string | undefined>): boolean {
+  for (const kind of sourceKinds) if (kind === "local") return true;
+  return false;
+}
+
+/**
+ * What a run gets of none, whether a run of the agent is sized at all (the backend applies sizes
+ * and the run has a machine, {@link runIsSized}), and every size of the catalogue with its
+ * allocation and whether the operator ceiling allows it. The size in force is the resource's
+ * `in_force` (`scalarsInForce`).
  */
 export function describeRunSizes(
   backendCapabilities: OrchestratorAgentResourceCapabilities | undefined,
   policy: AgentResourcePolicy = getPlatformRunLimits(),
+  sized = true,
 ): RunSizeSettings {
   return {
     default_size: effectiveRunSize(null, policy),
-    applied: backendCapabilities !== undefined,
+    applied: backendCapabilities !== undefined && sized,
+    sandboxed: sized,
     sizes: RUN_SIZES.map((size) => {
       const { memoryMb, cpu } = runSizeAllocation(size, backendCapabilities);
       return {

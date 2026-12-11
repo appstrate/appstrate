@@ -206,6 +206,11 @@ services:
     ports:
       - "${PLATFORM_SINK_BIND:-127.0.0.1}:${PLATFORM_SINK_PORT:-3310}:3000"
     restart: unless-stopped
+    # Longer than the platform's 50s hard shutdown deadline
+    # (`apps/api/src/lib/shutdown.ts`): the in-flight run drain, then the
+    # finalisation of the runs the process still hosts, then the teardown.
+    # Docker's default 10s would SIGKILL it mid-drain. Keep the two aligned.
+    stop_grace_period: 65s
     mem_limit: 8g
     # WHAT BELONGS HERE, AND WHY THE LIST IS SHORT
     #

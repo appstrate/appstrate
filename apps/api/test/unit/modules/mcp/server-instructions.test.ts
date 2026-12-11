@@ -17,6 +17,7 @@ import { describe, it, expect } from "bun:test";
 import { OPERATION_INDEX_HEADING } from "@appstrate/core/chat-contract";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
   INSUFFICIENT_SCOPES_REMEDIES,
 } from "@appstrate/core/integration";
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
@@ -179,6 +180,15 @@ describe("MCP server instructions — connect bullet", () => {
       /start it with `initiateIntegrationConnect` from the warning's `auth_key` and `required_scopes`/,
     );
     expect(external).not.toMatch(/giving the caller the warning's `connect_url`/);
+  });
+
+  it("names the run's own warning, a skill whose scripts no workspace can run", () => {
+    for (const rendersCards of [false, true]) {
+      const bullet = connectBullet(rendersCards);
+      for (const code of RUN_LAUNCH_WARNING_CODES) expect(bullet).toContain(`\`${code}\``);
+      expect(bullet).toMatch(/on `field: skills.<id>`/);
+      expect(bullet).toMatch(/declaring `@appstrate\/sandbox` gives it one/);
+    }
   });
 
   // #2336: a named connection is resolved from get_me and passed before launching.

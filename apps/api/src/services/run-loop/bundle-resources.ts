@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Appstrate
+
+/**
+ * What a run without a sandbox reads by URI through `read_resource`, and nothing else:
+ *
+ * - `appstrate://tool-output/…`: a large tool result kept for THIS run (another run's link
+ *   resolves to nothing, the store being keyed by owner);
+ * - `skill://…` and `integration://…`: documents of the run's frozen bundle, never the
+ *   space's current skills;
+ * - `appstrate://run-input/…`: a file the run was launched with, read from the copy the launch
+ *   streamed into the run's workspace storage, as a container run reads it from `./files/`.
+ *   The launch authorised each file against the launcher's access; the run reads only its copy.
+ *
+ * Nothing here touches the host's file system.
+ */
+
+import type { Bundle, PromptViewUpload } from "@appstrate/afps-runtime/bundle";
+import { bundleResourceKinds, readBundleResource } from "@appstrate/afps-runtime/bundle";
+import {
+  MAX_SOURCE_BYTES,
+  boundedSourceRead,
+  type LargeResultOwner,
+  type createLargeResultStore,
+} from "@appstrate/runner-pi/large-result";
+import { readExactBytes } from "../files.ts";
+import { isTextShapedMime, normalizeMime } from "../mime-policy.ts";
+import { downloadRunFileStream } from "../run-workspace-storage.ts";
+import type { FileReference } from "../run-launcher/types.ts";
+
+type LargeResultStore = ReturnType<typeof createLargeResultStore>;
+
+/** The text of a resource, as `read_resource` serves it. */
+interface ResourceText {
+  text: string;
+  mimeType?: string;
+}
+
+interface RunResources {
+  runId: string;
+  bundle: Bundle;
+  /** The run's input files, in its workspace storage (`plan.files`). */
+  files: readonly FileReference[];
+}
+
+const RUN_INPUT_URI_PREFIX = "appstrate://run-input/";
+
+const runInputUri = (file: FileReference) =>
+  `${RUN_INPUT_URI_PREFIX}${encodeURIComponent(file.workspaceName)}`;
+
+/** Text the reader serves: a binary file has no text to chunk, a larger one is not loaded. */
+const isReadable = (file: FileReference) =>
+  isTextShapedMime(normalizeMime(file.type)) && file.size <= MAX_SOURCE_BYTES;
+
+/** The run's input files as the prompt lists them: by URI, or as unreadable here. */
+export function listRunInputFiles(resources: RunResources): PromptViewUpload[] {
+  return resources.files.map((file) => ({
+    name: file.name,
+    path: runInputUri(file),
+    size: file.size,
+    type: normalizeMime(file.type),
+    ...(isReadable(file) ? {} : { unreadable: true as const }),
+  }));
+}
+
+/** `read_resource`'s description for one run: the URIs its resolver serves, and no other. */
+export function describeRunResources(resources: RunResources): string {
+  const kinds = bundleResourceKinds(resources.bundle);
+  const served = [
+    ...(kinds.skills ? ["a skill's file (`skill://…`)"] : []),
+    ...(kinds.integrations ? ["an integration's documentation (`integration://…`)"] : []),
+    ...(resources.files.some(isReadable)
+      ? ["a file the run was launched with (`appstrate://run-input/…`)"]
+      : []),
+    "a tool result too large to show inline (`appstrate://tool-output/…`)",
+  ];
+  const list =
+    served.length === 1 ? served[0] : `${served.slice(0, -1).join(", ")}, or ${served.at(-1)}`;
+  return (
+    `Read a resource by its URI: ${list}. Returns a range of characters with the offset to ` +
+    "continue from and the total size, or, with `pattern`, the lines that contain a literal text."
+  );
+}
+
+/** The resolver of `read_resource` for one run. */
+export function createRunResourceResolver(
+  resources: RunResources,
+  store: LargeResultStore,
+  owner: LargeResultOwner,
+): (uri: string, signal?: AbortSignal) => Promise<ResourceText | null> {
+  const byUri = new Map(resources.files.map((file) => [runInputUri(file), file]));
+  return async (uri, signal) => {
+    const document = readBundleResource(resources.bundle, uri);
+    if (document) return document;
+    const kept = store.read(owner, uri);
+    if (kept) return kept;
+    const file = byUri.get(uri);
+    if (!file || !isReadable(file)) return null;
+    const mimeType = normalizeMime(file.type);
+    return boundedSourceRead(
+      file.size,
+      async () => {
+        const stream = await downloadRunFileStream(resources.runId, file.workspaceName);
+        const bytes = stream ? await readExactBytes(stream, file.size, signal) : null;
+        return bytes ? { text: new TextDecoder().decode(bytes), mimeType } : null;
+      },
+      signal,
+    );
+  };
+}

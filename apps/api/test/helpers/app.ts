@@ -93,6 +93,8 @@ import profileRouter from "../../src/routes/profile.ts";
 import invitationsRouter from "../../src/routes/invitations.ts";
 import { createOAuthClientMetadataRouter } from "../../src/routes/oauth-client-metadata.ts";
 import welcomeRouter from "../../src/routes/welcome.ts";
+import { setInProcessRunTransport } from "../../src/services/run-launcher/run-transport.ts";
+import { SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS } from "./test-oauth-provider.ts";
 
 import type { AppstrateModule } from "@appstrate/core/module";
 import type { AppEnv } from "../../src/types/index.ts";
@@ -110,6 +112,25 @@ interface GetTestAppOptions {
 }
 
 let cachedApp: Hono<AppEnv> | null = null;
+
+/**
+ * What an in-process run of this test process travels on, as production composes it: its run
+ * llm-proxy is the test app, re-entered through `app.fetch`. A synthetic subscription provider
+ * answers a refusal the model client does not retry, so the run ends at once, as it would on a
+ * subscription that serves no such model; any other provider is the network.
+ */
+function composeInProcessRuns(app: Hono<AppEnv>): void {
+  setInProcessRunTransport({
+    platform: async (request) => app.fetch(request),
+    provider: async (request) =>
+      SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS.some((base) => request.url.startsWith(`${base}/`))
+        ? Response.json(
+            { error: { message: "a synthetic test provider serves no model" } },
+            { status: 404 },
+          )
+        : fetch(request),
+  });
+}
 
 // Initialize boot-time singletons that core routes depend on.
 initSystemProxies(); // initializes from SYSTEM_PROXIES env var (empty array in test)
@@ -344,6 +365,9 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
     }),
   );
 
-  if (!explicit) cachedApp = app;
+  if (!explicit) {
+    cachedApp = app;
+    composeInProcessRuns(app);
+  }
   return app;
 }

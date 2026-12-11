@@ -1891,3 +1891,72 @@ step wrote; `--apply` exits 1 unless the boot guard's count (the `0070` entry of
 
 Rollback: restore the `pg_dump` taken before the migrations. `0128` is one-way: beta.74 cannot read
 the schema it leaves, whether this script has run or not.
+
+## Detail — declare the sandbox on every stored agent (script `0071`)
+
+**Run before the platform first serves on this release (the release adds no migration: the journal
+still ends at `0131`): the release refuses to boot while a manifest below is left (the `0071` entry
+of `PENDING_DATA_SCRIPTS`, named "on upgrading to this release"). Sequence: start the release (it
+refuses), run the script, restart.** Staging applies it unattended. Its order against `0070` does
+not matter: they touch different rows; the guard lists `0070` first.
+
+A run now receives the terminal and file tools (`bash`, `read`, `write`, `edit`, `grep`, `find`,
+`ls`) and a workspace only when its agent declares the `@appstrate/sandbox` system integration
+(#2646). Every agent written before this release had them without declaring anything, and nothing
+in a manifest tells which of them uses them, so each one declares it, required. In one transaction,
+each agent manifest (the package's `type` is `agent`; an inline run's shadow, `ephemeral`, is
+none) of `package_versions.manifest` and `packages.draft_manifest` not declaring
+`@appstrate/sandbox` with `required: true`:
+
+- gains `dependencies.integrations."@appstrate/sandbox"` = `^1.0.0` (a string range already there
+  is kept) and `integrations_configuration."@appstrate/sandbox".required` = `true` (the entry's
+  other keys kept, a `required: false` turned to `true`);
+- a version also gains its `package_version_dependencies` row; a draft's `lock_version` is
+  incremented (an editor tab opened before the window is refused on save instead of writing the
+  old manifest back), its `updated_at` left alone.
+
+The window is read from the database, not given (`0053` took a `--before` date): it is open while
+the sandbox system package has no `packages` row, and the release's first serving boot writes that
+row (`syncSystemPackagesToDb`, after the guard). No timestamp marks it: a draft settled against its
+latest version (`settleDraftAgainstLatest`) or a version whose content is replaced
+(`replaceVersionContent`) keeps an older one. Once the row exists, the guard and the script count
+and rewrite nothing, whatever is saved, imported or published afterwards: an agent without the
+sandbox is then an author's choice. Each write is one organization's rows (system agents are their
+own group), and the script prints per organization and store what it rewrites.
+
+If that boot's system-package sync fails for the sandbox, the window stays open. The sync is not
+all-or-nothing: each package's upsert catches its own failure (`Failed to sync canonical system
+package`, `services/system-packages.ts`), and `bootServing` only logs a failure of the whole pass
+(`Could not sync system packages`), so the platform serves with every other system package. Every
+agent saved meanwhile without the sandbox then counts as pending, and the next boot refuses. The
+operator fixes the sync's cause from that log line, and runs the script again before restarting,
+knowing it also declares the sandbox on the agents written meanwhile (their authors can remove it
+once the platform has served).
+
+What the rewrite does not change:
+
+- A rewritten published version's stored archive is unchanged (published bytes are immutable), so
+  the `manifest.json` the version's file explorer shows does not declare the sandbox, while the
+  version runs with its `manifest` column, which does.
+- An export of such a version carries the column's manifest, so its `manifest.json` is rewritten
+  and its `signature.sig` dropped (`withCatalogManifest`, `services/bundle-assembly.ts`): an
+  importer with `AFPS_SIGNATURE_POLICY=required` refuses it, and importing it into an instance
+  that already holds the same version answers `integrity_mismatch`.
+- Agents created on the previous release during a rollback are not rewritten at the re-upgrade
+  when that release ran on this database rather than on the restored dump: the sandbox row the
+  first upgrade wrote is still there, so the window stays closed. Restoring the dump (below) removes
+  the row, and the re-upgrade rewrites them like any other.
+
+Malformed: a manifest that is not an object (JSON `null`, an array) or whose `dependencies`,
+`dependencies.integrations`, `integrations_configuration` or `"@appstrate/sandbox"` entry is
+present but not an object is listed by organization and package and left untouched; it keeps the
+boot refused. Fix it by hand, then re-run. A package with no draft (a NULL `draft_manifest`) has no
+manifest there and is neither counted nor written.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0071-declare-sandbox.ts [--apply]`;
+under PGlite, the database named and the app stopped (`lib/database-target.ts`). `--apply` exits 1
+unless the boot guard's count is then 0, and a second `--apply` writes nothing. Counts unmeasured:
+rehearse on a restored production dump and record them in the Log.
+
+Rollback: restore the `pg_dump`. Run by the previous release, a rewritten agent declares an
+integration that release does not ship, and its run is refused.

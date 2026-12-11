@@ -23,7 +23,7 @@
  * `(contextWindow, maxTokens)` pair, or the spill guard, the summary threshold
  * and what the chat shows drift apart:
  *
- *   - `runtime-pi/sidecar/token-budget.ts` — spills `api_call` output once
+ *   - `packages/runner-pi/src/large-result/token-budget.ts` — spills tool output once
  *     `consumed + estimated > contextWindow - reserve`.
  *   - `packages/runner-pi/src/pi-runner.ts` `derivePiCompactionSettings` —
  *     feeds Pi SDK's `shouldCompact(tokens, contextWindow, { reserveTokens })`,

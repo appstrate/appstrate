@@ -372,6 +372,8 @@ export function createRunsRemoteRouter() {
             version: src.stage,
             dependencyOverrides,
           }),
+          // The run executes on the caller's machine, with its own tools.
+          remoteRunner: true,
         });
       } else {
         // Composing: `agents:write` on top of the route's `agents:run` —

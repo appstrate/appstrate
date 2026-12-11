@@ -66,6 +66,7 @@ import { isTextShapedContentType } from "@appstrate/core/mime";
 import {
   API_CALL_BODY_FROM_FILE_RULE,
   apiCallTargetJsonSchema,
+  decodeStrictBase64,
 } from "@appstrate/afps-runtime/resolvers";
 // The canonical api_call/api_upload naming. NOT copied: the reason this file
 // gave for copying it — "the sidecar bundle deliberately avoids the manifest
@@ -84,38 +85,12 @@ import {
   MAX_REQUEST_BODY_SIZE,
   readRequestBodyBounded,
 } from "./helpers.ts";
-import { TokenBudget } from "./token-budget.ts";
-import { spillTextIfOverBudget } from "./tool-output-spill.ts";
+import {
+  spillTextIfOverBudget,
+  TokenBudget,
+  type BlobStore,
+} from "@appstrate/runner-pi/large-result";
 import type { LimitFunction } from "p-limit";
-
-/**
- * Strict standard base64 decoder (RFC 4648 §4). Refuses URL-safe
- * (`-_`), MIME-folded (whitespace/newlines), and any non-canonical
- * characters. Returns `"invalid"` instead of throwing so the MCP
- * handler can surface a tool-level error rather than crashing the
- * transport.
- */
-function decodeStrictBase64(s: string): Uint8Array | "invalid" {
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return "invalid";
-  // Canonical RFC 4648 §4 encoding is padded to a multiple of 4 chars. A
-  // length ≡ 1 (mod 4) is impossible, and any other non-multiple-of-4 length
-  // is a truncated / non-canonical (unpadded) encoding — reject it rather than
-  // let `Buffer.from` silently accept it and decode a different byte count.
-  if (s.length % 4 !== 0) return "invalid";
-  try {
-    const buf = Buffer.from(s, "base64");
-    const u8 = new Uint8Array(buf.byteLength);
-    u8.set(buf);
-    // `Buffer.from` also tolerates non-canonical trailing bits (e.g. "AB==",
-    // whose discarded bits are non-zero). Require the decode to round-trip to
-    // the exact input so only canonical base64 is accepted.
-    if (buf.toString("base64") !== s) return "invalid";
-    return u8;
-  } catch {
-    return "invalid";
-  }
-}
-import type { BlobStore } from "./blob-store.ts";
 import {
   executeApiCall,
   type ApiCallBaseDeps,
@@ -1120,7 +1095,7 @@ interface ResponseToToolResultOptions {
  * - Text/JSON/XML whose **estimated token count** fits under the
  *   per-call inline cap AND the run-level cumulative budget → inline
  *   `text` block. Token estimation uses the Anthropic-recommended
- *   ~3.5 chars/token heuristic (see `./token-budget.ts`).
+ *   ~3.5 chars/token heuristic (see `TokenBudget`, `@appstrate/runner-pi/large-result`).
  * - Text/JSON/XML that exceeds the per-call cap OR would push the
  *   cumulative budget past its ceiling → spilled to the BlobStore as
  *   a `resource_link`. The agent reads the bytes via

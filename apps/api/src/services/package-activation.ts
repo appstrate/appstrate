@@ -20,9 +20,9 @@
  * `source = 'system'`, with one narrowing for integrations: the deployment
  * ships dozens of integration packages, and they are catalog entries a space
  * activates deliberately. Reading `source` alone there would switch the whole
- * catalog on in every space. Only the system integrations bound to the runtime
- * ({@link listRuntimeBoundSystemIntegrationIds}) are on without a row: they
- * serve the run's own tools.
+ * catalog on in every space. Only the system integrations that are part of the run
+ * ({@link listRuntimeBoundSystemIntegrationIds}: bound to the runtime, or giving the run its
+ * workspace) are on without a row.
  *
  * The two forms are twins, not two rules: a table-driven test
  * (`package-activation-parity.test.ts`) walks every (type × source × row × reach) cell
@@ -54,7 +54,7 @@ export interface ActivatablePackage extends PackageDefaults {
 
 export type PlacedPackage = ActivatablePackage & { homeSpaceId: string | null };
 
-/** The integration ids active without a row: the runtime-bound ones, which serve the run's own tools. */
+/** The integration ids active without a row: the ones that are part of the run. */
 function activeWithoutRowIntegrationIds(): ReadonlySet<string> {
   return new Set(listRuntimeBoundSystemIntegrationIds());
 }

@@ -381,6 +381,12 @@ export const envSchema = z
     // margin while still bounding a wedged provisioner.
     RUN_BOOT_DEADLINE_SECONDS: z.coerce.number().int().positive().default(300),
 
+    // Ceiling on the run loops one platform process drives at once. A run past
+    // it waits `pending` for a slot, bounded by RUN_BOOT_DEADLINE_SECONDS. The
+    // chat's loops have their own ceiling (CHAT_PI_MAX_CONCURRENCY), so a burst
+    // of schedules cannot starve the chat.
+    RUN_LOOP_MAX_CONCURRENCY: z.coerce.number().int().positive().default(100),
+
     // Integration connection refresh-failure escalation. When an OAuth token
     // refresh fails *transiently* (not `invalid_grant`) this many times in a
     // row AND the token is already expired past the grace window below, the

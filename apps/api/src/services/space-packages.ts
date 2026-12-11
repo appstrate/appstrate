@@ -41,7 +41,7 @@ import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   getIntegrationSourceKind,
-  isRuntimeBoundIntegration,
+  isPartOfRun,
   isUnauthenticatedIntegration,
   readDefaultTools,
   type IntegrationManifest,
@@ -1176,7 +1176,8 @@ function wholeOrWithheld<T>(entries: T[]): { data: T[]; truncated: boolean; tota
 }
 
 /**
- * The integrations active here, outside the runtime-bound ones, that `connected` does not name,
+ * The integrations active here, outside those part of every run ({@link isPartOfRun}: the
+ * runtime-bound ones and the run's workspace), that `connected` does not name,
  * in two lists sorted by id, each whole or withheld. `connectable`: those for which a connect flow
  * can start ({@link isAuthConnectable} on at least one auth), empty unless the caller `canConnect`;
  * one blocking members' own connections at a level the caller does not lift (`lifts`) is left out,
@@ -1192,9 +1193,7 @@ export async function listUnconnectedIntegrations(
   unauthenticated: { data: UnauthenticatedIntegration[]; truncated: boolean; total: number };
 }> {
   const active = await listActivePackages(scope.orgId, [scope.spaceId], "integration");
-  const open = active.filter(
-    (row) => !connected.has(row.id) && !isRuntimeBoundIntegration(row.draftManifest),
-  );
+  const open = active.filter((row) => !connected.has(row.id) && !isPartOfRun(row.draftManifest));
   const openIds = open.map((row) => row.id);
   const published = await readPublishedIntegrationManifests(openIds, scope.orgId);
   const governed = open.flatMap((row) => {

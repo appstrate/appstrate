@@ -68,6 +68,10 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 #                                         the root's `normalizeContext`.
 #   - @appstrate/runner-pi/llm-proxy-routes   the platform LLM proxy's route table,
 #                                             for runs whose inference it serves.
+#   - @appstrate/runner-pi/large-result       tool-output token budget, blob store
+#                                             and spill, shared with the platform's
+#                                             in-process loops (`src/large-result/`,
+#                                             under the directory copied below).
 COPY packages/connect/src        packages/connect/src
 COPY packages/afps-runtime/src   packages/afps-runtime/src
 COPY packages/afps-shared/src    packages/afps-shared/src

@@ -12,6 +12,7 @@ import {
   isRunSizeAllowed,
   resolveAgentResources,
   resolveRunTimeout,
+  runIsSized,
   DEFAULT_RUN_SIZE,
   DEFAULT_RUN_TIMEOUT_SECONDS,
   type AgentResourcePolicy,
@@ -248,6 +249,7 @@ describe("describeRunSizes", () => {
     expect(describeRunSizes(undefined, { max_run_size: "m" })).toEqual({
       default_size: DEFAULT_RUN_SIZE,
       applied: false,
+      sandboxed: true,
       sizes: [
         { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
         { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
@@ -264,6 +266,13 @@ describe("describeRunSizes", () => {
   it("is applied only when the backend declares agent resource semantics", () => {
     expect(describeRunSizes(undefined, { max_run_size: "m" }).applied).toBe(false);
     expect(describeRunSizes({ semantics: "limits" }, { max_run_size: "m" }).applied).toBe(true);
+  });
+
+  it("is not applied to a run with no sandbox, whatever the backend", () => {
+    expect(describeRunSizes({ semantics: "limits" }, { max_run_size: "m" }, false)).toMatchObject({
+      applied: false,
+      sandboxed: false,
+    });
   });
 
   it("lists the CPU a run gets on a backend with a lower CPU ceiling", () => {
@@ -300,5 +309,16 @@ describe("effectiveRunSize", () => {
         );
       }
     }
+  });
+});
+
+describe("runIsSized", () => {
+  it("is sized when a declared integration has a local source", () => {
+    expect(runIsSized(["remote", "local"])).toBe(true);
+  });
+
+  it("is not sized with remote integrations, integrations without a server, or none", () => {
+    expect(runIsSized(["remote", "none", undefined])).toBe(false);
+    expect(runIsSized([])).toBe(false);
   });
 });

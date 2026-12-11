@@ -67,6 +67,8 @@ function renderSection(state: {
         source: body.run_size ? "space" : organization ? "organization" : "default",
       },
       applied,
+      // An agent without a sandbox has no size section (`agentSettingsApplies`).
+      sandboxed: true,
       organization: { run_size: organization },
       sizes: SIZES.map((s) => ({
         ...s,
@@ -138,6 +140,7 @@ describe("RunSizeSection not-applied note", () => {
       applied: false,
     });
     expect(html).toContain(NOTE);
+    expect(html).toContain("n’applique aucune limite");
     expect(html).not.toContain(HINT);
   });
 

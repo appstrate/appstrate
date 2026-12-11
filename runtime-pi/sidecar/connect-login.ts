@@ -29,7 +29,7 @@ import {
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
 import type { IntegrationCredentialsSource } from "./integration-credentials-source.ts";
 import { logger } from "./logger.ts";
-import { truncateForScrub } from "./redact.ts";
+import { truncateForScrub } from "@appstrate/mcp-transport";
 
 /**
  * AFPS `auths.{key}.delivery.http` block — snake_case (`in`, `name`,

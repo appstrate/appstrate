@@ -3,7 +3,8 @@
  * An integration bound to the runtime (`@appstrate/platform`, the shipped system package) outside
  * a run: active in every space without a row, remote, without auths, its declared URL a
  * placeholder. Its tools exist only for a run, so the credential proxy's outside-run paths
- * neither list it nor call it, and nothing reaches its declared server.
+ * neither list it nor call it, and nothing reaches its declared server. The same holds for the
+ * integration giving the run its workspace (`@appstrate/sandbox`): part of the run, not runtime-bound.
  */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { db } from "@appstrate/db/client";
@@ -132,6 +133,36 @@ describe("a runtime-bound integration outside a run", () => {
     });
     await expectInactive(res);
     await expectServerUntouched();
+  });
+
+  it("neither offers nor calls the run's workspace integration outside a run", async () => {
+    const SANDBOX = "@appstrate/sandbox";
+    const listed = await getTestApp().request("/api/credential-proxy/tools", {
+      headers: headers(OFFERS),
+    });
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(await listed.json())).not.toContain(SANDBOX);
+
+    const filtered = new URLSearchParams({ integration_package_id: SANDBOX });
+    const refusedListing = await getTestApp().request(
+      `/api/credential-proxy/tools?${filtered.toString()}`,
+      { headers: headers() },
+    );
+    expect(refusedListing.status).toBe(404);
+    expect(await refusedListing.json()).toMatchObject({
+      detail: `Integration '${SANDBOX}' is not active in this space`,
+    });
+
+    const refusedCall = await getTestApp().request("/api/credential-proxy/tools/call", {
+      method: "POST",
+      headers: { ...headers(OFFERS), "Content-Type": "application/json" },
+      body: JSON.stringify({ integration_package_id: SANDBOX, name: "bash", arguments: {} }),
+    });
+    expect(refusedCall.status).toBe(404);
+    expect(await refusedCall.json()).toMatchObject({
+      detail: `Integration '${SANDBOX}' is not active in this space`,
+    });
+    expect(await db.select().from(connectionCalls)).toEqual([]);
   });
 
   it("refuses a server sync of it: a system package is not the caller's to write", async () => {

@@ -37,24 +37,42 @@ import { trackAudit } from "../audit.ts";
 import type { ProxyReach } from "../integration-connections.ts";
 import type { ResolvedIntegrationVersion } from "../integration-service.ts";
 import { getCredentialProxyLimits } from "../proxy-limits.ts";
-import { recordConnectionCalls, type ProxyCaller } from "./call-journal.ts";
+import {
+  recordConnectionCalls,
+  warnRunCallsNotJournaled,
+  type ConnectionCall,
+} from "./call-journal.ts";
 import { bodyReadError, proxyCall, ProxyCallError } from "./core.ts";
+import type { ProxyRunSelection } from "./integration-resolver.ts";
 
 interface McpOperationInput {
   scope: SpaceScope;
-  actor: Actor;
+  /** `null` only for a run with no actor left: its exchanges are not journaled. */
+  actor: Actor | null;
   integrationId: string;
-  caller: ProxyCaller;
+  /** Who issued the exchanges: a platform request's caller, or a run's (no request). */
+  caller: Pick<ConnectionCall, "apiKeyId" | "authMethod" | "chatSessionId" | "requestId">;
   deadline: AbortSignal;
+  /**
+   * The run a session open for its whole length belongs to: each of its operation exchanges is
+   * journaled as it ends ({@link operationJournal}).
+   */
+  runId?: string;
 }
 
-interface ProxiedMcpOperationInput extends McpOperationInput {
+type ProxiedMcpOperationInput = McpOperationInput & {
+  /** A credential is read for someone. */
+  actor: Actor;
   /** The connection, as a `connection_id` names it; the proxy selects one when omitted. */
   connectionId?: string;
-  reach: ProxyReach;
-  /** The version the exchange is authorized against; the latest published one when omitted. */
-  version?: ResolvedIntegrationVersion;
-}
+} & (
+    | {
+        reach: ProxyReach;
+        /** The version the exchange is authorized against; the latest published one when omitted. */
+        version?: ResolvedIntegrationVersion;
+      }
+    | { run: ProxyRunSelection }
+  );
 
 /**
  * Per MCP exchange (a `tools/list` page or a tool result), bounded like an `api_call` body; the
@@ -139,6 +157,66 @@ interface JournalEntry {
 }
 
 /**
+ * The journal of a run's session: one row per operation exchange (a `tools/call`, a `tools/list`
+ * page) as it ends, the run named. A handshake exchange is kept aside, and journaled at the end
+ * only when the session never carried an operation (the last one that reached the server).
+ */
+function runSessionJournal(input: McpOperationInput, runId: string) {
+  let handshake: JournaledExchange | undefined;
+  let journaled = false;
+  let settled = false;
+  const { actor } = input;
+  const write = (row: JournaledExchange) => {
+    if (!actor) return warnRunCallsNotJournaled(runId, 1);
+    void trackAudit(
+      recordConnectionCalls([
+        {
+          ...input.caller,
+          ...row,
+          orgId: input.scope.orgId,
+          spaceId: input.scope.spaceId,
+          integrationId: input.integrationId,
+          actor,
+          runId,
+        },
+      ]),
+    );
+  };
+  return {
+    dispatch(method: string, target: string, operation: boolean): JournalEntry | null {
+      if (settled) return null;
+      const started = Date.now();
+      let reached: JournaledExchange | undefined;
+      return {
+        reached: (connectionId, outcome) => {
+          reached = {
+            connectionId,
+            method,
+            host: templateHost(target),
+            outcome,
+            durationMs: Date.now() - started,
+            calledAt: new Date(started),
+          };
+        },
+        ended: () => {
+          if (!reached) return;
+          if (!operation) handshake = reached;
+          else {
+            journaled = true;
+            write(reached);
+          }
+        },
+      };
+    },
+    settle(): void {
+      if (settled) return;
+      settled = true;
+      if (!journaled && handshake) write(handshake);
+    },
+  };
+}
+
+/**
  * The journal row of one operation: the last exchange of the operation itself (the `tools/call`,
  * a `tools/list` page) that reached the server, else the last exchange that did, whatever its
  * outcome (a timeout included); none when nothing reached it (a catalog served from cache, a
@@ -146,6 +224,7 @@ interface JournalEntry {
  * waits for an operation outliving its request; written once every exchange has ended.
  */
 function operationJournal(input: McpOperationInput) {
+  if (input.runId !== undefined) return runSessionJournal(input, input.runId);
   const entries: { reached?: JournaledExchange; operation: boolean; done: Promise<void> }[] = [];
   let release: (() => void) | undefined;
   let settled = false;
@@ -155,7 +234,8 @@ function operationJournal(input: McpOperationInput) {
       entries.findLast((entry) => entry.reached && entry.operation) ??
       entries.findLast((entry) => entry.reached)
     )?.reached;
-    if (!row) return;
+    // Outside a run every caller is someone: a null actor is a run's alone.
+    if (!row || !input.actor) return;
     await recordConnectionCalls([
       {
         ...input.caller,
@@ -302,8 +382,9 @@ export function proxiedMcpOperation(input: ProxiedMcpOperationInput): McpOperati
         ...(input.connectionId ? { connectionId: input.connectionId } : {}),
         connectionNaming: "connection_id",
         mcpTransport: true,
-        reach: input.reach,
-        ...(input.version ? { version: input.version } : {}),
+        ...("run" in input
+          ? { run: input.run }
+          : { reach: input.reach, ...(input.version ? { version: input.version } : {}) }),
         integrationId: input.integrationId,
         method,
         target: href,

@@ -52,6 +52,7 @@ import {
 import { buildShadowLoadedPackage, generateShadowPackageId } from "./inline-run.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 import { validateAgentReadiness, collectAgentReadiness } from "./agent-readiness.ts";
+import { skillScriptWarnings } from "./skill-scripts-warning.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { toLaunchOverrides, type LaunchOverrides } from "./integration-connection-resolver.ts";
@@ -309,6 +310,15 @@ export async function runInlinePreflight(params: {
       push(readiness.errors);
       warnings = readiness.warnings;
     }
+    warnings = [
+      ...warnings,
+      ...(await skillScriptWarnings({
+        agentManifest: manifest as Record<string, unknown>,
+        orgId,
+        dependencyOverrides: params.dependencyOverrides ?? null,
+        manifestCache,
+      })),
+    ];
   }
 
   if (mode === "accumulate" && accumulated.length > 0) {

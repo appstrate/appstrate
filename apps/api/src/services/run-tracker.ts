@@ -13,6 +13,12 @@ const PUBLISH_MAX_RETRIES = 3;
 const PUBLISH_BASE_DELAY_MS = 100;
 
 const inFlight = new Map<string, AbortController>();
+/**
+ * The runs whose agent loop executes inside THIS process rather than in a container or on a
+ * remote host. Only this process can keep such a run alive, so only it may vouch for it: the
+ * platform stop finalises these, and the shutdown gate lets their model calls through.
+ */
+const hosted = new Set<string>();
 
 export function trackRun(runId: string): AbortController {
   const controller = new AbortController();
@@ -22,6 +28,27 @@ export function trackRun(runId: string): AbortController {
 
 export function untrackRun(runId: string): void {
   inFlight.delete(runId);
+}
+
+/** Records that this process hosts `runId`'s loop. Returns the idempotent unregister. */
+export function registerHostedRun(runId: string): () => void {
+  hosted.add(runId);
+  return () => {
+    hosted.delete(runId);
+  };
+}
+
+export function isHostedRun(runId: string): boolean {
+  return hosted.has(runId);
+}
+
+export function listHostedRuns(): string[] {
+  return [...hosted];
+}
+
+/** Aborts the run's signal in this process only, without asking the other instances. */
+export function abortLocalRun(runId: string): void {
+  inFlight.get(runId)?.abort();
 }
 
 export function abortRun(runId: string): void {

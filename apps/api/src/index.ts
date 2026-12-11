@@ -12,6 +12,7 @@ import {
   probeUsercontentReachability,
 } from "./lib/boot.ts";
 import { createShutdownHandler } from "./lib/shutdown.ts";
+import { isHostedLoopInference } from "./services/run-loop/platform-stop.ts";
 import { isSpaceScopedPath, requireSpaceContext } from "./middleware/space-context.ts";
 import { requestId } from "./middleware/request-id.ts";
 import { accessLog } from "./middleware/access-log.ts";
@@ -71,6 +72,7 @@ import {
 import { ApiError, notFound } from "./lib/errors.ts";
 import { markFallback } from "./lib/route-requirements.ts";
 import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.ts";
+import { setInProcessRunTransport } from "./services/run-launcher/run-transport.ts";
 import { apiVersion } from "./middleware/api-version.ts";
 import { idempotencyGuard } from "./middleware/idempotency-guard.ts";
 import { getCachedOrgApiVersion } from "./services/organizations.ts";
@@ -194,7 +196,12 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const SHUTDOWN_RETRY_AFTER_SECONDS = 5;
 
 app.use("*", async (c, next) => {
-  if (shuttingDown && MUTATING_METHODS.has(c.req.method)) {
+  if (
+    shuttingDown &&
+    MUTATING_METHODS.has(c.req.method) &&
+    // A loop this process hosts keeps calling its model during the shutdown wait.
+    !isHostedLoopInference(c.req.method, c.req.path, c.req.header("Authorization"))
+  ) {
     throw new ApiError({
       status: 503,
       code: "shutting_down",
@@ -455,6 +462,11 @@ app.get("/*", markFallback(createSpaFallbackHandler(buildAppConfigScript)));
 // documented operation onto its route and throws on one no route serves, so a
 // spec/route mismatch refuses the boot. In-process dispatch reads it too.
 registerPlatformApp(app);
+// An in-process run reaches its llm-proxy through this app, never over a socket.
+setInProcessRunTransport({
+  platform: async (request) => app.fetch(request),
+  provider: (request) => fetch(request),
+});
 
 // Start server — bind 0.0.0.0 so both IPv4 and IPv6 clients can connect
 export default {

@@ -19,7 +19,7 @@ import {
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import type { CookieJar } from "@appstrate/afps-runtime/resolvers";
 import type { IntegrationBootReport } from "@appstrate/core/sidecar-types";
-import { scrubSecretMaterial } from "./redact.ts";
+import { scrubSecretMaterial } from "@appstrate/mcp-transport";
 import { parseSidecarEnv, type SidecarEnv } from "./env.ts";
 import { admitsAgentProxyPeer, noRunnerPeers, type PeerAttribution } from "./runner-peers.ts";
 import { createCallReporter } from "./call-reporter.ts";

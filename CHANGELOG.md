@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+- Script `0071` declares `@appstrate/sandbox`, required, on every stored agent (#2646): a run now has the terminal and file tools and a workspace only when its agent declares it. This release adds no migration and refuses to boot, on its first start, while an agent manifest is left; run `0071-declare-sandbox.ts`, dry run then `--apply`, then start the platform (staging applies it unattended). Once the release has served, nothing is rewritten again: agents created by the previous release during a rollback run on this database (not on the restored dump) keep their manifest at the re-upgrade. A rewritten published version keeps its stored archive, so its `manifest.json` in the version's file explorer does not show the sandbox; an export of it carries the rewritten manifest and loses its signature, so an importer with `AFPS_SIGNATURE_POLICY=required` refuses it and importing it where the same version exists answers `integrity_mismatch`. Details and rollback: `scripts/migration/README.md`, "0071".
+
 ### Upgrade and client changes
 
 - `@appstrate/clickup-mcp` 1.2.8 matches ClickUp's remote MCP server again: it declares the eight ClickUp Brain tools the server now exposes (`clickup_ask_brain`, `clickup_get_brain_response`, `clickup_get_brain_controls`, `clickup_prepare_brain_upload`, `clickup_get_brain_upload`, `clickup_get_brain_upload_part`, `clickup_complete_brain_upload`, `clickup_cancel_brain_upload`), all in `default_tools` since none deletes anything, and drops `clickup_get_profile`, which the server no longer lists. An agent that named `clickup_get_profile` in its tool selection no longer gets it (#2630).

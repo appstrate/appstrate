@@ -152,6 +152,17 @@ export const TEST_FAMILYLESS_PROVIDER: ModelProviderDefinition = {
   modelDiscovery: { mode: "static" },
 };
 
+/**
+ * Where the synthetic subscription providers serve their models. Nothing does: an in-process run
+ * of a route test calls them directly (a subscription has no proxy between), so the test app's
+ * in-process run transport answers them (`helpers/app.ts`) instead of the network.
+ */
+export const SYNTHETIC_SUBSCRIPTION_MODEL_BASE_URLS: readonly string[] = [
+  testOAuthProvider,
+  testOAuthHooksProvider,
+  TEST_FAMILYLESS_PROVIDER,
+].map((provider) => provider.defaultBaseUrl);
+
 let registered = false;
 let hooksRegistered = false;
 let apiKeyRegistered = false;

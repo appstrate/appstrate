@@ -13,8 +13,11 @@ export type PendingDatabase = { execute(query: SQL): PromiseLike<unknown> };
 export interface PendingDataScript {
   /** Repo-relative path of the one-off script in `scripts/migration/` (`.ts` or `.sql`). */
   script: string;
-  /** The drizzle migration whose application opened the window, e.g. `"0089"`. */
-  after: string;
+  /**
+   * What opened the window: the drizzle migration whose application did (`{ migration: "0089" }`),
+   * or `"upgrade"` when the release ships no migration and its first boot opens it.
+   */
+  opens: { migration: string } | "upgrade";
   /** Rows the script still has to fix on `database`; `0` once it has run (or never had to). */
   pending(database: PendingDatabase): Promise<number>;
   /** What is broken until the script runs. Shown to the operator verbatim. */
@@ -56,6 +59,37 @@ export const SPACE_REACH_ROWS = {
 };
 
 /**
+ * What `scripts/migration/0071-declare-sandbox.ts` writes and selects, which it imports: the
+ * `0071` entry counts exactly what the script rewrites. Deleted with that entry.
+ */
+export const SANDBOX_DECLARATION = {
+  /** The integration every agent stored before the release declares, required, and its range. */
+  id: "@appstrate/sandbox",
+  range: "^1.0.0",
+  /**
+   * Over `packages p` and the manifest column `m` of `p` or of one of its versions: an agent
+   * manifest that does not declare the sandbox, required, while the release has never served this
+   * database. Its first boot syncs the sandbox system package (`syncSystemPackagesToDb`, after
+   * this guard), so once that row exists the window is closed for good: whatever is saved or
+   * imported afterwards is an author's choice nothing counts or rewrites. An agent is the
+   * package's `type` (the agent index and every package door key on it; a write keeps the
+   * manifest's `type` equal to it); an inline run's shadow (`ephemeral`) is no agent of anyone's.
+   * A NULL column (a package with no draft) holds no manifest; any other non-object is one the
+   * script reports malformed and leaves, so it is counted until fixed by hand.
+   */
+  undeclared(m: string): SQL {
+    const id = SANDBOX_DECLARATION.id;
+    const col = sql.raw(m);
+    return sql`(p.type = 'agent' AND NOT p.ephemeral AND ${col} IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM packages sb WHERE sb.id = ${id} AND sb.source = 'system')
+      AND NOT COALESCE(
+        jsonb_typeof(${col} -> 'dependencies' -> 'integrations' -> ${id}::text) = 'string'
+          AND ${col} -> 'integrations_configuration' -> ${id}::text -> 'required' = 'true'::jsonb,
+        false))`;
+  },
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
@@ -67,7 +101,7 @@ export const SPACE_REACH_ROWS = {
 export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0048-fold-package-shares.ts",
-    after: "0100",
+    opens: { migration: "0100" },
     pending: (database) =>
       count(database, sql`SELECT count(*)::int AS pending FROM package_shares`),
     consequence:
@@ -78,7 +112,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0062-model-configs.ts",
-    after: "0119",
+    opens: { migration: "0119" },
     // EXACTLY what `0062` fills: a connection or an organization model with no configuration.
     pending: (database) =>
       count(
@@ -97,7 +131,7 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   },
   {
     script: "scripts/migration/0070-settle-space-reach.ts",
-    after: "0128",
+    opens: { migration: "0128" },
     // The rows `0070` settles (`SPACE_REACH_ROWS`); the release never writes one.
     pending: (database) =>
       count(
@@ -123,7 +157,32 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "`integration_oauth_clients.space_id`: before the `DROP`, a `DO` block RAISEs while any " +
       "row has `space_id IS NOT NULL`, naming `0070` at this release.",
   },
+  {
+    script: "scripts/migration/0071-declare-sandbox.ts",
+    opens: "upgrade",
+    // The manifests `0071` rewrites (`SANDBOX_DECLARATION`), malformed ones included.
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT ((SELECT count(*) FROM packages p
+            WHERE ${SANDBOX_DECLARATION.undeclared("p.draft_manifest")})
+          + (SELECT count(*) FROM package_versions v JOIN packages p ON p.id = v.package_id
+            WHERE ${SANDBOX_DECLARATION.undeclared("v.manifest")}))::int AS pending`,
+      ),
+    consequence:
+      "Stored agents do not declare `@appstrate/sandbox`: an agent written before this release " +
+      "relies on its terminal and file tools (`bash`, `read`, `write`, `edit`, `grep`, `find`, " +
+      "`ls`) and its workspace, which a run now has only when its agent declares that " +
+      "integration. Until the script runs, such an agent runs without them.",
+    removeWhen:
+      "the release after the one that ships `0071`: delete this entry, `SANDBOX_DECLARATION`, " +
+      "their test case and the script.",
+  },
 ];
+
+function opensLabel(opens: PendingDataScript["opens"]): string {
+  return opens === "upgrade" ? "on upgrading to this release" : `after drizzle ${opens.migration}`;
+}
 
 function commandFor(script: string, embeddedDataDir: string | null): string {
   if (script.endsWith(".sql")) return `apply ${script} to this database`;
@@ -227,7 +286,7 @@ export async function assertNoPendingDataScripts(
     const pending = counts[i]!;
     if (pending === 0) return;
     lines.push(
-      `- ${entry.script} (after drizzle ${entry.after}): ${pending} pending. ` +
+      `- ${entry.script} (${opensLabel(entry.opens)}): ${pending} pending. ` +
         `${entry.consequence} To clear it: ${commandFor(entry.script, embeddedDataDir)}.`,
     );
   });

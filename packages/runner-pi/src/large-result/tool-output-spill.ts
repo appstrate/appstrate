@@ -3,19 +3,19 @@
 
 /**
  * The one inline-vs-spill decision for text tool output, shared by every
- * path that hands text to the agent: `{ns}__api_call` / platform tools
- * (`responseToToolResult` in `./mcp.ts`) and third-party MCP tool results
- * multiplexed by `McpHost` (`./mcp-host.ts`). Both paths draw on the same
- * run-scoped {@link TokenBudget} and {@link BlobStore}, so a call on one
- * path tightens the inline threshold of the other.
+ * path that hands text to the agent: in the sidecar, `{ns}__api_call` /
+ * platform tools (`responseToToolResult`, `runtime-pi/sidecar/mcp.ts`) and
+ * third-party MCP tool results multiplexed by `McpHost`
+ * (`runtime-pi/sidecar/mcp-host.ts`); in a loop running in the platform
+ * process, every tool result (`largeResultFinisher`). All paths of one loop
+ * draw on the same {@link TokenBudget} and {@link BlobStore}, so a call on one
+ * path tightens the inline threshold of the others.
  */
 
 import { getErrorMessage } from "@appstrate/core/errors";
-import { isMcpProtocolError, type CallToolResult } from "@appstrate/mcp-transport";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@appstrate/mcp-transport";
 import type { BlobStore } from "./blob-store.ts";
-import { scrubSecretMaterial } from "./redact.ts";
-import { logger } from "./logger.ts";
+import { logger } from "./log.ts";
 import type { TokenBudget } from "./token-budget.ts";
 
 /** Run-scoped deps of the spill decision. */
@@ -104,7 +104,7 @@ export function spillTextIfOverBudget(
  * marker naming how much was cut and why, the whole sized to the cap.
  * Records the tokens of what it returns: that is what reaches the model.
  */
-function fitToInlineCap(text: string, tokenBudget: TokenBudget, reason: string): string {
+export function fitToInlineCap(text: string, tokenBudget: TokenBudget, reason: string): string {
   const delivered = cutToInlineCap(text, tokenBudget, reason);
   const deliveredTokens = tokenBudget.estimate(delivered);
   if (deliveredTokens > 0) tokenBudget.record(deliveredTokens);
@@ -146,47 +146,6 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/**
- * Bound an error thrown by an untrusted upstream before it is re-emitted
- * to the agent as a JSON-RPC error, whose message the runtime turns into
- * tool text. The message is cut like an `isError` result; `data` never
- * reaches the model (the agent runtime reads `message` only), so it is
- * kept only while it fits the inline cap. Cancellations pass untouched.
- */
-export function boundUpstreamError(
-  err: unknown,
-  tokenBudget: TokenBudget,
-  signal: AbortSignal | undefined,
-): unknown {
-  if (signal?.aborted || !(err instanceof Error) || err.name === "AbortError") return err;
-  const message = fitToInlineCap(
-    scrubSecretMaterial(err.message),
-    tokenBudget,
-    "upstream error over the inline cap",
-  );
-  if (isMcpProtocolError(err)) {
-    let data = err.data;
-    if (data !== undefined) {
-      try {
-        const json = JSON.stringify(data);
-        if (
-          !json ||
-          tokenBudget.estimate(json) > tokenBudget.inlineCapTokens ||
-          scrubSecretMaterial(json) !== json
-        )
-          data = undefined;
-      } catch {
-        data = undefined;
-      }
-    }
-    const copy = new McpError(err.code, message, data);
-    // Both SDK generations prefix messages in their constructor; the source already includes it.
-    copy.message = message;
-    return copy;
-  }
-  return Object.assign(new Error(message), { name: err.name });
-}
-
 type ContentBlock = CallToolResult["content"][number];
 type TextBlock = Extract<ContentBlock, { type: "text" }>;
 
@@ -201,7 +160,7 @@ const isTextBlock = (block: ContentBlock): block is TextBlock => block.type === 
  *   `resource_link` takes the place of the first text block (one cut
  *   `text` block when the store cannot take it); every other block keeps
  *   its position. The agent runtime materialises the link as a workspace
- *   file.
+ *   file; a loop without a workspace reads it in chunks.
  * - `isError` → never spilled (the model must read its failure); text over
  *   the inline cap keeps a head and a tail around an explicit marker.
  *

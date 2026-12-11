@@ -7,10 +7,8 @@ import { mountMcp } from "./mcp.ts";
 import type { ApiCallBaseDeps } from "./credential-proxy.ts";
 import type { CookieJar } from "@appstrate/afps-runtime/resolvers";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
-import { BlobStore } from "./blob-store.ts";
 import { SIDECAR_AUTH_HEADER, type IntegrationBootReport } from "@appstrate/core/sidecar-types";
 import {
-  DEFAULT_API_CALL_CONCURRENCY,
   LLM_STREAM_IDLE_TIMEOUT_MS,
   MAX_REQUEST_BODY_SIZE,
   llmUpstreamAbort,
@@ -40,14 +38,17 @@ import {
 } from "@appstrate/runner-pi/llm-proxy-routes";
 import { llmProxyErrorBody } from "@appstrate/core/model-swap";
 import {
+  API_CALLS_IN_FLIGHT_PER_RUN,
+  BlobStore,
   DEFAULT_INLINE_OUTPUT_TOKENS,
   DEFAULT_RUN_OUTPUT_BUDGET_TOKENS,
   TokenBudget,
-  readPositiveTokenEnv,
-} from "./token-budget.ts";
+  setLargeResultLogger,
+} from "@appstrate/runner-pi/large-result";
 import { OAuthTokenCache, NeedsReconnectionError, type CachedToken } from "./oauth-token-cache.ts";
 import { logger } from "./logger.ts";
-import { filterSensitiveHeaders, scrubSecretMaterial, truncateForScrub } from "./redact.ts";
+import { filterSensitiveHeaders } from "./redact.ts";
+import { scrubSecretMaterial, truncateForScrub } from "@appstrate/mcp-transport";
 
 export type { SidecarConfig } from "./helpers.ts";
 
@@ -574,13 +575,16 @@ export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
   const blobStore = new BlobStore(deps.runId ?? "unknown", {
     maxTotalBytes: RUN_BLOB_STORE_MAX_BYTES,
   });
-  const inlineCapTokens = readPositiveTokenEnv(
+  setLargeResultLogger(logger);
+  const inlineCapTokens = readPositiveIntEnv(
     "SIDECAR_INLINE_TOOL_OUTPUT_TOKENS",
     DEFAULT_INLINE_OUTPUT_TOKENS,
+    { unit: "tokens" },
   );
-  const runBudgetTokens = readPositiveTokenEnv(
+  const runBudgetTokens = readPositiveIntEnv(
     "SIDECAR_RUN_TOOL_OUTPUT_BUDGET_TOKENS",
     DEFAULT_RUN_OUTPUT_BUDGET_TOKENS,
+    { unit: "tokens" },
   );
   const tokenBudget = new TokenBudget({
     inlineCapTokens,
@@ -599,7 +603,7 @@ export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
     reserveTokens: tokenBudget.reserveTokens,
   });
   const apiCallLimit: LimitFunction = pLimit(
-    readPositiveIntEnv("SIDECAR_API_CALL_CONCURRENCY", DEFAULT_API_CALL_CONCURRENCY),
+    readPositiveIntEnv("SIDECAR_API_CALL_CONCURRENCY", API_CALLS_IN_FLIGHT_PER_RUN),
   );
   // No global-fetch default: an absent `fetchFn` is what gives api_call its pinned transport.
   const proxyDeps: ApiCallBaseDeps = {

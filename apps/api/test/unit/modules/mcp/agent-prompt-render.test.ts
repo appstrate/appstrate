@@ -10,7 +10,10 @@ import {
   spaceCollisionPromptName,
   type AgentLaunchView,
 } from "../../../../src/modules/mcp/agent-prompt-render.ts";
-import { CONNECTION_RESOLUTION_WARNING_CODES } from "@appstrate/core/integration";
+import {
+  CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
+} from "@appstrate/core/integration";
 import { launchRunAndWait } from "@appstrate/core/run-and-wait-client";
 
 const SPACE_ID = "spc_0f8fad5b";
@@ -94,6 +97,7 @@ describe("renderAgentPrompt", () => {
     }
     expect(text).toContain(`"space_id": "${SPACE_ID}"`);
     for (const code of CONNECTION_RESOLUTION_WARNING_CODES) expect(text).toContain(`\`${code}\``);
+    for (const code of RUN_LAUNCH_WARNING_CODES) expect(text).toContain(`\`${code}\``);
   });
 
   it("treats a configuration refusal as repairable, not as one to stop on", () => {

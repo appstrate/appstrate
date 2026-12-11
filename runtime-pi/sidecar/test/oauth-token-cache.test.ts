@@ -4,7 +4,7 @@
  * Coverage for the sidecar's OAuth token cache (SPEC §5.2).
  *
  * Invariants under test:
- *   - Cache hit reuses the in-memory entry within {@link CACHE_TTL_MS}
+ *   - Cache hit reuses the in-memory entry within {@link OAUTH_TOKEN_REREAD_MS}
  *     (concurrent reads = single fetch).
  *   - Proactive refresh fires when expiry falls within the lead-time
  *     window, even on a cache miss (first read of a near-expired token
@@ -17,7 +17,8 @@
  */
 
 import { describe, it, expect, mock } from "bun:test";
-import { OAuthTokenCache, NeedsReconnectionError, CACHE_TTL_MS } from "../oauth-token-cache.ts";
+import { OAUTH_TOKEN_REREAD_MS } from "@appstrate/core/sidecar-types";
+import { OAuthTokenCache, NeedsReconnectionError } from "../oauth-token-cache.ts";
 import type { OAuthTokenResponse } from "@appstrate/core/sidecar-types";
 
 function makeTokenResponse(overrides: Partial<OAuthTokenResponse> = {}): OAuthTokenResponse {
@@ -205,7 +206,7 @@ describe("OAuthTokenCache — invalidation", () => {
 });
 
 describe("OAuthTokenCache — cache TTL semantics", () => {
-  it("expires the cache entry after CACHE_TTL_MS even when token is far from expiry", async () => {
+  it("expires the cache entry after OAUTH_TOKEN_REREAD_MS even when token is far from expiry", async () => {
     let invocations = 0;
     const originalNow = Date.now;
     let nowOffset = 0;
@@ -223,8 +224,8 @@ describe("OAuthTokenCache — cache TTL semantics", () => {
       });
 
       await cache.getToken("c1");
-      // Advance past CACHE_TTL_MS
-      nowOffset = CACHE_TTL_MS + 1_000;
+      // Advance past OAUTH_TOKEN_REREAD_MS
+      nowOffset = OAUTH_TOKEN_REREAD_MS + 1_000;
       await cache.getToken("c1");
       expect(invocations).toBe(2);
     } finally {

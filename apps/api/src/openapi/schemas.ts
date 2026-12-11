@@ -42,6 +42,7 @@ import {
   CONNECTION_SCOPE_FITS,
   INSUFFICIENT_SCOPES_REMEDIES,
   CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
   READINESS_ERROR_CODES,
   CONNECT_FLOW_CODES,
   INTEGRATION_MANIFEST_FAILURE_CODES,
@@ -462,7 +463,7 @@ export const schemas = {
       field: { type: "string" },
       code: {
         type: "string",
-        description: `On a connection-resolution item (\`field: integrations.<id>\`) one of ${CONNECTION_RESOLUTION_ERROR_CODES.map((c) => `\`${c}\``).join(", ")} — the extras below are keyed on it — or one of ${INTEGRATION_MANIFEST_FAILURE_CODES.map((c) => `\`${c}\``).join(", ")} (the declared integration's manifest could not be loaded; no extras), or, on \`POST /api/runs/remote\` only, \`remote_binds_one_connection\` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's \`warnings[]\` item, one of ${CONNECTION_RESOLUTION_WARNING_CODES.map((c) => `\`${c}\``).join(", ")} (see ConnectionResolutionWarning). On a refused launch override key (\`field: connection_overrides.<id>\` or \`dependency_overrides.<id>\`), one of ${OVERRIDE_REFUSAL_CODES.map((c) => `\`${c}\``).join(", ")}. On any other validation item, the validator's own code.`,
+        description: `On a connection-resolution item (\`field: integrations.<id>\`) one of ${CONNECTION_RESOLUTION_ERROR_CODES.map((c) => `\`${c}\``).join(", ")} — the extras below are keyed on it — or one of ${INTEGRATION_MANIFEST_FAILURE_CODES.map((c) => `\`${c}\``).join(", ")} (the declared integration's manifest could not be loaded; no extras), or, on \`POST /api/runs/remote\` only, \`remote_binds_one_connection\` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's \`warnings[]\` item, one of ${[...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES].map((c) => `\`${c}\``).join(", ")} (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (\`field: connection_overrides.<id>\` or \`dependency_overrides.<id>\`), one of ${OVERRIDE_REFUSAL_CODES.map((c) => `\`${c}\``).join(", ")}. On any other validation item, the validator's own code.`,
       },
       message: { type: "string" },
       title: {
@@ -734,6 +735,19 @@ export const schemas = {
       },
     ],
   },
+  RunLaunchWarning: {
+    description:
+      "A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it.",
+    allOf: [
+      { $ref: "#/components/schemas/ResolutionFieldError" },
+      {
+        type: "object",
+        properties: {
+          code: { type: "string", enum: [...RUN_LAUNCH_WARNING_CODES] },
+        },
+      },
+    ],
+  },
   // `allOf`-merged into every launch success body.
   LaunchWarnings: {
     type: "object",
@@ -742,8 +756,13 @@ export const schemas = {
       warnings: {
         type: "array",
         description:
-          "Declared, non-required integrations the run starts without. Always present. A `required` integration in the same state is a 409 instead.",
-        items: { $ref: "#/components/schemas/ConnectionResolutionWarning" },
+          "Declared, non-required integrations the run starts without, and the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`). Always present. A `required` integration in the same state is a 409 instead.",
+        items: {
+          oneOf: [
+            { $ref: "#/components/schemas/ConnectionResolutionWarning" },
+            { $ref: "#/components/schemas/RunLaunchWarning" },
+          ],
+        },
       },
     },
   },

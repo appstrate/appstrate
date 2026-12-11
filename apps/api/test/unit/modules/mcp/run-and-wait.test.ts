@@ -27,7 +27,10 @@ import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_CONNECT_OFFERS_HEADER,
 } from "@appstrate/core/run-and-wait-client";
-import { CONNECTION_RESOLUTION_WARNING_CODES } from "@appstrate/core/integration";
+import {
+  CONNECTION_RESOLUTION_WARNING_CODES,
+  RUN_LAUNCH_WARNING_CODES,
+} from "@appstrate/core/integration";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { connectionIdSetJsonSchema } from "../../../../src/openapi/paths/integrations.ts";
 import { registerTestPlatformApp } from "../../../helpers/platform-app.ts";
@@ -198,7 +201,7 @@ describe("run_and_wait", () => {
     expect(tool.descriptor.description).toContain(
       "`{ id, packageId, status, done:true, result?, error?, warnings, files? }`",
     );
-    for (const code of CONNECTION_RESOLUTION_WARNING_CODES) {
+    for (const code of [...CONNECTION_RESOLUTION_WARNING_CODES, ...RUN_LAUNCH_WARNING_CODES]) {
       expect(tool.descriptor.description).toContain(`\`${code}\``);
     }
   });

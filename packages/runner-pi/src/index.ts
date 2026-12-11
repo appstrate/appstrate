@@ -14,6 +14,8 @@
 // the gate instead of being invisible.
 export {
   PiRunner,
+  HOSTED_SESSION_AGENT_DIR,
+  HOSTED_SESSION_CWD,
   derivePiCompactionSettings,
   prepareRequestedThinkingLevel,
   type PiRunnerOptions,
@@ -69,6 +71,12 @@ export { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
 
 export { createPiSession } from "./pi-session.ts";
 
+export {
+  PLATFORM_MODEL_TRANSPORT,
+  routeModelRequests,
+  tokenRequestAuth,
+} from "./model-requests.ts";
+
 export { buildApiCallExtensionFactory } from "./api-call-bridge.ts";
 
 export {
@@ -93,6 +101,14 @@ export {
 } from "./mcp-forward.ts";
 
 export { integrationOf, registerIntegrationTool } from "./tool-integration.ts";
+
+export {
+  toolSourceFactories,
+  type ToolDefinitionVerdict,
+  type ToolSource,
+  type ToolSourceDefinition,
+  type ToolSourceHostOptions,
+} from "./tool-source.ts";
 
 export type { RuntimeEventEmitter } from "./runtime-event.ts";
 

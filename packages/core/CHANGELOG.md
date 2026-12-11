@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/integration` exports `RUNNER_META_KEY` (`dev.appstrate/runner`), `providesWorkspace` (an integration whose manifest declares a workspace mount under `dev.appstrate/workspace` and a sized runner, `_meta["dev.appstrate/runner"].sized: true`: it gives the run its workspace machine) and `isPartOfRun` (runtime-bound, or `providesWorkspace`: active in every space without a placement row and not switchable).
+- `@appstrate/core/integration` exports `RUN_LAUNCH_WARNING_CODES` and `RunLaunchWarningCode`: the launch `warnings[]` codes about the run rather than an integration's connections, today `skill_scripts_need_sandbox` (`field: skills.<id>`).
+- `@appstrate/core/sidecar-types` exports `REMOTE_INTEGRATION_CONNECT_DEADLINE_MS`: how long a run's remote integration may take to connect and list its tools, the one bound the sidecar and the platform's own run loop share.
+- `@appstrate/core/sidecar-types` exports `OAUTH_TOKEN_REREAD_MS`: how long a subscription token read from the platform is reused before it is read again, by the sidecar and the platform's own run loop alike.
+- `@appstrate/core/sidecar-types` exports `isDeadOAuthCredentialStatus`: which failure of the platform's OAuth token endpoint means the credential is dead, as the sidecar and the platform's own run loop both classify it.
+
 - `OrchestratorRegistration` (`@appstrate/core/platform-types`) accepts `runsInAgentImage`: a backend declares that its agent workload executes inside the agent runtime image, and only then does the platform prompt name the tools that image bakes (the Python data libraries, the poppler PDF tools). A backend that omits it gets neither line.
 - `_meta["dev.appstrate/oauth"]` of an oauth2 auth accepts `new_connection_params`, a map of strings read through `getAppstrateOAuthMeta`: the authorize parameters a platform sends when the flow creates a connection and never on a reconnect (for example `{ "prompt": "select_account" }`).
 - `@appstrate/core/permissions` gains the permission resource `org-agents` (`configure`), the right to edit an agent's organization-level settings (`PATCH /api/org-packages/{scope}/{name}/settings`): owner and admin only, never granted to an API key, as `org-integrations:configure` is.

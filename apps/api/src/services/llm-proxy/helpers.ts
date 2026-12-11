@@ -24,7 +24,10 @@
 
 import { parseSseFrames, parseSseJsonData } from "@appstrate/core/sse";
 import { getEnv } from "@appstrate/env";
-import { DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS } from "@appstrate/connect/proxy-primitives";
+import {
+  DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS,
+  DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS,
+} from "@appstrate/connect/proxy-primitives";
 import { forwardedLlmRequestHeaders } from "@appstrate/connect/llm-request-headers";
 import { invalidRequest } from "../../lib/errors.ts";
 
@@ -53,7 +56,8 @@ import { invalidRequest } from "../../lib/errors.ts";
  * load holds the headers for minutes, and self-hosting is a first-class
  * deployment here — so 60 s is a default, not a law.
  */
-export const LLM_FIRST_RESPONSE_TIMEOUT_MS = getEnv().LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS ?? 60_000;
+export const LLM_FIRST_RESPONSE_TIMEOUT_MS =
+  getEnv().LLM_PROXY_FIRST_RESPONSE_TIMEOUT_MS ?? DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS;
 
 /**
  * Bound on how long a NON-STREAMING upstream may take to produce its response

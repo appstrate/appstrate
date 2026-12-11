@@ -1,0 +1,68 @@
+{
+  "name": "@appstrate/sandbox",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Sandbox",
+  "icon": "lucide:square-terminal",
+  "description": "A terminal and files for the agent, in the run's isolated workspace (/workspace): run shell commands, read, write and edit files, search their content and their names. Commands and files stay inside the run's sandbox, which is created for the run and removed after it. Declare it on an agent that runs code, uses a skill shipping scripts, or works on files.",
+  "license": "Apache-2.0",
+  "keywords": ["sandbox", "terminal", "bash", "files", "workspace"],
+  "source": {
+    "kind": "local",
+    "server": {
+      "type": "node",
+      "entry_point": "server/index.ts",
+      "mcp_config": {
+        "command": "bun",
+        "args": ["server/index.ts"]
+      },
+      "tools": [
+        {
+          "name": "bash",
+          "description": "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds."
+        },
+        {
+          "name": "read",
+          "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete."
+        },
+        {
+          "name": "write",
+          "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories."
+        },
+        {
+          "name": "edit",
+          "description": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes."
+        },
+        {
+          "name": "grep",
+          "description": "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Respects .gitignore. Output is truncated to 100 matches or 50KB (whichever is hit first). Long lines are truncated to 500 chars."
+        },
+        {
+          "name": "find",
+          "description": "Search for files by glob pattern. Returns matching file paths relative to the search directory. Respects .gitignore. Output is truncated to 1000 results or 50KB (whichever is hit first)."
+        },
+        {
+          "name": "ls",
+          "description": "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
+        }
+      ]
+    }
+  },
+  "default_tools": ["bash", "read", "write", "edit", "grep", "find", "ls"],
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    },
+    "dev.appstrate/mcp-server": {
+      "runtime": "bun"
+    },
+    "dev.appstrate/workspace": {
+      "mount": "/workspace",
+      "access": "rw"
+    },
+    "dev.appstrate/runner": {
+      "sized": true
+    }
+  }
+}

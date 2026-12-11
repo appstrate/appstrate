@@ -219,7 +219,9 @@ export async function runSettleSpaceReach(options: {
     out("0070: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
     return result;
   }
-  const left = await PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!.pending(db);
+  const left = await PENDING_DATA_SCRIPTS.find(
+    (e) => e.script === "scripts/migration/0070-settle-space-reach.ts",
+  )!.pending(db);
   out(`rows left: ${left}`);
   if (left !== 0) throw new Error("rows are left");
   out("0070: APPLIED — committed.");

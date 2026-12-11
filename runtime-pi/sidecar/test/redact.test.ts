@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import {
-  filterSensitiveHeaders,
-  redactUrlForLog,
-  scrubSecretMaterial,
-  truncateForScrub,
-} from "../redact.ts";
+import { scrubSecretMaterial, truncateForScrub } from "@appstrate/mcp-transport";
+import { filterSensitiveHeaders, redactUrlForLog } from "../redact.ts";
 
 describe("filterSensitiveHeaders", () => {
   it("drops set-cookie from a Headers instance", () => {

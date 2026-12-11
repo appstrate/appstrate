@@ -63,6 +63,7 @@ import {
   untilAborted,
   untrustedFields,
   untrustedText,
+  type McpOperation,
 } from "./mcp-over-proxy.ts";
 import type { ProxyCaller } from "./call-journal.ts";
 
@@ -284,6 +285,20 @@ export function offeredRemoteToolNames(
 /** A failed operation, with the HTTP status of the last exchange its server answered. */
 type OperationFailure = (err: unknown, receivedStatus: number | undefined) => unknown;
 
+/** An MCP client over `operation`'s exchanges, the server's warnings logged as untrusted text. */
+export function openMcpClient(
+  url: string,
+  operation: McpOperation,
+  integrationId: string,
+): Promise<AppstrateMcpClient> {
+  return createMcpHttpClient(url, {
+    fetch: operation.fetch,
+    signal: operation.signal,
+    onWarning: (message, data) =>
+      logger.warn(untrustedText(message), { integrationId, ...untrustedFields(data) }),
+  });
+}
+
 /**
  * The one way a session is opened on a remote server, whoever asks (a catalog listing, a tool
  * call, the editor's identity read): through `connectionId`, or directly when it is `null`, with
@@ -327,15 +342,7 @@ export async function withMcpSession<T>(
   try {
     return await operation.guard(
       (async () => {
-        client = await createMcpHttpClient(url, {
-          fetch: operation.fetch,
-          signal: operation.signal,
-          onWarning: (message, data) =>
-            logger.warn(untrustedText(message), {
-              integrationId: input.integrationId,
-              ...untrustedFields(data),
-            }),
-        });
+        client = await openMcpClient(url, operation, input.integrationId);
         return use(client, operation.signal);
       })(),
     );

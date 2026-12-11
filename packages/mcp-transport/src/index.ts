@@ -254,6 +254,18 @@ export {
 // the sidecar's McpHost and the CLI.
 export { exposeTool, toolExclusion, withToolIntegration } from "./tool-exposure.ts";
 
+// Credential material scrubbed from upstream-controlled text.
+export { scrubSecretMaterial, truncateForScrub } from "./scrub-secrets.ts";
+
+// Several connections of one integration: one tool per upstream tool, a `connection` selector.
+export {
+  CONNECTION_PARAM,
+  connectionLabels,
+  connectionSelectionMessage,
+  declaresConnectionParam,
+  withConnectionParam,
+} from "./connection-param.ts";
+
 // Identity of a listed tool definition (what an approval binds to).
 export { toolDefinitionFingerprint } from "./tool-fingerprint.ts";
 

@@ -12,6 +12,7 @@ import {
   auditEvents,
   integrationConnections,
   orgPackageSettings,
+  packages,
   runs,
   spacePackages,
 } from "@appstrate/db/schema";
@@ -46,6 +47,7 @@ import {
   waitForRunPipelineSettled,
 } from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
 import { getApiKeyAllowedScopes } from "../../../src/lib/permissions.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
@@ -479,14 +481,43 @@ describe("every space inherits the organization's level", () => {
     });
     expect(res.status, await res.clone().text()).toBe(200);
 
+    // Without a sandbox the run executes in process: no agent workload, so nothing to size.
     const run = await launchedRun();
     expect(run.modelId).toBe(modelB);
     expect(run.proxyLabel).toBe("Org proxy");
     expect(run.generationConfig).toEqual({ reasoning_level: "low" });
-    expect((await agentWorkload(run.id)).resources).toEqual({
-      memoryBytes: 1024 * 1024 * 1024,
-      nanoCpus: 1_000_000_000,
-    });
+    await waitForRunPipelineSettled();
+    expect(workloads.filter((w) => w.runId === run.id && w.role === "agent")).toEqual([]);
+
+    // Declaring the sandbox sizes the run: its agent workload takes the organization's size.
+    const restore = await installRuntimeBoundSystemPackages();
+    try {
+      const [row] = await db
+        .select({ m: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, AGENT));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...(row!.m as Record<string, unknown>),
+            dependencies: { integrations: { "@appstrate/sandbox": "^1.0.0" } },
+            integrations_configuration: { "@appstrate/sandbox": { required: true } },
+          },
+        })
+        .where(eq(packages.id, AGENT));
+      const sized = await launchedRun();
+      expect(sized.modelId).toBe(modelB);
+      expect(sized.proxyLabel).toBe("Org proxy");
+      expect(sized.generationConfig).toEqual({ reasoning_level: "low" });
+      expect((await agentWorkload(sized.id)).resources).toEqual({
+        memoryBytes: 1024 * 1024 * 1024,
+        nanoCpus: 1_000_000_000,
+      });
+      await waitForRunPipelineSettled();
+    } finally {
+      restore();
+    }
   });
 
   it("merges input values field by field at launch", async () => {

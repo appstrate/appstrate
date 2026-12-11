@@ -832,6 +832,29 @@ export interface OAuthTokenResponse {
  */
 export const OAUTH_REFRESH_LEAD_MS = 5 * 60_000;
 
+/**
+ * How long a subscription token read from the platform is reused before it is read again, by the
+ * sidecar's `OAuthTokenCache` and the platform's own run loop alike. A token another run or the
+ * chat rotated reaches every holder within this interval, so none of them answers the provider's
+ * 401 for it with a refresh that spends the rotated refresh token.
+ */
+export const OAUTH_TOKEN_REREAD_MS = 30_000;
+
+/**
+ * How long a run's remote integration may take to connect and list its tools, whichever process
+ * hosts the run's loop: the sidecar beside a container, or the platform itself.
+ */
+export const REMOTE_INTEGRATION_CONNECT_DEADLINE_MS = 30_000;
+
+/**
+ * Whether a failure of the platform's OAuth token endpoint (`/internal/oauth-token/…`) is final:
+ * the credential is dead and needs reconnecting (410). Any other failure only means no token
+ * could be had now; the credential stays usable and the model call may be retried.
+ */
+export function isDeadOAuthCredentialStatus(status: number): boolean {
+  return status === 410;
+}
+
 /** The `cause` extension member (RFC 9457 §3.2) of the internal credential endpoints' 410/502. */
 export const CREDENTIAL_FAILURE_CAUSES = [
   "connection_flagged",

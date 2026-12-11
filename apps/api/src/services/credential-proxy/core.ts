@@ -126,6 +126,13 @@ type ProxyCallInput = {
   body?: string | Uint8Array | ReadableStream<Uint8Array> | null;
   /** A stream body's byte length from the request's own framing; omitted = sent chunked. */
   bodyLength?: number;
+  /**
+   * The run's outbound proxy, as the sidecar's `api_call` sends through it (Bun's `fetch`
+   * `proxy`). The SSRF check still resolves and checks the target; only the pin to the resolved
+   * address is dropped, the proxy resolving the name itself. May carry `user:password@`: it
+   * goes on the wire only.
+   */
+  proxyUrl?: string;
   substituteBody?: boolean;
   /**
    * Headers go as written, no `{{field}}` substituted (the credential header is still injected).
@@ -318,11 +325,12 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
         const headers = new Headers(literal ? input.headers : request.headers);
         const injection = applyInjectedCredentialHeaderToHeaders(headers, set);
         const carrier = credentialCarryingHeader(injection);
-        const init: RequestInit & { duplex?: string } = {
+        const init: RequestInit & { duplex?: string; proxy?: string } = {
           method: input.method,
           headers,
           body: request.body ?? input.body ?? undefined,
           ...(input.signal ? { signal: input.signal } : {}),
+          ...(input.proxyUrl ? { proxy: input.proxyUrl } : {}),
         };
         // fetch spec: streaming body requires `duplex: "half"`.
         if (isStreamBody) init.duplex = "half";

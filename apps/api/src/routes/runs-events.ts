@@ -22,7 +22,7 @@
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { invalidRequest, methodNotAllowed, notFound, conflict } from "../lib/errors.ts";
@@ -39,6 +39,7 @@ import {
   verifyRunUploadSignature,
 } from "../middleware/verify-run-signature.ts";
 import { ingestRunEvent, finalizeRun } from "../services/run-event-ingestion.ts";
+import { recordRunHeartbeat } from "../services/run-heartbeat.ts";
 import { serveRunMcp } from "../services/run-tools-mcp.ts";
 import { createFileFromStream } from "../services/files.ts";
 import { getRunAttribution } from "../services/state/runs.ts";
@@ -331,12 +332,9 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
   // so this endpoint is the minimum-viable liveness beacon.
   router.post("/runs/:id/events/heartbeat", verifyRunSignature, eventLimiter, async (c) => {
     const run = c.get("run")!;
-    // Short-circuit if the sink is already closing — the runner's next
+    // A sink closing meanwhile is not an error here: the runner's next
     // event will observe 410 anyway, no need to race.
-    await db
-      .update(runs)
-      .set({ lastHeartbeatAt: new Date() })
-      .where(and(eq(runs.id, run.id), sql`sink_closed_at IS NULL`));
+    await recordRunHeartbeat(run.id);
     return c.json({ ok: true });
   });
 

@@ -30,7 +30,6 @@
  */
 
 import { isMcpProtocolError } from "@appstrate/mcp-transport";
-import { scrubSecretMaterial } from "./redact.ts";
 import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
 import {
   allocateMcpToolNamespace,
@@ -40,11 +39,16 @@ import {
 } from "@appstrate/core/naming";
 import type { IntegrationSpawnSpec, UnavailableTool } from "@appstrate/core/sidecar-types";
 import {
+  CONNECTION_PARAM,
+  connectionLabels,
+  connectionSelectionMessage,
+  declaresConnectionParam,
   exposeTool,
   notifyDetached,
-  sanitiseTextField,
+  scrubSecretMaterial,
   toolDefinitionFingerprint,
   toolExclusion,
+  withConnectionParam,
   withToolIntegration,
   type AppstrateMcpClient,
   type AppstrateRequestExtra,
@@ -58,7 +62,7 @@ import {
   boundUpstreamError,
   budgetMcpToolResult,
   type ToolOutputBudgetDeps,
-} from "./tool-output-spill.ts";
+} from "@appstrate/runner-pi/large-result";
 
 /** Cap on a relayed progress `message`: upstream-controlled text bound for the agent. */
 const RELAYED_PROGRESS_MESSAGE_MAX_CHARS = 1024;
@@ -216,13 +220,6 @@ export interface McpHostRegistration {
   listed: readonly Tool[];
 }
 
-/** Reserved: a tool that declares it cannot sit in a namespace served by several connections. */
-const CONNECTION_PARAM = "connection";
-
-const CONNECTION_DESCRIPTION_PREFIX = "Connection to use for this call. ";
-/** Above the longest legitimate list (20 connections × 80-unit label + 254-byte account id ≈ 10 KiB). */
-const CONNECTION_DESCRIPTION_MAX_BYTES = 12 * 1024;
-
 /** `null` keys only a connect run's sole upstream, which never gains a sibling route. */
 type ConnectionKey = string | null;
 
@@ -237,57 +234,14 @@ function siblingKey(trusted: boolean, originalName: string): string {
   return `${trusted ? "t" : "u"}:${originalName}`;
 }
 
-function declaresConnectionParam(descriptor: Tool): boolean {
-  const properties = (descriptor.inputSchema as { properties?: Record<string, unknown> })
-    .properties;
-  return properties !== undefined && Object.hasOwn(properties, CONNECTION_PARAM);
-}
-
-function withConnectionParam(descriptor: Tool, routes: Map<ConnectionKey, ToolRoute>): Tool {
-  const labels = routeLabels(routes);
-  const schema = descriptor.inputSchema as unknown as Record<string, unknown>;
-  const properties = { ...((schema.properties as Record<string, unknown> | undefined) ?? {}) };
-  properties[CONNECTION_PARAM] = {
-    type: "string",
-    // Enum values stay verbatim (they are the routing keys); the prose carries a
-    // member-editable label and a provider account id, so it is sanitised.
-    enum: labels,
-    description: sanitiseTextField(
-      `${CONNECTION_DESCRIPTION_PREFIX}${labels
-        .map((label) => `${label} → ${routes.get(label)!.accountId ?? "no account id"}`)
-        .join("; ")}`,
-      CONNECTION_DESCRIPTION_MAX_BYTES,
-    ),
-  };
-  const required = Array.isArray(schema.required) ? [...(schema.required as string[])] : [];
-  required.push(CONNECTION_PARAM);
-  return {
-    ...descriptor,
-    inputSchema: { ...schema, type: "object", properties, required } as Tool["inputSchema"],
-  };
-}
-
-function routeLabels(routes: Map<ConnectionKey, ToolRoute>): string[] {
-  return [...routes.keys()].filter((key): key is string => key !== null);
-}
-
 function connectionSelectionError(
   toolName: string,
   received: unknown,
   labels: readonly string[],
 ): CallToolResult {
-  const suffix =
-    received === undefined
-      ? ""
-      : ` Received ${JSON.stringify(received)}, which is not one of them.`;
   return {
     isError: true,
-    content: [
-      {
-        type: "text",
-        text: `Tool "${toolName}" requires "${CONNECTION_PARAM}", one of: ${labels.join(", ")}.${suffix}`,
-      },
-    ],
+    content: [{ type: "text", text: connectionSelectionMessage(toolName, received, labels) }],
   };
 }
 
@@ -662,7 +616,7 @@ export class McpHost {
     for (const [name, routes] of this.toolRoutes) {
       const slot = this.toolToNamespace.get(name)!;
       const labels = bySlot.get(slot) ?? new Set<string>();
-      for (const label of routeLabels(routes)) labels.add(label);
+      for (const label of connectionLabels(routes)) labels.add(label);
       bySlot.set(slot, labels);
     }
     return bySlot;
@@ -763,7 +717,7 @@ export class McpHost {
         });
         continue;
       }
-      const labels = routeLabels(routes);
+      const labels = connectionLabels(routes);
       tools.push({
         descriptor: withConnectionParam(desc, routes),
         handler: async (args, extra): Promise<CallToolResult> => {

@@ -221,6 +221,15 @@ export function stripUpstreamResponseHeaders(src: Headers, extraSkip?: Set<strin
 export const DEFAULT_LLM_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
 /**
+ * Default bound on how long an LLM upstream may take to return its response HEADERS on a
+ * streaming call, for every hop that bounds one: the sidecar's `/llm/*`, the platform LLM
+ * gateway, and a loop the platform hosts in process. A provider asked for `stream: true` emits
+ * its first frame within seconds; 60 s is about 10x the worst honest TTFB observed, still far
+ * under the shortest run budget. Each hop reads its own operator override.
+ */
+export const DEFAULT_LLM_FIRST_RESPONSE_TIMEOUT_MS = 60_000;
+
+/**
  * Resolution marker for {@link withIdleBound} — a value, not a rejection, so
  * the caller's genuine upstream-error path keeps its own `catch`.
  */

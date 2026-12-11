@@ -412,9 +412,6 @@ const config: KnipConfig = {
         // workspaces, so no manifest knip reads names it.
         "scripts/export-openapi.ts",
       ],
-      // The examples illustrate what a *consumer* writes; the SDK they import
-      // is deliberately not a dependency of this repo's root manifest.
-      ignoreDependencies: ["@earendil-works/pi-coding-agent"],
     },
 
     "apps/api": {

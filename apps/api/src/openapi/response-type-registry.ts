@@ -264,6 +264,8 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
     "ResolutionFieldError narrowed to the 409 resolution codes; canonical type in @appstrate/core/api-errors, no shared-type",
   ConnectionResolutionWarning:
     "ResolutionFieldError narrowed to the warning codes; canonical type in @appstrate/core/api-errors, no shared-type",
+  RunLaunchWarning:
+    "ResolutionFieldError narrowed to RUN_LAUNCH_WARNING_CODES (@appstrate/core/integration) on `field: skills.<id>`; a `warnings[]` item, no shared-type",
   MissingIntegrationConnectionProblem:
     "ProblemDetail narrowed to `missing_integration_connection`; RFC 9457 envelope, never read through a shared-type",
   AgentNotActiveInSpaceProblem:
@@ -273,7 +275,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ActiveInSpaces:
     "`active_in_spaces` extension of the launch and inline-run refusals, built by lib/launch-spaces.ts; never read through a shared-type",
   LaunchWarnings:
-    "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning, no shared-type",
+    "`warnings` envelope merged by allOf into the launch success bodies; its items are ConnectionResolutionWarning or RunLaunchWarning, no shared-type",
   ActivationWarnings:
     "`warnings` envelope merged by allOf into the activation and share success bodies (PackageAccess carries it inline); its items are ActivationWarning, no shared-type",
   ActivationWarning:

@@ -53,6 +53,8 @@ import {
   PLATFORM_INTEGRATION_ID,
   selectsPlatformLog,
   isRuntimeBoundIntegration,
+  providesWorkspace,
+  isPartOfRun,
   findRuntimeBinding,
   getIntegrationSourceKind,
   getRemoteSource,
@@ -3267,6 +3269,62 @@ describe("runtime binding (_meta dev.appstrate/platform)", () => {
       },
     ]);
     expect(findRuntimeBinding(baseManifest())).toEqual([]);
+  });
+});
+
+describe("providesWorkspace / isPartOfRun", () => {
+  const workspace = { mount: "/workspace", access: "rw" };
+  const sandbox = (meta: Record<string, unknown> = {}) =>
+    ({
+      name: "@acme/box",
+      source: { kind: "local" },
+      _meta: {
+        "dev.appstrate/workspace": workspace,
+        "dev.appstrate/runner": { sized: true },
+        ...meta,
+      },
+    }) as Record<string, unknown>;
+
+  it("is true for a runner that mounts the workspace and takes the run's size", () => {
+    expect(providesWorkspace(sandbox())).toBe(true);
+    expect(isPartOfRun(sandbox())).toBe(true);
+  });
+
+  it("is false for a runner that only mounts the workspace to act on it", () => {
+    const gitClient = { _meta: { "dev.appstrate/workspace": workspace } };
+    expect(providesWorkspace(gitClient)).toBe(false);
+    expect(isPartOfRun(gitClient)).toBe(false);
+  });
+
+  it("is false without the workspace mount or with a malformed runner declaration", () => {
+    expect(providesWorkspace({ _meta: { "dev.appstrate/runner": { sized: true } } })).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": null }))).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/runner": { sized: "yes" } }))).toBe(false);
+    expect(providesWorkspace(sandbox({ "dev.appstrate/runner": [] }))).toBe(false);
+    expect(providesWorkspace(null)).toBe(false);
+    expect(providesWorkspace({ _meta: "x" })).toBe(false);
+  });
+
+  it("is false for a workspace declaration the mount parser refuses", () => {
+    for (const declaration of [
+      true,
+      "rw",
+      [],
+      { mount: "relative/dir", access: "rw" },
+      { mount: "/proc/self", access: "rw" },
+      { mount: "/workspace/../etc", access: "rw" },
+      { mount: "/workspace", access: "write" },
+      { mount: "", access: "rw" },
+    ]) {
+      expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": declaration }))).toBe(false);
+    }
+    // The parser's default mount is a workspace.
+    expect(providesWorkspace(sandbox({ "dev.appstrate/workspace": {} }))).toBe(true);
+  });
+
+  it("isPartOfRun also covers the integrations bound to the runtime", () => {
+    expect(isPartOfRun(baseManifest({ _meta: { [PLATFORM_META_KEY]: {} } }))).toBe(true);
+    expect(isPartOfRun(baseManifest())).toBe(false);
   });
 });
 

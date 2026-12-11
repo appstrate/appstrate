@@ -60,6 +60,18 @@ type RunRefreshTrigger =
   { kind: "expiring" } | Omit<Extract<RefreshTrigger, { kind: "rejected" }>, "reach">;
 
 /**
+ * The actor a run's connection credentials are read for. A run with none (its user or end-user
+ * deleted since, `ON DELETE SET NULL`) reads no credential, whatever the connection: every door
+ * that reads one for a run asks this.
+ */
+export function requireRunActor(integrationId: string, actor: Actor | null): Actor {
+  if (!actor) {
+    throw notFound(`Integration '${integrationId}' has no actor-scoped connection for this run`);
+  }
+  return actor;
+}
+
+/**
  * NEVER returns an empty payload — the sidecar would read it as "skip the MITM
  * listener" and boot uncredentialed — so every unproducible credential throws.
  *
@@ -97,11 +109,7 @@ export async function resolveLiveIntegrationCredentials(
   },
   trigger: RunRefreshTrigger = { kind: "expiring" },
 ): Promise<IntegrationCredentialsWire> {
-  if (!context.actor) {
-    // Scheduled runs without an actor cannot connect to user-scoped
-    // integrations; refuse early.
-    throw notFound(`Integration '${integrationId}' has no actor-scoped connection for this run`);
-  }
+  const actor = requireRunActor(integrationId, context.actor);
 
   const manifest = await loadIntegrationManifest(
     integrationId,
@@ -117,7 +125,7 @@ export async function resolveLiveIntegrationCredentials(
     expiresAtEpochMs: {},
   };
 
-  const reach = { spaceId: context.spaceId, actor: context.actor };
+  const reach = { spaceId: context.spaceId, actor };
   const connection = await loadAccessibleConnectionById(
     context.connectionId,
     integrationId,
@@ -220,7 +228,7 @@ export async function resolveLiveIntegrationCredentials(
     authDef,
     trigger:
       trigger.kind === "rejected"
-        ? { ...trigger, reach: { spaceId: context.spaceId, actor: context.actor } }
+        ? { ...trigger, reach: { spaceId: context.spaceId, actor } }
         : trigger,
   });
   switch (outcome.status) {

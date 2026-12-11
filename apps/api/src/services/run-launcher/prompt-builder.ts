@@ -35,6 +35,7 @@ import {
   buildPlatformPromptInputs,
   renderPlatformPrompt,
   UNAVAILABLE_INTEGRATION_REASONS,
+  type PromptViewUpload,
 } from "@appstrate/afps-runtime/bundle";
 import { getEnv } from "@appstrate/env";
 import { getExecutionMode, type ExecutionMode } from "../../infra/mode.ts";
@@ -61,9 +62,16 @@ function promptWorkspaceTmpfsSizeMb(executionMode: ExecutionMode): number {
   return orchestratorAppliesWorkspaceTmpfsCap(executionMode) ? getEnv().WORKSPACE_TMPFS_SIZE_MB : 0;
 }
 
+/** A run without a sandbox: documents are read by URI with `readTool`, files listed by URI. */
+interface NoSandboxPrompt {
+  readTool: string;
+  uploads: PromptViewUpload[];
+}
+
 export function buildPlatformSystemPrompt(
   context: ExecutionContext,
   plan: AppstrateRunPlan,
+  noSandbox?: NoSandboxPrompt,
 ): string {
   const executionMode = getExecutionMode();
   // `./files/` — the ONE directory `runtime-pi/provision.ts` streams the run's
@@ -74,12 +82,14 @@ export function buildPlatformSystemPrompt(
   // the env schema, which fails boot unless `PI_IMAGE` carries the platform's
   // own version, so the image reading this prompt lays files out as the
   // platform writing it does.
-  const uploads = plan.files?.map((f) => ({
-    name: f.name,
-    path: `./files/${f.workspaceName}`,
-    size: f.size,
-    ...(f.type ? { type: f.type } : {}),
-  }));
+  const uploads = noSandbox
+    ? noSandbox.uploads
+    : plan.files?.map((f) => ({
+        name: f.name,
+        path: `./files/${f.workspaceName}`,
+        size: f.size,
+        ...(f.type ? { type: f.type } : {}),
+      }));
 
   // Only the integrations spawned for this run: a declared one that is
   // inactive or unbound is not spawned, and a dropped one is listed under
@@ -109,8 +119,9 @@ export function buildPlatformSystemPrompt(
     // finalize. Rendered as a platform-managed section BEFORE the raw prompt
     // (see renderPlatformPrompt) so the raw user prompt stays strictly last.
     deliverables: true,
-    ...(uploads ? { uploads } : {}),
+    ...(uploads && uploads.length > 0 ? { uploads } : {}),
     availableIntegrationIds: spawnedIds,
+    ...(noSandbox ? { noSandboxReadTool: noSandbox.readTool } : {}),
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
   });
 

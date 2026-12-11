@@ -1094,8 +1094,15 @@ describe("the content_url of an oversized MCP file read", () => {
     const personal = await ensurePersonalSpaceFor(ctx.orgId, ctx.user.id);
     const scope = { orgId: ctx.orgId, spaceId: personal.id };
     await db.insert(chatSessions).values({ id: sessionId, orgId: ctx.orgId, userId: ctx.user.id });
-    const big = "a,b\n".repeat(300 * 1024);
-    const upload = await stageUpload(scope, ctx.user.id, "big.csv", new TextEncoder().encode(big));
+    // Binary: an oversized text file is read in chunks, with no `content_url`.
+    const big = "B".repeat(700 * 1024 + 16);
+    const upload = await stageUpload(
+      scope,
+      ctx.user.id,
+      "big.bin",
+      new TextEncoder().encode(big),
+      "application/octet-stream",
+    );
     const file = await createFileFromUpload(scope, { type: "user", id: ctx.user.id }, upload, {
       chatSessionId: sessionId,
     });

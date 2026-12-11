@@ -44,6 +44,7 @@ import { notFound, type ResolutionFieldError } from "../../lib/errors.ts";
 import type { ConnectOfferPolicy } from "../../lib/connect-offer-policy.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
+import { requireAttributableRun } from "../state/runs.ts";
 import { requireCallerRun } from "./access.ts";
 import {
   assertIntegrationActive,
@@ -74,7 +75,7 @@ import {
 } from "../integration-service.ts";
 import { refreshConnectionCredential } from "../integration-token-refresh.ts";
 import {
-  isRuntimeBoundIntegration,
+  isPartOfRun,
   isUnauthenticatedIntegration,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -115,6 +116,28 @@ export function runBoundSelection(input: {
     boundSet: async () => (await callerRun()).resolvedConnections?.[integrationId] ?? [],
     frozenVersion: async () =>
       (await callerRun()).resolvedIntegrationVersions?.[integrationId] ?? null,
+  };
+}
+
+/**
+ * A run the platform executes, read from its own row (org- and space-filtered) at each use: the
+ * run reaches the snapshot it bound at kickoff, and only it, while it is in flight
+ * (`requireAttributableRun`, the predicate every run door applies): a finished run lends nothing.
+ * The caller has already checked the integration against the run's definition
+ * (`run-integration-access.ts`).
+ */
+export function platformRunSelection(input: {
+  orgId: string;
+  spaceId: string;
+  runId: string;
+  integrationId: string;
+}): ProxyRunSelection {
+  const { orgId, spaceId, runId, integrationId } = input;
+  const run = () => requireAttributableRun({ orgId, runId, spaceId });
+  return {
+    id: runId,
+    boundSet: async () => (await run()).resolvedConnections?.[integrationId] ?? [],
+    frozenVersion: async () => (await run()).resolvedIntegrationVersions?.[integrationId] ?? null,
   };
 }
 
@@ -364,12 +387,12 @@ export interface ConnectionOutsideRun {
 
 /**
  * The integrations a call outside a run considers: those of the organization (system ones
- * included) active in the space, less the ones bound to the runtime, whose tools exist only
- * inside a run.
+ * included) active in the space, less the ones part of the run itself (`isPartOfRun`: bound to the
+ * runtime, or the run's workspace), whose tools exist only inside a run.
  */
 export async function activeIntegrationIds(scope: SpaceScope): Promise<string[]> {
   return (await listActivePackages(scope.orgId, [scope.spaceId], "integration"))
-    .filter((row) => !isRuntimeBoundIntegration(row.draftManifest))
+    .filter((row) => !isPartOfRun(row.draftManifest))
     .map((row) => row.id);
 }
 

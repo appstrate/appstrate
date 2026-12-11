@@ -77,6 +77,8 @@ export {
   credentialUnusableMessage,
 } from "./credential-guard.ts";
 
+export { decodeStrictBase64 } from "./strict-base64.ts";
+
 // Reusable credential-injecting HTTP-call core — tool factory + helpers.
 export {
   ABSOLUTE_BODY_CEILING,
@@ -88,6 +90,9 @@ export {
   API_CALL_BODY_FROM_FILE_RULE,
   apiCallRequestJsonSchema,
   apiCallTargetJsonSchema,
+  inlineApiCallRequestJsonSchema,
+  inlineApiCallRequestSchema,
+  invalidApiCallArguments,
   resolveSafeFile,
   resolveSafePath,
   resolveWorkspaceFile,

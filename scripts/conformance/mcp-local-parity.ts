@@ -13,7 +13,13 @@
  */
 
 import { probeLocalServer } from "./local-server-probe.ts";
-import { getLocalServer, getLocalServerTools } from "@appstrate/core/integration";
+import {
+  getLocalServer,
+  getLocalServerTools,
+  providesWorkspace,
+  type IntegrationManifest,
+} from "@appstrate/core/integration";
+import { getMcpServerWorkspaceMount } from "@appstrate/core/mcp-server";
 import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import type { Finding } from "./types.ts";
 import { diffToolSets } from "./tool-diff.ts";
@@ -43,6 +49,24 @@ export function diffTools(packageId: string, declared: string[], provided: strin
   return diffToolSets(packageId, declared, provided, { check: CHECK });
 }
 
+/**
+ * What the runner gives this server beside its archive: the SDK of the run's workspace provider
+ * ({@link providesWorkspace}), and a workspace to any server declaring a mount.
+ */
+export function probeOptions(manifest: Record<string, unknown>): {
+  runnerSdk: boolean;
+  workspace: boolean;
+} {
+  let workspace = false;
+  try {
+    workspace =
+      getMcpServerWorkspaceMount(manifest as unknown as IntegrationManifest) !== undefined;
+  } catch {
+    // A malformed mount: the sidecar mounts nothing.
+  }
+  return { runnerSdk: providesWorkspace(manifest), workspace };
+}
+
 /** Spawn the local server, list its tools, and diff against the manifest. */
 export async function checkMcpLocalParity(entry: SystemPackageEntry): Promise<Finding[]> {
   const manifest = entry.manifest;
@@ -58,7 +82,7 @@ export async function checkMcpLocalParity(entry: SystemPackageEntry): Promise<Fi
     ];
   }
 
-  const probe = await probeLocalServer(entry.files, entryPoint);
+  const probe = await probeLocalServer(entry.files, entryPoint, probeOptions(manifest));
   if (!probe.ok) {
     return [
       {

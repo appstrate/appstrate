@@ -13,7 +13,12 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { BlobStore, blobUri, generateUlid, parseBlobUri } from "../blob-store.ts";
+import {
+  BlobStore,
+  blobUri,
+  generateUlid,
+  parseBlobUri,
+} from "../../src/large-result/blob-store.ts";
 
 // `maxTotalBytes` is required on the store; cases that are not exercising the
 // cap pass one large enough that no eviction can be triggered incidentally.

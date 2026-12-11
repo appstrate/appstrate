@@ -18,7 +18,9 @@ import {
 } from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!;
+const ENTRY = PENDING_DATA_SCRIPTS.find(
+  (e) => e.script === "scripts/migration/0070-settle-space-reach.ts",
+)!;
 const ORG = "e0000000-0000-4000-8000-000000000070";
 const OWNER = "usr_0070_owner";
 const MEMBER = "usr_0070_member";

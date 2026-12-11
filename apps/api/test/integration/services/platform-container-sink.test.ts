@@ -217,6 +217,18 @@ function buildRunPlan(): AppstrateRunPlan {
       aliased: false,
       aliasId: "claude-3-5-sonnet-latest",
     },
+    // A local-source integration routes the run to the container path these tests drive
+    // (`runsInProcess`); the in-process path has its own test, `run-in-process.test.ts`.
+    integrations: [
+      {
+        integrationId: "@test/local-mcp",
+        namespace: "local_mcp",
+        sourceKind: "local",
+        manifest: { name: "@test/local-mcp", version: "1.0.0" },
+        spawnEnv: {},
+        toolAllowlist: [],
+      },
+    ],
     timeout: 60,
     resources: defaultTestAgentResources(),
   };
@@ -406,7 +418,9 @@ describe("executeAgentInBackground — server-side finalize synthesis", () => {
     timeoutSeconds?: number;
     timeoutBootGraceMs?: number;
     integrationsUnbound?: RunIntegrationUnbound[];
-  }): Promise<{ runId: string; packageId: string }> {
+    /** The run's status when its flip is attempted (a cancel that landed first). */
+    statusAtFlip?: "cancelled";
+  }): Promise<{ runId: string; packageId: string; fake: FakeOrchestratorHandle }> {
     const pkg = await seedPackage({
       id: `@${ctx.orgId.slice(0, 6)}/agent-${crypto.randomUUID().slice(0, 6)}`,
       orgId: ctx.orgId,
@@ -452,8 +466,11 @@ describe("executeAgentInBackground — server-side finalize synthesis", () => {
       integrationsUnbound: input.integrationsUnbound,
     };
 
+    if (input.statusAtFlip) {
+      await db.update(runs).set({ status: input.statusAtFlip }).where(eq(runs.id, runId));
+    }
     await executeAgentInBackground(execInput);
-    return { runId, packageId: pkg.id };
+    return { runId, packageId: pkg.id, fake };
   }
 
   it("writes a platform 'containers starting' progress run_log after the pending→running flip", async () => {
@@ -505,6 +522,45 @@ describe("executeAgentInBackground — server-side finalize synthesis", () => {
       ];
       await runWithFakeOrchestrator({ exitCode: 137, integrationsUnbound });
       expect(seen.map((p) => p.integrationsUnbound)).toEqual([integrationsUnbound]);
+    } finally {
+      await restoreDiscoveredModules();
+    }
+  });
+
+  it("announces nothing and spawns nothing when a cancel landed before the flip to running", async () => {
+    const seen: RunStatusChangeParams[] = [];
+    const spy: AppstrateModule = {
+      manifest: { id: "started-spy", name: "Started Spy", version: "1.0.0" },
+      async init() {},
+      events: {
+        onRunStatusChange: (params) => {
+          seen.push(params);
+        },
+      },
+    };
+    resetModules();
+    await loadModulesFromInstances([spy], {
+      redisUrl: null,
+      appUrl: "http://localhost:3000",
+      getSendMail: async () => async () => {},
+      getOrgOwnerEmails: async () => [],
+      getOrgMembers: async () => [],
+      getOrgName: async () => null,
+      services: {} as never,
+    });
+    try {
+      const { runId, fake } = await runWithFakeOrchestrator({
+        exitCode: 0,
+        statusAtFlip: "cancelled",
+      });
+      await Bun.sleep(50);
+      expect(seen).toEqual([]);
+      expect(fake.workloads).toEqual([]);
+      expect(fake.boundaries).toEqual([]);
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+      expect(row!.status).toBe("cancelled");
+      const logs = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+      expect(logs.map((log) => log.message)).not.toContain("containers starting");
     } finally {
       await restoreDiscoveredModules();
     }

@@ -172,6 +172,7 @@ function renderSection(
       in_force: { value: space.run_size ?? organization.run_size ?? "s", source: "space" },
       default_size: "s",
       applied: true,
+      sandboxed: true,
       organization: { run_size: organization.run_size ?? null },
       sizes: [
         { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },

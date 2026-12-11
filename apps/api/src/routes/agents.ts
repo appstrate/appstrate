@@ -29,7 +29,13 @@ import {
 } from "../services/package-settings.ts";
 import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
 import { assertProxyChoiceExists } from "../services/org-proxies.ts";
-import { resolveAgentRunVersion } from "../services/agent-version-resolver.ts";
+import {
+  resolveAgentRunVersion,
+  selectorlessAgentManifest,
+} from "../services/agent-version-resolver.ts";
+import { readPublishedIntegrationManifests } from "../services/integration-service.ts";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import { getIntegrationSourceKind } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import { requireActiveAgent, requireAgent, requireAgentOrInlineRun } from "../middleware/guards.ts";
@@ -69,7 +75,12 @@ import {
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
-import { describeRunSizes, runSizeSchema } from "../services/run-limits.ts";
+import {
+  describeRunSizes,
+  getPlatformRunLimits,
+  runIsSized,
+  runSizeSchema,
+} from "../services/run-limits.ts";
 import { getExecutionMode } from "../infra/mode.ts";
 import { orchestratorAgentResources } from "../services/orchestrator/registry.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
@@ -334,13 +345,28 @@ function modelSetting({ space, organization }: SettingLevels) {
   };
 }
 
-/** The run-size resource of the agent in the space; `in_force` is the size a run gets, held under the operator ceiling. */
-function runSizeSetting({ space, organization }: SettingLevels) {
+/**
+ * The run-size resource of the agent in the space; `in_force` is the size a run gets, held under the
+ * operator ceiling, and `applied` whether a run of the manifest a launch without a version runs is
+ * sized at all.
+ */
+async function runSizeSetting(
+  agentId: string,
+  orgId: string,
+  { space, organization }: SettingLevels,
+) {
+  const manifest = await selectorlessAgentManifest(agentId);
+  const declared = manifest ? parseManifestIntegrations(manifest).map((entry) => entry.id) : [];
+  const { manifests } = await readPublishedIntegrationManifests(declared, orgId);
   return {
     run_size: space.runSize,
     organization: { run_size: organization.runSize },
     in_force: scalarsInForce(space, organization).run_size,
-    ...describeRunSizes(orchestratorAgentResources(getExecutionMode())),
+    ...describeRunSizes(
+      orchestratorAgentResources(getExecutionMode()),
+      getPlatformRunLimits(),
+      runIsSized([...manifests.values()].map(getIntegrationSourceKind)),
+    ),
   };
 }
 
@@ -504,7 +530,10 @@ export function createAgentsRouter() {
     requireAgent(),
     async (c) => {
       const agent = c.get("package");
-      return c.json(runSizeSetting(await readSettingLevels(getSpaceScope(c), agent.id)));
+      const scope = getSpaceScope(c);
+      return c.json(
+        await runSizeSetting(agent.id, scope.orgId, await readSettingLevels(scope, agent.id)),
+      );
     },
   );
 
@@ -531,7 +560,7 @@ export function createAgentsRouter() {
         },
       ]);
 
-      return c.json(runSizeSetting(levels));
+      return c.json(await runSizeSetting(agent.id, scope.orgId, levels));
     },
   );
 

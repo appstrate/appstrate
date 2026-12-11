@@ -297,6 +297,8 @@ const responseModeSchema = z
  * Pattern flags do not reach the JSON schema, hence the spelled-out case.
  * Pattern only, so every validator applies the same rule; the rendered URL is parsed at send time.
  */
+const FROM_BYTES_BODY_RULE = `{ fromBytes, encoding: 'base64' } for small inline binary payloads (hard cap ${MAX_REQUEST_BODY_DISPLAY}; standard base64 RFC 4648 §4 only — alphabet \`+/\`, no URL-safe \`-_\` or MIME line-folding)`;
+
 const httpUrl = z.string().regex(/^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s/?#\\]+(?:[/?#].*)?$/);
 /** A URL-valued credential field, then nothing, `/`, `?` or `#`: `{{site_url}}/wp-json/…`. */
 const URL_FIELD_TARGET = new RegExp(`^${PLACEHOLDER.source}(?:[/?#].*)?$`);
@@ -322,7 +324,7 @@ export const apiCallRequestSchema = z.object({
     .optional()
     .describe(
       `Request body. ${API_CALL_BODY_FROM_FILE_RULE} Use { fromFile: 'path' } (workspace-relative) for a body in a file, ` +
-        `{ fromBytes, encoding: 'base64' } for small inline binary payloads (hard cap ${MAX_REQUEST_BODY_DISPLAY}; standard base64 RFC 4648 §4 only — alphabet \`+/\`, no URL-safe \`-_\` or MIME line-folding), ` +
+        `${FROM_BYTES_BODY_RULE}, ` +
         "or { multipart: [...] } to compose a multipart/form-data body mixing text fields and workspace files.",
     ),
   substituteBody: z
@@ -349,6 +351,34 @@ export const apiCallRequestSchema = z.object({
 export const apiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(apiCallRequestSchema, {
   target: "draft-7",
 }) as JSONSchema;
+
+/**
+ * {@link apiCallRequestSchema} for a caller with no workspace: the body is a string or inline
+ * bytes, and no response mode (each of its forms writes or spills to a file). Strict, as its JSON
+ * schema announces: a workspace-bound form is refused, never dropped.
+ */
+export const inlineApiCallRequestSchema = apiCallRequestSchema
+  .omit({ responseMode: true })
+  .extend({
+    body: z
+      .union([z.string(), fromBytesBodySchema.strict(), z.null()])
+      .optional()
+      .describe(`Request body: a string, or ${FROM_BYTES_BODY_RULE}.`),
+  })
+  .strict();
+
+/** What a caller is told of `api_call` arguments its schema refuses. */
+export function invalidApiCallArguments(error: z.ZodError): string {
+  return `Invalid api_call arguments: ${error.issues
+    .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+    .join(", ")}`;
+}
+
+/** {@link inlineApiCallRequestSchema} as the JSON Schema a tool announces. */
+export const inlineApiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(
+  inlineApiCallRequestSchema,
+  { target: "draft-7" },
+) as JSONSchema;
 
 /** The `target` property of {@link apiCallRequestJsonSchema}, for tool schemas composed by hand. */
 export const apiCallTargetJsonSchema = (
@@ -567,12 +597,7 @@ export function makeApiCallTool(
       // schema covers every variant the LLM can produce.
       const parsed = apiCallRequestSchema.safeParse(args);
       if (!parsed.success) {
-        throw new ResolverError(
-          "RESOLVER_BODY_INVALID",
-          `Invalid api_call arguments: ${parsed.error.issues
-            .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
-            .join(", ")}`,
-        );
+        throw new ResolverError("RESOLVER_BODY_INVALID", invalidApiCallArguments(parsed.error));
       }
       const req: ApiCallRequest = parsed.data;
 

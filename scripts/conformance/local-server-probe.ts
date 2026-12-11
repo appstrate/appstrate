@@ -7,10 +7,17 @@
  * entry point under Bun with a minimal non-secret environment, performs the MCP
  * `initialize` → `tools/list` handshake and reports the live tool names. Never
  * throws: the result encodes the outcome. Time-boxed (default 10s).
+ *
+ * Bun runs with `--no-install`: a server importing a package its archive does not carry fails
+ * at once with Bun's own "Cannot find package" error, never downloads an unpinned version.
+ * The archive lands in the OS temp directory, where nothing of the repo resolves, except for a
+ * server the platform's runner supplies its SDK to (`runnerSdk`: the integration giving the run
+ * its workspace, `providesWorkspace`). Its files land under the repo's `node_modules/.cache/`, so
+ * the import resolves to the root devDependency pin, the one the runner image carries.
  */
 
 import { join } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 /** Outcome of one probe. */
@@ -55,7 +62,18 @@ function buildProbeEnv(): Record<string, string> {
 }
 
 /** Hard wall-clock budget of one probe. */
-const PROBE_TIMEOUT_MS = 10_000;
+export const PROBE_TIMEOUT_MS = 10_000;
+
+/** Where a `runnerSdk` probe materialises its archive: ancestor lookup reaches the root `node_modules`. */
+const REPO_PROBE_DIR = join(import.meta.dir, "../../node_modules/.cache");
+
+/** How a server is run: what the runner gives it beside its archive. */
+export interface LocalServerProbeOptions {
+  /** The platform's runner supplies the server's SDK: resolve it from the repo's pinned copy. */
+  runnerSdk?: boolean;
+  /** The server is given a workspace (`APPSTRATE_WORKSPACE`), as the sidecar does for a mount. */
+  workspace?: boolean;
+}
 
 /**
  * Write every file of the integration archive into a temp directory and
@@ -65,19 +83,29 @@ const PROBE_TIMEOUT_MS = 10_000;
 export async function probeLocalServer(
   files: Record<string, Uint8Array>,
   entryPoint: string,
+  options: LocalServerProbeOptions = {},
 ): Promise<LocalServerProbeResult> {
   const startedAt = performance.now();
 
-  const workDir = await mkdtemp(join(tmpdir(), "appstrate-conformance-probe-"));
+  let workDir: string | undefined;
   try {
+    const parent = options.runnerSdk ? REPO_PROBE_DIR : tmpdir();
+    await mkdir(parent, { recursive: true });
+    workDir = await mkdtemp(join(parent, "appstrate-conformance-probe-"));
     // Materialise the relevant subset on disk (Bun.write creates parent dirs).
     for (const [rel, bytes] of Object.entries(files)) {
       await Bun.write(join(workDir, rel), bytes);
     }
     const cleanEntry = entryPoint.replace(/^\.\//, "");
     const entryAbs = join(workDir, cleanEntry);
+    const env = buildProbeEnv();
+    if (options.workspace) {
+      const workspace = join(workDir, ".probe-workspace");
+      await mkdir(workspace);
+      env.APPSTRATE_WORKSPACE = workspace;
+    }
 
-    return await runProbe(entryAbs, startedAt);
+    return await runProbe(entryAbs, env, startedAt);
   } catch (err) {
     return {
       ok: false,
@@ -85,11 +113,15 @@ export async function probeLocalServer(
       durationMs: Math.round(performance.now() - startedAt),
     };
   } finally {
-    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-async function runProbe(entryAbs: string, startedAt: number): Promise<LocalServerProbeResult> {
+async function runProbe(
+  entryAbs: string,
+  env: Record<string, string>,
+  startedAt: number,
+): Promise<LocalServerProbeResult> {
   const withDuration = (r: LocalServerProbeResult): LocalServerProbeResult => ({
     ...r,
     durationMs: Math.round(performance.now() - startedAt),
@@ -97,13 +129,13 @@ async function runProbe(entryAbs: string, startedAt: number): Promise<LocalServe
 
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(["bun", entryAbs], {
+    proc = Bun.spawn(["bun", "--no-install", entryAbs], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       // SECURITY: never forward the full process.env to third-party MCP
       // code — pass only a minimal, non-secret system allowlist.
-      env: buildProbeEnv(),
+      env,
     });
   } catch (err) {
     return withDuration({

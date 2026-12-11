@@ -8,8 +8,8 @@ import i18n from "../i18n";
 import type { components } from "../api/schema";
 import { integrationIdOfField } from "./connection-choice";
 
-/** One `warnings[]` item: an integration the run starts without, and why. */
-export type LaunchWarning = components["schemas"]["ConnectionResolutionWarning"];
+/** One `warnings[]` item: an integration the run starts without, or a skill whose scripts it cannot run. */
+export type LaunchWarning = components["schemas"]["LaunchWarnings"]["warnings"][number];
 
 /** A run (always the viewer's), or a schedule running as `userId`. */
 export type LaunchTarget = { kind: "run" } | { kind: "schedule"; userId: string | null };
@@ -51,11 +51,19 @@ const CAUSES = {
   integration_unbound: { key: "launchWarnings.cause.chosenNone", connectable: false },
 } as const satisfies Record<ConnectionResolutionWarningCode, { key: string; connectable: boolean }>;
 
+/** An integration's warning: the run starts without it. */
+type IntegrationWarning = components["schemas"]["ConnectionResolutionWarning"];
+
+const isIntegrationWarning = (w: LaunchWarning): w is IntegrationWarning =>
+  w.field.startsWith("integrations.") && w.code in CAUSES;
+
 /** Each warned integration, once, in the server's order, with its first item. */
-function warningsByIntegration(warnings: readonly LaunchWarning[]): Map<string, LaunchWarning> {
-  const byId = new Map<string, LaunchWarning>();
+function warningsByIntegration(
+  warnings: readonly LaunchWarning[],
+): Map<string, IntegrationWarning> {
+  const byId = new Map<string, IntegrationWarning>();
   for (const w of warnings) {
-    if (!w.field.startsWith("integrations.")) continue;
+    if (!isIntegrationWarning(w)) continue;
     const id = integrationIdOfField(w.field);
     if (!byId.has(id)) byId.set(id, w);
   }
@@ -100,5 +108,29 @@ export function launchWarningsToast(input: {
       ? causeSentence(first, count)
       : i18n.t("launchWarnings.cause.other", { ns: "agents", count }),
     connectable: items.some((w) => CAUSES[w.code].connectable),
+  };
+}
+
+const SKILL_FIELD = "skills.";
+
+/** The toast of the skills whose scripts the run cannot execute, or `null` when none is warned. */
+export function skillScriptsToast(
+  warnings: readonly LaunchWarning[],
+): { message: string; description: string } | null {
+  const ids = [
+    ...new Set(
+      warnings
+        .filter((w) => w.code === "skill_scripts_need_sandbox" && w.field.startsWith(SKILL_FIELD))
+        .map((w) => w.field.slice(SKILL_FIELD.length)),
+    ),
+  ];
+  if (ids.length === 0) return null;
+  return {
+    message: i18n.t("launchWarnings.skillScripts", {
+      ns: "agents",
+      count: ids.length,
+      names: ids.join(", "),
+    }),
+    description: i18n.t("launchWarnings.skillScriptsCause", { ns: "agents", count: ids.length }),
   };
 }

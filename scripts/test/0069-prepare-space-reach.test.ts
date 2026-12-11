@@ -33,7 +33,9 @@ import {
 
 const SCRIPT = new URL("../migration/0069-prepare-space-reach.ts", import.meta.url).pathname;
 const SETTLE = new URL("../migration/0070-settle-space-reach.ts", import.meta.url).pathname;
-const SETTLE_ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0128")!;
+const SETTLE_ENTRY = PENDING_DATA_SCRIPTS.find(
+  (e) => e.script === "scripts/migration/0070-settle-space-reach.ts",
+)!;
 const FLOOR = "0125_space_package_oauth_client_defaults";
 const RELEASE = "0128_space_reach";
 const BELOW_FLOOR = "this database is below the upgrade floor v1.0.0-beta.74";

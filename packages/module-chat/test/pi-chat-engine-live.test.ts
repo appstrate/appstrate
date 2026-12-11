@@ -1433,6 +1433,36 @@ describe("runPiChat against a stub provider", () => {
     expect(capture.bodies[0]).not.toContain("Updated system prompt section");
   }, 30_000);
 
+  it("sends inference through the binding's dispatch, never over a socket to its origin", async () => {
+    // The origin never resolves: a request sent over the global fetch would fail the turn, so
+    // only the in-process seam (the platform app re-entered) can answer.
+    capture.bodies.length = 0;
+    const dispatched: string[] = [];
+    const dispatch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(String(input), init);
+      dispatched.push(request.url);
+      const url = new URL(request.url);
+      return fetch(`${ORIGIN}${url.pathname}${url.search}`, {
+        method: request.method,
+        headers: request.headers,
+        body: await request.arrayBuffer(),
+      });
+    }) as typeof fetch;
+    const binding = createPiProxyModelBinding({
+      model: orgModel(),
+      origin: "http://in-process.appstrate.invalid",
+      mintBearer: () => "bearer",
+      dispatch,
+    })!;
+    const { chunks } = await runTurn(() => "bearer", undefined, undefined, { binding });
+    expect(chunks.filter((c) => c.type === "error")).toEqual([]);
+    expect(capture.bodies.length).toBeGreaterThan(0);
+    expect(dispatched.length).toBe(capture.bodies.length);
+    expect(dispatched.every((url) => url.startsWith("http://in-process.appstrate.invalid/"))).toBe(
+      true,
+    );
+  }, 30_000);
+
   it("mints a NEW bearer per provider request rather than reusing one", async () => {
     // The guard against the 60 s loopback token outliving a multi-step turn. If
     // the auth extension were dropped, the header would be the inert runtime

@@ -76,6 +76,12 @@ export interface PiProxyModelBinding extends PiChatModelBindingBase {
   runtimeApiKey: "proxy";
   /** Per-request bearer injection through Pi's provider-header lifecycle hook. */
   authExtension: ExtensionFactory;
+  /**
+   * How the requests reach llm-proxy when it is this process's own route: the platform app,
+   * re-entered in process (`routeModelRequests`). The bearer then never crosses a socket, nor an
+   * HTTP proxy of the environment. Absent: a socket to the origin.
+   */
+  dispatch?: typeof fetch;
   /** llm-proxy owns usage attribution and persistence. */
   metering: { kind: "proxy" };
 }
@@ -165,8 +171,11 @@ export function createPiProxyModelBinding(args: {
   model: ListedModel;
   origin: string;
   mintBearer: () => string;
+  /** Where llm-proxy is mounted for this bearer. Default: the API callers' mount. */
+  mount?: Parameters<typeof llmProxyBaseUrl>[2];
+  dispatch?: typeof fetch;
 }): PiProxyModelBinding | null {
-  const baseUrl = llmProxyBaseUrl(args.origin, args.model.apiShape);
+  const baseUrl = llmProxyBaseUrl(args.origin, args.model.apiShape, args.mount);
   if (!baseUrl) return null;
 
   const support = args.model.generation?.reasoning.supported;
@@ -197,6 +206,7 @@ export function createPiProxyModelBinding(args: {
     provider: model.provider,
     runtimeApiKey: "proxy",
     authExtension: createPiProxyAuthExtension(args.mintBearer),
+    ...(args.dispatch ? { dispatch: args.dispatch } : {}),
     metering: { kind: "proxy" },
   };
 }
@@ -235,6 +245,7 @@ export function resolvePiChatModelBinding(args: {
   subscription: ChatModelResolution;
   origin: string;
   mintBearer: () => string;
+  dispatch?: typeof fetch;
 }): PiChatModelBindingResolution {
   if (args.subscription.subscription) {
     if ("needsReconnection" in args.subscription) return { status: "needs-reconnection" };

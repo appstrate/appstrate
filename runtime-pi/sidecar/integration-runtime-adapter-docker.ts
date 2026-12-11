@@ -20,7 +20,7 @@ import { SubprocessTransport } from "@appstrate/mcp-transport";
 import { isMcpServerRuntime, type McpServerRuntime } from "@appstrate/core/mcp-server";
 
 import { logger } from "./logger.ts";
-import { scrubSecretMaterial, truncateForScrub } from "./redact.ts";
+import { scrubSecretMaterial, truncateForScrub } from "@appstrate/mcp-transport";
 import type { RunnerEgressPolicy } from "./helpers.ts";
 import type { IntegrationSpawnSpec } from "./integrations-boot.ts";
 import {

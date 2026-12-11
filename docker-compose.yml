@@ -277,10 +277,11 @@ services:
     restart: unless-stopped
     # Docker's default stop grace is 10s — SHORTER than the platform's 30s
     # in-flight run drain, so SIGKILL landed mid-drain and the teardown that
-    # follows it (BullMQ/worker close, telemetry flush, DB + Redis close,
-    # exit 0) never ran. 45s covers the drain plus the 40s hard deadline in
+    # follows it (finalisation of the runs the process still hosts, sandbox
+    # backend, BullMQ/worker close, telemetry flush, DB + Redis close, exit 0)
+    # never ran. 65s covers the 50s hard deadline in
     # `apps/api/src/lib/shutdown.ts`. Keep the two aligned if either moves.
-    stop_grace_period: 45s
+    stop_grace_period: 65s
     mem_limit: 8g
     environment:
       # ── Core ──
@@ -398,7 +399,14 @@ services:
       - RUN_STALL_THRESHOLD_SECONDS
       - RUN_WATCHDOG_INTERVAL_SECONDS
       - RUN_BOOT_DEADLINE_SECONDS
+      - RUN_LOOP_MAX_CONCURRENCY
       - RUNTIME_IMAGE_WARM_INTERVAL_SECONDS
+      # Bun's own ceiling on the process's concurrent outbound fetches
+      # (default 256; past it a fetch queues silently). The run loops and chat
+      # loops this process hosts each hold a model stream, on top of the LLM
+      # proxy and integration calls, so it is raised well above what
+      # RUN_LOOP_MAX_CONCURRENCY + CHAT_PI_MAX_CONCURRENCY allow.
+      - BUN_CONFIG_MAX_HTTP_REQUESTS=${BUN_CONFIG_MAX_HTTP_REQUESTS:-1024}
       # ── Run limits (optional; validated by apps/api/src/services/run-limits.ts) ──
       - PLATFORM_RUN_LIMITS=${PLATFORM_RUN_LIMITS:-{}}
       - INLINE_RUN_LIMITS=${INLINE_RUN_LIMITS:-{}}

@@ -27,6 +27,8 @@ export interface PromptViewUpload {
   size: number;
   /** MIME type if known — e.g. `application/pdf`. */
   type?: string;
+  /** A run without a sandbox has no tool that reads it (a binary file): listed, not offered. */
+  unreadable?: true;
 }
 
 export interface PromptView {

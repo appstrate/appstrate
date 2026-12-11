@@ -7462,8 +7462,8 @@ export interface components {
             updatedAt: string;
         };
         LaunchWarnings: {
-            /** @description Declared, non-required integrations the run starts without. Always present. A `required` integration in the same state is a 409 instead. */
-            warnings: components["schemas"]["ConnectionResolutionWarning"][];
+            /** @description Declared, non-required integrations the run starts without, and the skills whose scripts it cannot execute (`skill_scripts_need_sandbox`). Always present. A `required` integration in the same state is a 409 instead. */
+            warnings: (components["schemas"]["ConnectionResolutionWarning"] | components["schemas"]["RunLaunchWarning"])[];
         };
         /** @description Packages of a single type visible to the org. Each entry carries its `placements`: one entry per space the package is placed in and the caller reads, saying WHY it is there (`via`) and whether that space runs it (`state`). */
         LibraryPackageList: {
@@ -8254,7 +8254,7 @@ export interface components {
         };
         ResolutionFieldError: {
             field: string;
-            /** @description On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_unbound` (see ConnectionResolutionWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code. */
+            /** @description On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_unbound`, `skill_scripts_need_sandbox` (see ConnectionResolutionWarning and RunLaunchWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code. */
             code: string;
             message: string;
             /** @description Human-readable title; preserved from the underlying error factory. */
@@ -8589,6 +8589,11 @@ export interface components {
             result_head?: string;
             /** @description How to read a truncated result. */
             message?: string;
+        };
+        /** @description A launch warning about the run rather than an integration, on `field: skills.<id>`: `skill_scripts_need_sandbox`, a skill of the agent ships scripts and no declared integration gives the run a workspace to execute them in (declare `@appstrate/sandbox`). The run starts; the skill's scripts are unavailable to it. */
+        RunLaunchWarning: components["schemas"]["ResolutionFieldError"] & {
+            /** @enum {string} */
+            code?: "skill_scripts_need_sandbox";
         };
         RunLog: {
             /** Format: int64 */
@@ -10672,8 +10677,10 @@ export interface operations {
                          * @enum {string}
                          */
                         default_size: "s" | "m" | "l" | "xl";
-                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        /** @description Whether a run of this agent is sized: this instance's execution backend applies run sizes, and the run has a sandbox (`sandboxed`). When false the size is stored but changes no run's memory or CPU. */
                         applied: boolean;
+                        /** @description Whether a run of this agent has a sandbox, the machine a size applies to: the agent declares an integration with a local source, which runs it in its container; a run without one executes in the platform process. Judged on the manifest a launch without a version runs. */
+                        sandboxed: boolean;
                         /** @description Every size, smallest first. */
                         sizes: {
                             /** @enum {string} */
@@ -10761,8 +10768,10 @@ export interface operations {
                          * @enum {string}
                          */
                         default_size: "s" | "m" | "l" | "xl";
-                        /** @description Whether this instance's execution backend applies run sizes; when false the size is stored but changes no run's memory or CPU. */
+                        /** @description Whether a run of this agent is sized: this instance's execution backend applies run sizes, and the run has a sandbox (`sandboxed`). When false the size is stored but changes no run's memory or CPU. */
                         applied: boolean;
+                        /** @description Whether a run of this agent has a sandbox, the machine a size applies to: the agent declares an integration with a local source, which runs it in its container; a run without one executes in the platform process. Judged on the manifest a launch without a version runs. */
+                        sandboxed: boolean;
                         /** @description Every size, smallest first. */
                         sizes: {
                             /** @enum {string} */

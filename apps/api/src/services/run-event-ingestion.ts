@@ -773,7 +773,7 @@ export async function synthesiseFinalize(
   runId: string,
   terminal: {
     status: TerminalRunStatus;
-    error?: { message: string; stack?: string };
+    error?: { message: string };
     durationMs?: number;
   },
 ): Promise<void> {

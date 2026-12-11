@@ -17,6 +17,7 @@
 import type { ExecutionContext } from "../types/execution-context.ts";
 import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
+import type { BundleSkill } from "./bundle-resources.ts";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
 /**
@@ -57,7 +58,10 @@ function formatFileSize(bytes: number): string {
 export interface PlatformPromptIntegration {
   id: string;
   description?: string;
-  /** Workspace-relative path of the member's `INTEGRATION.md`, when it ships one. */
+  /**
+   * Where the member's `INTEGRATION.md` is read, when it ships one: a workspace-relative path,
+   * or its URI when the run has no sandbox.
+   */
   location?: string;
 }
 
@@ -159,6 +163,17 @@ export interface PlatformPromptOptions {
    * as a platform-managed section BEFORE the raw prompt.
    */
   deliverables?: boolean;
+
+  /**
+   * The run has no sandbox: no file system, shell or network of its own, only its tools. The
+   * prompt then says nothing of a container, workspace, disk, compute or deliverables, lists
+   * the skills itself (no runner announces them), and has every document (skill, integration
+   * doc, input file) read by URI with `readTool`. Absent: the sandbox prompt, unchanged.
+   */
+  noSandbox?: {
+    readTool: string;
+    skills: ReadonlyArray<BundleSkill>;
+  };
 }
 
 // The context-free-filename vocabulary lives in `@appstrate/core/naming`: three
@@ -192,6 +207,313 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
   // --- System identity & environment ---
   sections.push("## System\n");
   sections.push(`You are an AI agent running on the ${platformName} platform.`);
+  if (opts.noSandbox) {
+    renderNoSandboxEnvironment(sections, opts);
+  } else {
+    renderSandboxEnvironment(sections, opts);
+  }
+
+  // --- Communication contract ---
+  // The platform parses ONLY the typed events your tools emit. Plain
+  // assistant text (prose, reasoning, chat-style replies) is never delivered
+  // to the user as a result — it is retained only as a debug execution trace.
+  // Weaker models
+  // default to "here are your results: …" free text, which silently
+  // reaches no one. State the invariant explicitly so every result,
+  // status update, question, or error is routed through a tool call.
+  // Kept tool-agnostic (no opt-in tool names) per the section
+  // contract — which tool to use is taught by each tool's MCP descriptor
+  // `description` (surfaced via `tools/list`), not the prompt.
+  sections.push("### Communication");
+  sections.push(
+    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
+      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
+      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
+  );
+  sections.push(
+    "**The only way to communicate with the user is by calling a tool.** " +
+      "Every result, status update, intermediate finding, question, or error you want the user " +
+      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
+      'writing a summary or "here are your results", call the appropriate tool instead. ' +
+      "If no available tool can carry a given piece of information, that information cannot reach " +
+      "the user — do not assume a final text message will be read.\n",
+  );
+  // Batching. Measured on a reference run: 1.24 tool calls per turn,
+  // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
+  // 24.1s — serialised independent calls, not model thinking, dominate the
+  // wall clock. Models default to one call per turn unless told otherwise,
+  // and nothing else in the preamble says they may batch. Stays tool-agnostic
+  // per the contract above; this text is paid for on every run.
+  sections.push(
+    "**Batch independent tool calls.** Every turn is a full round trip to the model, so a turn " +
+      "carrying one call costs the same as a turn carrying five: when several calls do not depend " +
+      "on each other's results, issue them together in the same turn — one turn per question, not " +
+      "one turn per file. Only a call whose input comes from a previous call's result has to wait " +
+      "for its own turn.\n",
+  );
+
+  // Tools are advertised to the model via MCP `tools/list` (name +
+  // description + input schema). The prompt deliberately does NOT list
+  // them: a partial/stale in-prompt list would contradict the live tool
+  // set, and the Communication contract above already states the only
+  // platform invariant the model can't infer from `tools/list`. Skills are
+  // not listed either: Pi announces them itself (`<available_skills>`, from
+  // each SKILL.md frontmatter), and a second list could only disagree. A run
+  // without a sandbox has no skills directory for Pi to read: it is the one
+  // case the prompt lists them.
+
+  // --- Integrations ---
+  // The runner has no catalog of its own for these, so this one mirrors
+  // Pi's skills catalog: tools are advertised via MCP `tools/list` under
+  // `{ns}__*`, and `<location>` discloses the integration's
+  // `INTEGRATION.md` for the agent to read on demand.
+  // Without a sandbox no runner announces the skills, so the prompt does, in Pi's own shape.
+  if (opts.noSandbox && opts.noSandbox.skills.length > 0) {
+    sections.push("### Skills");
+    sections.push(
+      "The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, " +
+        `read its \`<location>\` with the ${inlineCode(opts.noSandbox.readTool)} tool before acting. ` +
+        "The skill's other files are read the same way: replace `SKILL.md` in that URI with the file's path relative to the skill.\n",
+    );
+    sections.push("<available_skills>");
+    for (const skill of opts.noSandbox.skills) {
+      sections.push("  <skill>");
+      sections.push(`    <name>${escapeXml(skill.name)}</name>`);
+      if (skill.description) {
+        sections.push(`    <description>${escapeXml(skill.description)}</description>`);
+      }
+      sections.push(`    <location>${escapeXml(skill.location)}</location>`);
+      sections.push("  </skill>");
+    }
+    sections.push("</available_skills>\n");
+  }
+
+  if (opts.integrations && opts.integrations.length > 0) {
+    sections.push("### Integrations");
+    sections.push(
+      "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
+    );
+    sections.push(
+      opts.noSandbox
+        ? `When an integration lists a \`<location>\`, read it with the ${inlineCode(opts.noSandbox.readTool)} tool before your first call to that integration's tools.\n`
+        : "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
+    );
+    sections.push("<available_integrations>");
+    for (const integ of opts.integrations) {
+      sections.push("  <integration>");
+      sections.push(`    <name>${escapeXml(integ.id)}</name>`);
+      if (integ.description) {
+        sections.push(`    <description>${escapeXml(integ.description)}</description>`);
+      }
+      if (integ.location) {
+        sections.push(`    <location>${escapeXml(integ.location)}</location>`);
+      }
+      sections.push("  </integration>");
+    }
+    sections.push("</available_integrations>\n");
+  }
+  if (opts.unavailableIntegrations && opts.unavailableIntegrations.length > 0) {
+    sections.push("## Unavailable Integrations\n");
+    sections.push(
+      "The following integrations declared by this agent are not available in this run:\n",
+    );
+    for (const entry of opts.unavailableIntegrations) {
+      sections.push(`- **${entry.id}**: ${entry.reason}`);
+    }
+    sections.push(
+      "\nNever present data or results as coming from these integrations. " +
+        "If the task needs them, report them as unavailable in this run.\n",
+    );
+  }
+
+  // --- User input ---
+  const inputProps = opts.inputSchema?.properties;
+  const inputRequired = opts.inputSchema?.required ?? [];
+  const nonFileInputEntries = Object.entries(input).filter(([key]) => {
+    const prop = inputProps?.[key];
+    return prop ? !isFileField(prop) : true;
+  });
+
+  if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
+    sections.push("## User Input\n");
+    if (inputProps) {
+      for (const [key, prop] of Object.entries(inputProps)) {
+        if (isFileField(prop)) continue;
+        const req = inputRequired.includes(key) ? "required" : "optional";
+        const value = input[key];
+        const valueStr = value !== undefined ? ` — ${inlineCode(jsonText(value))}` : "";
+        const propRec = (prop as Record<string, unknown>) ?? {};
+        const type = propRec.type;
+        const description = typeof propRec.description === "string" ? propRec.description : "";
+        sections.push(
+          `- **${key}** (${String(type ?? "unknown")}, ${req}): ${description}${valueStr}`,
+        );
+      }
+    } else {
+      for (const [key, value] of nonFileInputEntries) {
+        if (value === undefined) continue;
+        sections.push(`- **${key}**: ${jsonText(value)}`);
+      }
+    }
+    sections.push("");
+  }
+
+  // --- Input files ---
+  // Neutral wording on purpose: a file reaching a run is not necessarily an
+  // upload from a human — it can be a sibling run's deliverable mounted by
+  // reference (`context_files`). Saying "uploaded" would be wrong there.
+  if (opts.uploads && opts.uploads.length > 0) {
+    sections.push("## Files\n");
+    sections.push(
+      opts.noSandbox
+        ? `The following files came with the run; read one with the ${inlineCode(opts.noSandbox.readTool)} tool, by its URI:\n`
+        : "The following files are available on the local filesystem:\n",
+    );
+    for (const file of opts.uploads) {
+      const where = file.unreadable ? "not readable without a sandbox" : `→ \`${file.path}\``;
+      sections.push(
+        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) ${where}`,
+      );
+    }
+    sections.push(
+      opts.noSandbox
+        ? ""
+        : "\nRead the files directly from the filesystem (paths are relative to cwd).\n",
+    );
+  }
+
+  // --- Checkpoint ---
+  // Data-only section: renders the snapshot from the prior run when one
+  // exists. How to update it (or whether the agent can at all) is
+  // determined by which tools are loaded — the relevant tool's MCP
+  // descriptor `description` (e.g. `pin`, surfaced via `tools/list`)
+  // carries the call instructions. With no such tool the snapshot is
+  // implicit read-only carry-over.
+  if (context.checkpoint !== undefined && context.checkpoint !== null) {
+    sections.push("## Checkpoint\n");
+    sections.push(
+      "This agent supports stateful operation across runs. " +
+        "Your most recent run left the following checkpoint:\n",
+    );
+    sections.push("```json");
+    sections.push(JSON.stringify(context.checkpoint, null, 2));
+    sections.push("```\n");
+    sections.push(
+      "Use this checkpoint to resume work, avoid reprocessing data, or build on previous results.\n",
+    );
+  }
+
+  // --- Pinned Slots (named, non-checkpoint) ---
+  // Data-only section: dumps named pinned slots (any key other than
+  // "checkpoint") so they are visible on every run. Update instructions
+  // belong to the tool that owns the slot semantics (the `pin` tool's
+  // MCP descriptor `description`) and are surfaced via `tools/list`.
+  if (context.pinnedSlots && Object.keys(context.pinnedSlots).length > 0) {
+    sections.push("## Pinned Slots\n");
+    sections.push("Named pinned slots (always visible across runs):\n");
+    // Sort keys for deterministic output (snapshot-friendly).
+    for (const key of Object.keys(context.pinnedSlots).sort()) {
+      const value = context.pinnedSlots[key];
+      // Plain strings render as-is for readability; structured values get a
+      // fenced JSON block so the agent can parse them unambiguously.
+      if (typeof value === "string") {
+        sections.push(`### ${key}`, value, "");
+      } else {
+        sections.push(`### ${key}`, "```json", JSON.stringify(value, null, 2), "```", "");
+      }
+    }
+  }
+
+  // --- Memory ---
+  // Data-only section: dumps the agent's pinned memory list (working
+  // set, tier 1). The archive tier is reachable via tool calls — those
+  // instructions live in each tool's MCP descriptor `description` (the
+  // `@appstrate/platform` tools `note` for writes, `recall_memory` for
+  // searches, surfaced via `tools/list`). Section omitted when no
+  // memories are pinned.
+  if (context.memories && context.memories.length > 0) {
+    sections.push("## Memory\n");
+    sections.push("Pinned memories (always visible across runs):\n");
+    for (const mem of context.memories) {
+      const date = mem.createdAt ? ` (${new Date(mem.createdAt).toISOString()})` : "";
+      sections.push(`- ${mem.content}${date}`);
+    }
+    sections.push("");
+  }
+
+  // --- Deliverables (platform-managed, opt-in) ---
+  // One concise line so the agent knows where to place anything it produces
+  // for the user; the platform sweeps `./outputs/` at finalize and publishes
+  // each file as a durable run file. Rendered here — before the raw prompt
+  // (and before Output Format) — so the raw user prompt stays strictly last.
+  // A run without a sandbox has no `./outputs/` to sweep.
+  if (opts.deliverables && !opts.noSandbox) {
+    sections.push("## Deliverables\n");
+    sections.push(
+      "Write any file you produce for the user (generated documents, exports, data files) " +
+        "under `./outputs/` — everything there is published automatically as a downloadable " +
+        "file when the run ends. Hidden files (dotfiles, and anything under a hidden " +
+        "directory) are ignored by this automatic publish. Give every deliverable a concise, " +
+        "descriptive, task-specific kebab-case filename in the user's language, including enough " +
+        "subject or scope to remain understandable outside this run (for example, " +
+        "`./outputs/analyse-concurrents-restaurants-lyon.md`). Never use context-free names such " +
+        `as ${CONTEXT_FREE_FILENAMES_PHRASE}. If the user ` +
+        "expects a written report or summary without specifying a format, use markdown with such " +
+        "a descriptive filename.\n",
+    );
+  }
+
+  // --- Output format ---
+  // Rendered LAST so the constraint is freshly in the LLM's context when
+  // it reads the agent task prompt below. See `outputSchema` docstring
+  // for why this duplicates the tool-level schema.
+  if (opts.outputSchema) {
+    sections.push("## Output Format\n");
+    sections.push(
+      "You MUST call the `output` tool **exactly once**, as your FINAL action, " +
+        "with a `data` parameter that satisfies the JSON Schema below. " +
+        "Provide ALL required fields in that single call — do not probe " +
+        "with `output({})` first, and do not split the payload across " +
+        "multiple calls. A successful `output` call ends the run immediately: " +
+        "finish all other work before calling it, and do not plan any message " +
+        "or step after it.\n",
+    );
+
+    const required = Array.isArray(opts.outputSchema.required)
+      ? (opts.outputSchema.required as readonly unknown[]).filter(
+          (v): v is string => typeof v === "string",
+        )
+      : [];
+    const props = opts.outputSchema.properties;
+    if (
+      props &&
+      typeof props === "object" &&
+      !Array.isArray(props) &&
+      Object.keys(props).length > 0
+    ) {
+      sections.push("### Required shape\n");
+      for (const [key, prop] of Object.entries(props as Record<string, unknown>)) {
+        const propRec = (prop as Record<string, unknown>) ?? {};
+        const type = propRec.type;
+        const req = required.includes(key) ? "required" : "optional";
+        const description =
+          typeof propRec.description === "string" ? `: ${propRec.description}` : "";
+        sections.push(`- **${key}** (${String(type ?? "unknown")}, ${req})${description}`);
+      }
+      sections.push("");
+    }
+
+    sections.push("### Full JSON Schema\n");
+    sections.push("```json");
+    sections.push(JSON.stringify(opts.outputSchema, null, 2));
+    sections.push("```\n");
+  }
+
+  return sections.join("\n") + "\n---\n\n" + opts.template;
+}
+
+/** The `## System` lines after the identity, for a run in a sandbox. */
+function renderSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
   sections.push("You execute a specific task inside an isolated, ephemeral container.\n");
 
   sections.push("### Environment");
@@ -278,267 +600,22 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): string {
     );
   }
   sections.push("");
+}
 
-  // --- Communication contract ---
-  // The platform parses ONLY the typed events your tools emit. Plain
-  // assistant text (prose, reasoning, chat-style replies) is never delivered
-  // to the user as a result — it is retained only as a debug execution trace.
-  // Weaker models
-  // default to "here are your results: …" free text, which silently
-  // reaches no one. State the invariant explicitly so every result,
-  // status update, question, or error is routed through a tool call.
-  // Kept tool-agnostic (no opt-in tool names) per the section
-  // contract — which tool to use is taught by each tool's MCP descriptor
-  // `description` (surfaced via `tools/list`), not the prompt.
-  sections.push("### Communication");
+/**
+ * The `## System` lines after the identity, for a run without a sandbox: the timeout is the one
+ * fact of its environment the agent can act on; everything else it reaches through its tools.
+ */
+function renderNoSandboxEnvironment(sections: string[], opts: PlatformPromptOptions): void {
   sections.push(
-    "Anything you write as plain text — outside a tool call — is **never delivered to the user**. " +
-      "The platform may retain it as a debug execution trace for run operators, but it is not a result or user-facing message. " +
-      "The user does not see your prose, your reasoning, or any chat-style reply.\n",
+    "You execute a specific task through your tools only: you have no file system, shell or network access of your own.\n",
   );
-  sections.push(
-    "**The only way to communicate with the user is by calling a tool.** " +
-      "Every result, status update, intermediate finding, question, or error you want the user " +
-      "to receive MUST go through a tool that conveys it. If you would normally end a turn by " +
-      'writing a summary or "here are your results", call the appropriate tool instead. ' +
-      "If no available tool can carry a given piece of information, that information cannot reach " +
-      "the user — do not assume a final text message will be read.\n",
-  );
-  // Batching. Measured on a reference run: 1.24 tool calls per turn,
-  // 84 of 108 turns carrying exactly one, median turn latency 5.3s / p90
-  // 24.1s — serialised independent calls, not model thinking, dominate the
-  // wall clock. Models default to one call per turn unless told otherwise,
-  // and nothing else in the preamble says they may batch. Stays tool-agnostic
-  // per the contract above; this text is paid for on every run.
-  sections.push(
-    "**Batch independent tool calls.** Every turn is a full round trip to the model, so a turn " +
-      "carrying one call costs the same as a turn carrying five: when several calls do not depend " +
-      "on each other's results, issue them together in the same turn — one turn per question, not " +
-      "one turn per file. Only a call whose input comes from a previous call's result has to wait " +
-      "for its own turn.\n",
-  );
-
-  // Tools are advertised to the model via MCP `tools/list` (name +
-  // description + input schema). The prompt deliberately does NOT list
-  // them: a partial/stale in-prompt list would contradict the live tool
-  // set, and the Communication contract above already states the only
-  // platform invariant the model can't infer from `tools/list`. Skills are
-  // not listed either: Pi announces them itself (`<available_skills>`, from
-  // each SKILL.md frontmatter), and a second list could only disagree.
-
-  // --- Integrations ---
-  // The runner has no catalog of its own for these, so this one mirrors
-  // Pi's skills catalog: tools are advertised via MCP `tools/list` under
-  // `{ns}__*`, and `<location>` discloses the integration's
-  // `INTEGRATION.md` for the agent to read on demand.
-  if (opts.integrations && opts.integrations.length > 0) {
-    sections.push("### Integrations");
+  if (opts.timeoutSeconds) {
+    sections.push("### Environment");
     sections.push(
-      "The following integrations are available in this run. Their tools are listed with your other tools, prefixed by the integration's namespace.",
+      `- **Timeout**: You have ${opts.timeoutSeconds} seconds to complete this task. ` +
+        "Work efficiently and output your result promptly.",
     );
-    sections.push(
-      "When an integration lists a `<location>`, read that file with your file-read tool before your first call to that integration's tools. The path is relative to your working directory.\n",
-    );
-    sections.push("<available_integrations>");
-    for (const integ of opts.integrations) {
-      sections.push("  <integration>");
-      sections.push(`    <name>${escapeXml(integ.id)}</name>`);
-      if (integ.description) {
-        sections.push(`    <description>${escapeXml(integ.description)}</description>`);
-      }
-      if (integ.location) {
-        sections.push(`    <location>${escapeXml(integ.location)}</location>`);
-      }
-      sections.push("  </integration>");
-    }
-    sections.push("</available_integrations>\n");
-  }
-  if (opts.unavailableIntegrations && opts.unavailableIntegrations.length > 0) {
-    sections.push("## Unavailable Integrations\n");
-    sections.push(
-      "The following integrations declared by this agent are not available in this run:\n",
-    );
-    for (const entry of opts.unavailableIntegrations) {
-      sections.push(`- **${entry.id}**: ${entry.reason}`);
-    }
-    sections.push(
-      "\nNever present data or results as coming from these integrations. " +
-        "If the task needs them, report them as unavailable in this run.\n",
-    );
-  }
-
-  // --- User input ---
-  const inputProps = opts.inputSchema?.properties;
-  const inputRequired = opts.inputSchema?.required ?? [];
-  const nonFileInputEntries = Object.entries(input).filter(([key]) => {
-    const prop = inputProps?.[key];
-    return prop ? !isFileField(prop) : true;
-  });
-
-  if (nonFileInputEntries.length > 0 || (inputProps && Object.keys(inputProps).length > 0)) {
-    sections.push("## User Input\n");
-    if (inputProps) {
-      for (const [key, prop] of Object.entries(inputProps)) {
-        if (isFileField(prop)) continue;
-        const req = inputRequired.includes(key) ? "required" : "optional";
-        const value = input[key];
-        const valueStr = value !== undefined ? ` — ${inlineCode(jsonText(value))}` : "";
-        const propRec = (prop as Record<string, unknown>) ?? {};
-        const type = propRec.type;
-        const description = typeof propRec.description === "string" ? propRec.description : "";
-        sections.push(
-          `- **${key}** (${String(type ?? "unknown")}, ${req}): ${description}${valueStr}`,
-        );
-      }
-    } else {
-      for (const [key, value] of nonFileInputEntries) {
-        if (value === undefined) continue;
-        sections.push(`- **${key}**: ${jsonText(value)}`);
-      }
-    }
     sections.push("");
   }
-
-  // --- Input files ---
-  // Neutral wording on purpose: a file reaching a run is not necessarily an
-  // upload from a human — it can be a sibling run's deliverable mounted by
-  // reference (`context_files`). Saying "uploaded" would be wrong there.
-  if (opts.uploads && opts.uploads.length > 0) {
-    sections.push("## Files\n");
-    sections.push("The following files are available on the local filesystem:\n");
-    for (const file of opts.uploads) {
-      sections.push(
-        `- **${file.name}** (${file.type || "unknown"}, ${formatFileSize(file.size)}) → \`${file.path}\``,
-      );
-    }
-    sections.push("\nRead the files directly from the filesystem (paths are relative to cwd).\n");
-  }
-
-  // --- Checkpoint ---
-  // Data-only section: renders the snapshot from the prior run when one
-  // exists. How to update it (or whether the agent can at all) is
-  // determined by which tools are loaded — the relevant tool's MCP
-  // descriptor `description` (e.g. `pin`, surfaced via `tools/list`)
-  // carries the call instructions. With no such tool the snapshot is
-  // implicit read-only carry-over.
-  if (context.checkpoint !== undefined && context.checkpoint !== null) {
-    sections.push("## Checkpoint\n");
-    sections.push(
-      "This agent supports stateful operation across runs. " +
-        "Your most recent run left the following checkpoint:\n",
-    );
-    sections.push("```json");
-    sections.push(JSON.stringify(context.checkpoint, null, 2));
-    sections.push("```\n");
-    sections.push(
-      "Use this checkpoint to resume work, avoid reprocessing data, or build on previous results.\n",
-    );
-  }
-
-  // --- Pinned Slots (named, non-checkpoint) ---
-  // Data-only section: dumps named pinned slots (any key other than
-  // "checkpoint") so they are visible on every run. Update instructions
-  // belong to the tool that owns the slot semantics (the `pin` tool's
-  // MCP descriptor `description`) and are surfaced via `tools/list`.
-  if (context.pinnedSlots && Object.keys(context.pinnedSlots).length > 0) {
-    sections.push("## Pinned Slots\n");
-    sections.push("Named pinned slots (always visible across runs):\n");
-    // Sort keys for deterministic output (snapshot-friendly).
-    for (const key of Object.keys(context.pinnedSlots).sort()) {
-      const value = context.pinnedSlots[key];
-      // Plain strings render as-is for readability; structured values get a
-      // fenced JSON block so the agent can parse them unambiguously.
-      if (typeof value === "string") {
-        sections.push(`### ${key}`, value, "");
-      } else {
-        sections.push(`### ${key}`, "```json", JSON.stringify(value, null, 2), "```", "");
-      }
-    }
-  }
-
-  // --- Memory ---
-  // Data-only section: dumps the agent's pinned memory list (working
-  // set, tier 1). The archive tier is reachable via tool calls — those
-  // instructions live in each tool's MCP descriptor `description` (the
-  // `@appstrate/platform` tools `note` for writes, `recall_memory` for
-  // searches, surfaced via `tools/list`). Section omitted when no
-  // memories are pinned.
-  if (context.memories && context.memories.length > 0) {
-    sections.push("## Memory\n");
-    sections.push("Pinned memories (always visible across runs):\n");
-    for (const mem of context.memories) {
-      const date = mem.createdAt ? ` (${new Date(mem.createdAt).toISOString()})` : "";
-      sections.push(`- ${mem.content}${date}`);
-    }
-    sections.push("");
-  }
-
-  // --- Deliverables (platform-managed, opt-in) ---
-  // One concise line so the agent knows where to place anything it produces
-  // for the user; the platform sweeps `./outputs/` at finalize and publishes
-  // each file as a durable run file. Rendered here — before the raw prompt
-  // (and before Output Format) — so the raw user prompt stays strictly last.
-  if (opts.deliverables) {
-    sections.push("## Deliverables\n");
-    sections.push(
-      "Write any file you produce for the user (generated documents, exports, data files) " +
-        "under `./outputs/` — everything there is published automatically as a downloadable " +
-        "file when the run ends. Hidden files (dotfiles, and anything under a hidden " +
-        "directory) are ignored by this automatic publish. Give every deliverable a concise, " +
-        "descriptive, task-specific kebab-case filename in the user's language, including enough " +
-        "subject or scope to remain understandable outside this run (for example, " +
-        "`./outputs/analyse-concurrents-restaurants-lyon.md`). Never use context-free names such " +
-        `as ${CONTEXT_FREE_FILENAMES_PHRASE}. If the user ` +
-        "expects a written report or summary without specifying a format, use markdown with such " +
-        "a descriptive filename.\n",
-    );
-  }
-
-  // --- Output format ---
-  // Rendered LAST so the constraint is freshly in the LLM's context when
-  // it reads the agent task prompt below. See `outputSchema` docstring
-  // for why this duplicates the tool-level schema.
-  if (opts.outputSchema) {
-    sections.push("## Output Format\n");
-    sections.push(
-      "You MUST call the `output` tool **exactly once**, as your FINAL action, " +
-        "with a `data` parameter that satisfies the JSON Schema below. " +
-        "Provide ALL required fields in that single call — do not probe " +
-        "with `output({})` first, and do not split the payload across " +
-        "multiple calls. A successful `output` call ends the run immediately: " +
-        "finish all other work before calling it, and do not plan any message " +
-        "or step after it.\n",
-    );
-
-    const required = Array.isArray(opts.outputSchema.required)
-      ? (opts.outputSchema.required as readonly unknown[]).filter(
-          (v): v is string => typeof v === "string",
-        )
-      : [];
-    const props = opts.outputSchema.properties;
-    if (
-      props &&
-      typeof props === "object" &&
-      !Array.isArray(props) &&
-      Object.keys(props).length > 0
-    ) {
-      sections.push("### Required shape\n");
-      for (const [key, prop] of Object.entries(props as Record<string, unknown>)) {
-        const propRec = (prop as Record<string, unknown>) ?? {};
-        const type = propRec.type;
-        const req = required.includes(key) ? "required" : "optional";
-        const description =
-          typeof propRec.description === "string" ? `: ${propRec.description}` : "";
-        sections.push(`- **${key}** (${String(type ?? "unknown")}, ${req})${description}`);
-      }
-      sections.push("");
-    }
-
-    sections.push("### Full JSON Schema\n");
-    sections.push("```json");
-    sections.push(JSON.stringify(opts.outputSchema, null, 2));
-    sections.push("```\n");
-  }
-
-  return sections.join("\n") + "\n---\n\n" + opts.template;
 }

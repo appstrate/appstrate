@@ -72,6 +72,7 @@ import {
   integrationSpawnSpecSchema,
   integrationSpawnSpecsSchema,
   OBSERVED_TOOLS_MAX_COUNT,
+  REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
   type IntegrationSpawnSpec,
   type UnavailableTool,
 } from "@appstrate/core/sidecar-types";
@@ -121,7 +122,7 @@ import {
   type RuntimeAdapterRunContext,
   type RuntimeEgressContext,
 } from "./integration-runtime-adapter.ts";
-import { scrubSecretMaterial, truncateForScrub } from "./redact.ts";
+import { scrubSecretMaterial, truncateForScrub } from "@appstrate/mcp-transport";
 // Side-effect imports — each adapter module registers itself on load.
 // New adapters (firecracker, podman, …) plug in with one more import here.
 import "./integration-runtime-adapter-docker.ts";
@@ -481,10 +482,6 @@ async function defaultCreateSseClient(
   return wrapClient(client, transport, toolTimeoutMsFromEnv());
 }
 
-// Provisioning waits for a newly scheduled remote workload. The interactive CLI uses a
-// shorter 10 s budget and spends it on a single connection plus listing.
-const REMOTE_PROVISION_TIMEOUT_MS = 30_000;
-
 /** A refusal the credential closure of a remote MCP server authored itself: safe to relay. */
 class RemoteCredentialRefusal extends Error {
   override readonly name = "RemoteCredentialRefusal";
@@ -616,7 +613,7 @@ async function connectStreamableHttp(
       era,
       onWarning: (message, data) =>
         logger.warn(message, { integrationId: spec.integrationId, ...data }),
-      retry: { deadlineMs: deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS },
+      retry: { deadlineMs: deps.connectDeadlineMs ?? REMOTE_INTEGRATION_CONNECT_DEADLINE_MS },
       ...(toolTimeoutMs !== undefined ? { defaultTimeoutMs: toolTimeoutMs } : {}),
     }),
     originForLog(endpoint) ?? "<unparseable>",
@@ -855,7 +852,9 @@ export async function connectRemoteHttpIntegration(
             createSseClient(serverUrl, {
               fetch: customFetch,
               clientInfo,
-              signal: AbortSignal.timeout(deps.connectDeadlineMs ?? REMOTE_PROVISION_TIMEOUT_MS),
+              signal: AbortSignal.timeout(
+                deps.connectDeadlineMs ?? REMOTE_INTEGRATION_CONNECT_DEADLINE_MS,
+              ),
             }),
             origin,
           )
@@ -1987,7 +1986,9 @@ export async function bootIntegrations(
             authKey,
             listBudgetMs: Math.max(
               0,
-              Math.floor(REMOTE_PROVISION_TIMEOUT_MS - (performance.now() - connectStart)),
+              Math.floor(
+                REMOTE_INTEGRATION_CONNECT_DEADLINE_MS - (performance.now() - connectStart),
+              ),
             ),
           },
         });

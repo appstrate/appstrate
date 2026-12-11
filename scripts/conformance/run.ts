@@ -16,6 +16,8 @@
  *   - all             — every check including auth-liveness.
  *
  * Runtime-bound integrations (`@appstrate/platform`) get no live probe on any tier (summary line).
+ * The run's workspace provider (`@appstrate/sandbox`) is probed with the runner's SDK resolvable
+ * from the repo's pin (summary line; `local-server-probe.ts`).
  *
  * Static manifest validation (scope_catalog ↔ required_scopes, schema, drift)
  * is already enforced by `build:system-packages:check`; the harness does not
@@ -24,7 +26,7 @@
 
 import { join } from "node:path";
 import { loadClassified } from "./load.ts";
-import { checkMcpLocalParity } from "./mcp-local-parity.ts";
+import { checkMcpLocalParity, probeOptions } from "./mcp-local-parity.ts";
 import { checkMcpRemoteParity } from "./remote-parity.ts";
 import { checkAuthLiveness } from "./auth-live.ts";
 import { checkOAuthMetadata } from "./oauth-metadata.ts";
@@ -94,8 +96,10 @@ async function main(): Promise<void> {
   // in the summary so the gap is visible rather than silent.
   const unprobed: string[] = [];
   const runtimeBound: string[] = [];
+  const runnerSdk: string[] = [];
   for (const { entry, klass } of selected) {
     if (klass === "integration-local") {
+      if (probeOptions(entry.manifest).runnerSdk) runnerSdk.push(entry.packageId);
       findings.push(...(await checkMcpLocalParity(entry)));
     } else if (klass === "mcp-remote" && runRemote) {
       findings.push(...(await checkMcpRemoteParity(entry, { snapshotDir: args.snapshotOut })));
@@ -153,6 +157,11 @@ async function main(): Promise<void> {
   if (runtimeBound.length > 0) {
     console.log(
       `[conformance] runtime-bound, no live probe (tools served by the runtime): ${runtimeBound.sort().join(", ")}`,
+    );
+  }
+  if (runnerSdk.length > 0) {
+    console.log(
+      `[conformance] probed with the runner's SDK (the repo's pinned copy), not their archive alone: ${runnerSdk.sort().join(", ")}`,
     );
   }
   if (runRemote && unprobed.length > 0) {

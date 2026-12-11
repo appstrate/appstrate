@@ -907,6 +907,7 @@ export async function createFailedRun(
   });
 }
 
+/** Whether a row was written: a flip to an active status writes nothing on a finished run. */
 export async function updateRun(
   scope: SpaceScope,
   id: string,
@@ -915,7 +916,7 @@ export async function updateRun(
     tokenUsage?: Record<string, unknown>;
   },
   executor: Db = db,
-): Promise<void> {
+): Promise<boolean> {
   const set: Record<string, unknown> = {};
 
   if (updates.status !== undefined) set.status = updates.status;
@@ -935,7 +936,7 @@ export async function updateRun(
     extra.push(inArray(runs.status, [...activeRunStatusValues]));
   }
 
-  await executor
+  const written = await executor
     .update(runs)
     .set(set)
     .where(
@@ -944,7 +945,9 @@ export async function updateRun(
         spaceId: scope.spaceId,
         extra,
       }),
-    );
+    )
+    .returning({ id: runs.id });
+  return written.length > 0;
 }
 
 /**

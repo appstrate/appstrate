@@ -53,6 +53,7 @@ import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
 import type { FileReference } from "./run-launcher/types.ts";
 import { preflightGateApiError, runPreflightGates } from "./run-preflight-gates.ts";
+import { skillScriptWarnings } from "./skill-scripts-warning.ts";
 import type { RunSize } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { runWithSpan } from "@appstrate/core/telemetry";
@@ -216,6 +217,11 @@ export async function resolveRunPreflight(params: {
   connectOffers?: ConnectOfferPolicy | null;
   /** Request paths only, like `connectOffers`: forwarded to readiness verbatim. */
   launchSpaces?: LaunchSpacesLookup;
+  /**
+   * The run executes on a remote runner (`POST /api/runs/remote`), which has a workspace of its
+   * own: no `skill_scripts_need_sandbox`.
+   */
+  remoteRunner?: true;
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
 
@@ -268,7 +274,7 @@ export async function resolveRunPreflight(params: {
     manifestCache: params.manifestCache,
   });
 
-  return validateAgentReadiness({
+  const warnings = await validateAgentReadiness({
     agent,
     versionRef: params.versionRef,
     orgId,
@@ -279,6 +285,16 @@ export async function resolveRunPreflight(params: {
     ...(params.connectOffers ? { connectOffers: params.connectOffers } : {}),
     ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
   });
+  if (params.remoteRunner) return warnings;
+  return [
+    ...warnings,
+    ...(await skillScriptWarnings({
+      agentManifest: agent.manifest as Record<string, unknown>,
+      orgId,
+      dependencyOverrides: params.dependencyOverrides ?? null,
+      manifestCache,
+    })),
+  ];
 }
 
 /** The manifest memo seeded with the pinned integration manifests — see `resolveRunPreflight`. */
@@ -724,7 +740,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     runId,
     "progress",
     "progress",
-    "run created · starting containers",
+    "run created",
     { platform: true },
     "info",
   ).catch((err) => {

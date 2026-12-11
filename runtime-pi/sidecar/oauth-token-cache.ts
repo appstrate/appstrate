@@ -6,7 +6,7 @@
  * Backs the OAuth code path (cf. SPEC §5.2): the sidecar polls
  * `GET /internal/oauth-token/:credentialId` on the platform API to
  * obtain a fresh access token, then caches the result for
- * {@link CACHE_TTL_MS}. Only the token is consumed here — the swap path
+ * {@link OAUTH_TOKEN_REREAD_MS}. Only the token is consumed here — the swap path
  * sets no provider headers (pi-ai emits those inside the container). The
  * platform's read endpoint already
  * proactively refreshes whenever the token is within
@@ -16,13 +16,17 @@
  * Two layers of deduplication:
  *
  *   - **Cache**: an in-memory `Map<credentialId, CachedToken>` that
- *     answers most reads in O(1). Entries are valid for {@link CACHE_TTL_MS}.
+ *     answers most reads in O(1). Entries are valid for {@link OAUTH_TOKEN_REREAD_MS}.
  *   - **Singleflight**: a parallel `Map<credentialId, Promise>` that
  *     coalesces concurrent in-flight fetches. 50 simultaneous LLM
  *     requests with a stale token yield exactly 1 platform fetch.
  */
 
-import type { OAuthTokenResponse } from "@appstrate/core/sidecar-types";
+import {
+  OAUTH_TOKEN_REREAD_MS,
+  isDeadOAuthCredentialStatus,
+  type OAuthTokenResponse,
+} from "@appstrate/core/sidecar-types";
 
 export interface CachedToken {
   accessToken: string;
@@ -39,8 +43,6 @@ export class NeedsReconnectionError extends Error {
     this.name = "NeedsReconnectionError";
   }
 }
-
-export const CACHE_TTL_MS = 30_000;
 
 interface OAuthTokenCacheDeps {
   /**
@@ -123,7 +125,7 @@ export class OAuthTokenCache {
 
   private isFresh(entry: CachedToken): boolean {
     const now = Date.now();
-    if (now - entry.fetchedAt >= CACHE_TTL_MS) return false;
+    if (now - entry.fetchedAt >= OAUTH_TOKEN_REREAD_MS) return false;
     if (entry.expiresAt === null) return false;
     // Belt-and-suspenders: don't serve an expired token even if it's
     // within the cache TTL window. The platform's read endpoint refreshes
@@ -175,7 +177,7 @@ export class OAuthTokenCache {
     res: Response,
     credentialId: string,
   ): Promise<OAuthTokenResponse> {
-    if (res.status === 410) {
+    if (isDeadOAuthCredentialStatus(res.status)) {
       throw new NeedsReconnectionError(credentialId);
     }
     if (!res.ok) {

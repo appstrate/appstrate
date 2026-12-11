@@ -10,6 +10,7 @@ import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { runPlatformContainer } from "./pi.ts";
 import type { PlatformContainerResult } from "./pi.ts";
+import { runAgentInProcess, type InProcessRunDeps } from "./in-process.ts";
 import type { RunOrchestrator } from "../orchestrator/index.ts";
 import { trackRun, untrackRun } from "../run-tracker.ts";
 import { emitEvent } from "../../lib/modules/module-loader.ts";
@@ -46,6 +47,17 @@ export interface ExecuteAgentInBackgroundInput {
    * Tests inject `0` to exercise the net at the budget itself.
    */
   timeoutBootGraceMs?: number;
+  /** Test seams of the in-process executor; production leaves this unset. */
+  inProcess?: InProcessRunDeps;
+}
+
+/**
+ * TRANSITIONAL — phase 3 deletes this rule with the container path. A run whose plan starts an
+ * integration with a local source needs the container its runner spawns beside; any other run
+ * executes its loop in this process.
+ */
+export function runsInProcess(plan: Pick<AppstrateRunPlan, "integrations">): boolean {
+  return !(plan.integrations ?? []).some((spec) => spec.sourceKind === "local");
 }
 
 /**
@@ -101,33 +113,32 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   const { signal } = controller;
   const packageEphemeral = isInlineShadowPackageId(agent.id);
 
-  try {
-    // Status flip — pending → running — is the ONE lifecycle transition
-    // the platform still owns (the container can't authoritatively
-    // announce itself running because it doesn't know when the server
-    // actually accepted its first event). Everything terminal flows
-    // through finalizeRun.
-    await updateRun(scope, runId, { status: "running" });
-    // Platform-owned latency contribution before the container takes over:
-    // entry → running flip. The subsequent container-spawn cost is captured
-    // by `recordContainerSpawn` inside `runPlatformContainer`.
+  // pending → running is the ONE lifecycle transition the platform still owns (the runner
+  // cannot announce itself running: it does not know when the server accepted its first
+  // event). Everything terminal flows through finalizeRun. False when the flip wrote nothing
+  // (a cancel or the watchdog finalised the run first): nothing is announced, and the caller
+  // starts no workload.
+  const start = async (breadcrumb: string): Promise<boolean> => {
+    if (!(await updateRun(scope, runId, { status: "running" }))) {
+      logger.info("run finalised before its flip to running — not started", { runId });
+      return false;
+    }
+    // Platform-owned latency before the runner takes over: entry → running flip.
     logger.info("run spawn timings", { runId, flipMs: Date.now() - startTime });
-    // Second platform breadcrumb — the run is flipped to running and we are
-    // about to provision the isolation boundary + spawn the sidecar/agent
-    // containers (that work happens inside `runPlatformContainer`, below).
-    // Streams live over the same run_logs pg_notify → SSE path. Best-effort:
-    // a failed breadcrumb must never fail the run.
+    // Streams live over the run_logs pg_notify → SSE path. Best-effort: a failed breadcrumb
+    // must never fail the run.
     void appendRunLog(
       scope,
       runId,
       "progress",
       "progress",
-      "containers starting",
+      breadcrumb,
       { platform: true },
       "info",
     ).catch((err) => {
-      logger.warn("failed to append platform progress log (containers starting)", {
+      logger.warn("failed to append platform progress log", {
         runId,
+        breadcrumb,
         error: getErrorMessage(err),
       });
     });
@@ -141,47 +152,64 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       ...(modelSource ? { modelSource } : {}),
       ...(input.integrationsUnbound ? { integrationsUnbound: input.integrationsUnbound } : {}),
     });
+    return true;
+  };
+  const timeoutGrace =
+    input.timeoutBootGraceMs !== undefined ? { timeoutBootGraceMs: input.timeoutBootGraceMs } : {};
 
-    const runPlan: AppstrateRunPlan = {
-      ...plan,
-      agentPackage: agentPackage ?? undefined,
-    };
-
+  try {
     let lifecycle: PlatformContainerResult;
     try {
-      lifecycle = await runPlatformContainer({
-        runId,
-        context,
-        plan: runPlan,
-        sinkCredentials,
-        signal,
-        ...(input.orchestrator ? { orchestrator: input.orchestrator } : {}),
-        ...(input.timeoutBootGraceMs !== undefined
-          ? { timeoutBootGraceMs: input.timeoutBootGraceMs }
-          : {}),
-      });
+      if (runsInProcess(plan)) {
+        // The run flips to running once it holds a slot of the run gate.
+        lifecycle = await runAgentInProcess({
+          runId,
+          orgId,
+          spaceId,
+          context,
+          plan,
+          signal,
+          start: () => start("loop starting"),
+          ...timeoutGrace,
+          ...(input.inProcess ? { deps: input.inProcess } : {}),
+        });
+      } else {
+        // The containers are provisioned and spawned inside `runPlatformContainer`, which
+        // records their spawn cost itself.
+        if (!(await start("containers starting"))) return;
+        lifecycle = await runPlatformContainer({
+          runId,
+          context,
+          plan: { ...plan, agentPackage: agentPackage ?? undefined },
+          sinkCredentials,
+          signal,
+          ...(input.orchestrator ? { orchestrator: input.orchestrator } : {}),
+          ...timeoutGrace,
+        });
+      }
     } catch (err) {
-      // Orchestrator-level failure (Docker unreachable, image missing, ...)
-      // before the container even exited. On an aborted signal the aborter
-      // owns the terminal — we only synthesise a terminal failure here for
-      // genuine infrastructure errors.
+      // An infrastructure failure (Docker unreachable, image missing, a required integration
+      // that did not start, ...) before the runner finished. On an aborted signal the aborter
+      // owns the terminal — we only synthesise a terminal failure for genuine errors.
       if (signal.aborted) return;
+      // The stack stays in this process's log: a run's error is read by its tenant.
       const message = getErrorMessage(err);
-      logger.error("runPlatformContainer threw — synthesising failed terminal", {
+      logger.error("run executor threw — synthesising failed terminal", {
         runId,
         error: message,
+        stack: err instanceof Error ? err.stack : undefined,
       });
       await synthesiseFinalize(runId, {
         status: "failed",
-        error: { message, stack: err instanceof Error ? err.stack : undefined },
+        error: { message },
         durationMs: Date.now() - startTime,
       });
       return;
     }
 
-    // Container exited normally. If it finalised itself over HTTP, our
-    // synthesis is a CAS no-op. If it didn't (crash, timeout), we fill in
-    // the terminal state the platform observed — except on an aborted stop.
+    // The runner ended. If it finalised itself, our synthesis is a CAS no-op. If it didn't
+    // (crash, timeout), we fill in the terminal state the platform observed — except on an
+    // aborted stop.
     if (lifecycle.stopRequested) {
       // Aborted: the aborter owns the terminal — the cancel route writes
       // `cancelled`, the stall watchdog `failed`. Nothing to do here.
@@ -219,10 +247,14 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   } catch (err) {
     if (signal.aborted) return;
     const message = err instanceof Error ? err.message : "Unknown error";
-    logger.error("Unhandled error in executeAgentInBackground", { runId, error: message });
+    logger.error("Unhandled error in executeAgentInBackground", {
+      runId,
+      error: message,
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     await synthesiseFinalize(runId, {
       status: "failed",
-      error: { message, stack: err instanceof Error ? err.stack : undefined },
+      error: { message },
       durationMs: Date.now() - startTime,
     });
   } finally {

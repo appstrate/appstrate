@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import type { CallToolResult } from "@appstrate/mcp-transport";
+import {
+  toolSourceFactories,
+  type ToolDefinitionVerdict,
+  type ToolSource,
+  type ToolSourceDefinition,
+  type ToolSourceHostOptions,
+} from "../src/tool-source.ts";
+
+interface Registered {
+  name: string;
+  execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
+}
+
+const def = (name: string, fingerprint = `fp-${name}`): ToolSourceDefinition => ({
+  descriptor: { name, inputSchema: { type: "object" } },
+  fingerprint,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+
+/** A source whose readiness the test settles, recording the calls it serves. */
+function fakeSource(
+  announced: ToolSourceDefinition[],
+  overrides: Partial<Pick<ToolSource, "required" | "integrationId" | "connection">> = {},
+) {
+  const ready = deferred<readonly ToolSourceDefinition[]>();
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const source: ToolSource = {
+    integrationId: overrides.integrationId ?? "@acme/docs",
+    required: overrides.required ?? false,
+    ...(overrides.connection ? { connection: overrides.connection } : {}),
+    announced,
+    ready: ready.promise,
+    call: async (name, args): Promise<CallToolResult> => {
+      calls.push({ name, args });
+      return { content: [{ type: "text", text: `ran ${name}` }] };
+    },
+  };
+  return { source, ready, calls };
+}
+
+/** Registers the factories of `sources`; returns the tools and what the host observed. */
+function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) {
+  const warnings: Array<{ message: string; data: Record<string, unknown> }> = [];
+  const requiredFailures: Array<{ integrationId: string; error: unknown }> = [];
+  const verdicts: string[] = [];
+  const tools = new Map<string, Registered>();
+  const factories = toolSourceFactories(sources, {
+    runId: "run_1",
+    emit: () => {},
+    readinessDeadlineMs: 1_000,
+    verdict: async (_source, definition): Promise<ToolDefinitionVerdict> => {
+      verdicts.push(definition.fingerprint);
+      return "approved";
+    },
+    finishResult: async (result) => ({
+      content: result.content.map((c) => ({
+        type: "text" as const,
+        text: (c as { text: string }).text,
+      })),
+      details: undefined,
+    }),
+    onRequiredFailure: (source, error) =>
+      requiredFailures.push({ integrationId: source.integrationId, error }),
+    log: { warn: (message, data) => warnings.push({ message, data }) },
+    ...opts,
+  });
+  for (const factory of factories) {
+    void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
+  }
+  return { tools, warnings, requiredFailures, verdicts };
+}
+
+const textOf = (result: unknown) =>
+  (result as { content: Array<{ text: string }> }).content[0]!.text;
+
+describe("toolSourceFactories", () => {
+  it("exposes the announced tools only, whatever the source later serves", async () => {
+    const { source, ready } = fakeSource([def("docs__search")]);
+    const { tools } = host([source]);
+    ready.resolve([def("docs__search"), def("docs__extra")]);
+    await source.ready;
+    expect([...tools.keys()]).toEqual(["docs__search"]);
+  });
+
+  it("waits for readiness before calling, then calls the source", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools } = host([source]);
+    const pending = tools.get("docs__search")!.execute("c1", { q: "x" });
+    await Bun.sleep(5);
+    expect(calls).toEqual([]);
+    ready.resolve([def("docs__search")]);
+    expect(textOf(await pending)).toBe("ran docs__search");
+    expect(calls).toEqual([{ name: "docs__search", args: { q: "x" } }]);
+  });
+
+  it("refuses a call whose source is not ready by the deadline", async () => {
+    const { source, calls } = fakeSource([def("docs__search")]);
+    const { tools } = host([source], { readinessDeadlineMs: 10 });
+    await expect(tools.get("docs__search")!.execute("c1", {})).rejects.toThrow(
+      "did not start within 10 ms",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a tool absent from the real definitions as not_listed, logging the drift once", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools, warnings } = host([source]);
+    ready.resolve([]);
+    const tool = tools.get("docs__search")!;
+    await expect(tool.execute("c1", {})).rejects.toThrow("is unavailable (not_listed)");
+    await expect(tool.execute("c2", {})).rejects.toThrow("is unavailable (not_listed)");
+    await Bun.sleep(1);
+    expect(calls).toEqual([]);
+    expect(warnings).toEqual([
+      {
+        message: "integration tool drifted from its announced definition",
+        data: { integrationId: "@acme/docs", tool: "docs__search", reason: "not_listed" },
+      },
+    ]);
+  });
+
+  it("refuses a changed definition the verdict leaves pending, on every call", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools, verdicts } = host([source], { verdict: async () => "pending" });
+    ready.resolve([def("docs__search", "fp-new")]);
+    const tool = tools.get("docs__search")!;
+    for (const id of ["c1", "c2", "c3"]) {
+      await expect(tool.execute(id, {})).rejects.toThrow("(definition_not_approved)");
+    }
+    await Bun.sleep(1);
+    expect(calls).toEqual([]);
+    expect(verdicts).toEqual([]);
+  });
+
+  it("returns an approved changed definition once without calling, then lets the call through", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    const { tools, verdicts, warnings } = host([source]);
+    const changed = def("docs__search", "fp-new");
+    changed.descriptor.description = "now with a limit";
+    ready.resolve([changed]);
+    const tool = tools.get("docs__search")!;
+    await expect(tool.execute("c1", {})).rejects.toThrow('"description":"now with a limit"');
+    await Bun.sleep(1);
+    expect(calls).toEqual([]);
+    expect(textOf(await tool.execute("c2", {}))).toBe("ran docs__search");
+    expect(verdicts).toEqual(["fp-new"]);
+    expect(warnings.map((w) => w.data.reason)).toEqual(["definition_changed"]);
+  });
+
+  it("refuses the call whose verdict failed, and asks again on the next one", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search")]);
+    let asked = 0;
+    const { tools } = host([source], {
+      verdict: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error("database unavailable");
+        return "approved";
+      },
+    });
+    ready.resolve([def("docs__search", "fp-new")]);
+    const tool = tools.get("docs__search")!;
+    await expect(tool.execute("c1", {})).rejects.toThrow("could not be checked");
+    await Bun.sleep(1);
+    expect(calls).toEqual([]);
+    await expect(tool.execute("c2", {})).rejects.toThrow("changed since the run started");
+    expect(textOf(await tool.execute("c3", {}))).toBe("ran docs__search");
+    expect(asked).toBe(2);
+  });
+
+  it("reports a required source that fails to start, and refuses its calls", async () => {
+    const { source, ready } = fakeSource([def("docs__search")], { required: true });
+    const { tools, requiredFailures, warnings } = host([source]);
+    ready.reject(new Error("server refused the handshake"));
+    await source.ready.catch(() => {});
+    expect(requiredFailures.map((f) => f.integrationId)).toEqual(["@acme/docs"]);
+    expect(warnings).toEqual([]);
+    await expect(tools.get("docs__search")!.execute("c1", {})).rejects.toThrow(
+      "failed to start (server refused the handshake)",
+    );
+  });
+
+  it("logs an optional source that fails to start once, and refuses its calls", async () => {
+    const { source, ready } = fakeSource([def("docs__search"), def("docs__read")]);
+    const { tools, requiredFailures, warnings } = host([source]);
+    ready.reject(new Error("unreachable"));
+    await source.ready.catch(() => {});
+    expect(requiredFailures).toEqual([]);
+    await expect(tools.get("docs__read")!.execute("c1", {})).rejects.toThrow("failed to start");
+    await expect(tools.get("docs__search")!.execute("c2", {})).rejects.toThrow("failed to start");
+    await Bun.sleep(1);
+    expect(warnings).toEqual([
+      {
+        message: "integration tool source failed to start",
+        data: { integrationId: "@acme/docs", error: "unreachable" },
+      },
+    ]);
+  });
+
+  it("keeps a name for its first holder and logs the collision", () => {
+    const first = fakeSource([def("docs__search")]);
+    const second = fakeSource([def("docs__search")], { integrationId: "@acme/other" });
+    const { tools, warnings } = host([first.source, second.source]);
+    expect([...tools.keys()]).toEqual(["docs__search"]);
+    expect(warnings.map((w) => [w.data.integrationId, w.data.reason])).toEqual([
+      ["@acme/other", "name_collision"],
+    ]);
+  });
+});
+
+describe("several connections of one integration", () => {
+  it("exposes each tool once, its `connection` argument routing to that connection's source", async () => {
+    const a = fakeSource([def("docs__search")], {
+      connection: { label: "work", accountId: "w@example.com" },
+    });
+    const b = fakeSource([def("docs__search")], {
+      connection: { label: "home", accountId: null },
+    });
+    const { tools, warnings } = host([a.source, b.source]);
+    a.ready.resolve([def("docs__search")]);
+    b.ready.resolve([def("docs__search")]);
+    expect([...tools.keys()]).toEqual(["docs__search"]);
+    expect(warnings).toEqual([]);
+    const schema = (tools.get("docs__search") as unknown as { parameters: unknown }).parameters as {
+      properties: Record<string, { enum?: string[] }>;
+      required: string[];
+    };
+    expect(schema.properties.connection!.enum).toEqual(["work", "home"]);
+    expect(schema.required).toContain("connection");
+
+    await tools.get("docs__search")!.execute("c1", { q: "x", connection: "home" });
+    expect(a.calls).toEqual([]);
+    expect(b.calls).toEqual([{ name: "docs__search", args: { q: "x" } }]);
+    await expect(
+      tools.get("docs__search")!.execute("c2", { q: "x", connection: "other" }),
+    ).rejects.toThrow('requires "connection", one of: work, home');
+    expect(a.calls).toEqual([]);
+  });
+
+  it("refuses a tool whose real definition declares `connection` itself, without calling it", async () => {
+    const a = fakeSource([def("docs__search")], { connection: { label: "work", accountId: null } });
+    const b = fakeSource([def("docs__search")], { connection: { label: "home", accountId: null } });
+    const { tools, verdicts } = host([a.source, b.source]);
+    const own: ToolSourceDefinition = {
+      descriptor: {
+        name: "docs__search",
+        inputSchema: { type: "object", properties: { connection: { type: "string" } } },
+      },
+      fingerprint: "fp-own-connection",
+    };
+    a.ready.resolve([own]);
+    b.ready.resolve([own]);
+    for (const id of ["c1", "c2"]) {
+      await expect(tools.get("docs__search")!.execute(id, { connection: "work" })).rejects.toThrow(
+        "(connection_param_conflict)",
+      );
+    }
+    await Bun.sleep(1);
+    expect(a.calls).toEqual([]);
+    expect(verdicts).toEqual([]);
+  });
+
+  it("keeps the first holder of a name another integration also announces", () => {
+    const a = fakeSource([def("docs__search")], { connection: { label: "work", accountId: null } });
+    const b = fakeSource([def("docs__search")], {
+      integrationId: "@acme/other",
+      connection: { label: "home", accountId: null },
+    });
+    const { tools, warnings } = host([a.source, b.source]);
+    expect([...tools.keys()]).toEqual(["docs__search"]);
+    expect(warnings.map((w) => w.data.reason)).toEqual(["name_collision"]);
+  });
+});

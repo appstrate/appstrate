@@ -1288,6 +1288,13 @@ describe("Me API (/api/me)", () => {
         await seedActive("@ctx/keyed", { auths: { k: { type: "api_key" } } });
         // Runtime-bound: the platform wires it into runs, nobody picks it.
         await seedActive("@ctx/bound", { _meta: { "dev.appstrate/platform": {} } });
+        // The run's workspace (a sandbox): part of every run, nobody picks or connects it.
+        await seedActive("@ctx/box", {
+          _meta: {
+            "dev.appstrate/workspace": { mount: "/workspace", access: "rw" },
+            "dev.appstrate/runner": { sized: true },
+          },
+        });
         // Declares no auths but is switched off here.
         await seedPackage({
           id: "@ctx/open-off",

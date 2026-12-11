@@ -13,6 +13,7 @@ import { agentSettingsHref } from "../lib/settings-section-href";
 import {
   isViewersLaunch,
   launchWarningsToast,
+  skillScriptsToast,
   warnedIntegrationIds,
   type LaunchTarget,
   type LaunchWarning,
@@ -20,7 +21,7 @@ import {
 
 /**
  * Toasts which integrations a launch or schedule write starts without, once their names are
- * known (fire-and-forget). "Connecter" opens the agent's Paramètres › Connexions, whose pickers
+ * known (fire-and-forget), and which skills' scripts its runs cannot execute. "Connecter" opens the agent's Paramètres › Connexions, whose pickers
  * hold the VIEWER's connections: offered only when the run is theirs.
  */
 export function useLaunchWarningsToast() {
@@ -29,6 +30,8 @@ export function useLaunchWarningsToast() {
   const { can } = usePermissions();
   const canReach = useCanReach();
   return (target: LaunchTarget, agentPackageId: string, warnings: readonly LaunchWarning[]) => {
+    const skills = skillScriptsToast(warnings);
+    if (skills) toast.warning(skills.message, { description: skills.description });
     // Checked first: a launch without warnings costs no name lookup.
     const integrationIds = warnedIntegrationIds(warnings);
     if (integrationIds.length === 0) return;

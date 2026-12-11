@@ -15,6 +15,7 @@ import { cleanupExpiredFiles, startFileGc } from "../services/files.ts";
 import { startStorageDeletionWorker } from "../services/storage-deletion.ts";
 import { createNotifyTriggers } from "@appstrate/db/notify";
 import { logger } from "./logger.ts";
+import { setLargeResultLogger } from "@appstrate/runner-pi/large-result";
 import {
   getModuleRegistry,
   loadModules,
@@ -49,6 +50,7 @@ import { initProxyLimits } from "../services/proxy-limits.ts";
 import { initSystemPackages, syncSystemPackagesToDb } from "../services/system-packages.ts";
 import { listOrphanRunIds } from "../services/state/runs.ts";
 import { synthesiseFinalize } from "../services/run-event-ingestion.ts";
+import { PLATFORM_STOPPED_RUN_ERROR } from "../services/run-loop/platform-stop.ts";
 import { initScheduleWorker } from "../services/scheduler.ts";
 import { initInlineCompactionWorker } from "../services/inline-compaction.ts";
 import { initPersonalSpaceSweeperWorker } from "../services/personal-space-sweeper.ts";
@@ -104,6 +106,8 @@ export async function bootCritical(): Promise<void> {
   // First, so the unread-key line is logged even if a later boot step fails.
   // Namespace rule and limits: docs/ENV.md § Unread keys (docs/NO_TRANSITIONAL_CODE.md §4).
   await bootStep("critical", "warn-unread-env-keys", () => warnOnUnreadEnvKeys());
+  // The large-result store of in-process loops logs through the platform's logger.
+  setLargeResultLogger(logger);
 
   // Register RBAC denial audit handler BEFORE modules load. Every guard
   // created from this point on — core routes via `requirePermission`,
@@ -370,55 +374,7 @@ export async function bootRunCapacity(): Promise<void> {
   const orchestrator = getOrchestrator();
   await bootStep("run-capacity", "orphan-runs", async () => {
     try {
-      const orphanIds = await listOrphanRunIds();
-      if (orphanIds.length > 0) {
-        let finalized = 0;
-        // Bounded parallelism, NOT a serial loop. Each orphan costs a Docker
-        // `POST /containers/{id}/stop?t=5`, which blocks for up to the full
-        // grace period when the container ignores SIGTERM — serially that is
-        // 5 s × orphan count added to boot, at exactly the moment (restart
-        // after an incident) the API should come back fastest. The grace
-        // period itself is deliberately left alone: it is what lets a still
-        // running sidecar flush its final events before the SIGKILL.
-        //
-        // Concurrency is capped well under the postgres.js pool (`max: 20`)
-        // because `synthesiseFinalize` writes.
-        // The pool aborts on the first rejection (no new orphan is picked up
-        // once one worker throws). It cannot fire here: the callback body below
-        // catches everything it can raise and degrades to a `logger.warn`, so a
-        // boot with N orphans still attempts all N.
-        await mapWithConcurrency(orphanIds, ORPHAN_CLEANUP_CONCURRENCY, async (runId) => {
-          try {
-            // An orphaned run may still have a live remote workload — a
-            // firecracker microVM on the runner host keeps executing (and
-            // billing) across a platform restart, and holds a concurrency
-            // slot. Stop it before synthesising the failed terminal. This
-            // is safe for every adapter: docker stops idempotently, process
-            // finds nothing after a restart, firecracker proxies the stop
-            // to the daemon which kills the microVM. `listOrphanRunIds`
-            // already excludes runs a live sibling instance heartbeats
-            // (stall-threshold cutoff), so this never kills another
-            // instance's in-flight run.
-            await orchestrator.stopByRunId(runId).catch((err) => {
-              logger.warn("Could not stop orphaned run's workload", {
-                runId,
-                error: getErrorMessage(err),
-              });
-            });
-            await synthesiseFinalize(runId, {
-              status: "failed",
-              error: { message: "Server restarted while run was in progress. Please retry." },
-            });
-            finalized++;
-          } catch (err) {
-            logger.warn("Could not finalize orphaned run", {
-              runId,
-              error: getErrorMessage(err),
-            });
-          }
-        });
-        logger.info("Finalized orphaned runs", { count: finalized, runIds: orphanIds });
-      }
+      await finalizeOrphanedRuns((runId) => orchestrator.stopByRunId(runId));
     } catch (err) {
       logger.warn("Could not clean orphaned runs", {
         error: getErrorMessage(err),
@@ -569,6 +525,66 @@ export async function bootHousekeeping(): Promise<void> {
   // immediately, then polls for due jobs. Purges S3/FS objects whose DB rows
   // were deleted (files, uploads, run workspaces, org/app/end-user cascades).
   startStorageDeletionWorker();
+}
+
+/**
+ * The boot orphan pass: every run left `pending`/`running` by a previous process that no live
+ * instance still heartbeats has its workload stopped and is finalised as failed with
+ * {@link PLATFORM_STOPPED_RUN_ERROR}, the error the stopping process itself would have set.
+ * Returns how many runs it finalised. Exported for tests.
+ */
+export async function finalizeOrphanedRuns(
+  stopWorkload: (runId: string) => Promise<unknown>,
+): Promise<number> {
+  const orphanIds = await listOrphanRunIds();
+  if (orphanIds.length === 0) return 0;
+  let finalized = 0;
+  // Bounded parallelism, NOT a serial loop. Each orphan costs a Docker
+  // `POST /containers/{id}/stop?t=5`, which blocks for up to the full
+  // grace period when the container ignores SIGTERM — serially that is
+  // 5 s × orphan count added to boot, at exactly the moment (restart
+  // after an incident) the API should come back fastest. The grace
+  // period itself is deliberately left alone: it is what lets a still
+  // running sidecar flush its final events before the SIGKILL.
+  //
+  // Concurrency is capped well under the postgres.js pool (`max: 20`)
+  // because `synthesiseFinalize` writes.
+  // The pool aborts on the first rejection (no new orphan is picked up
+  // once one worker throws). It cannot fire here: the callback body below
+  // catches everything it can raise and degrades to a `logger.warn`, so a
+  // boot with N orphans still attempts all N.
+  await mapWithConcurrency(orphanIds, ORPHAN_CLEANUP_CONCURRENCY, async (runId) => {
+    try {
+      // An orphaned run may still have a live remote workload — a
+      // firecracker microVM on the runner host keeps executing (and
+      // billing) across a platform restart, and holds a concurrency
+      // slot. Stop it before synthesising the failed terminal. This
+      // is safe for every adapter: docker stops idempotently, process
+      // finds nothing after a restart, firecracker proxies the stop
+      // to the daemon which kills the microVM. `listOrphanRunIds`
+      // already excludes runs a live sibling instance heartbeats
+      // (stall-threshold cutoff), so this never kills another
+      // instance's in-flight run.
+      await stopWorkload(runId).catch((err) => {
+        logger.warn("Could not stop orphaned run's workload", {
+          runId,
+          error: getErrorMessage(err),
+        });
+      });
+      await synthesiseFinalize(runId, {
+        status: "failed",
+        error: { message: PLATFORM_STOPPED_RUN_ERROR },
+      });
+      finalized++;
+    } catch (err) {
+      logger.warn("Could not finalize orphaned run", {
+        runId,
+        error: getErrorMessage(err),
+      });
+    }
+  });
+  logger.info("Finalized orphaned runs", { count: finalized, runIds: orphanIds });
+  return finalized;
 }
 
 /**

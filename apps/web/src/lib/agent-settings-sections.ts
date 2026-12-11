@@ -42,9 +42,14 @@ const SECTION_IDS: readonly AgentSettingsSection[] = AGENT_SETTINGS_GROUPS.flatM
   group.items.map((item) => item.id),
 );
 
-/** A system agent has no history of its own to browse. */
-export const agentSettingsApplies = (section: string, isSystem: boolean) =>
-  section !== "versions" || !isSystem;
+/**
+ * Whether `section` applies to the agent: a system agent has no history of its own to browse, and
+ * the run size sizes the sandbox, so an agent without one has none to set.
+ */
+export const agentSettingsApplies = (
+  section: string,
+  agent: Pick<AgentSectionGrants, "isSystem" | "sandboxed">,
+) => (section !== "versions" || !agent.isSystem) && (section !== "size" || agent.sandboxed);
 
 /** What decides which sections a reader opens. */
 export interface AgentSectionGrants {
@@ -54,6 +59,8 @@ export interface AgentSectionGrants {
   /** The definition is edited where it is read, by whoever may write it. */
   canEditDefinition: boolean;
   isSystem: boolean;
+  /** The agent runs in a sandbox (`GET …/run-size` `sandboxed`); true until known. */
+  sandboxed: boolean;
 }
 
 /** Whether the reader opens `section`; a section they do not is locked in the rail. */
@@ -68,8 +75,9 @@ export function agentSectionVisible(section: AgentSettingsSection, g: AgentSecti
 }
 
 /** The sections that apply to the agent, in the rail's order. */
-const agentSettingsSections = (isSystem: boolean): AgentSettingsSection[] =>
-  SECTION_IDS.filter((id) => agentSettingsApplies(id, isSystem));
+const agentSettingsSections = (
+  agent: Pick<AgentSectionGrants, "isSystem" | "sandboxed">,
+): AgentSettingsSection[] => SECTION_IDS.filter((id) => agentSettingsApplies(id, agent));
 
 /**
  * The section the rail opens: the one asked for by name (even locked: its panel explains), else
@@ -79,7 +87,7 @@ export function resolveAgentSettingsSection(
   requested: string | null,
   g: AgentSectionGrants,
 ): AgentSettingsSection {
-  const applicable = agentSettingsSections(g.isSystem);
+  const applicable = agentSettingsSections(g);
   if (requested && (applicable as readonly string[]).includes(requested)) {
     return requested as AgentSettingsSection;
   }

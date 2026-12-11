@@ -19,7 +19,7 @@ import {
   TokenBudget,
   estimateTokens,
   type TokenEstimator,
-} from "../token-budget.ts";
+} from "../../src/large-result/token-budget.ts";
 
 describe("estimateTokens", () => {
   it("returns 0 for the empty string", () => {

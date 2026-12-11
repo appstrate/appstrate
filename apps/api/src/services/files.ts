@@ -1534,9 +1534,17 @@ export async function readStoredFileBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   const stream = await streamFileContent(file.storageKey);
-  if (!stream) return null;
+  return stream ? readExactBytes(stream, file.size, signal) : null;
+}
+
+/** The bytes of a stored object of a known `size`; null when it is shorter. */
+export async function readExactBytes(
+  stream: ReadableStream<Uint8Array>,
+  size: number,
+  signal?: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer> | null> {
   // A short or oversized storage object must never be sent or allocate past the verified row size.
-  const bytes = new Uint8Array(file.size);
+  const bytes = new Uint8Array(size);
   let written = 0;
   await stream.pipeTo(
     new WritableStream<Uint8Array>({

@@ -33,9 +33,11 @@ import {
   type Api,
   type KnownApi,
   type Model,
+  type ModelRuntime,
   type PiSdkAgentSessionEvent,
   type Transport,
 } from "./pi-sdk.ts";
+import { routeModelRequests, type ModelRequestRoute } from "./model-requests.ts";
 import { scheduleDeadlineNudges } from "./deadline-nudges.ts";
 import {
   buildOutputExtension,
@@ -264,13 +266,37 @@ export interface PiRunnerOptions {
   fileUploader?: FileUploader;
   /** Pi SDK retry on transient 429/5xx. Default `true`; off when an outer layer retries. */
   modelRetry?: boolean;
+  /**
+   * How each model request leaves a loop with no sidecar: its transport, and for a subscription
+   * the credential of the moment and the stream bounds the sidecar would apply. Absent: the
+   * session's key, as registered, over the global `fetch`.
+   */
+  modelRequests?: ModelRequestRoute;
   /** Pi SDK context compaction. Default `true`; see {@link derivePiCompactionSettings}. */
   modelCompaction?: boolean;
   /** {@link model}'s window is `DEFAULT_CONTEXT_WINDOW`, the launcher declared none: turns say so. */
   contextWindowAssumed?: true;
   /** Per-tool-result byte cap on the event sink. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`. */
   toolResultByteLimit?: number;
+  /**
+   * The loop runs in a host process, not in a workspace of its own: no Pi built-in tool (read,
+   * bash, edit, write, grep, find, ls), no skills directory, and credentials held in memory for
+   * this session only, so nothing touches the host's file system on the model's behalf.
+   * {@link cwd}, {@link agentDir} and {@link authStoragePath} are then unused: the session works
+   * in {@link HOSTED_SESSION_CWD}, which Pi names in the system prompt, instead of the host's.
+   */
+  noWorkspace?: true;
 }
+
+/**
+ * Working directory and agent home of a session that runs in a host process with no workspace
+ * (an in-process run, a chat turn). Pi prints the working directory in the system prompt, so it is
+ * a fixed neutral path, never the host's own (an API process's path names its machine and user).
+ * Nothing is written there: such a session has no file tool, no skills directory and keeps its
+ * credentials and session in memory.
+ */
+export const HOSTED_SESSION_CWD = "/tmp";
+export const HOSTED_SESSION_AGENT_DIR = "/tmp/pi-hosted";
 
 /**
  * Floor on `keepRecentTokens`. Below ~20k the agent loses meaningful
@@ -622,8 +648,10 @@ export class PiRunner {
       setupTimings[step] = Math.round(now - setupMark);
       setupMark = now;
     };
-    const cwd = this.opts.cwd ?? process.cwd();
-    const agentDir = this.opts.agentDir ?? "/tmp/pi-agent";
+    const cwd = this.opts.noWorkspace ? HOSTED_SESSION_CWD : (this.opts.cwd ?? process.cwd());
+    const agentDir = this.opts.noWorkspace
+      ? HOSTED_SESSION_AGENT_DIR
+      : (this.opts.agentDir ?? "/tmp/pi-agent");
     const requestedThinkingLevel = this.opts.thinkingLevel ?? DEFAULT_MODEL_REASONING_LEVEL;
     const {
       model: sessionModel,
@@ -688,11 +716,13 @@ export class PiRunner {
       thinkingLevel,
       thinkingBudgets,
       systemPrompt,
-      credentials: { authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json" },
+      credentials: this.opts.noWorkspace
+        ? "memory"
+        : { authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json" },
       ...(apiKey ? { apiKey } : {}),
       extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
-      skillPaths: [piSkillsDir(cwd)],
+      skillPaths: this.opts.noWorkspace ? [] : [piSkillsDir(cwd)],
       sessionManager: sdk.SessionManager.inMemory(),
       compaction: budget.compaction,
       transport: this.opts.transport ?? "auto",
@@ -703,7 +733,13 @@ export class PiRunner {
       // blips that 2 retries occasionally exhausted, before the agent
       // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
       retry: this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
-      builtinTools: true,
+      builtinTools: !this.opts.noWorkspace,
+      ...(this.opts.modelRequests
+        ? {
+            onModelRuntime: (modelRuntime: ModelRuntime) =>
+              routeModelRequests(modelRuntime, this.opts.modelRequests!),
+          }
+        : {}),
       step: async (step, work) => {
         const done = await work;
         if (step === "modelRuntime") markSetup("modelRuntimeMs");
@@ -713,8 +749,8 @@ export class PiRunner {
     });
 
     // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
-    // for why this placement is the cheap one.
-    enableSearchTools(session);
+    // for why this placement is the cheap one. The search tools are built-ins.
+    if (!this.opts.noWorkspace) enableSearchTools(session);
 
     const bridge = installSessionBridge(session, internalSink, context.runId, {
       outputRequired,

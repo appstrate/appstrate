@@ -64,7 +64,6 @@
  *   - LLM-backed summarisation of spilled blobs (separate feature).
  */
 
-import { readPositiveIntEnv } from "./helpers.ts";
 import { deriveResponseReserveTokens } from "@appstrate/core/token-budget";
 
 /**
@@ -215,16 +214,6 @@ interface TokenBudgetOptions {
    * of a per-call hop.
    */
   estimate?: TokenEstimator;
-}
-
-/**
- * Read a positive-integer token cap from an env var, falling back to
- * `defaultValue` when unset/empty. Delegates to {@link readPositiveIntEnv}
- * from `helpers.ts` with `unit: "tokens"` so misconfiguration fails loud
- * at boot.
- */
-export function readPositiveTokenEnv(name: string, defaultValue: number): number {
-  return readPositiveIntEnv(name, defaultValue, { unit: "tokens" });
 }
 
 /**

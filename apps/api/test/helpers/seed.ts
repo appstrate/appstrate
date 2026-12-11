@@ -323,7 +323,12 @@ export async function loseVersionArchive(packageId: string, version: string): Pr
 export async function seedPublishedVersion(
   packageId: string,
   version: string,
-  opts?: { manifest?: Record<string, unknown>; content?: string },
+  opts?: {
+    manifest?: Record<string, unknown>;
+    content?: string;
+    /** More archive members, by path (a skill's `scripts/…`). */
+    files?: Record<string, string>;
+  },
 ): Promise<InferSelectModel<typeof packageVersions>> {
   const [pkg] = await db.select().from(packages).where(eq(packages.id, packageId)).limit(1);
   if (!pkg) throw new Error(`seedPublishedVersion: package ${packageId} is not seeded`);
@@ -340,6 +345,12 @@ export async function seedPublishedVersion(
   const zip = zipArtifact({
     "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)),
     ...(entry && content !== undefined ? { [entry.path]: new TextEncoder().encode(content) } : {}),
+    ...Object.fromEntries(
+      Object.entries(opts?.files ?? {}).map(([path, text]) => [
+        path,
+        new TextEncoder().encode(text),
+      ]),
+    ),
   });
   await storage.uploadFile(AGENT_PACKAGES_BUCKET, versionZipKey(packageId, version), zip);
   const row = await seedPackageVersion({

@@ -34,6 +34,7 @@ import {
   loadPiCodingAgentSdk,
   derivePiCompactionSettings,
   prepareRequestedThinkingLevel,
+  routeModelRequests,
   type PiCodingAgentSdk,
 } from "@appstrate/runner-pi";
 import { CHAT_TOOL_STEP_BUDGET, CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
@@ -608,6 +609,9 @@ export function runPiChat(input: PiChatInput): Response {
           // only the platform MCP meta-tools (extension tools stay enabled).
           builtinTools: false,
           onModelRuntime: (modelRuntime) => {
+            if (modelBinding.authMode === "proxy" && modelBinding.dispatch) {
+              routeModelRequests(modelRuntime, { fetch: modelBinding.dispatch });
+            }
             if (modelBinding.metering.kind !== "inline") return;
             // This runtime belongs to the turn. Observe the normalized provider result before Pi
             // merges split-summary calls or discards a truncated summary. The stream has one consumer.

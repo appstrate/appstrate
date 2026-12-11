@@ -2,37 +2,31 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { z } from "zod";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { eq, and } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import {
-  modelProviderCredentials,
-  packages,
-  packageVersions,
-  type runs,
-} from "@appstrate/db/schema";
+import { modelProviderCredentials, packages, packageVersions } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { asRecord } from "@appstrate/core/safe-json";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseBearer } from "@appstrate/core/bearer";
 import { zipArtifact } from "@appstrate/core/zip";
 import { getLocalServer } from "@appstrate/core/integration";
 import { downloadVersionZipForExecution } from "../services/package-storage.ts";
 import { readPackageSnapshot } from "../services/package-files.ts";
-import {
-  getSystemPackages,
-  listRuntimeBoundSystemIntegrationIds,
-} from "../services/system-packages.ts";
+import { getSystemPackages } from "../services/system-packages.ts";
 import { logger } from "../lib/logger.ts";
 import { isInvalidTextRepresentation } from "../lib/db-helpers.ts";
 import { parseSignedToken } from "../lib/run-token.ts";
 import { verifyRunToken } from "../lib/verify-run-token.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
-import { insertConnectionCalls } from "../services/credential-proxy/call-journal.ts";
+import {
+  insertConnectionCalls,
+  warnRunCallsNotJournaled,
+} from "../services/credential-proxy/call-journal.ts";
 import { serveRunMcp } from "../services/run-tools-mcp.ts";
 import { RUN_ROUTE_RATE_PER_MIN, rateLimitByBearer } from "../middleware/rate-limit.ts";
-import { recordRunDegradedIntegration, recordRunUnavailableTools } from "../services/state/runs.ts";
-import { recordToolSnapshot } from "../services/integration-tool-snapshots.ts";
+import { recordRunDegradedIntegration } from "../services/state/runs.ts";
+import { recordRunObservedTools } from "../services/run-observed-tools.ts";
 import {
   OBSERVED_TOOLS_MAX_BYTES,
   credentialRevisionSchema,
@@ -42,11 +36,9 @@ import {
 } from "@appstrate/core/sidecar-types";
 import { bodyLimit } from "../middleware/body-limit.ts";
 import {
-  getRunEffectiveAgent,
-  runAgentGoneDetail,
-  runPinnedVersionGoneDetail,
-} from "../services/run-effective-agent.ts";
-import type { RunAgentGone, RunPinnedVersionGone } from "../services/run-effective-agent.ts";
+  assertRunDeclaresIntegration,
+  requireRunBoundConnection,
+} from "../services/run-integration-access.ts";
 import {
   ApiError,
   forbidden,
@@ -73,7 +65,6 @@ import {
 import {
   clearReachableUpstreamRejections,
   recordRequestedScopes,
-  isIntegrationActive,
 } from "../services/integration-connections.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -187,7 +178,7 @@ function assertBundleVersionPermitted(
 
 /**
  * Authorise a credentials read against the connect run's grant. Replaces
- * `assertAgentDeclaresIntegration` — one integration, exact match.
+ * `assertRunDeclaresIntegration` — one integration, exact match.
  */
 function assertConnectGrantCoversIntegration(packageId: string, caller: ConnectCaller): void {
   if (caller.grant.integrationId !== packageId) {
@@ -298,47 +289,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   });
 
   /**
-   * Pin: the running agent must declare this integration in
-   * `dependencies.integrations` AND it must be ACTIVE in the run's
-   * space. Same guard used by /integration-bundle and the
-   * /integration-credentials endpoints to keep a leaked run token from
-   * enumerating integration secrets across the org.
-   *
-   * "The running agent" means the definition the run EXECUTES —
-   * `getRunEffectiveAgent` reads the `package_versions` snapshot when
-   * `runs.version_ref` pins one, the draft otherwise. Reading the mutable
-   * draft here let a post-kickoff draft edit change a pinned run's
-   * authorization set in both directions: a dep removed from the draft
-   * 404'd the boot credential fetch of a scheduled run pinned to a version
-   * that still declares it, and a dep newly added to the draft widened what
-   * a leaked run token of an old pinned run could enumerate.
-   */
-  async function assertAgentDeclaresIntegration(
-    packageId: string,
-    run: { packageId: string; orgId: string; spaceId: string; versionRef: string | null },
-    runId: string,
-  ): Promise<void> {
-    const effective = await getRunEffectiveAgent(run);
-    if (effective.status !== "ok") throw runDefinitionGone(effective, runId);
-    const deps = asRecord(asRecord(effective.manifest).dependencies);
-    const integrations = asRecord(deps.integrations);
-    if (!(packageId in integrations)) {
-      logger.warn("Integration request rejected — not declared by agent", {
-        runId,
-        packageId,
-        agentId: effective.id,
-      });
-      throw notFound(`Integration '${packageId}' is not a dependency of the running agent`);
-    }
-    // Same activation rule as the spawn resolver / agent readiness (single
-    // source of truth): an enabled row, or with no row the deployment's
-    // default or an offer that reaches the space. A disabled row stays inactive.
-    if (!(await isIntegrationActive(packageId, run.spaceId))) {
-      throw notFound(`Integration '${packageId}' is not active in this space`);
-    }
-  }
-
-  /**
    * A connect run holds no stored credential: the platform has nothing for this connection yet,
    * which is the whole reason the run exists. Refusing explicitly beats letting it fall into
    * `verifyRunToken`'s "Run not found", which would name the wrong cause. The sidecar treats any
@@ -383,30 +333,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       );
     }
     return true;
-  }
-
-  /** The run-bound member `?connection_id` names, else 400 — the platform never picks one. */
-  function requireBoundConnection(
-    c: Context,
-    packageId: string,
-    run: { resolvedConnections: typeof runs.$inferSelect.resolvedConnections },
-    runId: string,
-  ) {
-    const parsed = z.uuid().safeParse(c.req.query("connection_id"));
-    if (!parsed.success) {
-      throw invalidRequest(
-        "`connection_id` is required and must be the uuid of a connection this run bound to " +
-          `'${packageId}'.`,
-        "connection_id",
-      );
-    }
-    return requireRunBoundMember({
-      runId,
-      packageId,
-      connectionId: parsed.data.toLowerCase(),
-      bound: run.resolvedConnections?.[packageId] ?? [],
-      param: "connection_id",
-    });
   }
 
   /**
@@ -460,8 +386,14 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       return c.json(serializeIntegrationCredentialsWire(EMPTY_CREDENTIALS_WIRE));
     }
     const { runId, run } = await verifyRunToken(c);
-    await assertAgentDeclaresIntegration(packageId, run, runId);
-    const bound = requireBoundConnection(c, packageId, run, runId);
+    await assertRunDeclaresIntegration(packageId, run, runId);
+    const bound = requireRunBoundConnection(
+      packageId,
+      run,
+      runId,
+      c.req.query("connection_id"),
+      "connection_id",
+    );
     const actor: Actor | null = actorFromIds(run.userId, run.endUserId);
     let result;
     try {
@@ -500,8 +432,14 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
     await refuseConnectRun(c, packageId);
     const { runId, run } = await verifyRunToken(c);
-    await assertAgentDeclaresIntegration(packageId, run, runId);
-    const bound = requireBoundConnection(c, packageId, run, runId);
+    await assertRunDeclaresIntegration(packageId, run, runId);
+    const bound = requireRunBoundConnection(
+      packageId,
+      run,
+      runId,
+      c.req.query("connection_id"),
+      "connection_id",
+    );
     const actor: Actor | null = actorFromIds(run.userId, run.endUserId);
     let result;
     try {
@@ -567,10 +505,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     });
     const actor = actorFromIds(run.userId, run.endUserId);
     if (!actor) {
-      logger.warn("integration calls not journaled — the run has no actor", {
-        runId,
-        records: calls.length,
-      });
+      warnRunCallsNotJournaled(runId, calls.length);
       return c.body(null, 204);
     }
     // One statement that keeps the batch's order. A database fault answers 500, so the sidecar
@@ -643,10 +578,16 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
       const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
       await refuseConnectRun(c, packageId);
       const { runId, run } = await verifyRunToken(c);
-      await assertAgentDeclaresIntegration(packageId, run, runId);
+      await assertRunDeclaresIntegration(packageId, run, runId);
       let connectionId: string | null = null;
       if (c.req.query("connection_id") !== undefined) {
-        connectionId = requireBoundConnection(c, packageId, run, runId).connectionId;
+        connectionId = requireRunBoundConnection(
+          packageId,
+          run,
+          runId,
+          c.req.query("connection_id"),
+          "connection_id",
+        ).connectionId;
       } else if ((run.resolvedConnections?.[packageId] ?? []).length > 0) {
         throw invalidRequest(
           `\`connection_id\` is required: this run bound connections to '${packageId}'.`,
@@ -654,34 +595,21 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
         );
       }
       const body = await readJsonBody(c, toolsObservedSchema);
-      await recordRunUnavailableTools(
-        run.orgId,
-        runId,
-        body.unavailable.map((tool) => ({ integrationId: packageId, ...tool })),
-      );
-      if (
-        body.tools !== undefined &&
-        run.runOrigin === "platform" &&
-        !listRuntimeBoundSystemIntegrationIds().includes(packageId)
-      ) {
+      let listing: { tools: Tool[]; truncated: boolean } | undefined;
+      if (body.tools !== undefined) {
         const tools = body.tools.flatMap((tool) => {
           const parsed = observedToolSchema.safeParse(tool);
           return parsed.success ? [parsed.data] : [];
         });
-        await recordToolSnapshot({
-          orgId: run.orgId,
-          packageId,
-          connectionId,
-          tools,
-          truncated: body.truncated || tools.length < body.tools.length,
-        }).catch((err: unknown) =>
-          logger.warn("tools-observed: tool snapshot not recorded", {
-            runId,
-            packageId,
-            error: getErrorMessage(err),
-          }),
-        );
+        listing = { tools, truncated: body.truncated === true || tools.length < body.tools.length };
       }
+      await recordRunObservedTools({
+        run: { id: runId, orgId: run.orgId, runOrigin: run.runOrigin },
+        integrationId: packageId,
+        connectionId,
+        unavailable: body.unavailable,
+        ...(listing ? { listing } : {}),
+      });
       return c.body(null, 204);
     },
   );
@@ -838,7 +766,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   }
 
   /**
-   * {@link assertAgentDeclaresIntegration}, plus: the integration, read at the version the run
+   * {@link assertRunDeclaresIntegration}, plus: the integration, read at the version the run
    * froze, must be a LOCAL one with a server to run. Any other source has no archive to serve.
    */
   async function assertAgentDeclaresLocalIntegration(
@@ -847,7 +775,7 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
     runId: string,
     frozen: ResolvedIntegrationVersionMap[string],
   ): Promise<void> {
-    await assertAgentDeclaresIntegration(integrationId, run, runId);
+    await assertRunDeclaresIntegration(integrationId, run, runId);
     const res = await readIntegrationManifestForRun(integrationId, frozen);
     if (!res.ok || !getLocalServer(res.manifest)) {
       logger.warn("integration bundle request rejected — not a local integration", {
@@ -859,36 +787,6 @@ export function createInternalRouter(ratePerMin = RUN_ROUTE_RATE_PER_MIN) {
   }
 
   return router;
-}
-
-/**
- * Both absent states throw here: the run-token guards above need the manifest
- * to decide what the token may reach. The only place allowed to translate them.
- *
- * 409 for both, NOT 410 and NOT 404. `410` is already load-bearing on
- * `/internal/integration-credentials/*` with "the credential was revoked
- * upstream, stop retrying and reconnect" semantics — the sidecar branches on
- * the bare status (`doRefresh` in `integration-credentials-source.ts`) and
- * would mislabel a gone definition as a dead connection. `404` is what this
- * same endpoint already returns for "that integration is not a dependency of
- * the running agent" / "not active", so reusing it for a deleted agent
- * would put two unrelated causes behind one status — the illegibility this
- * whole path exists to remove (the pre-existing `notFound("Agent not
- * found")` was exactly that). Keeping one status and splitting the code
- * leaves the sidecar's status branching untouched while still naming the
- * cause.
- */
-function runDefinitionGone(gone: RunPinnedVersionGone | RunAgentGone, runId: string): ApiError {
-  logger.warn("run's executed definition is no longer readable", {
-    runId,
-    packageId: gone.packageId,
-    cause: gone.status,
-    ...(gone.status === "version_deleted" ? { versionRef: gone.versionRef } : {}),
-  });
-  if (gone.status === "agent_deleted") {
-    return conflict("run_agent_deleted", runAgentGoneDetail(gone));
-  }
-  return conflict("run_definition_gone", runPinnedVersionGoneDetail(gone));
 }
 
 /**

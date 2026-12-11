@@ -28,6 +28,8 @@ export { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi
 export { unsafe as unsafeSchema } from "@earendil-works/pi-schema";
 // One request, no session: what a side call such as the chat's title takes (`one-shot.ts`).
 export { completeSimple } from "@earendil-works/pi-ai/compat";
+// The stream a wrapper of the model runtime hands Pi (`model-requests.ts`).
+export { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 // NOTHING TEST-ONLY BELONGS IN THIS FILE: the `no-restricted-imports` guard
 // covers `src/**` only, so tests import the vendor entrypoints directly. Pi's
 // registry (`pi-ai/providers/all`) stays in `pi-model.ts`: ~14 ms to import,
@@ -35,7 +37,15 @@ export { completeSimple } from "@earendil-works/pi-ai/compat";
 
 // --- types (erased at runtime) ---
 export type { ModelRuntime, ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-export type { Api, KnownApi, Model, Transport, Message } from "@earendil-works/pi-ai";
+export type {
+  Api,
+  AssistantMessage,
+  AssistantMessageEvent,
+  KnownApi,
+  Model,
+  Transport,
+  Message,
+} from "@earendil-works/pi-ai";
 // The vendor's own event/usage shapes. Consumers keep their own narrow
 // structural views (a mapper must stay testable with synthetic events, and the
 // SDK value graph must stay behind `loadPiCodingAgentSdk()`); these exist so

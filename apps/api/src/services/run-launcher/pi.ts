@@ -50,6 +50,7 @@ import { runWithSpan, currentTraceparent, recordContainerSpawn } from "@appstrat
 
 import { getEnv } from "@appstrate/env";
 import { isBlockedEgressUrl } from "../../lib/egress-host-guard.ts";
+import { providesWorkspace } from "@appstrate/core/integration";
 import { getModelProvider } from "../model-providers/registry.ts";
 import type { LlmProxyConfig, ModelSwap, SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 
@@ -70,7 +71,7 @@ import type { LlmProxyConfig, ModelSwap, SidecarLaunchSpec } from "@appstrate/co
  * A grace shorter than the deadline would let a boot the watchdog considers
  * legitimate eat into the agent's execution budget.
  */
-function platformTimeoutBootGraceMs(): number {
+export function platformTimeoutBootGraceMs(): number {
   return getEnv().RUN_BOOT_DEADLINE_SECONDS * 1000;
 }
 
@@ -81,7 +82,7 @@ function platformTimeoutBootGraceMs(): number {
  * lands in `runs.error`, readable by run readers: an aliased model's host is
  * never named, since the alias exists to hide its backing.
  */
-class LlmBaseUrlBlockedError extends Error {
+export class LlmBaseUrlBlockedError extends Error {
   constructor(baseUrl: string, aliased: boolean) {
     const host = aliased ? null : (URL.parse(baseUrl)?.hostname ?? "(unparseable URL)");
     super(
@@ -96,6 +97,14 @@ class LlmBaseUrlBlockedError extends Error {
     );
     this.name = "LlmBaseUrlBlockedError";
   }
+}
+
+/** The manifest of the bundle member `packageId`, as the run froze it. */
+function bundleManifestOf(bundle: AppstrateRunPlan["bundle"], packageId: string): unknown {
+  for (const pkg of bundle.packages.values()) {
+    if ((pkg.manifest as { name?: unknown }).name === packageId) return pkg.manifest;
+  }
+  return undefined;
 }
 
 /** Terminal state reported back to the caller once the container has exited. */
@@ -297,6 +306,11 @@ async function runPlatformContainerImpl(
     // so this secret carries no platform authority and no path to one.
     const sidecarAuthToken = randomBytes(32).toString("base64url");
 
+    // The container is the run's workspace: an integration that provides one is not spawned
+    // beside it. Phase 3 deletes this filter with the sidecar path.
+    const sidecarIntegrations = (plan.integrations ?? []).filter(
+      (spec) => !providesWorkspace(bundleManifestOf(plan.bundle, spec.integrationId)),
+    );
     const sidecarSpec: SidecarLaunchSpec = {
       runToken: plan.runToken,
       sidecarAuthToken,
@@ -313,9 +327,7 @@ async function runPlatformContainerImpl(
       // Integrations the sidecar will spawn + multiplex onto
       // the agent-facing `/mcp` surface. Resolved upstream by
       // `resolveIntegrationSpawns` (run-context-builder).
-      ...(plan.integrations && plan.integrations.length > 0
-        ? { integrations: plan.integrations }
-        : {}),
+      ...(sidecarIntegrations.length > 0 ? { integrations: sidecarIntegrations } : {}),
     };
 
     // The agent container never receives a credential: its sidecar

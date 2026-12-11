@@ -68,7 +68,7 @@ import type { RunSinkContext } from "../types/run-sink.ts";
 const RUN_TOOLS_SERVER_INFO = { name: "appstrate-platform", version: "1.0.0" } as const;
 
 /** The running run the tools act for, resolved and authorised by the mount. */
-type RunToolsRun = Pick<
+export type RunToolsRun = Pick<
   RunSinkContext,
   "id" | "orgId" | "spaceId" | "packageId" | "userId" | "endUserId"
 >;
@@ -171,7 +171,15 @@ const LOG_MESSAGE_MAX = 2000;
 const NOTIFY_TITLE_MAX = 100;
 const NOTIFY_MESSAGE_MAX = 500;
 
-const RUN_TOOLS: RunTool[] = [
+/**
+ * The run tools, built on first use: their specs read bindings of `state/runs.ts` and its
+ * neighbours, which an import cycle through the run launcher may not have initialised yet when
+ * this module loads.
+ */
+const runTools = (): RunTool[] => (builtRunTools ??= defineRunTools());
+let builtRunTools: RunTool[] | undefined;
+
+const defineRunTools = (): RunTool[] => [
   defineTool({
     name: "log",
     title: "Log progress",
@@ -401,9 +409,11 @@ const RUN_TOOLS: RunTool[] = [
   }),
 ];
 
-const RUN_TOOL_DESCRIPTIONS = new Map(
-  RUN_TOOLS.map(({ descriptor }) => [descriptor.name, descriptor.description]),
-);
+let runToolDescriptions: Map<string, string | undefined> | undefined;
+const runToolDescription = (name: string): string | undefined =>
+  (runToolDescriptions ??= new Map(
+    runTools().map(({ descriptor }) => [descriptor.name, descriptor.description]),
+  )).get(name);
 
 /**
  * An integration resource with each tool of the runtime-bound integration described: its server
@@ -417,20 +427,20 @@ export function withRunToolDescriptions<
     ...detail,
     tool_catalog: detail.tool_catalog.map((entry) => ({
       ...entry,
-      description: RUN_TOOL_DESCRIPTIONS.get(entry.name) ?? entry.description,
+      description: runToolDescription(entry.name) ?? entry.description,
     })),
   };
 }
 
 /** The tools bound to `run`. The run's actor decides the default persistence scope. */
-function buildRunTools(run: RunToolsRun): AppstrateToolDefinition[] {
+export function buildRunTools(run: RunToolsRun): AppstrateToolDefinition[] {
   const actorScope = scopeFromActor(actorFromIds(run.userId, run.endUserId));
   const ctx: ToolContext = {
     run,
     actorScope,
     scopeFor: (scope) => (scope === "shared" ? { type: "shared" } : actorScope),
   };
-  return RUN_TOOLS.map((tool) => tool.bind(ctx));
+  return runTools().map((tool) => tool.bind(ctx));
 }
 
 /**

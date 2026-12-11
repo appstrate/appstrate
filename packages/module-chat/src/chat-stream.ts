@@ -375,15 +375,13 @@ export async function handleChatStream(
 
   const origin = selfOrigin();
   // Single platform-call seam: re-enter the platform app in-process (or loopback
-  // fetch when not wired) for every PLATFORM read the turn makes (/api/models
-  // and the MCP hops).
+  // fetch when not wired) for every platform call the turn makes: /api/models,
+  // the MCP hops and inference (the proxy binding's `dispatch`), so no bearer
+  // crosses a socket or an HTTP proxy of the environment.
   // Auth + RBAC run each hop.
   //
-  // Inference is the exception and does NOT ride this seam: the proxy binding
-  // hands pi-ai a `baseUrl` string built from `origin`, and pi-ai opens a real
-  // loopback socket to it. That is why `CHAT_SELF_ORIGIN` must actually resolve
-  // on this host, and why the binding needs a bearer *minter* (see below) rather
-  // than a header captured once.
+  // The binding still needs a bearer *minter* (see below) rather than a header
+  // captured once.
   const platformFetch = dispatchFetch(deps);
 
   // The proxy surfaces are bearer-only (cookies refused — CSRF model):
@@ -681,6 +679,7 @@ export async function handleChatStream(
     subscription,
     origin,
     mintBearer: mintInferenceAuth,
+    dispatch: platformFetch,
   });
   if (resolution.status === "needs-reconnection") {
     // The oauth credential is dead → tell the client to reconnect rather than

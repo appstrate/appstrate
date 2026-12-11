@@ -206,6 +206,41 @@ export function isRuntimeBoundIntegration(manifest: unknown): boolean {
 }
 
 /**
+ * `_meta` key a local integration's runner reads for what it takes from the run itself. Shape:
+ * `{ sized?: boolean }`; `sized: true` asks for the run's size (`run_size`).
+ */
+export const RUNNER_META_KEY = "dev.appstrate/runner";
+
+/**
+ * Does this integration give the run its workspace: it mounts the workspace
+ * (`_meta["dev.appstrate/workspace"]`, parsed by {@link getMcpServerWorkspaceMount}) AND its runner
+ * is the run's machine (`_meta["dev.appstrate/runner"].sized`)? A runner that only mounts the
+ * workspace to act on it (a git client) does not give the agent one. THE predicate for "this
+ * integration is the run's sandbox": callers ask it, never the package id.
+ */
+export function providesWorkspace(manifest: unknown): boolean {
+  if (!isPlainObject(manifest) || !isPlainObject(manifest._meta)) return false;
+  const runner = manifest._meta[RUNNER_META_KEY];
+  if (!isPlainObject(runner) || runner.sized !== true) return false;
+  try {
+    // The mount the sidecar gives the runner: a malformed one is no workspace.
+    return getMcpServerWorkspaceMount(manifest as unknown as IntegrationManifest) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Is this integration part of the run itself: bound to the runtime ({@link isRuntimeBoundIntegration})
+ * or giving the run its workspace ({@link providesWorkspace})? The platform activates such a SYSTEM
+ * integration in every space without a row and counts its tool definitions as approved by the
+ * release.
+ */
+export function isPartOfRun(manifest: unknown): boolean {
+  return isRuntimeBoundIntegration(manifest) || providesWorkspace(manifest);
+}
+
+/**
  * WRITE-path refusal of {@link PLATFORM_META_KEY} on a package the platform did not ship. The
  * caller applies it to every non-system manifest it stores.
  */
@@ -2165,6 +2200,16 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
 ] as const satisfies readonly (ConnectionResolutionErrorCode | "integration_unbound")[];
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
+
+/**
+ * The launch warning codes about the run itself rather than an integration's connections, in the
+ * same `warnings[]`. `skill_scripts_need_sandbox` (`field: skills.<id>`): a skill of the agent
+ * ships scripts and no declared integration gives the run a workspace ({@link providesWorkspace})
+ * to execute them in.
+ */
+export const RUN_LAUNCH_WARNING_CODES = ["skill_scripts_need_sandbox"] as const;
+
+export type RunLaunchWarningCode = (typeof RUN_LAUNCH_WARNING_CODES)[number];
 
 /** A non-required integration the run starts without; fields as on {@link ConnectionResolutionError}. */
 export interface ConnectionResolutionWarning extends Pick<

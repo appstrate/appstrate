@@ -27,7 +27,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { scrubSecretMaterial } from "../redact.ts";
+import { scrubSecretMaterial } from "@appstrate/mcp-transport";
 
 /** Password generators, one per alphabet that real tooling actually emits. */
 const PASSWORDS: Record<string, () => string> = {

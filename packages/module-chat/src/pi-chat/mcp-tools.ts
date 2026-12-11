@@ -51,6 +51,10 @@ import {
   type ExtensionAPI,
   type ExtensionFactory,
 } from "@appstrate/runner-pi";
+import {
+  READ_RESOURCE_TOOL,
+  readResourceToolFactory,
+} from "@appstrate/runner-pi/read-resource-tool";
 import type { UIMessageChunk } from "ai";
 import { fileTypeFromBuffer } from "file-type";
 import { dispatchSpace, stripMcpToolPrefix } from "./ui-stream-mapper.ts";
@@ -70,7 +74,6 @@ import type { TurnPdfInput } from "./native-pdf.ts";
 import { platformMcpSurfaceCache, type PlatformMcpSurface } from "./mcp-surface-cache.ts";
 
 const RUN_AND_WAIT_TOOL = "run_and_wait";
-const READ_RESOURCE_TOOL = "read_resource";
 
 /** Pi `AgentToolResult`-shaped payload (text content + structured details). */
 interface PiToolResult {
@@ -697,62 +700,44 @@ function makeReadResourceExtension(
   opts: BuildPlatformMcpToolsOptions,
 ): ExtensionFactory {
   const { signal, turnBudget, organization } = opts;
-  return (pi: ExtensionAPI) => {
-    pi.registerTool({
-      name: READ_RESOURCE_TOOL,
-      label: READ_RESOURCE_TOOL,
-      description:
-        "Read a resource of the Appstrate platform by its URI, such as a skill's SKILL.md or one of its files (`skill://…`). Returns bounded text, images or PDFs for the current model. Other formats return a description.",
-      parameters: unsafeSchema<{ uri: string }>({
-        type: "object",
-        properties: {
-          uri: {
-            type: "string",
-            description:
-              "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
-          },
+  return readResourceToolFactory({
+    description:
+      "Read a resource of the Appstrate platform by its URI, such as a skill's SKILL.md or one of its files (`skill://…`). Returns bounded text, images or PDFs for the current model. Other formats return a description.",
+    uriDescription:
+      "The resource URI. A skill's file sits next to its SKILL.md: replace `SKILL.md` in the skill's URI with the file's path.",
+    async render(uri, toolCallId, execSignal) {
+      const callSignal = execSignal ?? signal;
+      const skillSpace = parseSkillUri(uri)?.spaceId;
+      if (skillSpace) {
+        const refusal = await enterNamedSpace(organization, skillSpace);
+        if (refusal) {
+          return withTurnBudgetNote(
+            toPiToolResult(refusal, offerScopeOf(READ_RESOURCE_TOOL, { arguments: { uri } })),
+            turnBudget,
+          );
+        }
+      }
+      // The file's space is read before the read: a file deleted in between would otherwise be
+      // served with its space unrecorded. The platform reads it in its own space when the
+      // bearer may enter it and refuses any other as missing, so only a read it served records
+      // that space, before its content leaves; a refused one records, and reveals, nothing.
+      const fileSpace = isFileUri(uri) ? await organization.fileSpace(uri) : undefined;
+      const client = await untilAborted(getClient(), callSignal);
+      const result = await client.readResource({ uri }, { signal: callSignal });
+      if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
+        await organization.touch(fileSpace);
+      }
+      const { content, receipts } = await liveResources(result.contents, opts, toolCallId);
+      return withTurnBudgetNote(
+        {
+          content,
+          details: { uri },
+          ...(keepsSkillText(uri, result.contents) ? {} : { persistedContent: receipts }),
         },
-        required: ["uri"],
-        additionalProperties: false,
-      }),
-      async execute(toolCallId: string, params: unknown, execSignal?: AbortSignal) {
-        const callSignal = execSignal ?? signal;
-        const uri = (params as { uri?: unknown } | null)?.uri;
-        if (typeof uri !== "string" || uri === "") {
-          throw new Error("`uri` must be a non-empty string");
-        }
-        const skillSpace = parseSkillUri(uri)?.spaceId;
-        if (skillSpace) {
-          const refusal = await enterNamedSpace(organization, skillSpace);
-          if (refusal) {
-            return withTurnBudgetNote(
-              toPiToolResult(refusal, offerScopeOf(READ_RESOURCE_TOOL, { arguments: params })),
-              turnBudget,
-            );
-          }
-        }
-        // The file's space is read before the read: a file deleted in between would otherwise be
-        // served with its space unrecorded. The platform reads it in its own space when the
-        // bearer may enter it and refuses any other as missing, so only a read it served records
-        // that space, before its content leaves; a refused one records, and reveals, nothing.
-        const fileSpace = isFileUri(uri) ? await organization.fileSpace(uri) : undefined;
-        const client = await untilAborted(getClient(), callSignal);
-        const result = await client.readResource({ uri }, { signal: callSignal });
-        if (fileSpace && organization.spaces.some((space) => space.id === fileSpace)) {
-          await organization.touch(fileSpace);
-        }
-        const { content, receipts } = await liveResources(result.contents, opts, toolCallId);
-        return withTurnBudgetNote(
-          {
-            content,
-            details: { uri },
-            ...(keepsSkillText(uri, result.contents) ? {} : { persistedContent: receipts }),
-          },
-          turnBudget,
-        );
-      },
-    });
-  };
+        turnBudget,
+      );
+    },
+  });
 }
 
 /** One projection for both MCP resource reads and embedded resources from governed tool calls. */

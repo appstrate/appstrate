@@ -36,7 +36,9 @@ import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
 import { seedAgent, seedSchedule, seedSpacePackage } from "../../apps/api/test/helpers/seed.ts";
 
-const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.after === "0119")!;
+const ENTRY = PENDING_DATA_SCRIPTS.find(
+  (e) => e.script === "scripts/migration/0062-model-configs.ts",
+)!;
 const lines: string[] = [];
 const run = (apply: boolean) => runModelConfigs({ apply, out: (line) => lines.push(line) });
 const pending = async () => {
