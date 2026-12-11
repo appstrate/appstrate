@@ -149,12 +149,21 @@ describe("AudienceReach", () => {
     );
   });
 
-  it("names the owner a move keeps in place, its tick locked", () => {
-    const rows = [
-      space("spc_left", { after: "active", checked: true, verb: null, previous: true }),
-    ];
-    const out = html({ plan: { ...props().plan, rows } });
-    expect(out).toContain(settingsFr["audience.space.previousOwner"]);
+  it("names the owner a move leaves, its tick free, and what unticking it does", () => {
+    const left = (checked: boolean) =>
+      space("spc_left", {
+        ...(checked ? { after: "active", verb: "remove" } : { after: "off", verb: "share" }),
+        checked,
+        previous: true,
+      });
+    const kept = { plan: { ...props().plan, rows: [left(true)] } };
+    expect(html(kept)).toContain(settingsFr["audience.space.previousOwner"]);
+    expect(controls(kept).get("audience-space-spc_left")?.disabled).toBeFalsy();
+    // Unticked beside another chosen space, the list stays and says what the save does there.
+    const chosen = space("spc_live", { after: "active", checked: true, verb: "remove" });
+    expect(html({ plan: { ...props().plan, rows: [chosen, left(false)] } })).toContain(
+      settingsFr["audience.space.removedOnSave"],
+    );
   });
 
   it("offers no « Retirer »: unticking a space removes it", () => {

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The owner block of « Accès »: the space that owns the package, picked among those the reader may
-// move it to, and, once another is picked, « Laisser en place » in the space it leaves and what the
-// move does there (its schedules, an integration's OAuth clients, who publishes next). Written first
-// on « Enregistrer » (`PUT …/home`).
+// move it to, and, once another is picked, what the move does in the space it leaves (its schedules,
+// an integration's OAuth clients, who publishes next). Whether that space keeps the package is its
+// row's tick in the list below. Written first on « Enregistrer » (`PUT …/home`).
 
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
 import { OptionSelect } from "@/components/app-ui/option-select";
-import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { OwnerSpaceName } from "../owner-space-name";
 import { Waiting } from "../loading-skeletons";
@@ -21,7 +20,7 @@ import { useSchedules } from "../../hooks/use-schedules";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import type { HomeListed } from "./audience-reach";
 
-/** What the move does to the schedules of the space being left; follows « Laisser en place » live. */
+/** What the move does to the schedules of the space being left; follows its row's tick live. */
 export function PreviousHomeSchedules({
   state,
   keep,
@@ -53,8 +52,8 @@ export function PreviousHomeSchedules({
 }
 
 /**
- * What the move does to an integration's OAuth clients, which serve its owner; follows « Laisser en
- * place » live. Kept in place, a team space stays one they serve; otherwise they leave it unless one
+ * What the move does to an integration's OAuth clients, which serve its owner; follows the left
+ * space's tick live. Kept in place, a team space stays one they serve; otherwise they leave it unless one
  * of their access options covers it.
  */
 export function ClientsFollowOwner({
@@ -88,10 +87,8 @@ export function AudienceOwner({
   movable,
   owner,
   keep,
-  keptByOffer,
   disabled,
   onOwnerChange,
-  onKeepChange,
 }: {
   packageId: string;
   type: PackageType;
@@ -103,12 +100,10 @@ export function AudienceOwner({
   movable: boolean;
   /** The owner picked; the current one until another is. */
   owner: string | undefined;
+  /** The space it leaves keeps it (a team space, its row ticked or reached by the offer). */
   keep: boolean;
-  /** The organization's offer keeps it in the team home it leaves: « Laisser en place » is moot. */
-  keptByOffer: boolean;
   disabled?: boolean;
   onOwnerChange: (spaceId: string) => void;
-  onKeepChange: (keep: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
   const moving = !!owner && owner !== home?.id;
@@ -153,40 +148,9 @@ export function AudienceOwner({
         />
       </FormItem>
       {moving && home && left && (
-        <div className="bg-muted/40 flex flex-col gap-2 rounded-lg border p-3">
-          {/* Only a team space keeps its row once it no longer owns the package. */}
-          {keptByOffer ? (
-            <p className="text-sm" data-testid="move-home-kept-by-offer">
-              {t("audience.ownerKeptByOffer", { space: left })}
-            </p>
-          ) : (
-            !home.personal && (
-              <CheckboxField
-                id="audience-owner-keep"
-                label={t("packages.moveHomeKeep", { space: left })}
-                description={
-                  keep
-                    ? t("packages.moveHomeKeepHint", { space: left })
-                    : t("packages.moveHomeReleaseHint", { space: left })
-                }
-                checked={keep}
-                disabled={disabled}
-                onCheckedChange={(checked) => onKeepChange(checked === true)}
-                data-testid="move-home-keep"
-              />
-            )
-          )}
-          <PreviousHomeSchedules
-            state={schedulesState}
-            keep={(keep || keptByOffer) && !home.personal}
-            space={left}
-          />
-          <ClientsFollowOwner
-            type={type}
-            keep={keep || keptByOffer}
-            team={!home.personal}
-            space={left}
-          />
+        <div className="flex flex-col gap-1" data-testid="move-home-consequences">
+          <PreviousHomeSchedules state={schedulesState} keep={keep} space={left} />
+          <ClientsFollowOwner type={type} keep={keep} team={!home.personal} space={left} />
         </div>
       )}
     </div>

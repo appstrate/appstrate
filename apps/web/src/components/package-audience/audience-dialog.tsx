@@ -100,22 +100,27 @@ export function PackageAudienceDialog({
     activation ? { [activation.spaceId]: true } : {},
   );
   const [switches, setSwitches] = useState<Record<string, boolean>>({});
-  // The owner picked, and whether the space it leaves keeps the package.
   const [owner, setOwner] = useState<string | undefined>();
-  const [keep, setKeep] = useState(true);
   const [needsVersion, setNeedsVersion] = useState(false);
   const [closure, setClosure] = useState<OfferedClosure | null>(null);
 
   const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
   const workingEntry = activation && listed.get(activation.spaceId);
-  // Only a team space keeps its row once it no longer owns the package.
+  // Only a team space keeps its row once it no longer owns the package: the row's tick is whether
+  // the move leaves the package there, ticked until the reader unticks it. The offer to every team
+  // space keeps it whatever the tick (`PUT …/home` turns its row into an offer row). A home that
+  // holds no row has nothing to keep: an ordinary space of the list.
   const leavingTeam = !!homeListed && !homeListed.personal;
-  // The offer to every team space keeps the package in a team home it leaves, whatever « Laisser
-  // en place » says (`PUT …/home` turns its row into an offer row): the box has nothing to decide.
-  const keptByOffer = leavingTeam && !!loaded?.access.all_team_spaces;
+  const leaving = loaded?.placements.find((entry) => entry.space_id === homeId);
+  const leftHolds = leavingTeam && !!leaving && leaving.state !== "none";
+  const offerKeeps = !!loaded?.access.all_team_spaces || !!choice?.all_team_spaces;
   const move =
     owner && homeId && owner !== homeId
-      ? { spaceId: owner, keep: (keep || keptByOffer) && leavingTeam, leavingTeam }
+      ? {
+          spaceId: owner,
+          keep: leavingTeam && (offerKeeps || ticks[homeId] !== false),
+          leavingTeam,
+        }
       : null;
   const ownerListed = listing.data?.find((space) => space.id === (move?.spaceId ?? homeId));
   // Planned on the row as the move leaves it; once written, on the row read again.
@@ -125,7 +130,7 @@ export function PackageAudienceDialog({
       ...input,
       switches,
       personalSpaceId: personalListed?.id ?? null,
-      keptSpaceId: move?.keep ? homeId : null,
+      leftSpaceId: move && leftHolds ? homeId : null,
       workingSpaceId,
       activation: activation && {
         spaceId: activation.spaceId,
@@ -135,8 +140,8 @@ export function PackageAudienceDialog({
   const plan = planOf({ choice, ticks });
 
   const draft = useMemo(
-    () => ({ choice, ticks, switches, owner, keep }),
-    [choice, ticks, switches, owner, keep],
+    () => ({ choice, ticks, switches, owner }),
+    [choice, ticks, switches, owner],
   );
   const submit = async () => {
     if (!plan) return;
@@ -250,16 +255,11 @@ export function PackageAudienceDialog({
                 destinations={destinations}
                 movable={movable}
                 owner={owner}
-                keep={keep}
-                keptByOffer={keptByOffer}
+                keep={!!move?.keep}
                 disabled={pending}
                 onOwnerChange={(spaceId) => {
                   edit();
                   setOwner(spaceId === homeId ? undefined : spaceId);
-                }}
-                onKeepChange={(next) => {
-                  edit();
-                  setKeep(next);
                 }}
               />
             )}

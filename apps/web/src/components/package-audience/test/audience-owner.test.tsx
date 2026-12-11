@@ -82,21 +82,14 @@ describe("AudienceOwner", () => {
     movable: true,
     owner: "spc_next",
     keep: false,
-    keptByOffer: false,
     onOwnerChange: () => {},
-    onKeepChange: () => {},
   };
 
-  it("offers « Laisser en place » when the team home it leaves would lose it", () => {
+  it("says what the move does in the space it leaves, with no box: its row in the list decides", () => {
     const html = render(<AudienceOwner {...props} />);
-    expect(html).toContain('data-testid="move-home-keep"');
-    expect(html).not.toContain("move-home-kept-by-offer");
-  });
-
-  it("says the organization's offer keeps it there instead, with no box to tick", () => {
-    const html = render(<AudienceOwner {...props} keptByOffer />);
-    expect(html).not.toContain('data-testid="move-home-keep"');
-    expect(html).toContain("« Maison » le garde, avec ses réglages");
+    expect(html).toContain('data-testid="move-home-consequences"');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('role="checkbox"');
   });
 
   it("says why the owner is locked for a reader who may not move it", () => {

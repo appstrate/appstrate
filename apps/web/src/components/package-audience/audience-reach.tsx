@@ -94,7 +94,10 @@ export function AudienceReach({
   const noteOf = (row: AudienceSpaceRow) => {
     if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
     if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
-    if (row.previous) return t("audience.space.previousOwner");
+    if (row.previous)
+      return row.checked
+        ? t("audience.space.previousOwner")
+        : t("audience.space.removedOnSave", { context: type });
     return (
       refusalText(row.refusal) ??
       (row.checked ? refusalText(row.switchRefusal) : null) ??
@@ -171,7 +174,6 @@ export function AudienceReach({
               checked: row.checked,
               disabled: !row.verb,
               owner: row.home,
-              pinned: row.previous,
               marker: row.here && <HereBadge />,
               description: row.home ? (
                 <>

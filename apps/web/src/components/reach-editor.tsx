@@ -37,7 +37,7 @@ interface ReachRow {
   disabled?: boolean;
   /** The subject's owner space: « Espace propriétaire » under the name, listed in every mode and kept by the search. */
   owner?: boolean;
-  /** Listed in every mode and kept by the search, like the owner (a previous owner kept in place). */
+  /** Listed in every mode and kept by the search, like the owner (the reader's personal space). */
   pinned?: boolean;
   /** Follows the name (« Ici »). */
   marker?: ReactNode;
