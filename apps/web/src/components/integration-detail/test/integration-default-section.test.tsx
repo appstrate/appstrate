@@ -125,6 +125,7 @@ function seeded(storedIds: string[], fixture: Fixture) {
     hasMore: false,
     data: pins.map((p) => ({
       agent_active: true,
+      level: "space",
       ...p,
       integration_package_id: INTEGRATION,
       connection_ids: [SHARED],
@@ -534,8 +535,12 @@ describe("the organization's default, in « Tous les espaces »", () => {
     const note = form([SHARED], {
       overview: true,
       organization: orgView({ connection_ids: null, overrides: [VENTES] }),
-    })!.note as { props: { organization: { label: string } } };
+    })!.note as { props: { organization: { label: string }; consequence?: string } };
     expect(note.props.organization.label).toBe(settingsFr["integration.admin.usage.choice"]);
+    // Its own default deleted, the space's members' choices and schedules may go: asked first.
+    expect(note.props.consequence).toBe(
+      settingsFr["integration.admin.orgDefault.resetConsequence"],
+    );
   });
 });
 

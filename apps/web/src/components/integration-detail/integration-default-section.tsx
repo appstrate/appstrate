@@ -191,6 +191,7 @@ function OrganizationDefault({
             format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}
             same={sameDefault}
             reset={reset}
+            consequence={t("integration.admin.orgDefault.resetConsequence")}
           />
         )
       }

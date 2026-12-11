@@ -43,12 +43,17 @@ interface OverridesPillProps<T> {
   same?: (a: T, b: T | null) => boolean;
   summaryKey?: string;
   reset: OverridesReset;
+  /**
+   * What returning a space to the organization's value does beyond it: each « Rétablir » then
+   * asks first, saying it.
+   */
+  consequence?: string;
 }
 
 /**
  * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
  * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
- * value, or all at once after a confirmation.
+ * value, or all at once after a confirmation; one space too when a `consequence` is given.
  */
 export function OverridesPill<T>({
   type,
@@ -58,13 +63,26 @@ export function OverridesPill<T>({
   same,
   summaryKey = "levelOverrides.overriddenIn",
   reset,
+  consequence,
 }: OverridesPillProps<T>) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  // The spaces the confirmation is for: one, or all of them.
+  const [confirming, setConfirming] = useState<readonly string[] | null>(null);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
-  const all = resetAll(t, i18n.language, rows, organization.label);
+  const confirmed =
+    confirming &&
+    resetAll(
+      t,
+      i18n.language,
+      rows.filter((row) => confirming.includes(row.id)),
+      organization.label,
+    );
+  const ask = (spaceIds: readonly string[]) => {
+    setOpen(false);
+    setConfirming(spaceIds);
+  };
 
   return (
     <>
@@ -88,21 +106,20 @@ export function OverridesPill<T>({
             organization={organization.label}
             rows={rows}
             pending={reset.pendingIds}
-            onReset={(spaceId) => reset.reset([spaceId])}
-            onResetAll={() => {
-              setOpen(false);
-              setConfirming(true);
-            }}
+            onReset={(spaceId) => (consequence ? ask([spaceId]) : reset.reset([spaceId]))}
+            onResetAll={() => ask(rows.map((row) => row.id))}
           />
         </PopoverContent>
       </Popover>
-      {confirming && (
+      {confirmed && (
         <ConfirmModal
           open
-          onClose={() => setConfirming(false)}
-          onConfirm={() => reset.reset(all.ids, () => setConfirming(false))}
-          title={t("levelOverrides.resetAllTitle", { count: all.ids.length })}
-          description={all.description}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => reset.reset(confirmed.ids, () => setConfirming(null))}
+          title={t("levelOverrides.resetAllTitle", { count: confirmed.ids.length })}
+          description={
+            consequence ? `${confirmed.description} ${consequence}` : confirmed.description
+          }
           confirmLabel={t("levelOverrides.reset")}
           isPending={reset.pendingIds !== null}
         />

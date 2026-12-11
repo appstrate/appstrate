@@ -88,6 +88,7 @@ export function OrganizationPinSummary({
               a.allow_additional_connections === b.allow_additional_connections
             }
             reset={reset}
+            consequence={t("integration.admin.orgPin.resetConsequence")}
           />
         </div>
       )}

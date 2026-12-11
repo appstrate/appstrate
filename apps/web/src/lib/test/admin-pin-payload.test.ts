@@ -170,6 +170,30 @@ describe("pinDraftVerdict", () => {
       expect(consequence(true, [WEB, DB], "plus")).toBeNull();
     });
 
+    it("judges a team space's first own pin against the organization's it replaces", () => {
+      const over = (inherited: boolean) => ({ inherited: stored([WEB], inherited) });
+      expect(consequence(null, [WEB], "exact", over(true))).toBe("clears_choices_and_schedules");
+      expect(consequence(null, [DB], "exact", over(true))).toBe("clears_choices_and_schedules");
+      expect(consequence(null, [WEB], "exact", over(false))).toBeNull();
+      expect(consequence(null, [DB], "exact", over(false))).toBeNull();
+      expect(consequence(null, [WEB], "plus", over(false))).toBeNull();
+      expect(consequence(null, [WEB, DB], "plus", over(true))).toBeNull();
+      // The space's own pin, when it has one, is the one in force.
+      expect(consequence(false, [DB], "exact", over(true))).toBeNull();
+    });
+
+    it("still writes the space's own pin when it repeats the organization's", () => {
+      expect(
+        pinDraftVerdict({
+          ...space,
+          stored: null,
+          inherited: stored([WEB], false),
+          connectionIds: [WEB],
+          chosenMode: "exact",
+        }),
+      ).toMatchObject({ savable: true, consequence: null });
+    });
+
     it("announces nothing while the draft is blocked, the mode chosen kept for display", () => {
       const inactive = { agentInactive: true };
       expect(consequence(true, [WEB], "exact", inactive)).toBeNull();

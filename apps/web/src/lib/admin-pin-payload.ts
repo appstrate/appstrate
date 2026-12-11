@@ -98,13 +98,15 @@ export const PIN_SAVE_CONSEQUENCE_KEYS = {
  * refuse whatever its mode (inactive agent, unavailable member) keeps the mode chosen for display
  * and announces nothing; a « plus » refused for another reason reads « exact », whatever was
  * chosen before. An unchanged pin, or a blocked one, has nothing to save. The consequence follows
- * the server: a NEW pin saved in « exact » deletes the members' own choices for the agent (a
- * member pin never survives under it); going from « plus » to « exact » does too and also
- * disables the schedules whose overrides add connections; editing an « exact » pin, or saving in
- * « plus », announces nothing.
+ * the server, from the pin in force before the write (`stored`, else the `inherited` one a team
+ * space's own replaces): saving in « exact » where none was in force deletes the members' own
+ * choices for the agent (a member pin never survives under it); going from « plus » to « exact »
+ * does too and also disables the schedules whose overrides add connections; « exact » over
+ * « exact », or saving in « plus », announces nothing.
  */
 export function pinDraftVerdict(input: {
   stored: AdminPinValue | null;
+  inherited?: AdminPinValue | null;
   connectionIds: string[];
   chosenMode: PinMode;
   enforcedDefault: boolean;
@@ -123,10 +125,11 @@ export function pinDraftVerdict(input: {
   const mode: PinMode = refusal === null || blocked ? input.chosenMode : "exact";
   const changed =
     stored === null || pinMode(stored) !== mode || !sameSet(stored.connection_ids, connectionIds);
+  const inForce = stored ?? input.inherited ?? null;
   let consequence: keyof typeof PIN_SAVE_CONSEQUENCE_KEYS | null = null;
   if (changed && !blocked && mode === "exact") {
-    if (stored === null) consequence = "clears_choices";
-    else if (pinMode(stored) === "plus") consequence = "clears_choices_and_schedules";
+    if (inForce === null) consequence = "clears_choices";
+    else if (pinMode(inForce) === "plus") consequence = "clears_choices_and_schedules";
   }
   return {
     mode,
