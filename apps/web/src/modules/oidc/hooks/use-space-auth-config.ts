@@ -12,7 +12,8 @@
 
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { z } from "zod";
-import { $api, client, ApiError, type components } from "@/api/client";
+import { $api, client, type components } from "@/api/client";
+import { nullOn404 } from "@/api/errors";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgScope } from "@/hooks/use-org-scope";
 import { useCurrentSpaceId } from "@/hooks/use-current-space";
@@ -42,16 +43,7 @@ const upsertSocialSchema = z.object({
 
 type UpsertSocialInput = z.infer<typeof upsertSocialSchema>;
 
-/** 404 = not configured yet: the form renders empty. */
-async function nullOn404<T>(read: () => Promise<T | undefined>): Promise<T | null> {
-  try {
-    return (await read()) ?? null;
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404) return null;
-    throw err;
-  }
-}
-
+/** 404 = not configured yet (`null`): the form renders empty. Same for the social providers. */
 export function useSmtpConfig() {
   const scope = useOrgScope();
   const spaceId = useCurrentSpaceId();

@@ -296,15 +296,19 @@ export function usesAutoProvisionedClient(
   );
 }
 
-/**
- * Whether a connect may name its OAuth client (`client_ref`): an authorization-flow oauth2 auth
- * whose client an administrator registers.
- */
-export function isClientChoosable(manifest: IntegrationManifest, auth: AfpsManifestAuth): boolean {
+/** Whether an oauth2 auth connects through a client an administrator registers (or adopts). */
+export function usesRegisteredClient(
+  manifest: IntegrationManifest,
+  auth: AfpsManifestAuth,
+): boolean {
   return (
     auth.type === "oauth2" &&
-    !acquiresByConnectLogin(auth) &&
     !usesAutoProvisionedClient(manifest, auth) &&
     !hasPerConnectionAuthServer(manifest, auth)
   );
+}
+
+/** Whether a connect may name its OAuth client (`client_ref`): an authorization flow through a registered client. */
+export function isClientChoosable(manifest: IntegrationManifest, auth: AfpsManifestAuth): boolean {
+  return !acquiresByConnectLogin(auth) && usesRegisteredClient(manifest, auth);
 }

@@ -1343,7 +1343,7 @@ describe("resolveConnections — insufficient_scopes names its remedy", () => {
     expect(
       remedyOf({
         accessibleConnections: [c],
-        orgDefaults: { [INTEG]: { connectionIds: [c.id], enforce: true } },
+        spaceDefaults: { [INTEG]: { connectionIds: [c.id], enforce: true } },
       }),
     ).toBe("rebind_by_admin");
   });
@@ -1561,7 +1561,7 @@ describe("resolveConnections — org default", () => {
       accessibleConnections: [def, other],
       pins: [],
       launchOverrides: runOverride({ [INTEG]: [other.id] }),
-      orgDefaults: ENFORCE(def.id),
+      spaceDefaults: ENFORCE(def.id),
     });
     expect(result.resolved[INTEG]).toBeUndefined();
     expect(result.errors[0]!.code).toBe("override_outranked");
@@ -1576,7 +1576,7 @@ describe("resolveConnections — org default", () => {
       accessibleConnections: [def, other],
       pins: [],
       launchOverrides: runOverride({ [INTEG]: [other.id] }),
-      orgDefaults: SOFT(def.id),
+      spaceDefaults: SOFT(def.id),
     });
     expect(result.resolved[INTEG]![0]!.source).toBe("run_override");
   });
@@ -1588,7 +1588,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [def, other],
       pins: [memberPin(other.id)],
-      orgDefaults: ENFORCE(def.id),
+      spaceDefaults: ENFORCE(def.id),
       actorUserId: USER_ID,
     });
     expect(result.resolved[INTEG]).toEqual([
@@ -1608,7 +1608,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [pinned, def],
       pins: [pin(pinned.id)],
-      orgDefaults: ENFORCE(def.id),
+      spaceDefaults: ENFORCE(def.id),
     });
     expect(result.resolved[INTEG]![0]!.source).toBe("admin_pin");
     expect(result.resolved[INTEG]![0]!.connectionId).toBe(pinned.id);
@@ -1619,7 +1619,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [],
       pins: [],
-      orgDefaults: ENFORCE("conn_ghost"),
+      spaceDefaults: ENFORCE("conn_ghost"),
     });
     expect(result.resolved[INTEG]).toBeUndefined();
     expect(result.errors[0]!.code).toBe("pinned_connection_unavailable");
@@ -1634,7 +1634,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [def, otherA, otherB],
       pins: [],
-      orgDefaults: SOFT(def.id),
+      spaceDefaults: SOFT(def.id),
       actorUserId: USER_ID,
     });
     expect(result.errors).toEqual([]);
@@ -1655,7 +1655,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [def, mine],
       pins: [memberPin(mine.id)],
-      orgDefaults: SOFT(def.id),
+      spaceDefaults: SOFT(def.id),
       actorUserId: USER_ID,
     });
     expect(result.resolved[INTEG]![0]!.source).toBe("member_pin");
@@ -1669,7 +1669,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [onlyOne, live],
       pins: [],
-      orgDefaults: SOFT(live.id, "conn_ghost"),
+      spaceDefaults: SOFT(live.id, "conn_ghost"),
       actorUserId: USER_ID,
     });
     expect(result.resolved[INTEG]).toBeUndefined();
@@ -1684,7 +1684,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [mine],
       pins: [memberPin(mine.id)],
-      orgDefaults: SOFT("conn_ghost"),
+      spaceDefaults: SOFT("conn_ghost"),
       actorUserId: USER_ID,
     });
     expect(result.errors).toEqual([]);
@@ -1731,7 +1731,7 @@ describe("resolveConnections — org default", () => {
       requirements: [req(manifest, ["t1"])],
       accessibleConnections: [def],
       pins: [],
-      orgDefaults: ENFORCE(def.id),
+      spaceDefaults: ENFORCE(def.id),
     });
     expect(result.resolved[INTEG]).toBeUndefined();
     expect(result.errors[0]!.code).toBe("insufficient_scopes");
@@ -2410,7 +2410,7 @@ describe("resolveConnections — connection sets", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [defA, defB],
       pins: [],
-      orgDefaults: { [INTEG]: { connectionIds: [defA.id, defB.id], enforce: true } },
+      spaceDefaults: { [INTEG]: { connectionIds: [defA.id, defB.id], enforce: true } },
       launchOverrides: runOverride({ [INTEG]: [defB.id] }),
     });
     expect(result.errors).toEqual([]);
@@ -2471,7 +2471,7 @@ describe("resolveConnections — connection sets", () => {
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [live],
       pins: [],
-      orgDefaults: { [INTEG]: { connectionIds: [live.id, "conn_ghost"], enforce: true } },
+      spaceDefaults: { [INTEG]: { connectionIds: [live.id, "conn_ghost"], enforce: true } },
     });
     expect(result.resolved[INTEG]).toBeUndefined();
     expect(result.errors[0]!.code).toBe("pinned_connection_unavailable");
@@ -2738,7 +2738,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
   };
 
   const orgDefault = (ids: string[] | null, enforce: boolean): Partial<Input> => ({
-    orgDefaults: ids === null ? {} : { [INTEG]: { connectionIds: ids, enforce } },
+    spaceDefaults: ids === null ? {} : { [INTEG]: { connectionIds: ids, enforce } },
   });
   const layers: Layer[] = [
     {
@@ -2858,7 +2858,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
       requirements: [req(oauth2Manifest())],
       accessibleConnections: [c],
       pins: [memberPin([])],
-      orgDefaults: { [INTEG]: { connectionIds: [c.id], enforce: false } },
+      spaceDefaults: { [INTEG]: { connectionIds: [c.id], enforce: false } },
     });
     expect(memberNone.resolved).toEqual({ [INTEG]: [] });
 
@@ -2875,7 +2875,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
       { name: "admin pin", input: { pins: [pin(c.id)] } },
       {
         name: "enforced org default",
-        input: { orgDefaults: { [INTEG]: { connectionIds: [c.id], enforce: true } } },
+        input: { spaceDefaults: { [INTEG]: { connectionIds: [c.id], enforce: true } } },
       },
     ];
 
@@ -3001,7 +3001,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
         requirements: [req(oauth2Manifest())],
         accessibleConnections: [a, b],
         pins: [],
-        orgDefaults: ENFORCE(a.id, b.id),
+        spaceDefaults: ENFORCE(a.id, b.id),
         launchOverrides: scheduleOverride({ [INTEG]: [b.id] }),
       });
       expect(result.errors).toEqual([]);
@@ -3018,7 +3018,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
         requirements: [req(oauth2Manifest())],
         accessibleConnections: [a, mine],
         pins: [],
-        orgDefaults: ENFORCE(a.id),
+        spaceDefaults: ENFORCE(a.id),
         launchOverrides: runOverride({ [INTEG]: [mine.id] }),
       });
       expect(result.errors[0]).toMatchObject({
@@ -3105,7 +3105,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
           requirements: [req(oauth2Manifest())],
           accessibleConnections: [team, mine],
           pins: [openPin(team.id)],
-          orgDefaults: SOFT(mine.id),
+          spaceDefaults: SOFT(mine.id),
           noFallback,
         });
         expect(result.errors).toEqual([]);
@@ -3121,7 +3121,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
         requirements: [req(oauth2Manifest())],
         accessibleConnections: [team, def, mine],
         pins: [openPin(team.id), memberPin(mine.id)],
-        orgDefaults: ENFORCE(def.id),
+        spaceDefaults: ENFORCE(def.id),
       });
       expect(masked.errors).toEqual([]);
       expect(bound(masked)).toEqual([[team.id, "admin_pin"]]);
@@ -3130,7 +3130,7 @@ describe("resolveConnections — an imposed set and its additions (floor ∪ sel
         requirements: [req(oauth2Manifest())],
         accessibleConnections: [team, def, mine],
         pins: [openPin(team.id)],
-        orgDefaults: ENFORCE(def.id),
+        spaceDefaults: ENFORCE(def.id),
         launchOverrides: runOverride({ [INTEG]: [mine.id] }),
       });
       expect(refused.errors[0]).toMatchObject({ code: "override_outranked" });

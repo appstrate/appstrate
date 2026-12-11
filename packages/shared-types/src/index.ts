@@ -51,10 +51,15 @@ export type {
   IntegrationManifestAuth,
   IntegrationManifestView,
   IntegrationOAuthClient,
-  IntegrationOrgDefault,
+  SpaceIntegrationDefault,
   OAuthClientAction,
   ReachAccessWire,
   IntegrationPin,
+  GovernanceLevel,
+  AdminPinValue,
+  OrgIntegrationDefaultView,
+  OrgIntegrationPinView,
+  OrgNameableConnection,
   IntegrationSummary,
 } from "./integrations.ts";
 

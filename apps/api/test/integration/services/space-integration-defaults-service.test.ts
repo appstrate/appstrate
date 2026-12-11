@@ -6,7 +6,7 @@
  * Default connection set per (space, integration): the cross-agent
  * governance baseline. CRUD round-trip + org isolation.
  *
- * `upsertOrgDefault` delegates target validation to `validatePinTargets`
+ * `upsertSpaceDefault` delegates target validation to `validatePinTargets`
  * (shared-only), so the seeded connection must serve the space, be shared
  * into it, and reference the integration.
  *
@@ -25,11 +25,11 @@ import { eq, isNotNull, isNull } from "drizzle-orm";
 import { integrationConnections, integrationPins } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import {
-  upsertOrgDefault,
-  getOrgDefault,
-  listOrgDefaultsForResolver,
-  deleteOrgDefault,
-} from "../../../src/services/integration-org-defaults-service.ts";
+  upsertSpaceDefault,
+  getSpaceDefault,
+  listSpaceDefaultsForResolver,
+  deleteSpaceDefault,
+} from "../../../src/services/space-integration-defaults-service.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
 
 const INTEGRATION_ID = "@official/gmail";
@@ -60,7 +60,7 @@ function integrationManifest(): Record<string, unknown> {
   };
 }
 
-describe("integration-org-defaults-service", () => {
+describe("space-integration-defaults-service", () => {
   let ctx: TestContext;
   let scope: SpaceScope;
 
@@ -107,13 +107,13 @@ describe("integration-org-defaults-service", () => {
     const sharedHere = await seedSharedConnection(other, null, [ctx.defaultSpaceId]);
     const sharedElsewhere = await seedSharedConnection(ctx.defaultSpaceId, null, [other]);
 
-    const { orgDefault } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+    const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [sharedHere],
       enforce: false,
     });
-    expect(orgDefault.connection_ids).toEqual([sharedHere]);
+    expect(stored.connection_ids).toEqual([sharedHere]);
     await expect(
-      upsertOrgDefault(scope, INTEGRATION_ID, {
+      upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [sharedElsewhere],
         enforce: false,
       }),
@@ -124,7 +124,7 @@ describe("integration-org-defaults-service", () => {
     const connId = await seedSharedConnection();
 
     // upsert
-    const { previous, orgDefault: created } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+    const { previous, stored: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connId],
       enforce: true,
     });
@@ -133,22 +133,22 @@ describe("integration-org-defaults-service", () => {
     expect(created.enforce).toBe(true);
 
     // get
-    const fetched = await getOrgDefault(scope, INTEGRATION_ID);
+    const fetched = await getSpaceDefault(scope, INTEGRATION_ID);
     expect(fetched).not.toBeNull();
     expect(fetched!.connection_ids).toEqual([connId]);
     expect(fetched!.enforce).toBe(true);
 
-    // listOrgDefaultsForResolver shape
-    const resolverMap = await listOrgDefaultsForResolver(ctx.defaultSpaceId);
+    // listSpaceDefaultsForResolver shape
+    const resolverMap = await listSpaceDefaultsForResolver(ctx.defaultSpaceId);
     expect(resolverMap[INTEGRATION_ID]).toEqual({ connectionIds: [connId], enforce: true });
 
     // delete
-    const del = await deleteOrgDefault(scope, INTEGRATION_ID);
+    const del = await deleteSpaceDefault(scope, INTEGRATION_ID);
     expect(del.previous).toMatchObject({ connection_ids: [connId], enforce: true });
-    expect(await getOrgDefault(scope, INTEGRATION_ID)).toBeNull();
+    expect(await getSpaceDefault(scope, INTEGRATION_ID)).toBeNull();
 
     // delete is idempotent — second delete reports nothing removed.
-    const del2 = await deleteOrgDefault(scope, INTEGRATION_ID);
+    const del2 = await deleteSpaceDefault(scope, INTEGRATION_ID);
     expect(del2.previous).toBeNull();
   });
 
@@ -156,11 +156,11 @@ describe("integration-org-defaults-service", () => {
     const connA = await seedSharedConnection();
     const connB = await seedSharedConnection();
 
-    await upsertOrgDefault(scope, INTEGRATION_ID, {
+    await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connA],
       enforce: false,
     });
-    const { previous, orgDefault: replaced } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+    const { previous, stored: replaced } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connB],
       enforce: true,
     });
@@ -168,7 +168,7 @@ describe("integration-org-defaults-service", () => {
     expect(replaced.connection_ids).toEqual([connB]);
     expect(replaced.enforce).toBe(true);
 
-    const fetched = await getOrgDefault(scope, INTEGRATION_ID);
+    const fetched = await getSpaceDefault(scope, INTEGRATION_ID);
     expect(fetched!.connection_ids).toEqual([connB]);
     expect(fetched!.enforce).toBe(true);
   });
@@ -179,21 +179,21 @@ describe("integration-org-defaults-service", () => {
     const c = await seedSharedConnection(ctx.defaultSpaceId, "c");
     const expected = [c, a, b];
 
-    const { orgDefault: created } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+    const { stored: created } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: expected,
       enforce: true,
     });
     expect(created.connection_ids).toEqual(expected);
-    expect(await listOrgDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
+    expect(await listSpaceDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
       [INTEGRATION_ID]: { connectionIds: expected, enforce: true },
     });
 
     // Replacement, not a merge.
-    await upsertOrgDefault(scope, INTEGRATION_ID, {
+    await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [c],
       enforce: false,
     });
-    const fetched = await getOrgDefault(scope, INTEGRATION_ID);
+    const fetched = await getSpaceDefault(scope, INTEGRATION_ID);
     expect(fetched!.connection_ids).toEqual([c]);
     expect(fetched!.enforce).toBe(false);
   });
@@ -201,19 +201,19 @@ describe("integration-org-defaults-service", () => {
   it("deleting a member leaves its id in the set — an enforced default never shrinks", async () => {
     const a = await seedSharedConnection(ctx.defaultSpaceId, "staging");
     const b = await seedSharedConnection(ctx.defaultSpaceId, "prod");
-    await upsertOrgDefault(scope, INTEGRATION_ID, {
+    await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [a, b],
       enforce: true,
     });
     await db.delete(integrationConnections).where(eq(integrationConnections.id, a));
-    expect(await listOrgDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
+    expect(await listSpaceDefaultsForResolver(ctx.defaultSpaceId)).toEqual({
       [INTEGRATION_ID]: { connectionIds: [a, b], enforce: true },
     });
   });
 
-  it("getOrgDefault returns null when no default is set", async () => {
-    expect(await getOrgDefault(scope, INTEGRATION_ID)).toBeNull();
-    expect(await listOrgDefaultsForResolver(ctx.defaultSpaceId)).toEqual({});
+  it("getSpaceDefault returns null when no default is set", async () => {
+    expect(await getSpaceDefault(scope, INTEGRATION_ID)).toBeNull();
+    expect(await listSpaceDefaultsForResolver(ctx.defaultSpaceId)).toEqual({});
   });
 
   describe("enforcing beside an admin pin open to additions (#2043)", () => {
@@ -249,17 +249,17 @@ describe("integration-org-defaults-service", () => {
       await seedSpacePackage(ctx.defaultSpaceId, AGENT_B, { enabled: false });
       await adminPinRow(AGENT_B, connId, true);
 
-      const { orgDefault } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: true,
       });
-      expect(orgDefault.enforce).toBe(true);
+      expect(stored.enforce).toBe(true);
 
       // Active again, it still counts.
       await seedSpacePackage(ctx.defaultSpaceId, AGENT_B, { enabled: true });
-      await deleteOrgDefault(scope, INTEGRATION_ID);
+      await deleteSpaceDefault(scope, INTEGRATION_ID);
       await expect(
-        upsertOrgDefault(scope, INTEGRATION_ID, { connectionIds: [connId], enforce: true }),
+        upsertSpaceDefault(scope, INTEGRATION_ID, { connectionIds: [connId], enforce: true }),
       ).rejects.toMatchObject({ status: 409, code: "connection_additions_conflict" });
     });
 
@@ -268,7 +268,7 @@ describe("integration-org-defaults-service", () => {
       await adminPinRow(AGENT_B, connId, true);
       await adminPinRow(AGENT_A, connId, true);
 
-      const refusal = await upsertOrgDefault(scope, INTEGRATION_ID, {
+      const refusal = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: true,
       }).then(
@@ -277,7 +277,7 @@ describe("integration-org-defaults-service", () => {
       );
       expect(refusal).toMatchObject({ status: 409, code: "connection_additions_conflict" });
       expect(refusal!.message).toContain(`'${AGENT_A}', '${AGENT_B}'`);
-      expect(await getOrgDefault(scope, INTEGRATION_ID)).toBeNull();
+      expect(await getSpaceDefault(scope, INTEGRATION_ID)).toBeNull();
     });
 
     it("accepts enforce: true when every admin pin is closed, or open only in another space", async () => {
@@ -289,22 +289,22 @@ describe("integration-org-defaults-service", () => {
       await adminPinRow(AGENT_A, connId, false);
       await adminPinRow(AGENT_B, connId, true, other);
 
-      const { orgDefault } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: true,
       });
-      expect(orgDefault.enforce).toBe(true);
+      expect(stored.enforce).toBe(true);
     });
 
     it("accepts a soft default beside an open admin pin", async () => {
       const connId = await seedSharedConnection();
       await adminPinRow(AGENT_A, connId, true);
 
-      const { orgDefault } = await upsertOrgDefault(scope, INTEGRATION_ID, {
+      const { stored } = await upsertSpaceDefault(scope, INTEGRATION_ID, {
         connectionIds: [connId],
         enforce: false,
       });
-      expect(orgDefault.enforce).toBe(false);
+      expect(stored.enforce).toBe(false);
     });
   });
 
@@ -354,7 +354,7 @@ describe("integration-org-defaults-service", () => {
         const connId = await seedSharedConnection();
         const addition = await seedSharedConnection();
         if (before !== "none") {
-          await upsertOrgDefault(scope, INTEGRATION_ID, {
+          await upsertSpaceDefault(scope, INTEGRATION_ID, {
             connectionIds: [connId],
             enforce: before === "enforced",
           });
@@ -402,8 +402,8 @@ describe("integration-org-defaults-service", () => {
 
         const { memberPinsCleared } =
           act === "delete"
-            ? await deleteOrgDefault(scope, INTEGRATION_ID)
-            : await upsertOrgDefault(scope, INTEGRATION_ID, {
+            ? await deleteSpaceDefault(scope, INTEGRATION_ID)
+            : await upsertSpaceDefault(scope, INTEGRATION_ID, {
                 connectionIds: [connId],
                 enforce: act === "enforced",
               });
@@ -415,10 +415,12 @@ describe("integration-org-defaults-service", () => {
           { userId: ctx.user.id, agentPackageId: OTHER_AGENT, connectionIds: [addition] },
           { userId: ctx.user.id, agentPackageId: PINNED, connectionIds: [addition] },
           { userId: colleague, agentPackageId: OPEN_PINNED, connectionIds: [addition] },
-        ].sort(
-          (a, b) =>
-            a.agentPackageId.localeCompare(b.agentPackageId) || a.userId.localeCompare(b.userId),
-        );
+        ]
+          .map((pin) => ({ spaceId: scope.spaceId, ...pin }))
+          .sort(
+            (a, b) =>
+              a.agentPackageId.localeCompare(b.agentPackageId) || a.userId.localeCompare(b.userId),
+          );
         expect(memberPinsCleared).toEqual(purges ? cleared : []);
         // The admin pin itself is never touched.
         const adminPins = await db
@@ -432,7 +434,7 @@ describe("integration-org-defaults-service", () => {
 
   it("org isolation: one org cannot read another org's default", async () => {
     const connId = await seedSharedConnection();
-    await upsertOrgDefault(scope, INTEGRATION_ID, {
+    await upsertSpaceDefault(scope, INTEGRATION_ID, {
       connectionIds: [connId],
       enforce: true,
     });
@@ -443,7 +445,7 @@ describe("integration-org-defaults-service", () => {
       orgId: otherCtx.orgId,
       spaceId: otherCtx.defaultSpaceId,
     };
-    expect(await getOrgDefault(otherScope, INTEGRATION_ID)).toBeNull();
-    expect(await listOrgDefaultsForResolver(otherCtx.defaultSpaceId)).toEqual({});
+    expect(await getSpaceDefault(otherScope, INTEGRATION_ID)).toBeNull();
+    expect(await listSpaceDefaultsForResolver(otherCtx.defaultSpaceId)).toEqual({});
   });
 });

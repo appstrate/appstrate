@@ -151,7 +151,8 @@ import {
   assertIsIntegration,
   connectTarget,
   assertReconnectClientReach,
-  reconnectReachSpaces,
+  reconnectClientNeeds,
+  type ReconnectClientNeeds,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
   getReconnectedConnection,
@@ -219,6 +220,7 @@ import {
   pinAuditResourceId,
   setBlockUserConnections,
   upsertIntegrationPin,
+  type PurgedMemberPin,
 } from "../services/integration-pins-service.ts";
 import {
   renameConnection,
@@ -228,10 +230,10 @@ import {
 } from "../services/connection-shares.ts";
 import { connectionAudience } from "../services/connection-audience.ts";
 import {
-  getOrgDefault,
-  upsertOrgDefault,
-  deleteOrgDefault,
-} from "../services/integration-org-defaults-service.ts";
+  getSpaceDefault,
+  upsertSpaceDefault,
+  deleteSpaceDefault,
+} from "../services/space-integration-defaults-service.ts";
 import { oauthStateStore } from "../services/connect/oauth-state-store.ts";
 import { clientMetadataRedirectTag } from "../lib/integration-callback-url.ts";
 import {
@@ -355,7 +357,7 @@ export const setPinSchema = z
     }
   });
 
-export const setOrgDefaultSchema = z
+export const setIntegrationDefaultSchema = z
   .object({
     connection_ids: nonEmptyConnectionIdSetSchema,
     enforce: z.boolean().default(false),
@@ -589,7 +591,7 @@ async function clientList(
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
-  reaching?: readonly string[],
+  reconnect?: ReconnectClientNeeds,
 ) {
   const { governor, seen } = await clientCaller(c);
   const { clients, ...defaults } = await listIntegrationClients(
@@ -598,22 +600,22 @@ async function clientList(
     authKey,
     governor,
     seen,
-    reaching,
+    reconnect,
   );
   return { ...listResponse(clients), ...defaults };
 }
 
 /**
  * `?connection_id=` of a space's client list: the caller's own connection to reconnect from that
- * space, whose new client must reach every space {@link reconnectReachSpaces} names; 404 for a
- * connection the caller could not reconnect.
+ * space, whose new client must meet its {@link ReconnectClientNeeds}; 404 for a connection the
+ * caller could not reconnect.
  */
 async function reconnectReach(
   c: Context<AppEnv>,
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
-): Promise<string[] | undefined> {
+): Promise<ReconnectClientNeeds | undefined> {
   const connectionId = c.req.query("connection_id");
   if (connectionId === undefined) return undefined;
   if (!("spaceId" in scope)) {
@@ -624,7 +626,12 @@ async function reconnectReach(
     { spaceId: scope.spaceId, integrationId: packageId, authKey, connectionId },
     connectWriter(c),
   );
-  return (await reconnectReachSpaces(db, scope, target!.id)) ?? [scope.spaceId];
+  return (
+    (await reconnectClientNeeds(db, scope, target!.id)) ?? {
+      spaceIds: [scope.spaceId],
+      orgLevel: null,
+    }
+  );
 }
 
 /**
@@ -645,8 +652,8 @@ export function oauthClientListHandlers(
       const scope = scopeOf(c);
       // 404 an unknown integration/auth rather than list nothing (the org level's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      const reaching = await reconnectReach(c, scope, packageId, authKey);
-      return c.json(await clientList(c, scope, packageId, authKey, reaching));
+      const reconnect = await reconnectReach(c, scope, packageId, authKey);
+      return c.json(await clientList(c, scope, packageId, authKey, reconnect));
     },
 
     async setDefault(c: Context<AppEnv>) {
@@ -821,8 +828,24 @@ function assertMayChooseClient(c: Context<AppEnv>): void {
   }
 }
 
-/** The audited view of an org default. */
-function orgDefaultAudit(
+/**
+ * The audited effect of a governance write or removal: its level (`spaceId` null for the
+ * organization's), the member pins it purged, the schedules it disabled.
+ */
+export function governanceEffectAudit(
+  spaceId: string | null,
+  effect: { memberPinsCleared: PurgedMemberPin[]; disabledScheduleIds?: string[] },
+): AuditPayload {
+  const { memberPinsCleared, disabledScheduleIds = [] } = effect;
+  return {
+    level: levelName(spaceId),
+    memberPinsCleared,
+    ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+  };
+}
+
+/** The audited view of a default, the space's or the organization's. */
+export function integrationDefaultAudit(
   def: { connection_ids: string[]; enforce: boolean } | null,
 ): AuditPayload | null {
   return def ? { connectionIds: def.connection_ids, enforce: def.enforce } : null;
@@ -2126,7 +2149,10 @@ export function createIntegrationsRouter() {
         resourceType: "integration_pin",
         resourceId: pinAuditResourceId(agentPackageId, packageId),
         before: previous,
-        after: { ...adminPinAudit(pin), memberPinsCleared },
+        after: {
+          ...adminPinAudit(pin),
+          ...governanceEffectAudit(scope.spaceId, { memberPinsCleared }),
+        },
       });
       return c.json(pin);
     },
@@ -2139,26 +2165,18 @@ export function createIntegrationsRouter() {
       const packageId = c.req.param("packageId")!;
       const agentPackageId = c.req.param("agentPackageId")!;
       const scope = getSpaceScope(c);
-      const { previous, memberPinsCleared, disabledScheduleIds } = await deletePin(
-        scope,
-        agentPackageId,
-        packageId,
-        null,
-      );
-      await removeScheduleJobs(disabledScheduleIds);
-      if (previous) {
+      const removed = await deletePin(scope, agentPackageId, packageId, null);
+      await removeScheduleJobs(removed.disabledScheduleIds);
+      if (removed.previous) {
         await recordAuditFromContext(c, {
           action: "integration.pin.deleted",
           resourceType: "integration_pin",
           resourceId: pinAuditResourceId(agentPackageId, packageId),
-          before: previous,
-          after: {
-            memberPinsCleared,
-            ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          },
+          before: removed.previous,
+          after: governanceEffectAudit(scope.spaceId, removed),
         });
       }
-      return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
     },
   );
 
@@ -2173,7 +2191,7 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const item = await getOrgDefault(scope, packageId);
+      const item = await getSpaceDefault(scope, packageId);
       // Bare resource, or 204 when no default is set — the resource PUT
       // answers (plus its `schedules_disabled_count`), as the models/proxies
       // default endpoints do.
@@ -2188,25 +2206,24 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const body = await readJsonBody(c, setOrgDefaultSchema);
-      const { previous, orgDefault, memberPinsCleared, disabledScheduleIds } =
-        await upsertOrgDefault(scope, packageId, {
-          connectionIds: body.connection_ids,
-          enforce: body.enforce,
-        });
+      const body = await readJsonBody(c, setIntegrationDefaultSchema);
+      const written = await upsertSpaceDefault(scope, packageId, {
+        connectionIds: body.connection_ids,
+        enforce: body.enforce,
+      });
+      const { stored, disabledScheduleIds } = written;
       await removeScheduleJobs(disabledScheduleIds);
       await recordAuditFromContext(c, {
         action: "integration.org_default.upserted",
         resourceType: "integration_org_default",
         resourceId: packageId,
-        before: orgDefaultAudit(previous),
+        before: integrationDefaultAudit(written.previous),
         after: {
-          ...orgDefaultAudit(orgDefault),
-          memberPinsCleared,
-          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+          ...integrationDefaultAudit(stored),
+          ...governanceEffectAudit(scope.spaceId, written),
         },
       });
-      return c.json({ ...orgDefault, schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ ...stored, schedules_disabled_count: disabledScheduleIds.length });
     },
   );
 
@@ -2216,24 +2233,18 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgDefault(
-        scope,
-        packageId,
-      );
-      await removeScheduleJobs(disabledScheduleIds);
-      if (previous) {
+      const removed = await deleteSpaceDefault(scope, packageId);
+      await removeScheduleJobs(removed.disabledScheduleIds);
+      if (removed.previous) {
         await recordAuditFromContext(c, {
           action: "integration.org_default.deleted",
           resourceType: "integration_org_default",
           resourceId: packageId,
-          before: orgDefaultAudit(previous),
-          after: {
-            memberPinsCleared,
-            ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
-          },
+          before: integrationDefaultAudit(removed.previous),
+          after: governanceEffectAudit(scope.spaceId, removed),
         });
       }
-      return c.json({ schedules_disabled_count: disabledScheduleIds.length });
+      return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
     },
   );
 

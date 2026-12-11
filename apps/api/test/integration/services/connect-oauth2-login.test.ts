@@ -19,10 +19,14 @@ import { decryptCredentialsToStringMap } from "@appstrate/connect";
 import type { Actor } from "@appstrate/connect";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { integrationManifestSchema } from "@appstrate/core/integration";
-import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  integrationOauthClients,
+  orgIntegrationDefaults,
+} from "@appstrate/db/schema";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage } from "../../helpers/seed.ts";
+import { seedOAuthClient, seedPackage } from "../../helpers/seed.ts";
 import { ApiError } from "../../../src/lib/errors.ts";
 import { initSystemIntegrations } from "../../../src/services/integration-client-registry.ts";
 import * as connections from "../../../src/services/integration-connections.ts";
@@ -477,6 +481,42 @@ describe("OAuth2Strategy — connect.login acquisition", () => {
     const row = await storedRow(first.id);
     expect(decryptCredentialsToStringMap(row.credentialsEncrypted).refresh_token).toBe("rt-2");
     expect(row.clientRef).toBe(adoptionIds.get(INTEGRATION)!);
+  });
+
+  it("reconnects through the connection's current client when the space's default would be refused", async () => {
+    upstream.setToken({
+      access_token: "at-fresh",
+      token_type: "Bearer",
+      refresh_token: "rt-1",
+      expires_in: 3600,
+    });
+    const first = await strategy.complete(connectCtx, {
+      kind: "fields",
+      credentials: { refresh_token: "rt-submitted" },
+    });
+    // Named by the organization's default: its client must stay on the team axis.
+    await db
+      .update(integrationConnections)
+      .set({ spaceId: null, allTeamSpaces: true })
+      .where(eq(integrationConnections.id, first.id));
+    await db
+      .insert(orgIntegrationDefaults)
+      .values({ orgId: ctx.orgId, integrationId: INTEGRATION, connectionIds: [first.id] });
+    await seedOAuthClient({
+      orgId: ctx.orgId,
+      integrationId: INTEGRATION,
+      authKey: "primary",
+      clientId: "space-client",
+      isDefault: true,
+    });
+
+    const again = await strategy.complete(
+      { ...connectCtx, target: { id: first.id, spaceId: null, scopesGranted: [] } },
+      { kind: "fields", credentials: { refresh_token: "rt-resubmitted" } },
+    );
+
+    expect(again.id).toBe(first.id);
+    expect((await storedRow(first.id)).clientRef).toBe(adoptionIds.get(INTEGRATION)!);
   });
 
   it("refuses a reconnect whose userinfo read fails: the connection keeps its identity and tokens", async () => {

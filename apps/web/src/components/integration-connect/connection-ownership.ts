@@ -22,6 +22,6 @@ export function connectionLockHintKey(
       : "integration.connection.lock.adminPinAsk";
   }
   return canConfigure
-    ? "integration.connection.lock.orgDefault"
-    : "integration.connection.lock.orgDefaultAsk";
+    ? "integration.connection.lock.spaceDefault"
+    : "integration.connection.lock.spaceDefaultAsk";
 }

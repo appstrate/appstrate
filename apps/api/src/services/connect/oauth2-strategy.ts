@@ -9,6 +9,7 @@
  */
 
 import { decodeJwtPayload } from "@appstrate/core/jwt";
+import { db } from "@appstrate/db/client";
 import {
   acquiresByConnectLogin,
   getAppstrateOAuthMeta,
@@ -31,9 +32,10 @@ import { integrationCallbackUrl } from "../../lib/integration-callback-url.ts";
 import {
   hasPerConnectionAuthServer,
   toSupportedTokenEndpointAuthMethod,
+  usesRegisteredClient,
   type AfpsManifestAuth,
 } from "../integration-manifest-helpers.ts";
-import { resolveConnectionVariables } from "./connection-variables.ts";
+import { resolveConnectionVariables, type ConnectionVariables } from "./connection-variables.ts";
 import { logger } from "../../lib/logger.ts";
 import { oauthStateStore } from "./oauth-state-store.ts";
 import {
@@ -46,10 +48,17 @@ import {
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
   assertReconnectClientReach,
+  connectionOwnClientRef,
   saveIntegrationConnection,
   type IntegrationConnectionSummary,
 } from "../integration-connections.ts";
-import { resolveClientChoice, resolveConnectClient } from "../oauth-clients.ts";
+import {
+  requireUsableClient,
+  resolveClientChoice,
+  resolveConnectClient,
+  type IntegrationOAuthClientWithSecret,
+  type ResolvedOAuthConnect,
+} from "../oauth-clients.ts";
 import {
   assertCredentialsMatchSchema,
   loginInputUnencodable,
@@ -291,6 +300,51 @@ function grantRefusal(err: unknown): unknown {
   return err;
 }
 
+/**
+ * The OAuth client of a connect: the caller's choice, else the space's default. A reconnect the
+ * default cannot serve (unresolvable, or refused by `assertReconnectClientReach`) goes through the
+ * connection's current client when that one serves it, else answers the default's refusal.
+ */
+async function connectClientFor(
+  ctx: ConnectContext,
+  manifest: IntegrationManifestRead,
+  auth: AfpsManifestAuth,
+  variables: ConnectionVariables,
+  explicitChoice?: IntegrationOAuthClientWithSecret,
+) {
+  const pick = async (choice?: IntegrationOAuthClientWithSecret) => {
+    const resolved: ResolvedOAuthConnect = await ensureIntegrationOAuthClient(
+      ctx.scope,
+      ctx.integrationId,
+      ctx.authKey,
+      manifest,
+      auth,
+      variables,
+      choice,
+    );
+    const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
+    return { resolved, client };
+  };
+  if (!ctx.target || explicitChoice || !usesRegisteredClient(manifest, auth)) {
+    return pick(explicitChoice);
+  }
+  try {
+    return await pick();
+  } catch (refusal) {
+    if (!(refusal instanceof ApiError)) throw refusal;
+    const current = await connectionOwnClientRef(ctx.scope, ctx.target.id);
+    if (!current) throw refusal;
+    try {
+      return await pick(
+        await requireUsableClient(ctx.scope, ctx.integrationId, ctx.authKey, current, db),
+      );
+    } catch (err) {
+      throw err instanceof ApiError ? refusal : err;
+    }
+  }
+}
+
 export class OAuth2Strategy implements IntegrationConnectStrategy {
   async begin(ctx: ConnectContext, opts: BeginOptions): Promise<BeginResult> {
     const { manifest, auth: rawAuth } = await readIntegrationAuth(
@@ -332,25 +386,12 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
         )
       : undefined;
     // The client, provisioned for a remote MCP auth, and the endpoints/resource (discovered, else
-    // the manifest's), checked against the server's metadata.
-    const resolved = await ensureIntegrationOAuthClient(
-      ctx.scope,
-      ctx.integrationId,
-      ctx.authKey,
-      manifest,
-      auth,
-      variables ?? {},
-      explicitChoice,
-    );
-    // The chosen client, else the default; its `clientRef` is pinned so refresh resolves the same credentials.
+    // the manifest's), checked against the server's metadata. Its `clientRef` is pinned so refresh
+    // resolves the same credentials.
     const {
-      clientId,
-      redirectUri: clientRedirectUri,
-      redirectTag,
-      clientRef,
-    } = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
-    // A reconnect is refused before consent when its client does not serve where the row is used.
-    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, clientRef);
+      resolved,
+      client: { clientId, redirectUri: clientRedirectUri, redirectTag, clientRef },
+    } = await connectClientFor(ctx, manifest, auth, variables ?? {}, explicitChoice);
     // The shared callback, the very string the admin UI displays (`platform_redirect_uri`).
     const effectiveRedirectUri = clientRedirectUri ?? integrationCallbackUrl();
     const issuer = resolved.issuer ?? auth.issuer;
@@ -534,22 +575,10 @@ export class OAuth2Strategy implements IntegrationConnectStrategy {
     }
 
     const variables = await resolveConnectionVariables(manifest, auth, ctx.variables);
-    const resolved = await ensureIntegrationOAuthClient(
-      ctx.scope,
-      ctx.integrationId,
-      ctx.authKey,
-      manifest,
-      auth,
-      variables ?? {},
-    );
-    const { clientRef } = resolveConnectClient(
-      ctx.integrationId,
-      ctx.authKey,
-      manifest,
-      auth,
+    const {
       resolved,
-    );
-    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, clientRef);
+      client: { clientRef },
+    } = await connectClientFor(ctx, manifest, auth, variables ?? {});
     const oauthResource = resolved.resource ?? auth.resource ?? null;
     const log = { packageId: ctx.integrationId, authKey: ctx.authKey };
     let tokenContext: Awaited<ReturnType<typeof buildIntegrationOAuthRefreshContext>>;

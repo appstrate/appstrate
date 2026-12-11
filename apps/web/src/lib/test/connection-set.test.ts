@@ -12,7 +12,12 @@ import {
   toggleCapped,
   keepAvailable,
   connectionSetToSave,
+  defaultDraft,
+  defaultResetConsequence,
+  defaultToSave,
   pickerSetToSave,
+  restoreDefault,
+  sameDefault,
   imposedThenAdded,
   placeCreatedConnection,
   shownConnectionPick,
@@ -334,5 +339,88 @@ describe("withDeclaredConnections", () => {
 
   it("keeps every key while the declared set is unknown", () => {
     expect(withDeclaredConnections(overrides, undefined)).toBe(overrides);
+  });
+});
+
+describe("an integration's default", () => {
+  it("opens « choice » without one, else its set in its mode", () => {
+    expect(defaultDraft(null)).toEqual({ connection_ids: [], mode: "choice" });
+    expect(defaultDraft({ connection_ids: ["a"], enforce: true })).toEqual({
+      connection_ids: ["a"],
+      mode: "forced",
+    });
+    expect(defaultDraft({ connection_ids: ["a"], enforce: false }).mode).toBe("default");
+  });
+
+  it("writes the set with its enforcement, or nothing under « choice » or with no connection", () => {
+    expect(defaultToSave({ connection_ids: ["a", "b"], mode: "forced" })).toEqual({
+      connection_ids: ["a", "b"],
+      enforce: true,
+    });
+    expect(defaultToSave({ connection_ids: ["a"], mode: "default" })).toEqual({
+      connection_ids: ["a"],
+      enforce: false,
+    });
+    expect(defaultToSave({ connection_ids: ["a"], mode: "choice" })).toBeNull();
+    expect(defaultToSave({ connection_ids: [], mode: "forced" })).toBeNull();
+  });
+
+  it("binds the same when the set (in any order) and the enforcement match", () => {
+    const value = { connection_ids: ["a", "b"], enforce: true };
+    expect(sameDefault(value, { connection_ids: ["b", "a"], enforce: true })).toBe(true);
+    expect(sameDefault(value, { connection_ids: ["a", "b"], enforce: false })).toBe(false);
+    expect(sameDefault(value, { connection_ids: ["a"], enforce: true })).toBe(false);
+    expect(sameDefault(value, null)).toBe(false);
+  });
+});
+
+describe("« Rétablir » on a space's own default", () => {
+  it("removes it, then drops the draft that would write it back", async () => {
+    const events: string[] = [];
+    await restoreDefault(
+      async (value) => {
+        events.push(`save ${String(value)}`);
+      },
+      () => events.push("discard"),
+    );
+    expect(events).toEqual(["save null", "discard"]);
+  });
+
+  it("keeps the draft when the removal is refused", async () => {
+    let discarded = false;
+    await restoreDefault(
+      () => Promise.reject(new Error("refused")),
+      () => (discarded = true),
+    );
+    expect(discarded).toBe(false);
+  });
+});
+
+describe("defaultResetConsequence — a team space's own default deleted, back to the organization's", () => {
+  const SOFT = { connection_ids: ["c1"], enforce: false };
+  const ENFORCED = { connection_ids: ["c1"], enforce: true };
+
+  it("states the full removal where the organization sets no default", () => {
+    for (const own of [SOFT, ENFORCED]) {
+      expect(defaultResetConsequence(null, own)).toBe("integration.admin.default.resetConsequence");
+    }
+  });
+
+  it("clears every member choice from soft to enforced", () => {
+    expect(defaultResetConsequence(ENFORCED, SOFT)).toBe(
+      "integration.admin.default.resetClearsChoices",
+    );
+  });
+
+  it("only disables the schedules narrowing the enforced set, from enforced to soft", () => {
+    // No member choice survives under an enforced default: none is left to clear.
+    expect(defaultResetConsequence(SOFT, ENFORCED)).toBe(
+      "integration.admin.default.resetDisablesSchedules",
+    );
+  });
+
+  it("states nothing when the mode stays", () => {
+    expect(defaultResetConsequence(SOFT, SOFT)).toBeNull();
+    expect(defaultResetConsequence(ENFORCED, ENFORCED)).toBeNull();
   });
 });

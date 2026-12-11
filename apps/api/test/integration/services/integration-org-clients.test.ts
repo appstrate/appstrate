@@ -37,7 +37,7 @@ import {
   integrationConnections,
   integrationOauthClientSpaces,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   orgPackageOffers,
   packages,
   schedules,
@@ -2243,7 +2243,7 @@ describe("integration OAuth clients by reach", () => {
         clientRef: client,
         sharedSpaceIds: [spaceB.spaceId],
       });
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: spaceB.spaceId,
         integrationId: INTEGRATION,
         connectionIds: [connection],
