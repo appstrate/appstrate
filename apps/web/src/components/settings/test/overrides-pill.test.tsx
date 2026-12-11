@@ -123,14 +123,19 @@ const consequenceOf = (organization: string | null, own: string) =>
  * « Rétablir », or « Rétablir partout »): the spaces reset at once, and the confirmation opened
  * instead, if any.
  */
-function pillAfter(click: string, consequence?: typeof consequenceOf) {
+function pillAfter(
+  click: string,
+  consequence?: typeof consequenceOf,
+  /** The list on the renders after the click, as a refetch leaves it. */
+  then = [VENTES, MARKETING, SUD, NORD],
+) {
   const resets: (readonly string[])[] = [];
   let tree: ReactNode = null;
   let clicked = false;
   function Probe(): null {
     tree = OverridesPill({
       type: "integration",
-      overrides: [VENTES, MARKETING, SUD, NORD],
+      overrides: clicked ? then : [VENTES, MARKETING, SUD, NORD],
       organization: { value: "prx_eu", label: "Proxy EU" },
       format: (value) => NAMES[value] ?? value,
       reset: { pendingIds: null, reset: (ids) => void resets.push(ids) },
@@ -171,12 +176,16 @@ describe("returning spaces to the organization's value", () => {
     const { resets, confirm } = pillAfter(VENTES.id, consequenceOf);
     expect(resets).toEqual([]);
     expect(confirm).toMatchObject({
-      title: "Rétablir la valeur de l’organisation dans Ventes",
+      title: "Rétablir la valeur de l’organisation dans Ventes ?",
       description:
         "Ventes reprendra la valeur de l’organisation (Proxy EU) et perdra la sienne. Les choix seront supprimés.",
     });
     confirm!.onConfirm();
     expect(resets).toEqual([[VENTES.id]]);
+  });
+
+  it("closes a space's confirmation when the space leaves the list, never confirming the others", () => {
+    expect(pillAfter(VENTES.id, consequenceOf, [MARKETING, SUD, NORD]).confirm).toBeUndefined();
   });
 
   it("states, when resetting every space, each distinct consequence once, and none without", () => {

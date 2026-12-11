@@ -43,10 +43,7 @@ interface OverridesPillProps<T> {
   same?: (a: T, b: T | null) => boolean;
   summaryKey?: string;
   reset: OverridesReset;
-  /**
-   * What returning a space to the organization's value does beyond it, from that value and the
-   * space's own (`null`: nothing): its « Rétablir » then asks first, saying it.
-   */
+  /** What resetting a space does beyond its value, if anything: its « Rétablir » then asks first. */
   consequence?: (organization: T | null, own: T) => string | null;
 }
 
@@ -67,11 +64,9 @@ export function OverridesPill<T>({
 }: OverridesPillProps<T>) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
-  // The confirmation open: of one space's « Rétablir », or of « Rétablir partout » (`null`).
   const [confirming, setConfirming] = useState<{ spaceId: string | null } | null>(null);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
-  /** The distinct consequences of resetting `spaceIds`, in their order. */
   const consequencesOf = (spaceIds: readonly string[]) => [
     ...new Set(
       overrides
@@ -81,7 +76,7 @@ export function OverridesPill<T>({
     ),
   ];
   const one = rows.find((row) => row.id === confirming?.spaceId);
-  // A space gone from the list meanwhile closes its confirmation: never widened to every space.
+  // A space gone meanwhile closes its confirmation, never widened to every space.
   const confirmed =
     confirming &&
     (confirming.spaceId === null || one) &&
@@ -127,7 +122,7 @@ export function OverridesPill<T>({
           onConfirm={() => reset.reset(confirmed.ids, () => setConfirming(null))}
           title={
             one
-              ? t("levelOverrides.resetIn", { space: one.name })
+              ? t("levelOverrides.resetOneTitle", { space: one.name })
               : t("levelOverrides.resetAllTitle", { count: confirmed.ids.length })
           }
           description={[confirmed.description, ...consequencesOf(confirmed.ids)].join(" ")}

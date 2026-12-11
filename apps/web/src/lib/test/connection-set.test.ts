@@ -408,22 +408,21 @@ describe("defaultResetConsequence — a team space's own default deleted, back t
     }
   });
 
-  it("clears every member choice when either side is enforced", () => {
+  it("clears every member choice from soft to enforced", () => {
     expect(defaultResetConsequence(ENFORCED, SOFT)).toBe(
       "integration.admin.orgDefault.resetClearsChoices",
     );
-    expect(defaultResetConsequence(ENFORCED, ENFORCED)).toBe(
-      "integration.admin.orgDefault.resetClearsChoices",
-    );
   });
 
-  it("also disables the schedules narrowing the enforced set, from enforced to soft", () => {
+  it("only disables the schedules narrowing the enforced set, from enforced to soft", () => {
+    // No member choice survives under an enforced default: none is left to clear.
     expect(defaultResetConsequence(SOFT, ENFORCED)).toBe(
-      "integration.admin.orgDefault.resetClearsChoicesAndSchedules",
+      "integration.admin.orgDefault.resetDisablesSchedules",
     );
   });
 
-  it("states nothing from soft to soft", () => {
+  it("states nothing when the mode stays", () => {
     expect(defaultResetConsequence(SOFT, SOFT)).toBeNull();
+    expect(defaultResetConsequence(ENFORCED, ENFORCED)).toBeNull();
   });
 });

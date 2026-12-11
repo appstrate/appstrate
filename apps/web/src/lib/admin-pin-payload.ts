@@ -100,9 +100,8 @@ export const PIN_SAVE_CONSEQUENCE_KEYS = {
  * chosen before. An unchanged pin, or a blocked one, has nothing to save. The consequence follows
  * the server, from the pin in force before the write (`stored`, else the `inherited` one a team
  * space's own replaces): saving in « exact » where none was in force deletes the members' own
- * choices for the agent (a member pin never survives under it); going from « plus » to « exact »
- * does too and also disables the schedules whose overrides add connections; « exact » over
- * « exact », or saving in « plus », announces nothing.
+ * choices for the agent; going from « plus » to « exact » also disables the schedules whose
+ * overrides add connections; anything else announces nothing.
  */
 export function pinDraftVerdict(input: {
   stored: AdminPinValue | null;
@@ -136,12 +135,7 @@ export function pinDraftVerdict(input: {
   };
 }
 
-/**
- * What the admin pin in force going from `before` (`null`: none) to a pin in `after` mode does to
- * members and schedules, as the server applies it: a closed pin leaves no member choice (none
- * survives under one, so closing over a closed pin clears nothing new), and closing an open one
- * also makes its schedules adding connections fail.
- */
+/** The pin in force going from `before` to `after` mode: no member choice survives a closed pin. */
 function pinWriteConsequence(
   before: AdminPinValue | null,
   after: PinMode,
@@ -151,17 +145,13 @@ function pinWriteConsequence(
   return pinMode(before) === "plus" ? "clears_choices_and_schedules" : null;
 }
 
-/**
- * The `settings` sentence saying what returning a team space to the organization's pin
- * (`organization`, `null`: none) does once its `own` is deleted, `null` when nothing. Without an
- * organization's pin the space is left with none: member choices may go and the schedules it no
- * longer names are disabled. Otherwise the organization's applies as a write of it would.
- */
+/** The `settings` sentence of a team space's own pin deleted back to the organization's, if any. */
 export function pinResetConsequence(
   organization: AdminPinValue | null,
   own: AdminPinValue,
 ): string | null {
   if (organization === null) return "integration.admin.orgPin.resetConsequence";
-  const consequence = pinWriteConsequence(own, pinMode(organization));
-  return consequence && PIN_SAVE_CONSEQUENCE_KEYS[consequence];
+  return pinWriteConsequence(own, pinMode(organization))
+    ? "integration.admin.orgPin.resetClearsChoicesAndSchedules"
+    : null;
 }

@@ -151,7 +151,6 @@ export function PinFormModal({
     : [];
   const verdict = pinDraftVerdict({
     stored: pin,
-    // For members and schedules, the space's own replaces the organization's pin in force.
     inherited: prefill,
     connectionIds: draft.connectionIds,
     chosenMode: draft.chosenMode,

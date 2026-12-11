@@ -286,7 +286,7 @@ describe("pinResetConsequence — a team space's own pin deleted, back to the or
 
   it("clears choices and fails schedules adding connections from an open own pin to a closed one", () => {
     expect(pinResetConsequence(EXACT, PLUS)).toBe(
-      "integration.admin.pinManagement.clearsMemberChoicesAndSchedules",
+      "integration.admin.orgPin.resetClearsChoicesAndSchedules",
     );
   });
 

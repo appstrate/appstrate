@@ -550,7 +550,7 @@ describe("the organization's default, in « Tous les espaces »", () => {
       settingsFr["integration.admin.orgDefault.resetConsequence"],
     );
     expect(note.props.consequence(soft, enforced)).toBe(
-      settingsFr["integration.admin.orgDefault.resetClearsChoicesAndSchedules"],
+      settingsFr["integration.admin.orgDefault.resetDisablesSchedules"],
     );
     expect(note.props.consequence(soft, soft)).toBeNull();
   });

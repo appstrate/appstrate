@@ -922,7 +922,7 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
     const plus = { ...own, allow_additional_connections: true };
     expect(consequence?.(null, own)).toBe(settings("integration.admin.orgPin.resetConsequence"));
     expect(consequence?.(own, plus)).toBe(
-      settings("integration.admin.pinManagement.clearsMemberChoicesAndSchedules"),
+      settings("integration.admin.orgPin.resetClearsChoicesAndSchedules"),
     );
     expect(consequence?.(own, own)).toBeNull();
   });
