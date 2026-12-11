@@ -147,22 +147,37 @@ they start with `packages/` or `e2e/`.
   "+" (attach, skills, model, space limit, the context of every space, the disclaimer), the field, send; the model is
   named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool
   button stays beside the field. A dot on the "+" says a setting is off its default (never the space
-  limit, which is on whenever a space is selected). The model panel has no tabs: one icon at the end of
+  limit, which is on whenever the address names a space). The model panel has no tabs: one icon at the end of
   each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
   arrow to the "+" panel it was opened from, and picking a model closes it.
 - **Four frames, chosen by the address** (spec `docs/plans/frames-package-vs-activation.md` §3).
   No routed page is drawn in a dialog: a dialog is an action (« Gérer l'accès… », a confirmation).
   - **Work** (`frames/work-frame.tsx`): Studio and the chat, one sidebar, one space selector
-    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…` and `/o/<org>/chat`, the
-    organization's bare address included (its home is picked inside the frame, so switching
-    organization keeps the frame and the switcher's panel). A space's settings live here, as a
-    secondary rail in the page (`SettingsSecondaryLayout`, `frames/space-settings-layout.tsx`).
-  - **Organization** (`frames/organization-frame.tsx`): the catalogue, the package sheets, the
-    organization's settings and « Moi ici », in `SettingsFrame` (`pages/settings/layout.tsx`): a rail
-    on the left (« Retour » to the last Work address, the organization's name, the groups), the page
-    on the right. The catalogue and a sheet take the page's width; a settings page reads as a column.
+    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
+    (`…/chat[/<conversation>]`) and the organization's bare address included (its home is picked inside the frame, so switching
+    organization keeps the frame and the switcher's panel). A space's settings live here, as the
+    sidebar's group « Espace de travail » (`components/nav-org.tsx`, built from
+    `useSettingsSections(["workspace"])`; absent under « Tous les espaces », in the chat and when no
+    entry is reachable): the page draws its heading, its tabs and the page, at full width, with no
+    rail of its own (`frames/space-settings-layout.tsx`).
+  - **Organization** (`frames/organization-frame.tsx`): two layouts on one shell, `SettingsFrame`
+    (`pages/settings/layout.tsx`), the address picking one (`isCatalogueLayout`,
+    `lib/route-access.ts`); the routes do not know. The **catalogue** (`/o/<org>/catalogue/…`,
+    `/o/<org>/packages/…`): a rail of the catalogue's kinds with their counts, nothing of the
+    settings; the catalogue and a sheet take the page's width. The **settings** (`/o/<org>/settings/…`,
+    `/o/<org>/me/…`): a rail of the organization's settings, then « Moi ici »; a page reads as a
+    column. « Moi ici » › « Applications » (`/o/<org>/me/apps`) is one page for what the reader
+    connected to this organization (its MCP clients) and, for an admin, every member's; the
+    CLI's and GitHub Action's sessions name no organization, so they stay in the Account frame
+    (« Applications », `/account/devices`), linked from the page.
   - **Account** (`frames/account-frame.tsx`): what concerns the person only, the same
     `SettingsFrame`, naming no organization.
+
+  Every rail opens on one row of the bar's height (`RailHeader`): « Retour » as a chevron (its
+  accessible name « Retour »), to the last Work address, then the tile and the name of who the rail
+  is about: the organization's (`orgTile`, as the switcher draws it), the person's (round, as the
+  account menu draws them). No name block under it. On a phone, the catalogue (no settings scope)
+  leads back to Work from its bar; the kinds are the page's own chips.
   - **Instance**: sign-in, sign-up, invitation, onboarding, claim; no shell.
 
   The rail's sections are built in `pages/settings/navigation.ts` from what each route lets the
@@ -304,7 +319,7 @@ package sheet follows the same order in its page column (`components/package-she
    not do is said inside the tab (`RoleLimitNotice`), never by removing it. A tab
    a type of package has no use for is not offered to that type, whatever the role. The agent's tab ids are
    `AGENT_TABS` in `pages/agent-detail.tsx`, the sheet's `SHEET_TABS` in `lib/addresses.ts`.
-5. **Vue d'ensemble**: a grid of `DetailSectionCard`
+5. **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a grid of `DetailSectionCard`
    (`components/detail-section-card.tsx`), each with an icon, a title and, when
    it summarises a settings section, a header arrow that opens it
    (`headerAction`). A problem the object carries opens the overview as a
@@ -560,7 +575,7 @@ then « Système » (the instance's own models); a group the caller cannot use a
 The first row is « Hériter (<model>) » where the usage has an inheritance. The default model wears
 a `Par défaut` badge; a search field appears from eight models. A model the person cannot use stays
 in the list, greyed, with its reason underneath, and when the fix is theirs, one link under its
-group to Préférences › Modèles. In a schedule a model served only by a personal connection is greyed
+group to Paramètres › Moi ici › Mes clés de modèles. In a schedule a model served only by a personal connection is greyed
 (the server refuses it: `model_credential_required`). The groups come from what `GET /api/models`
 already says for the caller (`billed_to`, `config_id`, `needs_reconnection`) plus their own
 connections (`packages/ui/src/components/model-picker-groups.ts`, `lib/model-picker.ts`); a new
@@ -647,7 +662,7 @@ surface that picks a model uses this component.
 - **Runs** (`components/run-columns.tsx`): identity and timing columns only; the outcome (error,
   output, files) lives on the run's own page. Déclencheur names who or what launched it, and a
   dash when nothing is recorded: no column is left blank.
-- **Model configurations** (Settings › Models; Preferences › Mes clés de modèles; code in
+- **Model configurations** (Paramètres › Paramètres de l'organisation › Modèles; Paramètres › Moi ici › Mes clés de modèles; code in
   `components/model-configs/`). The rule that reads the whole page: **a configuration is a service
   the organization set up; its connections serve its models.** A row is a configuration, never a
   key nor a model. **Vocabulary, everywhere (`apps/web`, `packages/ui`, `packages/module-chat`, fr
@@ -908,7 +923,7 @@ surface that picks a model uses this component.
   raw server payload (JSON, an English sentence) never reaches the screen: a 403
   `forbidden` carries only an English `detail`, so it is one sentence of ours
   (« Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans
-  Paramètres › Organisation › Mon accès. »).
+  Paramètres › Moi ici › Mon accès. »).
 - **What ended a run** is stored verbatim (an English platform line, a model
   provider's JSON body); a screen shows it through `runErrorText`
   (`lib/run-error.ts`), never `run.error` as is.
@@ -1017,7 +1032,7 @@ import from `apps/web`. What the assistant does between two texts is ONE line (`
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
-activity (Preferences › Appearance › Chat, per user, off by default), and folds once a text follows
+activity (Préférences › Apparence › Chat, the Account frame, per user, off by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded

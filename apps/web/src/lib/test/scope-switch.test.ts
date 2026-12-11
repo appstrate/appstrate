@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { spaceSwitchTarget } from "../scope-switch.ts";
+import { conversationInScope, spaceSwitchTarget } from "../scope-switch.ts";
 
 const at = (pathname: string, search = "", hash = "") => ({ pathname, search, hash });
 
@@ -49,10 +49,44 @@ describe("spaceSwitchTarget", () => {
     );
   });
 
-  it("opens the Studio from the chat and the Organization frame", () => {
-    expect(spaceSwitchTarget(at("/o/acme/chat/cs_1"), "spc_2")).toBe("/o/acme/s/spc_2/dashboard");
+  it("opens the Studio from the Organization frame", () => {
     expect(spaceSwitchTarget(at("/o/acme/settings/members"), "all")).toBe(
       "/o/acme/s/all/dashboard",
     );
+  });
+
+  it("rewrites the chat's space, a new conversation staying new", () => {
+    expect(spaceSwitchTarget(at("/o/acme/s/all/chat"), "spc_2")).toBe("/o/acme/s/spc_2/chat");
+    expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat"), "all")).toBe("/o/acme/s/all/chat");
+  });
+
+  it("keeps an open conversation that belongs to the new scope", () => {
+    expect(spaceSwitchTarget(at("/o/acme/s/all/chat/chs_1"), "spc_2", ["spc_1", "spc_2"])).toBe(
+      "/o/acme/s/spc_2/chat/chs_1",
+    );
+    expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat/chs_1"), "all", ["spc_1"])).toBe(
+      "/o/acme/s/all/chat/chs_1",
+    );
+    // Touched no space yet: every scope holds it.
+    expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat/chs_1"), "spc_2", [])).toBe(
+      "/o/acme/s/spc_2/chat/chs_1",
+    );
+  });
+
+  it("leaves a conversation outside the new scope for that scope's chat", () => {
+    expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat/chs_1"), "spc_2", ["spc_1"])).toBe(
+      "/o/acme/s/spc_2/chat",
+    );
+    // Its spaces unknown: no conversation is kept where it may not belong.
+    expect(spaceSwitchTarget(at("/o/acme/s/all/chat/chs_1"), "spc_2")).toBe("/o/acme/s/spc_2/chat");
+  });
+});
+
+describe("conversationInScope", () => {
+  it("holds every conversation under `all`, in a space the ones that touched it or none", () => {
+    expect(conversationInScope(["spc_1"], "all")).toBe(true);
+    expect(conversationInScope(["spc_1", "spc_2"], "spc_2")).toBe(true);
+    expect(conversationInScope([], "spc_2")).toBe(true);
+    expect(conversationInScope(["spc_1"], "spc_2")).toBe(false);
   });
 });

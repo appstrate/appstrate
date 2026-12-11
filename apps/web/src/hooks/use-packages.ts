@@ -44,7 +44,7 @@ import type {
 import { useOrgPath } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
-// patcher and the space-switch reset reach them by name. The version reads are typed.
+// patcher and the mutations reach them by name. The version reads are typed.
 
 // Each read gates ITSELF on its route's permission: a custom role may omit it, and the server would refuse.
 function useCanReadPackages(type: PackageType): boolean {

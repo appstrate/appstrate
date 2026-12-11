@@ -159,6 +159,8 @@ export function SheetOverview({
                   {studioType && isSpaceEnterable(space) && (
                     <Link
                       to={studio(packageRest(studioType, row.id), space.id as `spc_${string}`)}
+                      // One link per space: its accessible name says which.
+                      aria-label={t("agents:sheet.openInStudioOf", { space: spaceLabel(space, t) })}
                       className="text-primary shrink-0 text-xs hover:underline"
                     >
                       {t("agents:sheet.openInStudio")}

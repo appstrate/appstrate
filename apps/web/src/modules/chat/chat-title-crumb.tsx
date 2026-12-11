@@ -10,7 +10,7 @@
  * the organization, so one opened from outside the list's space filter keeps its name. The spaces
  * it touched are not part of the trail: the conversation's « … » names them.
  *
- * While sessions load (or cannot be asked yet, `pending`) a skeleton slot reserves the space; an unknown (deleted) conversation
+ * While sessions load a skeleton slot reserves the space; an unknown (deleted) conversation
  * publishes "Chat" alone rather than a made-up name.
  */
 
@@ -27,20 +27,13 @@ import { chatTrailEntries } from "./chat-crumb-title";
 export function ChatTitleCrumb({
   conversationId,
   transport,
-  pending = false,
 }: {
   conversationId: string | null;
   transport?: ChatTransport;
-  /** The sessions cannot be asked yet (the scope they are read in is not known): the slot is reserved. */
-  pending?: boolean;
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const { isLoading } = useSessions(transport);
-  const row = useActiveSession(
-    transport,
-    conversationId ?? "",
-    conversationId !== null && !pending,
-  );
+  const row = useActiveSession(transport, conversationId ?? "", conversationId !== null);
   // The conversation's own read, made when the list lacks its row.
   const reading =
     useIsFetching({
@@ -51,7 +44,7 @@ export function ChatTitleCrumb({
       ],
     }) > 0;
   const title = row ? (row.title ?? t("threads.new")) : null;
-  const loading = conversationId !== null && !row && (pending || isLoading || reading);
+  const loading = conversationId !== null && !row && (isLoading || reading);
 
   const chat = t("common:products.chat");
   const chatPath = useChatPath();

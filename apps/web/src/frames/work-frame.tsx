@@ -19,6 +19,7 @@ import { useHome, useStudioReach } from "../hooks/use-can-reach";
 import { useWorkScope } from "../hooks/use-current-space";
 import { useGlobalRunSync } from "../hooks/use-global-run-sync";
 import { useAddress, useCurrentOrgId } from "../hooks/use-scope";
+import { isChatAddress } from "../lib/addresses";
 import { rememberWorkAddress } from "../stores/scope-memory-store";
 import {
   sidebarWidthCss,
@@ -35,7 +36,7 @@ export function WorkFrame() {
   const orgId = useCurrentOrgId();
   const home = useHome();
   const studio = useStudioReach();
-  const product = address.frame === "chat" ? "chat" : "studio";
+  const product = isChatAddress(address) ? "chat" : "studio";
   // Without the Studio, a page outside the chat (a file, a notification, a refusal) keeps the
   // chat's navigation, the only one the reader has.
   const navProduct = product === "chat" || (home.kind === "chat" && !studio) ? "chat" : "studio";

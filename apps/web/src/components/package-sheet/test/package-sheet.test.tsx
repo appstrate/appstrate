@@ -160,15 +160,45 @@ describe("the sheet's tabs", () => {
       `/o/acme/packages/${SKILL_ID}`,
       seed(skillRow(), skillDetail(), "spc_a"),
     );
-    for (const label of ["sheet.tabOverview", "detail.overview.definition", "packages.usedBy"]) {
+    for (const label of ["detail.tabOverview", "detail.overview.definition", "packages.usedBy"]) {
       expect(skill).toContain(`>${t(label)}<`);
     }
     const agent = renderSheet(
       `/o/acme/packages/${AGENT_ID}`,
       seed(agentRow(), reporter({ home_writable: true }), "spc_b"),
     );
-    expect(agent).toContain(`>${t("sheet.tabOverview")}<`);
+    expect(agent).toContain(`>${t("detail.tabOverview")}<`);
     expect(agent).not.toContain(`>${t("packages.usedBy")}<`);
+  });
+});
+
+describe("the sheet's trail", () => {
+  it("leads back to its kind's list, and names the package where it is", () => {
+    const html = renderSheet(
+      `/o/acme/packages/${AGENT_ID}`,
+      seed(agentRow(), reporter({ home_writable: true }), "spc_b"),
+    );
+    const trail = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
+    expect(trail).toContain('href="/o/acme/catalogue/agent"');
+    expect(trail).toContain('aria-current="page"');
+    expect(trail).toContain("Rapporteur");
+  });
+});
+
+describe("the sheet's overview", () => {
+  it("names the space of each « Ouvrir dans le Studio » link", () => {
+    const row = agentRow({
+      placements: [
+        { space_id: "spc_b", via: "home", state: "active", shared_by: null },
+        { space_id: "spc_a", via: "shared", state: "active", shared_by: null },
+      ],
+    });
+    const html = renderSheet(
+      `/o/acme/packages/${AGENT_ID}`,
+      seed(row, reporter({ home_writable: true }), "spc_b"),
+    );
+    expect(html).toContain('aria-label="Ouvrir dans le Studio : Studio"');
+    expect(html).toContain('aria-label="Ouvrir dans le Studio : Atelier"');
   });
 });
 
@@ -357,6 +387,14 @@ describe("a published version's address", () => {
     expect(html).toContain(t("version.readOnly"));
     expect(html).toContain(`href="/o/acme/packages/${SKILL_ID}"`);
     expect(html).toContain("Ancienne version.");
+  });
+
+  it("trails the kind's list, the package as a link, then the version", () => {
+    const html = versionSheet();
+    const trail = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
+    expect(trail).toContain('href="/o/acme/catalogue/skill"');
+    expect(trail).toMatch(new RegExp(`href="/o/acme/packages/${SKILL_ID}"[^>]*>Notes</a>`));
+    expect(trail).toContain("v1.0.0");
   });
 
   it("offers no version to create while a published one is read", () => {

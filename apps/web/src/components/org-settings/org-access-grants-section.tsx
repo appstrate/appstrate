@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The access grants reaching the organization: members' MCP clients and CLI sessions. */
+/** The access grants reaching the organization: members' MCP clients and CLI sessions. Mounted for a holder of `access-grants:read` only. */
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePermissions } from "../../hooks/use-permissions";
-import { ConfirmModal } from "../../components/confirm-modal";
-import { AccessGrantSections } from "../../components/access-grant-sections";
+import { ConfirmModal } from "../confirm-modal";
+import { SettingsGroup } from "../settings/setting-row";
+import { AccessGrantSections } from "../access-grant-sections";
 import { $api } from "../../api/client";
 import { useOrg } from "../../hooks/use-org";
 import { invalidatePaths } from "../../lib/query-keys";
@@ -19,7 +20,7 @@ import {
   type OrgAccessGrant,
 } from "../../lib/access-grants";
 
-export function OrgSettingsAccessGrantsPage() {
+export function OrgAccessGrantsSection() {
   const { t } = useTranslation(["settings", "common"]);
   const { currentOrg } = useOrg();
   const { can } = usePermissions();
@@ -40,11 +41,10 @@ export function OrgSettingsAccessGrantsPage() {
   const [pending, setPending] = useState<OrgAccessGrant | null>(null);
 
   return (
-    <>
-      <p className="text-muted-foreground mb-6 max-w-2xl text-sm leading-relaxed">
-        {t("orgAccessGrants.description")}
-      </p>
-
+    <SettingsGroup
+      title={t("orgAccessGrants.title")}
+      description={t("orgAccessGrants.description")}
+    >
       <AccessGrantSections
         tableIdPrefix="access-grants-org"
         grants={data ?? []}
@@ -87,6 +87,6 @@ export function OrgSettingsAccessGrantsPage() {
         }}
         onClose={() => setPending(null)}
       />
-    </>
+    </SettingsGroup>
   );
 }

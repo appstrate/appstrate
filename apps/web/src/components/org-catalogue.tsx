@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue: what the organization's spaces could be given, and what it already has, with
+ * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
  * the kinds in the frame's rail and each package's placement per space in the table.
  *
  * A SYSTEM package has no `space_packages` row of its own, so the deployment's
@@ -104,7 +104,7 @@ interface Closure {
   missing: MissingDependency[];
 }
 
-export function OrgCatalogueModal({
+export function OrgCatalogue({
   org,
   view,
   type: active,
@@ -117,7 +117,8 @@ export function OrgCatalogueModal({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // « Here »: the catalogue claims no space; the « Par espace » map names the space of every state.
-  // What it adds to is the space chosen on the page (`into`), never a default of the request.
+  // What it adds to is the space chosen on the page (`into`), never a default of the request: none
+  // for a reader working across « Tous les espaces » (`catalogueSpaceId`).
   const spaceId = useHereSpaceId();
   const into = useCatalogueSpace(active);
   const addSpaceId = into.spaceId;
@@ -582,11 +583,14 @@ export function OrgCatalogueModal({
           ...spaceColumns,
           actionsColumn,
         ]}
-        rowAction={(item) =>
-          catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "access"
-            ? openAccess(item.id)
-            : openSheet(item)
+        // A row leads to its sheet (a link: a new tab, a copied address); on the spaces map the
+        // access holder's row opens « Accès » instead, a dialog over the page.
+        rowHref={(item) =>
+          catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "sheet"
+            ? sheet(item.id)
+            : undefined
         }
+        rowAction={(item) => openAccess(item.id)}
         actions={
           <>
             {viewSwitcher}

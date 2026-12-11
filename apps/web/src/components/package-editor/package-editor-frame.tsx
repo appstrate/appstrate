@@ -3,11 +3,8 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { agentSchema, skillSchema, integrationSchema } from "@appstrate/core/schemas";
-import { AFPS_SCHEMA_URLS } from "@appstrate/core/validation";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
-import { ManifestEditEntry } from "../package-files/package-files-section";
 import { SettingsHeading } from "../settings/settings-heading";
 import { UnsavedChangesModal } from "../unsaved-changes-modal";
 import type { PackageEditor, PackageEditorTab } from "./use-package-editor";
@@ -15,13 +12,7 @@ import type { PackageEditor, PackageEditorTab } from "./use-package-editor";
 /** Every type is edited in its Package AFPS. */
 export type EditablePackageType = "agent" | "skill" | "integration";
 
-const PACKAGE_SCHEMAS: Record<EditablePackageType, object> = {
-  agent: agentSchema,
-  skill: skillSchema,
-  integration: integrationSchema,
-};
-
-/** What every package editor draws around its sections: the open section's heading, the raw manifest under it, the save bar when something changed, and the unsaved-changes guard. */
+/** What every package editor draws around its sections: the open section's heading, the save bar when something changed, and the unsaved-changes guard. */
 export function PackageEditorFrame({
   editor,
   tabs,
@@ -36,8 +27,7 @@ export function PackageEditorFrame({
   children: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
-  const { type, state, activeTab, isPending } = editor;
-  const schema = { uri: AFPS_SCHEMA_URLS[type], schema: PACKAGE_SCHEMAS[type] };
+  const { activeTab, isPending } = editor;
 
   // Only when there is something to save, as the files explorer's bar is.
   const footer = (editor.isDirty || isPending) && (
@@ -79,11 +69,6 @@ export function PackageEditorFrame({
         )}
         <div inert={isPending} aria-busy={isPending} className="flex flex-col gap-4">
           {children}
-          <ManifestEditEntry
-            value={state.manifest}
-            schema={schema}
-            onApply={editor.replaceManifest}
-          />
           <UnsavedChangesModal blocker={editor.blocker} onSaveDraft={editor.saveDraft} />
         </div>
       </div>

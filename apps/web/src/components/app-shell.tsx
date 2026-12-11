@@ -145,7 +145,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
             !ready ? (
               <ChatSidebarSkeleton />
             ) : (
-              canReach("/o/:org/chat") && (
+              canReach("/o/:org/s/:space/chat") && (
                 <Suspense fallback={<ChatSidebarSkeleton />}>
                   <ChatSidebar />
                 </Suspense>

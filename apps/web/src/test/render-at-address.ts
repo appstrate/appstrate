@@ -8,7 +8,7 @@ import { render } from "./render.tsx";
 import { TEST_ORG } from "./space-context.ts";
 
 /**
- * Renders `node` at an address outside the Studio (Organization frame, chat, Account): the slug
+ * Renders `node` at an address outside the Work frame (Organization frame, Account): the slug
  * `acme` resolves to `orgId`, as `useOrg` teaches it at runtime. Zustand reads its initial snapshot
  * during server rendering, so the spy is restored after use.
  */

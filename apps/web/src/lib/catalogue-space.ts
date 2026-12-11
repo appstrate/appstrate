@@ -7,6 +7,7 @@
  */
 
 import type { PackageType } from "@appstrate/core/validation";
+import { ALL_SPACES, type StudioSpace } from "./addresses";
 import { maySetPackageActive, type SpaceGrant } from "./package-permissions";
 import { pageSpaceId } from "./page-space";
 import { spacesWhere } from "./space-lists";
@@ -30,12 +31,16 @@ export function catalogueSpaces<S extends ListedSpace>(
 /**
  * The space a catalogue page adds to, among its `eligible` ones: the pick, else the last single
  * space the reader worked in (`lastSpaceOf`), else their own personal space (`pageSpaceId`), else
- * the first eligible. `null` when none is eligible.
+ * the first eligible. `null` when none is eligible, and for a reader working across « Tous les
+ * espaces » (`lastScope`): one space would not be theirs to pick, so a card offers « Gérer
+ * l'accès… », which names the spaces.
  */
 export function catalogueSpaceId(
   eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],
   picked: string | null,
   lastSpace: string | null,
+  lastScope: StudioSpace | null,
 ): string | null {
+  if (lastScope === ALL_SPACES) return null;
   return pageSpaceId(eligible, picked, lastSpace) ?? eligible[0]?.id ?? null;
 }

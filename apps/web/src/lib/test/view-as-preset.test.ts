@@ -99,9 +99,12 @@ describe("viewAsRoleValue", () => {
 });
 
 describe("viewAsEntryPath", () => {
-  it("opens the persona's space dashboard", () => {
+  it("opens the persona's space dashboard, or its chat when entered from the chat", () => {
     expect(viewAsEntryPath("acme", { space: { spaceId: "spc_1" } })).toBe(
       "/o/acme/s/spc_1/dashboard",
+    );
+    expect(viewAsEntryPath("acme", { space: { spaceId: "spc_1" } }, true)).toBe(
+      "/o/acme/s/spc_1/chat",
     );
   });
 

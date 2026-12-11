@@ -29,10 +29,10 @@ describe("RouteGate on a layout", () => {
 
   it("says the page does not exist here instead of redirecting", () => {
     const html = render(
-      <RouteGate path="/o/:org/chat" pending={null}>
+      <RouteGate path="/o/:org/s/:space/chat" pending={null}>
         <p>chat</p>
       </RouteGate>,
-      { initialEntries: ["/o/acme/chat"] },
+      { initialEntries: ["/o/acme/s/all/chat"] },
     );
     expect(html).not.toContain("chat</p>");
     expect(html).toContain("Cette page n'existe pas ici.");

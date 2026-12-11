@@ -28,6 +28,13 @@ export type StudioRoutePath = keyof typeof STUDIO_ROUTES;
 export const isUnder = (path: string, prefix: string) =>
   path === prefix || path.startsWith(`${prefix}/`);
 
+/**
+ * Whether an Organization address (`rest`, what follows `/o/<org>/`) is drawn by the catalogue's
+ * layout (its kinds, a package's sheet) rather than the settings' (the organization's, « Moi ici »).
+ */
+export const isCatalogueLayout = (rest: string) =>
+  isUnder(rest, "catalogue") || isUnder(rest, "packages");
+
 export function isStudioRoute(path: RoutePath): path is StudioRoutePath {
   return Object.prototype.hasOwnProperty.call(STUDIO_ROUTES, path);
 }
@@ -78,8 +85,8 @@ export function settingsScopeFromPath(pathname: string): SettingsScope | undefin
 export function isSettingsIndex(pathname: string): boolean {
   const address = readAddress(pathname);
   if (address.frame === "account") return address.rest === "";
-  if (address.frame === "organization") return address.rest === "settings" || address.rest === "me";
-  return address.frame === "studio" && address.rest === "settings";
+  // A space's index is no list: its sections are the Studio sidebar's group.
+  return address.frame === "organization" && (address.rest === "settings" || address.rest === "me");
 }
 
 /**

@@ -18,8 +18,8 @@ export const TEST_ORG = { id: "org_1", slug: "acme" } as const;
  * Renders `node` at a Studio address of the test organization: `/o/acme/s/<space>/<rest>`, the
  * space being `all` when `overview`, else `spaceId`. Under `all`, `spaceId` is the space the
  * enclosing page reads in (`ReadSpaceProvider`, as a package's or a resource's page names it) unless
- * `readSpace: false` (a list or a shell widget, which reads in none), and the acting space (the
- * chat's target, an action's transient target).
+ * `readSpace: false` (a list or a shell widget, which reads in none), and the acting space (an
+ * action's transient target).
  * Zustand reads its initial snapshots during server rendering; the spies are restored after use.
  */
 export function renderInSpace(

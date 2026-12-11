@@ -13,7 +13,7 @@ import { pageSpaceStore } from "../stores/page-space-store";
 import { useAppConfig } from "./use-app-config";
 import { useOverviewMode } from "./use-overview-mode";
 import { usePackageDetail } from "./use-packages";
-import { useSheetPackage } from "./sheet-package";
+import { useSheetPackage } from "./sheet-package-context";
 import { useSpaces } from "./use-spaces";
 
 // The page's space (shared by its split buttons) among `spaces`: those admitting the route and,

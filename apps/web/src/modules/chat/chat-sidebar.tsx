@@ -12,26 +12,23 @@ import {
   ChatTransportProvider,
   SelectConversationProvider,
 } from "@appstrate/module-chat/ui";
+import { chatConversationOf } from "../../lib/addresses";
 import { useAddress, useChatPath } from "../../hooks/use-scope";
-import { ChatSidebarSkeleton } from "../../components/loading-skeletons";
 import { renderSpaces } from "./render-spaces";
 import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
 import { useConversationContextViews } from "./use-conversation-tabs";
-import { useChatCan, useChatFilter, useChatTransport, useChatTranslate } from "./use-chat-runtime";
+import { useChatCan, useChatTransport, useChatTranslate } from "./use-chat-runtime";
 
 export function ChatSidebar() {
   // Layout sits above the chat's routes, so read the address here instead of `useParams`.
-  const address = useAddress();
-  const conversationId =
-    address.frame === "chat" && address.rest ? decodeURIComponent(address.rest) : null;
+  const conversationId = chatConversationOf(useAddress());
   const chatPath = useChatPath();
   const navigate = useNavigate();
   const transport = useChatTransport();
   const t = useChatTranslate();
   const can = useChatCan();
-  const { known } = useChatFilter();
-  // A conversation opens in place, whatever the list's filter; `replace` keeps conversation
-  // switches out of the back-history.
+  // A conversation opens in this scope; `replace` keeps conversation switches out of the
+  // back-history.
   const select = useCallback(
     (id: string | null) => navigate(chatPath(id ?? undefined), { replace: true }),
     [navigate, chatPath],
@@ -45,8 +42,6 @@ export function ChatSidebar() {
   );
   const contextViews = useConversationContextViews(openContext);
 
-  // The list waits for the mode like the page: its shape holds meanwhile.
-  if (!known) return <ChatSidebarSkeleton />;
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={select}>

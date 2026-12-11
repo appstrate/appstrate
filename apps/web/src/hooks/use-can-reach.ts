@@ -6,12 +6,17 @@ import { useAppConfig } from "./use-app-config";
 import { useOverviewMode } from "./use-overview-mode";
 import { useSpaces } from "./use-spaces";
 import { useCurrentSpaceId, useSpaceLink } from "./use-current-space";
-import { useAddress, useChatPath, useStudioPath } from "./use-scope";
+import { useAddress, useChatPath, useStudioPath, useStudioScope } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import { ALL_SPACES, readAddress } from "../lib/addresses";
+import { ALL_SPACES, isSpaceId, readAddress } from "../lib/addresses";
 import { homeOf, type Home } from "../lib/home-route";
-import { grantedInSomeActingSpace, spacesWhere, spanningRouteVerdict } from "../lib/space-lists";
+import {
+  grantedInSomeActingSpace,
+  isSpaceEnterable,
+  spacesWhere,
+  spanningRouteVerdict,
+} from "../lib/space-lists";
 
 /**
  * The verdict on a declared route, read by `RouteGate` and every link: the working space's
@@ -121,16 +126,21 @@ export function useReachReady(): boolean {
 /**
  * Where an organization's home (`/o/<org>`) sends the reader (`homeOf`): the chat where it opens,
  * for a role with the Studio only where it may also write there (a read-only chat only rereads
- * past sessions), judged across the acting spaces once their listing answers; else the Studio at
- * the reader's last scope; else a refusal, or `pending` while the grants are unknown. `to` is the
- * address of `chat` and `studio`.
+ * past sessions), judged across the acting spaces once their listing answers; else the Studio's
+ * dashboard; else a refusal, or `pending` while the grants are unknown. Both open in the reader's
+ * last scope (`useStudioScope`), « Tous les espaces » when none or when its space can no longer be
+ * entered. `to` is the address of `chat` and `studio`.
  */
 export function useHome(): { kind: Home; to: string | null } {
   const { ready } = usePermissions();
   const { data: spaces, isPending } = useSpaces();
   const studio = useStudioReach();
-  const toChat = useChatPath()();
-  const toStudio = useStudioPath()();
+  const last = useStudioScope()?.space;
+  const stale =
+    isSpaceId(last) && !!spaces && !spaces.some((s) => s.id === last && isSpaceEnterable(s));
+  const space = stale ? ALL_SPACES : last;
+  const toChat = useChatPath()(undefined, space);
+  const toStudio = useStudioPath()(undefined, space);
   const reachable = useCanReach()(toChat);
   // The listing also decides the Studio in « Tous les espaces »: wait for it.
   const chat =

@@ -151,7 +151,7 @@ describe("loading skeletons", () => {
         renderAtAddress(<ChatConversationSkeleton />, {
           queryClient: qc,
           orgId: "org_writer",
-          path: "/o/acme/chat",
+          path: "/o/acme/s/all/chat",
         }),
       ).toBe(
         render(

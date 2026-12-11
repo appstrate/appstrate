@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work frame's route table: the chat and the Studio (`/o/:org/s/:space`), its space settings in
- * a secondary rail inside the page. Access: `./access/work.ts`.
+ * The Work frame's route table, under `/o/:org/s/:space`: the chat and the Studio, its space
+ * settings pages under the sidebar's « Espace de travail » group. Access: `./access/work.ts`.
  */
 
 import { Suspense, type ReactNode } from "react";
@@ -23,6 +23,7 @@ import {
   SettingsSkeleton,
   SettingsTableSkeleton,
   SpaceSettingsSkeleton,
+  WorkScopeSkeleton,
 } from "../components/loading-skeletons";
 import { lazyPage } from "../lib/lazy-chunk";
 import { PackageIndexPage } from "../pages/package-index";
@@ -84,9 +85,9 @@ const SpaceSettingsLayout = lazyPage(
   () => import("../frames/space-settings-layout"),
   "SpaceSettingsLayout",
 );
-const SettingsIndexRedirect = lazyPage(
-  () => import("../pages/settings/layout"),
-  "SettingsIndexRedirect",
+const SpaceSettingsIndexRedirect = lazyPage(
+  () => import("../frames/space-settings-layout"),
+  "SpaceSettingsIndexRedirect",
 );
 
 type StudioPath = keyof typeof STUDIO_ROUTES;
@@ -164,7 +165,6 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
   },
 };
 
-const inRail = (page: ReactNode) => <SpaceSettingsSkeleton>{page}</SpaceSettingsSkeleton>;
 const fields = <SettingsSkeleton />;
 
 const SPACE_SETTINGS: Record<SpaceSettingsPath, { page: ReactNode; skeleton: ReactNode }> = {
@@ -197,8 +197,8 @@ const SPACE_SETTINGS: Record<SpaceSettingsPath, { page: ReactNode; skeleton: Rea
 };
 
 const CHAT: Record<keyof typeof CHAT_ROUTES, ReactNode> = {
-  "/o/:org/chat": <ChatPanelSkeleton />,
-  "/o/:org/chat/:conversationId": <ChatConversationSkeleton />,
+  "/o/:org/s/:space/chat": <ChatPanelSkeleton />,
+  "/o/:org/s/:space/chat/:conversationId": <ChatConversationSkeleton />,
 };
 
 /** The frame's routes; render inside the Work frame, itself inside the organization scope gate. */
@@ -207,23 +207,23 @@ export const workRoutes = (
     {/* The organization's bare address picks its home inside this frame: switching organization
         from the sidebar's switcher keeps the frame, and the switcher's panel, mounted. */}
     <Route index element={<OrgHomeRedirect />} />
-    {(Object.keys(CHAT) as (keyof typeof CHAT_ROUTES)[]).map((path) =>
-      pageRoute(path, <ChatModulePage />, CHAT[path]),
-    )}
-    <Route path={STUDIO_ROOT} element={<SpaceScopeGate pending={<DashboardSkeleton />} />}>
+    <Route path={STUDIO_ROOT} element={<SpaceScopeGate pending={<WorkScopeSkeleton />} />}>
       {/* The bare scope opens its dashboard. */}
       <Route index element={<Navigate to="dashboard" replace />} />
+      {(Object.keys(CHAT) as (keyof typeof CHAT_ROUTES)[]).map((path) =>
+        pageRoute(path, <ChatModulePage />, CHAT[path]),
+      )}
       {(Object.keys(STUDIO) as StudioPagePath[]).map((path) =>
         pageRoute(path, STUDIO[path].page, STUDIO[path].skeleton),
       )}
       {layoutRoute(
         "/o/:org/s/:space/settings",
-        <Suspense fallback={inRail(fields)}>
+        <Suspense fallback={<SpaceSettingsSkeleton />}>
           <SpaceSettingsLayout />
         </Suspense>,
-        inRail(fields),
+        <SpaceSettingsSkeleton />,
         <Suspense fallback={fields}>
-          <SettingsIndexRedirect scope="workspace" />
+          <SpaceSettingsIndexRedirect />
         </Suspense>,
         (Object.keys(SPACE_SETTINGS) as SpaceSettingsPath[]).map((path) =>
           pageRoute(path, SPACE_SETTINGS[path].page, SPACE_SETTINGS[path].skeleton),

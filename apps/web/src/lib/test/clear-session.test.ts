@@ -82,4 +82,12 @@ describe("clearSession", () => {
     expect(readPersistedPairings()).toEqual([]);
     expect(resumablePairing(pairing)).toBeNull();
   });
+
+  // Read by the signed-out page (`signedOutHandOff`): a sign-out on purpose hands the login no address.
+  it("says whether the reader signed out on purpose, and a lost session did not", () => {
+    clearSession({ onPurpose: true });
+    expect(authStore.getState().signedOutOnPurpose).toBe(true);
+    clearSession();
+    expect(authStore.getState().signedOutOnPurpose).toBe(false);
+  });
 });

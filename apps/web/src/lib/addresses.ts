@@ -6,8 +6,8 @@
  * - Account: `/account/<section>`, no organization.
  * - Organization: `/o/<org>/…` (catalogue, package sheets, settings, « Moi ici »), `<org>` being its
  *   slug.
- * - Work, Chat: `/o/<org>/chat/…`, an organization address.
- * - Work, Studio: `/o/<org>/s/<space>/…`, `<space>` being `all` or a raw space id.
+ * - Work: `/o/<org>/s/<space>/…`, `<space>` being `all` or a raw space id: the Studio's pages and
+ *   the chat (`…/chat[/<conversationId>]`), one scope for both products.
  * - Onboarding: `/onboarding/create` and `/onboarding/waiting` name no organization (Instance frame);
  *   every step that configures the organization just created names it, `/o/<org>/onboarding/<step>`
  *   (Instance frame too: scope and frame are two axes, so `readAddress` reads these as
@@ -51,15 +51,7 @@ export type AccountSection = "general" | "appearance" | "security" | "devices";
  * @typeContract
  */
 export type OrgSettingsSection =
-  | "general"
-  | "members"
-  | "roles"
-  | "spaces"
-  | "models"
-  | "proxies"
-  | "oauth"
-  | "access-grants"
-  | "billing";
+  "general" | "members" | "roles" | "spaces" | "models" | "proxies" | "oauth" | "billing";
 
 /**
  * « Moi ici »: what concerns the reader in one organization.
@@ -67,7 +59,7 @@ export type OrgSettingsSection =
  * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
  * @typeContract
  */
-export type OrgMeSection = "access" | "connections" | "mcp-access" | "models";
+export type OrgMeSection = "access" | "connections" | "apps" | "models";
 
 /**
  * Named only as an arm of `StudioRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
@@ -97,9 +89,11 @@ export type OrgRest =
   | "me"
   | `me/${OrgMeSection}`;
 
-/** What follows `/o/<org>/s/<space>/` in a Studio address. */
+/** What follows `/o/<org>/s/<space>/` in a Work address. */
 export type StudioRest =
   | "dashboard"
+  | "chat"
+  | `chat/${string}`
   | "runs"
   | "files"
   | `files/${string}`
@@ -131,9 +125,6 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 /** `/o/<org>/onboarding/<step>`: a step of the onboarding of `<org>`, drawn in the Instance frame. */
 export const onboardingPath = (org: string, step: OnboardingStep): string =>
   `/o/${org}/onboarding/${step}`;
-
-export const chatPath = (org: string, conversationId?: string): string =>
-  conversationId ? `/o/${org}/chat/${encodeURIComponent(conversationId)}` : `/o/${org}/chat`;
 
 export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
   `/o/${scope.org}/s/${scope.space}/${rest}`;
@@ -178,10 +169,16 @@ export const fileRest = (fileId: string): StudioRest => `files/${encodeURICompon
 export const notificationRest = (notificationId: string): StudioRest =>
   `notifications/${encodeURIComponent(notificationId)}`;
 
-/** Where an address sits: which frame draws it, and the scope it names. */
+/** The chat in a Work scope: a new conversation, or the conversation `conversationId`. */
+export const chatRest = (conversationId?: string): StudioRest =>
+  conversationId ? `chat/${encodeURIComponent(conversationId)}` : "chat";
+
+/**
+ * Where an address sits: which frame draws it, and the scope it names. `studio` is the Work scope,
+ * the chat's included (its rest says which product draws it, `isChatAddress`).
+ */
 export type Address =
   | { frame: "studio"; org: string; space: StudioSpace; rest: string }
-  | { frame: "chat"; org: string; /** The open conversation's id, empty when none. */ rest: string }
   | { frame: "organization"; org: string; rest: string }
   | { frame: "account"; rest: string }
   | { frame: "other" };
@@ -191,6 +188,20 @@ const OTHER: Address = { frame: "other" };
 /** Whether `address` is a package sheet (`/o/<org>/packages/…`), the Organization page that reads in a space of its package. */
 export function isSheetAddress(address: Address): boolean {
   return address.frame === "organization" && address.rest.startsWith("packages/");
+}
+
+/** Whether `address` is the chat, a new conversation or an open one. */
+export function isChatAddress(address: Address): address is Extract<Address, { frame: "studio" }> {
+  return (
+    address.frame === "studio" && (address.rest === "chat" || address.rest.startsWith("chat/"))
+  );
+}
+
+/** The conversation a chat address opens, `null` for a new one and outside the chat. */
+export function chatConversationOf(address: Address): string | null {
+  if (!isChatAddress(address)) return null;
+  const id = address.rest.slice("chat/".length);
+  return id ? decodeURIComponent(id) : null;
 }
 
 /**
@@ -209,7 +220,5 @@ export function readAddress(pathname: string): Address {
     // A space segment the grammar refuses names no Studio: the organization's address answers it.
     return { frame: "organization", org, rest: segments.slice(2).join("/") };
   }
-  // The chat's rest is what follows `chat/`: its conversation id, when one is open.
-  if (segments[2] === "chat") return { frame: "chat", org, rest: segments.slice(3).join("/") };
   return { frame: "organization", org, rest: segments.slice(2).join("/") };
 }

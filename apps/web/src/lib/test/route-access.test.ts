@@ -30,7 +30,9 @@ const source = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.m
 describe("route declarations", () => {
   it("keeps each frame's routes under its own prefix", () => {
     for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
-    for (const path of Object.keys(CHAT_ROUTES)) expect(path).toMatch(/^\/o\/:org\/chat(\/|$)/);
+    for (const path of Object.keys(CHAT_ROUTES)) {
+      expect(path).toMatch(/^\/o\/:org\/s\/:space\/chat(\/|$)/);
+    }
     for (const path of Object.keys(ORGANIZATION_ROUTES)) {
       expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);
     }
@@ -41,6 +43,15 @@ describe("route declarations", () => {
     const former =
       /^\/(agents|skills|integrations|runs|files|schedules|notifications|dashboard|catalogue|chat|org-settings|workspace-settings|preferences)(\/|$)/;
     expect(Object.keys(ROUTE_ACCESS).filter((path) => former.test(path))).toEqual([]);
+    // The chat named no space before it became a rest of the Work scope.
+    expect(Object.keys(ROUTE_ACCESS).filter((path) => path.startsWith("/o/:org/chat"))).toEqual([]);
+  });
+
+  it("answers not-found at the two addresses « Applications » replaced", () => {
+    for (const former of ["/o/:org/me/mcp-access", "/o/:org/settings/access-grants"]) {
+      expect(former in ROUTE_ACCESS).toBe(false);
+    }
+    expect(routeVerdict("/o/:org/me/apps", () => false, false, {}, false)).toBe("granted");
   });
 
   it("mounts every declared page from its frame's route table", () => {
@@ -56,7 +67,7 @@ describe("scope acceptance", () => {
   it("tells the Studio's routes, which name a space, from every other frame's", () => {
     expect(isStudioRoute("/o/:org/s/:space/agents")).toBe(true);
     expect(isStudioRoute("/o/:org/s/:space/settings/members")).toBe(true);
-    expect(isStudioRoute("/o/:org/chat")).toBe(false);
+    expect(isStudioRoute("/o/:org/s/:space/chat")).toBe(false);
     expect(isStudioRoute("/o/:org/settings/members")).toBe(false);
     expect(isStudioRoute("/account/general")).toBe(false);
   });
@@ -92,7 +103,7 @@ describe("scope acceptance", () => {
     expect(switchFallbackOf("/o/:org/s/:space/files/:fileId")).toBe("files");
     expect(switchFallbackOf("/o/:org/s/:space/notifications/:id")).toBe("dashboard");
     expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name")).toBeUndefined();
-    expect(switchFallbackOf("/o/:org/chat")).toBeUndefined();
+    expect(switchFallbackOf("/o/:org/s/:space/chat")).toBeUndefined();
   });
 });
 
@@ -110,7 +121,7 @@ describe("settings scopes", () => {
     expect(isSettingsIndex("/account")).toBe(true);
     expect(isSettingsIndex("/o/acme/settings")).toBe(true);
     expect(isSettingsIndex("/o/acme/me")).toBe(true);
-    expect(isSettingsIndex("/o/acme/s/spc_1/settings")).toBe(true);
+    expect(isSettingsIndex("/o/acme/s/spc_1/settings")).toBe(false);
     expect(isSettingsIndex("/o/acme/settings/general")).toBe(false);
   });
 });
@@ -138,7 +149,9 @@ describe("routeVerdict", () => {
 
   it("keeps the chat, the Organization frame and the reader pages without the Studio", () => {
     const all = () => true;
-    expect(routeVerdict("/o/:org/chat", all, false, { chat: true }, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/s/:space/chat", all, false, { chat: true }, false)).toBe(
+      "granted",
+    );
     expect(routeVerdict("/o/:org/settings/members", all, false, {}, false)).toBe("granted");
     expect(routeVerdict("/o/:org/catalogue/:type", all, false, {}, false)).toBe("granted");
     expect(routeVerdict("/o/:org/s/:space/files/:fileId", none, true, {}, false)).toBe("granted");
@@ -149,8 +162,8 @@ describe("routeVerdict", () => {
 
   it("treats a route whose module is off as absent, whatever the grants", () => {
     const all = () => true;
-    expect(routeVerdict("/o/:org/chat", all, true, {}, false)).toBe("absent");
-    expect(routeVerdict("/o/:org/chat", none, true, { chat: true }, false)).toBe("denied");
+    expect(routeVerdict("/o/:org/s/:space/chat", all, true, {}, false)).toBe("absent");
+    expect(routeVerdict("/o/:org/s/:space/chat", none, true, { chat: true }, false)).toBe("denied");
     expect(routeVerdict("/account/devices", all, true, {}, false)).toBe("absent");
     expect(routeVerdict("/account/devices", none, true, { oidc: true }, false)).toBe("granted");
   });

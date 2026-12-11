@@ -38,11 +38,6 @@ export const ORGANIZATION_ROUTES = {
     anyOf: ["oauth-clients:read"],
     operations: ["listOAuthClients"],
   },
-  "/o/:org/settings/access-grants": {
-    feature: "oidc",
-    anyOf: ["access-grants:read"],
-    operations: ["listOrgAccessGrants"],
-  },
   "/o/:org/settings/billing": {
     feature: "billing",
     anyOf: ["billing:read"],
@@ -57,7 +52,8 @@ export const ORGANIZATION_ROUTES = {
     open: "the caller's own role in the organization and in each space they can enter; no org or space permission",
   },
   "/o/:org/me/connections": OWN_ACCOUNT_HERE,
-  "/o/:org/me/mcp-access": OWN_ACCOUNT_HERE,
+  // The org-wide list of the page is mounted for `access-grants:read` only, inside.
+  "/o/:org/me/apps": OWN_ACCOUNT_HERE,
   // Its one read is the list, guarded read|connect; a personal credential's actions need `connect`.
   "/o/:org/me/models": {
     anyOf: ["model-provider-credentials:read", "model-provider-credentials:connect"],

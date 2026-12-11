@@ -43,25 +43,30 @@ describe("catalogueSpaces", () => {
 describe("catalogueSpaceId", () => {
   const eligible = [TEAM, MINE, OTHER];
 
+  it("adds to no space for a reader working across « Tous les espaces »", () => {
+    expect(catalogueSpaceId(eligible, "spc_team", "spc_other", "all")).toBeNull();
+    expect(catalogueSpaceId(eligible, null, "spc_other", "spc_other")).toBe("spc_other");
+  });
+
   it("defaults to the last single space when it is eligible", () => {
-    expect(catalogueSpaceId(eligible, null, "spc_other")).toBe("spc_other");
+    expect(catalogueSpaceId(eligible, null, "spc_other", null)).toBe("spc_other");
   });
 
   it("falls back to the reader's personal space when the last one is not eligible", () => {
-    expect(catalogueSpaceId(eligible, null, "spc_gone")).toBe("spc_me");
-    expect(catalogueSpaceId(eligible, null, null)).toBe("spc_me");
+    expect(catalogueSpaceId(eligible, null, "spc_gone", null)).toBe("spc_me");
+    expect(catalogueSpaceId(eligible, null, null, null)).toBe("spc_me");
   });
 
   it("falls back to the first eligible space with no personal one", () => {
-    expect(catalogueSpaceId([TEAM, OTHER], null, "spc_gone")).toBe("spc_team");
+    expect(catalogueSpaceId([TEAM, OTHER], null, "spc_gone", null)).toBe("spc_team");
   });
 
   it("lets an eligible pick outvote the default, and ignores an ineligible one", () => {
-    expect(catalogueSpaceId(eligible, "spc_team", "spc_other")).toBe("spc_team");
-    expect(catalogueSpaceId(eligible, "spc_gone", "spc_other")).toBe("spc_other");
+    expect(catalogueSpaceId(eligible, "spc_team", "spc_other", null)).toBe("spc_team");
+    expect(catalogueSpaceId(eligible, "spc_gone", "spc_other", null)).toBe("spc_other");
   });
 
   it("has no space when none is eligible", () => {
-    expect(catalogueSpaceId([], "spc_team", "spc_other")).toBeNull();
+    expect(catalogueSpaceId([], "spc_team", "spc_other", null)).toBeNull();
   });
 });

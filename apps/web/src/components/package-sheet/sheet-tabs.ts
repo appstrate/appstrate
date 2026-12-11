@@ -7,7 +7,7 @@ import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
 
 /** Each tab's label (an `agents` key) and icon. */
 export const SHEET_TAB_LABEL: Record<SheetTab, { labelKey: string; icon: LucideIcon }> = {
-  overview: { labelKey: "sheet.tabOverview", icon: FileText },
+  overview: { labelKey: "detail.tabOverview", icon: FileText },
   definition: { labelKey: "detail.overview.definition", icon: PencilRuler },
   files: { labelKey: "detail.overview.explorer", icon: FolderTree },
   versions: { labelKey: "detail.settings.versions", icon: History },

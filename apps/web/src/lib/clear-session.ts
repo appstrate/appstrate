@@ -11,10 +11,13 @@ import { rememberSignedIn } from "./session-read";
 /**
  * Session teardown: nothing of the ended session (user, cached answers,
  * last organization, acting space, organization slugs, persona) may ride the next one's requests.
+ * `onPurpose`: the reader signed out. The address they were reading is then not one to come back
+ * to (the next sign-in may be another account); a session lost on its own (expiry, the boot
+ * resync) keeps it.
  */
-export function clearSession(): void {
+export function clearSession({ onPurpose = false }: { onPurpose?: boolean } = {}): void {
   rememberSignedIn(false);
-  authStore.setState({ user: null, profile: null, loading: false });
+  authStore.setState({ user: null, profile: null, loading: false, signedOutOnPurpose: onPurpose });
   queryClient.clear();
   forgetScopeMemory();
   // The ended session's organizations: their slugs must not resolve for the next account.

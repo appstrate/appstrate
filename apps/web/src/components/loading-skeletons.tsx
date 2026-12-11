@@ -36,7 +36,7 @@ import { FRAME_BAR_HEIGHT, FRAME_RAIL_CLASS, SETTINGS_PAGE_WIDTH } from "./setti
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
-import { isSettingsIndex } from "../lib/route-access";
+import { isCatalogueLayout, isSettingsIndex } from "../lib/route-access";
 import { CONFIGURATION_TAB, SECTION_PARAM, setInEachSpace } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useCurrentOrgId } from "../hooks/use-org";
@@ -51,8 +51,8 @@ import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
-import { useStudioPath, useAllSpaces } from "../hooks/use-scope";
-import { packageRest } from "../lib/addresses";
+import { useAddress, useStudioPath, useAllSpaces } from "../hooks/use-scope";
+import { chatConversationOf, isChatAddress, packageRest, readAddress } from "../lib/addresses";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -206,10 +206,10 @@ function useOpenTab(): string {
 }
 
 /** {@link ListTabBlocks} on its own, while a tab's rows load inside the page. */
-export function ListTabSkeleton() {
+export function ListTabSkeleton({ sectionHeader = false }: { sectionHeader?: boolean }) {
   return (
     <Waiting>
-      <ListTabBlocks />
+      <ListTabBlocks sectionHeader={sectionHeader} />
     </Waiting>
   );
 }
@@ -217,12 +217,21 @@ export function ListTabSkeleton() {
 /** A list tab (runs, connections, usage): its toolbar over the table's own card. */
 function ListTabBlocks({
   footerLine = false,
+  sectionHeader = false,
 }: {
   /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
   footerLine?: boolean;
+  /** The list's own header, title and add action (an integration's connections). */
+  sectionHeader?: boolean;
 }) {
   return (
     <>
+      {sectionHeader && (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <SkeletonLine className="w-36 text-sm" />
+          <Skeleton className="h-8 w-40" />
+        </div>
+      )}
       <ToolbarBlocks columns />
       <TableBlocks framed />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
@@ -363,6 +372,7 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
         ) : tab === "runs" || tab === "connections" ? (
           <ListTabBlocks
             footerLine={type === "integration" && tab === "connections" && !overview}
+            sectionHeader={type === "integration" && tab === "connections"}
           />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
@@ -776,6 +786,23 @@ export function SettingsTableSkeleton({
   );
 }
 
+/** Moi ici › Applications: how to connect a client, then the table of the reader's apps here. */
+export function AppsPageSkeleton() {
+  return (
+    <Waiting>
+      <div className="mb-8">
+        <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
+        <SkeletonLine className="mb-4 w-full max-w-2xl text-sm" />
+        <Skeleton className="h-40 w-full max-w-2xl" />
+      </div>
+      <div className="mb-8">
+        <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
+        <TableBlocks framed={false} />
+      </div>
+    </Waiting>
+  );
+}
+
 /** Settings › Mon accès: the organization role, then the table of the role in each space. */
 export function MyAccessSkeleton() {
   const heading = <SkeletonLine className="mb-4 w-48 text-base font-semibold" />;
@@ -952,6 +979,17 @@ export function DashboardBodySkeleton() {
  * The dashboard while its route's code loads: the greeting's box (collection title, a line under
  * it, the actions menu), then the body.
  */
+/** What the Work scope's gate draws while the spaces load: the chat's skeleton, else the dashboard's. */
+export function WorkScopeSkeleton() {
+  const address = useAddress();
+  if (!isChatAddress(address)) return <DashboardSkeleton />;
+  return chatConversationOf(address) === null ? (
+    <ChatPanelSkeleton />
+  ) : (
+    <ChatConversationSkeleton />
+  );
+}
+
 export function DashboardSkeleton() {
   const { t } = useTranslation("common");
   return (
@@ -1049,16 +1087,16 @@ function FrameSkeleton({
   return (
     <div className="bg-background flex h-svh w-full">
       <aside className={FRAME_RAIL_CLASS} aria-hidden>
+        {/* The rail's top row: « Retour », the tile, the name. */}
         <div
           className={cn(
-            "border-sidebar-border flex shrink-0 items-center border-b px-4",
+            "border-sidebar-border flex shrink-0 items-center gap-2 border-b px-2",
             FRAME_BAR_HEIGHT,
           )}
         >
-          <Skeleton className="h-4 w-16" />
-        </div>
-        <div className="px-4 pt-4 pb-1">
-          <Skeleton className="h-4 w-32" />
+          <Skeleton className="desktop-pointer:size-8 size-11 shrink-0 rounded-md" />
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+          <Skeleton className="h-4 w-28" />
         </div>
         {rails.map((rows, i) => (
           <RailGroupSkeleton key={i} rows={rows} />
@@ -1093,7 +1131,10 @@ function FrameSkeleton({
   );
 }
 
-/** The Organization frame while its code loads: the catalogue's kinds, the settings, « Moi ici ». */
+/**
+ * The Organization frame while its code loads, in the layout its address draws: the catalogue's
+ * kinds, or the settings then « Moi ici ».
+ */
 export function OrganizationFrameSkeleton({
   list,
   children,
@@ -1102,13 +1143,16 @@ export function OrganizationFrameSkeleton({
   list?: boolean;
   children?: ReactNode;
 }) {
+  const { pathname } = useLocation();
+  const address = readAddress(pathname);
+  const catalogue = address.frame === "organization" && isCatalogueLayout(address.rest);
   return (
     <FrameSkeleton
-      rails={[
-        CATALOGUE_KINDS.length,
-        SETTINGS_RAIL_PLACEHOLDER.organization.rows,
-        SETTINGS_RAIL_PLACEHOLDER.me.rows,
-      ]}
+      rails={
+        catalogue
+          ? [CATALOGUE_KINDS.length]
+          : [SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]
+      }
       list={list}
     >
       {children}
@@ -1122,34 +1166,11 @@ export function AccountFrameSkeleton({ children }: { children?: ReactNode }) {
 }
 
 /**
- * The space's settings (`SettingsSecondaryLayout`) while their code loads: the secondary rail and
- * the page, inside the Work frame's page area, which is already drawn.
+ * The space's settings (`SpaceSettingsLayout`) while their code loads: the page's title row, the
+ * tabs of its entry and its content, inside the Work frame's page area, which is already drawn.
  */
 export function SpaceSettingsSkeleton({ children }: { children?: ReactNode }) {
-  const { pathname } = useLocation();
-  const sectionList = isSettingsIndex(pathname);
-  const rows = SETTINGS_RAIL_PLACEHOLDER.workspace.rows;
-  return (
-    <div className="flex min-w-0 flex-1 gap-6">
-      <aside className="border-border -ml-3 hidden w-52 shrink-0 border-r md:block" aria-hidden>
-        <RailGroupSkeleton rows={rows} />
-      </aside>
-      <div className="min-w-0 flex-1">
-        {sectionList ? (
-          <>
-            <div className="-mx-3 -mt-3 md:hidden">
-              <RailGroupSkeleton rows={rows} asList />
-            </div>
-            <div className="max-md:hidden">
-              <SettingsPageSkeleton>{children}</SettingsPageSkeleton>
-            </div>
-          </>
-        ) : (
-          <SettingsPageSkeleton>{children}</SettingsPageSkeleton>
-        )}
-      </div>
-    </div>
-  );
+  return <SettingsPageSkeleton>{children}</SettingsPageSkeleton>;
 }
 
 /**
@@ -1166,13 +1187,13 @@ function ChatHeaderActionsBlocks({ conversation }: { conversation: boolean }) {
 }
 
 /**
- * `/o/:org/chat` while its code loads: `ThreadWelcome` — the greeting and hint over the composer (with
- * its limit chip when a space is selected), centred in the thread's 42rem column. The module's own wait for a stored conversation is
+ * `/o/:org/s/:space/chat` while its code loads: `ThreadWelcome` — the greeting and hint over the
+ * composer (with its limit chip in a space), centred in the thread's 42rem column. The module's own wait for a stored conversation is
  * {@link ChatConversationSkeleton}'s shape.
  */
 export function ChatPanelSkeleton() {
   const canWrite = usePermissions().can("chat:write");
-  // A new conversation is limited to the selected space, and its composer shows the chip.
+  // A new conversation in a space is limited to it, and its composer shows the chip.
   const limited = useChatFilter().spaceId !== null;
   return (
     <Waiting className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-4 md:justify-center-safe">
@@ -1199,7 +1220,7 @@ export function ChatPanelSkeleton() {
 }
 
 /**
- * `/o/:org/chat/:conversationId` while its code loads: the stored conversation's wait, as the module
+ * `/o/:org/s/:space/chat/:conversationId` while its code loads: the stored conversation's wait, as the module
  * draws it (`ConversationSkeleton`) — turns at the top, the composer and its line at the bottom.
  */
 export function ChatConversationSkeleton() {

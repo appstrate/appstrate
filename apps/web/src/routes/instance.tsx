@@ -16,6 +16,8 @@
 
 import { Suspense, type ReactNode } from "react";
 import { Navigate, Route, useLocation, useSearchParams } from "react-router-dom";
+import { useStore } from "zustand";
+import { authStore } from "../stores/auth-store";
 import { BootScreen } from "../components/boot-screen";
 import { HostedAuthGate } from "../components/hosted-auth-gate";
 import { InviteAcceptPage } from "../pages/invite-accept";
@@ -26,7 +28,7 @@ import { VerifyEmailPage } from "../pages/verify-email";
 import { ForgotPasswordPage } from "../pages/forgot-password";
 import { ResetPasswordPage } from "../pages/reset-password";
 import { MagicLinkPage } from "../pages/magic-link";
-import { signedOutDestination } from "../lib/auth-flow";
+import { sanitizeReturnTo, signedInLoginDestination, signedOutHandOff } from "../lib/auth-flow";
 import { lazyPage } from "../lib/lazy-chunk";
 import type { OnboardingStep } from "../lib/addresses";
 
@@ -130,20 +132,6 @@ const authCallbackRoute = () => (
   />
 );
 
-/**
- * SECURITY: accept only same-origin relative paths (open-redirect guard for a `returnTo`
- * that may come from an attacker-controlled email). Rejects protocol-relative and
- * absolute-scheme values, including the backslash bypass (`/\evil.com`) that browsers
- * normalize to `//evil.com`; mirrors the OIDC redirect sanitizer. Malformed falls through to `/`.
- */
-function sanitizeReturnTo(raw: string | null): string | undefined {
-  if (!raw || !raw.startsWith("/")) return undefined;
-  const normalized = raw.replace(/\\/g, "/");
-  // Protocol-relative (`//host`) after backslash normalization → reject.
-  if (normalized.startsWith("//")) return undefined;
-  return raw;
-}
-
 function AuthLoginReturnToBridge() {
   const [params] = useSearchParams();
   const from = sanitizeReturnTo(params.get("returnTo"));
@@ -151,8 +139,15 @@ function AuthLoginReturnToBridge() {
 }
 
 function SignedOutFallback() {
-  const { search } = useLocation();
-  return <Navigate to={signedOutDestination(search)} replace />;
+  const onPurpose = useStore(authStore, (s) => s.signedOutOnPurpose);
+  const { to, from } = signedOutHandOff(useLocation(), onPurpose);
+  return <Navigate to={to} replace state={from ? { from } : undefined} />;
+}
+
+/** Signed in on the native form: the session lands the reader here, on the address they asked for. */
+function SignedInLoginRedirect() {
+  const { state } = useLocation();
+  return <Navigate to={signedInLoginDestination(state)} replace />;
 }
 
 /** A pending unattended-install token funnels every unauthenticated route into `/claim`; the redeem route owns its own gate server-side. */
@@ -191,7 +186,7 @@ export function signedOutRoutes(oidc: boolean) {
 /** The signed-in tree's Instance routes, those that name no organization. */
 export function signedInInstanceRoutes(oidc: boolean) {
   return [
-    <Route key="login" path="/login" element={<Navigate to="/" replace />} />,
+    <Route key="login" path="/login" element={<SignedInLoginRedirect />} />,
     <Route key="register" path="/register" element={<Navigate to="/" replace />} />,
     oidc ? authCallbackRoute() : null,
     <Route key="invite" path="/invite/:token" element={<InviteAcceptPage />} />,

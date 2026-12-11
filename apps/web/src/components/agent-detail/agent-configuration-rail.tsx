@@ -15,7 +15,8 @@ import {
   type ConfigurationSection,
 } from "../../lib/settings-section-href";
 import {
-  AGENT_CONFIGURATION_SECTIONS,
+  agentConfigurationSections,
+  agentDeclares,
   agentSectionVisible,
   resolveAgentConfigurationSection,
   SECTION_PERMISSION,
@@ -71,10 +72,11 @@ export function AgentConfigurationRail({
     grants: (permission: string) => !!grants[permission],
     readsSchedules,
   };
+  const declares = agentDeclares(detail);
   const groups = [
     {
       title: t("detail.tabConfiguration"),
-      items: AGENT_CONFIGURATION_SECTIONS.map((item) => ({
+      items: agentConfigurationSections(declares).map((item) => ({
         id: item.id,
         icon: SECTION_ICONS[item.id],
         label: t(item.labelKey),
@@ -83,7 +85,7 @@ export function AgentConfigurationRail({
     },
   ];
   const resolve = (requested: string | null): ConfigurationSection =>
-    resolveAgentConfigurationSection(requested, sectionGrants);
+    resolveAgentConfigurationSection(requested, sectionGrants, declares);
 
   return (
     <SettingsRailView

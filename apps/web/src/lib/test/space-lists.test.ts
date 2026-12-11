@@ -167,7 +167,7 @@ describe("spanningRouteVerdict", () => {
   });
 
   it("says nothing before the space listing has answered", () => {
-    expect(spanningRouteVerdict("/o/:org/chat", undefined, false)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/chat", undefined, true)).toBeUndefined();
     expect(spanningRouteVerdict("/o/:org/s/:space/files", undefined, true)).toBeUndefined();
   });
 });
@@ -175,27 +175,29 @@ describe("spanningRouteVerdict", () => {
 describe("spanningRouteVerdict on the chat", () => {
   const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["chat:read"])];
 
-  it("opens the chat where some space admits it, whatever the working space grants", () => {
-    expect(spanningRouteVerdict("/o/:org/chat", spaces, true)).toBe("granted");
-    expect(spanningRouteVerdict("/o/:org/chat/:conversationId", spaces, true)).toBe("granted");
+  it("opens the chat under « Tous les espaces » where some space admits it", () => {
+    expect(spanningRouteVerdict("/o/:org/s/:space/chat", spaces, true)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/chat/:conversationId", spaces, true)).toBe(
+      "granted",
+    );
   });
 
-  it("opens it the same way outside the overview", () => {
-    expect(spanningRouteVerdict("/o/:org/chat", spaces, false)).toBe("granted");
-    expect(spanningRouteVerdict("/o/:org/chat/:conversationId", spaces, false)).toBe("granted");
+  it("leaves it to the space the address names outside the overview", () => {
+    expect(spanningRouteVerdict("/o/:org/s/:space/chat", spaces, false)).toBeUndefined();
+    expect(
+      spanningRouteVerdict("/o/:org/s/:space/chat/:conversationId", spaces, false),
+    ).toBeUndefined();
   });
 
-  it("refuses it where no space admits it, in every mode", () => {
-    for (const overview of [true, false]) {
-      expect(spanningRouteVerdict("/o/:org/chat", TWO, overview)).toBe("denied");
-      expect(
-        spanningRouteVerdict(
-          "/o/:org/chat",
-          [space("spc_closed", ["chat:read"], "none")],
-          overview,
-        ),
-      ).toBe("denied");
-    }
+  it("refuses it under « Tous les espaces » where no space admits it", () => {
+    expect(spanningRouteVerdict("/o/:org/s/:space/chat", TWO, true)).toBe("denied");
+    expect(
+      spanningRouteVerdict(
+        "/o/:org/s/:space/chat",
+        [space("spc_closed", ["chat:read"], "none")],
+        true,
+      ),
+    ).toBe("denied");
   });
 });
 

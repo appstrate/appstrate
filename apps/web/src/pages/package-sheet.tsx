@@ -46,14 +46,11 @@ import {
 } from "../hooks/use-packages";
 import { useCurrentSpaceId, useSheetPath } from "../hooks/use-scope";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
-import { SECTION_PARAM, sectionHref } from "../lib/settings-section-href";
 import { isQueryInFlight } from "../lib/query-state";
 import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import type { SheetTab } from "../lib/addresses";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 import { setActingSpace } from "../stores/scope-memory-store";
-
-const DEFINITION_TAB = "definition";
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" && value ? value : fallback;
@@ -211,10 +208,6 @@ function PackageSheetBody({
     ? stringOr(versionDetail?.manifest?.description, "")
     : (agent?.description ?? other?.description ?? row.description ?? "");
 
-  // Fichiers' raw manifest is edited over Identité, in Définition.
-  const definitionHref = (section: string, extra?: Record<string, string>) =>
-    sectionHref(pathname, DEFINITION_TAB, SECTION_PARAM, section, extra);
-  const manifestSection = editable ? (type === "integration" ? "identity" : "general") : undefined;
   const file = new URLSearchParams(search).get("file") ?? undefined;
   const versionsProps = {
     // Restoring writes the draft, deleting removes a version: both judged in the HOME space.
@@ -330,9 +323,8 @@ function PackageSheetBody({
             type={type}
             packageId={packageId}
             file={file}
-            href={definitionHref}
             version={versionLabel}
-            manifestSection={manifestSection}
+            editable={editable}
             versions={versionsProps}
           />
         </DetailTabPanel>
@@ -344,7 +336,7 @@ function PackageSheetBody({
               type={type}
               packageId={packageId}
               file={undefined}
-              href={definitionHref}
+              editable={false}
               versions={versionsProps}
             />
           </DetailTabPanel>

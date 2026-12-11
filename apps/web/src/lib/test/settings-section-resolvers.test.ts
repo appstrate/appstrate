@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { resolveAgentConfigurationSection } from "../agent-configuration-sections.ts";
+import {
+  agentConfigurationSections,
+  agentDeclares,
+  resolveAgentConfigurationSection,
+} from "../agent-configuration-sections.ts";
 import {
   resolveIntegrationConfigurationSection,
   resolveIntegrationDefinitionSection,
@@ -12,21 +16,72 @@ const agent = (granted: string[], readsSchedules = false) => ({
   readsSchedules,
 });
 
+const ALL = { integrations: true, inputs: true };
+
 describe("the section an agent's Configuration opens", () => {
   it("is the model for a reader who configures it, else the first section they open", () => {
-    expect(resolveAgentConfigurationSection(null, agent(["agents:configure"]))).toBe("model");
-    expect(resolveAgentConfigurationSection(null, agent(["integrations:read"]))).toBe(
+    expect(resolveAgentConfigurationSection(null, agent(["agents:configure"]), ALL)).toBe("model");
+    expect(resolveAgentConfigurationSection(null, agent(["integrations:read"]), ALL)).toBe(
       "connections",
     );
-    expect(resolveAgentConfigurationSection(null, agent([], true))).toBe("schedules");
+    expect(resolveAgentConfigurationSection(null, agent([], true), ALL)).toBe("schedules");
     // Nothing opened: the first section, its panel explains.
-    expect(resolveAgentConfigurationSection(null, agent([]))).toBe("model");
+    expect(resolveAgentConfigurationSection(null, agent([]), ALL)).toBe("model");
   });
 
   it("is the one named when it is a Configuration section, locked or not", () => {
-    expect(resolveAgentConfigurationSection("proxy", agent([]))).toBe("proxy");
+    expect(resolveAgentConfigurationSection("proxy", agent([]), ALL)).toBe("proxy");
     // A definition section is the sheet's: not opened here.
-    expect(resolveAgentConfigurationSection("schema", agent(["agents:configure"]))).toBe("model");
+    expect(resolveAgentConfigurationSection("schema", agent(["agents:configure"]), ALL)).toBe(
+      "model",
+    );
+  });
+
+  it("lists a section only when the agent has something to configure in it", () => {
+    const ids = (declares: { integrations: boolean; inputs: boolean }) =>
+      agentConfigurationSections(declares).map((item) => item.id);
+    expect(ids(ALL)).toEqual(["model", "proxy", "size", "inputs", "connections", "schedules"]);
+    expect(ids({ integrations: false, inputs: true })).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "inputs",
+      "schedules",
+    ]);
+    expect(ids({ integrations: true, inputs: false })).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "connections",
+      "schedules",
+    ]);
+  });
+
+  it("treats a hidden section as an unknown name", () => {
+    const none = { integrations: false, inputs: false };
+    expect(resolveAgentConfigurationSection("connections", agent(["agents:configure"]), none)).toBe(
+      "model",
+    );
+    expect(resolveAgentConfigurationSection("inputs", agent(["agents:configure"]), none)).toBe(
+      "model",
+    );
+    // The first section the reader opens skips a hidden one too.
+    expect(resolveAgentConfigurationSection(null, agent(["integrations:read"], true), none)).toBe(
+      "schedules",
+    );
+  });
+
+  it("reads what an agent declares from its detail", () => {
+    const wrapper = (properties: object) => ({ schema: { type: "object", properties } });
+    expect(
+      agentDeclares({ dependencies: { integrations: [] }, input: wrapper({}) as never }),
+    ).toEqual({ integrations: false, inputs: false });
+    expect(
+      agentDeclares({
+        dependencies: { integrations: [{}] },
+        input: wrapper({ city: { type: "string" } }) as never,
+      }),
+    ).toEqual({ integrations: true, inputs: true });
   });
 });
 

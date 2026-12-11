@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Globe } from "lucide-react";
+import { BrainCircuit, Globe } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
 import type { SelectOption } from "@/components/app-ui/option-select";
@@ -64,6 +64,7 @@ import {
   type ValueOverride,
 } from "../../lib/setting-level";
 import { useOrgPath } from "../../hooks/use-scope";
+import { modelsEntry } from "../../lib/models-entry";
 
 type OrgSettings = NonNullable<ReturnType<typeof useOrgPackageSettings>["data"]>;
 
@@ -293,6 +294,27 @@ function InputSettingRow({
 
 // ─── Model Section ──────────────────────────────────────────────────
 
+/** The organization has no model: the button goes where models are configured, when the reader reaches it. */
+function NoModelState() {
+  const { t } = useTranslation(["agents"]);
+  const canReach = useCanReach();
+  const entry = modelsEntry(useOrgPath(), canReach);
+  return (
+    <EmptyState
+      icon={BrainCircuit}
+      compact
+      message={t("detail.configuration.modelEmpty")}
+      hint={t("detail.configuration.modelEmptyHint")}
+    >
+      {entry && (
+        <EmptyStateAction
+          action={{ label: t("detail.configuration.modelEmptyAction"), to: entry }}
+        />
+      )}
+    </EmptyState>
+  );
+}
+
 function ModelSection({ packageId, level, canWrite, organization }: LevelProps) {
   const atOrg = level === "organization";
   const { data: orgModels, isLoading: modelsLoading } = useModels();
@@ -305,7 +327,8 @@ function ModelSection({ packageId, level, canWrite, organization }: LevelProps) 
         organization: { modelId: null, generation: null },
       }
     : space.data;
-  if (!orgModels || orgModels.length === 0 || !stored) return null;
+  if (!orgModels || !stored) return null;
+  if (orgModels.length === 0) return <NoModelState />;
 
   return (
     <ModelSectionEditor
@@ -683,7 +706,6 @@ export function AgentConfigurationTab({
   /** One section per settings entry: the rail decides which, this renders it. */
   section: "model" | "proxy" | "size" | "inputs";
 }) {
-  const { t } = useTranslation(["agents"]);
   const { data: detail } = usePackageDetail("agent", packageId);
   const { level, canWrite } = useSettingLevel("agent");
   const atOrg = level === "organization";
@@ -707,9 +729,8 @@ export function AgentConfigurationTab({
   if (section === "size") return <RunSizeSection {...levelProps} />;
 
   if (!detail) return null;
-  if (!showInputSettings || !wrapper) {
-    return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
-  }
+  // The rail opens the section only for an agent declaring inputs.
+  if (!showInputSettings || !wrapper) return null;
   if (atOrg && !orgSettings) return null;
 
   return (

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work frame's routes: the Studio, under `/o/:org/s/:space`, and the chat, an organization
- * address drawn in the same frame. Each Studio route declares the scopes its `:space` segment
- * accepts (`all`, a space, or both). Pure data (see `./types.ts`).
+ * The Work frame's routes, under `/o/:org/s/:space`: the Studio's and the chat's. Each Studio route
+ * declares the scopes its `:space` segment accepts (`all`, a space, or both); the chat takes both.
+ * Pure data (see `./types.ts`).
  */
 
 import { packageSightPermissions, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
@@ -93,10 +93,10 @@ export const STUDIO_ROUTES = {
     operations: ["getIntegration"],
   },
 
-  // The space's settings: one space only, a secondary rail inside the page.
+  // The space's settings: one space only, its entries the sidebar's « Espace de travail » group.
   "/o/:org/s/:space/settings": {
     scopes: SPACE_SCOPE,
-    open: "layout only: the index opens the rail's first entry, every tab gates itself",
+    open: "layout only: the index opens the first entry the sidebar lists, every tab gates itself",
   },
   "/o/:org/s/:space/settings/general": {
     scopes: SPACE_SCOPE,
@@ -152,15 +152,18 @@ export const STUDIO_ROUTES = {
   },
 } as const satisfies Record<string, StudioRouteAccess>;
 
-/** The chat: an organization address, drawn in the Work frame beside the Studio. */
+/**
+ * The chat, in either scope. Not a Studio route: a role that hides the Studio keeps the chat
+ * (`grantsRoute`).
+ */
 export const CHAT_ROUTES = {
-  "/o/:org/chat": {
+  "/o/:org/s/:space/chat": {
     feature: "chat",
     spansSpaces: true,
     anyOf: ["chat:read"],
     operations: ["listChatSessions"],
   },
-  "/o/:org/chat/:conversationId": {
+  "/o/:org/s/:space/chat/:conversationId": {
     feature: "chat",
     spansSpaces: true,
     anyOf: ["chat:read"],

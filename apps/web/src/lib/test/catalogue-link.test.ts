@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   catalogueHref,
+  catalogueKindAt,
   catalogueKindAddress,
   catalogueListAddress,
   catalogueViewOf,
@@ -74,5 +75,25 @@ describe("catalogue addresses", () => {
     expect(catalogueViewOf("?view=")).toBeNull();
     expect(catalogueViewOf("?view=SPACES")).toBeNull();
     expect(catalogueViewOf("?view=spaces&view=spaces")).toBeNull();
+  });
+});
+
+describe("catalogueKindAt", () => {
+  const typeOf = (id: string) => (id === "@a/x" ? ("agent" as const) : undefined);
+
+  it("names a kind's list", () => {
+    expect(catalogueKindAt("catalogue/skill", typeOf)).toBe("skill");
+    expect(catalogueKindAt("catalogue/bogus", typeOf)).toBeUndefined();
+  });
+
+  it("names the kind of the package a sheet shows, a version of it included", () => {
+    expect(catalogueKindAt("packages/@a/x", typeOf)).toBe("agent");
+    expect(catalogueKindAt("packages/@a/x/versions/1.0.0", typeOf)).toBe("agent");
+    // Not in the library (yet): nothing is marked.
+    expect(catalogueKindAt("packages/@b/y", typeOf)).toBeUndefined();
+  });
+
+  it("names none elsewhere", () => {
+    expect(catalogueKindAt("settings/members", typeOf)).toBeUndefined();
   });
 });

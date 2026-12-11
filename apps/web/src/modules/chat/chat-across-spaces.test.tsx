@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The chat in « Tous les espaces »: what a page holds while the mode is not known, how the
- * conversation panel keeps its lists live across spaces, and the grants the module reads.
+ * The chat in its scope: which conversations the address's space holds, how the conversation
+ * panel keeps its lists live across spaces, and the grants the module reads.
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
@@ -17,7 +17,6 @@ installFakeStorage({
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
-const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -26,7 +25,8 @@ const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
 const crumbTitle = await import("./chat-crumb-title.ts");
-const { sessionsQueryKey } = await import("../../../../../packages/module-chat/src/ui/sessions.ts");
+const { fetchSessionsPage, sessionQueryKey, sessionsQueryKey } =
+  await import("../../../../../packages/module-chat/src/ui/sessions.ts");
 const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
 const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
@@ -67,33 +67,7 @@ function renderOverview(
   return { html, queryClient };
 }
 
-describe("the chat while the mode is not known", () => {
-  it("holds the page's shape, not a blank, until the space listing answers", () => {
-    const { html } = renderOverview(<ChatModulePage />);
-    expect(html).toContain('role="status"');
-    expect(html).toContain("Chargement");
-  });
-
-  it("publishes the trail from the page, with no list mounted (a phone's closed drawer)", () => {
-    const trail = spyOn(crumbTitle, "chatTrailEntries");
-    try {
-      const queryClient = memberSpaceClient([]);
-      queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
-      renderAtAddress(
-        <SidebarProvider>
-          <Routes>
-            <Route path="/o/:org/chat/:conversationId" element={<ChatModulePage />} />
-          </Routes>
-        </SidebarProvider>,
-        { queryClient, path: "/o/acme/chat/chs_1" },
-      );
-      // The conversation's name slot is held while the mode is not known.
-      expect(trail).toHaveBeenCalledWith("Chat", null, true, "/o/acme/chat");
-    } finally {
-      trail.mockRestore();
-    }
-  });
-
+describe("the chat's list", () => {
   it("leaves the trail to the page: the list publishes none", () => {
     const trail = spyOn(crumbTitle, "chatTrailEntries");
     try {
@@ -103,59 +77,101 @@ describe("the chat while the mode is not known", () => {
       trail.mockRestore();
     }
   });
-
-  it("holds the list's shape, with the real « new conversation » row", () => {
-    const { html } = renderOverview(<ChatSidebar />);
-    expect(html).toContain("Nouvelle conversation");
-    expect(html).toContain('data-sidebar="menu-skeleton"');
-  });
 });
 
-describe("the chat's trail once the mode is known", () => {
-  it("names the open conversation in the trail from the page once the mode is known", () => {
-    const trail = spyOn(crumbTitle, "chatTrailEntries");
-    // The thread reads the page's visibility: a document, no DOM or effects.
-    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-    Object.defineProperty(globalThis, "document", {
-      configurable: true,
-      value: { visibilityState: "visible" },
+/** A conversation row as the list endpoint returns it. */
+const row = (id: string, title: string, spaceIds: string[]) => ({
+  id,
+  title,
+  unread: false,
+  generating: false,
+  updatedAt: "",
+  spaceId: spaceIds[0] ?? null,
+  restricted: false,
+  space_ids: spaceIds,
+});
+
+/**
+ * The chat page at `/o/acme/s/<space>/chat/<id>` (`overview`: `all`, else spc_a), the list of its
+ * scope seeded with `listed` and the conversation's own read with `detail`. Returns the page and
+ * the trails it published.
+ */
+function conversationPage(
+  id: string,
+  {
+    overview,
+    listed = [],
+    detail,
+  }: { overview: boolean; listed?: ReturnType<typeof row>[]; detail?: ReturnType<typeof row> },
+) {
+  const trail = spyOn(crumbTitle, "chatTrailEntries");
+  // The thread reads the page's visibility: a document, no DOM or effects.
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { visibilityState: "visible" },
+  });
+  try {
+    const queryClient = memberSpaceClient([
+      space("spc_a", ["chat:read", "chat:write"]),
+      space("spc_b", ["chat:read", "chat:write"]),
+    ]);
+    queryClient.setQueryData(sessionsQueryKey(overview ? null : "spc_a"), {
+      pages: [{ data: listed, hasMore: false }],
+      pageParams: [undefined],
     });
-    try {
-      const queryClient = memberSpaceClient([space("spc_a", ["chat:read", "chat:write"])]);
-      // The chat filters on the stored Studio scope, « Tous les espaces » by default: no space.
-      queryClient.setQueryData(sessionsQueryKey(null), {
-        pages: [
-          {
-            data: [
-              {
-                id: "chs_1",
-                title: "Budget",
-                unread: false,
-                generating: false,
-                updatedAt: "",
-                spaceId: "spc_a",
-                restricted: false,
-                space_ids: ["spc_a"],
-              },
-            ],
-            hasMore: false,
-          },
-        ],
-        pageParams: [undefined],
+    if (detail) {
+      queryClient.setQueryData(sessionQueryKey("org_1", id), { ...detail, messages: [] });
+    }
+    const html = renderInSpace(
+      <SidebarProvider>
+        <Routes>
+          <Route path="/o/:org/s/:space/chat/:conversationId" element={<ChatModulePage />} />
+        </Routes>
+      </SidebarProvider>,
+      { queryClient, overview, rest: `chat/${id}`, readSpace: false },
+    );
+    return { html, trails: trail.mock.calls };
+  } finally {
+    trail.mockRestore();
+    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+const NOT_FOUND = "Cette page n'existe pas ici.";
+
+describe("a conversation and the address's scope", () => {
+  it("names the open conversation, its parent the scope's chat", () => {
+    const budget = row("chs_1", "Budget", ["spc_a"]);
+    const inSpace = conversationPage("chs_1", { overview: false, listed: [budget] });
+    expect(inSpace.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/spc_a/chat"]);
+    const inAll = conversationPage("chs_1", { overview: true, listed: [budget] });
+    expect(inAll.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/all/chat"]);
+  });
+
+  it("opens a conversation of another space under « Tous les espaces »", () => {
+    const other = row("chs_2", "Ailleurs", ["spc_b"]);
+    const { html, trails } = conversationPage("chs_2", { overview: true, detail: other });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(trails).toContainEqual(["Chat", "Ailleurs", false, "/o/acme/s/all/chat"]);
+  });
+
+  it("answers not-found for a conversation the space did not touch", () => {
+    const other = row("chs_2", "Ailleurs", ["spc_b"]);
+    const { html, trails } = conversationPage("chs_2", { overview: false, detail: other });
+    expect(html).toContain(NOT_FOUND);
+    expect(trails).toEqual([]);
+  });
+
+  it("opens one that touched the space, or touched none yet", () => {
+    for (const spaceIds of [["spc_b", "spc_a"], []]) {
+      const { html, trails } = conversationPage("chs_3", {
+        overview: false,
+        detail: row("chs_3", "Partagée", spaceIds),
       });
-      renderAtAddress(
-        <SidebarProvider>
-          <Routes>
-            <Route path="/o/:org/chat/:conversationId" element={<ChatModulePage />} />
-          </Routes>
-        </SidebarProvider>,
-        { queryClient, path: "/o/acme/chat/chs_1" },
-      );
-      expect(trail).toHaveBeenCalledWith("Chat", "Budget", false, "/o/acme/chat");
-    } finally {
-      trail.mockRestore();
-      if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
-      else Reflect.deleteProperty(globalThis, "document");
+      expect(html).not.toContain(NOT_FOUND);
+      expect(trails).toContainEqual(["Chat", "Partagée", false, "/o/acme/s/spc_a/chat"]);
     }
   });
 });
@@ -320,13 +336,33 @@ describe("the chat's transport", () => {
   }
   const filter = (chosen: boolean, list = spaces) => renderOverview(<Filter />, list, chosen).html;
 
-  it("filters the list to the selected space, and to none in « Tous les espaces »", () => {
+  it("filters the list to the address's space, and to none in « Tous les espaces »", () => {
     expect(filter(false)).toContain("<p>org_1|spc_a</p>");
     expect(filter(true)).toContain("<p>org_1|null</p>");
   });
 
-  it("is not there until the space listing has answered", () => {
-    expect(renderOverview(<Filter />, undefined, true).html).toContain("<p>none</p>");
+  it("names its filter from the address, before the space listing answers", () => {
+    expect(renderOverview(<Filter />, undefined, false).html).toContain("<p>org_1|spc_a</p>");
+    expect(renderOverview(<Filter />, undefined, true).html).toContain("<p>org_1|null</p>");
+  });
+
+  it("asks the list endpoint for the space's conversations, every one under « Tous les espaces »", async () => {
+    const asked: string[] = [];
+    const transport = (spaceId: string | null) => ({
+      orgId: "org_1",
+      spaceId,
+      getHeaders: () => ({}),
+      request: async (path: string) => {
+        asked.push(path);
+        return new Response(JSON.stringify({ data: [], hasMore: false }));
+      },
+    });
+    await fetchSessionsPage(transport("spc_a"), undefined);
+    await fetchSessionsPage(transport(null), undefined);
+    expect(asked).toEqual([
+      "/api/orgs/org_1/chat/sessions?spaceId=spc_a",
+      "/api/orgs/org_1/chat/sessions",
+    ]);
   });
 });
 
@@ -365,8 +401,8 @@ describe("a file of another space in the context panel", () => {
 });
 
 describe("the stream's chat channel", () => {
-  // `useGlobalRunSync` opens it when the chat is reachable: wherever some space reads it, whichever
-  // space is working and whatever the mode.
+  // `useGlobalRunSync` opens it when the scope's chat is reachable: under « Tous les espaces »
+  // wherever some space reads it, in a space where that space does.
   function Reach() {
     return <p>{String(useCanReach()(useChatPath()()))}</p>;
   }
@@ -380,10 +416,17 @@ describe("the stream's chat channel", () => {
     }
   };
 
-  it("is wanted, in the overview or not, when another space than the working one reads the chat", () => {
+  it("is wanted in the overview when another space reads the chat, not in a space that does not", () => {
     withChat(() => {
       const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["chat:read", "runs:read"])];
       expect(renderOverview(<Reach />, spaces, true).html).toContain("<p>true</p>");
+      expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>false</p>");
+    });
+  });
+
+  it("is wanted in a space that reads the chat", () => {
+    withChat(() => {
+      const spaces = [space("spc_a", ["chat:read"]), space("spc_b", ["runs:read"])];
       expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>true</p>");
     });
   });

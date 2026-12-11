@@ -2,20 +2,17 @@
 
 /**
  * The scope a request carries by default, read from the address alone (spec §5.3): the organization
- * the address names and, in a Studio address naming a space, that space. Never from storage: two
- * tabs on two organizations each send their own.
+ * the address names and, in a Work address naming a space (the Studio's, the chat's), that space.
+ * Never from storage: two tabs on two organizations each send their own.
  *
  * Under « Tous les espaces » a READ carries no `X-Space-Id`: a read that needs a space names it at
  * its call site (the package page's space, a resource's own space, a row's space), so what a page
  * shows never depends on a remembered space, and a read that forgets it is refused by the server.
- * Only two things use the tab's in-memory « acting space » (`scope-memory-store`):
- * - a WRITE under « Tous les espaces »: the transient target `actInSpace` just chose for the action
- *   it runs (none until it has);
- * - the chat, reads and writes alike: its selector's space, where a new conversation opens and what
- *   its list narrows to.
- * A package sheet acts across spaces as « Tous les espaces » does: its reads name their space at the
- * call site, its writes take the acting space. The rest of the Organization frame sends the
- * organization only, the Account frame nothing.
+ * A WRITE there takes the tab's in-memory « acting space » (`scope-memory-store`): the transient
+ * target `actInSpace` just chose for the action it runs, none until it has. A package sheet acts
+ * across spaces as « Tous les espaces » does: its reads name their space at the call site, its
+ * writes take the acting space. The rest of the Organization frame sends the organization only,
+ * the Account frame nothing.
  */
 
 import { createStore } from "zustand/vanilla";
@@ -66,8 +63,7 @@ export function scopeOfAddress(
   if (address.frame === "studio" && address.space !== ALL_SPACES) {
     return { orgId, spaceId: address.space };
   }
-  if (address.frame === "chat" || intent === "write") return { orgId, spaceId: acting(orgId) };
-  return { orgId, spaceId: null };
+  return { orgId, spaceId: intent === "write" ? acting(orgId) : null };
 }
 
 /** The scope of the address this tab shows for a request of `intent`: what the middleware sends. */

@@ -15,9 +15,15 @@ import { useCanReach } from "../hooks/use-can-reach";
 import { useCatalogueLibrary } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
-import { catalogueListAddress, catalogueViewOf, CATALOGUE_KINDS } from "../lib/catalogue-link";
+import {
+  catalogueKindAt,
+  catalogueListAddress,
+  catalogueViewOf,
+  CATALOGUE_KINDS,
+} from "../lib/catalogue-link";
 import { orgHomePath, readAddress } from "../lib/addresses";
-import { isUnder, type SettingsScope } from "../lib/route-access";
+import { orgTile } from "../lib/identity-tile-props";
+import { isCatalogueLayout, isUnder, type SettingsScope } from "../lib/route-access";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
 import { organizationTitleKey } from "../lib/frame-title";
@@ -30,6 +36,7 @@ function restOf(pathname: string): string {
 }
 
 const SCOPES = ["organization", "me"] as const satisfies readonly SettingsScope[];
+const NO_SCOPES: readonly SettingsScope[] = [];
 
 /** The catalogue's kinds, the rail's first group: each kind is an address, the view and filters follow the reader along it. */
 function CatalogueGroup({ ready, asList }: RailGroupsContext) {
@@ -53,7 +60,10 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
   const rest = restOf(pathname);
   const onCatalogue = isUnder(rest, "catalogue");
   const view = (onCatalogue && catalogueViewOf(search)) || "discover";
-  const activeKind = onCatalogue ? rest.split("/")[1] : undefined;
+  // A sheet marks its package's kind: the sheet is a row of that list, opened.
+  const activeKind = catalogueKindAt(rest, (id) =>
+    CATALOGUE_KINDS.find((kind) => library?.packages[kind]?.some((row) => row.id === id)),
+  );
   return (
     <RailGroup title={title}>
       <nav className="mt-1.5 flex flex-col gap-0.5" aria-label={title}>
@@ -75,7 +85,11 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
   );
 }
 
-/** The page of the organization's catalogue, settings and « Moi ici »: the routed page is `SettingsFrame`'s `<Outlet />`. */
+/**
+ * The Organization frame draws two layouts on one shell (`SettingsFrame`): the catalogue (its kinds,
+ * and a package's sheet, a row of one of them) and the settings (the organization's, then « Moi
+ * ici »). The address picks one; the routes do not know.
+ */
 export function OrganizationFrame() {
   const { t } = useTranslation("common");
   const { currentOrg } = useOrg();
@@ -88,15 +102,20 @@ export function OrganizationFrame() {
   );
   const rest = restOf(pathname);
   // The catalogue's table and cards and a package's sheet take the page's width; a settings page reads as a column.
-  const wide = isUnder(rest, "catalogue") || isUnder(rest, "packages");
+  const catalogue = isCatalogueLayout(rest);
   return (
     <SettingsFrame
-      scopes={SCOPES}
-      title={currentOrg?.name ?? ""}
-      listTitle={t("nav.settings")}
+      scopes={catalogue ? NO_SCOPES : SCOPES}
+      identity={{
+        tile: currentOrg
+          ? orgTile(currentOrg)
+          : { icon: null, color: null, seed: orgId ?? "", label: "" },
+        name: currentOrg?.name ?? "",
+      }}
+      listTitle={t(catalogue ? "nav.catalogue" : "nav.settings")}
       returnTo={returnTo}
-      leading={CatalogueGroup}
-      wide={wide}
+      leading={catalogue ? CatalogueGroup : undefined}
+      wide={catalogue}
       titleKeyOf={(activeLabelKey) => organizationTitleKey(rest, activeLabelKey)}
     />
   );

@@ -1,29 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where switching the Studio's space lands (spec §5.1, §7): the same page with the segment
+ * Where switching the Work frame's space lands (spec §5.1, §7): the same page with the segment
  * replaced, unless the page does not accept the new scope (space settings under `all`: the
- * dashboard) or is a resource of one space switched to another space (its parent list). The list
- * filter `?space=` narrows `all` only, so it does not follow into a space.
+ * dashboard) or is a resource of one space switched to another space (its parent list), or a
+ * conversation the new scope does not hold (that scope's chat). The list filter `?space=` narrows
+ * `all` only, so it does not follow into a space.
  */
 
-import { ALL_SPACES, readAddress, studioPath, type StudioSpace } from "./addresses";
+import {
+  ALL_SPACES,
+  chatConversationOf,
+  chatRest,
+  readAddress,
+  studioPath,
+  type StudioSpace,
+} from "./addresses";
 import { SPACE_PARAM } from "./space-filter";
 import { acceptsScope, switchFallbackOf } from "./route-access";
 import { routeOf } from "./route-match";
 
+/**
+ * Whether a conversation that touched `spaceIds` belongs to `space`: every conversation under
+ * « Tous les espaces »; in a space, one that touched it or touched none yet (the list endpoint's
+ * `?spaceId=` filter, its origin being touched by definition).
+ */
+export function conversationInScope(spaceIds: readonly string[], space: StudioSpace): boolean {
+  return space === ALL_SPACES || spaceIds.length === 0 || spaceIds.includes(space);
+}
+
+/**
+ * `conversationSpaces`: the spaces the open conversation touched, when the page opens one and they
+ * are known; unknown, it is not kept in another space.
+ */
 export function spaceSwitchTarget(
   from: { pathname: string; search: string; hash: string },
   next: StudioSpace,
+  conversationSpaces?: readonly string[],
 ): string {
   const address = readAddress(from.pathname);
   if (address.frame !== "studio") {
-    // Outside the Studio (the chat): its landing in the new scope.
-    return address.frame === "chat" || address.frame === "organization"
+    // Outside the Work frame (the Organization frame): its landing in the new scope.
+    return address.frame === "organization"
       ? studioPath({ org: address.org, space: next })
       : from.pathname;
   }
   const scope = { org: address.org, space: next };
+  const conversation = chatConversationOf(address);
+  if (conversation !== null) {
+    const kept = conversationSpaces !== undefined && conversationInScope(conversationSpaces, next);
+    return studioPath(scope, chatRest(kept ? conversation : undefined));
+  }
   const route = routeOf(from.pathname);
   if (!route || !acceptsScope(route, next)) return studioPath(scope);
   // Under `all` the resource keeps its address (the API finds its space); into another space it

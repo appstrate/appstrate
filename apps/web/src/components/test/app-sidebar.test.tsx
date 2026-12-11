@@ -181,3 +181,21 @@ describe("the drawer's footer", () => {
     }
   });
 });
+
+describe("the space's settings group", () => {
+  const render = (product: "studio" | "chat") =>
+    renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product={product} />
+      </SidebarProvider>,
+      {
+        overview: false,
+        queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read", "space-settings:write"])]),
+      },
+    );
+
+  it("heads its entries in the Studio's sidebar and never in the chat's", () => {
+    expect(render("studio")).toContain("Espace de travail");
+    expect(render("chat")).not.toContain("Espace de travail");
+  });
+});

@@ -25,15 +25,23 @@ import {
   type OpenThreadItem,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
+import { useActiveSession } from "@appstrate/module-chat/unread";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import { useChatPath, useOrgPath, usePackagePagePath, useStudioPath } from "../../hooks/use-scope";
+import {
+  useChatPath,
+  useOrgPath,
+  usePackagePagePath,
+  useStudioPath,
+  useStudioSpace,
+} from "../../hooks/use-scope";
 import { runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import { ChatConversationSkeleton, ChatPanelSkeleton } from "../../components/loading-skeletons";
+import { NotFoundPage } from "../../components/route-gate";
+import { conversationInScope } from "../../lib/scope-switch";
 import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
 import { useUploadInSpace } from "../../hooks/use-upload";
@@ -52,7 +60,6 @@ import { renderSpaces } from "./render-spaces";
 import {
   useChatActingSpaceIds,
   useChatCan,
-  useChatFilter,
   useChatTransport,
   useChatTranslate,
 } from "./use-chat-runtime";
@@ -69,7 +76,7 @@ export function ChatModulePage() {
   const userId = user?.id ?? null;
   const firstName = useFirstName();
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
-  // Conversation id lives in the URL (`/o/:org/chat/:conversationId`) so a refresh or
+  // Conversation id lives in the URL (`/o/:org/s/:space/chat/:conversationId`) so a refresh or
   // deep-link restores the open conversation. `replace` keeps message/title
   // updates out of the back-history.
   const { conversationId } = useParams<{ conversationId?: string }>();
@@ -86,7 +93,7 @@ export function ChatModulePage() {
   // conversation id whenever it changes (a new-chat navigation: "+", the nav
   // link, or deleting the active one), so a brand-new conversation is created
   // lazily on its first message (ChatGPT-style) without ever resurfacing the
-  // previous one on a bare `/o/:org/chat`.
+  // previous one on a bare `…/chat`.
   const location = useLocation();
   // A conversation picked in the shell's list arrives as a URL change only (the
   // list lives in the layout, above this page): reset the panel the same way
@@ -128,7 +135,11 @@ export function ChatModulePage() {
   const transport = useChatTransport();
   const translate = useChatTranslate();
   const { i18n } = useTranslation();
-  const { known } = useChatFilter();
+  // A conversation the address's scope does not hold is not found here (`conversationInScope`).
+  const space = useStudioSpace();
+  const conversation = useActiveSession(transport, conversationId ?? "", !!conversationId);
+  const outOfScope =
+    !!conversation && space !== null && !conversationInScope(conversation.space_ids, space);
   // What the chat may do is judged over the spaces it acts in, not the working one.
   const can = useChatCan();
   // A call's grant is judged in the space the call acted in.
@@ -205,16 +216,7 @@ export function ChatModulePage() {
   const queryClient = useQueryClient();
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
-  // The mode decides which conversations the list holds: until it is known the page holds its shape.
-  // The trail's slot holds meanwhile too.
-  if (!known) {
-    return (
-      <>
-        <ChatTitleCrumb conversationId={conversationId ?? null} pending />
-        {conversationId ? <ChatConversationSkeleton /> : <ChatPanelSkeleton />}
-      </>
-    );
-  }
+  if (outOfScope) return <NotFoundPage />;
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
   // boot) — so tools are always available when the chat is reachable.

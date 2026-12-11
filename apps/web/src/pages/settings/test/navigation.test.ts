@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 import { describe, expect, it } from "bun:test";
 import {
   isUnder,
@@ -102,13 +104,11 @@ describe("unified settings navigation", () => {
   it("keeps a module's screen behind its module, whatever the permission", () => {
     const withoutModules = destinations(NO_FEATURES, [
       "oauth-clients:read",
-      "access-grants:read",
       "billing:read",
       "webhooks:read",
       "space-settings:write",
     ]);
     expect(withoutModules).not.toContain(`${ORG}/oauth`);
-    expect(withoutModules).not.toContain(`${ORG}/access-grants`);
     expect(withoutModules).not.toContain(`${ORG}/billing`);
     expect(withoutModules).not.toContain(`${SPACE}/end-users/sign-in-methods`);
     expect(withoutModules).not.toContain(`${SPACE}/end-users/sso`);
@@ -165,13 +165,13 @@ describe("« Moi ici » entries", () => {
       section.items.map((item) => item.to),
     );
 
-  it("lists access, connections and MCP access to every member, whatever their role in the space", () => {
+  it("lists access, connections and apps to every member, whatever their role in the space", () => {
     for (const granted of [[], GUEST, OPERATOR, VIEWER, SPACE_ADMIN]) {
       for (const inPersonalSpace of [false, true]) {
         expect(meDestinations(granted, inPersonalSpace)).toEqual([
           `${ME}/access`,
           `${ME}/connections`,
-          `${ME}/mcp-access`,
+          `${ME}/apps`,
         ]);
       }
     }

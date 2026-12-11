@@ -23,6 +23,7 @@ import { isChatTabShown } from "@/lib/chat-tab";
 import { KEEP_DRAWER_OPEN } from "@/lib/drawer-navigation";
 import { useViewAsHeader } from "@/stores/view-as-store";
 import { useAddress, useChatPath, useStudioPath } from "@/hooks/use-scope";
+import { isChatAddress } from "@/lib/addresses";
 
 interface Product {
   id: string;
@@ -40,17 +41,16 @@ export function ProductTabs() {
   const address = useAddress();
   const chatPath = useChatPath();
   const studioPath = useStudioPath();
-  // The chat serves the organization in every mode (its sessions act across spaces): it is offered
-  // where some space opens it, and writable where it may act (the acting set), whatever the
-  // working space grants.
+  // The chat in this page's scope: under « Tous les espaces » it is offered where some space opens
+  // it, in a space where that space does; writable where it may act (the acting set).
   const canReach = useCanReach();
-  const chatReachable = canReach("/o/:org/chat");
+  const chatReachable = canReach("/o/:org/s/:space/chat");
   const studio = useStudioReach();
   const canWrite = useChatCan()("chat:write");
   const { ready } = usePermissions();
   const previewing = useViewAsHeader() !== null;
   // The chat has no entry in the Studio's navigation: its unread count rides on this tab, the
-  // working space's, or in « Tous les espaces » the organization's.
+  // scope's conversations.
   const chatTransport = useShellChatTransport();
   const chatUnread = useChatUnreadCount(chatTransport, chatReachable);
   const hasChatSessions = useHasChatSessions(chatTransport, chatReachable);
@@ -65,8 +65,9 @@ export function ProductTabs() {
   const chatPending =
     !ready || (chatReachable && !canWrite && !previewing && hasChatSessions === undefined);
 
-  // Studio owns every route the chat does not, so it is active whenever the chat is not.
-  const inChat = address.frame === "chat";
+  // Studio owns every route the chat does not, so it is active whenever the chat is not. Both tabs
+  // keep the scope.
+  const inChat = isChatAddress(address);
 
   // The chat leads: it is the reader's home wherever it is theirs (`useHome`).
   const products: Product[] = [

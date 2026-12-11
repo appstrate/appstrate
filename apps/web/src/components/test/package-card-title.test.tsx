@@ -35,4 +35,19 @@ describe("a package card's title", () => {
     expect(html).toMatch(/<button\b[^>]*type="button"[^>]*>Notes<\/button>/);
     expect(html).not.toContain("<a ");
   });
+
+  // The catalogue's card opens the package's sheet: a page, so a link (a new tab, a copied address).
+  it("links to the address it is given, the in-place opener aside", () => {
+    const html = render(
+      <PackageCard
+        id="@acme/notes"
+        displayName="Notes"
+        type="skill"
+        href="/o/acme/packages/@acme/notes"
+        onOpen={() => {}}
+      />,
+    );
+    expect(html).toMatch(/<a\b[^>]*href="\/o\/acme\/packages\/@acme\/notes"[^>]*>Notes<\/a>/);
+    expect(html).not.toContain("<button");
+  });
 });

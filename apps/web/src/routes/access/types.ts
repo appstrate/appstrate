@@ -17,8 +17,8 @@ export type RouteAccess = {
   /** Absent in a personal space: the server refuses its writes there (409 `personal_space_*`). */
   readonly teamSpaceOnly?: true;
   /**
-   * The route serves the organization, not one space (the chat: sessions acting across spaces):
-   * it opens where some space admits it, whatever the space in scope grants.
+   * Under « Tous les espaces » the route reads every space (the chat: sessions acting across
+   * spaces): it opens where some space admits it; in a space, that space decides.
    */
   readonly spansSpaces?: true;
 } & (

@@ -39,7 +39,7 @@ const AGENT_TABS = ["overview", "runs", "memory", CONFIGURATION_TAB] as const;
 type AgentTab = (typeof AGENT_TABS)[number];
 
 const TAB_SPECS: { value: AgentTab; labelKey: string; icon: DetailTab<AgentTab>["icon"] }[] = [
-  { value: "overview", labelKey: "detail.overview.summary", icon: LayoutGrid },
+  { value: "overview", labelKey: "detail.tabOverview", icon: LayoutGrid },
   { value: "runs", labelKey: "detail.tabRuns", icon: Play },
   { value: "memory", labelKey: "detail.tabMemory", icon: Database },
   { value: CONFIGURATION_TAB, labelKey: "detail.tabConfiguration", icon: SlidersHorizontal },

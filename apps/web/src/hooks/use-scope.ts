@@ -2,7 +2,7 @@
 
 /**
  * The scope of the page, read from its address (spec §5.3): the organization `/o/<org>` names and,
- * in the Studio, the space `/s/<space>` names. The request middleware reads the same address
+ * in the Work frame (the Studio and the chat), the space `/s/<space>` names. The request middleware reads the same address
  * (`lib/request-scope.ts`), so a page and its requests never disagree.
  */
 
@@ -11,7 +11,7 @@ import { useLocation } from "react-router-dom";
 import { useStore } from "zustand";
 import {
   ALL_SPACES,
-  chatPath,
+  chatRest,
   isSheetAddress,
   orgPath,
   packageRest,
@@ -26,7 +26,7 @@ import {
   type StudioSpace,
 } from "../lib/addresses";
 import { orgSlugStore } from "../lib/request-scope";
-import { useReadSpace } from "./read-space";
+import { useReadSpace } from "./read-space-context";
 import { authStore } from "../stores/auth-store";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 
@@ -64,25 +64,22 @@ export function usePackageSheet(): boolean {
 }
 
 /**
- * The space the page reads in: the one the Studio's address names; under « Tous les espaces » and
- * on a package sheet the one the enclosing page names (`ReadSpaceProvider`: a package's, a
- * resource's), else none; in the chat its selector's target space. `null` elsewhere in the
+ * The space the page reads in: the one the Work address names (the Studio's, the chat's); under
+ * « Tous les espaces » and on a package sheet the one the enclosing page names
+ * (`ReadSpaceProvider`: a package's, a resource's), else none. `null` elsewhere in the
  * Organization frame and in the Account frame.
  */
 export function useCurrentSpaceId(): string | null {
   const address = useAddress();
-  const orgId = useCurrentOrgId();
   const readSpace = useReadSpace();
-  const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
   if (address.frame === "studio") return address.space !== ALL_SPACES ? address.space : readSpace;
-  if (isSheetAddress(address)) return readSpace;
-  return address.frame === "chat" ? acting : null;
+  return isSheetAddress(address) ? readSpace : null;
 }
 
 /**
- * The Studio scope links of this page build on: the address's in the Studio; elsewhere in the
- * organization (the chat, the Organization frame) the reader's last Studio scope there, `all` by
- * default. `null` outside an organization.
+ * The Work scope links of this page build on: the address's in the Work frame; elsewhere in the
+ * organization (the Organization frame) the reader's last Work scope there, `all` by default.
+ * `null` outside an organization.
  */
 export function useStudioScope(): StudioScope | null {
   const address = useAddress();
@@ -149,8 +146,8 @@ export function usePackagePagePath(): (type: string, packageId: string) => strin
   );
 }
 
-/** The chat's address in this page's organization. */
-export function useChatPath(): (conversationId?: string) => string {
-  const slug = useOrgSlug();
-  return useCallback((id) => (slug ? chatPath(slug, id) : "/"), [slug]);
+/** The chat's address in this page's scope (`useStudioScope`); `space` overrides its segment. */
+export function useChatPath(): (conversationId?: string, space?: StudioSpace) => string {
+  const studio = useStudioPath();
+  return useCallback((id, space) => studio(chatRest(id), space), [studio]);
 }

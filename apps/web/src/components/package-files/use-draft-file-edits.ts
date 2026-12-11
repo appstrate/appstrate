@@ -20,6 +20,7 @@ import { packageFilesErrorKey } from "../../lib/package-files";
 import {
   packageUpdateBody,
   projectDraftFiles,
+  withEditedManifest,
   type DraftFile,
 } from "../../lib/package-file-drafts";
 import type { PackageFileEntry, PackageFileWriteOperation } from "../../lib/package-file-tree";
@@ -53,27 +54,36 @@ export function useDraftFileEdits({
     etag: string;
     manifest: Record<string, unknown>;
   } | null>(null);
+  // The raw manifest edited from the explorer: sent beside the file operations, not as one of them.
+  const [manifest, setManifest] = useState<Record<string, unknown> | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const dirty = operations.length > 0;
+  const pendingCount = operations.length + (manifest === null ? 0 : 1);
+  const dirty = pendingCount > 0;
   useReportEditorDirty(dirty);
 
   const baseEntries = base?.entries ?? index;
   const entries: readonly DraftFile[] | undefined =
-    editing && baseEntries ? projectDraftFiles(baseEntries, operations, type) : index;
+    editing && baseEntries
+      ? withEditedManifest(projectDraftFiles(baseEntries, operations, type), manifest)
+      : index;
+  /** Fixes the draft the first edit starts from. */
+  const fixBase = () => {
+    if (base === null && baseEntries && writableDraft) {
+      setBase({
+        entries: baseEntries,
+        etag: writableDraft.etag ?? "",
+        manifest: writableDraft.manifest ?? {},
+      });
+    }
+  };
   const staged = useStagedPackageFiles({
     type,
     base: baseEntries,
     entries: entries ?? [],
     operations,
     onChange: (next) => {
-      if (base === null && baseEntries && writableDraft) {
-        setBase({
-          entries: baseEntries,
-          etag: writableDraft.etag ?? "",
-          manifest: writableDraft.manifest ?? {},
-        });
-      }
+      fixBase();
       setOperations(next);
       setSaveError(null);
     },
@@ -81,8 +91,15 @@ export function useDraftFileEdits({
     disabled: saving || !writableDraft,
   });
 
+  const stageManifest = (next: Record<string, unknown>) => {
+    fixBase();
+    setManifest(next);
+    setSaveError(null);
+  };
+
   const discard = () => {
     setOperations([]);
+    setManifest(null);
     setBase(null);
     setSaveError(null);
   };
@@ -96,7 +113,7 @@ export function useDraftFileEdits({
     try {
       await updatePackage.mutateAsync({
         etag: base.etag,
-        body: packageUpdateBody({ manifest: base.manifest, operations }),
+        body: packageUpdateBody({ manifest: manifest ?? base.manifest, operations }),
       });
       // Start again from what the server now holds, not from the staged tree.
       await invalidatePaths(queryClient, ["/api/packages/{scope}/{name}/files"], "all");
@@ -115,7 +132,10 @@ export function useDraftFileEdits({
   return {
     entries,
     staged,
-    operations,
+    /** The manifest as the draft holds it, edits included; undefined until the draft has loaded. */
+    manifest: manifest ?? base?.manifest ?? writableDraft?.manifest,
+    pendingCount,
+    stageManifest,
     dirty,
     blocker,
     saveError,

@@ -57,6 +57,7 @@ export function PackageCard({
   showSpace = false,
   showRun = true,
   runAsksSpace = false,
+  href,
   onOpen,
   headingLevel = 2,
 }: CardItem & {
@@ -70,7 +71,9 @@ export function PackageCard({
   showRun?: boolean;
   /** The run names its own space (`RunAgentButton`'s `asksSpace`): the dashboard's cards. */
   runAsksSpace?: boolean;
-  /** Read it in place instead of navigating — what the catalogue's rows do. */
+  /** Where the card leads instead of its Studio page (the catalogue: the package's sheet). */
+  href?: string;
+  /** What the card does when it has no `href`, instead of navigating. */
   onOpen?: () => void;
   /** 3 where the cards sit under a section's `<h2>` (the dashboard). */
   headingLevel?: 2 | 3;
@@ -105,12 +108,15 @@ export function PackageCard({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Heading className="text-foreground truncate text-sm font-medium">
-                {onOpen ? (
+                {onOpen && !href ? (
                   <button type="button" className={titleClass} onClick={onOpen}>
                     {displayName}
                   </button>
                 ) : (
-                  <Link to={linkInSpace(packagePage(type, id), spaceIds)} className={titleClass}>
+                  <Link
+                    to={href ?? linkInSpace(packagePage(type, id), spaceIds)}
+                    className={titleClass}
+                  >
                     {displayName}
                   </Link>
                 )}

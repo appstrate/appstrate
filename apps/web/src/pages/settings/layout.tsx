@@ -2,10 +2,10 @@
 
 /**
  * The layout the settings surfaces share: a rail of titled groups, a heading row (title, status
- * pills, actions), the tabs of an entry that has them, and the keyed content outlet. Three frames
+ * pills, actions), the tabs of an entry that has them, and the keyed content outlet. Two frames
  * draw it: the Organization frame (`organization` and `me` scopes, with the catalogue's kinds
- * ahead), the Account frame (`account`) and the Studio's space settings (`workspace`, a secondary
- * rail inside the Work frame's page).
+ * ahead) and the Account frame (`account`). The space's settings (`workspace`) are the Studio
+ * sidebar's group and draw no rail (`frames/space-settings-layout.tsx`).
  *
  * On a phone the two panes do not fit, and the rail is a page instead: a scope's index lists the
  * sections (the list-detail pattern iOS and Material collapse a split view into), and every page
@@ -29,6 +29,8 @@ import {
 } from "../../components/settings/rail-shell";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
+import { IdentityTile } from "@appstrate/ui/components/identity-tile";
+import type { IdentityTileProps } from "../../lib/identity-tile-props";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tabs } from "@appstrate/ui/components/tabs";
 import { UnderlineTabList } from "../../components/detail-tabs";
@@ -45,9 +47,8 @@ import {
   useStudioSpace,
 } from "../../hooks/use-scope";
 import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
-import { breadcrumbStore, useBreadcrumb } from "../../stores/breadcrumb-store";
+import { breadcrumbStore } from "../../stores/breadcrumb-store";
 import { useDocumentTitle } from "../../hooks/use-document-title";
-import { spaceSettingsSectionKey } from "../../lib/frame-title";
 import { isSettingsIndex, settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../../lib/settings-surface";
 import {
@@ -164,6 +165,44 @@ function BackLink({ to, className }: { to: string; className?: string }) {
   );
 }
 
+/** Who the rail is about (the organization, the account): its tile and name. */
+export interface RailIdentity {
+  tile: IdentityTileProps;
+  name: string;
+  /** A person's tile is round, as the account menu draws it. */
+  round?: boolean;
+}
+
+/** The rail's top row: « Retour » as a chevron, then the tile and the name of who the rail is about. */
+function RailHeader({ returnTo, identity }: { returnTo: string; identity: RailIdentity }) {
+  const { t } = useTranslation("common");
+  return (
+    <div
+      className={cn(
+        "border-sidebar-border flex shrink-0 items-center gap-2 border-b px-2",
+        FRAME_BAR_HEIGHT,
+      )}
+    >
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="shrink-0"
+        render={<Link to={returnTo} />}
+        aria-label={t("btn.back")}
+        title={t("btn.back")}
+      >
+        <ChevronLeft />
+      </Button>
+      <IdentityTile
+        {...identity.tile}
+        shape={identity.round ? "round" : undefined}
+        className={cn("size-6 shrink-0", !identity.round && "rounded-md")}
+      />
+      <span className="min-w-0 truncate text-sm font-semibold">{identity.name}</span>
+    </div>
+  );
+}
+
 /**
  * The page under the rail's entry: heading, tabs, outlet. An address the rail lists no entry for
  * (the catalogue, an entry the caller does not reach) draws the outlet alone, whose own gate says
@@ -259,12 +298,14 @@ function SettingsPane({
 }
 
 /**
- * A full-page frame of settings (Organization, Account): a rail beside the page from `md` up, the
- * list of sections as the index page below it. `leading` draws groups ahead of the sections.
+ * A full-page frame (Organization's catalogue and settings, Account): a rail beside the page from
+ * `md` up, the list of sections as the index page below it. `leading` draws groups ahead of the
+ * sections; a frame with no settings scope (the catalogue) is its `leading` alone, and on a phone
+ * leads back to Work, the page carrying its own choice of kind.
  */
 export function SettingsFrame({
   scopes,
-  title,
+  identity,
   listTitle,
   returnTo,
   leading,
@@ -272,8 +313,8 @@ export function SettingsFrame({
   titleKeyOf,
 }: {
   scopes: readonly SettingsScope[];
-  /** Names the rail: the organization, the account. */
-  title: string;
+  /** Who the rail is about: the organization, the account. */
+  identity: RailIdentity;
   /** Names the list of sections on a phone, and the way back to it. */
   listTitle: string;
   /** « Retour »: where the reader left Work. */
@@ -293,9 +334,9 @@ export function SettingsFrame({
   useDocumentTitle(titleKey ? [{ label: t(titleKey) }] : undefined);
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
   const showsList = useSectionListIsPage() && isSettingsIndex(pathname);
-  const scope = settingsScopeFromPath(pathname) ?? scopes[0]!;
+  const scope = settingsScopeFromPath(pathname) ?? scopes[0];
   const address = useSettingsAddress();
-  const indexHref = address.index(scope);
+  const indexHref = scope ? address.index(scope) : undefined;
 
   const groups = (asList: boolean) => (
     <RailGroups
@@ -311,15 +352,7 @@ export function SettingsFrame({
   return (
     <div className="bg-background flex h-svh w-full">
       <aside className={FRAME_RAIL_CLASS}>
-        <div
-          className={cn(
-            "border-sidebar-border flex shrink-0 items-center border-b px-2",
-            FRAME_BAR_HEIGHT,
-          )}
-        >
-          <BackLink to={returnTo} className="ml-0" />
-        </div>
-        <div className="truncate px-4 pt-4 pb-1 text-sm font-semibold">{title}</div>
+        <RailHeader returnTo={returnTo} identity={identity} />
         {groups(false)}
         <div className="px-4 py-3">
           <AppVersion />
@@ -332,7 +365,7 @@ export function SettingsFrame({
             FRAME_BAR_HEIGHT,
           )}
         >
-          {showsList ? (
+          {showsList || !indexHref ? (
             <>
               <BackLink to={returnTo} className="h-11" />
               <h2 className="truncate text-base font-semibold">{listTitle}</h2>
@@ -369,76 +402,6 @@ export function SettingsFrame({
       </div>
     </div>
   );
-}
-
-/**
- * The space settings, a secondary rail inside the Work frame's page: the rail beside the page from
- * `md` up, the list of sections as the index page below it. The frame around it (its own header,
- * its space selector) is the Work frame's.
- */
-export function SettingsSecondaryLayout({
-  scopes,
-  listTitle,
-}: {
-  scopes: readonly SettingsScope[];
-  listTitle: string;
-}) {
-  const { t } = useTranslation("settings");
-  const { pathname } = useLocation();
-  const sections = useSettingsSections(scopes);
-  const ready = useRailReady(scopes);
-  const activeItem = activeSettingsItem(sections, pathname);
-  const showsList = useSectionListIsPage() && isSettingsIndex(pathname);
-  const scope = settingsScopeFromPath(pathname) ?? scopes[0]!;
-  const indexHref = useSettingsAddress().index(scope);
-  const sectionKey = spaceSettingsSectionKey(activeItem, pathname);
-
-  const groups = (asList: boolean) => (
-    <RailGroups
-      scopes={scopes}
-      sections={sections}
-      activeItem={activeItem}
-      ready={ready}
-      asList={asList}
-    />
-  );
-
-  return (
-    <div className="flex min-w-0 flex-1 gap-6">
-      {/* The Work frame's header draws this trail and titles the tab from it. */}
-      {sectionKey && <SectionTrail label={t(sectionKey)} />}
-      {!sectionKey && showsList && <SectionTrail label={listTitle} />}
-      <aside className="border-border -ml-3 hidden w-52 shrink-0 border-r md:block">
-        {groups(false)}
-      </aside>
-      <div className="min-w-0 flex-1">
-        {showsList ? (
-          <div className="-mx-3 -mt-3 flex flex-col">{groups(true)}</div>
-        ) : (
-          <>
-            {/* A page's way back to the list of sections, which the rail is on a phone. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mb-2 -ml-2 h-11 shrink-0 gap-0.5 pl-1.5 md:hidden"
-              render={<Link to={indexHref} />}
-              aria-label={t("unifiedSettings.backTo", { title: listTitle })}
-            >
-              <ChevronLeft />
-              {listTitle}
-            </Button>
-            <SettingsPane scopes={scopes} sections={sections} ready={ready} wide={false} />
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Publishes a settings section's name as the Work frame's trail. */
-function SectionTrail({ label }: { label: string }) {
-  useBreadcrumb([{ label }]);
-  return null;
 }
 
 /** The scope the addresses of this page are filled with, and a scope's index in it. */

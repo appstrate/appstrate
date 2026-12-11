@@ -82,8 +82,18 @@ const DETAIL: Versioned<AgentDetail> = {
   etag: null,
 };
 
-/** The page with `section` asked for, to a reader every section opens to. */
-function renderSection(section: string): string {
+/** An agent declaring an integration and an input, so every section has something to configure. */
+const DECLARING: Versioned<AgentDetail> = {
+  ...DETAIL,
+  dependencies: {
+    skills: [],
+    integrations: [{ id: "@acme/gmail" } as AgentDetail["dependencies"]["integrations"][number]],
+  },
+  input: { ...DETAIL.input, schema: { type: "object", properties: { city: { type: "string" } } } },
+};
+
+/** The page of `detail` with `section` asked for, to a reader every section opens to. */
+function renderSection(section: string, detail: Versioned<AgentDetail> = DECLARING): string {
   const queryClient = new QueryClient();
   queryClient.setQueryData(orgKeys.all, [ORG]);
   // The page sits in a space, whose role decides what opens.
@@ -92,7 +102,7 @@ function renderSection(section: string): string {
     hasMore: false,
     data: [testSpace("spc_a", ORG.permissions)],
   });
-  return renderInSpace(<AgentConfigurationRail packageId={DETAIL.id} detail={DETAIL} />, {
+  return renderInSpace(<AgentConfigurationRail packageId={detail.id} detail={detail} />, {
     queryClient,
     overview: false,
     orgId: ORG.id,
@@ -136,6 +146,24 @@ describe("agent Configuration", () => {
           shown: other === id,
         });
       }
+    }
+  });
+
+  it("hides Connexions and Entrées par défaut for an agent declaring neither", () => {
+    const hidden = renderSection("model", DETAIL);
+    expect(railIds(hidden.slice(0, hidden.indexOf("</aside>")))).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "schedules",
+    ]);
+  });
+
+  it("opens the first section for a hidden one named in the address", () => {
+    for (const id of ["connections", "inputs"]) {
+      const html = panel(renderSection(id, DETAIL));
+      expect(html.includes(agentsFr["detail.configuration.modelIntro"])).toBe(true);
+      expect(html.includes(agentsFr["detail.configuration.connectionsDescription"])).toBe(false);
     }
   });
 });

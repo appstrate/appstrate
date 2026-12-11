@@ -6,7 +6,7 @@
  * frame's rail, not the page's.
  */
 import { Navigate, useLocation, useParams } from "react-router-dom";
-import { OrgCatalogueModal } from "../components/org-catalogue-modal";
+import { OrgCatalogue } from "../components/org-catalogue";
 import { UnavailableState } from "../components/route-gate";
 import {
   catalogueKindAddress,
@@ -39,5 +39,5 @@ export function CataloguePage() {
   const view = catalogueViewOf(search);
   if (!org || !isCatalogueKind(type) || view === null) return <UnavailableState />;
 
-  return <OrgCatalogueModal org={org} view={view} type={type} />;
+  return <OrgCatalogue org={org} view={view} type={type} />;
 }

@@ -52,7 +52,7 @@ function usePersistenceQuery<T>(
   // Not implied by any page that shows memory (agent or run detail).
   const scope = useListScope(spanning, can("persistence:read"));
   return useQuery({
-    // Key pinned: use-mutations and the space-switch reset invalidate by its prefix.
+    // Key pinned: use-mutations invalidate by its prefix.
     queryKey: persistenceKeys.list(scope.orgId, scope.keySpace, scopeTag, packageId, query),
     queryFn: async () =>
       pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query, scope.spaceId)),

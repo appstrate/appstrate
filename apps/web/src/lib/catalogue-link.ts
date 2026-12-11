@@ -20,6 +20,21 @@ export function isCatalogueKind(value: string): value is PackageType {
   return (CATALOGUE_KINDS as readonly string[]).includes(value);
 }
 
+/**
+ * The catalogue kind an Organization address belongs to (`rest`, what follows `/o/<org>/`): a
+ * kind's list, or a package's sheet, which belongs to its type's list (`typeOf` reads the type from
+ * the library, the sheet's address naming none). `undefined` elsewhere.
+ */
+export function catalogueKindAt(
+  rest: string,
+  typeOf: (packageId: string) => PackageType | undefined,
+): PackageType | undefined {
+  const [head, ...tail] = rest.split("/");
+  if (head === "catalogue") return tail[0] && isCatalogueKind(tail[0]) ? tail[0] : undefined;
+  if (head === "packages" && tail.length >= 2) return typeOf(`${tail[0]}/${tail[1]}`);
+  return undefined;
+}
+
 /** Spelled out so the locale test sees every key. */
 export const CATALOGUE_TYPE_LABEL_KEY: Record<PackageType, string> = {
   agent: "integration.admin.pinManagement.colAgent",

@@ -6,6 +6,7 @@
  */
 
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -17,8 +18,20 @@ import { SettingsHeading } from "../settings/settings-heading";
 import { UnderlineTabsSkeleton } from "../loading-skeletons";
 import { HistoricalVersionBadge } from "../package-detail/package-detail-bar";
 import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
-import { CATALOGUE_TYPE_LABEL_KEY } from "../../lib/catalogue-link";
+import { CATALOGUE_TYPE_LABEL_KEY, catalogueHref, isCatalogueKind } from "../../lib/catalogue-link";
+import { CATALOGUE_KIND_TITLE_KEY } from "../../lib/settings-surface";
+import { useOrgSlug, useSheetPath } from "../../hooks/use-scope";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@appstrate/ui/components/breadcrumb";
 
+/** The trail above the title: the kind's list, then the package (a link from one of its versions). */
+const TRAIL_ROW = "mb-3 flex h-5 items-center";
 /** The title row: `mb-6 min-h-9`, as a settings page's (`PanelTitleBlock`). */
 const TITLE_ROW = "mb-6 flex min-h-9 items-center justify-between gap-3 md:gap-4";
 /** The tabs, on a rule of their own under the title, as a settings entry's. */
@@ -53,6 +66,12 @@ export function SheetHeader({
   const { t } = useTranslation("settings");
   return (
     <>
+      <SheetTrail
+        type={type}
+        packageId={packageId}
+        title={title}
+        version={historical ? version : null}
+      />
       <div className={TITLE_ROW}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {type === "agent" ? (
@@ -90,12 +109,74 @@ export function SheetHeader({
 }
 
 /**
+ * The way back to the list the sheet is a row of, as a Studio page's trail (« Agents / … »): the
+ * kind's list, then the package, a link on one of its versions, which closes the trail.
+ */
+function SheetTrail({
+  type,
+  packageId,
+  title,
+  version,
+}: {
+  type: PackageType;
+  packageId: string;
+  title: string;
+  /** The version read, on a version's address. */
+  version: string | null | undefined;
+}) {
+  const { t } = useTranslation(["settings", "common"]);
+  const org = useOrgSlug();
+  const sheetPath = useSheetPath();
+  const kind = isCatalogueKind(type) ? type : null;
+  return (
+    <Breadcrumb aria-label={t("common:nav.breadcrumb")} className={TRAIL_ROW}>
+      <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
+        {org && kind && (
+          <>
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbLink className="truncate" render={<Link to={catalogueHref(org, kind)} />}>
+                {t(CATALOGUE_KIND_TITLE_KEY[kind])}
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="text-border shrink-0 select-none">
+              /
+            </BreadcrumbSeparator>
+          </>
+        )}
+        <BreadcrumbItem className="min-w-0">
+          {version ? (
+            <BreadcrumbLink className="truncate" render={<Link to={sheetPath(packageId)} />}>
+              {title}
+            </BreadcrumbLink>
+          ) : (
+            <BreadcrumbPage className="truncate">{title}</BreadcrumbPage>
+          )}
+        </BreadcrumbItem>
+        {version && (
+          <>
+            <BreadcrumbSeparator className="text-border shrink-0 select-none">
+              /
+            </BreadcrumbSeparator>
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbPage className="truncate font-mono">v{version}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </>
+        )}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
+
+/**
  * The sheet while it loads, row for row: the title row, the tabs, the panel. `tabs` is the count
  * the sheet draws once its type is known (`sheetTabsOf`); before, the most it draws.
  */
 export function PackageSheetSkeleton({ tabs = SHEET_TABS.length }: { tabs?: number }) {
   return (
     <div aria-hidden data-testid="package-sheet-skeleton">
+      <div className={TRAIL_ROW}>
+        <Skeleton className="h-3.5 w-40" />
+      </div>
       <div className={TITLE_ROW}>
         <div className="flex min-w-0 items-center gap-3">
           <Skeleton className="size-10 shrink-0 rounded-[10px]" />

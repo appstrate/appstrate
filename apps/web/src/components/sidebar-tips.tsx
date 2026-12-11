@@ -99,7 +99,7 @@ function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
   const canConnect =
     !overview && canReach("/o/:org/s/:space/integrations") && can("integrations:connect");
   // Both act in the working space: « Tous les espaces » has none.
-  const canCreateWithChat = !overview && canReach("/o/:org/chat") && can("agents:write");
+  const canCreateWithChat = !overview && canReach("/o/:org/s/:space/chat") && can("agents:write");
   const canSchedule = !overview && canReach("/o/:org/s/:space/schedules") && can("schedules:write");
   const canInvite = can("members:invite");
 

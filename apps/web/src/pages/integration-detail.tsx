@@ -391,7 +391,7 @@ export function IntegrationDetailPage() {
   const isOwned = isOwnedSource(source);
 
   const tabs: DetailTab<(typeof INTEGRATION_TABS)[number]>[] = [
-    { value: "overview", label: t("integration.tabs.overview"), icon: LayoutGrid },
+    { value: "overview", label: t("agents:detail.tabOverview"), icon: LayoutGrid },
     { value: "connections", label: t("integration.tabs.connections"), icon: Plug },
     {
       value: CONFIGURATION_TAB,
@@ -476,7 +476,7 @@ export function IntegrationDetailPage() {
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
         {overview && (pkgLoading || across.isLoading) ? (
-          <ListTabSkeleton />
+          <ListTabSkeleton sectionHeader />
         ) : across.error ? (
           <ErrorState error={across.error} />
         ) : connectionSources.length === 0 ? (
@@ -488,6 +488,7 @@ export function IntegrationDetailPage() {
             packageId={packageId}
             sources={connectionSources}
             spanning={overview}
+            headerAction={<AddConnectionAction flow={addConnection.flow} appearance="section" />}
             emptyAction={<AddConnectionAction flow={addConnection.flow} appearance="empty" />}
           />
         )}

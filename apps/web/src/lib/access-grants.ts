@@ -17,6 +17,11 @@ export const ACCESS_GRANT_PATHS = [
   "/api/orgs/{orgId}/access-grants",
 ] as const;
 
+/** The reader's MCP grants whose target is `orgId` itself or one of its spaces (a CLI session names no organization). */
+export function ownOrgMcpGrants(grants: readonly AccessGrant[], orgId: string): AccessGrant[] {
+  return grants.filter((grant) => grant.kind === "mcp" && grant.target?.orgId === orgId);
+}
+
 type GrantTranslate = Translate<Record<string, unknown>>;
 
 export type UaCategory = "cli" | "github-action" | "unknown";

@@ -2,7 +2,7 @@
 
 /**
  * Which locale key titles the tab in the frames drawn as pages (Organization, Account, space
- * settings). The title is the label of the rail entry the address lies under, the same words the
+ * settings). The title is the label of the rail or sidebar entry the address lies under, the same words the
  * rail shows; `documentTitle` then gives it its « <label> · Appstrate » form.
  */
 import { isCatalogueKind } from "./catalogue-link";

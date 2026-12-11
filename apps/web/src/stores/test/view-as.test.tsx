@@ -572,7 +572,7 @@ describe("banner", () => {
     const frame = (
       <SettingsFrame
         scopes={["organization"]}
-        title="Acme"
+        identity={{ tile: { seed: "org_1", label: "Acme", icon: null, color: null }, name: "Acme" }}
         listTitle="Réglages"
         returnTo="/"
         wide

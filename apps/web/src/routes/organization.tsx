@@ -14,6 +14,7 @@ import { layoutRoute, pageRoute } from "./page-route";
 import { PackageSheetSkeleton } from "../components/package-sheet/sheet-header";
 import {
   ModelsPageSkeleton,
+  AppsPageSkeleton,
   MyAccessSkeleton,
   OrganizationFrameSkeleton,
   SettingsSkeleton,
@@ -62,10 +63,6 @@ const OrgSettingsOAuthPage = lazyPage(
   () => import("../pages/org-settings/oauth"),
   "OrgSettingsOAuthPage",
 );
-const OrgSettingsAccessGrantsPage = lazyPage(
-  () => import("../pages/org-settings/access-grants"),
-  "OrgSettingsAccessGrantsPage",
-);
 const OrgSettingsBillingPage = lazyPage(
   () => import("../pages/org-settings/billing"),
   "OrgSettingsBillingPage",
@@ -78,9 +75,9 @@ const PreferencesConnectionsPage = lazyPage(
   () => import("../pages/preferences/connections"),
   "PreferencesConnectionsPage",
 );
-const PreferencesMcpAccessPage = lazyPage(
-  () => import("../pages/preferences/mcp-access"),
-  "PreferencesMcpAccessPage",
+const PreferencesAppsPage = lazyPage(
+  () => import("../pages/preferences/apps"),
+  "PreferencesAppsPage",
 );
 const PreferencesModelsPage = lazyPage(
   () => import("../pages/preferences/models"),
@@ -110,17 +107,13 @@ const SETTINGS: Record<SettingsPath, Entry> = {
     skeleton: <SettingsTableSkeleton />,
   },
   "/o/:org/settings/oauth": { page: <OrgSettingsOAuthPage />, skeleton: fields },
-  "/o/:org/settings/access-grants": {
-    page: <OrgSettingsAccessGrantsPage />,
-    skeleton: <SettingsTableSkeleton intro="hint" groups={2} />,
-  },
   "/o/:org/settings/billing": { page: <OrgSettingsBillingPage />, skeleton: fields },
 };
 
 const ME: Record<MePath, Entry> = {
   "/o/:org/me/access": { page: <OrgSettingsMyAccessPage />, skeleton: <MyAccessSkeleton /> },
   "/o/:org/me/connections": { page: <PreferencesConnectionsPage />, skeleton: fields },
-  "/o/:org/me/mcp-access": { page: <PreferencesMcpAccessPage />, skeleton: fields },
+  "/o/:org/me/apps": { page: <PreferencesAppsPage />, skeleton: <AppsPageSkeleton /> },
   "/o/:org/me/models": {
     page: <PreferencesModelsPage />,
     skeleton: <ModelsPageSkeleton withDefault={false} />,

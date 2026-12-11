@@ -11,7 +11,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
-  __APP_CONFIG__: { features: {}, trustedOrigins: [] },
+  __APP_CONFIG__: { features: { webhooks: true }, trustedOrigins: [] },
   location: { pathname: "/" },
 });
 
@@ -144,5 +144,59 @@ describe("the navigation in « Tous les espaces »", () => {
       expect(runs.length).toBeGreaterThan(0);
       expect(JSON.stringify(runs)).toContain("pending,running");
     }
+  });
+});
+
+describe("the space's settings group", () => {
+  const ADMIN = [
+    "space-settings:write",
+    "space-members:read",
+    "api-keys:read",
+    "webhooks:read",
+    "end-users:read",
+  ];
+  const labels = ["Général", "Membres", "Clés API", "Webhooks", "Utilisateurs finaux"];
+  const at = (html: string, label: string) => html.indexOf(`<span>${label}</span>`);
+
+  it("lists the entries of the settings rail, in its order, after Construire", () => {
+    const html = navFor([...ADMIN, "agents:read"]);
+    const heading = html.indexOf("Espace de travail");
+    expect(heading).toBeGreaterThan(html.indexOf("Construire"));
+    const order = labels.map((label) => at(html, label));
+    expect(order.every((position) => position > heading)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html).toContain('href="/o/acme/s/spc_a/settings/general"');
+    expect(html).toContain('href="/o/acme/s/spc_a/settings/end-users"');
+  });
+
+  it("holds neither members nor API keys in a personal space", () => {
+    const personal = { ...testSpace("spc_a", ADMIN), personal: true };
+    const html = navFor(ADMIN, [personal]);
+    expect(html).toContain("Espace de travail");
+    expect(at(html, "Général")).toBeGreaterThan(-1);
+    expect(at(html, "Webhooks")).toBeGreaterThan(-1);
+    for (const label of ["Membres", "Clés API", "Utilisateurs finaux"]) {
+      expect(at(html, label)).toBe(-1);
+    }
+  });
+
+  it("is absent in « Tous les espaces » and when no entry is reachable", () => {
+    expect(navFor(ADMIN, [testSpace("spc_a", ADMIN)], true)).not.toContain("Espace de travail");
+    expect(navFor(["agents:read"])).not.toContain("Espace de travail");
+  });
+
+  it("marks the entry the page sits under, a webhook's page marking Webhooks", () => {
+    const html = navFor(ADMIN, undefined, false, "settings/webhooks/wh_1");
+    const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toContain('href="/o/acme/s/spc_a/settings/webhooks"');
+    expect(active[0]).toContain('aria-current="page"');
+  });
+
+  it("marks End users on each of its tabs", () => {
+    const html = navFor(ADMIN, undefined, false, "settings/end-users/sso");
+    const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toContain('href="/o/acme/s/spc_a/settings/end-users"');
   });
 });

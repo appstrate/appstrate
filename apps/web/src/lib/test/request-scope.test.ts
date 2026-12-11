@@ -27,9 +27,18 @@ describe("scopeOfAddress", () => {
     expect(write("/o/acme/s/spc_1/runs")).toEqual({ orgId: "org_1", spaceId: "spc_1" });
   });
 
-  it("sends the chat's target space on its reads and writes", () => {
-    expect(scope("/o/acme/chat/cs_1")).toEqual({ orgId: "org_1", spaceId: "spc_act" });
-    expect(write("/o/acme/chat")).toEqual({ orgId: "org_1", spaceId: "spc_act" });
+  it("sends the chat's space as the Studio's: the one its address names, none under `all`", () => {
+    expect(scope("/o/acme/s/spc_1/chat/chs_1")).toEqual({ orgId: "org_1", spaceId: "spc_1" });
+    expect(write("/o/acme/s/spc_1/chat")).toEqual({ orgId: "org_1", spaceId: "spc_1" });
+    expect(scope("/o/acme/s/all/chat")).toEqual({ orgId: "org_1", spaceId: null });
+    expect(scope("/o/acme/s/all/chat/chs_1")).toEqual({ orgId: "org_1", spaceId: null });
+    // A write takes the target an action chose there, as anywhere under « Tous les espaces ».
+    expect(write("/o/beta/s/all/chat")).toEqual({ orgId: "org_2", spaceId: null });
+  });
+
+  it("sends nothing at the chat's former address", () => {
+    expect(scope("/o/acme/chat/chs_1")).toEqual({ orgId: "org_1", spaceId: null });
+    expect(write("/o/beta/chat")).toEqual({ orgId: "org_2", spaceId: null });
   });
 
   it("sends no space from the Organization frame, nothing from the Account frame", () => {

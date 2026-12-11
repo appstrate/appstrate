@@ -77,14 +77,13 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
     ["/o/:org/settings/models", BrainCircuit, "providers.col.models"],
     ["/o/:org/settings/proxies", Globe, "proxies.tabTitle"],
     ["/o/:org/settings/oauth", KeyRound, "orgSettings.tabOauth"],
-    ["/o/:org/settings/access-grants", Laptop, "orgSettings.tabAccessGrants"],
     ["/o/:org/settings/billing", CreditCard, "billing.tabTitle"],
   ],
   // What concerns the reader in this organization; open to every member, its first entry too.
   me: [
     ["/o/:org/me/access", IdCard, "myAccess.tabTitle"],
     ["/o/:org/me/connections", Plug, "connections.myConnections"],
-    ["/o/:org/me/mcp-access", Blocks, "orgSettings.tabMcpAccess"],
+    ["/o/:org/me/apps", Blocks, "orgSettings.tabApps"],
     ["/o/:org/me/models", KeyRound, "preferences.tabModels"],
   ],
   workspace: [

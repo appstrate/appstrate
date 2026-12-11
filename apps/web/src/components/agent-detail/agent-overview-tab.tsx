@@ -11,20 +11,25 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { usePackagePagePath, useSheetPath, useStudioPath } from "../../hooks/use-scope";
+import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
 import { latestMemoryDate } from "../../lib/agent-overview";
-import { runRest } from "../../lib/addresses";
+import { packageRest, runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
+import { RoleLimitNotice } from "../role-limit-notice";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
+
+/** What the sheet asks of the role: the catalogue's floor. */
+const SHEET_READ = ["spaces:read"];
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
 function QueryValue({
@@ -66,7 +71,8 @@ export function AgentOverviewTab({
 function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
   const { t } = useTranslation(["agents", "common"]);
   const sheet = useSheetPath();
-  const pagePath = usePackagePagePath();
+  const studio = useStudioPath();
+  const { opens, settled } = useSheetOpens();
   const skills = detail.dependencies.skills ?? [];
   const integrations = detail.dependencies.integrations;
   const uses = (
@@ -82,15 +88,22 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
           <span className="text-muted-foreground">—</span>
         ) : (
           <span className="flex flex-wrap gap-x-3 gap-y-1">
-            {items.map((item) => (
-              <Link
-                key={item.id}
-                to={pagePath(type, item.id)}
-                className="text-primary hover:underline"
-              >
-                {item.name || item.id}
-              </Link>
-            ))}
+            {items.map((item) => {
+              // A skill has no Studio page: its sheet, named only to a reader it opens for.
+              const to =
+                type === "skill"
+                  ? opens(item.id)
+                    ? sheet(item.id)
+                    : undefined
+                  : studio(packageRest("integration", item.id));
+              return to ? (
+                <Link key={item.id} to={to} className="text-primary hover:underline">
+                  {item.name || item.id}
+                </Link>
+              ) : (
+                <span key={item.id}>{item.name || item.id}</span>
+              );
+            })}
           </span>
         )
       }
@@ -101,7 +114,11 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
       title={t("detail.overview.definition")}
       icon={FileText}
       bodyClassName="p-0"
-      headerAction={{ label: t("detail.overview.viewPackage"), to: sheet(packageId) }}
+      headerAction={
+        opens(packageId)
+          ? { label: t("detail.overview.viewPackage"), to: sheet(packageId) }
+          : undefined
+      }
     >
       <dl className="divide-y">
         <OperationalStat
@@ -116,6 +133,14 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
         {uses(t("common:nav.skills"), skills, "skill")}
         {uses(t("common:nav.integrations"), integrations, "integration")}
       </dl>
+      {/* Where the sheet's link would be: what the role refuses, as the Studio page said it. */}
+      {settled && !opens(packageId) && (
+        <div className="border-t p-4">
+          <RoleLimitNotice
+            refusal={{ refusal: "agents:detail.roleLimit.section", needs: SHEET_READ }}
+          />
+        </div>
+      )}
     </DetailSectionCard>
   );
 }

@@ -2,8 +2,8 @@
 
 /**
  * Centralized React Query keys for the legacy-pinned cache families: produced by a fetch hook but
- * PATCHED / INVALIDATED elsewhere (SSE in `use-global-run-sync`, mutations, org/space-switch
- * resets). Building every key here makes producer/patcher drift a compile error, not a runtime
+ * PATCHED / INVALIDATED elsewhere (SSE in `use-global-run-sync`, mutations, the org-switch
+ * reset). Building every key here makes producer/patcher drift a compile error, not a runtime
  * no-op. openapi-react-query hooks keep their own `[method, path, init]` keys; `invalidatePaths`
  * invalidates those.
  */
@@ -16,17 +16,6 @@ type Id = string | null | undefined;
 
 /** What a list across spaces keys where a space-scoped list keys its space. */
 export const ACROSS_SPACES = "across-spaces";
-
-/**
- * A list across spaces (runs, schedules, agents, a package index): it keys its org, never the
- * current space, and holds the marker where its family keys the space (after the org; after the
- * route segment and the org for the package families). Read at that position only: a later
- * segment (a run search) may hold any text.
- */
-export function spansSpaces(queryKey: readonly unknown[]): boolean {
-  const spaceAt = queryKey[0] === packageKeys.all[0] ? 3 : 2;
-  return queryKey[spaceAt] === ACROSS_SPACES;
-}
 
 /** A spec path that has a GET operation: the only paths a query key can name. */
 export type GetPath = {

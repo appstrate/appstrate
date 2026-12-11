@@ -62,7 +62,7 @@ describe("linkedSpacePath", () => {
   });
 
   it("leaves an address outside the Studio as it was", () => {
-    expect(linkedSpacePath("/o/acme/chat/cs_1", "spc_2")).toBe("/o/acme/chat/cs_1");
+    expect(linkedSpacePath("/o/acme/settings/members", "spc_2")).toBe("/o/acme/settings/members");
   });
 });
 

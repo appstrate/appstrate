@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { PackageType } from "@appstrate/core/validation";
 import { catalogueSpaceId, catalogueSpaces } from "../lib/catalogue-space";
-import { useLastSpaceId } from "./use-current-space";
+import { useLastScope, useLastSpaceId } from "./use-current-space";
 import { useSpaces } from "./use-spaces";
 
 /**
@@ -14,10 +14,16 @@ import { useSpaces } from "./use-spaces";
 export function useCatalogueSpace(type: PackageType) {
   const { data: listed } = useSpaces();
   const last = useLastSpaceId();
+  const lastScope = useLastScope();
   const [picked, setPicked] = useState<{ type: PackageType; spaceId: string } | null>(null);
 
   const spaces = catalogueSpaces(listed, type);
-  const spaceId = catalogueSpaceId(spaces, picked?.type === type ? picked.spaceId : null, last);
+  const spaceId = catalogueSpaceId(
+    spaces,
+    picked?.type === type ? picked.spaceId : null,
+    last,
+    lastScope,
+  );
   const space = spaces.find((entry) => entry.id === spaceId);
   return { spaces, spaceId, space, pick: (id: string) => setPicked({ type, spaceId: id }) };
 }

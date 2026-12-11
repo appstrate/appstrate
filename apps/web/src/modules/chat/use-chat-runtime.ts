@@ -8,10 +8,10 @@ import { buildScopingHeaders } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useStudioScope } from "../../hooks/use-scope";
+import { useStudioSpace } from "../../hooks/use-scope";
 import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
-import { actingSpaces, grantedInSomeActingSpace, isSpaceEnterable } from "../../lib/space-lists";
+import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
 
 /**
@@ -30,30 +30,24 @@ function useChatGetHeaders() {
 }
 
 /**
- * The space the chat is filtered to: the reader's last Studio scope in this organization (stored,
- * never in the chat's address), none for « Tous les espaces » or a space no longer enterable.
- * `known` once the space listing has answered; `ready` once the filter is settled.
+ * The space the chat is filtered to: the one its Work address names, none under « Tous les
+ * espaces » (and outside the Work frame). It is also the origin of a new conversation.
  */
-export function useChatFilter(): { spaceId: string | null; known: boolean; ready: boolean } {
-  const scope = useStudioScope();
-  const { data: spaces, isError } = useSpaces();
-  const known = spaces !== undefined || isError;
-  const named = scope && scope.space !== ALL_SPACES ? scope.space : null;
-  const spaceId =
-    named && spaces?.some((space) => space.id === named && isSpaceEnterable(space)) ? named : null;
-  return { spaceId, known, ready: known };
+export function useChatFilter(): { spaceId: string | null } {
+  const space = useStudioSpace();
+  return { spaceId: space && space !== ALL_SPACES ? space : null };
 }
 
 /**
  * {@link chatTransport} over `getHeaders`, for the filter in force; its identity moves with it.
- * Undefined until the organization and the filter are settled: the chat's queries wait for it.
+ * Undefined until the organization is known: the chat's queries wait for it.
  */
 function useTransportOver(getHeaders: () => Record<string, string>) {
   const orgId = useCurrentOrgId();
-  const { spaceId, ready } = useChatFilter();
+  const { spaceId } = useChatFilter();
   return useMemo(
-    () => (orgId && ready ? chatTransport(getHeaders, orgId, spaceId) : undefined),
-    [getHeaders, orgId, ready, spaceId],
+    () => (orgId ? chatTransport(getHeaders, orgId, spaceId) : undefined),
+    [getHeaders, orgId, spaceId],
   );
 }
 

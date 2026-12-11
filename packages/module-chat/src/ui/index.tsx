@@ -154,7 +154,7 @@ const getVisible = () => document.visibilityState === "visible";
 function modelsQueryKey(orgId: string | undefined) {
   return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
 }
-/** A catalog change (credential added/revoked) is rare; re-entering `/o/:org/chat` is not. */
+/** A catalog change (credential added/revoked) is rare; re-entering `/o/:org/s/:space/chat` is not. */
 const MODELS_STALE_MS = 60_000;
 /** Stable empty list so the composer slot memo below does not miss on `undefined`. */
 const EMPTY_MODELS: OrgModelOption[] = [];
@@ -167,7 +167,7 @@ export interface ChatPageProps {
   transport?: ChatTransport;
   /**
    * Active conversation id (`chs_…`) from the host URL, or `null`/`undefined`
-   * for the "new conversation" state (bare `/o/:org/chat`). The host wires this to a
+   * for the "new conversation" state (bare `/o/:org/s/:space/chat`). The host wires this to a
    * route param so a refresh restores the same conversation.
    */
   conversationId?: string | null;
@@ -265,7 +265,7 @@ export function ChatPage({
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
-  // comes from the URL and wins; for a brand-new one (bare `/o/:org/chat`) we mint an
+  // comes from the URL and wins; for a brand-new one (bare `/o/:org/s/:space/chat`) we mint an
   // id and keep it stable until the host signals a new-chat navigation
   // (`newChatKey` changes). The conversation is created lazily, server-side, on
   // its first message (ChatGPT-style) — at which point the URL adopts THIS id,
@@ -280,7 +280,7 @@ export function ChatPage({
   const isPersisted = conversationId != null;
 
   // The model catalog is a React Query, not a per-mount fetch: leaving and
-  // re-entering `/o/:org/chat` within `staleTime` reuses the cached list instead of
+  // re-entering `/o/:org/s/:space/chat` within `staleTime` reuses the cached list instead of
   // re-hitting `/api/models` at exactly the moment the composer is trying to
   // become usable. No org scope in the key — the shell wipes the whole cache
   // on org switch (`queryClient.removeQueries`), the same contract the

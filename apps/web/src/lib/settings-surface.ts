@@ -3,8 +3,8 @@
 /**
  * What the settings rails share: each scope's group title, the rows a group holds before the
  * caller's permissions say which entries exist, and the entries split into tabs. The scopes are
- * drawn by three layouts: the Organization frame (organization, me), the Account frame (account)
- * and the Studio's space settings (workspace).
+ * drawn by two layouts: the Organization frame (organization, me) and the Account frame
+ * (account); the space's (workspace) are the Studio sidebar's group.
  */
 import type { PackageType } from "@appstrate/core/validation";
 import { routeOf } from "./route-match";

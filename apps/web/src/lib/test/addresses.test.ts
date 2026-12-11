@@ -4,7 +4,9 @@ import { describe, expect, it } from "bun:test";
 import { matchRoutes } from "react-router-dom";
 import {
   accountPath,
-  chatPath,
+  chatConversationOf,
+  chatRest,
+  isChatAddress,
   ONBOARDING_STEPS,
   onboardingPath,
   orgHomePath,
@@ -26,8 +28,6 @@ describe("address builders", () => {
     expect(orgPath("acme", "settings/members")).toBe("/o/acme/settings/members");
     expect(orgPath("acme", "me/access")).toBe("/o/acme/me/access");
     expect(orgHomePath("acme")).toBe("/o/acme");
-    expect(chatPath("acme")).toBe("/o/acme/chat");
-    expect(chatPath("acme", "cs_1")).toBe("/o/acme/chat/cs_1");
     expect(accountPath()).toBe("/account");
     expect(accountPath("security")).toBe("/account/security");
   });
@@ -41,6 +41,50 @@ describe("address builders", () => {
     );
     expect(packageListRest("skill")).toBe("skills");
     expect(runRest("@acme/triage", "run_1")).toBe("agents/@acme/triage/runs/run_1");
+  });
+});
+
+describe("the chat's addresses", () => {
+  const scopes = [
+    { org: "acme", space: "all" },
+    { org: "acme", space: "spc_1" },
+  ] as const;
+
+  it("is a rest of the Work scope, with and without a conversation, under `all` and in a space", () => {
+    expect(studioPath(scopes[0], chatRest())).toBe("/o/acme/s/all/chat");
+    expect(studioPath(scopes[1], chatRest("chs_1"))).toBe("/o/acme/s/spc_1/chat/chs_1");
+    expect(chatRest("a/b")).toBe("chat/a%2Fb");
+  });
+
+  it("reads back the scope and the conversation it was built with", () => {
+    for (const scope of scopes) {
+      for (const conversation of [undefined, "chs_1", "a/b"]) {
+        const address = readAddress(studioPath(scope, chatRest(conversation)));
+        expect(address).toMatchObject({ frame: "studio", ...scope });
+        expect(isChatAddress(address)).toBe(true);
+        expect(chatConversationOf(address)).toBe(conversation ?? null);
+      }
+    }
+  });
+
+  it("tells the chat from the Studio's pages", () => {
+    expect(isChatAddress(readAddress("/o/acme/s/all/dashboard"))).toBe(false);
+    expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
+    expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
+  });
+
+  it("reads the former organization address as no chat: the not-found screen answers it", () => {
+    expect(readAddress("/o/acme/chat")).toEqual({
+      frame: "organization",
+      org: "acme",
+      rest: "chat",
+    });
+    expect(readAddress("/o/acme/chat/chs_1")).toEqual({
+      frame: "organization",
+      org: "acme",
+      rest: "chat/chs_1",
+    });
+    expect(isChatAddress(readAddress("/o/acme/chat/chs_1"))).toBe(false);
   });
 });
 
@@ -67,9 +111,6 @@ describe("readAddress", () => {
       space: "spc_1",
       rest: "",
     });
-    // The chat's rest is the open conversation, which its sidebar marks active.
-    expect(readAddress("/o/acme/chat/cs_1")).toEqual({ frame: "chat", org: "acme", rest: "cs_1" });
-    expect(readAddress("/o/acme/chat")).toEqual({ frame: "chat", org: "acme", rest: "" });
     expect(readAddress("/o/acme/settings/members")).toEqual({
       frame: "organization",
       org: "acme",

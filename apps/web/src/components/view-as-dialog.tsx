@@ -16,7 +16,8 @@ import { OrgRoleOptions } from "./org-role-options";
 import { RoleCatalogState } from "./role-catalog-state";
 import { fetchOrgsAs, useCurrentOrgId } from "../hooks/use-org";
 import { useSpaceOfferedFirst } from "../hooks/use-current-space";
-import { useOrgSlug } from "../hooks/use-scope";
+import { useAddress, useOrgSlug } from "../hooks/use-scope";
+import { isChatAddress } from "../lib/addresses";
 import { spaceLabel } from "../lib/space-label";
 import { useSpaces } from "../hooks/use-spaces";
 import { useSpaceRoleOptions } from "../hooks/use-roles";
@@ -54,6 +55,7 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
   const orgId = useCurrentOrgId();
   const homeSpaceId = useSpaceOfferedFirst(spaceId);
   const orgSlug = useOrgSlug();
+  const fromChat = isChatAddress(useAddress());
   // A personal space has one member and no roles to preview.
   const { data: allSpaces } = useSpaces();
   const spaces = allSpaces?.filter((s) => !s.personal);
@@ -122,8 +124,8 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
       requestScopeChange(() => {
         enterViewAs(persona, orgs);
         close();
-        // A persona is previewed in one space: open its dashboard (`switchSpace` is no navigation under `all`).
-        const to = viewAsEntryPath(orgSlug, persona);
+        // A persona is previewed in one space: open it (`switchSpace` is no navigation under `all`).
+        const to = viewAsEntryPath(orgSlug, persona, fromChat);
         if (to) navigate(to, { replace: true });
       });
     } catch (err) {

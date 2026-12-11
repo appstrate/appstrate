@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ViewAsOrgRole } from "@appstrate/core/permissions";
-import { isSpaceId, studioPath } from "./addresses";
+import { chatRest, isSpaceId, studioPath } from "./addresses";
 import { catalogRoleValue, type RoleObject } from "../hooks/use-roles";
 
 /** What a role's row asks the preview dialog to start from. */
@@ -64,13 +64,18 @@ export function viewAsRoleValue(
 }
 
 /**
- * Where entering a preview lands: the persona's space Studio dashboard (a persona is previewed in
- * one space); `null` when it names none or the address names no organization.
+ * Where entering a preview lands: the persona's space (a persona is previewed in one space), in
+ * the chat when it is entered from the chat, else on the Studio's dashboard; `null` when it names
+ * none or the address names no organization.
  */
 export function viewAsEntryPath(
   orgSlug: string | null,
   persona: { space: { spaceId: string } | null },
+  fromChat = false,
 ): string | null {
   if (!orgSlug || !persona.space || !isSpaceId(persona.space.spaceId)) return null;
-  return studioPath({ org: orgSlug, space: persona.space.spaceId }, "dashboard");
+  return studioPath(
+    { org: orgSlug, space: persona.space.spaceId },
+    fromChat ? chatRest() : "dashboard",
+  );
 }

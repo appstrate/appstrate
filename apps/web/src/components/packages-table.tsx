@@ -11,6 +11,7 @@ export function PackagesTable({
   tableId,
   items,
   columns,
+  rowHref,
   rowAction,
   label,
   ...state
@@ -19,11 +20,9 @@ export function PackagesTable({
   items: CardItem[];
   /** The caller's columns, minus whatever the reader hid. */
   columns: DataColumn<CardItem>[];
-  /**
-   * Read the package HERE rather than on its own page. The catalogue does
-   * this: its page would throw away the panel and claim a space the package is
-   * not in. When set it replaces the row's link, never doubles it.
-   */
+  /** Where a row leads instead of its Studio page (the catalogue: the package's sheet). */
+  rowHref?: (item: CardItem) => string | undefined;
+  /** What a row does when `rowHref` gives it no address (the catalogue's spaces map: « Accès »). */
   rowAction?: (item: CardItem) => void;
   /** What the table lists, for assistive technology; a package list by default. */
   label?: string;
@@ -44,9 +43,10 @@ export function PackagesTable({
       rows={items}
       rowKey={(item) => item.id}
       rowHref={
-        rowAction
+        rowHref ??
+        (rowAction
           ? undefined
-          : (item) => linkInSpace(packagePage(item.type, item.id), item.spaceIds)
+          : (item) => linkInSpace(packagePage(item.type, item.id), item.spaceIds))
       }
       rowAction={rowAction}
       rowLabel={(item) => item.displayName}

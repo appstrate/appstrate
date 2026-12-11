@@ -3,9 +3,10 @@
 /** An agent's Configuration sections (what is set in a space): the rail's order, which one opens. */
 
 import type { ConfigurationSection } from "./settings-section-href";
+import { hasInputFields } from "./agent-input";
 
 /** The rail's sections, in order; the view adds the icons. */
-export const AGENT_CONFIGURATION_SECTIONS = [
+const AGENT_CONFIGURATION_SECTIONS = [
   { id: "model", labelKey: "detail.configuration.model" },
   { id: "proxy", labelKey: "detail.configSectionProxy" },
   { id: "size", labelKey: "detail.configSectionRunSize" },
@@ -13,6 +14,32 @@ export const AGENT_CONFIGURATION_SECTIONS = [
   { id: "connections", labelKey: "detail.configuration.connections" },
   { id: "schedules", labelKey: "detail.configuration.schedulesShort" },
 ] as const satisfies ReadonlyArray<{ id: ConfigurationSection; labelKey: string }>;
+
+/** What the agent declares: a section with nothing to configure is not one of its sections. */
+export interface AgentDeclares {
+  integrations: boolean;
+  inputs: boolean;
+}
+
+/** What `detail` declares, read from the two fields every agent read carries. */
+export function agentDeclares(detail: {
+  dependencies: { integrations: readonly unknown[] };
+  input: Parameters<typeof hasInputFields>[0];
+}): AgentDeclares {
+  return {
+    integrations: detail.dependencies.integrations.length > 0,
+    inputs: hasInputFields(detail.input),
+  };
+}
+
+/** The rail's sections for an agent: the one list that hides what it has nothing to configure in. */
+export function agentConfigurationSections(declares: AgentDeclares) {
+  return AGENT_CONFIGURATION_SECTIONS.filter(
+    (item) =>
+      (item.id !== "connections" || declares.integrations) &&
+      (item.id !== "inputs" || declares.inputs),
+  );
+}
 
 /** What decides which sections a reader opens. */
 export interface AgentSectionGrants {
@@ -41,14 +68,18 @@ export function agentSectionVisible(section: ConfigurationSection, g: AgentSecti
 }
 
 /**
- * The section the rail opens: the one asked for by name (even locked: its panel explains), else
- * the model when the reader opens it, else the first they open.
+ * The section the rail opens: the one asked for by name (even locked: its panel explains; one the
+ * agent has nothing to configure in is unknown, as any other name), else the model when the
+ * reader opens it, else the first they open.
  */
 export function resolveAgentConfigurationSection(
   requested: string | null,
   g: AgentSectionGrants,
+  declares: AgentDeclares,
 ): ConfigurationSection {
-  const ids: readonly ConfigurationSection[] = AGENT_CONFIGURATION_SECTIONS.map((item) => item.id);
+  const ids: readonly ConfigurationSection[] = agentConfigurationSections(declares).map(
+    (item) => item.id,
+  );
   if (requested && (ids as readonly string[]).includes(requested)) {
     return requested as ConfigurationSection;
   }

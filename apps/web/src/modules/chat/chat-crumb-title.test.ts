@@ -14,17 +14,19 @@ const { chatTrailEntries } = await import("./chat-crumb-title.ts");
 
 describe("chatTrailEntries", () => {
   it("is the chat and the conversation's name, without the spaces it touched", () => {
-    expect(chatTrailEntries("Chat", "Budget", false, "/o/acme/chat")).toEqual([
-      { label: "Chat", href: "/o/acme/chat" },
+    expect(chatTrailEntries("Chat", "Budget", false, "/o/acme/s/all/chat")).toEqual([
+      { label: "Chat", href: "/o/acme/s/all/chat" },
       { label: "Budget" },
     ]);
   });
 
   it("holds the name's slot while loading and falls back to the chat alone", () => {
-    expect(chatTrailEntries("Chat", null, true, "/o/acme/chat")).toEqual([
-      { label: "Chat", href: "/o/acme/chat" },
+    expect(chatTrailEntries("Chat", null, true, "/o/acme/s/all/chat")).toEqual([
+      { label: "Chat", href: "/o/acme/s/all/chat" },
       { label: "", slot: true },
     ]);
-    expect(chatTrailEntries("Chat", null, false, "/o/acme/chat")).toEqual([{ label: "Chat" }]);
+    expect(chatTrailEntries("Chat", null, false, "/o/acme/s/all/chat")).toEqual([
+      { label: "Chat" },
+    ]);
   });
 });

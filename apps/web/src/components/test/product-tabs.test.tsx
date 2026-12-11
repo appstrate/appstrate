@@ -2,8 +2,8 @@
 
 /**
  * The products toggle: it draws nothing when only one product remains (one choice is no choice),
- * and offers the Chat tab where some space opens the chat and the chat may act (the acting set),
- * whichever space is working and whatever the mode.
+ * and offers the Chat tab in the page's scope where the chat may act (the acting set): under
+ * « Tous les espaces » where some space opens it, in a space where that space does.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -47,7 +47,7 @@ describe("the products toggle", () => {
     expect(productTabs([], { chat: false })).toBe("");
   });
 
-  it("draws the Chat tab where a space opens the chat and the chat may act, in every mode", () => {
+  it("draws the Chat tab in the page's scope, where it opens and the chat may act", () => {
     const OTHER_ACTING = ["runs:read", "chat:read", "chat:write", "mcp:read"];
     // Two spaces reading runs offer the mode; the other one is where the chat acts.
     const tabs = (
@@ -75,33 +75,30 @@ describe("the products toggle", () => {
         },
       });
     const chatter = OTHER_ACTING;
-    expect(tabs(false, chatter)).toContain('href="/o/acme/chat"');
-    // The chat leads the row; the Studio follows, on its dashboard.
+    const inSpace = 'href="/o/acme/s/spc_a/chat"';
+    const inAll = 'href="/o/acme/s/all/chat"';
+    // The chat leads the row; both tabs keep the scope, the Studio's on its dashboard.
     const row = tabs(false, chatter);
-    expect(row.indexOf('href="/o/acme/chat"')).toBeLessThan(
-      row.indexOf('href="/o/acme/s/spc_a/dashboard"'),
-    );
+    expect(row).toContain(inSpace);
+    expect(row.indexOf(inSpace)).toBeLessThan(row.indexOf('href="/o/acme/s/spc_a/dashboard"'));
+    const all = tabs(true, chatter);
+    expect(all).toContain(inAll);
+    expect(all.indexOf(inAll)).toBeLessThan(all.indexOf('href="/o/acme/s/all/dashboard"'));
     // A thumb: the toggle is 40 px tall below md.
-    expect(tabs(false, chatter)).toContain("desktop-pointer:h-7");
-    expect(tabs(true, chatter)).toContain('href="/o/acme/chat"');
-    // The working space opens no chat: offered in either mode, another space opens it and acts.
-    expect(tabs(true, ["runs:read"])).toContain('href="/o/acme/chat"');
-    expect(tabs(false, ["runs:read"])).toContain('href="/o/acme/chat"');
+    expect(row).toContain("desktop-pointer:h-7");
+    // The working space opens no chat: offered under « Tous les espaces », where another space
+    // opens it and acts, not in that space.
+    expect(tabs(true, ["runs:read"])).toContain(inAll);
+    expect(tabs(false, ["runs:read"])).not.toContain("/chat");
     // Another space opens the chat but the chat cannot act in it (no `mcp:read`): nothing to write.
     const readOnlyElsewhere = ["runs:read", "chat:read", "chat:write"];
-    expect(tabs(false, ["runs:read"], false, readOnlyElsewhere)).not.toContain(
-      'href="/o/acme/chat"',
-    );
-    expect(tabs(true, ["runs:read"], false, readOnlyElsewhere)).not.toContain(
-      'href="/o/acme/chat"',
-    );
+    expect(tabs(true, ["runs:read"], false, readOnlyElsewhere)).not.toContain("/chat");
 
-    // In the mode the chat opens as it is (no space to ask), and its badge counts the
-    // overview's list: three unread, which the selected space's filter never sees.
+    // Under « Tous les espaces » its badge counts every conversation: three unread, which the
+    // space's filter never sees.
     const inMode = tabs(true, chatter, true);
-    expect(inMode).toContain('href="/o/acme/chat"');
     expect(inMode).toContain('aria-label="3 conversations non lues"');
-    // Out of the mode it counts the selected space's list: one.
+    // In a space it counts that space's list: one.
     const outOfMode = tabs(false, chatter, true);
     expect(outOfMode).toContain('aria-label="1 conversation non lue"');
     expect(outOfMode).not.toContain("3 conversations non lues");

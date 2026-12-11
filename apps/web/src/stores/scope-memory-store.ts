@@ -2,16 +2,16 @@
 
 /**
  * What the app remembers about where the reader works, and never a source of what an address
- * shows (spec §5.3): the address names the organization and the Studio's space.
+ * shows (spec §5.3): the address names the organization and the Work frame's space.
  *
  * Persisted (per browser): the last organization (what `/` opens), and per account and
- * organization the last Studio scope (`all` or a space: what the organization's home and the
- * Studio tab open) and the last single space (what the chat's selector and the split buttons
- * default to). In memory (per tab): the « acting space » — only the chat's target space (where a new
- * conversation opens, what its list narrows to) and, under « Tous les espaces », the transient
- * target `actInSpace` names for the write it runs, forgotten when the page changes; never what a
- * page reads (`lib/request-scope.ts`) — and the last Work address left for the Organization or
- * Account frame (their « Retour »).
+ * organization the last Work scope (`all` or a space: where the organization's home opens the
+ * chat or the Studio, and where the Organization frame's links into the Work frame lead) and the
+ * last single space (what the split buttons « Lancer » / « Ajouter à » default to). In memory (per
+ * tab): the « acting space », the transient target `actInSpace` names for the write it runs under
+ * « Tous les espaces » or on a package sheet, forgotten when the page changes; never what a page
+ * reads (`lib/request-scope.ts`) — and the last Work address left for the Organization or Account
+ * frame (their « Retour »).
  */
 
 import { createStore } from "zustand/vanilla";
@@ -61,7 +61,10 @@ interface ScopeMemoryState {
   lastOrgId: string | null;
   lastScope: Record<string, string>;
   lastSpace: Record<string, string>;
-  /** The space a Work page acts in where its address names none, per organization id. */
+  /**
+   * Per organization id, the space the next write targets where the address names none (« Tous les
+   * espaces », a package sheet): chosen by `actInSpace` for the action it runs.
+   */
   acting: Record<string, string>;
   /** The last Work address the reader left, per organization id. */
   workReturn: Record<string, string>;
@@ -120,7 +123,7 @@ export function setActingSpace(orgId: string, spaceId: string | null): void {
   scopeMemoryStore.setState({ acting: next });
 }
 
-/** The space a Work page of `orgId` acts in where its address names none; read by the request middleware. */
+/** The acting space of `orgId`: the next write's target where the address names none; read by the request middleware. */
 export function actingSpaceOf(orgId: string): string | null {
   return scopeMemoryStore.getState().acting[orgId] ?? null;
 }

@@ -18,7 +18,9 @@
  */
 
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Link, useLocation } from "react-router-dom";
+import { BookOpen } from "lucide-react";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
@@ -30,6 +32,8 @@ import {
   ShellHeaderTabs,
 } from "@/components/shell-header-slots";
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
+import { useSheetOpens } from "@/hooks/use-sheet-opens";
+import { useSheetPath } from "@/hooks/use-scope";
 import { useOverviewMode } from "@/hooks/use-overview-mode";
 import { routeOf } from "@/lib/route-match";
 import { isListRow } from "@/lib/space-lists";
@@ -51,12 +55,28 @@ function DetailBarSpace({ spaces, separated }: { spaces?: ReactNode; separated: 
   );
 }
 
-/** A package's id in the small line under the title, with its copy button. */
+/**
+ * A package's id in the small line under the title, with its copy button and a link to the
+ * package's sheet in the catalogue, for a reader the sheet opens for (`useSheetOpens`).
+ */
 export function DetailBarId({ id }: { id: string }) {
+  const { t } = useTranslation("common");
+  const { opens } = useSheetOpens();
+  const to = useSheetPath()(id);
   return (
     <>
       <code className="truncate font-mono">{id}</code>
       <CopyButton value={id} className="desktop-pointer:size-5 shrink-0 [&_svg]:size-3" />
+      {opens(id) && (
+        <Link
+          to={to}
+          aria-label={t("detail.viewInCatalogue")}
+          title={t("detail.viewInCatalogue")}
+          className="text-muted-foreground hover:text-foreground desktop-pointer:size-5 grid size-8 shrink-0 place-items-center rounded-md [&_svg]:size-3"
+        >
+          <BookOpen aria-hidden />
+        </Link>
+      )}
     </>
   );
 }

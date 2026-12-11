@@ -125,22 +125,22 @@ export function isListRow(path: RoutePath | undefined): boolean {
 
 const ofList = (path: RoutePath) => listOf(path) !== undefined || isListRow(path);
 
-/** A route that serves the organization in the mode (`spansSpaces`: the chat). */
+/** A route that reads every space under « Tous les espaces » (`spansSpaces`: the chat). */
 const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
 
 /**
- * A route that spans spaces opens where some space admits it, whatever the working space grants:
- * a route serving the organization (`spansSpaces`: the chat) in every mode, a list's route and one
- * of its rows (each judged by its own permissions) in « Tous les espaces » only: a row may be any
- * reached space's, and its page reopens in that space. `undefined` for any other route, which the
- * working space decides, as does every route before the space listing has answered.
+ * In « Tous les espaces » a route that spans spaces opens where some space admits it, whatever the
+ * working space grants: a route declared so (`spansSpaces`: the chat), a list's route and one of
+ * its rows (each judged by its own permissions): a row may be any reached space's, and its page
+ * reopens in that space. `undefined` for any other route and in a space, which the working space
+ * decides, as does every route before the space listing has answered.
  */
 export function spanningRouteVerdict(
   path: RoutePath,
   spaces: readonly ListedSpace[] | undefined,
   overview: boolean,
 ): "granted" | "denied" | undefined {
-  const spanning = spansSpaces(path) || (overview && ofList(path));
+  const spanning = overview && (spansSpaces(path) || ofList(path));
   // An `open` route (a file) is granted by its own declaration.
   if (!spanning || !spaces || !accessOf(path).anyOf) return undefined;
   const admits = routeAdmits(path);
