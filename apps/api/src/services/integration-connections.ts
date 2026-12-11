@@ -2589,21 +2589,26 @@ export async function assertUnpinnedWhereLeaving(
 }
 
 /**
- * 409 `connection_pinned` while an organization pin names the connection: such a pin is in force
- * in every team space, future ones included, so the connection keeps `all_team_spaces`.
+ * 409 `connection_pinned` while an organization pin names the connection, or one matching `minted`:
+ * such a pin is in force in every team space, future ones included, so the connection keeps
+ * `all_team_spaces`, and so does its minting client.
  */
 export async function assertNoOrgPinNames(
   tx: Tx,
-  connection: { id: string; orgId: string },
+  connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
   refused: string,
 ): Promise<void> {
+  const c = integrationConnections;
   const [orgPin] = await tx
     .select({ packageId: orgIntegrationPins.packageId })
     .from(orgIntegrationPins)
     .where(
       and(
         eq(orgIntegrationPins.orgId, connection.orgId),
-        arrayContains(orgIntegrationPins.connectionIds, [connection.id]),
+        "id" in connection
+          ? arrayContains(orgIntegrationPins.connectionIds, [connection.id])
+          : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
+              AND ${orgIntegrationPins.connectionIds} @> ARRAY[${c.id}])`,
       ),
     )
     .limit(1);

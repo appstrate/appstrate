@@ -749,4 +749,28 @@ describe("a connection an organization pin names", () => {
       .where(eq(integrationConnections.id, conn));
     expect(row!.allTeamSpaces).toBe(true);
   });
+
+  it("keeps its minting client on the team axis even while it keeps every current team space", async () => {
+    const mint = () =>
+      seedOAuthClient({
+        orgId: ctx.orgId,
+        integrationId: INTEGRATION,
+        authKey: "primary",
+        access: { allTeamSpaces: true },
+      });
+    const [pinnedClient, freeClient] = [await mint(), await mint()];
+    expect((await putOrgPin([await orgConnection({ clientRef: pinnedClient })])).status).toBe(200);
+    await orgConnection({ clientRef: freeClient });
+    const chosen = (await teamSpaceIds(db, ctx.orgId)).filter((id) => id !== ctx.defaultSpaceId);
+    expect(chosen).toContain(team);
+
+    const narrow = (clientId: string) =>
+      app.request(`/api/integrations/${INTEGRATION}/oauth-clients/${clientId}/access`, {
+        method: "PUT",
+        headers: { ...inSpace(ctx.defaultSpaceId), "Content-Type": "application/json" },
+        body: JSON.stringify({ all_team_spaces: false, space_ids: chosen }),
+      });
+    await expectProblem(await narrow(pinnedClient), 409, { code: "connection_pinned" });
+    expect((await narrow(freeClient)).status).toBe(200);
+  });
 });

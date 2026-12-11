@@ -1571,7 +1571,7 @@ const clientAccessErrors = {
   },
   "409": {
     description:
-      "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching.",
+      "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching, or by an organization pin while `all_team_spaces` goes off.",
     headers: STD_RESPONSE_HEADERS,
     content: problemJson,
   },
@@ -2460,7 +2460,7 @@ export const integrationsPaths = {
         "included (`disabled_reason: connection_out_of_client_reach`, overrides kept), and they leave their " +
         "owner's member pins there (an emptied pin is dropped); refused with 409 " +
         "`connection_pinned` while an admin pin or an org default of such a space names one of " +
-        "them, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
+        "them, or while an organization pin names one and `all_team_spaces` goes off, whatever spaces stay chosen, and a space's choice naming the client is deleted there: widening it back restores none. Reaching every " +
         "space with no organization default makes it the default; the organization default narrowed " +
         "is refused with 409 `default_client_in_use` while another client reaches every space, and " +
         "otherwise stops being the default. No space choice is written: a space's default is " +

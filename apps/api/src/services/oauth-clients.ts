@@ -140,6 +140,7 @@ import {
 } from "./space-reach.ts";
 import {
   assertConnectionsUnpinned,
+  assertNoOrgPinNames,
   assertUnpinnedWhereLeaving,
   connectionsLeavingWhereNamed,
   deletedConnectionOwner,
@@ -1585,13 +1586,26 @@ export async function setIntegrationOAuthClientAccess(
       all.filter((space) => space.id !== home),
     );
     // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on
-    // it, and on the governance of each space left, where a pin write checks its targets.
+    // it, and on the governance of each space left, where a pin write checks its targets. Dropping
+    // the team axis also takes every team space's, where an organization pin write checks its own.
+    const axisOff = before.allTeamSpaces && !after.allTeamSpaces;
+    const governed = axisOff ? all.filter((space) => space.kind === "team").map((s) => s.id) : [];
     await lockGovernanceOfMinted(
       tx,
       orgId,
       [row],
-      left.map((spaceId) => ({ spaceId, integrationId: row.integrationId })),
+      [...new Set([...left, ...governed])].map((spaceId) => ({
+        spaceId,
+        integrationId: row.integrationId,
+      })),
     );
+    if (axisOff) {
+      await assertNoOrgPinNames(
+        tx,
+        { minted: mintedBy(orgId, [row.id]), orgId },
+        `OAuth client '${row.id}' cannot stop reaching every team space: an organization pin names a connection it minted`,
+      );
+    }
 
     let isDefault = row.isDefault;
     if (row.isDefault && !after.allTeamSpaces) {
