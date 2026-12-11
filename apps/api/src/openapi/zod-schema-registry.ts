@@ -709,7 +709,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     method: "PUT",
     path: "/api/integrations/{packageId}/default",
     jsonSchema: toJsonSchema(setIntegrationDefaultSchema),
-    description: "Set integration org default connection",
+    description: "Set the space default connection set of an integration",
   },
   {
     method: "PATCH",

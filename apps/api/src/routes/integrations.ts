@@ -828,13 +828,20 @@ function assertMayChooseClient(c: Context<AppEnv>): void {
   }
 }
 
-/** The audited effect of a governance write or removal: the member pins it purged, the schedules it disabled. */
-export function governanceEffectAudit(effect: {
-  memberPinsCleared: PurgedMemberPin[];
-  disabledScheduleIds: string[];
-}): AuditPayload {
-  const { memberPinsCleared, disabledScheduleIds } = effect;
-  return { memberPinsCleared, ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}) };
+/**
+ * The audited effect of a governance write or removal: its level (`spaceId` null for the
+ * organization's), the member pins it purged, the schedules it disabled.
+ */
+export function governanceEffectAudit(
+  spaceId: string | null,
+  effect: { memberPinsCleared: PurgedMemberPin[]; disabledScheduleIds?: string[] },
+): AuditPayload {
+  const { memberPinsCleared, disabledScheduleIds = [] } = effect;
+  return {
+    level: levelName(spaceId),
+    memberPinsCleared,
+    ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+  };
 }
 
 /** The audited view of a default, the space's or the organization's. */
@@ -2142,7 +2149,10 @@ export function createIntegrationsRouter() {
         resourceType: "integration_pin",
         resourceId: pinAuditResourceId(agentPackageId, packageId),
         before: previous,
-        after: { ...adminPinAudit(pin), memberPinsCleared },
+        after: {
+          ...adminPinAudit(pin),
+          ...governanceEffectAudit(scope.spaceId, { memberPinsCleared }),
+        },
       });
       return c.json(pin);
     },
@@ -2163,7 +2173,7 @@ export function createIntegrationsRouter() {
           resourceType: "integration_pin",
           resourceId: pinAuditResourceId(agentPackageId, packageId),
           before: removed.previous,
-          after: governanceEffectAudit(removed),
+          after: governanceEffectAudit(scope.spaceId, removed),
         });
       }
       return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });
@@ -2208,7 +2218,10 @@ export function createIntegrationsRouter() {
         resourceType: "integration_org_default",
         resourceId: packageId,
         before: integrationDefaultAudit(written.previous),
-        after: { ...integrationDefaultAudit(stored), ...governanceEffectAudit(written) },
+        after: {
+          ...integrationDefaultAudit(stored),
+          ...governanceEffectAudit(scope.spaceId, written),
+        },
       });
       return c.json({ ...stored, schedules_disabled_count: disabledScheduleIds.length });
     },
@@ -2228,7 +2241,7 @@ export function createIntegrationsRouter() {
           resourceType: "integration_org_default",
           resourceId: packageId,
           before: integrationDefaultAudit(removed.previous),
-          after: governanceEffectAudit(removed),
+          after: governanceEffectAudit(scope.spaceId, removed),
         });
       }
       return c.json({ schedules_disabled_count: removed.disabledScheduleIds.length });

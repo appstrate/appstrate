@@ -24,11 +24,13 @@ import {
   spacePackages,
   integrationConnections,
   integrationPins,
+  orgIntegrationPins,
   packages,
   spaces,
 } from "@appstrate/db/schema";
 import type {
   AccessibleIntegrationConnection,
+  AdminPinValue,
   ConsumingAgentSummary,
   IntegrationAgentResolution,
   IntegrationCandidate,
@@ -86,7 +88,12 @@ import {
   removeNamingLayer,
   withinFloor,
 } from "./schedules-named-by-layer.ts";
-import { adminPinInForce, adminPinsInForce } from "./admin-pins-in-force.ts";
+import {
+  adminPinInForce,
+  adminPinsInForce,
+  orgPinCovers,
+  type AdminPinInForce,
+} from "./admin-pins-in-force.ts";
 import { lockIntegrationGovernance, type GovernanceChange } from "./governance-levels.ts";
 import { placedSql } from "./package-activation.ts";
 
@@ -94,6 +101,8 @@ import { placedSql } from "./package-activation.ts";
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
 // the existing call sites readable.
 type PinSummary = IntegrationPin;
+/** An admin pin as the space lists it, with the organization's pin a space's own pin replaces. */
+type ListedAdminPin = PinSummary & { organization: AdminPinValue | null };
 
 // ─────────────────────────── block_user_connections toggle ────────────────────
 
@@ -204,32 +213,43 @@ export async function activeAgentPlacements(
  * List every admin pin in force for a (space, integration) ({@link adminPinsInForce}), the space's
  * own and those it inherits from the organization (`level`) for an agent placed here, each with
  * whether its agent is ACTIVE here: a pin of an agent that runs nowhere still stands, and still
- * names its connections.
+ * names its connections. A space's own pin carries the organization's pin it replaces, read in
+ * one query for the whole list.
  */
 export async function listIntegrationPins(
   scope: SpaceScope,
   integrationId: string,
-): Promise<PinSummary[]> {
+): Promise<ListedAdminPin[]> {
   const inForce = await adminPinsInForce(db, scope.spaceId, { integrationIds: [integrationId] });
-  const inherited = inForce.filter((pin) => pin.level === "organization");
-  const placed = new Set(
+  const agentsAt = (level: AdminPinInForce["level"]) =>
+    inForce.filter((pin) => pin.level === level).map((pin) => pin.packageId);
+  const [inherited, own] = [agentsAt("organization"), agentsAt("space")];
+  const [placedRows, replacedRows] = await Promise.all([
     inherited.length === 0
       ? []
-      : (
-          await db
-            .select({ id: packages.id })
-            .from(packages)
-            .where(
-              and(
-                inArray(
-                  packages.id,
-                  inherited.map((pin) => pin.packageId),
-                ),
-                placedSql(scope.spaceId),
-              ),
-            )
-        ).map((row) => row.id),
-  );
+      : db
+          .select({ id: packages.id })
+          .from(packages)
+          .where(and(inArray(packages.id, inherited), placedSql(scope.spaceId))),
+    own.length === 0
+      ? []
+      : db
+          .select({
+            packageId: orgIntegrationPins.packageId,
+            connection_ids: orgIntegrationPins.connectionIds,
+            allow_additional_connections: orgIntegrationPins.allowAdditionalConnections,
+          })
+          .from(orgIntegrationPins)
+          .where(
+            and(
+              eq(orgIntegrationPins.integrationId, integrationId),
+              inArray(orgIntegrationPins.packageId, own),
+              orgPinCovers(scope.spaceId),
+            ),
+          ),
+  ]);
+  const placed = new Set(placedRows.map((row) => row.id));
+  const replaced = new Map(replacedRows.map(({ packageId, ...value }) => [packageId, value]));
   // The organization's pin of an agent placed elsewhere only is not this space's to name.
   const pins = inForce.filter((pin) => pin.level === "space" || placed.has(pin.packageId));
   const ids = pins.map((pin) => pin.packageId);
@@ -239,6 +259,7 @@ export async function listIntegrationPins(
     ...adminPinWire(pin),
     agent_active: active.has(pin.packageId),
     level: pin.level,
+    organization: (pin.level === "space" && replaced.get(pin.packageId)) || null,
   }));
 }
 

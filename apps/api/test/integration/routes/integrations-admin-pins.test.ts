@@ -814,6 +814,7 @@ describe("/api/integrations/:packageId admin surface", () => {
         expect((await lastAudit("integration.pin.upserted"))?.after).toEqual({
           connectionIds: [connId],
           allowAdditionalConnections: false,
+          level: "space",
           memberPinsCleared: [],
         });
         await memberPinRow([connId]);
@@ -824,6 +825,7 @@ describe("/api/integrations/:packageId admin surface", () => {
           after: {
             connectionIds: [connId],
             allowAdditionalConnections: true,
+            level: "space",
             memberPinsCleared: [
               {
                 spaceId: ctx.defaultSpaceId,
@@ -848,6 +850,7 @@ describe("/api/integrations/:packageId admin surface", () => {
         expect(await lastAudit("integration.pin.deleted")).toEqual({
           before: { connectionIds: [connId], allowAdditionalConnections: false },
           after: {
+            level: "space",
             memberPinsCleared: [
               {
                 spaceId: ctx.defaultSpaceId,
@@ -867,7 +870,7 @@ describe("/api/integrations/:packageId admin surface", () => {
         expect((await del()).status).toBe(200);
         expect(await lastAudit("integration.pin.deleted")).toEqual({
           before: { connectionIds: [connId], allowAdditionalConnections: true },
-          after: { memberPinsCleared: [] },
+          after: { level: "space", memberPinsCleared: [] },
         });
         expect(await memberPinsLeft()).toHaveLength(1);
       });
@@ -1001,6 +1004,7 @@ describe("/api/integrations/:packageId admin surface", () => {
           after: {
             connectionIds: [first],
             allowAdditionalConnections: false,
+            level: "space",
             memberPinsCleared: [],
           },
         },
@@ -1011,6 +1015,7 @@ describe("/api/integrations/:packageId admin surface", () => {
           after: {
             connectionIds: [second],
             allowAdditionalConnections: false,
+            level: "space",
             memberPinsCleared: [],
           },
         },
@@ -1018,7 +1023,7 @@ describe("/api/integrations/:packageId admin surface", () => {
           action: "integration.pin.deleted",
           resourceId,
           before: { connectionIds: [second], allowAdditionalConnections: false },
-          after: { memberPinsCleared: [] },
+          after: { level: "space", memberPinsCleared: [] },
         },
       ]);
     });
@@ -1038,7 +1043,7 @@ describe("/api/integrations/:packageId admin surface", () => {
         .where(eq(auditEvents.action, "integration.pin.deleted"));
       expect(row).toEqual({
         before: { connectionIds: [connId], allowAdditionalConnections: true },
-        after: { memberPinsCleared: [] },
+        after: { level: "space", memberPinsCleared: [] },
       });
     });
 

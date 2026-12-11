@@ -221,6 +221,7 @@ interface SpacePinDTO {
   connection_ids: string[];
   allow_additional_connections: boolean;
   level: string;
+  organization: { connection_ids: string[]; allow_additional_connections: boolean } | null;
 }
 
 async function spacePins(spaceId: string): Promise<SpacePinDTO[]> {
@@ -419,6 +420,28 @@ const LEVELS = [
 ] as const;
 
 describe.each(LEVELS)("the organization's $level", (level) => {
+  it("audits its writes at the organization's level, a reset as the space's own door", async () => {
+    const conn = await orgConnection();
+    expect((await level.put([conn])).status).toBe(200);
+    expect((await level.ownPut(team, [conn])).status).toBe(200);
+    expect((await level.reset([team])).status).toBe(200);
+    expect((await level.remove()).status).toBe(200);
+
+    const levels = async (action: string) =>
+      (await auditsOf(action)).map((event) => [
+        event.spaceId,
+        (event.after as { level?: string }).level,
+      ]);
+    expect(await levels(level.deleted.replace(/deleted$/, "upserted"))).toEqual([
+      [null, "organization"],
+      [team, "space"],
+    ]);
+    expect(await levels(level.deleted)).toEqual([
+      [team, "space"],
+      [null, "organization"],
+    ]);
+  });
+
   it("is written with org-integrations:configure only", async () => {
     const conn = await orgConnection();
     const spaceAdmin = await memberContext(ctx, "member", "admin");
@@ -794,11 +817,10 @@ describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
 
     const res = await putOrgPin([orgConn]);
     expect(res.status).toBe(200);
-    // The organization's read, as the settings write answers the settings read (#2542).
-    const { schedules_disabled_count, ...view } = (await res.json()) as OrgPinView & {
-      schedules_disabled_count: number;
-    };
-    expect(schedules_disabled_count).toBe(0);
+    // The organization's read, as the settings write answers the settings read (#2542); a pin
+    // write disables no schedule, so it counts none.
+    const view = (await res.json()) as OrgPinView;
+    expect(view).not.toHaveProperty("schedules_disabled_count");
     expect(view).toEqual(await orgPinView());
     expect(view).toMatchObject({ connection_ids: [orgConn], allow_additional_connections: false });
     expect(await memberPinCount(team)).toBe(0);
@@ -814,6 +836,7 @@ describe("PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}", () =>
       after: {
         connectionIds: [orgConn],
         allowAdditionalConnections: false,
+        level: "organization",
         memberPinsCleared: [{ spaceId: team, userId: ctx.user.id, connectionIds: [mine] }],
       },
     });
@@ -947,6 +970,33 @@ describe("GET /api/integrations/{packageId}/pins", () => {
       (await spacePins(spaceId)).map((pin) => pin.agent_package_id);
     expect(await agents(team)).toEqual([AGENT]);
     expect(await agents(rh)).toEqual([ELSEWHERE]);
+  });
+
+  it("gives a team space's own pin the organization's pin it replaces, and only that", async () => {
+    const [own, org] = [await orgConnection(), await orgConnection()];
+    const organizationOf = async (spaceId: string) =>
+      (await spacePins(spaceId)).map(({ level, organization }) => ({ level, organization }));
+    expect((await putSpacePin(team, [own])).status).toBe(200);
+    expect(await organizationOf(team)).toEqual([{ level: "space", organization: null }]);
+
+    expect((await putOrgPin([org], true)).status).toBe(200);
+    expect(await organizationOf(team)).toEqual([
+      {
+        level: "space",
+        organization: { connection_ids: [org], allow_additional_connections: true },
+      },
+    ]);
+    // A personal space inherits nothing, so its own pin replaces nothing.
+    await db.insert(integrationPins).values({
+      spaceId: personal,
+      packageId: AGENT,
+      integrationId: INTEGRATION,
+      connectionIds: [own],
+    });
+    expect(await organizationOf(personal)).toEqual([{ level: "space", organization: null }]);
+
+    expect((await deleteSpacePin(team)).status).toBe(200);
+    expect(await organizationOf(team)).toEqual([{ level: "organization", organization: null }]);
   });
 });
 
@@ -1133,7 +1183,7 @@ describe("PUT /api/org-integrations/{scope}/{name}/default", () => {
       spaceId: null,
       resourceId: INTEGRATION,
       before: null,
-      after: { connectionIds: [conn], enforce: true, memberPinsCleared: [] },
+      after: { connectionIds: [conn], enforce: true, level: "organization", memberPinsCleared: [] },
     });
   });
 

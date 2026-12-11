@@ -72,7 +72,7 @@ const problem = (description: string) => ({
 });
 
 const ORG_PIN_SCOPE =
-  "The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`).";
+  "The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`) or by `POST …/pins/{agentPackageId}/reset`.";
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -170,11 +170,10 @@ const REMOVAL_COUNT =
 const RESET_COUNT =
   "How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own.";
 
-/** What the two resets share, as `POST /api/org-packages/{scope}/{name}/settings/reset` states it. */
+/** What the two resets share, refused as `resetOrgPackageSpaceSettings` is. */
 const resetRule = (removal: string) =>
   `In each space of \`space_ids\`, one transaction for all, behind the governance of every named space: ${removal} A named space holding none of its own is left as is, and audits nothing. ` +
-  "The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. " +
-  "A credential confined to a space (an API key, a token pinned to a space, the space-pinned MCP endpoint) is capped at the API-key allowlist, which never grants `integrations:configure`: 403. A chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.";
+  "Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (the `can_reset` of `overrides`). A credential confined to a space never holds `integrations:configure` (403).";
 
 export const orgIntegrationsPaths = {
   "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients": {
@@ -468,7 +467,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's admin pin of an agent for an integration",
       description:
-        `${ORG_PIN_SCOPE} \`connection_ids\` is \`null\` when the organization pins none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections a pin may name: of the organization, of this integration, shared with every team space (\`all_team_spaces\`) and minted, when through a registered OAuth client, by one reaching every team space (its team axis). ` +
+        `${ORG_PIN_SCOPE} \`connection_ids\` is \`null\` when the organization pins none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
         "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an agent the caller does not read, as for an unknown one.",
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
@@ -492,7 +491,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Pin a set of connections to an agent for every team space",
       description:
-        `${ORG_PIN_SCOPE} Each connection must be of the organization, of this integration, shared with every team space (\`all_team_spaces\`) and, when minted through a registered OAuth client, by one reaching every team space (its team axis): the connections \`getOrgIntegrationPin\` lists. ` +
+        `${ORG_PIN_SCOPE} Each connection must be of the organization, of this integration, shared with every team space (\`all_team_spaces\`) and, when minted through a registered OAuth client, minted by one reaching every team space (its team axis). ` +
+        "While the organization's pin or default names a connection, it cannot be deleted nor stop being shared with every team space (409 `connection_pinned`), with one exception: its owner leaving the organization or demoted below organization admin, which nothing refuses. The connection then stops serving the team spaces its owner no longer reaches (all of them on a departure) and those created later, and runs there fail with `pinned_connection_unavailable` until an administrator edits the organization's setting. " +
         `In each space where it is in force, the write has the effect of the space's own pin write there: ${memberPinPurgeRule} ` +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, agentPackageIdParam],
@@ -501,14 +501,7 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "Pinned: the organization's pin as `getOrgIntegrationPin` reads it",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/json": {
-              schema: levelAnswerOf(
-                orgPinViewSchema,
-                "Always 0: a pin write disables no schedule (closing a pin deletes member pins instead).",
-              ),
-            },
-          },
+          content: { "application/json": { schema: orgPinViewSchema } },
         },
         "400": {
           $ref: "#/components/responses/ValidationError",
@@ -586,7 +579,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's default connection set of an integration",
       description:
-        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, as \`getOrgIntegrationPin\` lists them. ` +
+        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
         "Readable with `integrations:read` in a team space where the integration is readable.",
       parameters: [...packageParams],
       responses: {
@@ -606,8 +599,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the default connection set of an integration for every team space",
       description:
-        `${ORG_DEFAULT_SCOPE} Each connection must be one \`getOrgIntegrationDefault\` lists. ` +
-        "In each space where it is in force, the write has the effect of the space's own default write there (`upsertIntegrationOrgDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. " +
+        `${ORG_DEFAULT_SCOPE} Each connection must be one an organization pin may name, and is held as one (\`upsertOrgIntegrationPin\`). ` +
+        "In each space where it is in force, the write has the effect of the space's own default write there (`upsertSpaceIntegrationDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       requestBody: setDefaultRequestBody,
@@ -646,7 +639,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Remove the organization's default connection set of an integration",
       description:
-        `In each team space where it was in force, the removal has the effect of removing the space's own default there (\`deleteIntegrationOrgDefault\`): ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        `In each team space where it was in force, the removal has the effect of removing the space's own default there (\`deleteSpaceIntegrationDefault\`): ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       responses: {
