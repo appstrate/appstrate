@@ -22,6 +22,7 @@ const {
   isSpaceEnterable,
   spacesWhere,
   studioScopeVerdict,
+  workReturnAddress,
 } = await import("../space-lists.ts");
 
 const space = (id: string, permissions: string[], access = "member") => ({
@@ -388,5 +389,23 @@ describe("studioScopeVerdict", () => {
     expect(studioScopeVerdict("spc_a", undefined, false)).toBe("pending");
     expect(studioScopeVerdict("spc_a", undefined, true)).toBe("refused");
     expect(studioScopeVerdict(null, listed, false)).toBe("refused");
+  });
+});
+
+describe("workReturnAddress", () => {
+  const listed = [space("spc_a", []), space("spc_closed", [], "none")];
+  const returnOf = (segment: "all" | `spc_${string}` | null, spaces = listed) =>
+    workReturnAddress(studioScopeVerdict(segment, spaces, false), "/o/acme/s/x/runs");
+
+  it("keeps a Work address the scope gate accepts", () => {
+    expect(returnOf("spc_a")).toBe("/o/acme/s/x/runs");
+    expect(returnOf("all")).toBe("/o/acme/s/x/runs");
+  });
+
+  it("never keeps one it refuses or has not judged yet", () => {
+    expect(returnOf("spc_closed")).toBeNull();
+    expect(returnOf("spc_unknown")).toBeNull();
+    expect(returnOf(null)).toBeNull();
+    expect(workReturnAddress(studioScopeVerdict("spc_a", undefined, false), "/x")).toBeNull();
   });
 });

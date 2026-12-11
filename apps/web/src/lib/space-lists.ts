@@ -33,6 +33,14 @@ export function studioScopeVerdict(
   return spaces.some((s) => s.id === space && isSpaceEnterable(s)) ? "accepted" : "refused";
 }
 
+/**
+ * Where the Organization and Account frames' « Retour » may lead (spec §6.6): a Work address the
+ * scope gate accepts, never one it refuses or has not judged yet.
+ */
+export function workReturnAddress(verdict: StudioScopeVerdict, address: string): string | null {
+  return verdict === "accepted" ? address : null;
+}
+
 /** A route its permissions open, which a space's permission set can therefore admit. */
 type PermissionRoute = {
   [P in RoutePath]: (typeof ROUTE_ACCESS)[P] extends { anyOf: readonly string[] } ? P : never;

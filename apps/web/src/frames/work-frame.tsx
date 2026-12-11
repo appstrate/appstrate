@@ -6,7 +6,7 @@
  * the chat too: a chat turn runs agents.
  */
 
-import { useEffect, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -19,9 +19,8 @@ import { ViewAsBanner } from "../components/view-as-banner";
 import { useHome, useStudioReach } from "../hooks/use-can-reach";
 import { useWorkScope } from "../hooks/use-current-space";
 import { useGlobalRunSync } from "../hooks/use-global-run-sync";
-import { useAddress, useCurrentOrgId } from "../hooks/use-scope";
+import { useAddress } from "../hooks/use-scope";
 import { isChatAddress } from "../lib/addresses";
-import { rememberWorkAddress } from "../stores/scope-memory-store";
 import {
   sidebarWidthCss,
   useChatSidebarStore,
@@ -32,9 +31,8 @@ import {
 export function WorkFrame() {
   const studioSidebar = useSidebarStore();
   const chatSidebar = useChatSidebarStore();
-  const { pathname, search, hash } = useLocation();
+  const { pathname } = useLocation();
   const address = useAddress();
-  const orgId = useCurrentOrgId();
   const home = useHome();
   const studio = useStudioReach();
   const product = isChatAddress(address) ? "chat" : "studio";
@@ -49,11 +47,6 @@ export function WorkFrame() {
   useWorkScope();
   useGlobalRunSync();
   useKeyboardViewport(product === "chat");
-
-  // Where the Organization and Account frames' « Retour » leads (spec §6.6).
-  useEffect(() => {
-    if (orgId) rememberWorkAddress(orgId, `${pathname}${search}${hash}`);
-  }, [orgId, pathname, search, hash]);
 
   return (
     <ShellFrameProvider>

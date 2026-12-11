@@ -53,6 +53,9 @@ describe("a package card's title", () => {
     const html = skillCard(false);
     expect(html).not.toContain("<a ");
     expect(html).toMatch(/<span class="truncate">Notes<\/span>/);
+    // Nothing on the card reacts to the pointer as if it led somewhere.
+    expect(html).not.toContain("hover:bg-muted/50");
+    expect(skillCard(true)).toContain("hover:bg-muted/50");
   });
 
   it("is a button, and no link, when the card opens in place", () => {

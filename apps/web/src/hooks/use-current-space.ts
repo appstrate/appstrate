@@ -14,13 +14,14 @@ import {
   type StudioSpace,
 } from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";
-import { studioScopeVerdict, type StudioScopeVerdict } from "../lib/space-lists";
+import { studioScopeVerdict, workReturnAddress, type StudioScopeVerdict } from "../lib/space-lists";
 import { conversationSpacesOf } from "../modules/chat/conversation-spaces";
 import { authStore } from "../stores/auth-store";
 import {
   lastSpaceOf,
   leaseActingSpace,
   rememberStudioScope,
+  rememberWorkAddress,
   scopeMemoryStore,
   setActingSpace,
 } from "../stores/scope-memory-store";
@@ -134,20 +135,25 @@ export function useStudioScopeVerdict(): {
 }
 
 /**
- * The Work frame's scope bookkeeping (render inside it, above the scope gate): the scope the gate
- * accepts is remembered as the last scope, never one it refuses; under « Tous les espaces » an
- * action's target is forgotten when the page changes.
+ * The Work frame's scope bookkeeping (render inside it, above the scope gate): the scope and the
+ * address the gate accepts are remembered (the last scope, the other frames' « Retour »), never
+ * ones it refuses; under « Tous les espaces » an action's target is forgotten when the page changes.
  */
 export function useWorkScope(): void {
-  const { pathname } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
   const { space, verdict } = useStudioScopeVerdict();
   const accepted = verdict === "accepted" ? space : null;
+  const returnAddress = workReturnAddress(verdict, `${pathname}${search}${hash}`);
 
   useEffect(() => {
     if (userId && orgId && accepted) rememberStudioScope(userId, orgId, accepted);
   }, [userId, orgId, accepted]);
+
+  useEffect(() => {
+    if (orgId && returnAddress) rememberWorkAddress(orgId, returnAddress);
+  }, [orgId, returnAddress]);
 
   // Backstop of the action's own release (`actInSpace`): a target never outlives its page.
   const allSpaces = space === ALL_SPACES;
