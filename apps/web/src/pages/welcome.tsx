@@ -8,7 +8,7 @@ import { Input } from "@appstrate/ui/components/input";
 import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { client } from "../api/client";
-import { orgStore } from "../stores/org-store";
+import { rememberOrg } from "../stores/scope-memory-store";
 import { AuthLayout } from "../components/auth-layout";
 import { errorMessage } from "../lib/mutation-error";
 
@@ -24,7 +24,7 @@ export function WelcomePage() {
 
   const finishAndRedirect = () => {
     if (orgId) {
-      orgStore.getState().setId(orgId);
+      rememberOrg(orgId);
     }
     navigate("/");
     window.location.reload();

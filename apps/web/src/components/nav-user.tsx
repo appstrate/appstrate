@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { DOCS_URL, SUPPORT_URL } from "@/lib/external-links";
 import { BookOpen, Check, FileText, LifeBuoy, LogOut, Palette, Settings } from "lucide-react";
+import { accountPath } from "../lib/addresses";
 import { useAuth } from "../hooks/use-auth";
 import { useViewer } from "../hooks/use-viewer";
 import type { SpaceViewer } from "../lib/identity-tile-props";
@@ -33,8 +34,7 @@ interface NavUserProps {
   /**
    * `row` is the full-width identity line at the foot of the sidebar (avatar, name, email).
    * `minimal` is the round avatar button of the onboarding flow, with only the entries that
-   * need no organization: `/preferences` sits behind `OrgGate`, which bounces an org-less
-   * user straight back to `/onboarding/create`.
+   * need no organization.
    */
   variant: "row" | "minimal";
 }
@@ -103,7 +103,7 @@ export function NavUser({ variant }: NavUserProps) {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {!minimal && (
-          <DropdownMenuLinkItem render={<Link to="/preferences" />}>
+          <DropdownMenuLinkItem render={<Link to={accountPath()} />}>
             <Settings />
             {t("userMenu.preferences")}
           </DropdownMenuLinkItem>

@@ -22,11 +22,10 @@ const { AgentIntegrationsBlock } = await import("../package-detail/agent-integra
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api } = await import("../../api/client.ts");
 const { AMBER_TEXT } = await import("../integration-connect/connection-picker-states.tsx");
 const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
@@ -473,28 +472,15 @@ function renderAs(
     key("/api/integrations/{packageId}/consuming-agents", integration),
     list([{ agent_package_id: AGENT, display_name: "Mailer" }]),
   );
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG,
-  });
-  const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE,
-  });
-  try {
-    return render(
-      <AgentIntegrationsBlock
-        entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
-        agentPackageId={AGENT}
-        {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
-        empty={EMPTY}
-      />,
-      { queryClient: qc },
-    );
-  } finally {
-    org.mockRestore();
-    space.mockRestore();
-  }
+  return renderInSpace(
+    <AgentIntegrationsBlock
+      entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
+      agentPackageId={AGENT}
+      {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
+      empty={EMPTY}
+    />,
+    { queryClient: qc, overview: false, orgId: ORG, spaceId: SPACE, rest: "agents" },
+  );
 }
 
 describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () => {

@@ -207,7 +207,7 @@ export function PackageAudienceDialog({
     homeListed &&
     isSpaceEnterable(homeListed) &&
     grantsRoute(
-      "/workspace-settings/members",
+      "/o/:org/settings/members",
       (permission) => homeListed.permissions.includes(permission),
       homeListed.shows_studio,
     )

@@ -21,10 +21,9 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { loadIntegrationNames } = await import("../use-integrations.ts");
 const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const { useRunLauncher } = await import("../use-mutations.ts");
 const { useCreateSchedule, useUpdateSchedule } = await import("../use-schedules.ts");
 const i18nModule = await import("../../i18n.ts");
@@ -196,17 +195,15 @@ describe("the Connecter action", () => {
       },
     );
     stubs.push(
-      spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: "spc_a",
-      }),
-      spyOn(orgStore, "getInitialState").mockReturnValue({
-        ...orgStore.getInitialState(),
-        id: ORG_ID,
-      }),
       spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: CONNECTABLE } }),
     );
-    const launcher = capture(() => useRunLauncher(AGENT), qc);
+    const captured: ReturnType<typeof useRunLauncher>[] = [];
+    function Probe() {
+      captured.push(useRunLauncher(AGENT));
+      return null;
+    }
+    renderInSpace(<Probe />, { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: "spc_a" });
+    const launcher = captured[0]!;
     launcher.launch({});
     await Bun.sleep(0);
     await Bun.sleep(0);

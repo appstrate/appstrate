@@ -58,7 +58,8 @@ function detail(options: {
       overview: options.overview,
       spaceId: "spc_hidden",
       queryClient,
-      initialEntries: ["/agents/@acme/a/runs/run_1?journalFilter=tools"],
+      rest: "agents/@acme/a/runs/run_1",
+      search: "?journalFilter=tools",
     },
   );
 }

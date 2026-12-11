@@ -27,7 +27,7 @@ installFakeStorage({
 
 const { $api } = await import("../../api/client.ts");
 const { OrgSettingsBillingPage } = await import("../org-settings/billing.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 
@@ -125,12 +125,14 @@ function seed({ permissions, managers = [], contact, orgError }: SeedOptions): Q
 
 /** SSR reads Zustand's hydration snapshot, not its live state. */
 function renderPage(options: SeedOptions): string {
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
+  const snapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: ORG_ID },
   });
   try {
-    return render(<OrgSettingsBillingPage />, { queryClient: seed(options) });
+    return render(<OrgSettingsBillingPage />, {
+      queryClient: seed(options),
+      initialEntries: ["/o/acme/settings/billing"],
+    });
   } finally {
     snapshot.mockRestore();
   }

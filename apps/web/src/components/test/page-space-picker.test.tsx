@@ -9,12 +9,14 @@
 import { describe, expect, it } from "bun:test";
 import { Plus } from "lucide-react";
 import { DropdownMenu } from "@appstrate/ui/components/dropdown-menu";
+import { ALL_SPACES, studioPath } from "../../lib/addresses.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../test/space-context.ts");
 const { PageSpaceMenuHead, PageSpacePicker } = await import("../page-space-picker.tsx");
 const { PageActionsMenu } = await import("../page-actions-menu.tsx");
 
@@ -33,8 +35,16 @@ function renderPicker(
   return renderInSpace(node, {
     overview,
     queryClient: memberSpaceClient(spaces),
-    initialEntries: ["/agents"],
-    pageSpace: picked ? { pathname: "/agents", spaceId: picked } : undefined,
+    rest: "agents",
+    pageSpace: picked
+      ? {
+          pathname: studioPath(
+            { org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" },
+            "agents",
+          ),
+          spaceId: picked,
+        }
+      : undefined,
   });
 }
 

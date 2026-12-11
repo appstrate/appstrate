@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Blocks, MessageSquare } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
@@ -22,6 +22,7 @@ import { useChatCan, useShellChatTransport } from "@/modules/chat/use-chat-runti
 import { isChatTabShown } from "@/lib/chat-tab";
 import { KEEP_DRAWER_OPEN } from "@/lib/drawer-navigation";
 import { useViewAsHeader } from "@/stores/view-as-store";
+import { useAddress, useChatPath, useStudioPath } from "@/hooks/use-scope";
 
 interface Product {
   id: string;
@@ -36,12 +37,14 @@ interface Product {
 
 export function ProductTabs() {
   const { t } = useTranslation();
-  const { pathname } = useLocation();
+  const address = useAddress();
+  const chatPath = useChatPath();
+  const studioPath = useStudioPath();
   // The chat serves the organization in every mode (its sessions act across spaces): it is offered
   // where some space opens it, and writable where it may act (the acting set), whatever the
   // working space grants.
   const canReach = useCanReach();
-  const chatReachable = canReach("/chat");
+  const chatReachable = canReach("/o/:org/chat");
   const studio = useStudioReach();
   const canWrite = useChatCan()("chat:write");
   const { ready } = usePermissions();
@@ -63,7 +66,7 @@ export function ProductTabs() {
     !ready || (chatReachable && !canWrite && !previewing && hasChatSessions === undefined);
 
   // Studio owns every route the chat does not, so it is active whenever the chat is not.
-  const inChat = pathname.startsWith("/chat");
+  const inChat = address.frame === "chat";
 
   // The chat leads: it is the reader's home wherever it is theirs (`useHome`).
   const products: Product[] = [
@@ -71,7 +74,7 @@ export function ProductTabs() {
       id: "chat",
       label: t("products.chat"),
       icon: <MessageSquare className="size-4" />,
-      to: "/chat",
+      to: chatPath(),
       active: inChat,
       enabled: chatShown,
       unread: chatUnread,
@@ -80,7 +83,7 @@ export function ProductTabs() {
       id: "studio",
       label: t("products.studio"),
       icon: <Blocks className="size-4" />,
-      to: "/dashboard",
+      to: studioPath(),
       active: !inChat,
       enabled: studio,
     },

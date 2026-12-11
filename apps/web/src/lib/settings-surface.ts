@@ -1,82 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The two dialogs the settings scopes open in: Settings holds what the caller
- * administers (organization, workspace), Preferences what is their own
- * (account). One shell draws both; each lists only its own scopes.
+ * What the settings rails share: each scope's group title, the rows a group holds before the
+ * caller's permissions say which entries exist, and the entries split into tabs. The scopes are
+ * drawn by three layouts: the Organization frame (organization, me), the Account frame (account)
+ * and the Studio's space settings (workspace).
  */
-import { Settings, UserCog, type LucideIcon } from "lucide-react";
-import {
-  isSettingsPath,
-  isUnder,
-  settingsScopeFromPath,
-  type RoutePath,
-  type SettingsScope,
-} from "./route-access";
-
-export type SettingsSurface = "settings" | "preferences";
-
-const SURFACE_OF_SCOPE: Record<SettingsScope, SettingsSurface> = {
-  organization: "settings",
-  workspace: "settings",
-  account: "preferences",
-};
-
-/** Each dialog's name (its title, its rail's header, its breadcrumb's root) and icon. */
-export const SETTINGS_SURFACES: Record<SettingsSurface, { titleKey: string; icon: LucideIcon }> = {
-  settings: { titleKey: "common:nav.settings", icon: Settings },
-  preferences: { titleKey: "common:userMenu.preferences", icon: UserCog },
-};
+import type { PackageType } from "@appstrate/core/validation";
+import { routeOf } from "./route-match";
+import type { RoutePath, SettingsScope } from "./route-access";
 
 /** Each scope's name: the title of its group in the rail. */
 export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
-  organization: "source.org",
+  organization: "unifiedSettings.orgSettings",
+  me: "unifiedSettings.hereGroup",
   workspace: "workspaceSettings.sectionGeneral",
   account: "preferences.sectionAccount",
 };
 
-/** The rails' groups, as they stand before the caller's permissions say which entries exist. */
-export const SETTINGS_RAIL_PLACEHOLDER: { scope: SettingsScope; labelKey: string; rows: number }[] =
-  [
-    { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
-    { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
-    { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
-  ];
+/** The title of each catalogue kind: its row in the Organization frame's rail, its page's heading. */
+export const CATALOGUE_KIND_TITLE_KEY: Record<PackageType, string> = {
+  agent: "packages.type.agents",
+  skill: "packages.type.skills",
+  integration: "packages.type.integrations",
+};
+
+/** A group as it stands before the caller's permissions say which entries exist. */
+export interface RailPlaceholder {
+  scope: SettingsScope;
+  labelKey: string;
+  rows: number;
+}
+
+/** The rails' groups of each scope, in the order a frame draws them. */
+export const SETTINGS_RAIL_PLACEHOLDER: Record<SettingsScope, RailPlaceholder> = {
+  organization: { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
+  me: { scope: "me", labelKey: SCOPE_LABEL_KEYS.me, rows: 4 },
+  workspace: { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
+  account: { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 4 },
+};
 
 export interface SettingsTab {
-  to: RoutePath;
+  /** The route of the tab, as `ROUTE_ACCESS` declares it. */
+  pattern: RoutePath;
   labelKey: string;
 }
 
 /**
- * The rail's entries split into tabs, by the entry's address: each tab is a
- * route of its own, gated by its own access, and the entry stands for all of
- * them. Every tab is listed here; which ones a caller reaches is the rail's to say.
+ * The rail's entries split into tabs, by the entry's route: each tab is a route of its own,
+ * gated by its own access, and the entry stands for all of them. Every tab is listed here; which
+ * ones a caller reaches is the rail's to say.
  */
 export const SETTINGS_TABS = {
-  "/workspace-settings/end-users": [
-    { to: "/workspace-settings/end-users", labelKey: "endUsers.tabAccounts" },
-    { to: "/workspace-settings/end-users/sso", labelKey: "spaceSettings.tabOauth" },
-    { to: "/workspace-settings/end-users/sign-in-methods", labelKey: "spaceAuth.tabTitle" },
+  "/o/:org/s/:space/settings/end-users": [
+    { pattern: "/o/:org/s/:space/settings/end-users", labelKey: "endUsers.tabAccounts" },
+    { pattern: "/o/:org/s/:space/settings/end-users/sso", labelKey: "spaceSettings.tabOauth" },
+    {
+      pattern: "/o/:org/s/:space/settings/end-users/sign-in-methods",
+      labelKey: "spaceAuth.tabTitle",
+    },
   ],
 } as const satisfies Partial<Record<RoutePath, readonly SettingsTab[]>>;
 
 /** The tabs of the entry a URL lies under, all of them; `undefined` outside an entry with tabs. */
 export function settingsTabsAt(pathname: string): readonly SettingsTab[] | undefined {
-  return Object.entries(SETTINGS_TABS).find(([entry]) => isUnder(pathname, entry))?.[1];
-}
-
-export const surfaceOfScope = (scope: SettingsScope): SettingsSurface => SURFACE_OF_SCOPE[scope];
-
-/** The dialog a URL opens; `undefined` outside the settings scopes. */
-export function settingsSurfaceFromPath(pathname: string): SettingsSurface | undefined {
-  return isSettingsPath(pathname) ? surfaceOfScope(settingsScopeFromPath(pathname)) : undefined;
-}
-
-/** What a dialog lists, out of anything grouped by scope (its rail's sections, their placeholders). */
-export function inSurface<T extends { scope: SettingsScope }>(
-  groups: readonly T[],
-  surface: SettingsSurface,
-): T[] {
-  return groups.filter((group) => surfaceOfScope(group.scope) === surface);
+  const route = routeOf(pathname);
+  return Object.values(SETTINGS_TABS).find((tabs) =>
+    tabs.some((tab: SettingsTab) => tab.pattern === route),
+  );
 }

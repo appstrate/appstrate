@@ -41,6 +41,7 @@ import type {
   VersionListItem,
   VersionDetailResponse,
 } from "@appstrate/shared-types";
+import { useStudioPath } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the space-switch reset reach them by name. The version reads are typed.
@@ -252,6 +253,7 @@ function usePackageDetail<T extends PackageType>(
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const studio = useStudioPath();
   const { t } = useTranslation("settings");
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
@@ -267,7 +269,7 @@ function useDeletePackage(type: PackageType) {
       if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
       if (type === "integration") void invalidateIntegrationQueries(qc);
       toast.success(t("packages.deleted"));
-      navigate("/dashboard");
+      navigate(studio());
     },
   });
 }

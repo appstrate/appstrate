@@ -52,7 +52,7 @@ describe("a refused social sign-in", () => {
 describe("a refused social link", () => {
   it("is shown on the security page", () => {
     const html = render(<PreferencesSecurityPage />, {
-      initialEntries: ["/preferences/security?error=account_already_linked_to_different_user"],
+      initialEntries: ["/account/security?error=account_already_linked_to_different_user"],
     });
     expect(html).toContain(
       i18n.t("apiError.account_already_linked_to_different_user", { ns: "common" }),

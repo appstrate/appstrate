@@ -10,7 +10,6 @@ import {
   SlidersHorizontal,
   UserRound,
 } from "lucide-react";
-import { scheduleDetailPath } from "./package-paths";
 import { sectionHref } from "./settings-section-href";
 
 // Sentinel for the "inherit" version choice: nothing stored, the latest published version applies at fire time.
@@ -79,7 +78,7 @@ export const SCHEDULE_SETTINGS_SECTIONS = [
 
 export type ScheduleSettingsSection = (typeof SCHEDULE_SETTINGS_SECTIONS)[number]["id"];
 
-/** The URL of one section of a schedule's Paramètres tab. */
-export function scheduleSettingsHref(scheduleId: string, section: ScheduleSettingsSection) {
-  return sectionHref(scheduleDetailPath(scheduleId), "settings", "scheduleSettings", section);
+/** The URL of one section of a schedule's Paramètres tab, `schedulePath` being the schedule's address. */
+export function scheduleSettingsHref(schedulePath: string, section: ScheduleSettingsSection) {
+  return sectionHref(schedulePath, "settings", "scheduleSettings", section);
 }

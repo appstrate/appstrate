@@ -21,7 +21,7 @@ import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { spaceStore } from "../stores/space-store";
+import { currentRequestScope } from "../lib/request-scope";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -151,7 +151,7 @@ export function RunAgentButton({
   };
 
   const start = () => {
-    const target = spaceStore.getState().id;
+    const target = currentRequestScope().spaceId;
     const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId: target }, packageId);
     // The target's own: the one held when it is the working space, else the one read on entering it.
     const known =

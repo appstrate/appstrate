@@ -13,7 +13,8 @@ import type { components } from "../api/schema";
 import { queryClient } from "../lib/query-client";
 import { orgKeys, removeOrgScopedQueries } from "../lib/query-keys";
 import { LOCAL_STORAGE_KEYS, createLocalStore, jsonCodec } from "@appstrate/ui/local-storage";
-import { getCurrentOrgId, orgStore } from "./org-store";
+import { currentRequestScope } from "../lib/request-scope";
+import { useCurrentOrgId } from "../hooks/use-scope";
 
 /** Banner labels are captured on entry: resolving them later needs reads the preview may forbid. */
 const personaSchema = z.object({
@@ -86,7 +87,7 @@ export function useViewAs(): ViewAsPersona | null {
 /** Reactive {@link getViewAsHeader}: an `EventSource` reads its URL once, so connection-opening effects depend on this. */
 export function useViewAsHeader(): string | null {
   const persona = useStore(viewAsStore, (s) => s.persona);
-  const orgId = useStore(orgStore, (s) => s.id);
+  const orgId = useCurrentOrgId();
   return persona && persona.orgId === orgId ? serializeViewAs(persona) : null;
 }
 
@@ -171,6 +172,6 @@ export function serializeViewAs(persona: ViewAsPersona): string {
 /** Header for the selected organization only — a persona says nothing about another org. */
 export function getViewAsHeader(): string | null {
   const { persona } = viewAsStore.getState();
-  if (!persona || persona.orgId !== getCurrentOrgId()) return null;
+  if (!persona || persona.orgId !== currentRequestScope().orgId) return null;
   return serializeViewAs(persona);
 }

@@ -6,7 +6,8 @@ import { GitFork } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
+import { useStudioPath } from "../../hooks/use-scope";
 
 /** Whose package this is: system (read-only), a fork's origin, or someone else's draft. An agent never says read-only; its header marks system agents. */
 export function PackageOwnershipNotice({
@@ -25,10 +26,11 @@ export function PackageOwnershipNotice({
   pending?: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const origin = forkedFrom && (
     <span className="text-muted-foreground">
       {t("ownership.forkedFrom")}
-      <Link to={packageDetailPath(type, forkedFrom)} className="text-primary hover:underline">
+      <Link to={studio(packageRest(type, forkedFrom))} className="text-primary hover:underline">
         {forkedFrom}
       </Link>
     </span>

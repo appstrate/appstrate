@@ -52,6 +52,7 @@ function packageRow(
     home_deletable: false,
     placements,
     activation: [],
+    used_by_agents: 0,
     ...overrides,
   };
 }

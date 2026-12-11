@@ -9,8 +9,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../api/client.ts";
-import { orgStore } from "../../stores/org-store.ts";
-import { spaceStore } from "../../stores/space-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -87,18 +86,10 @@ function renderAs(
     permissions,
     createdAt: "2026-09-05T00:00:00Z",
   };
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { [org.slug]: org.id },
   });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: spaces[0]!.id,
-  });
-  restores.push(
-    () => orgSnapshot.mockRestore(),
-    () => spaceSnapshot.mockRestore(),
-  );
+  restores.push(() => orgSnapshot.mockRestore());
   queryClient.setQueryData(["orgs"], [org]);
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": org.id } } })
@@ -109,7 +100,11 @@ function renderAs(
       hasMore: false,
     },
   );
-  return render(node, { queryClient });
+  // The space the page acts in is the address's; the organization's pages ignore it.
+  return render(node, {
+    queryClient,
+    initialEntries: [`/o/${org.slug}/s/${spaces[0]!.id}/settings/api-keys`],
+  });
 }
 
 const ACTIONS_TRIGGER = "data-page-actions-trigger";
@@ -188,10 +183,10 @@ describe("a settings page whose module is off", () => {
   it("leaves a page whose module is off to its route's feature", () => {
     const all = () => true;
     for (const path of [
-      "/org-settings/billing",
-      "/org-settings/oauth",
-      "/workspace-settings/end-users/sso",
-      "/workspace-settings/end-users/sign-in-methods",
+      "/o/:org/settings/billing",
+      "/o/:org/settings/oauth",
+      "/o/:org/s/:space/settings/end-users/sso",
+      "/o/:org/s/:space/settings/end-users/sign-in-methods",
     ] as const) {
       expect(routeVerdict(path, all, true, {}, false)).toBe("absent");
     }

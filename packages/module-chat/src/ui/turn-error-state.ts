@@ -30,7 +30,7 @@ import {
   type ClientTurnError,
 } from "../turn-error.ts";
 import type { PickerConfig } from "@appstrate/ui/components/model-picker-groups";
-import type { ChatCan, ChatTranslate } from "./runtime-context.ts";
+import type { ChatCan, ChatOrgHref, ChatTranslate } from "./runtime-context.ts";
 
 /**
  * The ORIGINAL AI-SDK message behind an assistant-ui message. assistant-ui
@@ -53,23 +53,24 @@ const TURN_ERROR_KEY = {
 
 /**
  * Where an administrator fixes a failure. The link needs EVERY permission: the
- * fix's and the page's. Plain paths: the module never imports the router.
+ * fix's and the page's. The page is named by its organization-frame `rest`; the host
+ * owns the address (`ChatHost.orgHref`), the module never builds a path.
  */
 const FIX = {
   billing: {
     permissions: ["billing:manage"],
     label: "turn.error.manageBilling",
-    href: "/org-settings/billing",
+    rest: "settings/billing",
   },
   models: {
     permissions: ["model-provider-credentials:write", "models:read"],
     label: "turn.error.manageModels",
-    href: "/org-settings/models",
+    rest: "settings/models",
   },
   personalModels: {
     permissions: ["model-provider-credentials:connect"],
     label: "turn.error.managePersonalModels",
-    href: "/preferences/models",
+    rest: "me/models",
   },
 } as const;
 
@@ -138,11 +139,12 @@ function withFix(
   { text, memberText, orgProvidedText, fix, otherwise }: Fixable,
   t: ChatTranslate,
   can: ChatCan,
+  orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
-  const { permissions, label, href } = FIX[fix];
+  const { permissions, label, rest } = FIX[fix];
   const permitted = permissions.every((permission) => can(permission));
-  if (!permitted && otherwise) return withFix(otherwise, t, can, membersProvide);
+  if (!permitted && otherwise) return withFix(otherwise, t, can, orgHref, membersProvide);
   // Until the configuration's side is known, neither the link nor the refusal is claimed.
   if (fix === "personalModels" && membersProvide === undefined) return { text: t(text) };
   // The organization provides the configuration: a personal connection would be refused
@@ -151,7 +153,7 @@ function withFix(
     return {
       text: orgProvidedText ? t(orgProvidedText) : `${t(text)} ${t("turn.error.contactAdmin")}`,
     };
-  if (permitted) return { text: t(text), action: { label: t(label), href } };
+  if (permitted) return { text: t(text), action: { label: t(label), href: orgHref(rest) } };
   return { text: memberText ? t(memberText) : `${t(text)} ${t("turn.error.contactAdmin")}` };
 }
 
@@ -172,13 +174,14 @@ function classifiedState(
   reason: string | undefined,
   t: ChatTranslate,
   can: ChatCan,
+  orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
 ): Pick<TurnErrorState, "text" | "action"> {
   if (reason && Object.prototype.hasOwnProperty.call(TURN_ERROR_REASON_KEY, reason)) {
     return { text: t(TURN_ERROR_REASON_KEY[reason]!) };
   }
   return category === "credential_unavailable"
-    ? withFix(DEAD_CREDENTIAL, t, can, membersProvide)
+    ? withFix(DEAD_CREDENTIAL, t, can, orgHref, membersProvide)
     : { text: t(TURN_ERROR_KEY[category]) };
 }
 
@@ -217,6 +220,7 @@ export function turnErrorState(
   message: AssistantState["message"],
   t: ChatTranslate,
   can: ChatCan,
+  orgHref: ChatOrgHref,
   // Whether each member provides the failed model's configuration (`providedByMembers`),
   // `undefined` until it is known.
   membersProvide: boolean | undefined,
@@ -240,7 +244,14 @@ export function turnErrorState(
   if (turnFailed(turn)) {
     return {
       // Optional on the persisted shape (unvalidated JSONB): default it.
-      ...classifiedState(turn.errorCategory ?? "unknown", turn.errorReason, t, can, membersProvide),
+      ...classifiedState(
+        turn.errorCategory ?? "unknown",
+        turn.errorReason,
+        t,
+        can,
+        orgHref,
+        membersProvide,
+      ),
       // Retry is a property of the CAUSE, not of the ceiling: a deadline turn
       // whose cause was rate limiting is retryable, one whose credential is
       // dead is not. Read the persisted verdict either way.
@@ -259,7 +270,7 @@ export function turnErrorState(
     const requestId = classified?.requestId ?? problemRequestId(err);
     if (classified) {
       return {
-        ...classifiedState(classified.category, classified.reason, t, can, membersProvide),
+        ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
         retryable: classified.retryable,
         requestId,
       };
@@ -271,7 +282,9 @@ export function turnErrorState(
       return { text: t("turn.error.unknown"), retryable: true, requestId };
     }
     return {
-      ...(refusal.fix ? withFix(refusal, t, can, membersProvide) : { text: t(refusal.text) }),
+      ...(refusal.fix
+        ? withFix(refusal, t, can, orgHref, membersProvide)
+        : { text: t(refusal.text) }),
       retryable: false,
       requestId,
     };

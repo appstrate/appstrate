@@ -8,7 +8,7 @@
  * connexions, plus celles de l’utilisateur » (the server answers 409).
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { IntegrationConnection } from "../../../hooks/use-integrations.ts";
@@ -17,9 +17,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { OrgDefaultSection } = await import("../org-default-section.tsx");
 const { AccessRulesSection } = await import("../access-rules-section.tsx");
-const { orgStore } = await import("../../../stores/org-store.ts");
-const { spaceStore } = await import("../../../stores/space-store.ts");
-const { render } = await import("../../../test/render.tsx");
+const { renderInSpace } = await import("../../../test/space-context.ts");
 const { $api } = await import("../../../api/client.ts");
 const i18nModule = await import("../../../i18n.ts");
 const settingsFr = (await import("../../../locales/fr/settings.json")).default;
@@ -139,32 +137,19 @@ function section(
         ],
       },
     );
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
-  });
-  try {
-    return render(
-      retiredAuth ? (
-        <AccessRulesSection
-          packageId={INTEGRATION}
-          blocked={false}
-          blockedByOrganization={false}
-          existingOnly
-        />
-      ) : (
-        <OrgDefaultSection packageId={INTEGRATION} />
-      ),
-      { queryClient: qc },
-    );
-  } finally {
-    org.mockRestore();
-    space.mockRestore();
-  }
+  return renderInSpace(
+    retiredAuth ? (
+      <AccessRulesSection
+        packageId={INTEGRATION}
+        blocked={false}
+        blockedByOrganization={false}
+        existingOnly
+      />
+    ) : (
+      <OrgDefaultSection packageId={INTEGRATION} />
+    ),
+    { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: SPACE_ID, rest: "integrations" },
+  );
 }
 
 describe("the space default's usage mode", () => {

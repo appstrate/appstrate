@@ -16,7 +16,7 @@
  * These cases pin that this card reads the served verdict, in every direction.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -27,9 +27,8 @@ const SPACE_ID = "spc_target";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { AgentIntegrationsBlock } = await import("../package-detail/agent-integrations-block.tsx");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api } = await import("../../api/client.ts");
-const { render } = await import("../../test/render.tsx");
+const { TEST_ORG, renderInSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
@@ -43,9 +42,7 @@ const i18n = i18nModule.default;
  */
 function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): string {
   const qc = new QueryClient();
-  // No org is selected in this harness, so every scoped query is `enabled:
-  // false` and serves the cache verbatim — which is what the seeds below are.
-  const orgHeader = { "X-Org-Id": undefined };
+  const orgHeader = { "X-Org-Id": TEST_ORG.id };
 
   // The current space's library, whose row carries the served verdict; a null
   // verdict is a row with no cell for this space.
@@ -73,7 +70,7 @@ function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): str
     },
   );
   qc.setQueryData(
-    ["get", "/api/integrations", "by-id", undefined, SPACE_ID, ["@acme/gmail"]],
+    ["get", "/api/integrations", "by-id", TEST_ORG.id, SPACE_ID, ["@acme/gmail"]],
     [
       {
         id: "@acme/gmail",
@@ -86,26 +83,14 @@ function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): str
     ],
   );
 
-  // `renderToStaticMarkup` takes zustand's SERVER snapshot, so the current
-  // space is seeded on `getInitialState` — seeding `localStorage` would be too
-  // late: the whole suite shares one module registry and the store read it at
-  // its first import, in whichever file got there first.
-  const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
-  });
-  try {
-    return render(
-      <AgentIntegrationsBlock
-        entries={[{ id: "@acme/gmail", version: "1.0.0", tools: undefined, scopes: undefined }]}
-        agentPackageId="@acme/agent"
-        empty={null}
-      />,
-      { queryClient: qc },
-    );
-  } finally {
-    snapshot.mockRestore();
-  }
+  return renderInSpace(
+    <AgentIntegrationsBlock
+      entries={[{ id: "@acme/gmail", version: "1.0.0", tools: undefined, scopes: undefined }]}
+      agentPackageId="@acme/agent"
+      empty={null}
+    />,
+    { queryClient: qc, overview: false, spaceId: SPACE_ID, rest: "agents" },
+  );
 }
 
 /** The card's activation button, as its open tag — `disabled` is an attribute. */

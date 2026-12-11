@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import type { components } from "../../api/client.ts";
+import type { StudioRest } from "../../lib/addresses.ts";
 import { NavOrg } from "../nav-org.tsx";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -21,7 +22,7 @@ function navFor(
   permissions: string[],
   spaces: ReturnType<typeof testSpace>[] = [testSpace("spc_a", permissions)],
   overview = false,
-  url = "/",
+  rest: StudioRest = "dashboard",
   onClient: (queryClient: QueryClient) => void = () => {},
 ): string {
   // The working space grants `permissions` unless the test lists its own.
@@ -48,7 +49,7 @@ function navFor(
       overview,
       spaceId: spaces[0]?.id ?? null,
       queryClient,
-      initialEntries: [url],
+      rest,
     },
   );
 }
@@ -112,10 +113,10 @@ describe("the navigation in « Tous les espaces »", () => {
   });
 
   it("marks the entry a run's detail sits under, as out of the mode", () => {
-    const html = navFor(working, spaces, true, "/agents/@acme/reporter/runs/run_1");
+    const html = navFor(working, spaces, true, "agents/@acme/reporter/runs/run_1");
     const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
     expect(active).toHaveLength(1);
-    expect(active[0]).toContain('href="/agents"');
+    expect(active[0]).toContain('href="/o/acme/s/all/agents"');
   });
 
   it("asks one definition of a run in flight in both modes: the runs queued or running", () => {
@@ -125,7 +126,7 @@ describe("the navigation in « Tous les espaces »", () => {
       const listed = overview
         ? spaces
         : [testSpace("spc_a", [...working, "runs:read"]), spaces[1]!];
-      navFor(working, listed, overview, "/", (qc) => {
+      navFor(working, listed, overview, "dashboard", (qc) => {
         queryClient = qc;
       });
       return queryClient!

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback } from "react";
-import { useStore } from "zustand";
+import { useCallback, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { $api, client } from "../api/client";
-import { orgStore } from "../stores/org-store";
-import { spaceStore } from "../stores/space-store";
 import { exitViewAs, serializeViewAs, type ViewAsPersona } from "../stores/view-as-store";
-import { useAutoSelect } from "./use-auto-select";
+import { learnOrgSlugs } from "../lib/request-scope";
+import { orgHomePath } from "../lib/addresses";
+import { rememberOrg } from "../stores/scope-memory-store";
+import { useCurrentOrgId } from "./use-scope";
 import {
   invalidateOrgDetail,
   invalidatePackageCaches,
@@ -21,9 +22,7 @@ import { memberPersonalSpaceRoleRequest } from "../lib/personal-space-role";
 import { viewAsRefusalCode } from "../lib/view-as-refusal";
 
 // Reactive hook for query key usage — re-renders when org changes
-export function useCurrentOrgId(): string | null {
-  return useStore(orgStore, (s) => s.id);
-}
+export { useCurrentOrgId } from "./use-scope";
 
 /** The current org's detail (members, invitations, storage): one cache entry for every reader. */
 export function useOrgDetail(options?: { enabled?: boolean }) {
@@ -178,55 +177,62 @@ export function primeOrgList(): Promise<OrgList> {
   return request;
 }
 
-function orgListQueryFn() {
+/** The slugs the address resolves are learned with the list (`lib/request-scope.ts`). */
+async function orgListQueryFn() {
   const primed = primedOrgs;
   primedOrgs = null;
-  return primed ?? fetchOrgs();
+  const orgs = await (primed ?? fetchOrgs());
+  learnOrgSlugs(orgs);
+  return orgs;
 }
 
 export function useOrg() {
   const queryClient = useQueryClient();
-  const currentOrgId = useStore(orgStore, (s) => s.id);
+  const navigate = useNavigate();
+  const currentOrgId = useCurrentOrgId();
 
   const { data: orgs = [], isLoading } = useQuery({
-    // The one query NOT wiped on org switch, invalidated by name: a literal key, not the typed one.
     queryKey: orgKeys.all,
     queryFn: orgListQueryFn,
   });
 
-  const setOrgId = useCallback((id: string) => orgStore.getState().setId(id), []);
+  // A list seeded without the query function (a test, `setQueryData`) still resolves its slugs.
+  useEffect(() => {
+    if (orgs.length > 0) learnOrgSlugs(orgs);
+  }, [orgs]);
 
-  useAutoSelect(orgs.length > 0 ? orgs : undefined, currentOrgId, setOrgId);
+  useEffect(() => {
+    if (currentOrgId) rememberOrg(currentOrgId);
+  }, [currentOrgId]);
 
-  const selectOrg = useCallback(
-    (orgId: string | null) => {
-      // A persona is validated in ONE organization; it must not carry across.
-      exitViewAs();
-      orgStore.getState().setId(orgId);
-      spaceStore.getState().setId(null);
-      removeOrgScopedQueries(queryClient);
-    },
-    [queryClient],
-  );
-
+  /** Leaves for another organization's home: the address is the selection. */
   const switchOrg = useCallback(
     (orgId: string) => {
-      if (orgId !== orgStore.getState().id) selectOrg(orgId);
+      if (orgId === currentOrgId) return;
+      const target = orgs.find((o) => o.id === orgId);
+      if (!target) return;
+      exitViewAs();
+      removeOrgScopedQueries(queryClient);
+      navigate(orgHomePath(target.slug));
     },
-    [selectOrg],
+    [currentOrgId, orgs, queryClient, navigate],
   );
 
-  /** Step out of an org the caller left or deleted; dropped from the cache first so auto-select cannot re-pick it. */
+  /** Steps out of an org the caller left or deleted; dropped from the cache first so `/` cannot re-pick it. */
   const forgetOrg = useCallback(
     (orgId: string) => {
       const remaining = (queryClient.getQueryData<OrgList>(orgKeys.all) ?? []).filter(
         (o) => o.id !== orgId,
       );
       queryClient.setQueryData<OrgList>(orgKeys.all, remaining);
-      selectOrg(remaining[0]?.id ?? null);
+      learnOrgSlugs(remaining);
+      exitViewAs();
+      rememberOrg(remaining[0]?.id ?? null);
+      removeOrgScopedQueries(queryClient);
+      navigate("/", { replace: true });
       void queryClient.invalidateQueries({ queryKey: orgKeys.all });
     },
-    [queryClient, selectOrg],
+    [queryClient, navigate],
   );
 
   const currentOrg = orgs.find((o) => o.id === currentOrgId) ?? null;

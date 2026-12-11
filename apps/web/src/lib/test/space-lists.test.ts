@@ -13,7 +13,6 @@ const {
   grantedInSomeActingSpace,
   grantedForRow,
   grantsInRowSpace,
-  holdsOverview,
   isListRow,
   listAdmits,
   listAdmitsOn,
@@ -99,65 +98,25 @@ describe("listAdmits", () => {
   });
 });
 
-describe("holdsOverview", () => {
-  it("holds on the lists and their rows, the chat (it serves the organization there), the dashboard, the routes of no space, an undeclared address", () => {
-    for (const path of [
-      "/",
-      "/runs",
-      "/schedules",
-      "/schedules/:id",
-      "/files",
-      "/files/:fileId",
-      "/agents",
-      "/agents/:scope/:name",
-      "/agents/:scope/:name/:version",
-      "/agents/:scope/:name/runs/:runId",
-      "/skills",
-      "/skills/:scope/:name",
-      "/skills/:scope/:name/:version",
-      "/integrations",
-      "/integrations/:scope/:name",
-      "/chat",
-      "/chat/:conversationId",
-      "/org-settings",
-      "/org-settings/members",
-      "/org-settings/billing",
-      "/preferences/general",
-      // It names no space: its add menu and « Par espace » name each deed's.
-      "/catalogue",
-      "/catalogue/:type",
-    ] as const) {
-      expect({ path, holds: holdsOverview(path) }).toEqual({ path, holds: true });
-    }
-    expect(holdsOverview(undefined)).toBe(true);
-  });
-
-  it("is left by any route of one space: a creation", () => {
-    for (const path of ["/integrations/new/mcp"] as const) {
-      expect({ path, holds: holdsOverview(path) }).toEqual({ path, holds: false });
-    }
-  });
-});
-
 describe("isListRow", () => {
   it("is a row of a list spanning spaces, never the list, a creation or a page of no space", () => {
     for (const path of [
-      "/runs",
-      "/agents",
-      "/integrations/new/mcp",
-      "/notifications/:id",
-      "/",
-      "/catalogue/:type",
+      "/o/:org/s/:space/runs",
+      "/o/:org/s/:space/agents",
+      "/o/:org/s/:space/integrations/new/mcp",
+      "/o/:org/s/:space/notifications/:id",
+      "/o/:org/s/:space/dashboard",
+      "/o/:org/catalogue/:type",
     ] as const) {
       expect({ path, row: isListRow(path) }).toEqual({ path, row: false });
     }
     for (const path of [
-      "/agents/:scope/:name",
-      "/agents/:scope/:name/runs/:runId",
-      "/schedules/:id",
-      "/files/:fileId",
-      "/skills/:scope/:name/:version",
-      "/integrations/:scope/:name",
+      "/o/:org/s/:space/agents/:scope/:name",
+      "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+      "/o/:org/s/:space/schedules/:id",
+      "/o/:org/s/:space/files/:fileId",
+      "/o/:org/s/:space/skills/:scope/:name/:version",
+      "/o/:org/s/:space/integrations/:scope/:name",
     ] as const) {
       expect({ path, row: isListRow(path) }).toEqual({ path, row: true });
     }
@@ -167,40 +126,54 @@ describe("isListRow", () => {
 
 describe("spanningRouteVerdict", () => {
   it("opens a list where some space admits it in the overview, and says nothing of other routes", () => {
-    expect(spanningRouteVerdict("/files", TWO, true)).toBe("granted");
-    expect(spanningRouteVerdict("/schedules", TWO, true)).toBe("denied");
-    expect(spanningRouteVerdict("/agents", TWO, true)).toBe("denied");
-    expect(spanningRouteVerdict("/agents", [...TWO, space("spc_c", ["agents:run"])], true)).toBe(
-      "granted",
-    );
-    expect(spanningRouteVerdict("/", TWO, true)).toBeUndefined();
-    expect(spanningRouteVerdict("/integrations/new/mcp", TWO, true)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, true)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/schedules", TWO, true)).toBe("denied");
+    expect(spanningRouteVerdict("/o/:org/s/:space/agents", TWO, true)).toBe("denied");
+    expect(
+      spanningRouteVerdict(
+        "/o/:org/s/:space/agents",
+        [...TWO, space("spc_c", ["agents:run"])],
+        true,
+      ),
+    ).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/dashboard", TWO, true)).toBeUndefined();
+    expect(
+      spanningRouteVerdict("/o/:org/s/:space/integrations/new/mcp", TWO, true),
+    ).toBeUndefined();
   });
 
   it("opens a list's row where some space admits the row's own route, not the hidden space", () => {
     const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["schedules:read"])];
-    expect(spanningRouteVerdict("/schedules/:id", spaces, true)).toBe("granted");
-    expect(spanningRouteVerdict("/agents/:scope/:name/runs/:runId", spaces, true)).toBe("granted");
-    expect(spanningRouteVerdict("/skills/:scope/:name", spaces, true)).toBe("denied");
+    expect(spanningRouteVerdict("/o/:org/s/:space/schedules/:id", spaces, true)).toBe("granted");
+    expect(
+      spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name/runs/:runId", spaces, true),
+    ).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/s/:space/skills/:scope/:name", spaces, true)).toBe(
+      "denied",
+    );
     // A version reads the manifest: `agents:run` opens the agent, not its versions.
     const runner = [...spaces, space("spc_c", ["agents:run"])];
-    expect(spanningRouteVerdict("/agents/:scope/:name", runner, true)).toBe("granted");
-    expect(spanningRouteVerdict("/agents/:scope/:name/:version", runner, true)).toBe("denied");
+    expect(spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name", runner, true)).toBe(
+      "granted",
+    );
+    expect(
+      spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name/:version", runner, true),
+    ).toBe("denied");
     // An `open` row is its own declaration's.
-    expect(spanningRouteVerdict("/files/:fileId", spaces, true)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/files/:fileId", spaces, true)).toBeUndefined();
   });
 
   it("leaves a row to the working space outside the overview", () => {
-    expect(spanningRouteVerdict("/schedules/:id", TWO, false)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/schedules/:id", TWO, false)).toBeUndefined();
   });
 
   it("leaves a list to the working space outside the overview", () => {
-    expect(spanningRouteVerdict("/files", TWO, false)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, false)).toBeUndefined();
   });
 
   it("says nothing before the space listing has answered", () => {
-    expect(spanningRouteVerdict("/chat", undefined, false)).toBeUndefined();
-    expect(spanningRouteVerdict("/files", undefined, true)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/chat", undefined, false)).toBeUndefined();
+    expect(spanningRouteVerdict("/o/:org/s/:space/files", undefined, true)).toBeUndefined();
   });
 });
 
@@ -208,20 +181,24 @@ describe("spanningRouteVerdict on the chat", () => {
   const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["chat:read"])];
 
   it("opens the chat where some space admits it, whatever the working space grants", () => {
-    expect(spanningRouteVerdict("/chat", spaces, true)).toBe("granted");
-    expect(spanningRouteVerdict("/chat/:conversationId", spaces, true)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/chat", spaces, true)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/chat/:conversationId", spaces, true)).toBe("granted");
   });
 
   it("opens it the same way outside the overview", () => {
-    expect(spanningRouteVerdict("/chat", spaces, false)).toBe("granted");
-    expect(spanningRouteVerdict("/chat/:conversationId", spaces, false)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/chat", spaces, false)).toBe("granted");
+    expect(spanningRouteVerdict("/o/:org/chat/:conversationId", spaces, false)).toBe("granted");
   });
 
   it("refuses it where no space admits it, in every mode", () => {
     for (const overview of [true, false]) {
-      expect(spanningRouteVerdict("/chat", TWO, overview)).toBe("denied");
+      expect(spanningRouteVerdict("/o/:org/chat", TWO, overview)).toBe("denied");
       expect(
-        spanningRouteVerdict("/chat", [space("spc_closed", ["chat:read"], "none")], overview),
+        spanningRouteVerdict(
+          "/o/:org/chat",
+          [space("spc_closed", ["chat:read"], "none")],
+          overview,
+        ),
       ).toBe("denied");
     }
   });

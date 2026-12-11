@@ -14,8 +14,12 @@ const { render } = await import("../../test/render.tsx");
 
 describe("a package card's title", () => {
   it("links to the package's page", () => {
-    const html = render(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />);
-    expect(html).toMatch(/<a\b[^>]*href="\/skills\/@acme\/notes"[^>]*>Notes<\/a>/);
+    const html = render(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
+      initialEntries: ["/o/acme/s/spc_a/skills"],
+    });
+    expect(html).toMatch(
+      /<a\b[^>]*href="\/o\/acme\/s\/spc_a\/skills\/@acme\/notes"[^>]*>Notes<\/a>/,
+    );
     expect(html).not.toContain("<button");
   });
 

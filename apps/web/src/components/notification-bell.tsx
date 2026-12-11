@@ -20,6 +20,8 @@ import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useSpaces } from "../hooks/use-spaces";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
+import { ALL_SPACES, isSpaceId, type StudioScope } from "../lib/addresses";
+import { useOrgSlug } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { SpaceNameOf } from "./space-name";
 
@@ -66,6 +68,12 @@ export function NotificationContent({
   onLoadMore?: () => void;
 }) {
   const { t } = useTranslation(["common", "agents"]);
+  const org = useOrgSlug();
+  // A row's address names its own space, so another space's row needs no entering.
+  const scopeOf = (notification: NotificationItem): StudioScope => {
+    const space = notification.spaceId ?? currentSpaceId;
+    return { org: org ?? "", space: isSpaceId(space) ? space : ALL_SPACES };
+  };
 
   return (
     <>
@@ -116,6 +124,7 @@ export function NotificationContent({
               agentName,
               (href) => canReach(href, notification.spaceId),
               t,
+              scopeOf(notification),
             );
             const body = (
               <>
@@ -143,7 +152,7 @@ export function NotificationContent({
             return (
               <Link
                 key={notification.id}
-                to={notificationHref(notification, target, currentSpaceId)}
+                to={notificationHref(notification, target, scopeOf(notification))}
                 onClick={onItemClick}
                 className="hover:bg-muted/50 flex w-full gap-3 px-4 py-3 text-left transition-colors"
               >

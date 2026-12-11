@@ -15,6 +15,7 @@ import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { reporter } from "../../test/agent-detail.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import { paginatedRunsKeys } from "../../lib/query-keys.ts";
+import type { StudioRest } from "../../lib/addresses.ts";
 
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
@@ -130,11 +131,16 @@ function renderIn(
 ) {
   const queryClient = memberSpaceClient(spaces);
   seed(queryClient);
+  // `url` is the page's rest in the Studio ("/" is the dashboard); the space segment is the mode's.
+  const [path = "", search = ""] = url.split(/(?=\?)/);
+  const rest = (path.replace(/^\//, "") || "dashboard") as StudioRest;
+  const pathname = `/o/acme/s/${overview ? "all" : "spc_a"}/${rest}`;
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
     overview,
     queryClient,
-    initialEntries: [url],
-    pageSpace: picked ? { pathname: url, spaceId: picked } : undefined,
+    rest,
+    search,
+    pageSpace: picked ? { pathname, spaceId: picked } : undefined,
   });
   /** The list queries allowed to send a request. */
   const asked = (root: string) =>
@@ -264,8 +270,7 @@ describe("the agent index in the mode", () => {
     expect(asked("agents")).toEqual([["agents", "org_1", "across-spaces"]]);
     expect(rowsOf(html)).toHaveLength(1);
     // The row opens in its first space, the working one here.
-    expect(html).toContain('href="/agents/@acme/reporter"');
-    expect(html).not.toContain("enterSpace=");
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter"');
     // The « Espace » column names the home and counts the other, named in the badge's label.
     expect(html).toContain(">Espace<");
     expect(html).toMatch(/title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b"/);
@@ -353,7 +358,7 @@ describe("the skill index in the mode", () => {
       ),
     );
     expect(asked("packages")).toEqual([["packages", "skills", "org_1", "across-spaces"]]);
-    expect(html).toContain('href="/skills/@acme/crm"');
+    expect(html).toContain('href="/o/acme/s/spc_a/skills/@acme/crm"');
     expect(html).not.toContain("enterSpace=");
     expect(html).toContain("1 élément");
     expect(html).toContain("data-page-actions-trigger");
@@ -390,8 +395,7 @@ describe("the integration index in the mode", () => {
   it("draws an integration of two spaces once, naming both and counting each connection once", () => {
     const { html, asked } = renderIn(true, <IntegrationsPage />, "/integrations", seed);
     expect(asked("packages")).toEqual([["packages", "integrations", "org_1", "across-spaces"]]);
-    expect(html).toContain('href="/integrations/@acme/crm"');
-    expect(html).not.toContain("enterSpace=");
+    expect(html).toContain('href="/o/acme/s/spc_a/integrations/@acme/crm"');
     // The org-scoped connection reaches both spaces and counts once.
     expect(html).toMatch(
       /title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b".*?<span aria-hidden="true">·<\/span>.*?2 connexions/,
@@ -569,11 +573,12 @@ describe("the dashboard in the mode", () => {
 
   it("draws an agent of two spaces once, and each run linking into its space", () => {
     const { html } = renderIn(true, <DashboardPage />, "/", seed);
-    expect(html.match(/href="\/agents\/@acme\/reporter(\?[^"]*)?"/g)).toEqual([
-      'href="/agents/@acme/reporter"',
+    expect(html.match(/href="\/o\/acme\/s\/[^/"]+\/agents\/@acme\/reporter"/g)).toEqual([
+      'href="/o/acme/s/spc_a/agents/@acme/reporter"',
     ]);
-    expect(html).toContain('href="/agents/@acme/reporter/runs/run_b?enterSpace=spc_b"');
-    expect(html).toContain('href="/agents/@acme/reporter/runs/run_a"');
+    // A run is a resource page: it stays under « Tous les espaces », which finds its space.
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter/runs/run_b"');
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter/runs/run_a"');
   });
 
   it("draws no page space picker; a card's run names its own space", () => {
@@ -639,7 +644,7 @@ describe("the dashboard in the mode", () => {
 
 describe("the gate", () => {
   const gate = (
-    <RouteGate path="/runs" pending={<p>attente</p>}>
+    <RouteGate path="/o/:org/s/:space/runs" pending={<p>attente</p>}>
       <p>ouvert</p>
     </RouteGate>
   );
@@ -650,12 +655,6 @@ describe("the gate", () => {
 
   it("judges it by the working space out of the mode", () => {
     expect(renderIn(false, gate, "/runs").html).not.toContain("ouvert");
-  });
-
-  it("waits while a link enters another space, never judging on the previous one", () => {
-    const html = renderIn(false, gate, "/runs?enterSpace=spc_b").html;
-    expect(html).toContain("attente");
-    expect(html).not.toContain("ouvert");
   });
 });
 

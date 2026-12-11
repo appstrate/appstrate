@@ -5,7 +5,7 @@
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
 import type { CataloguePlacement } from "./catalogue-placement";
 import { linkedSpacePath } from "./across-spaces";
-import { packageDetailPath } from "./package-paths";
+import { packageRest, studioPath, type StudioScope } from "./addresses";
 import { hasOrgAxis } from "./reach-axes";
 
 export type ActivationRefusal = "notPlaced" | "activate" | "deactivate" | "runtimeBound";
@@ -212,18 +212,19 @@ export function pageSpace(
 }
 
 /**
- * The address of a package's own page from its catalogue sheet, entering the space `pageSpace`
- * picks when it is not the working one; a system package held nowhere opens as is. `null`: no
- * page to offer.
+ * The address of a package's own page from its catalogue sheet, in the space `pageSpace` picks
+ * (the page's own when it is the working one); a system package held nowhere opens as is. `null`:
+ * no page to offer. `scope` is the Studio scope links are built in (the reader's last one, from
+ * the catalogue).
  */
 export function catalogueOpenPage(
   pkg: Pick<LibraryPackageItem, "id" | "type" | "source">,
   placement: PagePlacement,
   enterable: readonly string[],
   currentSpaceId: string | null,
-  workingSpaceId: string | null,
+  scope: StudioScope,
 ): string | null {
   const space = pageSpace(placement, enterable, currentSpaceId);
   if (space === null && pkg.source !== "system") return null;
-  return linkedSpacePath(packageDetailPath(pkg.type, pkg.id), space ?? undefined, workingSpaceId);
+  return linkedSpacePath(studioPath(scope, packageRest(pkg.type, pkg.id)), space ?? undefined);
 }

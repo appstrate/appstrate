@@ -27,6 +27,7 @@ import { ConnectionDeleteConfirm } from "../../components/integration-connect/co
 import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useStudioPath } from "../../hooks/use-scope";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -336,7 +337,8 @@ function SourceGroupCardSkeleton() {
 export function PreferencesConnectionsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { data: groups, isLoading, error } = useMyConnections();
-  const canBrowseIntegrations = useCanReach()("/integrations");
+  const canBrowseIntegrations = useCanReach()("/o/:org/s/:space/integrations");
+  const studioPath = useStudioPath();
 
   const renameIntegration = useRenameMeConnection();
   const shareIntegration = useConnectionShare("share");
@@ -380,7 +382,7 @@ export function PreferencesConnectionsPage() {
             <>
               {" "}
               <Link
-                to="/integrations"
+                to={studioPath("integrations")}
                 className="text-primary text-sm no-underline hover:underline"
               >
                 {t("connections.connectMore")}
@@ -406,7 +408,7 @@ export function PreferencesConnectionsPage() {
               action={{
                 label: t("connections.goToConnections"),
                 icon: Boxes,
-                to: "/integrations",
+                to: studioPath("integrations"),
                 hidden: !canBrowseIntegrations,
               }}
             />

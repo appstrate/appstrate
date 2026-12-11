@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link, useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useStore } from "zustand";
-import { useOverlayPath } from "../lib/modal-route";
-import { navEntryActive, navLocation } from "../lib/nav-active";
+import { readAddress, type StudioRest } from "../lib/addresses";
+import { isUnder } from "../lib/route-access";
+import { useAddress, useStudioPath } from "../hooks/use-scope";
 import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,7 +21,6 @@ import { Spinner } from "@appstrate/ui/components/spinner";
 import { useUnreadRunCount } from "../hooks/use-run-reads";
 import { CountBadge } from "./count-badge";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
-import type { RoutePath } from "../lib/route-access";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { useCanReach, useReachReady } from "../hooks/use-can-reach";
 import {
@@ -48,20 +48,25 @@ function useRunning(overview: boolean): boolean {
 }
 
 type NavItem = {
-  path: RoutePath;
+  rest: StudioRest;
   label: string;
   icon: LucideIcon;
 };
 
 export function NavOrg() {
   const { t } = useTranslation();
-  // The entry the header trail roots the page under (`navLocation`), so the two never disagree;
-  // behind an open overlay none: the dashboard drawn under a cold settings link is not where the
-  // user is.
-  const { pathname } = useLocation();
-  const overlayPath = useOverlayPath();
+  // The entry the header trail roots the page under, so the two never disagree; else the page's own address.
+  const address = useAddress();
+  const studioPath = useStudioPath();
   const trailRootHref = useStore(breadcrumbStore, (s) => s.page.entries[0]?.href);
-  const location = navLocation({ overlayPath, trailRootHref, pathname });
+  const trailRoot = trailRootHref ? readAddress(trailRootHref.split(/[?#]/)[0] ?? "") : null;
+  const location =
+    trailRoot?.frame === "studio" && trailRoot.rest
+      ? trailRoot.rest
+      : "rest" in address
+        ? address.rest
+        : "";
+  const entryActive = (rest: StudioRest) => isUnder(location, rest);
   // The badge and the running spinner count the working space's runs, or in « Tous les espaces »
   // every reached space's: the runs page's own unread count, one query shared with it.
   const { on: overview } = useOverviewMode();
@@ -79,29 +84,30 @@ export function NavOrg() {
   // (`lib/route-access.ts`) opens the page it lands on — a custom space role
   // may hold none of them, so no entry is assumed reachable. In « Tous les espaces » the
   // same entries, each opened where some space admits it (`spanningRouteVerdict`).
-  const reachable = (items: NavItem[]) => items.filter((i) => canReach(i.path));
+  const reachable = (items: NavItem[]) =>
+    items.filter((i) => canReach(`/o/:org/s/:space/${i.rest}`));
 
   const activityItems = reachable([
-    { path: "/dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
-    { path: "/files", label: t("nav.files"), icon: FileText },
+    { rest: "dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
+    { rest: "files", label: t("nav.files"), icon: FileText },
   ]);
 
   // No "local MCP servers" entry: a server is the engine of a local
   // integration and reached from it, never used on its own.
   const buildItems = reachable([
-    { path: "/agents", label: t("nav.agents"), icon: Layers },
-    { path: "/skills", label: t("nav.skills"), icon: Wrench },
-    { path: "/integrations", label: t("nav.integrations"), icon: Boxes },
-    { path: "/schedules", label: t("nav.schedules"), icon: Calendar },
+    { rest: "agents", label: t("nav.agents"), icon: Layers },
+    { rest: "skills", label: t("nav.skills"), icon: Wrench },
+    { rest: "integrations", label: t("nav.integrations"), icon: Boxes },
+    { rest: "schedules", label: t("nav.schedules"), icon: Calendar },
   ]);
 
   const renderItems = (items: NavItem[]) =>
-    items.map(({ path, label, icon: Icon }) => (
-      <SidebarMenuItem key={path}>
+    items.map(({ rest, label, icon: Icon }) => (
+      <SidebarMenuItem key={rest}>
         <SidebarMenuButton
-          isActive={navEntryActive(path, location)}
+          isActive={entryActive(rest)}
           tooltip={label}
-          render={<Link to={path} />}
+          render={<Link to={studioPath(rest)} />}
         >
           <Icon />
           <span>{label}</span>
@@ -109,7 +115,7 @@ export function NavOrg() {
       </SidebarMenuItem>
     ));
 
-  const canReachRuns = canReach("/runs");
+  const canReachRuns = canReach("/o/:org/s/:space/runs");
 
   // `canReach` answers false until the permission sets land, so the groups would
   // assemble entry by entry. Draw their frame and rows meanwhile.
@@ -147,9 +153,9 @@ export function NavOrg() {
             {canReachRuns && (
               <SidebarMenuItem className="relative">
                 <SidebarMenuButton
-                  isActive={navEntryActive("/runs", location)}
+                  isActive={entryActive("runs")}
                   tooltip={t("nav.runs")}
-                  render={<Link to="/runs" />}
+                  render={<Link to={studioPath("runs")} />}
                 >
                   <span className="flex size-4 shrink-0 items-center justify-center">
                     {hasRunning ? <Spinner /> : <Activity size={16} />}

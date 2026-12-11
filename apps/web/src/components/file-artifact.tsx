@@ -39,7 +39,8 @@ import {
 } from "@appstrate/ui/components/artifact";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useFileDownload, useFileTextCopy } from "../hooks/use-files";
-import { useCurrentOrgId } from "../hooks/use-org";
+import { useOrgSlug } from "../hooks/use-scope";
+import { isSpaceId } from "../lib/addresses";
 import { mimeKind, type LocalViewableFile } from "../lib/files";
 import { fileReaderPath, fileReaderUrl, type FileContext } from "../lib/file-link";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
@@ -67,7 +68,7 @@ export function FileArtifact({
         capabilities: { download: boolean };
       })
     | LocalViewableFile;
-  /** The file's organization and space when not the current ones (the reader page). */
+  /** The file's organization and space when not the current ones (the reader page under « Tous les espaces »). */
   context?: FileContext;
   isLoading: boolean;
   error: unknown;
@@ -86,7 +87,7 @@ export function FileArtifact({
   const download = useFileDownload(context);
   const copyText = useFileTextCopy(context);
   const copyLink = useCopyToClipboard();
-  const currentOrgId = useCurrentOrgId();
+  const org = useOrgSlug();
   const [fullscreen, setFullscreen] = useState(false);
 
   useEffect(() => {
@@ -100,8 +101,9 @@ export function FileArtifact({
   const stored = local ? undefined : file;
   const canDownload = stored?.capabilities.download === true;
   const canCopy = canDownload && stored?.preview_kind === "text";
-  const orgId = context?.orgId ?? currentOrgId;
-  const linkContext = stored && orgId ? { orgId, spaceId: stored.spaceId } : undefined;
+  // The link names the file's own space, so it opens whoever follows it, whatever their scope.
+  const link =
+    stored && org && isSpaceId(stored.spaceId) ? { org, space: stored.spaceId } : undefined;
 
   return (
     <Artifact ref={frameRef} className={className}>
@@ -140,20 +142,20 @@ export function FileArtifact({
               onClick={() => void download(fileId, name)}
             />
           )}
-          {linkContext && openInNewTab && (
+          {link && openInNewTab && (
             <ArtifactAction
               icon={ExternalLinkIcon}
               label={t("artifact.openInNewTab")}
               onClick={() =>
-                window.open(fileReaderPath(fileId, linkContext), "_blank", "noopener,noreferrer")
+                window.open(fileReaderPath(link, fileId), "_blank", "noopener,noreferrer")
               }
             />
           )}
-          {linkContext && (
+          {link && (
             <ArtifactAction
               icon={copyLink.copied ? CheckIcon : LinkIcon}
               label={copyLink.copied ? t("artifact.copied") : t("common:btn.copyLink")}
-              onClick={() => void copyLink.copy(fileReaderUrl(fileId, linkContext))}
+              onClick={() => void copyLink.copy(fileReaderUrl(link, fileId))}
             />
           )}
           <ArtifactAction

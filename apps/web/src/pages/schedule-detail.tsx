@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCanReach } from "../hooks/use-can-reach";
+import { useStudioPath } from "../hooks/use-scope";
+import { scheduleRest, packageRest } from "../lib/addresses";
 import { ConfirmModal } from "../components/confirm-modal";
 import { Button } from "@appstrate/ui/components/button";
 import { AlertDescription } from "@appstrate/ui/components/alert";
@@ -61,6 +63,7 @@ export function ScheduleDetailPage() {
   const { can } = usePermissions();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const studio = useStudioPath();
 
   const scheduleQuery = useScheduleById(id);
   const { data: schedule, error } = scheduleQuery;
@@ -103,7 +106,7 @@ export function ScheduleDetailPage() {
             </span>
           }
           badge={<ScheduleStatusBadge schedule={schedule} />}
-          trail={[{ label: t("common:nav.schedules"), href: "/schedules" }]}
+          trail={[{ label: t("common:nav.schedules"), href: studio("schedules") }]}
           tabs={tabs}
           actions={
             <>
@@ -140,7 +143,9 @@ export function ScheduleDetailPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => navigate(scheduleSettingsHref(schedule.id, "connections"))}
+                  onClick={() =>
+                    navigate(scheduleSettingsHref(studio(scheduleRest(schedule.id)), "connections"))
+                  }
                 >
                   {t("schedule.chooseConnections")}
                 </Button>
@@ -188,7 +193,7 @@ export function ScheduleDetailPage() {
             onSuccess: () => {
               setConfirmOpen(false);
               toast.success(t("schedule.deleted"));
-              navigate("/schedules");
+              navigate(studio("schedules"));
             },
           });
         }}
@@ -206,14 +211,15 @@ function ScheduleParams({
 }) {
   const { t } = useTranslation(["agents"]);
   const canReach = useCanReach();
-  const agentPath = `/agents/${schedule.packageId}`;
+  const studio = useStudioPath();
+  const agentPath = studio(packageRest("agent", schedule.packageId));
   const nextRunAt = scheduleNextRunAt(schedule);
   const agentDisplayName = schedule.agent_name;
   const input = schedule.input;
   const navigate = useNavigate();
   const open = (section: ScheduleSettingsSection) => ({
     label: t("schedule.settings.open"),
-    onClick: () => navigate(scheduleSettingsHref(schedule.id, section)),
+    onClick: () => navigate(scheduleSettingsHref(studio(scheduleRest(schedule.id)), section)),
   });
 
   return (

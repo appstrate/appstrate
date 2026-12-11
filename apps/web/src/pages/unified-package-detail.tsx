@@ -31,7 +31,7 @@ import { ApiError } from "../api/client";
 import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import { isQueryInFlight } from "../lib/query-state";
 import { catalogueVersionFor } from "../lib/catalogue-link";
-import { packageDetailPath } from "../lib/package-paths";
+import { packageRest } from "../lib/addresses";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 
 // Shared components
@@ -62,6 +62,7 @@ import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
+import { useStudioPath } from "../hooks/use-scope";
 
 type PackageTab = "overview" | "runs" | "settings" | "memory" | "usedBy";
 
@@ -111,6 +112,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
     version: versionParam,
   } = useParams<{ scope: string; name: string; version?: string }>();
   const packageId = `${scope}/${name}`;
+  const studio = useStudioPath();
   const isVersionView = !!versionParam;
 
   // ── Data loading (unified) ──
@@ -236,7 +238,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
         <Button
           variant="outline"
           size="sm"
-          render={<Link to={packageDetailPath(type, packageId)} />}
+          render={<Link to={studio(packageRest(type, packageId))} />}
         >
           {t("btn.back", { ns: "common" })}
         </Button>
@@ -246,8 +248,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
 
   // ── Version redirect ──
   const versionResult = getVersionRedirect({
-    type,
-    packageId,
+    basePath: studio(packageRest(type, packageId)),
     versionParam,
     versionDetail,
     liveVersion: version,
@@ -404,7 +405,7 @@ function PackageDetailBody({ type }: { type: "agent" | "skill" }) {
         <VersionBanners
           isHistorical={isHistoricalVersion}
           versionDetail={versionDetail}
-          activeUrl={packageDetailPath(type, packageId)}
+          activeUrl={studio(packageRest(type, packageId))}
         />
 
         {type === "agent" && <ModelRequiredAlert blocker={modelBlocker} />}

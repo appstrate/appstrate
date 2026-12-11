@@ -14,7 +14,8 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { invalidateLibraries } from "./use-library";
-import { runDetailPath, splitPackageRef } from "../lib/package-paths";
+import { splitPackageRef } from "../lib/package-paths";
+import { runRest } from "../lib/addresses";
 import { spaceHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -36,6 +37,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
+import { useStudioPath } from "./use-scope";
 
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
@@ -115,6 +117,7 @@ function useRunAgent(packageId: string) {
  */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
+  const studio = useStudioPath();
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
     (LaunchRefusal & { attempt: number; beforeLaunch: boolean; resumes: boolean }) | null
@@ -136,7 +139,7 @@ export function useRunLauncher(packageId: string) {
     flight.run(
       () =>
         runAgent.mutateAsync(launch).then((run) => {
-          navigate(runDetailPath(packageId, run.id));
+          navigate(studio(runRest(packageId, run.id)));
         }),
       {
         onSuccess: () => setRefusal(null),

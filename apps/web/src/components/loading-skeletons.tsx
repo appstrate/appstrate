@@ -27,29 +27,24 @@ import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { PANEL_BAR_HEIGHT } from "./settings/rail-shell";
+import { FRAME_BAR_HEIGHT, FRAME_RAIL_CLASS, SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
-import { usePageBreadcrumb } from "../hooks/use-overlay-breadcrumb";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
 import { setInEachSpace } from "../lib/settings-section-href";
-import {
-  inSurface,
-  SETTINGS_RAIL_PLACEHOLDER,
-  settingsSurfaceFromPath,
-  settingsTabsAt,
-} from "../lib/settings-surface";
+import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
-import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
+import { useOverviewMode } from "../hooks/use-overview-mode";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -57,6 +52,8 @@ import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
+import { useStudioPath, useAllSpaces } from "../hooks/use-scope";
+import { packageRest } from "../lib/addresses";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -385,14 +382,21 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
   const listCrumb = usePackageListCrumb("agent");
+  const studio = useStudioPath();
   const tab = useOpenTab();
   return (
     <DetailPageSkeleton
       trail={
         scope === "@inline"
-          ? [{ label: t("runs.title"), href: "/runs" }]
+          ? [{ label: t("runs.title"), href: studio("runs") }]
           : agentName
-            ? [listCrumb, { label: agentName, href: `/agents/${scope}/${name}#runs` }]
+            ? [
+                listCrumb,
+                {
+                  label: agentName,
+                  href: `${studio(packageRest("agent", `${scope}/${name}`))}#runs`,
+                },
+              ]
             : [listCrumb]
       }
       tabCount={3}
@@ -444,10 +448,12 @@ export const FILE_READER_FRAME = "h-[max(28rem,calc(100svh-16rem))]";
  */
 export function FileReaderSkeleton() {
   const { t } = useTranslation("common");
-  const elsewhere = useSearchParams()[0].get("space") !== useHereSpaceId();
+  const studio = useStudioPath();
+  // The file's own space is unknown until it loads: across spaces it may be another.
+  const elsewhere = useAllSpaces();
   return (
     <DetailPageSkeleton
-      trail={[{ label: t("nav.files"), href: "/files" }]}
+      trail={[{ label: t("nav.files"), href: studio("files") }]}
       tabCount={0}
       meta={false}
       spaces={elsewhere}
@@ -470,10 +476,11 @@ export function FileReaderSkeleton() {
 /** A schedule's page, under the schedules list. */
 export function ScheduleDetailSkeleton() {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const tab = useOpenTab();
   return (
     <DetailPageSkeleton
-      trail={[{ label: t("common:nav.schedules"), href: "/schedules" }]}
+      trail={[{ label: t("common:nav.schedules"), href: studio("schedules") }]}
       tabCount={3}
       meta={false}
       panel={
@@ -608,7 +615,7 @@ function CollectionBlocks({
   columns = false,
   frameless = false,
 }: {
-  /** Inside a surface that is already framed (an overlay), the table draws no card of its own. */
+  /** Inside a surface that is already framed, the table draws no card of its own. */
   frameless?: boolean;
   cards?: boolean;
   /** The cards are agents': a run button and the stack of their integrations. */
@@ -959,7 +966,7 @@ export function DashboardSkeleton() {
 }
 
 /**
- * A tab bar under a panel page's title (`UnderlineTabList` on its own rule): a settings entry
+ * A tab bar under a settings page's title (`UnderlineTabList` on its own rule): a settings entry
  * split into tabs, a webhook's detail.
  */
 export function UnderlineTabsSkeleton({ count }: { count: number }) {
@@ -975,7 +982,7 @@ export function UnderlineTabsSkeleton({ count }: { count: number }) {
   );
 }
 
-/** A panel page's title row (`settings/layout.tsx`): `mb-6 min-h-9` around an `text-xl` title. */
+/** A settings page's title row (`settings/layout.tsx`): `mb-6 min-h-9` around an `text-xl` title. */
 export function PanelTitleBlock() {
   return (
     <div className="mb-6 flex min-h-9 items-center" aria-hidden>
@@ -984,22 +991,27 @@ export function PanelTitleBlock() {
   );
 }
 
-/**
- * The panes of a routed overlay (settings, catalogue) whose code is not loaded
- * yet: `PanelLayout`'s rail and page as blocks. Content only — the dialog around
- * it is `OverlayFrame`'s and is already open, so the page replaces this inside
- * the same box instead of opening a second one. Reached only on a cold address,
- * since the shell preloads the overlays on intent. `children` is the page's own skeleton when
- * the address names it (a settings page), so its first paint already has the page's shape.
- */
-export function OverlayPanelSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
-  const { pathname } = useLocation();
-  // A settings scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
-  const sectionList = !list && isSettingsIndex(pathname);
-  const surface = settingsSurfaceFromPath(pathname);
-  const railGroups = surface ? inSurface(SETTINGS_RAIL_PLACEHOLDER, surface) : [];
-  const tabs = settingsTabsAt(pathname);
-  const page = (
+/** A rail's group while its entries are read: the title, then rows as the rail lays them out. */
+function RailGroupSkeleton({ rows, asList }: { rows: number; asList?: boolean }) {
+  return (
+    <div className="px-3 py-3" aria-hidden>
+      <div className="flex h-8 items-center px-2">
+        <Skeleton className="h-3 w-24" />
+      </div>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className={cn("flex items-center gap-2 px-2", asList ? "h-11" : "h-8")}>
+          <Skeleton className="size-4 shrink-0 rounded-sm" />
+          <Skeleton className="h-3.5 w-3/5" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A settings page's own first paint: its title row, the tabs of its entry, then `children` or form rows. */
+function SettingsPageSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
+  const tabs = settingsTabsAt(useLocation().pathname);
+  return (
     <>
       <PanelTitleBlock />
       {tabs && <UnderlineTabsSkeleton count={tabs.length} />}
@@ -1013,55 +1025,133 @@ export function OverlayPanelSkeleton({ list, children }: { list?: boolean; child
         ))}
     </>
   );
+}
+
+/**
+ * A full-page settings frame (`SettingsFrame`) whose code is not loaded yet: its rail beside the
+ * page from `md` up, its phone bar, and the list of sections on a phone's index. `rails` are the
+ * groups' rows, in the rail's order; `children` is the page's own skeleton when the address names
+ * it, so its first paint already has the page's shape.
+ */
+function FrameSkeleton({
+  rails,
+  list,
+  wide,
+  children,
+}: {
+  rails: readonly number[];
+  /** The page is a list (the catalogue), not a settings column. */
+  list?: boolean;
+  wide?: boolean;
+  children?: ReactNode;
+}) {
+  const { pathname } = useLocation();
+  // A scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
+  const sectionList = !list && isSettingsIndex(pathname);
+  const page = <SettingsPageSkeleton list={list}>{children}</SettingsPageSkeleton>;
   return (
-    <>
-      <aside className="bg-sidebar border-sidebar-border flex w-56 shrink-0 flex-col gap-2 border-r p-3 max-md:hidden">
-        {Array.from({ length: 8 }, (_, i) => (
-          <Skeleton key={i} className="h-7 w-full" />
-        ))}
-      </aside>
-      <div className="min-w-0 flex-1 px-6 pb-6">
-        {/* `PanelLayout`'s band, clear of the close control's corner. On a phone it carries the
-            catalogue's kinds as chips, or the settings surface's name (the list's title, a page's
-            way back to it). */}
+    <div className="bg-background flex h-svh w-full">
+      <aside className={FRAME_RAIL_CLASS} aria-hidden>
         <div
           className={cn(
-            "-mx-6 flex items-center gap-1.5 overflow-hidden px-6 pr-14",
-            PANEL_BAR_HEIGHT,
+            "border-sidebar-border flex shrink-0 items-center border-b px-4",
+            FRAME_BAR_HEIGHT,
+          )}
+        >
+          <Skeleton className="h-4 w-16" />
+        </div>
+        <div className="px-4 pt-4 pb-1">
+          <Skeleton className="h-4 w-32" />
+        </div>
+        {rails.map((rows, i) => (
+          <RailGroupSkeleton key={i} rows={rows} />
+        ))}
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-2 border-b px-4 md:hidden",
+            FRAME_BAR_HEIGHT,
           )}
           aria-hidden
         >
-          {list ? (
-            CATALOGUE_KINDS.map((kind) => (
-              <Skeleton key={kind} className="h-8 w-24 shrink-0 rounded-full md:hidden" />
-            ))
-          ) : (
-            <Skeleton className="h-5 w-28 md:hidden" />
-          )}
+          <Skeleton className="h-5 w-28" />
         </div>
+        <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
+          {sectionList ? (
+            <>
+              <div className="-mx-3 -mt-3 md:hidden">
+                {rails.map((rows, i) => (
+                  <RailGroupSkeleton key={i} rows={rows} asList />
+                ))}
+              </div>
+              <div className={cn("max-md:hidden", !wide && SETTINGS_PAGE_WIDTH)}>{page}</div>
+            </>
+          ) : (
+            <div className={wide || list ? undefined : SETTINGS_PAGE_WIDTH}>{page}</div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+/** The Organization frame while its code loads: the catalogue's kinds, the settings, « Moi ici ». */
+export function OrganizationFrameSkeleton({
+  list,
+  children,
+}: {
+  /** The page is the catalogue. */
+  list?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <FrameSkeleton
+      rails={[
+        CATALOGUE_KINDS.length,
+        SETTINGS_RAIL_PLACEHOLDER.organization.rows,
+        SETTINGS_RAIL_PLACEHOLDER.me.rows,
+      ]}
+      list={list}
+    >
+      {children}
+    </FrameSkeleton>
+  );
+}
+
+/** The Account frame while its code loads. */
+export function AccountFrameSkeleton({ children }: { children?: ReactNode }) {
+  return <FrameSkeleton rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}>{children}</FrameSkeleton>;
+}
+
+/**
+ * The space's settings (`SettingsSecondaryLayout`) while their code loads: the secondary rail and
+ * the page, inside the Work frame's page area, which is already drawn.
+ */
+export function SpaceSettingsSkeleton({ children }: { children?: ReactNode }) {
+  const { pathname } = useLocation();
+  const sectionList = isSettingsIndex(pathname);
+  const rows = SETTINGS_RAIL_PLACEHOLDER.workspace.rows;
+  return (
+    <div className="flex min-w-0 flex-1 gap-6">
+      <aside className="border-border -ml-3 hidden w-52 shrink-0 border-r md:block" aria-hidden>
+        <RailGroupSkeleton rows={rows} />
+      </aside>
+      <div className="min-w-0 flex-1">
         {sectionList ? (
           <>
-            {/* The settings layout's list of sections: each group's rows, as its rail holds them. */}
-            <div className="-mt-3 md:hidden" aria-hidden>
-              {railGroups.map((group) => (
-                <div key={group.labelKey} className="py-3">
-                  <Skeleton className="mb-2 h-3 w-24" />
-                  {Array.from({ length: group.rows }, (_, i) => (
-                    <div key={i} className="flex h-11 items-center gap-3 px-2">
-                      <Skeleton className="size-4 shrink-0 rounded-sm" />
-                      <Skeleton className="h-3.5 w-3/5" />
-                    </div>
-                  ))}
-                </div>
-              ))}
+            <div className="-mx-3 -mt-3 md:hidden">
+              <RailGroupSkeleton rows={rows} asList />
             </div>
-            <div className="max-md:hidden">{page}</div>
+            <div className="max-md:hidden">
+              <SettingsPageSkeleton>{children}</SettingsPageSkeleton>
+            </div>
           </>
         ) : (
-          page
+          <SettingsPageSkeleton>{children}</SettingsPageSkeleton>
         )}
       </div>
-    </>
+    </div>
   );
 }
 

@@ -5,8 +5,9 @@ import { Calendar } from "lucide-react";
 import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { DataTable, type DataColumn } from "./data-table";
 import { EmptyState } from "./page-states";
-import { scheduleDetailPath } from "../lib/package-paths";
+import { scheduleRest } from "../lib/addresses";
 import { useSpaceLink } from "../hooks/use-current-space";
+import { useStudioPath } from "../hooks/use-scope";
 
 export function SchedulesTable({
   schedules,
@@ -27,6 +28,7 @@ export function SchedulesTable({
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
 
   return (
     <DataTable
@@ -39,7 +41,7 @@ export function SchedulesTable({
       error={error}
       empty={empty ?? <EmptyState message={t("schedules.empty")} icon={Calendar} compact />}
       rowKey={(schedule) => schedule.id}
-      rowHref={(schedule) => linkInSpace(scheduleDetailPath(schedule.id), schedule.spaceId)}
+      rowHref={(schedule) => linkInSpace(studio(scheduleRest(schedule.id)), schedule.spaceId)}
       rowLabel={(schedule) => schedule.name || t("schedule.unnamed", { ns: "agents" })}
     />
   );

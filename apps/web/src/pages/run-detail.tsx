@@ -50,6 +50,8 @@ import type { JournalOverviewFilter } from "../components/log-viewer";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
+import { useStudioPath } from "../hooks/use-scope";
+import { packageRest } from "../lib/addresses";
 
 /** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
 type RunLogEntry = components["schemas"]["RunLog"];
@@ -66,6 +68,7 @@ export function RunDetailPage() {
 function RunDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
   const listCrumb = usePackageListCrumb("agent");
+  const studio = useStudioPath();
   const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
   const packageId = `${scope}/${name}`;
   // Skip the agent detail fetch for inline shadow packages — the shadow is
@@ -271,7 +274,7 @@ function RunDetailBody() {
   // Where this run sits in the header trail: under its agent's runs, or under
   // the runs list for an inline run, which has no agent page.
   const trail = isInline
-    ? [{ label: t("runs.title"), href: "/runs" }]
+    ? [{ label: t("runs.title"), href: studio("runs") }]
     : [
         listCrumb,
         {
@@ -279,7 +282,7 @@ function RunDetailBody() {
           // loads; the id is the fallback for an agent with no name, never a
           // placeholder for one whose name is still on its way.
           label: agent?.display_name || knownAgentName || packageId,
-          href: `/agents/${packageId}#runs`,
+          href: `${studio(packageRest("agent", packageId))}#runs`,
         },
       ];
 

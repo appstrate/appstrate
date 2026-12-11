@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** `/` and the way back to it, for a role with and without the Studio. */
+/** An organization's home and the way back to it, for a role with and without the Studio. */
 
 import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
@@ -13,7 +13,8 @@ installFakeStorage({
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { DashboardRoute, HomePage } = await import("../home-page.tsx");
+const { DashboardRoute, OrgHomeRedirect } = await import("../home-page.tsx");
+const { useHome } = await import("../../hooks/use-can-reach.ts");
 const { NotFoundPage } = await import("../../components/route-gate.tsx");
 
 await i18nReady;
@@ -28,14 +29,26 @@ const inSpace = (node: ReactElement, permissions: string[], studio: boolean) =>
     queryClient: memberSpaceClient([testSpace("spc_a", permissions, "Atelier", { studio })]),
   });
 
-describe("HomePage", () => {
+/** Where the organization's home sends a role: `useHome`'s answer, which `OrgHomeRedirect` navigates to. */
+function homeOfRole(permissions: string[], studio: boolean): string | null {
+  let to: string | null = null;
+  function Probe() {
+    to = useHome().to;
+    return null;
+  }
+  inSpace(<Probe />, permissions, studio);
+  return to;
+}
+
+describe("OrgHomeRedirect", () => {
   it("sends a role without the Studio to the chat: no dashboard, no refusal", () => {
-    // `ToChat` draws no markup; the redirect itself is `homeOf`'s (lib/test/home-route.test.ts).
-    expect(inSpace(<HomePage />, ["chat:read"], false)).toBe("");
+    // `Navigate` draws no markup; the destination is `useHome`'s.
+    expect(inSpace(<OrgHomeRedirect />, ["chat:read"], false)).toBe("");
+    expect(homeOfRole(["chat:read"], false)).toBe("/o/acme/chat");
   });
 
   it("refuses a role with neither the Studio nor the chat", () => {
-    expect(inSpace(<HomePage />, [], false)).toContain(DENIED);
+    expect(inSpace(<OrgHomeRedirect />, [], false)).toContain(DENIED);
   });
 });
 
@@ -46,22 +59,14 @@ describe("DashboardRoute", () => {
 });
 
 describe("NotFoundPage", () => {
-  it("leads back to the chat where the reader may write there, Studio or not", () => {
-    const html = inSpace(<NotFoundPage />, ["chat:read", "chat:write", "mcp:read"], true);
-    expect(html).toContain('href="/chat"');
-    expect(html).toContain(">Chat<");
-  });
-
-  it("leads back to the dashboard where the Studio opens and the chat is read-only", () => {
-    const html = inSpace(<NotFoundPage />, ["chat:read"], true);
-    expect(html).toContain('href="/dashboard"');
-    expect(html).toContain("Dashboard");
-  });
-
-  it("leads a role without the Studio back to the chat, named so", () => {
-    const html = inSpace(<NotFoundPage />, ["chat:read"], false);
-    expect(html).toContain('href="/chat"');
-    expect(html).toContain(">Chat<");
-    expect(html).not.toContain("Dashboard");
+  // The way home is `/`: the organization's home then picks the chat or the Studio for the role.
+  it.each([
+    ["chat and Studio", ["chat:read", "chat:write", "mcp:read"], true],
+    ["Studio, read-only chat", ["chat:read"], true],
+    ["chat without the Studio", ["chat:read"], false],
+  ])("leads back to the root whatever the role (%s)", (_name, permissions, studio) => {
+    const html = inSpace(<NotFoundPage />, permissions, studio);
+    expect(html).toContain('href="/"');
+    expect(html).toContain("Retour à l'accueil");
   });
 });

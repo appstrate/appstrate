@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
-import { getCurrentOrgId } from "../stores/org-store";
-import { getCurrentSpaceId } from "../stores/space-store";
 import { getViewAsHeader } from "../stores/view-as-store";
+import { currentRequestScope } from "./request-scope";
 
 /**
  * The org/space/persona headers for hand-rolled fetches that bypass the typed
@@ -12,10 +11,10 @@ import { getViewAsHeader } from "../stores/view-as-store";
  */
 export function buildScopingHeaders(
   viewAs = getViewAsHeader(),
-  spaceId = getCurrentSpaceId(),
+  spaceId = currentRequestScope().spaceId,
 ): Record<string, string> {
   const headers: Record<string, string> = {};
-  const orgId = getCurrentOrgId();
+  const { orgId } = currentRequestScope();
   if (orgId) headers["X-Org-Id"] = orgId;
   if (spaceId) headers["X-Space-Id"] = spaceId;
   if (viewAs) headers[VIEW_AS_HEADER] = viewAs;
@@ -39,7 +38,7 @@ export function missingScopingHeaders(
 
 /**
  * The request options naming the space a typed-client request acts in (spread into the
- * options): none without `spaceId`, so the middleware scopes it to the working space.
+ * options): none without `spaceId`, so the middleware scopes it to the space the address names.
  */
 export function spaceHeader(spaceId?: string | null): { headers?: { "X-Space-Id": string } } {
   return spaceId ? { headers: { "X-Space-Id": spaceId } } : {};

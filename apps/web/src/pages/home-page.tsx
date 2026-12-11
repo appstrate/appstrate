@@ -1,46 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useEffectEvent } from "react";
-import { useLocation } from "react-router-dom";
+import { Navigate } from "react-router-dom";
+import { useStore } from "zustand";
 import { ChatPanelSkeleton, DashboardSkeleton } from "../components/loading-skeletons";
 import { NoAccessState } from "../components/route-gate";
 import { useHome, useStudioReach } from "../hooks/use-can-reach";
 import { useAppConfig } from "../hooks/use-app-config";
+import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
-import { useReplacePage } from "../lib/modal-route";
+import { ALL_SPACES, isSpaceId, orgHomePath, readAddress, studioPath } from "../lib/addresses";
+import { isSpaceEnterable } from "../lib/space-lists";
+import { useSpaces } from "../hooks/use-spaces";
+import { scopeMemoryStore } from "../stores/scope-memory-store";
 import { DashboardPage } from "./dashboard";
 
-/** `/`: sends the reader home (`useHome`), or refuses a role with nowhere to go. */
-export function HomePage() {
-  switch (useHome()) {
-    case "dashboard":
-      return <ToPage pathname="/dashboard" />;
-    case "chat":
-      return <ToPage pathname="/chat" />;
-    case "pending":
-      return <HomeSkeleton />;
-    case "denied":
-      return <NoAccessState />;
-  }
+/**
+ * `/`: the last organization the reader opened, else their first, opened at its home. `OrgGate`
+ * renders this only once the list holds at least one organization.
+ */
+export function RootRedirect() {
+  const { orgs } = useOrg();
+  const lastOrgId = useStore(scopeMemoryStore, (s) => s.lastOrgId);
+  const org = orgs.find((o) => o.id === lastOrgId) ?? orgs[0];
+  return org ? <Navigate to={orgHomePath(org.slug)} replace /> : null;
 }
 
-/** What `/` draws while the reader's home is still undecided: the chat, wherever the instance loads it. */
+/** `/o/:org`: sends the reader to the organization's home (`useHome`), or refuses a role with nowhere to go. */
+export function OrgHomeRedirect() {
+  const home = useHome();
+  const { data: spaces, isError } = useSpaces();
+  // The Studio's reach from here is judged across the spaces: wait for their listing.
+  if (!spaces && !isError) return <HomeSkeleton />;
+  if (home.to) {
+    // A remembered space the reader can no longer enter opens « Tous les espaces » instead.
+    const address = readAddress(home.to);
+    const stale =
+      address.frame === "studio" &&
+      isSpaceId(address.space) &&
+      !spaces?.some((space) => space.id === address.space && isSpaceEnterable(space));
+    const to = stale ? studioPath({ org: address.org, space: ALL_SPACES }) : home.to;
+    return <Navigate to={to} replace />;
+  }
+  return home.kind === "denied" ? <NoAccessState /> : <HomeSkeleton />;
+}
+
+/** What `/o/:org` draws while the reader's home is still undecided: the chat, wherever the instance loads it. */
 export function HomeSkeleton() {
   return useAppConfig().features.chat ? <ChatPanelSkeleton /> : <DashboardSkeleton />;
 }
 
-/** `/dashboard`: the Studio's dashboard, refused to a role without the Studio. */
+/** The Studio's dashboard, refused to a role without the Studio. */
 export function DashboardRoute() {
   const { ready } = usePermissions();
   if (useStudioReach()) return <DashboardPage />;
   return ready ? <NoAccessState /> : <DashboardSkeleton />;
-}
-
-/** Opens `pathname` in place of `/`, keeping its query and an overlay opened over it (a pasted settings link). */
-function ToPage({ pathname }: { pathname: string }) {
-  const { search } = useLocation();
-  const replacePage = useReplacePage();
-  const go = useEffectEvent(() => replacePage(pathname, search));
-  useEffect(() => go(), []);
-  return null;
 }

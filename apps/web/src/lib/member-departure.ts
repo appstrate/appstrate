@@ -2,6 +2,7 @@
 
 import type { operations } from "../api/schema";
 import { linkedSpacePath } from "./across-spaces";
+import { scheduleRest, studioPath, type StudioScope } from "./addresses";
 import { scheduleSettingsHref, type ScheduleSettingsSection } from "./schedule-options";
 
 export type DepartureImpactItem =
@@ -20,14 +21,16 @@ export function departureFixSection(
   return item.cause === "actor_left_org" ? "identity" : "connections";
 }
 
-/** Where the admin fixes an item: its schedule's settings, entering the schedule's space when it is another one. */
+/**
+ * Where the admin fixes an item: its schedule's settings, opened in the schedule's own space.
+ * `scope` is the page's (the organization's slug, the space it stands in).
+ */
 export function departureFixHref(
   item: Pick<DepartureImpactItem, "id" | "cause" | "lost_integrations" | "space">,
-  currentSpaceId: string | null,
+  scope: StudioScope,
 ): string {
   return linkedSpacePath(
-    scheduleSettingsHref(item.id, departureFixSection(item)),
+    scheduleSettingsHref(studioPath(scope, scheduleRest(item.id)), departureFixSection(item)),
     item.space.id,
-    currentSpaceId,
   );
 }

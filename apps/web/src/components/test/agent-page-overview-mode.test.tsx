@@ -12,6 +12,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AgentDetail } from "@appstrate/shared-types";
+import { ALL_SPACES, studioPath, type StudioRest } from "../../lib/addresses.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -34,7 +35,8 @@ afterAll(() => {
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { $api } = await import("../../api/client.ts");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../test/space-context.ts");
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
 const { ACROSS_SPACES, paginatedRunsKeys, persistenceKeys } =
   await import("../../lib/query-keys.ts");
@@ -96,13 +98,12 @@ function renderIn(
   overview: boolean,
   node: React.ReactElement,
   seed: (qc: QueryClient) => void = () => {},
-  { picked, initialEntries }: { picked?: string; initialEntries?: string[] } = {},
+  { picked, rest }: { picked?: string; rest?: StudioRest } = {},
 ) {
-  // Without an address the page is "/": Studio is the page's space unless another is picked.
-  const pageSpace =
-    picked || !initialEntries
-      ? { pathname: initialEntries?.[0] ?? "/", spaceId: picked ?? "spc_b" }
-      : undefined;
+  // Without an address of its own the page is the dashboard: Studio is the page's space unless
+  // another is picked.
+  const pathname = studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }, rest);
+  const pageSpace = picked || !rest ? { pathname, spaceId: picked ?? "spc_b" } : undefined;
   const qc = memberSpaceClient(SPACES);
   qc.setQueryData(
     $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
@@ -110,7 +111,7 @@ function renderIn(
     LIBRARY,
   );
   seed(qc);
-  return renderInSpace(node, { overview, queryClient: qc, initialEntries, pageSpace });
+  return renderInSpace(node, { overview, queryClient: qc, rest, pageSpace });
 }
 
 const NONE = { offered: false };
@@ -473,7 +474,7 @@ describe("« Lancer » in the mode", () => {
           detailKey("spc_a"),
           reporter({ space_ids: spaceIds, read_space_ids: spaceIds }),
         ),
-      { initialEntries: ["/agents/@acme/reporter"], picked },
+      { rest: "agents/@acme/reporter", picked },
     );
 
   it("reads plain « Lancer », its space picked in the split button's right half", () => {

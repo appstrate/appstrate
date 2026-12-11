@@ -10,7 +10,6 @@ import { Eye } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { cn } from "@appstrate/ui/cn";
 import { VIEW_AS_REFUSAL_CODES } from "@appstrate/core/permissions";
 import {
   exitViewAs,
@@ -24,28 +23,23 @@ import { isSpaceEnterable } from "../lib/space-lists";
 import { roleI18nKey } from "../hooks/use-permissions";
 import { spaceRoleLabel } from "../hooks/use-roles";
 import { useSpaces } from "../hooks/use-spaces";
-import { useOverlayPath } from "../lib/modal-route";
 
 /**
  * The preview's only visible state and its only exit, mounted once in the app frame.
  * Not dismissible: hiding it would leave an admin acting under a downgraded authority.
- *
- * An open overlay is a modal that makes the frame's banner inert, so the overlay carries
- * its own (`inOverlay`) and the frame's steps aside: exactly one banner, always reachable.
  *
  * It says what holds WHERE THE USER IS: in the persona's space both roles; elsewhere only
  * the org role (an implicit member gets that space's default role, `resolveSpaceRole`; a
  * guest nothing). It also states the one boundary: a persona RESTRICTS the caller without
  * replacing them (`apps/api/src/lib/view-as.ts`), so `runs:read` still means "mine".
  */
-export function ViewAsBanner({ inOverlay = false }: { inOverlay?: boolean } = {}) {
+export function ViewAsBanner() {
   const { t } = useTranslation(["common", "settings"]);
   const persona = useViewAs();
   const stopped = useViewAsStopped();
   const orgId = useCurrentOrgId();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces, isPending: spacesPending } = useSpaces();
-  const overlayOpen = useOverlayPath() !== null;
   const { switchSpace } = useSpaceSwitcher();
   const navigate = useNavigate();
 
@@ -63,7 +57,6 @@ export function ViewAsBanner({ inOverlay = false }: { inOverlay?: boolean } = {}
 
   // A persona applies in ONE organization; elsewhere the caller is themselves.
   if (!persona || persona.orgId !== orgId) return null;
-  if (overlayOpen !== inOverlay) return null;
 
   const inPersonaSpace = !!persona.space && currentSpaceId === persona.space.spaceId;
   const key = inPersonaSpace ? "viewAs.bannerSpace" : "viewAs.banner";
@@ -86,11 +79,7 @@ export function ViewAsBanner({ inOverlay = false }: { inOverlay?: boolean } = {}
       variant="warning"
       icon={Eye}
       data-testid="view-as-banner"
-      className={cn(
-        "shrink-0 rounded-none border-x-0 border-t-0 py-2",
-        // In an overlay the band runs under the dialog's close button.
-        inOverlay && "pr-14",
-      )}
+      className="shrink-0 rounded-none border-x-0 border-t-0 py-2"
       action={
         <Button variant="outline" size="sm" onClick={exit}>
           {t("viewAs.exit")}

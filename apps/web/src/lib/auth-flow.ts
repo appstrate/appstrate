@@ -3,6 +3,7 @@
 /** Decisions of the built-in (non-OIDC) auth screens, as pure functions. */
 
 import { hasVerificationLinkError } from "./auth-errors";
+import { accountPath } from "./addresses";
 
 /** Where a signed-out visitor lands outside the auth routes; a failed verification link says so. */
 export function signedOutDestination(search: string): string {
@@ -15,8 +16,8 @@ export function emailWasChanged(requested: string, sessionEmail: string | undefi
   return sessionEmail === requested.trim().toLowerCase();
 }
 
-/** The route rendering the form (`/preferences` redirects there and drops the query). Carries no address, so a crafted link prints none. */
-export const EMAIL_CHANGE_CALLBACK_URL = "/preferences/general?email_change=1";
+/** The route rendering the form (`/account` redirects there and drops the query). Carries no address, so a crafted link prints none. */
+export const EMAIL_CHANGE_CALLBACK_URL = `${accountPath("general")}?email_change=1`;
 
 export function emailChangeLanding(search: string): "failed" | "refused" | "accepted" | null {
   const params = new URLSearchParams(search);

@@ -12,7 +12,7 @@ import { useMyConnections } from "../../hooks/use-me-connections";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { connectionsInSpaces } from "../../lib/connection-count";
 import { authMethodLabel } from "../../lib/integration-presentation";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { integrationSettingsHref } from "../../lib/settings-section-href";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { DetailSectionCard } from "../detail-section-card";
@@ -20,6 +20,7 @@ import { SkeletonLine } from "../skeleton-line";
 import { OperationalStat } from "../operational-stat";
 import { isUsableToolStatus } from "../../lib/integration-tool-policy";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card";
+import { useStudioPath } from "../../hooks/use-scope";
 
 export function IntegrationOverview({
   packageId,
@@ -45,6 +46,7 @@ export function IntegrationOverview({
   // opening in its own: those of another space would answer 404 here.
   const { on } = useOverviewMode();
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
   const { data: spaceAgents, isLoading: agentsLoading } = useAgents({ spanning: on });
   const agents = dependentIds && spaceAgents?.filter((agent) => dependentIds.includes(agent.id));
   const previewAgent = agents?.[0];
@@ -201,7 +203,7 @@ export function IntegrationOverview({
                 previewAgent
                   ? {
                       to: linkInSpace(
-                        packageDetailPath("agent", previewAgent.id),
+                        studio(packageRest("agent", previewAgent.id)),
                         previewAgent.space_ids,
                       ),
                     }

@@ -6,7 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../../api/client.ts";
 import { ApiError } from "../../../api/errors.ts";
 import { OrgSettingsMyAccessPage, SpaceRights } from "../my-access.tsx";
-import { orgStore } from "../../../stores/org-store.ts";
+import { orgSlugStore } from "../../../lib/request-scope.ts";
 import { render } from "../../../test/render.tsx";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -103,14 +103,13 @@ function seeded(
   return queryClient;
 }
 
-/** `node` rendered in `org` (the server render reads the org store's initial state). */
+/** `node` rendered at `org`'s « Moi ici » address (the server render reads the slug store's initial state). */
 function renderIn(org: Org, node: ReactElement, queryClient: QueryClient) {
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { [org.slug]: org.id },
   });
   try {
-    return render(node, { queryClient });
+    return render(node, { queryClient, initialEntries: [`/o/${org.slug}/me/access`] });
   } finally {
     orgSnapshot.mockRestore();
   }

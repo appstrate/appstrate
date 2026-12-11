@@ -37,7 +37,7 @@ afterAll(() => {
 
 const { OnboardingDoneStep } = await import("../done-step.tsx");
 const { OnboardingModelStep } = await import("../model-step.tsx");
-const { orgStore } = await import("../../../stores/org-store.ts");
+const { orgSlugStore } = await import("../../../lib/request-scope.ts");
 const { render } = await import("../../../test/render.tsx");
 const i18nModule = await import("../../../i18n.ts");
 const settingsFr = (await import("../../../locales/fr/settings.json")).default;
@@ -65,12 +65,10 @@ function page(node: React.ReactElement): string {
     createdAt: "2026-09-05T00:00:00Z",
   };
   qc.setQueryData(["orgs"], [org]);
-  const spy = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
+  const spy = spyOn(orgSlugStore, "getInitialState").mockReturnValue({ ids: { onb: ORG_ID } });
   try {
-    return render(node, { queryClient: qc });
+    // The organization is read from the address (`/o/<slug>`); see the report on `/onboarding/*`.
+    return render(node, { queryClient: qc, initialEntries: ["/o/onb/onboarding"] });
   } finally {
     spy.mockRestore();
   }

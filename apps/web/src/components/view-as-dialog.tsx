@@ -19,7 +19,6 @@ import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space"
 import { spaceLabel } from "../lib/space-label";
 import { useSpaces } from "../hooks/use-spaces";
 import { useSpaceRoleOptions } from "../hooks/use-roles";
-import { useCloseOverlay } from "../lib/modal-route";
 import { enterViewAs, toViewAsPersona } from "../stores/view-as-store";
 import { viewAsRefusalCode } from "../lib/view-as-refusal";
 import {
@@ -57,7 +56,6 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
   const { data: allSpaces } = useSpaces();
   const spaces = allSpaces?.filter((s) => !s.personal);
   const navigate = useNavigate();
-  const closeOverlay = useCloseOverlay();
 
   const [orgRole, setOrgRole] = useState<ViewAsOrgRole>(
     preset?.kind === "org" ? preset.role : "member",
@@ -125,7 +123,6 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
         if (space && roleOption) switchSpace(space.id);
         close();
         if (moves) navigate("/", { replace: true });
-        else closeOverlay();
       });
     } catch (err) {
       if (abandoned.current) return;

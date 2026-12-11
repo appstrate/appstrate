@@ -87,6 +87,8 @@ import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useOverviewMode } from "../hooks/use-overview-mode";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useStudioPath } from "../hooks/use-scope";
+import { isSpaceId } from "../lib/addresses";
 import {
   integrationSettingsHref,
   isPackageCommonSection,
@@ -442,8 +444,14 @@ export function IntegrationDetailPage() {
     void navigate({ search: params.toString(), hash: "connections" });
   };
   const canReach = useCanReach();
+  // The wizard creates in one space: the acting one under « Tous les espaces ».
+  const studio = useStudioPath();
+  const wizardAddress = studio(
+    "integrations/new/mcp",
+    isSpaceId(workingSpaceId) ? workingSpaceId : undefined,
+  );
   // In « Tous les espaces » the list spans the reader's spaces: some space opening it suffices.
-  const canBrowseIntegrations = useSpacesFor({ route: "/integrations" }).offered;
+  const canBrowseIntegrations = useSpacesFor({ route: "/o/:org/s/:space/integrations" }).offered;
   // Adding a connection is the working space's act, where the integration is active: one flow for
   // the header's action and the empty list's.
   const addsConnections = connectionsFromWorkingSpace && !!detail?.active;
@@ -469,7 +477,7 @@ export function IntegrationDetailPage() {
         hint={t("integration.notInSpace.hint")}
       >
         {canBrowseIntegrations && (
-          <Button variant="outline" render={<Link to="/integrations" />}>
+          <Button variant="outline" render={<Link to={studio("integrations")} />}>
             {overview ? t("integration.notInSpace.backAcross") : t("integration.notInSpace.back")}
           </Button>
         )}
@@ -553,14 +561,18 @@ export function IntegrationDetailPage() {
         // Unread, a package is not yet known to be unpublished.
         published: pkgLoading || (pkg?.version_count ?? 0) > 0,
         homeWritable: !!homeWritable,
-        canOpenWizard: canReach("/integrations/new/mcp"),
+        canOpenWizard: canReach(wizardAddress),
       }) && (
         <Alert
           variant="info"
           className="mb-4"
           data-testid="integration-wizard-finish"
           action={
-            <Button variant="outline" size="sm" render={<Link to={wizardResumePath(packageId)} />}>
+            <Button
+              variant="outline"
+              size="sm"
+              render={<Link to={wizardResumePath(wizardAddress, packageId)} />}
+            >
               {t("integrationWizard.finish.action", { ns: "agents" })}
             </Button>
           }

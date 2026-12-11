@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n";
 import {
   blamesRole,
-  MY_ACCESS_PATH,
   myAccessPath,
   needPermissions,
   roleRefusalText,
@@ -34,10 +33,9 @@ const facts = (over: Partial<RoleRefusalFacts>): RoleRefusalFacts => ({
 
 describe("« Mon accès » from a refusal", () => {
   it("opens the refusing space's rights, or the bare page when no space is named", () => {
-    expect(MY_ACCESS_PATH).toBe("/org-settings/my-access");
-    expect(myAccessPath("spc_default")).toBe("/org-settings/my-access?spaceRights=spc_default");
-    expect(myAccessPath("spc a&b")).toBe("/org-settings/my-access?spaceRights=spc+a%26b");
-    expect(myAccessPath(null)).toBe("/org-settings/my-access");
+    expect(myAccessPath("acme", "spc_default")).toBe("/o/acme/me/access?spaceRights=spc_default");
+    expect(myAccessPath("acme", "spc a&b")).toBe("/o/acme/me/access?spaceRights=spc+a%26b");
+    expect(myAccessPath("acme", null)).toBe("/o/acme/me/access");
   });
 
   it("is where a refusal of a known role points, in the working space or another one", () => {
@@ -203,15 +201,22 @@ describe("roleRefusesIn: why a deed is greyed in the page's space", () => {
   });
 
   it("is the role for a route the role does not open, not for one absent from the space", () => {
-    expect(roleRefusesIn(space([]), { route: "/schedules" }, undefined, NONE)).toBe(true);
-    expect(roleRefusesIn(space(["schedules:read"]), { route: "/schedules" }, undefined, NONE)).toBe(
-      false,
+    expect(roleRefusesIn(space([]), { route: "/o/:org/s/:space/schedules" }, undefined, NONE)).toBe(
+      true,
     );
+    expect(
+      roleRefusesIn(
+        space(["schedules:read"]),
+        { route: "/o/:org/s/:space/schedules" },
+        undefined,
+        NONE,
+      ),
+    ).toBe(false);
     // A team-space-only route does not exist in a personal space: not the role.
     expect(
       roleRefusesIn(
         space([], { personal: true }),
-        { route: "/workspace-settings/members" },
+        { route: "/o/:org/s/:space/settings/members" },
         undefined,
         NONE,
       ),
@@ -222,6 +227,6 @@ describe("roleRefusesIn: why a deed is greyed in the page's space", () => {
 describe("needPermissions", () => {
   it("is the permission, or the route's own", () => {
     expect(needPermissions({ permission: "agents:run" })).toEqual(["agents:run"]);
-    expect(needPermissions({ route: "/schedules" })).toEqual(["schedules:read"]);
+    expect(needPermissions({ route: "/o/:org/s/:space/schedules" })).toEqual(["schedules:read"]);
   });
 });

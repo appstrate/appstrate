@@ -12,7 +12,7 @@ import { RunStatusBadge, MetaBadge } from "./status-badge";
 import { CountBadge } from "./count-badge";
 import { PackageIcon } from "./package-icon";
 import { RunAgentButton } from "./run-agent-button";
-import { packageDetailPath } from "../lib/package-paths";
+import { packageRest } from "../lib/addresses";
 import type { CardItem } from "../lib/package-card-item";
 import { useSharedFromText } from "../hooks/use-shared-from-text";
 import { PackageSharedFrom } from "./package-shared-from";
@@ -22,6 +22,7 @@ import {
   IntegrationLogoStack,
   IntegrationLogoStackSkeleton,
 } from "@appstrate/ui/components/integration-logo-stack";
+import { useStudioPath } from "../hooks/use-scope";
 
 /**
  * A package as a card, the same on every surface (the dashboard, the index
@@ -78,6 +79,7 @@ export function PackageCard({
   const { t } = useTranslation(["agents", "settings", "common"]);
   const sharedFrom = useSharedFromText(homeSpaceId, source === "system");
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
   // The focus ring is drawn on the stretched overlay, i.e. around the whole
   // card: on the title itself `truncate` would clip it.
   const titleClass =
@@ -110,7 +112,7 @@ export function PackageCard({
                   </button>
                 ) : (
                   <Link
-                    to={linkInSpace(packageDetailPath(type, id), spaceIds)}
+                    to={linkInSpace(studio(packageRest(type, id)), spaceIds)}
                     className={titleClass}
                   >
                     {displayName}

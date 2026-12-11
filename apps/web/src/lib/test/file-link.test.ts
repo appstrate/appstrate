@@ -6,7 +6,6 @@ import {
   fileReaderPath,
   fileReaderUrl,
   otherSpaceFileContext,
-  readerContext,
 } from "../file-link.ts";
 
 const CONTEXT = { orgId: "org_1", spaceId: "spc_1" };
@@ -18,8 +17,13 @@ describe("reader link", () => {
     else Reflect.deleteProperty(globalThis, "window");
   });
 
-  it("names the file, its organization and its space", () => {
-    expect(fileReaderPath("file_1", CONTEXT)).toBe("/files/file_1?org=org_1&space=spc_1");
+  it("is the file's Studio address in the scope given", () => {
+    expect(fileReaderPath({ org: "acme", space: "spc_1" }, "file_1")).toBe(
+      "/o/acme/s/spc_1/files/file_1",
+    );
+    expect(fileReaderPath({ org: "acme", space: "all" }, "file_1")).toBe(
+      "/o/acme/s/all/files/file_1",
+    );
   });
 
   it("is absolute on the app's origin when copied", () => {
@@ -27,21 +31,9 @@ describe("reader link", () => {
       configurable: true,
       value: { location: { origin: "https://app.example" } },
     });
-    expect(fileReaderUrl("file_1", CONTEXT)).toBe(
-      "https://app.example/files/file_1?org=org_1&space=spc_1",
+    expect(fileReaderUrl({ org: "acme", space: "spc_1" }, "file_1")).toBe(
+      "https://app.example/o/acme/s/spc_1/files/file_1",
     );
-  });
-
-  it("reads back the context it wrote", () => {
-    const [, query] = fileReaderPath("file_1", CONTEXT).split("?");
-    expect(readerContext(new URLSearchParams(query))).toEqual(CONTEXT);
-  });
-
-  it("names no context unless both halves are there", () => {
-    expect(readerContext(new URLSearchParams(""))).toBeUndefined();
-    expect(readerContext(new URLSearchParams("org=org_1"))).toBeUndefined();
-    expect(readerContext(new URLSearchParams("space=spc_1"))).toBeUndefined();
-    expect(readerContext(new URLSearchParams("org=&space=spc_1"))).toBeUndefined();
   });
 
   it("reads a file of another space in its own, never one of the current space", () => {

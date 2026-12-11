@@ -21,12 +21,11 @@ export function useContextNames() {
   const currentSpaceId = useCurrentSpaceId();
   const overview = useOverviewMode();
   const currentSpace = overview.on ? null : (spaces?.find((s) => s.id === currentSpaceId) ?? null);
-  const contextLabel =
-    overview.on || (!overview.known && overview.chosen)
-      ? t("overview.title")
-      : currentSpace
-        ? spaceLabel(currentSpace, t)
-        : undefined;
+  const contextLabel = overview.on
+    ? t("overview.title")
+    : currentSpace
+      ? spaceLabel(currentSpace, t)
+      : undefined;
   return {
     currentSpace,
     overview: overview.on,

@@ -100,7 +100,8 @@ function settings(
   return renderInSpace(<Settings spaceIds={spaceIds} active={active} />, {
     overview,
     queryClient,
-    initialEntries: ["/integrations/@acme/crm?integrationSettings=authentication#settings"],
+    rest: "integrations/@acme/crm",
+    search: "?integrationSettings=authentication#settings",
   });
 }
 
@@ -186,7 +187,8 @@ describe("an integration's tool review", () => {
     return renderInSpace(<Settings spaceIds={spaceIds} active={active} remote />, {
       overview,
       queryClient,
-      initialEntries: ["/integrations/@acme/crm?integrationSettings=tools#settings"],
+      rest: "integrations/@acme/crm",
+      search: "?integrationSettings=tools#settings",
     });
   }
 

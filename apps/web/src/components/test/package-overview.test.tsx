@@ -82,7 +82,7 @@ function render(
     {
       overview,
       queryClient,
-      initialEntries: ["/skills/@acme/rapprochement"],
+      rest: "skills/@acme/rapprochement",
     },
   );
 }

@@ -5,10 +5,12 @@ import { usePermissions, useRowSpaceGrants } from "./use-permissions";
 import { useAppConfig } from "./use-app-config";
 import { useOverviewMode } from "./use-overview-mode";
 import { useSpaces } from "./use-spaces";
-import { useSpaceLink } from "./use-current-space";
+import { useCurrentSpaceId, useSpaceLink } from "./use-current-space";
+import { useAddress, useChatPath, useStudioPath } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import { homeOf } from "../lib/home-route";
+import { ALL_SPACES, readAddress } from "../lib/addresses";
+import { homeOf, type Home } from "../lib/home-route";
 import { grantedInSomeActingSpace, spacesWhere, spanningRouteVerdict } from "../lib/space-lists";
 
 /**
@@ -22,78 +24,93 @@ export function useRouteVerdict() {
   const { on } = useOverviewMode();
   const { data: spaces } = useSpaces();
   return useCallback(
-    (path: RoutePath) => {
+    /** `across`: judged as « Tous les espaces » whatever the page's scope (a link to `/s/all`). */
+    (path: RoutePath, across = on) => {
       const own = routeVerdict(path, can, showsStudio, features, inPersonalSpace);
-      return (own !== "absent" && spanningRouteVerdict(path, spaces, on)) || own;
+      return (own !== "absent" && spanningRouteVerdict(path, spaces, across)) || own;
     },
     [on, spaces, can, showsStudio, features, inPersonalSpace],
   );
 }
 
 /**
- * Whether a link to `target` — a declared route or a concrete URL — lands on a
- * page `RouteGate` opens. A URL outside every declaration is not gated here.
+ * Whether a link to `target` — a declared route or a concrete address — lands on a page
+ * `RouteGate` opens. A Studio address naming a space other than the working one is judged in that
+ * space (its grants, its Studio display), as the page opens there; `all` and every other address
+ * are the working verdict's. An address outside every declaration is not gated here.
  */
 export function useCanReach(): (target: string) => boolean {
   const verdict = useRouteVerdict();
+  const grants = useRowSpaceGrants();
+  const workingSpaceId = useCurrentSpaceId();
+  const { features } = useAppConfig();
+  const { data: spaces } = useSpaces();
   return useCallback(
     (target: string) => {
       const route = routeOf(target);
-      return !route || verdict(route) === "granted";
+      if (!route) return true;
+      const address = readAddress(target.split(/[?#]/, 1)[0]!);
+      if (address.frame === "studio" && address.space === ALL_SPACES) {
+        return verdict(route, true) === "granted";
+      }
+      if (address.frame !== "studio") return verdict(route) === "granted";
+      if (address.space === workingSpaceId) return verdict(route, false) === "granted";
+      const space = spaces?.find((s) => s.id === address.space);
+      if (!space) return false;
+      const gate = (permission: string) => grants(address.space, permission);
+      return routeVerdict(route, gate, space.shows_studio, features, space.personal) === "granted";
     },
-    [verdict],
+    [verdict, grants, workingSpaceId, features, spaces],
   );
 }
 
 /**
  * {@link useCanReach} judged in a row's space rather than the working one: what a link of a list
- * spanning spaces opens once it has entered the row's space (`?enterSpace=`). A row of no space
- * is judged by {@link useCanReach}.
+ * spanning spaces opens once retargeted to the row's space (`linkedSpacePath`). A row of no space
+ * is judged as is.
  */
 export function useCanReachInSpace(): (target: string, spaceId: string | undefined) => boolean {
   const canReach = useCanReach();
-  const grants = useRowSpaceGrants();
-  const { features } = useAppConfig();
-  const { data: spaces } = useSpaces();
+  const spaceLink = useSpaceLink();
   return useCallback(
-    (target: string, spaceId: string | undefined) => {
-      const route = routeOf(target);
-      if (!route || !spaceId) return canReach(target);
-      const space = spaces?.find((s) => s.id === spaceId);
-      if (!space) return false;
-      const gate = (permission: string) => grants(spaceId, permission);
-      return routeVerdict(route, gate, space.shows_studio, features, space.personal) === "granted";
-    },
-    [canReach, grants, features, spaces],
+    (target, spaceId) => canReach(spaceLink(target, spaceId)),
+    [canReach, spaceLink],
   );
 }
 
 /**
- * The link to `path` in a row's space, entering it when it is not the working one, or `undefined`
- * where the page does not open for the reader: judged in the row's space, or in « Tous les
- * espaces » where some space admits it.
+ * The link to `address` (a Studio address) in a row's space, or `undefined` where the page does not
+ * open for the reader: judged in the row's space, or in « Tous les espaces » where some space
+ * admits it (a resource page stays under `all`).
  */
 export function useReachableSpaceLink(): (
-  path: string,
+  address: string,
   spaceId: string | undefined,
 ) => string | undefined {
   const spaceLink = useSpaceLink();
   const canReach = useCanReach();
-  const canReachInSpace = useCanReachInSpace();
-  const { on } = useOverviewMode();
   return useCallback(
-    (path, spaceId) =>
-      (on ? canReach(path) : canReachInSpace(path, spaceId)) ? spaceLink(path, spaceId) : undefined,
-    [on, canReach, canReachInSpace, spaceLink],
+    (address, spaceId) => {
+      const link = spaceLink(address, spaceId);
+      return canReach(link) ? link : undefined;
+    },
+    [spaceLink, canReach],
   );
 }
 
-/** Whether the reader reaches the Studio: in the working space, or in « Tous les espaces » in some space. */
+/**
+ * Whether the reader reaches the Studio: in the space the page acts in, or, in « Tous les espaces »
+ * and from the Organization frame (no space), in some space.
+ */
 export function useStudioReach(): boolean {
   const { showsStudio } = usePermissions();
   const { on } = useOverviewMode();
+  const address = useAddress();
+  const across = on || address.frame === "organization";
   const { data: spaces } = useSpaces();
-  return showsStudio || (on && spacesWhere(spaces, (_can, space) => space.shows_studio).length > 0);
+  return (
+    showsStudio || (across && spacesWhere(spaces, (_can, space) => space.shows_studio).length > 0)
+  );
 }
 
 /** Whether the reach verdicts are answers yet: until the permission set loads every one reads as refused. */
@@ -102,19 +119,24 @@ export function useReachReady(): boolean {
 }
 
 /**
- * What `/` shows the reader (`homeOf`): the chat where it opens, for a role with the Studio only
- * where it may also write there (a read-only chat only rereads past sessions), judged across the
- * acting spaces once their listing answers; else the dashboard, a refusal, or pending.
+ * Where an organization's home (`/o/<org>`) sends the reader (`homeOf`): the chat where it opens,
+ * for a role with the Studio only where it may also write there (a read-only chat only rereads
+ * past sessions), judged across the acting spaces once their listing answers; else the Studio at
+ * the reader's last scope; else a refusal, or `pending` while the grants are unknown. `to` is the
+ * address of `chat` and `studio`.
  */
-export function useHome() {
+export function useHome(): { kind: Home; to: string | null } {
   const { ready } = usePermissions();
   const { data: spaces, isPending } = useSpaces();
   const studio = useStudioReach();
-  const reachable = useCanReach()("/chat");
+  const toChat = useChatPath()();
+  const toStudio = useStudioPath()();
+  const reachable = useCanReach()(toChat);
   // The listing also decides the Studio in « Tous les espaces »: wait for it.
   const chat =
     reachable && isPending
       ? undefined
       : reachable && (!studio || grantedInSomeActingSpace(spaces, "chat:write"));
-  return homeOf({ ready, studio, chat });
+  const kind = homeOf({ ready, studio, chat });
+  return { kind, to: kind === "chat" ? toChat : kind === "studio" ? toStudio : null };
 }

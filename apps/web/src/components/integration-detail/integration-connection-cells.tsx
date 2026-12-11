@@ -52,9 +52,10 @@ import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
+import { useStudioPath } from "../../hooks/use-scope";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for
@@ -271,6 +272,7 @@ export function ConnectionActionsCell({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
+  const studio = useStudioPath();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
@@ -397,11 +399,11 @@ export function ConnectionActionsCell({
           </DropdownMenuLabel>
         )}
         {(isOwn ? pinningAgents : [])
-          .filter((agent) => canReach(packageDetailPath("agent", agent.id)))
+          .filter((agent) => canReach(studio(packageRest("agent", agent.id))))
           .map((agent) => (
             <DropdownMenuLinkItem
               key={agent.id}
-              render={<Link to={packageDetailPath("agent", agent.id)} />}
+              render={<Link to={studio(packageRest("agent", agent.id))} />}
             >
               <Bot />
               {agent.name}

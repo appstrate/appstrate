@@ -10,7 +10,7 @@ import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
 import { packageOwner } from "../lib/package-owner";
-import { getCurrentOrgId } from "../stores/org-store";
+import { scopeOfAddress } from "../lib/request-scope";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
 
@@ -67,11 +67,14 @@ export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
  * boot org list still names the remembered org (a removed caller would open the app on a 403).
  * A failure is not cached; `useSpaces` refetches on mount.
  */
-export function primeSpaceList(orgs: Promise<readonly { id: string }[]>): void {
+export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {
   orgs.then(
     (list) => {
-      const orgId = getCurrentOrgId();
-      if (!orgId || !list.some((org) => org.id === orgId)) return;
+      const { orgId } = scopeOfAddress(
+        window.location.pathname,
+        (slug) => list.find((org) => org.slug === slug)?.id ?? null,
+      );
+      if (!orgId) return;
       void queryClient.prefetchQuery(
         $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId))),
       );

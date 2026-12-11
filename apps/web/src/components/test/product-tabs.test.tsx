@@ -75,25 +75,31 @@ describe("the products toggle", () => {
         },
       });
     const chatter = OTHER_ACTING;
-    expect(tabs(false, chatter)).toContain('href="/chat"');
+    expect(tabs(false, chatter)).toContain('href="/o/acme/chat"');
     // The chat leads the row; the Studio follows, on its dashboard.
     const row = tabs(false, chatter);
-    expect(row.indexOf('href="/chat"')).toBeLessThan(row.indexOf('href="/dashboard"'));
+    expect(row.indexOf('href="/o/acme/chat"')).toBeLessThan(
+      row.indexOf('href="/o/acme/s/spc_a/dashboard"'),
+    );
     // A thumb: the toggle is 40 px tall below md.
     expect(tabs(false, chatter)).toContain("desktop-pointer:h-7");
-    expect(tabs(true, chatter)).toContain('href="/chat"');
+    expect(tabs(true, chatter)).toContain('href="/o/acme/chat"');
     // The working space opens no chat: offered in either mode, another space opens it and acts.
-    expect(tabs(true, ["runs:read"])).toContain('href="/chat"');
-    expect(tabs(false, ["runs:read"])).toContain('href="/chat"');
+    expect(tabs(true, ["runs:read"])).toContain('href="/o/acme/chat"');
+    expect(tabs(false, ["runs:read"])).toContain('href="/o/acme/chat"');
     // Another space opens the chat but the chat cannot act in it (no `mcp:read`): nothing to write.
     const readOnlyElsewhere = ["runs:read", "chat:read", "chat:write"];
-    expect(tabs(false, ["runs:read"], false, readOnlyElsewhere)).not.toContain('href="/chat"');
-    expect(tabs(true, ["runs:read"], false, readOnlyElsewhere)).not.toContain('href="/chat"');
+    expect(tabs(false, ["runs:read"], false, readOnlyElsewhere)).not.toContain(
+      'href="/o/acme/chat"',
+    );
+    expect(tabs(true, ["runs:read"], false, readOnlyElsewhere)).not.toContain(
+      'href="/o/acme/chat"',
+    );
 
     // In the mode the chat opens as it is (no space to ask), and its badge counts the
     // overview's list: three unread, which the selected space's filter never sees.
     const inMode = tabs(true, chatter, true);
-    expect(inMode).toContain('href="/chat"');
+    expect(inMode).toContain('href="/o/acme/chat"');
     expect(inMode).toContain('aria-label="3 conversations non lues"');
     // Out of the mode it counts the selected space's list: one.
     const outOfMode = tabs(false, chatter, true);

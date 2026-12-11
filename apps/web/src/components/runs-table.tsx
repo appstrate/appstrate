@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { DataTable, type DataColumn } from "./data-table";
-import { runDetailPath } from "../lib/package-paths";
+import { runRest } from "../lib/addresses";
 import { useSpaceLink } from "../hooks/use-current-space";
+import { useStudioPath } from "../hooks/use-scope";
 
 export function RunsTable({
   runs,
@@ -33,6 +34,7 @@ export function RunsTable({
 }) {
   const { t } = useTranslation(["agents"]);
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
 
   return (
     <DataTable
@@ -54,7 +56,7 @@ export function RunsTable({
       rowHref={(run) =>
         run.packageId == null
           ? undefined
-          : linkInSpace(runDetailPath(run.packageId, run.id), run.spaceId)
+          : linkInSpace(studio(runRest(run.packageId, run.id)), run.spaceId)
       }
       rowLabel={(run) =>
         t("runs.rowLabel", { number: run.runNumber ?? "?", agent: agentName(run) })

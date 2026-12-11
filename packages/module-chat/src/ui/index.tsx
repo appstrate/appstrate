@@ -229,8 +229,10 @@ export interface ChatPageProps {
   firstName?: ChatHost["firstName"];
   /** Names spaces (see `ChatHost`). Pass a stable function. */
   renderSpaces: ChatHost["renderSpaces"];
-  /** Links a path in a row's space (see `ChatHost`). Pass a stable function. */
-  linkInSpace: ChatHost["linkInSpace"];
+  /** Addresses of a run's page, a package's page, an organization page (see `ChatHost`). Pass stable functions. */
+  runHref: ChatHost["runHref"];
+  packageHref: ChatHost["packageHref"];
+  orgHref: ChatHost["orgHref"];
   /** Names a space in plain text (see `ChatHost`). Pass a stable hook. */
   useSpaceLabelOf: ChatHost["useSpaceLabelOf"];
 }
@@ -257,7 +259,9 @@ export function ChatPage({
   onPackagesChanged,
   firstName,
   renderSpaces,
-  linkInSpace,
+  runHref,
+  packageHref,
+  orgHref,
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
@@ -375,7 +379,9 @@ export function ChatPage({
       modelLabel,
       modelSizing: selectedSizing,
       renderSpaces,
-      linkInSpace,
+      runHref,
+      packageHref,
+      orgHref,
       useSpaceLabelOf,
     }),
     [
@@ -397,7 +403,9 @@ export function ChatPage({
       modelLabel,
       selectedSizing,
       renderSpaces,
-      linkInSpace,
+      runHref,
+      packageHref,
+      orgHref,
       useSpaceLabelOf,
     ],
   );

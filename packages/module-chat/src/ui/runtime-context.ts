@@ -31,7 +31,14 @@
 
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
+import type { PackageType } from "@appstrate/core/validation";
 import type { ModelSizing } from "./model-fit.ts";
+
+/** The organization pages the chat points an administrator or a member to. */
+export type ChatOrgRest = "settings/billing" | "settings/models" | "me/models";
+
+/** The address of one of them (`ChatHost.orgHref`). */
+export type ChatOrgHref = (rest: ChatOrgRest) => string;
 
 export type GetHeaders = () => Record<string, string>;
 
@@ -253,11 +260,20 @@ export interface ChatHost {
   /** Names spaces. */
   renderSpaces: RenderSpaces;
   /**
-   * Where an in-app `path` opens for a row of `spaceId`: the host names the space in the link when
-   * it is not the working one (its `?enterSpace=` convention), else returns `path` unchanged.
-   * `undefined` when the host would not open it for this reader: the chat then shows no link.
+   * The address of a run's page, opened in the space its call named (`spaceId`; the host's own
+   * scope when unknown). The host owns the address grammar: the module names the run and never
+   * builds a path. `undefined` when the host would not open it for this reader: the chat then
+   * shows no link.
    */
-  linkInSpace: (path: string, spaceId: string | undefined) => string | undefined;
+  runHref: (packageId: string, runId: string, spaceId: string | undefined) => string | undefined;
+  /** The address of a package's page, in the space of the call that created it; `undefined` as {@link runHref}. */
+  packageHref: (
+    type: PackageType,
+    packageId: string,
+    spaceId: string | undefined,
+  ) => string | undefined;
+  /** The address of a page of the organization (an administrator's fix). */
+  orgHref: ChatOrgHref;
   /**
    * A hook returning a space's plain name by id (`undefined` for one the caller does not reach),
    * for the accessible names that carry a space's name where `renderSpaces`' node would not.

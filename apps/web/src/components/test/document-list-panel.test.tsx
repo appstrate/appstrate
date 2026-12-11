@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import type { ComponentProps } from "react";
 import { ApiError } from "../../api/errors.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,8 +8,7 @@ import { DocumentListPanel } from "../document-list-panel.tsx";
 import { ListFooter } from "../list-toolbar.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { fileFixture, render } from "../../test/render.tsx";
-import { orgStore } from "../../stores/org-store.ts";
-import { spaceStore } from "../../stores/space-store.ts";
+import { renderInSpace } from "../../test/space-context.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -45,23 +44,14 @@ const file = fileFixture({
   },
 });
 
-/** Renders standing in `spc_1` of `org_1`: a static render reads each store's initial state. */
-function inSpace1(node: React.ReactElement): string {
-  const stubs = [
-    spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: "org_1",
-    }),
-    spyOn(spaceStore, "getInitialState").mockReturnValue({
-      ...spaceStore.getInitialState(),
-      id: "spc_1",
-    }),
-  ];
-  try {
-    return render(node);
-  } finally {
-    for (const stub of stubs) stub.mockRestore();
-  }
+/** Renders on the Files page of `spc_1`, in `org_1`, or of « Tous les espaces ». */
+function inSpace1(node: React.ReactElement, overview = false): string {
+  return renderInSpace(node, {
+    queryClient: new QueryClient(),
+    overview,
+    spaceId: "spc_1",
+    rest: "files",
+  });
 }
 
 it("links each tile to its file's page and keeps the shared action menu in the grid", () => {
@@ -75,7 +65,7 @@ it("links each tile to its file's page and keeps the shared action menu in the g
     />,
   );
   expect(html).toContain('aria-label="Ouvrir: rapport.txt"');
-  expect(html).toContain(`href="/files/${file.id}?org=org_1&amp;space=spc_1"`);
+  expect(html).toContain(`href="/o/acme/s/spc_1/files/${file.id}"`);
   expect(html).toContain("Plus d'actions pour rapport.txt");
   expect(html).not.toContain("<table");
 });
@@ -155,13 +145,15 @@ describe("a list spanning spaces", () => {
         empty={{ message: "Vide" }}
         spanning={spanning}
       />,
+      spanning,
     );
 
-  it("opens every file on the reader, in its own space, without switching", () => {
+  it("opens every file on the reader, in the scope the list is read in, without switching", () => {
     const html = panel(true);
-    expect(html).toContain(`href="/files/${elsewhere.id}?org=org_1&amp;space=spc_2"`);
+    // « Tous les espaces » names no space: the reader finds the file's own.
+    expect(html).toContain(`href="/o/acme/s/all/files/${elsewhere.id}"`);
     // The current space's file opens on the same page: no in-place preview.
-    expect(html).toContain(`href="/files/${file.id}?org=org_1&amp;space=spc_1"`);
+    expect(html).toContain(`href="/o/acme/s/all/files/${file.id}"`);
   });
 
   it("names each row's space in a column, only when spanning", () => {

@@ -5,7 +5,7 @@
  * rail's definition group is exactly the sections the definition editor serves.
  */
 
-import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { AgentDetail } from "@appstrate/shared-types";
 import type { components } from "../../../api/client.ts";
@@ -30,10 +30,9 @@ afterAll(() => {
   Reflect.deleteProperty(globalThis, "document");
 });
 
-const { render } = await import("../../../test/render.tsx");
+const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
 const { AgentSettingsView } = await import("../agent-settings-view.tsx");
 const { orgKeys } = await import("../../../lib/query-keys.ts");
-const { orgStore } = await import("../../../stores/org-store.ts");
 const { AGENT_DEFINITION_SECTIONS } = await import("../../../lib/settings-section-href.ts");
 const agentsFr = (await import("../../../locales/fr/agents.json")).default;
 const i18nModule = await import("../../../i18n.ts");
@@ -88,24 +87,41 @@ const DETAIL: Versioned<AgentDetail> = {
 function renderSection(section: string): string {
   const queryClient = new QueryClient();
   queryClient.setQueryData(orgKeys.all, [ORG]);
-  // SSR reads Zustand's hydration snapshot, not its live state.
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG.id,
+  // The page sits in a space, whose role decides what opens.
+  queryClient.setQueryData(["get", "/api/spaces", { params: { header: { "X-Org-Id": ORG.id } } }], {
+    object: "list",
+    hasMore: false,
+    data: [testSpace("spc_a", ORG.permissions)],
   });
-  try {
-    return render(
-      <AgentSettingsView
-        packageId={DETAIL.id}
-        detail={DETAIL}
-        isHistorical={false}
-        versions={{ canRestore: false, canDelete: false }}
-      />,
-      { queryClient, initialEntries: [`/agents/@acme/worker?agentSettings=${section}#settings`] },
-    );
-  } finally {
-    orgSnapshot.mockRestore();
-  }
+  // No version published yet: the Versions panel then says so instead of loading.
+  queryClient.setQueryData(
+    [
+      "get",
+      "/api/packages/agents/{scope}/{name}/versions",
+      {
+        params: {
+          header: { "X-Org-Id": ORG.id, "X-Space-Id": "spc_a" },
+          path: { scope: "@acme", name: "worker" },
+        },
+      },
+    ],
+    { object: "list", hasMore: false, data: [] },
+  );
+  return renderInSpace(
+    <AgentSettingsView
+      packageId={DETAIL.id}
+      detail={DETAIL}
+      isHistorical={false}
+      versions={{ canRestore: false, canDelete: false }}
+    />,
+    {
+      queryClient,
+      overview: false,
+      orgId: ORG.id,
+      rest: "agents/@acme/worker",
+      search: `?agentSettings=${section}#settings`,
+    },
+  );
 }
 
 /** The section ids `html` links to, in order. */

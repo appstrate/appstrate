@@ -64,6 +64,7 @@ import {
   type SpaceOverride,
   type ValueOverride,
 } from "../../lib/setting-level";
+import { useOrgPath } from "../../hooks/use-scope";
 
 type OrgSettings = NonNullable<ReturnType<typeof useOrgPackageSettings>["data"]>;
 
@@ -551,6 +552,7 @@ function AppliedSettingRow<V extends string>({
 function NoProxyState() {
   const { t } = useTranslation(["agents", "settings"]);
   const canReach = useCanReach();
+  const proxies = useOrgPath()("settings/proxies");
   const { can } = usePermissions();
   return (
     <EmptyState
@@ -562,8 +564,8 @@ function NoProxyState() {
       <EmptyStateAction
         action={{
           label: t("proxies.add", { ns: "settings" }),
-          to: "/org-settings/proxies?newProxy=1",
-          hidden: !canReach("/org-settings/proxies") || !can("proxies:write"),
+          to: `${proxies}?newProxy=1`,
+          hidden: !canReach(proxies) || !can("proxies:write"),
         }}
       />
     </EmptyState>

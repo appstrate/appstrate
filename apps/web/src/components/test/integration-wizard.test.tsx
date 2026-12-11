@@ -88,12 +88,13 @@ describe("the review", () => {
         createError={null}
         onManual={noop}
       />,
+      { initialEntries: ["/o/acme/s/spc_a/integrations/new/mcp"] },
     );
 
   it("lists the integration already at this address, with a link, and still offers to create", () => {
     const html = review();
     expect(html).toContain(agentsFr["integrationWizard.review.existing.title"]);
-    expect(html).toContain('href="/integrations/@org/acme-old"');
+    expect(html).toContain('href="/o/acme/s/spc_a/integrations/@org/acme-old"');
     expect(html).toContain("Acme (ancienne)");
     expect(html).toContain(agentsFr["integrationWizard.review.create"]);
   });
@@ -323,7 +324,7 @@ describe("the tools step, resumed", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+    expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
     expect(html).not.toContain(agentsFr["integrationWizard.tools.notWritable"]);
   });
 });
@@ -398,7 +399,7 @@ describe("the connect step, when the role refuses", () => {
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de lire les outils du serveur avec votre compte. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+    expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
   });
 
   it("CONTROL: links nothing beside a blocker the role has no part in", () => {

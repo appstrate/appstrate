@@ -5,7 +5,7 @@
 import { isFileProducedByRun, PUBLISHED_FILE_LOG_EVENT } from "@appstrate/core/file-uri";
 import { localPreviewKind } from "@appstrate/core/mime";
 import type { ViewableFile } from "../components/file-viewer";
-import { runDetailPath } from "./package-paths";
+import { runRest, studioPath, type StudioScope } from "./addresses";
 
 /** Minimal shape the helpers read — a structural subset of the `FileDto`. */
 export interface FileLike {
@@ -73,10 +73,10 @@ export function pinPreviewUrl(
   return pinned.fileId === fileId && (pinned.url || !url) ? pinned : { fileId, url };
 }
 
-/** Run-page URL for a file's producing run; `undefined` without a run container or package id (e.g. an inline run's ephemeral shadow). */
-export function fileRunHref(file: FileLike): string | undefined {
+/** Run-page address, in `scope`, of a file's producing run; `undefined` without a run container or package id (e.g. an inline run's ephemeral shadow). */
+export function fileRunHref(file: FileLike, scope: StudioScope): string | undefined {
   if (!file.runId || !file.packageId) return undefined;
-  return runDetailPath(file.packageId, file.runId);
+  return studioPath(scope, runRest(file.packageId, file.runId));
 }
 
 /** Files inside this window (or already past) get the amber "expiring" state. */

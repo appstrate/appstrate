@@ -8,7 +8,7 @@ import { useIntegrationNames } from "./use-integrations";
 import { usePermissions } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
 import { agentConnectionsTabVisible } from "../lib/agent-settings-sections";
-import { packageDetailPath } from "../lib/package-paths";
+import { packageRest } from "../lib/addresses";
 import { agentSettingsHref } from "../lib/settings-section-href";
 import {
   isViewersLaunch,
@@ -17,6 +17,7 @@ import {
   type LaunchTarget,
   type LaunchWarning,
 } from "../lib/launch-warnings";
+import { useStudioPath } from "./use-scope";
 
 /**
  * Toasts which integrations a launch or schedule write starts without, once their names are
@@ -25,6 +26,7 @@ import {
  */
 export function useLaunchWarningsToast() {
   const navigate = useNavigate();
+  const studio = useStudioPath();
   const integrationNames = useIntegrationNames();
   const { can } = usePermissions();
   const canReach = useCanReach();
@@ -35,7 +37,7 @@ export function useLaunchWarningsToast() {
     void integrationNames(integrationIds).then((nameOf) => {
       const content = launchWarningsToast({ kind: target.kind, warnings, nameOf });
       if (!content) return;
-      const agentPath = packageDetailPath("agent", agentPackageId);
+      const agentPath = studio(packageRest("agent", agentPackageId));
       const canConnect =
         content.connectable &&
         isViewersLaunch(target, authStore.getState().user?.id) &&

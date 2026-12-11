@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
+import { ALL_SPACES, studioPath } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -16,7 +17,8 @@ installFakeStorage({
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { OrgSwitcher } = await import("../org-switcher.tsx");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../test/space-context.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -41,8 +43,12 @@ const trigger = (
     {
       queryClient: memberSpaceClient(spaces),
       overview,
-      initialEntries: ["/dashboard"],
-      pageSpace: pageSpace ? { pathname: "/dashboard", spaceId: pageSpace } : undefined,
+      pageSpace: pageSpace
+        ? {
+            pathname: studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }),
+            spaceId: pageSpace,
+          }
+        : undefined,
     },
   );
 

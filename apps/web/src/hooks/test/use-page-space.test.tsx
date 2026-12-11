@@ -12,7 +12,10 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();
 
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
+  await import("../../test/space-context.ts");
+const { ALL_SPACES, studioPath } = await import("../../lib/addresses.ts");
+type StudioRest = import("../../lib/addresses.ts").StudioRest;
 const { packageDetailQueryOptions } = await import("../use-packages.ts");
 const { usePageSpace } = await import("../use-page-space.ts");
 const { useSpaceAction } = await import("../use-space-action.tsx");
@@ -38,14 +41,16 @@ function capture<T>(useHook: () => T) {
   return box;
 }
 
-/** The page's space on `url`, `picked` having been picked on `pickedOn`. */
+const urlOf = (rest: StudioRest) => studioPath({ org: TEST_ORG.slug, space: ALL_SPACES }, rest);
+
+/** The page's space on `rest`, `picked` having been picked on `pickedOn`. */
 function pageSpace(
-  url: string,
+  rest: StudioRest,
   {
     spaces = SPACES,
     detail,
     picked,
-    pickedOn = url,
+    pickedOn = urlOf(rest),
   }: {
     spaces?: readonly unknown[];
     detail?: ReturnType<typeof reporter>;
@@ -65,7 +70,7 @@ function pageSpace(
   renderInSpace(<probe.Probe />, {
     overview: true,
     queryClient: qc,
-    initialEntries: [url],
+    rest,
     pageSpace: picked ? { pathname: pickedOn, spaceId: picked } : undefined,
   });
   return probe.current!;
@@ -73,14 +78,14 @@ function pageSpace(
 
 describe("usePageSpace", () => {
   it("defaults a list to the reader's personal space", () => {
-    const page = pageSpace("/agents");
+    const page = pageSpace("agents");
     expect(page.spaceId).toBe("spc_me");
     expect(page.on).toBe(true);
     expect(page.spaces.map((s) => s.id)).toEqual(["spc_a", "spc_b", "spc_c", "spc_me"]);
   });
 
   it("defaults a package's page to its home space", () => {
-    const page = pageSpace("/agents/@acme/reporter", {
+    const page = pageSpace("agents/@acme/reporter", {
       detail: reporter({ home_space_id: "spc_c" }),
     });
     expect(page.spaceId).toBe("spc_c");
@@ -89,8 +94,10 @@ describe("usePageSpace", () => {
   });
 
   it("takes the reader's pick, on the page it was made on only", () => {
-    expect(pageSpace("/agents", { picked: "spc_c" }).spaceId).toBe("spc_c");
-    expect(pageSpace("/agents", { picked: "spc_c", pickedOn: "/skills" }).spaceId).toBe("spc_me");
+    expect(pageSpace("agents", { picked: "spc_c" }).spaceId).toBe("spc_c");
+    expect(pageSpace("agents", { picked: "spc_c", pickedOn: urlOf("skills") }).spaceId).toBe(
+      "spc_me",
+    );
   });
 
   it("acts in no space out of the mode", () => {
@@ -98,7 +105,7 @@ describe("usePageSpace", () => {
     renderInSpace(<probe.Probe />, {
       overview: false,
       queryClient: memberSpaceClient(SPACES),
-      initialEntries: ["/agents"],
+      rest: "agents",
     });
     expect(probe.current).toMatchObject({ on: false, spaces: [], spaceId: null });
   });
@@ -128,7 +135,7 @@ const CATALOGUE = {
 };
 
 /**
- * Renders `useHook` in « Tous les espaces » on `/agents`, `picked` being the page's space. The
+ * Renders `useHook` in « Tous les espaces » on the agents list, `picked` being the page's space. The
  * catalogue is cached when `catalogue`; the organization role reads it when `readsRoles`.
  */
 function inPageSpace<T>(
@@ -159,8 +166,8 @@ function inPageSpace<T>(
   renderInSpace(<probe.Probe />, {
     overview: true,
     queryClient: qc,
-    initialEntries: ["/agents"],
-    pageSpace: { pathname: "/agents", spaceId: picked },
+    rest: "agents",
+    pageSpace: { pathname: urlOf("agents"), spaceId: picked },
   });
   return probe.current!;
 }

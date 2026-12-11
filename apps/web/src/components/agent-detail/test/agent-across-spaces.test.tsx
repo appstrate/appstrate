@@ -12,6 +12,7 @@ import type {
   AgentPinnedSlotItem,
   EnrichedSchedule,
 } from "@appstrate/shared-types";
+import type { StudioRest } from "../../../lib/addresses.ts";
 import { reporter } from "../../../test/agent-detail.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
@@ -123,7 +124,7 @@ const pinned = (id: number, spaceId: string): AgentPinnedSlotItem => ({
 function renderIn(
   overview: boolean,
   node: React.ReactElement,
-  initialEntries?: string[],
+  at?: { rest: StudioRest; search?: string },
   spaces: readonly unknown[] = SPACES,
 ) {
   const qc = memberSpaceClient(spaces);
@@ -156,7 +157,7 @@ function renderIn(
     persistenceKeys.list("org_1", "spc_a", "agent-pinned", PACKAGE_ID, { kind: "pinned" }),
     [],
   );
-  return renderInSpace(node, { overview, queryClient: qc, initialEntries });
+  return renderInSpace(node, { overview, queryClient: qc, ...at });
 }
 
 const SPACE_HEADER = i18n.t("table.column.space", { ns: "common" });
@@ -175,8 +176,9 @@ describe("the schedules sub-list", () => {
     expect(html).toContain("Tournée Coffre");
     expect(html).not.toContain("Tournée Atelier");
     expect(html).toContain(SPACE_HEADER);
-    expect(html).toContain("enterSpace=spc_b");
-    expect(html).toContain("enterSpace=spc_c");
+    // A schedule is one space's: its page opens under « Tous les espaces », which finds the space.
+    expect(html).toContain('href="/o/acme/s/all/schedules/sched_b"');
+    expect(html).toContain('href="/o/acme/s/all/schedules/sched_c"');
   });
 
   it("CONTROL: lists the working space's schedules out of the mode, no space named", () => {
@@ -291,7 +293,7 @@ describe("the settings rail in « Tous les espaces »", () => {
         isHistorical={false}
         versions={{ canRestore: false, canDelete: false }}
       />,
-      [`/agents/@acme/reporter?agentSettings=${section}#settings`],
+      { rest: "agents/@acme/reporter", search: `?agentSettings=${section}` },
       spaces,
     );
   const t = (key: string) => i18n.t(key, { ns: "agents" });
@@ -319,7 +321,7 @@ describe("the settings rail in « Tous les espaces »", () => {
       "Votre rôle (Lecteur) dans Atelier ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
     );
     // « Mon accès » lists every space: the link opens that space's rights.
-    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+    expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
   });
 
   it("never blames the role of a read-only placement that holds the setting's permission", () => {
@@ -346,6 +348,6 @@ describe("the settings rail in « Tous les espaces »", () => {
     expect(html).toContain(
       "Votre rôle (Lecteur) ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
     );
-    expect(html).toContain('href="/org-settings/my-access?spaceRights=spc_a"');
+    expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
   });
 });

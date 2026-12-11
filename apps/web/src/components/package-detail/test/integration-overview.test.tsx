@@ -141,7 +141,8 @@ function renderOverview(
       orgId: ORG_ID,
       spaceId: SPACE_ID,
       queryClient,
-      initialEntries: ["/integrations/@acme/gmail?other=1"],
+      rest: "integrations/@acme/gmail",
+      search: "?other=1",
     },
   );
 }
@@ -156,14 +157,16 @@ describe("the integration overview", () => {
     const html = renderOverview(["@acme/here", "@acme/elsewhere"]);
     const t = i18nModule.default.getFixedT("fr", "settings");
     expect(statValue(html, t("integration.summary.agentsCount"))).toBe("1");
-    expect(html).toContain('href="/agents/@acme/here"');
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/here"');
     expect(html).not.toContain("@acme/elsewhere");
     expect(html).not.toContain("@acme/unrelated");
   });
 
   it("opens the tools at their section's address, carrying nothing else", () => {
     const html = renderOverview([]);
-    expect(html).toContain('href="/integrations/@acme/gmail?integrationSettings=tools#settings"');
+    expect(html).toContain(
+      'href="/o/acme/s/spc_a/integrations/@acme/gmail?integrationSettings=tools#settings"',
+    );
   });
 
   it("counts the working space's connections out of the mode", () => {

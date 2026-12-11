@@ -18,8 +18,7 @@ import { DashboardContent, DashboardHeader } from "./dashboard-content";
 export function DashboardPage() {
   // Every query gates itself on its guard; `DashboardContent` draws a section only when its read is open and non-empty.
   const { ready } = usePermissions();
-  // The mode is known once the space listing is: the body waits for it.
-  const { on: spanning, known } = useOverviewMode();
+  const { on: spanning } = useOverviewMode();
   const {
     data: runsData,
     isLoading: runsLoading,
@@ -34,7 +33,7 @@ export function DashboardPage() {
   const firstName = useFirstName();
 
   // A disabled query is not loading, so an unresolved permission set (or listing) must be.
-  const isLoading = !ready || !known || runsLoading || agentsLoading || schedulesLoading;
+  const isLoading = !ready || runsLoading || agentsLoading || schedulesLoading;
   const error = runsError || agentsError;
 
   // The greeting is known before any read: only the body waits.

@@ -4,13 +4,9 @@ import { useCallback, useEffect } from "react";
 import { useStore } from "zustand";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ENTER_SPACE_PARAM } from "@appstrate/core/chat-contract";
-import {
-  linkedSpaceEnterable,
-  linkedSpacePath,
-  linkedSpaceStep,
-  rowSpace,
-} from "../lib/across-spaces";
+import { linkedSpacePath, rowSpace } from "../lib/across-spaces";
+import { ALL_SPACES, isSpaceId, studioPath, type StudioSpace } from "../lib/addresses";
+import { spaceSwitchTarget } from "../lib/scope-switch";
 import { isSpaceEnterable } from "../lib/space-lists";
 import {
   agentsKeys,
@@ -22,16 +18,18 @@ import {
   spansSpaces,
 } from "../lib/query-keys";
 import { authStore } from "../stores/auth-store";
-import { orgStore } from "../stores/org-store";
-import { rememberedSpaceKey, spaceStore } from "../stores/space-store";
+import {
+  lastSpaceOf,
+  rememberStudioScope,
+  scopeMemoryStore,
+  setActingSpace,
+} from "../stores/scope-memory-store";
+import { useAddress, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
-/** Reactive hook — re-renders when the current space changes; null until one is resolved. */
-export function useCurrentSpaceId(): string | null {
-  return useStore(spaceStore, (s) => s.id);
-}
+export { useCurrentSpaceId } from "./use-scope";
 
-/** Whether the working space is the caller's own personal space. */
+/** Whether the space the page acts in is the caller's own personal space. */
 export function useInOwnPersonalSpace(): boolean {
   const working = useCurrentSpaceId();
   const { spaceId } = useOwnPersonalSpaceId();
@@ -39,9 +37,9 @@ export function useInOwnPersonalSpace(): boolean {
 }
 
 /**
- * Where a row opens: `path` in the row's own space (`linkedSpacePath`), naming it with
- * `?enterSpace=` when it is not the current one. Every list spanning spaces links its rows so. A
- * row listed in several spaces passes them all and opens in {@link rowSpace}.
+ * Where a row opens: `path` (a Studio address) in the row's own space (`linkedSpacePath`). Every
+ * list spanning spaces links its rows so. A row listed in several spaces passes them all and opens
+ * in {@link rowSpace}.
  */
 export function useSpaceLink(): (
   path: string,
@@ -50,11 +48,7 @@ export function useSpaceLink(): (
   const currentSpaceId = useCurrentSpaceId();
   return useCallback(
     (path, space) =>
-      linkedSpacePath(
-        path,
-        typeof space === "object" ? rowSpace(space, currentSpaceId) : space,
-        currentSpaceId,
-      ),
+      linkedSpacePath(path, typeof space === "object" ? rowSpace(space, currentSpaceId) : space),
     [currentSpaceId],
   );
 }
@@ -83,26 +77,59 @@ export function droppedOnSpaceSwitch(queryKey: readonly unknown[]): boolean {
   return typeof root === "string" && SPACE_SCOPED_KEYS.has(root) && !spansSpaces(queryKey);
 }
 
-// The ONE way the current space changes: skipping the cache reset would serve
-// rows keyed on the previous space (or on none, right after login) as the new one's.
-function selectSpace(queryClient: QueryClient, spaceId: string | null): void {
-  if (spaceId === spaceStore.getState().id) return;
-
-  spaceStore.getState().setId(spaceId);
-
+/**
+ * Moves the space a Work page acts in where its address names none (« Tous les espaces », the
+ * chat). Skipping the cache reset would serve rows keyed on the previous space as the new one's.
+ */
+function selectActingSpace(queryClient: QueryClient, orgId: string, spaceId: string | null): void {
+  if ((scopeMemoryStore.getState().acting[orgId] ?? null) === spaceId) return;
+  setActingSpace(orgId, spaceId);
   queryClient.removeQueries({ predicate: (q) => droppedOnSpaceSwitch(q.queryKey) });
 }
 
-/** Returns a `switchSpace` function that also drops space-scoped caches. */
+/**
+ * `switchSpace` acts in a space: where the address names one, it moves to the same page in the new
+ * space (`spaceSwitchTarget`); where a Work address names none, it moves the acting space and the
+ * page stays; from the Organization frame it opens the Studio there. `goToScope` is the space
+ * selector's: it changes the Studio's address, « Tous les espaces » included; in the chat it
+ * changes the stored scope the chat filters on.
+ */
 export function useSpaceSwitcher() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const address = useAddress();
+  const orgId = useCurrentOrgId();
 
-  const switchSpace = useCallback(
-    (spaceId: string) => selectSpace(queryClient, spaceId),
-    [queryClient],
+  const userId = useStore(authStore, (s) => s.user?.id);
+  const goToScope = useCallback(
+    (space: StudioSpace) => {
+      // The chat's filter is the stored scope, not its address: the conversation stays open.
+      if (address.frame === "chat") {
+        if (!userId || !orgId) return;
+        rememberStudioScope(userId, orgId, space);
+        if (space !== ALL_SPACES) selectActingSpace(queryClient, orgId, space);
+        return;
+      }
+      navigate(spaceSwitchTarget(location, space));
+    },
+    [address.frame, userId, orgId, queryClient, navigate, location],
   );
 
-  return { switchSpace };
+  const switchSpace = useCallback(
+    (spaceId: string) => {
+      if (!isSpaceId(spaceId)) return;
+      if (address.frame === "studio" && address.space !== ALL_SPACES) return goToScope(spaceId);
+      if ((address.frame === "studio" || address.frame === "chat") && orgId) {
+        return selectActingSpace(queryClient, orgId, spaceId);
+      }
+      if (address.frame === "organization")
+        navigate(studioPath({ org: address.org, space: spaceId }));
+    },
+    [address, orgId, queryClient, goToScope, navigate],
+  );
+
+  return { switchSpace, goToScope };
 }
 
 interface ResolvableSpace {
@@ -113,18 +140,15 @@ interface ResolvableSpace {
 }
 
 /**
- * The space to stand in: the one a link names (`?enterSpace=`) while enterable, else the
- * remembered one while enterable, else default, else a team space (a guest has no default),
- * else the personal one; null when none is.
+ * The space to act in where the address names none: the remembered one while enterable, else the
+ * default, else a team space (a guest has no default), else the personal one; null when none is.
  */
 export function enterableSpaceId(
   remembered: string | null,
   spaces: readonly ResolvableSpace[],
-  linked: string | null = null,
 ): string | null {
   const enterable = spaces.filter(isSpaceEnterable);
   const pick =
-    enterable.find((s) => s.id === linked) ??
     enterable.find((s) => s.id === remembered) ??
     enterable.find((s) => s.isDefault) ??
     enterable.find((s) => !s.personal) ??
@@ -132,59 +156,31 @@ export function enterableSpaceId(
   return pick?.id ?? null;
 }
 
-/** The space a URL's search names with `?enterSpace=`, or null. */
-function linkedSpaceIn(search: string): string | null {
-  return new URLSearchParams(search).get(ENTER_SPACE_PARAM);
-}
-
 /**
- * The only path from the remembered (or linked) space to a scope: none until `GET /api/spaces`
- * proves one enterable, dropped when it stops listing it. A link's `?enterSpace=` is the first
- * candidate, so a cold load scopes once, to it. `search` is the address bar's: under an overlay
- * the page tree's `useLocation` answers the page beneath, which the link does not name. Render
- * inside MainLayout.
+ * The Work frame's scope bookkeeping (render inside it): a Studio address is remembered as the last
+ * scope, and where the address names no space the acting space is seeded from the last single
+ * space, else the default (`enterableSpaceId`), and dropped once it stops being enterable.
  */
-export function useSpaceResolver(search: string): void {
+export function useWorkScope(): void {
   const queryClient = useQueryClient();
-  const linked = linkedSpaceIn(search);
-  const current = useStore(spaceStore, (s) => s.id);
-  const orgId = useStore(orgStore, (s) => s.id);
+  const address = useAddress();
+  const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
-  const remembered = useStore(
-    spaceStore,
-    (s) => (userId && orgId && s.remembered[rememberedSpaceKey(userId, orgId)]) || null,
+  const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
+  const last = useStore(scopeMemoryStore, (s) =>
+    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
   );
   const { data: spaces } = useSpaces();
+  const named = address.frame === "studio" ? address.space : null;
 
   useEffect(() => {
-    if (!spaces) return;
-    const next = enterableSpaceId(remembered, spaces, linked);
-    // `setId` remembers it: once the param is dropped, the remembered space keeps it.
-    if (next !== current) selectSpace(queryClient, next);
-  }, [queryClient, spaces, remembered, linked, current]);
-}
+    if (userId && orgId && named) rememberStudioScope(userId, orgId, named);
+  }, [userId, orgId, named]);
 
-/**
- * The route side of a link's `?enterSpace=` (`lib/across-spaces.ts`), read by `RouteGate`:
- * `useSpaceResolver` enters the space; this waits until it has, then drops the param — at once
- * when the space cannot be entered or the listing failed. Answers whether the route must still
- * wait: its gate and first reads would otherwise use the previous space.
- */
-export function useEnterLinkedSpace(): boolean {
-  const { search, hash } = useLocation();
-  const navigate = useNavigate();
-  const linked = new URLSearchParams(search).get(ENTER_SPACE_PARAM);
-  const current = useCurrentSpaceId();
-  const { data: spaces, isError } = useSpaces();
-  const enterable = linkedSpaceEnterable(spaces, isError, linked);
-
+  const needsActing = address.frame === "chat" || named === ALL_SPACES;
   useEffect(() => {
-    if (linkedSpaceStep(linked, current, enterable) !== "drop") return;
-    const next = new URLSearchParams(search);
-    next.delete(ENTER_SPACE_PARAM);
-    // Navigating with the hash kept: `setSearchParams` would lose it (`#settings` opens a tab).
-    navigate({ search: next.toString(), hash }, { replace: true });
-  }, [linked, enterable, current, search, hash, navigate]);
-
-  return !!linked;
+    if (!needsActing || !orgId || !spaces) return;
+    const next = enterableSpaceId(acting ?? last, spaces);
+    if (next !== acting) selectActingSpace(queryClient, orgId, next);
+  }, [needsActing, orgId, spaces, acting, last, queryClient]);
 }

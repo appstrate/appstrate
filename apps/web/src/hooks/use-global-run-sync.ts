@@ -32,6 +32,7 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
+import { useChatPath } from "./use-scope";
 
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
@@ -311,9 +312,10 @@ export function useGlobalRunSync() {
   const viewAs = useViewAsHeader();
   const { can, ready } = usePermissions();
   const canReach = useCanReach();
+  const chat = useChatPath();
   // Null until the grants load, or the stream opens without `run_update` and reopens.
   const channels = ready
-    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach("/chat") })
+    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach(chat()) })
     : null;
   const qcRef = useRef(qc);
   qcRef.current = qc;

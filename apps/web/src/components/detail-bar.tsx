@@ -21,7 +21,7 @@ import type { ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { usePageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
+import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
 import { DeedSkeleton, SkeletonLine } from "@/components/skeleton-line";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
 import {

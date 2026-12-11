@@ -6,9 +6,9 @@ import { isOwnPersonalSpace } from "./own-personal-space";
 import type { RoutePath } from "./route-access";
 
 const PACKAGE_PAGES = [
-  ["agent", "/agents/:scope/:name"],
-  ["skill", "/skills/:scope/:name"],
-  ["integration", "/integrations/:scope/:name"],
+  ["agent", "/o/:org/s/:space/agents/:scope/:name"],
+  ["skill", "/o/:org/s/:space/skills/:scope/:name"],
+  ["integration", "/o/:org/s/:space/integrations/:scope/:name"],
 ] as const satisfies readonly (readonly [PackageType, RoutePath])[];
 
 /** The package a page is of (its tabs and runs included): `undefined` for any other page. */

@@ -11,6 +11,7 @@ import { Input } from "@appstrate/ui/components/input";
 import { useAuth } from "../hooks/use-auth";
 import type { ReauthMethod } from "../lib/reauth-methods";
 import { errorMessage } from "../lib/mutation-error";
+import { accountPath } from "../lib/addresses";
 
 interface ReauthModalProps {
   open: boolean;
@@ -60,7 +61,7 @@ export function ReauthModal({ open, onClose, methods, onReauthenticated }: Reaut
     <SocialSignInButton
       key={method.provider}
       provider={method.provider}
-      callbackURL="/preferences"
+      callbackURL={accountPath()}
       disabled={submitting}
     />
   ));

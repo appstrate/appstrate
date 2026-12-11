@@ -15,7 +15,7 @@ import { CardGrid } from "../components/card-grid";
 import { PackageCard, PackageCardSkeleton } from "../components/package-card";
 import { ListViewTabs } from "../components/list-view-tabs";
 import { packageCardItem } from "../lib/package-card-item";
-import { packageDetailPath } from "../lib/package-paths";
+import { isSpaceId, packageRest } from "../lib/addresses";
 import { useListView } from "../stores/list-view-store";
 import { DataTable } from "../components/data-table";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -45,9 +45,10 @@ import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
-import { useSpaceLink } from "../hooks/use-current-space";
+import { useCurrentSpaceId, useSpaceLink } from "../hooks/use-current-space";
 import { IntegrationSourceLabel } from "../components/integration-source-label";
 import { useIntegrationListColumns } from "./integration-list-columns";
+import { useStudioPath } from "../hooks/use-scope";
 
 export function IntegrationsPage() {
   const { t } = useTranslation(["settings", "common"]);
@@ -58,6 +59,13 @@ export function IntegrationsPage() {
   const { data: active = [], isLoading, error } = usePackageList("integration", spanning);
   const connectionCount = useConnectionCounts();
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
+  // The wizard creates in one space: the acting one under « Tous les espaces ».
+  const actingSpaceId = useCurrentSpaceId();
+  const wizardAddress = studio(
+    "integrations/new/mcp",
+    isSpaceId(actingSpaceId) ? actingSpaceId : undefined,
+  );
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
@@ -150,7 +158,7 @@ export function IntegrationsPage() {
           rows={shown}
           rowKey={(integration) => integration.id}
           rowHref={(integration) =>
-            linkInSpace(packageDetailPath("integration", integration.id), integration.space_ids)
+            linkInSpace(studio(packageRest("integration", integration.id)), integration.space_ids)
           }
           rowLabel={(integration) => integration.name}
           isLoading={isLoading}
@@ -200,7 +208,7 @@ export function IntegrationsPage() {
         <CreationHandoffModal
           resource="integration"
           onClose={creation.close}
-          onFromUrl={() => creation.leave("/integrations/new/mcp")}
+          onFromUrl={() => creation.leave(wizardAddress)}
           onManual={() => {
             creation.close();
             setCreating(true);

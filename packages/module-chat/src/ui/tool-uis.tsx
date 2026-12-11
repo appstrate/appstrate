@@ -51,7 +51,6 @@ import {
 import {
   packageCreatedByImport,
   packageCreatedByOperation,
-  packagePageHref,
   type CreatedPackage,
 } from "./package-created.ts";
 import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
@@ -268,13 +267,13 @@ function CreatedPackageLink({
   toolCallId: string;
   spaceId: string | undefined;
 }) {
-  const { t, onPackagesChanged, linkInSpace } = useChatHost();
+  const { t, onPackagesChanged, packageHref } = useChatHost();
   React.useEffect(() => {
     if (announcedPackageWrites.has(toolCallId)) return;
     announcedPackageWrites.add(toolCallId);
     onPackagesChanged();
   }, [toolCallId, onPackagesChanged]);
-  const href = linkInSpace(packagePageHref(created), spaceId);
+  const href = packageHref(created.type, created.packageId, spaceId);
   if (!href) return null;
   return (
     <ActivityLine lead={<ArrowUpRightIcon aria-hidden className="text-primary" />}>

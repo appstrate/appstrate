@@ -6,12 +6,13 @@
  */
 
 import { useCallback } from "react";
-import { useMatch, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   ChatConversationList,
   ChatTransportProvider,
   SelectConversationProvider,
 } from "@appstrate/module-chat/ui";
+import { useAddress, useChatPath } from "../../hooks/use-scope";
 import { ChatSidebarSkeleton } from "../../components/loading-skeletons";
 import { renderSpaces } from "./render-spaces";
 import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
@@ -19,8 +20,11 @@ import { useConversationContextViews } from "./use-conversation-tabs";
 import { useChatCan, useChatFilter, useChatTransport, useChatTranslate } from "./use-chat-runtime";
 
 export function ChatSidebar() {
-  // Layout sits above the chat's routes, so match here instead of `useParams`.
-  const conversationId = useMatch("/chat/:conversationId")?.params.conversationId ?? null;
+  // Layout sits above the chat's routes, so read the address here instead of `useParams`.
+  const address = useAddress();
+  const conversationId =
+    address.frame === "chat" && address.rest ? decodeURIComponent(address.rest) : null;
+  const chatPath = useChatPath();
   const navigate = useNavigate();
   const transport = useChatTransport();
   const t = useChatTranslate();
@@ -29,15 +33,15 @@ export function ChatSidebar() {
   // A conversation opens in place, whatever the list's filter; `replace` keeps conversation
   // switches out of the back-history.
   const select = useCallback(
-    (id: string | null) => navigate(id ? `/chat/${id}` : "/chat", { replace: true }),
-    [navigate],
+    (id: string | null) => navigate(chatPath(id ?? undefined), { replace: true }),
+    [navigate, chatPath],
   );
   // A row's « … » opens its conversation with the context panel on a tab: the panel belongs to the
   // page below this list, so the tab rides the navigation.
   const openContext = useCallback(
     (id: string, tab: ConversationSidebarTab) =>
-      navigate(`/chat/${id}`, { replace: true, state: contextTabState(tab) }),
-    [navigate],
+      navigate(chatPath(id), { replace: true, state: contextTabState(tab) }),
+    [navigate, chatPath],
   );
   const contextViews = useConversationContextViews(openContext);
 

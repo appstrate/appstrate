@@ -11,13 +11,13 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useStudioPath } from "../../hooks/use-scope";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
 import { latestMemoryDate } from "../../lib/agent-overview";
-import { runDetailPath } from "../../lib/package-paths";
+import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentSettingsHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
@@ -73,7 +73,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   // The detail counts the space it was read in. In « Tous les espaces » the figures follow the
   // tabs instead: the agent's runs, schedules and memory in every space the reader reaches.
   const { on: spanning } = useOverviewMode();
-  const workingSpaceId = useCurrentSpaceId();
+  const studio = useStudioPath();
   const latest = useAgentLatestRunAcross(packageId, { enabled: spanning });
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
   const latestRun = latest.data?.data[0];
@@ -159,11 +159,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               target={
                 lastRun
                   ? {
-                      to: linkedSpacePath(
-                        runDetailPath(packageId, lastRun.id),
-                        lastRun.spaceId,
-                        workingSpaceId,
-                      ),
+                      to: linkedSpacePath(studio(runRest(packageId, lastRun.id)), lastRun.spaceId),
                     }
                   : undefined
               }

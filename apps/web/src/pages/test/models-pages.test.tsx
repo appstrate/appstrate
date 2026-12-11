@@ -28,7 +28,7 @@ installFakeStorage({
 
 const { OrgSettingsModelsPage } = await import("../org-settings/models.tsx");
 const { PreferencesModelsPage } = await import("../preferences/models.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { render } = await import("../../test/render.tsx");
 const { ModelConfigRow } = await import("../../components/model-configs/model-config-row.tsx");
@@ -141,9 +141,8 @@ function renderPage(
     data: [ANTHROPIC],
   });
   const credentialFlags = observerEnabledFlags(queryClient.getQueryCache(), CREDENTIALS_PATH);
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: ORG_ID },
   });
   const authSnapshot = spyOn(authStore, "getInitialState").mockReturnValue({
     ...authStore.getInitialState(),
@@ -151,7 +150,10 @@ function renderPage(
   });
   try {
     const Page = page === "settings" ? OrgSettingsModelsPage : PreferencesModelsPage;
-    return { html: render(<Page />, { queryClient }), credentialFlags };
+    return {
+      html: render(<Page />, { queryClient, initialEntries: ["/o/acme/settings/models"] }),
+      credentialFlags,
+    };
   } finally {
     orgSnapshot.mockRestore();
     authSnapshot.mockRestore();

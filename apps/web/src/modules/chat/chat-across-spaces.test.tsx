@@ -17,6 +17,7 @@ installFakeStorage({
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
+const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -32,6 +33,7 @@ const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
 const { usePermissions } = await import("../../hooks/use-permissions.ts");
 const { useCanReach } = await import("../../hooks/use-can-reach.ts");
+const { useChatPath } = await import("../../hooks/use-scope.ts");
 const { ACROSS_SPACES_POLL_MS } = await import("../../lib/across-spaces.ts");
 
 await i18nReady;
@@ -77,16 +79,16 @@ describe("the chat while the mode is not known", () => {
     try {
       const queryClient = memberSpaceClient([]);
       queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
-      renderInSpace(
+      renderAtAddress(
         <SidebarProvider>
           <Routes>
-            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
+            <Route path="/o/:org/chat/:conversationId" element={<ChatModulePage />} />
           </Routes>
         </SidebarProvider>,
-        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
+        { queryClient, path: "/o/acme/chat/chs_1" },
       );
       // The conversation's name slot is held while the mode is not known.
-      expect(trail).toHaveBeenCalledWith("Chat", null, true);
+      expect(trail).toHaveBeenCalledWith("Chat", null, true, "/o/acme/chat");
     } finally {
       trail.mockRestore();
     }
@@ -120,7 +122,8 @@ describe("the chat's trail once the mode is known", () => {
     });
     try {
       const queryClient = memberSpaceClient([space("spc_a", ["chat:read", "chat:write"])]);
-      queryClient.setQueryData(sessionsQueryKey("spc_a"), {
+      // The chat filters on the stored Studio scope, « Tous les espaces » by default: no space.
+      queryClient.setQueryData(sessionsQueryKey(null), {
         pages: [
           {
             data: [
@@ -140,15 +143,15 @@ describe("the chat's trail once the mode is known", () => {
         ],
         pageParams: [undefined],
       });
-      renderInSpace(
+      renderAtAddress(
         <SidebarProvider>
           <Routes>
-            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
+            <Route path="/o/:org/chat/:conversationId" element={<ChatModulePage />} />
           </Routes>
         </SidebarProvider>,
-        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
+        { queryClient, path: "/o/acme/chat/chs_1" },
       );
-      expect(trail).toHaveBeenCalledWith("Chat", "Budget", false);
+      expect(trail).toHaveBeenCalledWith("Chat", "Budget", false, "/o/acme/chat");
     } finally {
       trail.mockRestore();
       if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
@@ -365,7 +368,7 @@ describe("the stream's chat channel", () => {
   // `useGlobalRunSync` opens it when the chat is reachable: wherever some space reads it, whichever
   // space is working and whatever the mode.
   function Reach() {
-    return <p>{String(useCanReach()("/chat"))}</p>;
+    return <p>{String(useCanReach()(useChatPath()()))}</p>;
   }
   const withChat = (check: () => void) => {
     const config = window.__APP_CONFIG__;

@@ -9,39 +9,24 @@ installFakeStorage({
   location: { origin: "https://app.example.test" },
 });
 
-const { render } = await import("../../test/render");
 const { useIntegrationsById, invalidateIntegrationQueries } = await import("../use-integrations");
 const { client } = await import("../../api/client");
-const { orgStore } = await import("../../stores/org-store");
-const { spaceStore } = await import("../../stores/space-store");
+const { renderInSpace } = await import("../../test/space-context");
 
 function Integrations({ ids }: { ids: string[] }) {
   useIntegrationsById(ids);
   return null;
 }
 
-function optionsFor(qc: QueryClient, ids: string[], orgId = "org_a", spaceId = "space_a") {
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: orgId,
-  });
-  const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: spaceId,
-  });
-  try {
-    render(<Integrations ids={ids} />, { queryClient: qc });
-    const queries = qc
-      .getQueryCache()
-      .findAll()
-      .filter((q) => q.queryKey[1] === "/api/integrations");
-    const query = queries[queries.length - 1];
-    if (!query) throw new Error("Missing integration query");
-    return { ...query.options, queryKey: query.queryKey, enabled: true };
-  } finally {
-    org.mockRestore();
-    space.mockRestore();
-  }
+function optionsFor(qc: QueryClient, ids: string[], orgId = "org_a", spaceId = "spc_a") {
+  renderInSpace(<Integrations ids={ids} />, { queryClient: qc, overview: false, orgId, spaceId });
+  const queries = qc
+    .getQueryCache()
+    .findAll()
+    .filter((q) => q.queryKey[1] === "/api/integrations");
+  const query = queries[queries.length - 1];
+  if (!query) throw new Error("Missing integration query");
+  return { ...query.options, queryKey: query.queryKey, enabled: true };
 }
 
 describe("integrations by id", () => {
@@ -57,8 +42,8 @@ describe("integrations by id", () => {
       expect(waiting.data).toEqual(rows);
       expect(waiting.isPlaceholderData).toBe(true);
       for (const [org, space] of [
-        ["org_b", "space_a"],
-        ["org_a", "space_b"],
+        ["org_b", "spc_a"],
+        ["org_a", "spc_b"],
       ]) {
         const changedScope = optionsFor(qc, ["@a/one", "@a/two"], org, space);
         const result = observer.getOptimisticResult(qc.defaultQueryOptions(changedScope));
@@ -99,7 +84,7 @@ describe("integrations by id", () => {
         expect(get).toHaveBeenNthCalledWith(i + 1, "/api/integrations", {
           params: {
             query: { id: chunk, limit: 100 },
-            header: { "X-Org-Id": "org_a", "X-Space-Id": "space_a" },
+            header: { "X-Org-Id": "org_a", "X-Space-Id": "spc_a" },
           },
           signal: expect.any(AbortSignal),
         });

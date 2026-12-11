@@ -26,6 +26,7 @@ import {
 } from "../hooks/use-webhooks";
 import type { WebhookEvent, WebhookInfo } from "../hooks/use-webhooks";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useStudioPath } from "@/hooks/use-scope";
 import { webhookResource } from "@/lib/webhook-permissions";
 
 const catalogueIndex = (event: string) => WEBHOOK_EVENTS.indexOf(event as WebhookEvent);
@@ -40,6 +41,7 @@ export function WebhookSettingsTab({ webhook }: { webhook: WebhookInfo }) {
   const { t } = useTranslation(["settings", "common"]);
   const { can } = usePermissions();
   const navigate = useNavigate();
+  const studioPath = useStudioPath();
   // Save, test and rotate are all `write`.
   const resource = webhookResource(webhook.level);
   const canWrite = can(`${resource}:write`);
@@ -107,7 +109,7 @@ export function WebhookSettingsTab({ webhook }: { webhook: WebhookInfo }) {
       {
         onSuccess: () => {
           toast.success(t("settings:webhooks.deleted"));
-          navigate("/workspace-settings/webhooks");
+          navigate(studioPath("settings/webhooks"));
         },
       },
     );

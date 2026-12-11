@@ -2,9 +2,9 @@
 
 /**
  * What ends with a session: the signed-in user, every cached answer, the
- * org/space scope the next requests would carry, and the pairings in flight
- * with their commands. What does not: the space each account last chose, which
- * is keyed by user and only ever a candidate.
+ * organization and acting space the next requests would carry, and the pairings in flight
+ * with their commands. What does not: the scope and space each account last chose, which
+ * are keyed by user and only ever a candidate.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -15,34 +15,34 @@ installFakeStorage();
 const { clearSession } = await import("../clear-session.ts");
 const { queryClient } = await import("../query-client.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
+const { scopeMemoryStore, rememberOrg, rememberStudioScope, setActingSpace, rememberWorkAddress } =
+  await import("../../stores/scope-memory-store.ts");
 const { pairingStore, addPendingPairing, readPersistedPairings, resumablePairing } =
   await import("../../stores/pairing-store.ts");
 
 describe("clearSession", () => {
   const before = {
     auth: authStore.getState(),
-    org: orgStore.getState().id,
-    space: spaceStore.getState(),
+    memory: scopeMemoryStore.getState(),
   };
   afterAll(() => {
     authStore.setState(before.auth);
-    orgStore.setState({ id: before.org });
-    spaceStore.setState(before.space);
+    scopeMemoryStore.setState(before.memory);
     queryClient.clear();
   });
 
-  it("empties the query cache and the scope, and keeps the remembered spaces", () => {
+  it("empties the query cache and the scope, and keeps the remembered scopes", () => {
     authStore.setState({
       user: { id: "usr_a", email: "a@test.com", emailVerified: true },
       profile: { id: "usr_a", displayName: "A", language: "fr", canCreateOrg: true },
       loading: false,
     });
-    orgStore.getState().setId("org_a");
-    spaceStore.getState().setId("spc_studio");
-    const remembered = spaceStore.getState().remembered;
-    expect(remembered["usr_a:org_a"]).toBe("spc_studio");
+    rememberOrg("org_a");
+    rememberStudioScope("usr_a", "org_a", "spc_studio");
+    setActingSpace("org_a", "spc_studio");
+    rememberWorkAddress("org_a", "/o/acme/s/spc_studio/agents");
+    const { lastScope, lastSpace } = scopeMemoryStore.getState();
+    expect(lastScope["usr_a:org_a"]).toBe("spc_studio");
     // The previous account's space listing: the answer a next account must
     // never have its space resolved from.
     queryClient.setQueryData(["get", "/api/spaces"], { data: [{ id: "spc_studio" }] });
@@ -53,9 +53,12 @@ describe("clearSession", () => {
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
     expect(authStore.getState().user).toBeNull();
     expect(authStore.getState().profile).toBeNull();
-    expect(orgStore.getState().id).toBeNull();
-    expect(spaceStore.getState().id).toBeNull();
-    expect(spaceStore.getState().remembered).toEqual(remembered);
+    const after = scopeMemoryStore.getState();
+    expect(after.lastOrgId).toBeNull();
+    expect(after.acting).toEqual({});
+    expect(after.workReturn).toEqual({});
+    expect(after.lastScope).toEqual(lastScope);
+    expect(after.lastSpace).toEqual(lastSpace);
   });
 
   it("forgets a pairing in flight, so the next session is never handed its command", () => {

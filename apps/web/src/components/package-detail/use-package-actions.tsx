@@ -30,6 +30,8 @@ import { usePackageActivationFlow } from "../package-audience/use-package-activa
 import { useCatalogueEntry } from "./catalogue-link";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, type SpaceDeed } from "../space-deed";
+import { useStudioPath } from "../../hooks/use-scope";
+import { packageListRest } from "../../lib/addresses";
 
 /**
  * What the menu reads off the detail response: the home verdicts gating each act, and the facts
@@ -108,6 +110,7 @@ export function usePackageActions({
   const { on: overview } = useOverviewMode();
   const deletePkg = useDeletePackage(type);
   const navigate = useNavigate();
+  const studio = useStudioPath();
   const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -151,7 +154,9 @@ export function usePackageActions({
   };
 
   const useInAgentEntry = deedEntry(
-    deedOfAction(useInAgent, () => navigate(agentCreationWithIntegrationPath(packageId))),
+    deedOfAction(useInAgent, () =>
+      navigate(agentCreationWithIntegrationPath(studio(packageListRest("agent")), packageId)),
+    ),
   );
   const forkEntry = deedEntry(fork.deed);
 

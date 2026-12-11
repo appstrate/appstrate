@@ -33,16 +33,21 @@ function file(overrides: Partial<FileLike>): FileLike {
 const RUN = "run_1";
 const EARLIER = "run_0";
 
+const SCOPE = { org: "acme", space: "spc_a" } as const;
+
 describe("fileRunHref", () => {
   it("builds the agent run route with literal scope slashes", () => {
-    expect(fileRunHref(file({ runId: "run_1", packageId: "@acme/writer" }))).toBe(
-      "/agents/@acme/writer/runs/run_1",
-    );
+    expect(
+      fileRunHref(file({ runId: "run_1", packageId: "@acme/writer" }), {
+        org: "acme",
+        space: "spc_a",
+      }),
+    ).toBe("/o/acme/s/spc_a/agents/@acme/writer/runs/run_1");
   });
 
   it("returns undefined without a run or a package id", () => {
-    expect(fileRunHref(file({ runId: null, packageId: "@acme/writer" }))).toBeUndefined();
-    expect(fileRunHref(file({ runId: "run_1", packageId: null }))).toBeUndefined();
+    expect(fileRunHref(file({ runId: null, packageId: "@acme/writer" }), SCOPE)).toBeUndefined();
+    expect(fileRunHref(file({ runId: "run_1", packageId: null }), SCOPE)).toBeUndefined();
   });
 });
 

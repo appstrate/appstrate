@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@appstrate/ui/cn";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
-import { usePageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
+import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
 
 interface PageHeaderProps {
   title: ReactNode;

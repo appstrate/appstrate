@@ -43,7 +43,9 @@ function Harness({
 }
 
 function table(runs = [makeRun()], props = {}) {
-  return render(<Harness runs={runs} {...props} />);
+  return render(<Harness runs={runs} {...props} />, {
+    initialEntries: ["/o/acme/s/spc_a/runs"],
+  });
 }
 
 describe("the runs column set", () => {
@@ -72,7 +74,7 @@ describe("the runs column set", () => {
   });
 
   it("leads to the run, under a name that says which run", () => {
-    expect(html).toContain('href="/agents/@acme/reporter/runs/run_1"');
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"');
     // Not just the agent: a row has to be identifiable out of context.
     expect(html).toContain('aria-label="Run #42 (Rapport trimestriel)"');
   });

@@ -82,12 +82,12 @@ describe("the sidebar in « Tous les espaces »", () => {
   });
 
   it("links it straight to the catalogue: no space is asked for", () => {
-    expect(sidebar(true, true)).toContain('href="/catalogue/agent"');
+    expect(sidebar(true, true)).toContain('href="/o/acme/catalogue/agent"');
   });
 });
 
 describe("the sidebar of a role without the Studio", () => {
-  it("offers the Catalogue in the chat: an overlay stands over both products", () => {
+  it("offers the Catalogue in the chat: it belongs to the organization, not to a product", () => {
     const html = renderInSpace(
       <SidebarProvider>
         <AppSidebar product="chat" />

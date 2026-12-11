@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
 import { ActivateIntegrationButton } from "../activate-integration-button";
 import { PackageVersionSelect } from "../package-version-select";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { matchesSearch } from "../../lib/strings";
 import { useLocalListParams } from "../../lib/list-params";
 import { usePackageList, type PackageType } from "../../hooks/use-packages";
@@ -51,6 +51,7 @@ import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
 import { selectsPlatformLog } from "@appstrate/core/integration";
 import { TextSkeleton } from "../loading-skeletons";
+import { useStudioPath } from "../../hooks/use-scope";
 
 type CatalogItem = NonNullable<ReturnType<typeof usePackageList>["data"]>[number];
 
@@ -96,6 +97,7 @@ export function ResourceSection({
   );
   const workingSpaceId = useCurrentSpaceId();
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
   const readSpace = (item: CatalogItem | undefined) =>
     spanning ? rowSpace(item?.space_ids, workingSpaceId) : undefined;
   const write = packagePermission(type, "write");
@@ -332,7 +334,7 @@ export function ResourceSection({
                         <DropdownMenuLinkItem
                           render={
                             <Link
-                              to={linkInSpace(packageDetailPath(type, entry.id), readSpace(item))}
+                              to={linkInSpace(studio(packageRest(type, entry.id)), readSpace(item))}
                               target="_blank"
                               rel="noopener noreferrer"
                             />

@@ -6,12 +6,13 @@
  * `MissingRow`; the Re-run button's state is `retryDecision`, tested with its module.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
+import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../api/client.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
-import { render } from "../../test/render.tsx";
+import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
 import { MissingRow } from "../missing-connections-modal.tsx";
 import {
   onlyAwaitingActivation,
@@ -20,7 +21,6 @@ import {
   type MissingIntegrationFieldError,
 } from "../../lib/connection-choice.ts";
 import { refusalMessage } from "../../lib/mutation-error.ts";
-import { spaceStore } from "../../stores/space-store.ts";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -58,12 +58,14 @@ function resolution(overrides: Partial<Resolution>): Resolution {
   };
 }
 
+const ORG = TEST_ORG.id;
+
 const readinessKey = (version?: string, spaceId?: string) =>
   $api.queryOptions("get", "/api/agents/{scope}/{name}/connection-readiness", {
     params: {
       path: { scope: "@acme", name: "ops" },
       ...(version ? { query: { version } } : {}),
-      header: { "X-Org-Id": undefined, "X-Space-Id": spaceId },
+      header: { "X-Org-Id": ORG, "X-Space-Id": spaceId },
     },
   }).queryKey;
 
@@ -94,19 +96,25 @@ const UNBOUND = resolution({ warning: warning("not_connected") });
 const BLOCKED = resolution({ error_code: "must_choose_connection" });
 const label = (key: string) => i18n.t(`agents:${key}`);
 
+/** The row on the agent's page: in `space`, or in « Tous les espaces » with no acting space. */
+const inRow = (node: ReactElement, queryClient: QueryClient, space?: string) =>
+  renderInSpace(node, { queryClient, overview: !space, spaceId: space ?? null, rest: "agents" });
+
 function renderRow(
   qc: QueryClient,
   version?: string,
   code: Code = "must_choose_connection",
+  space?: string,
 ): string {
-  return render(
+  return inRow(
     <MissingRow
       err={fieldError(code)}
       agentPackageId={AGENT}
       version={version}
       integrationEntries={undefined}
     />,
-    { queryClient: qc },
+    qc,
+    space,
   );
 }
 
@@ -126,7 +134,7 @@ describe("MissingRow", () => {
   });
 
   it("keeps the resolver's own message for an item code this build has no sentence for", () => {
-    const html = render(
+    const html = inRow(
       <MissingRow
         err={{
           field: `integrations.${INTEGRATION}`,
@@ -137,7 +145,7 @@ describe("MissingRow", () => {
         version={undefined}
         integrationEntries={undefined}
       />,
-      { queryClient: new QueryClient() },
+      new QueryClient(),
     );
     expect(html).toContain("The resolver explains this one.");
   });
@@ -174,11 +182,11 @@ describe("MissingRow", () => {
 
   it("embeds the picker of the member's pin, as the Connexions tab does", () => {
     const SPACE = "spc_1";
-    const scope = { "X-Org-Id": undefined, "X-Space-Id": SPACE };
+    const scope = { "X-Org-Id": ORG, "X-Space-Id": SPACE };
     const qc = new QueryClient();
     // The row's reads gate on `integrations:read`, granted here in the current space.
     const spacesKey = $api.queryOptions("get", "/api/spaces", {
-      params: { header: { "X-Org-Id": undefined } },
+      params: { header: { "X-Org-Id": ORG } },
     }).queryKey;
     qc.setQueryData(spacesKey, {
       object: "list",
@@ -227,20 +235,11 @@ describe("MissingRow", () => {
         false,
       ),
     );
-    // `renderToStaticMarkup` reads zustand's server snapshot, not its live state.
-    const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-      ...spaceStore.getInitialState(),
-      id: SPACE,
-    });
-    try {
-      const html = renderRow(qc);
-      expect(html).toContain(`data-testid="member-picker-${INTEGRATION}"`);
-      // The trigger names the stored pin as a pick; an override picker, unset, marks it the default.
-      expect(html).toContain("compte-web");
-      expect(html).not.toContain(label("detail.integrationMemberPicker.defaultBadge"));
-    } finally {
-      snapshot.mockRestore();
-    }
+    const html = renderRow(qc, undefined, undefined, SPACE);
+    expect(html).toContain(`data-testid="member-picker-${INTEGRATION}"`);
+    // The trigger names the stored pin as a pick; an override picker, unset, marks it the default.
+    expect(html).toContain("compte-web");
+    expect(html).not.toContain(label("detail.integrationMemberPicker.defaultBadge"));
   });
   describe("integration_not_active", () => {
     const SPACE = "spc_1";
@@ -251,7 +250,7 @@ describe("MissingRow", () => {
     });
     const libraryKey = () =>
       $api.queryOptions("get", "/api/spaces/{id}/library", {
-        params: { path: { id: SPACE }, header: { "X-Org-Id": undefined } },
+        params: { path: { id: SPACE }, header: { "X-Org-Id": ORG } },
       }).queryKey;
     const libraryWith = (activate: "allowed" | "forbidden") =>
       ({
@@ -270,23 +269,16 @@ describe("MissingRow", () => {
     function renderInactive(activate: "allowed" | "forbidden"): string {
       const qc = new QueryClient();
       qc.setQueryData(libraryKey(), libraryWith(activate));
-      const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: SPACE,
-      });
-      try {
-        return render(
-          <MissingRow
-            err={inactive()}
-            agentPackageId={AGENT}
-            version={undefined}
-            integrationEntries={undefined}
-          />,
-          { queryClient: qc },
-        );
-      } finally {
-        snapshot.mockRestore();
-      }
+      return inRow(
+        <MissingRow
+          err={inactive()}
+          agentPackageId={AGENT}
+          version={undefined}
+          integrationEntries={undefined}
+        />,
+        qc,
+        SPACE,
+      );
     }
 
     it("offers the activation to a caller who may, without the server's API remedy", () => {
@@ -301,35 +293,28 @@ describe("MissingRow", () => {
       const qc = new QueryClient();
       qc.setQueryData(libraryKey(), { packages: { integration: [] } });
       qc.setQueryData(
-        $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": undefined } } })
+        $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": ORG } } })
           .queryKey,
         libraryWith("allowed"),
       );
-      const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: SPACE,
-      });
-      try {
-        const html = render(
-          <MissingRow
-            err={inactive()}
-            agentPackageId={AGENT}
-            version={undefined}
-            integrationEntries={undefined}
-          />,
-          { queryClient: qc },
-        );
-        expect(html).toContain(`data-testid="integration-activate-${INTEGRATION}"`);
-      } finally {
-        snapshot.mockRestore();
-      }
+      const html = inRow(
+        <MissingRow
+          err={inactive()}
+          agentPackageId={AGENT}
+          version={undefined}
+          integrationEntries={undefined}
+        />,
+        qc,
+        SPACE,
+      );
+      expect(html).toContain(`data-testid="integration-activate-${INTEGRATION}"`);
     });
 
     it("follows the live verdict once activated: blocked keeps the row open, clear resolves it", () => {
       const renderActivated = (res: Resolution, blocking: boolean) => {
         const qc = new QueryClient();
         qc.setQueryData(readinessKey(), readiness(res, blocking));
-        return render(
+        return inRow(
           <MissingRow
             err={inactive()}
             agentPackageId={AGENT}
@@ -337,7 +322,7 @@ describe("MissingRow", () => {
             integrationEntries={undefined}
             activated
           />,
-          { queryClient: qc },
+          qc,
         );
       };
       const blocked = renderActivated(BLOCKED, true);
@@ -363,7 +348,7 @@ describe("MissingRow", () => {
     it("resolves an activated integration that needs no connection without a picker", () => {
       const qc = new QueryClient();
       const spacesKey = $api.queryOptions("get", "/api/spaces", {
-        params: { header: { "X-Org-Id": undefined } },
+        params: { header: { "X-Org-Id": ORG } },
       }).queryKey;
       qc.setQueryData(spacesKey, {
         object: "list",
@@ -371,26 +356,19 @@ describe("MissingRow", () => {
         hasMore: false,
       });
       qc.setQueryData(readinessKey(undefined, SPACE), readiness(resolution({}), false, false));
-      const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: SPACE,
-      });
-      try {
-        const html = render(
-          <MissingRow
-            err={inactive()}
-            agentPackageId={AGENT}
-            version={undefined}
-            integrationEntries={undefined}
-            activated
-          />,
-          { queryClient: qc },
-        );
-        expect(html).toContain(label("missingConnections.resolved"));
-        expect(html).not.toContain(`data-testid="member-picker-${INTEGRATION}"`);
-      } finally {
-        snapshot.mockRestore();
-      }
+      const html = inRow(
+        <MissingRow
+          err={inactive()}
+          agentPackageId={AGENT}
+          version={undefined}
+          integrationEntries={undefined}
+          activated
+        />,
+        qc,
+        SPACE,
+      );
+      expect(html).toContain(label("missingConnections.resolved"));
+      expect(html).not.toContain(`data-testid="member-picker-${INTEGRATION}"`);
     });
 
     it("holds the re-run while the verdict still blocks the activated integration", () => {

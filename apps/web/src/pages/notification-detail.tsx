@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A notification's own page (`/notifications/:id`), where the bell leads every
+ * A notification's own page (`/o/:org/s/:space/notifications/:id`), where the bell leads every
  * kind but a failed run: opening it marks the notification read.
  */
 
@@ -21,6 +21,8 @@ import { useMarkRead, useNotification } from "../hooks/use-notifications";
 import { useAgents } from "../hooks/use-packages";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useCurrentOrgId, useStudioScope } from "../hooks/use-scope";
+import { scopeHeader } from "../lib/scoping-headers";
 import { isQueryInFlight } from "../lib/query-state";
 
 export function NotificationDetailPage() {
@@ -28,21 +30,31 @@ export function NotificationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const canReach = useCanReachInSpace();
+  const scope = useStudioScope();
   const { on: overview } = useOverviewMode();
   const query = useNotification(id);
   const { data: notification, error } = query;
   const { data: agents, isLoading: agentsLoading } = useAgents();
   const { mutate: markRead } = useMarkRead();
+  const orgId = useCurrentOrgId();
 
   // Opening the page reads the notification, once per notification shown unread.
+  // Marked read in its own space, which under « Tous les espaces » the address does not name.
   const notificationId = notification?.id;
+  const notificationSpace = notification?.spaceId ?? null;
   const unread = notification?.read_at === null;
   useEffect(() => {
-    if (notificationId && unread) markRead({ params: { path: { id: notificationId } } });
-  }, [notificationId, unread, markRead]);
+    if (!notificationId || !unread) return;
+    markRead({
+      params: {
+        header: scopeHeader(orgId, notificationSpace),
+        path: { id: notificationId },
+      },
+    });
+  }, [notificationId, notificationSpace, unread, markRead, orgId]);
 
   // The title waits for the agent names, like the bell's rows: it never shows the raw id first.
-  if (isQueryInFlight(query) || agentsLoading) return <NotificationDetailSkeleton />;
+  if (isQueryInFlight(query) || agentsLoading || !scope) return <NotificationDetailSkeleton />;
   if (error || !notification) {
     return (
       <UnreadableDetail
@@ -60,6 +72,7 @@ export function NotificationDetailPage() {
     (packageId) => agentNames.get(packageId),
     (target) => canReach(target, notification.spaceId),
     t,
+    scope,
   );
 
   return (

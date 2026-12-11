@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The remembered space becomes the request scope only through
+ * The remembered space becomes the acting space only through
  * `enterableSpaceId`: a space the caller can no longer enter (removed, closed,
  * absent from a persona's view) must never reach `X-Space-Id`. Asserted on the
- * pure selector rather than `useSpaceResolver`: this harness renders with
+ * pure selector rather than `useWorkScope`: this harness renders with
  * `renderToStaticMarkup`, which never runs the effect that applies it.
  */
 
 import { describe, it, expect } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
-// The space store reads `localStorage` at module init.
+// The scope memory store reads `localStorage` at module init.
 installFakeStorage();
 
 const { droppedOnSpaceSwitch, enterableSpaceId } = await import("../use-current-space.ts");
@@ -70,22 +70,6 @@ describe("enterableSpaceId", () => {
   it("falls back to the personal space when it is the only one enterable", () => {
     const alone = [space("spc_mine", "member", false, true), space("spc_closed", "none")];
     expect(enterableSpaceId(null, alone)).toBe("spc_mine");
-  });
-});
-
-describe("enterableSpaceId with a link naming a space (`?enterSpace=`)", () => {
-  it("takes the linked space first while it is enterable, so a cold load scopes once", () => {
-    expect(enterableSpaceId("spc_default", spaces, "spc_marketing")).toBe("spc_marketing");
-  });
-
-  it("keeps the remembered space when the linked one cannot be entered — not the default", () => {
-    expect(enterableSpaceId("spc_marketing", spaces, "spc_closed")).toBe("spc_marketing");
-    expect(enterableSpaceId("spc_marketing", spaces, "spc_deleted")).toBe("spc_marketing");
-  });
-
-  it("is unchanged without a link", () => {
-    expect(enterableSpaceId("spc_marketing", spaces, null)).toBe("spc_marketing");
-    expect(enterableSpaceId(null, spaces, null)).toBe("spc_default");
   });
 });
 

@@ -12,16 +12,14 @@
  * would overwrite a row that may exist; a read in flight shows neither.
  */
 
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { SpaceAuthTab } = await import("../space-auth-tab.tsx");
-const { orgStore } = await import("../../../../stores/org-store.ts");
-const { spaceStore } = await import("../../../../stores/space-store.ts");
-const { render } = await import("../../../../test/render.tsx");
+const { renderInSpace } = await import("../../../../test/space-context.ts");
 const i18nModule = await import("../../../../i18n.ts");
 type SmtpConfigView = import("../../hooks/use-space-auth-config.ts").SmtpConfigView;
 type SocialProviderView = import("../../hooks/use-space-auth-config.ts").SocialProviderView;
@@ -96,23 +94,16 @@ function renderSections(rows: {
       social[provider],
     );
   }
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  const current = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
-  });
-  try {
-    const [lead, ...sections] = render(<SpaceAuthTab />, { queryClient }).split("<section");
-    expect(sections).toHaveLength(3);
-    const [smtp, google, github] = sections as [string, string, string];
-    return { lead: lead!, smtp, google, github };
-  } finally {
-    org.mockRestore();
-    current.mockRestore();
-  }
+  const [lead, ...sections] = renderInSpace(<SpaceAuthTab />, {
+    queryClient,
+    overview: false,
+    orgId: ORG_ID,
+    spaceId: SPACE_ID,
+    rest: "settings/end-users/sign-in-methods",
+  }).split("<section");
+  expect(sections).toHaveLength(3);
+  const [smtp, google, github] = sections as [string, string, string];
+  return { lead: lead!, smtp, google, github };
 }
 
 /**

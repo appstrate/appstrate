@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useOrg } from "./use-org.ts";
 import { useSpaces } from "./use-spaces.ts";
 import type { SpaceGrant } from "../lib/package-permissions.ts";
-import { useCurrentSpaceId } from "./use-current-space.ts";
+import { useAddress, useCurrentSpaceId } from "./use-scope.ts";
 import { grantsInRowSpace, isSpaceEnterable } from "../lib/space-lists.ts";
 import type { OrgRole } from "@appstrate/shared-types";
 import type { CorePermission } from "@appstrate/core/permissions";
@@ -40,6 +40,7 @@ export function useCanPreviewRole(): boolean {
  */
 export function usePermissions() {
   const { currentOrg } = useOrg();
+  const address = useAddress();
   const spaceId = useCurrentSpaceId();
   const { data: spaces, isLoading: spacesLoading } = useSpaces();
 
@@ -56,10 +57,12 @@ export function usePermissions() {
   const can = useCallback((permission: GateablePermission) => granted.has(permission), [granted]);
 
   // `can` is `false` before the sets load, same as a denial: a gate that REFUSES on it must wait
-  // for `ready` (org known AND a space resolved or none enterable), or a reload flashes "no
-  // access". Only `useSpaceResolver` resolves a space, so `ready` never settles outside MainLayout.
+  // for `ready`, or a reload flashes "no access". The Work frame acts in a space (the address's, or
+  // the acting one `useWorkScope` seeds), so it waits for one unless none is enterable; the
+  // Organization and Account frames act in none, the organization's grants decide.
+  const work = address.frame === "studio" || address.frame === "chat";
   const enterableSpaceExists = spaces?.some(isSpaceEnterable) ?? false;
-  const ready = !!currentOrg && !spacesLoading && (!!space || !enterableSpaceExists);
+  const ready = !!currentOrg && (!work || (!spacesLoading && (!!space || !enterableSpaceExists)));
 
   return {
     can,

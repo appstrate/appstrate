@@ -17,6 +17,7 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     allowed_actions: ["set_axis", "choose_spaces"],
     active_by_default: false,
     activation: [],
+    used_by_agents: 0,
     placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
     ...overrides,
   };

@@ -57,6 +57,7 @@ function packageRow(
     home_deletable: false,
     placements,
     activation: [],
+    used_by_agents: 0,
     ...overrides,
   };
 }
@@ -143,22 +144,28 @@ describe("catalogueOpenPage", () => {
   const held = { here: null, activeIn: ["spc_b"], inactiveIn: [], homeSpaceId: null };
   const nowhere = { here: null, activeIn: [], inactiveIn: [], homeSpaceId: null };
   const skill = packageRow("skill", []);
+  const all = { org: "acme", space: "all" } as const;
 
-  it("enters the space holding it in « Tous les espaces », the working one hidden", () => {
-    expect(catalogueOpenPage(skill, held, ["spc_a", "spc_b"], null, "spc_a")).toBe(
-      "/skills/@org/example?enterSpace=spc_b",
+  it("opens the page in the space holding it, the catalogue naming none", () => {
+    expect(catalogueOpenPage(skill, held, ["spc_a", "spc_b"], null, all)).toBe(
+      "/o/acme/s/spc_b/skills/@org/example",
     );
   });
 
   it("stays in the working space when that is the one holding it", () => {
-    expect(catalogueOpenPage(skill, held, ["spc_b"], null, "spc_b")).toBe("/skills/@org/example");
+    expect(
+      catalogueOpenPage(skill, { ...held, here: "active" }, ["spc_b"], "spc_b", {
+        org: "acme",
+        space: "spc_b",
+      }),
+    ).toBe("/o/acme/s/spc_b/skills/@org/example");
   });
 
   it("offers no page held nowhere the reader enters, but a system package's", () => {
-    expect(catalogueOpenPage(skill, nowhere, ["spc_a"], null, "spc_a")).toBeNull();
-    expect(
-      catalogueOpenPage({ ...skill, source: "system" }, nowhere, ["spc_a"], null, "spc_a"),
-    ).toBe("/skills/@org/example");
+    expect(catalogueOpenPage(skill, nowhere, ["spc_a"], null, all)).toBeNull();
+    expect(catalogueOpenPage({ ...skill, source: "system" }, nowhere, ["spc_a"], null, all)).toBe(
+      "/o/acme/s/all/skills/@org/example",
+    );
   });
 });
 

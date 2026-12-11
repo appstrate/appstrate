@@ -5,6 +5,7 @@ import { Download, ExternalLink, Eye, Pin, Trash2 } from "lucide-react";
 import type { FileDto } from "../hooks/use-files";
 import { fileRunHref } from "../lib/files";
 import { useSpaceLink } from "../hooks/use-current-space";
+import { useStudioScope } from "../hooks/use-scope";
 import { TableRowActions } from "./table-row-actions";
 
 /**
@@ -31,7 +32,8 @@ export function DocumentRowActions({
 }) {
   const { t } = useTranslation(["files", "common"]);
   const linkInSpace = useSpaceLink();
-  const runPath = showRunLink ? fileRunHref(doc) : undefined;
+  const scope = useStudioScope();
+  const runPath = showRunLink && scope ? fileRunHref(doc, scope) : undefined;
   const runHref = runPath && linkInSpace(runPath, doc.spaceId);
 
   return (

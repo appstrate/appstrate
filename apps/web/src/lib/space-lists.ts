@@ -6,8 +6,7 @@
  */
 
 import { chatActsIn } from "@appstrate/core/chat-contract";
-import { CORE_RESOURCE_LEVELS } from "@appstrate/core/permissions";
-import { grantsRoute, isUnder, ROUTE_ACCESS, SETTINGS_INDEX, type RoutePath } from "./route-access";
+import { grantsRoute, ROUTE_ACCESS, type RoutePath } from "./route-access";
 
 /** Only `member` access enters: scoping to a listed `access: "none"` space 403s every request. */
 export function isSpaceEnterable(space: { access: string }): boolean {
@@ -20,12 +19,12 @@ type PermissionRoute = {
 }[RoutePath];
 
 const LIST_ROUTE = {
-  runs: "/runs",
-  schedules: "/schedules",
-  files: "/files",
-  agents: "/agents",
-  skills: "/skills",
-  integrations: "/integrations",
+  runs: "/o/:org/s/:space/runs",
+  schedules: "/o/:org/s/:space/schedules",
+  files: "/o/:org/s/:space/files",
+  agents: "/o/:org/s/:space/agents",
+  skills: "/o/:org/s/:space/skills",
+  integrations: "/o/:org/s/:space/integrations",
 } as const satisfies Record<string, PermissionRoute>;
 
 export type SpaceList = keyof typeof LIST_ROUTE;
@@ -117,8 +116,8 @@ export function overviewOffered(spaces: readonly ListedSpace[] | undefined): boo
 const listOf = (path: RoutePath) => SPACE_LISTS.find((list) => LIST_ROUTE[list] === path);
 
 /**
- * One row of a list: the list's route followed by a parameter (`/schedules/:id`,
- * `/agents/:scope/:name`, …). `/integrations/new/mcp` creates: no row.
+ * One row of a list: the list's route followed by a parameter (`…/schedules/:id`,
+ * `…/agents/:scope/:name`, …). `…/integrations/new/mcp` creates: no row.
  */
 export function isListRow(path: RoutePath | undefined): boolean {
   return path !== undefined && SPACE_LISTS.some((list) => path.startsWith(`${LIST_ROUTE[list]}/:`));
@@ -126,32 +125,8 @@ export function isListRow(path: RoutePath | undefined): boolean {
 
 const ofList = (path: RoutePath) => listOf(path) !== undefined || isListRow(path);
 
-const isOrgLevel = (permission: string) =>
-  (CORE_RESOURCE_LEVELS as Record<string, string>)[permission.split(":")[0]!] === "org";
-
-/**
- * A route judged by one space's permissions: any route a space-level (or module) permission opens.
- * Organization and account settings, the catalogue and the `open` routes belong to no space. The
- * settings are overlays, never the page under them, so none of them withdraws the mode.
- */
-function belongsToSpace(path: RoutePath): boolean {
-  if (isUnder(path, SETTINGS_INDEX.organization) || isUnder(path, SETTINGS_INDEX.account)) {
-    return false;
-  }
-  return accessOf(path).anyOf?.some((permission) => !isOrgLevel(permission)) ?? false;
-}
-
 /** A route that serves the organization in the mode (`spansSpaces`: the chat). */
 const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
-
-/**
- * Whether rendering `path` keeps the mode: the lists and their rows, the routes serving the
- * organization (`spansSpaces`), any route of no space, and an undeclared address. Any other route
- * leaves it, into the working space.
- */
-export function holdsOverview(path: RoutePath | undefined): boolean {
-  return path === undefined || ofList(path) || spansSpaces(path) || !belongsToSpace(path);
-}
 
 /**
  * A route that spans spaces opens where some space admits it, whatever the working space grants:

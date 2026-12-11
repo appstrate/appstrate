@@ -2,7 +2,14 @@
 
 import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
-import { packageDetailPath, runDetailPath } from "./package-paths";
+import {
+  notificationRest,
+  orgPath,
+  packageRest,
+  runRest,
+  studioPath,
+  type StudioScope,
+} from "./addresses";
 import { integrationSettingsHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
@@ -11,9 +18,6 @@ import type { paths } from "../api/client";
 /** One notification as returned by `GET /api/notifications`. */
 export type NotificationItem =
   paths["/api/notifications"]["get"]["responses"]["200"]["content"]["application/json"]["data"][number];
-
-/** The preferences page listing the caller's own connections, where one is reconnected. */
-const RECONNECT_PATH = "/preferences/connections";
 
 /** What a row says and where it leads (`null` when that page is closed to the caller). */
 interface NotificationRow {
@@ -37,7 +41,10 @@ export function notificationRow(
   agentName: (packageId: string) => string | undefined,
   canReach: (target: string) => boolean,
   t: TFunction<["common", "agents"]>,
+  scope: StudioScope,
 ): NotificationRow {
+  // The caller's own connections, where a dead one is reconnected.
+  const reconnectPath = orgPath(scope.org, "me/connections");
   const date = formatDateField(notification.createdAt);
   if (notification.type === "credential_needs_reconnection") {
     // The owner's own connections: where a dead connection is reconnected.
@@ -50,7 +57,7 @@ export function notificationRow(
       status: null,
       message: dead ? t(`notifications.credentialCause.${dead.cause}`) : null,
       meta: date,
-      target: canReach(RECONNECT_PATH) ? RECONNECT_PATH : null,
+      target: canReach(reconnectPath) ? reconnectPath : null,
       targetLabel: "notifications.reconnect",
     };
   }
@@ -65,7 +72,7 @@ export function notificationRow(
       status: null,
       message: t("notifications.connectionScopesRequestedHint"),
       meta: date,
-      target: canReach(RECONNECT_PATH) ? RECONNECT_PATH : null,
+      target: canReach(reconnectPath) ? reconnectPath : null,
       targetLabel: "notifications.grantScopes",
     };
   }
@@ -73,7 +80,7 @@ export function notificationRow(
     // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
     const asked = notification.payload;
     const href = asked
-      ? `${packageDetailPath("integration", asked.packageId)}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
+      ? `${studioPath(scope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
       : null;
     return {
       title: t("notifications.connectionRequested", {
@@ -93,7 +100,10 @@ export function notificationRow(
     // The tools wait in the integration's Outils section, where they are settled.
     const review = notification.payload;
     const href = review
-      ? integrationSettingsHref(packageDetailPath("integration", review.packageId), "tools")
+      ? integrationSettingsHref(
+          studioPath(scope, packageRest("integration", review.packageId)),
+          "tools",
+        )
       : null;
     return {
       title: t("notifications.integrationToolsReview", {
@@ -108,7 +118,9 @@ export function notificationRow(
   }
   const packageId = notification.payload?.packageId ?? null;
   const href =
-    packageId && notification.runId ? runDetailPath(packageId, notification.runId) : null;
+    packageId && notification.runId
+      ? studioPath(scope, runRest(packageId, notification.runId))
+      : null;
   const target = href && canReach(href) ? href : null;
   const liveName = packageId ? agentName(packageId) : undefined;
   if (notification.type === "agent_message") {
@@ -143,14 +155,17 @@ export function notificationRow(
 
 /**
  * Where a row leads, in the notification's own space: a failed run opens its run, every other
- * kind its own page; either reads it. Another space's is entered on the way (`?enterSpace=`).
+ * kind its own page; either reads it. A page of another space is retargeted to it
+ * (`linkedSpacePath`), a resource page stays under « Tous les espaces ».
  */
 export function notificationHref(
   notification: NotificationItem,
   target: string | null,
-  currentSpaceId: string | null,
+  scope: StudioScope,
 ): string {
   const path =
-    notification.type === "run_failed" && target ? target : `/notifications/${notification.id}`;
-  return linkedSpacePath(path, notification.spaceId, currentSpaceId);
+    notification.type === "run_failed" && target
+      ? target
+      : studioPath(scope, notificationRest(notification.id));
+  return linkedSpacePath(path, notification.spaceId);
 }

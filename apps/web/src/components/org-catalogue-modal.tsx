@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue: what this space could be given, and what it already has, with
- * the kinds in the rail and each package's placement per space in the table.
+ * The catalogue: what the organization's spaces could be given, and what it already has, with
+ * the kinds in the frame's rail and each package's placement per space in the table.
  *
  * A SYSTEM package has no `space_packages` row of its own, so the deployment's
  * default decides "active here" (`isActiveHere`, `services/package-activation.ts`);
@@ -10,11 +10,11 @@
  * one kind the library cannot answer for (its offered set is a boot-time env
  * constant), so only `/api/integrations` is trusted for it.
  *
- * A row opens HERE, not on the package's page: that page would throw away the
- * panel and its breadcrumb would claim the current space for a package not in it.
+ * A row opens HERE, on the sheet, not on the package's page: the page is a Studio address in one
+ * space, and the catalogue is the organization's.
  *
- * It names no space of its own, so « Tous les espaces » opens it as it is and stays on: there,
- * nothing is « here » (`useHereSpaceId`) and every deed names its space.
+ * It names no space of its own: nothing is « here » (`useHereSpaceId`), its lists span the
+ * reader's spaces, and every deed names its space.
  */
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useEffect, useRef, useState } from "react";
@@ -22,12 +22,12 @@ import type { LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ExternalLink, LibraryBig } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
-import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
+import { useHereSpaceId } from "../hooks/use-overview-mode";
 import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
@@ -64,7 +64,6 @@ import {
   type AddedThroughAudience,
 } from "../lib/catalogue-gates";
 import { isSpaceEnterable } from "../lib/space-lists";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
 import {
   cataloguePlacement,
   detailSpace,
@@ -82,7 +81,6 @@ import { CataloguePreview } from "./catalogue-preview";
 import { CatalogueMenuItems } from "./catalogue-row";
 import { CatalogueAddButton } from "./catalogue-add-button";
 import { PageActionsMenu } from "./page-actions-menu";
-import { PanelLayout } from "./panel-layout";
 import { PackageCollection } from "./package-collection";
 import { usePackageNameColumn } from "./package-columns";
 import { useColumnVisibility } from "../stores/column-visibility-store";
@@ -94,17 +92,11 @@ import {
   useCatalogueSpaceColumns,
   useCatalogueSelectColumn,
 } from "./catalogue-columns";
-import { RailLink } from "./settings/rail-link";
-import { RailGroup, RailHeader } from "./settings/rail-shell";
 import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import { teamSpacePredicate } from "../lib/org-offer-change";
-
-const TITLE_KEY: Record<PackageType, string> = {
-  agent: "packages.type.agents",
-  skill: "packages.type.skills",
-  integration: "packages.type.integrations",
-};
+import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
+import { useStudioScope } from "../hooks/use-scope";
 
 /** The parameter that qualifies the sheet's `?package=`, and leaves with it. */
 const SHEET_COMPANIONS = [CATALOGUE_VERSION_PARAM];
@@ -125,17 +117,19 @@ interface Closure {
 }
 
 export function OrgCatalogueModal({
+  org,
   view,
   type: active,
 }: {
+  /** The organization's slug, from the address. */
+  org: string;
   /** Both from the URL, so a link opens exactly one view. */
   view: CatalogueView;
   type: PackageType;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
-  // « Here »: the working space, none in « Tous les espaces », where the catalogue claims no
-  // space (no « ici », no bulk activation): a card's « Gérer l'accès… » opens « Accès »,
-  // and the « Par espace » map names the space of every state.
+  // « Here »: the catalogue claims no space (no « ici », no bulk activation): a card's
+  // « Gérer l'accès… » opens « Accès », and the « Par espace » map names the space of every state.
   const spaceId = useHereSpaceId();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
@@ -154,7 +148,7 @@ export function OrgCatalogueModal({
 
   const discovering = view === "discover";
   const layout: "cards" | "table" = discovering ? "cards" : "table";
-  const titleKey = TITLE_KEY[active];
+  const titleKey = CATALOGUE_KIND_TITLE_KEY[active];
   const orgName = currentOrg?.name ?? "";
 
   // Integrations resolve their activation server-side; only their view pays for the request.
@@ -164,26 +158,25 @@ export function OrgCatalogueModal({
   );
   const { data: integrations } = integrationsQuery;
   // The library carries no icon: agents and integrations get theirs from their own reads — in
-  // « Tous les espaces » those of every space reached, the index pages' own lists, so a package
+  // every space reached, the index pages' own lists, so a package
   // absent from the hidden working space still has its icon.
-  const { on: spanning } = useOverviewMode();
   const { data: agentsHere, isLoading: agentsHerePending } = useAgents({
-    spanning,
+    spanning: true,
     enabled: active === "agent",
   });
   const acrossScope = useListScope(true, true);
   const integrationsAcross = useQuery({
     queryKey: packageKeys.list("integrations", acrossScope.orgId, acrossScope.keySpace),
     queryFn: () => fetchPackageIndex("integration", acrossScope.acrossOrgId),
-    enabled: spanning && active === "integration" && acrossScope.enabled,
+    enabled: active === "integration" && acrossScope.enabled,
   });
   const agentLook = new Map((agentsHere ?? []).map((agent) => [agent.id, agent] as const));
   const integrationById = new Map((integrations ?? []).map((row) => [row.id, row] as const));
   const integrationIconOf = new Map(
     (integrationsAcross.data ?? []).map((row) => [row.id, row.icon] as const),
   );
-  // An integration's source: its read in the working space, else, in « Tous les espaces », the
-  // index spanning the reader's spaces, so a package absent from the hidden space keeps its kind.
+  // An integration's source: its read in the working space, else the index spanning the reader's
+  // spaces, so a package the working space does not hold keeps its kind.
   const sourceKindAcross = new Map(
     (integrationsAcross.data ?? []).map((row) => [row.id, row.source_kind] as const),
   );
@@ -221,7 +214,7 @@ export function OrgCatalogueModal({
   const isTeamSpace = teamSpacePredicate(reachable);
   // The map's columns: the team spaces.
   const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
-  const workingSpaceId = useCurrentSpaceId();
+  const studioScope = useStudioScope();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -247,7 +240,7 @@ export function OrgCatalogueModal({
   );
   // A package of another kind moves the address to its kind; the sheet renders only once the
   // address is its own (`previewed`).
-  const sheetAddress = catalogueSheetAddress(active, preview.target?.type, location);
+  const sheetAddress = catalogueSheetAddress(org, active, preview.target?.type, location);
   useEffect(() => {
     if (sheetAddress !== null) navigate(sheetAddress, { replace: true, state: location.state });
   }, [sheetAddress, navigate, location.state]);
@@ -260,7 +253,7 @@ export function OrgCatalogueModal({
     isLoading ||
     (active === "integration" &&
       sources.length > 0 &&
-      (integrationsQuery.isLoading || (spanning && integrationsAcross.isLoading)));
+      (integrationsQuery.isLoading || integrationsAcross.isLoading));
   const all = ofKind.filter((item) => {
     if (active === "integration" && sources.length > 0) {
       const kind = sourceKindOf(item.id);
@@ -449,9 +442,10 @@ export function OrgCatalogueModal({
     );
   };
   const previewedItem = previewed ? toCardItem(previewed) : undefined;
-  const openPage = previewed
-    ? catalogueOpenPage(previewed, placementOf(previewed), enterable, spaceId, workingSpaceId)
-    : null;
+  const openPage =
+    previewed && studioScope
+      ? catalogueOpenPage(previewed, placementOf(previewed), enterable, spaceId, studioScope)
+      : null;
 
   const { columns: nameColumns, menu: columnMenu } = useColumnVisibility(`catalogue-${active}`, [
     usePackageNameColumn(),
@@ -536,7 +530,7 @@ export function OrgCatalogueModal({
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
-  // filters; the rail keeps the one axis that IS a partition: the kinds.
+  // filters; the frame's rail keeps the one axis that IS a partition: the kinds.
   const views: { id: CatalogueView; label: string }[] = [
     { id: "discover", label: t("catalogue.viewDiscover") },
     { id: "spaces", label: t("catalogue.viewSpaces") },
@@ -545,28 +539,20 @@ export function OrgCatalogueModal({
     <CollectionTabs
       value={view}
       label={t("catalogue.viewLabel")}
-      hrefOf={(id) => catalogueListAddress(active, id, location.search)}
+      hrefOf={(id) => catalogueListAddress(org, active, id, location.search)}
       options={views.map(({ id, label }) => ({ value: id, label }))}
     />
   );
-  // The kinds, drawn as the rail's rows from `md` up and as chips in the band below.
+  // The kinds are the frame's rail from `md` up (`OrganizationFrame`); below it the rail is not
+  // drawn and they are chips above the list.
   const kinds = CATALOGUE_KINDS.map((type) => ({
     type,
-    to: catalogueListAddress(type, view, location.search),
+    to: catalogueListAddress(org, type, view, location.search),
     icon: PACKAGE_TYPE_ICON[type],
-    label: t(TITLE_KEY[type]),
+    label: t(CATALOGUE_KIND_TITLE_KEY[type]),
     count: library?.packages[type]?.length,
     current: type === active,
   }));
-  const kindRows = kinds.map((kind) => (
-    <RailLink
-      key={kind.type}
-      item={{ to: kind.to, icon: kind.icon }}
-      label={kind.label}
-      count={kind.count}
-      active={kind.current}
-    />
-  ));
   // The current kind's chip in view, on arrival, once the counts land (they widen the chips
   // before it) and when the row comes back from a package preview — not on every refetch, which
   // would undo the reader's own scroll.
@@ -578,76 +564,29 @@ export function OrgCatalogueModal({
       ?.querySelector('[aria-current="page"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, countsLoaded, chipsShown]);
-  // Below `md` the kinds sit in the band, beside the close control, so they stay in reach while
-  // the list scrolls; `-ml-6 pl-6` lets them scroll out faded under the band's padding. A package
-  // opened from the list has its own way back, so the row steps aside there.
+  // `-mx-4 px-4` lets the chips scroll out faded under the page's padding. A package opened from
+  // the list has its own way back, so the row steps aside there.
   const kindChips = (
     <nav
       ref={kindChipsRef}
       aria-label={t("catalogue.kinds")}
-      className="no-scrollbar scroll-fade-x -ml-6 flex min-w-0 flex-1 scroll-px-6 gap-1.5 overflow-x-auto pl-6 md:hidden"
+      className="no-scrollbar scroll-fade-x -mx-4 mb-4 flex min-w-0 scroll-px-4 gap-1.5 overflow-x-auto px-4 md:hidden"
     >
       {kinds.map((kind) => (
         <KindChip key={kind.type} {...kind} />
       ))}
     </nav>
   );
-  const rail = (
-    <div className="flex h-full flex-col">
-      <RailHeader icon={LibraryBig} title={t("common:nav.catalogue")} />
-      <div className="flex-1">
-        <RailGroup title={t("catalogue.kinds")}>
-          <nav className="flex flex-col gap-0.5" aria-label={t("catalogue.kinds")}>
-            {kindRows}
-          </nav>
-        </RailGroup>
-      </div>
-    </div>
-  );
-
   return (
-    <PanelLayout
-      rail={rail}
-      // Where the reader is, kept in place while the pane scrolls: the kind
-      // they are browsing, or the package they opened, with the way back.
-      contentHeader={(stuck) =>
-        previewed ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2 shrink-0 gap-1.5"
-              onClick={preview.close}
-            >
-              <ArrowLeft />
-              {t("catalogue.back")}
-            </Button>
-            {/* The package's name belongs to the page below; the band borrows
-                it only once that page has scrolled past its own title. */}
-            <span
-              className={cn(
-                "duration-fast truncate text-sm font-medium transition-opacity",
-                stuck ? "opacity-100" : "opacity-0",
-              )}
-            >
-              {previewed.name || previewed.id}
-            </span>
-          </div>
-        ) : (
-          <>
-            {kindChips}
-            <span
-              className={cn(
-                "duration-fast text-sm font-semibold transition-opacity max-md:hidden",
-                stuck ? "opacity-100" : "opacity-0",
-              )}
-            >
-              {t(titleKey)}
-            </span>
-          </>
-        )
-      }
-    >
+    <>
+      {previewed ? (
+        <Button variant="ghost" size="sm" className="mb-4 -ml-2 gap-1.5" onClick={preview.close}>
+          <ArrowLeft />
+          {t("catalogue.back")}
+        </Button>
+      ) : (
+        kindChips
+      )}
       {previewed && previewedItem ? (
         <CataloguePreview
           item={previewed}
@@ -789,7 +728,7 @@ export function OrgCatalogueModal({
           onClose={closeAccess}
         />
       )}
-    </PanelLayout>
+    </>
   );
 }
 

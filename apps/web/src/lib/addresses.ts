@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The address grammar of the signed-in app (`docs/plans/frames-package-vs-activation.md` §5):
+ *
+ * - Account: `/account/<section>`, no organization.
+ * - Organization: `/o/<org>/…` (catalogue, settings, « Moi ici »), `<org>` being its slug.
+ * - Work, Chat: `/o/<org>/chat/…`, an organization address.
+ * - Work, Studio: `/o/<org>/s/<space>/…`, `<space>` being `all` or a raw space id.
+ *
+ * Pure: the API's route-access test and the request middleware read it, so nothing here reaches
+ * React. Every in-app link is built here; a hand-written path is a link the grammar cannot check.
+ */
+
+import type { PackageType } from "@appstrate/core/validation";
+
+/** « Tous les espaces »: the reserved value of the Studio's space segment. */
+export const ALL_SPACES = "all";
+
+/** A raw space id, the only other value of the segment (`all` cannot collide: ids start with `spc_`). */
+export type SpaceId = `spc_${string}`;
+
+/** The Studio's space segment. */
+export type StudioSpace = typeof ALL_SPACES | SpaceId;
+
+export function isSpaceId(value: string | null | undefined): value is SpaceId {
+  return typeof value === "string" && value.startsWith("spc_") && value.length > 4;
+}
+
+/** The segment `raw` names, or `null` for anything the grammar does not accept. */
+export function parseStudioSpace(raw: string | null | undefined): StudioSpace | null {
+  if (raw === ALL_SPACES) return ALL_SPACES;
+  return isSpaceId(raw) ? raw : null;
+}
+
+/** The Studio's address of one organization: its slug and its space segment. */
+export interface StudioScope {
+  org: string;
+  space: StudioSpace;
+}
+
+export type AccountSection = "general" | "appearance" | "security" | "devices";
+
+export type OrgSettingsSection =
+  | "general"
+  | "members"
+  | "roles"
+  | "spaces"
+  | "models"
+  | "proxies"
+  | "oauth"
+  | "access-grants"
+  | "billing";
+
+/** « Moi ici »: what concerns the reader in one organization. */
+export type OrgMeSection = "access" | "connections" | "mcp-access" | "models";
+
+export type SpaceSettingsSection =
+  | "general"
+  | "members"
+  | "api-keys"
+  | "end-users"
+  | "end-users/sso"
+  | "end-users/sign-in-methods"
+  | "webhooks"
+  | `webhooks/${string}`;
+
+/** What follows `/o/<org>/` in an Organization-frame address. */
+export type OrgRest =
+  | "catalogue"
+  | `catalogue/${PackageType}`
+  | "settings"
+  | `settings/${OrgSettingsSection}`
+  | "me"
+  | `me/${OrgMeSection}`;
+
+/** A package id's path form: `@scope/name`, both segments literal (they match `:scope/:name`). */
+type PackageRef = `@${string}`;
+
+/** What follows `/o/<org>/s/<space>/` in a Studio address. */
+export type StudioRest =
+  | "dashboard"
+  | "runs"
+  | "files"
+  | `files/${string}`
+  | "schedules"
+  | `schedules/${string}`
+  | `notifications/${string}`
+  | "agents"
+  | `agents/${PackageRef}`
+  | "skills"
+  | `skills/${PackageRef}`
+  | "integrations"
+  | "integrations/new/mcp"
+  | `integrations/${PackageRef}`
+  | "settings"
+  | `settings/${SpaceSettingsSection}`;
+
+export const accountPath = (section?: AccountSection): string =>
+  section ? `/account/${section}` : "/account";
+
+/** `/o/<org>`: the organization's home, which sends the reader on (`OrgHomeRedirect`). */
+export const orgHomePath = (org: string): string => `/o/${org}`;
+
+export const orgPath = (org: string, rest: OrgRest): string => `/o/${org}/${rest}`;
+
+export const chatPath = (org: string, conversationId?: string): string =>
+  conversationId ? `/o/${org}/chat/${encodeURIComponent(conversationId)}` : `/o/${org}/chat`;
+
+export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
+  `/o/${scope.org}/s/${scope.space}/${rest}`;
+
+/** The plural segment each package type's pages sit under (`PACKAGE_TYPE_ROUTE_SEGMENT`'s values). */
+const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
+
+/**
+ * A package page's rest. Total over any string (a notification's jsonb payload type): an unknown
+ * type reads as an agent rather than `undefined/…`.
+ */
+export function packageRest(type: PackageType | string, packageId: string): StudioRest {
+  const segment = PACKAGE_SEGMENT[type as PackageType] ?? "agents";
+  return `${segment}/${packageId as PackageRef}`;
+}
+
+export function packageListRest(type: PackageType | string): StudioRest {
+  return PACKAGE_SEGMENT[type as PackageType] ?? "agents";
+}
+
+export const runRest = (packageId: string, runId: string): StudioRest =>
+  `agents/${packageId as PackageRef}/runs/${encodeURIComponent(runId)}`;
+
+export const scheduleRest = (scheduleId: string): StudioRest =>
+  `schedules/${encodeURIComponent(scheduleId)}`;
+
+export const fileRest = (fileId: string): StudioRest => `files/${encodeURIComponent(fileId)}`;
+
+export const notificationRest = (notificationId: string): StudioRest =>
+  `notifications/${encodeURIComponent(notificationId)}`;
+
+/** Where an address sits: which frame draws it, and the scope it names. */
+export type Address =
+  | { frame: "studio"; org: string; space: StudioSpace; rest: string }
+  | { frame: "chat"; org: string; rest: string }
+  | { frame: "organization"; org: string; rest: string }
+  | { frame: "account"; rest: string }
+  | { frame: "other" };
+
+const OTHER: Address = { frame: "other" };
+
+/**
+ * The frame and scope a pathname names. `/o/<org>` alone is the Organization frame's home
+ * (`rest` empty); a Studio address whose space segment the grammar refuses is `other`, which the
+ * router answers with the not-found screen.
+ */
+export function readAddress(pathname: string): Address {
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments[0] === "account") return { frame: "account", rest: segments.slice(1).join("/") };
+  if (segments[0] !== "o" || !segments[1]) return OTHER;
+  const org = segments[1];
+  if (segments[2] === "s") {
+    const space = parseStudioSpace(segments[3]);
+    return space ? { frame: "studio", org, space, rest: segments.slice(4).join("/") } : OTHER;
+  }
+  const rest = segments.slice(2).join("/");
+  if (segments[2] === "chat") return { frame: "chat", org, rest };
+  return { frame: "organization", org, rest };
+}
+
+/** The Work frame's addresses: the Studio and the chat. */
+export function isWorkAddress(address: Address): address is Extract<Address, { org: string }> & {
+  frame: "studio" | "chat";
+} {
+  return address.frame === "studio" || address.frame === "chat";
+}

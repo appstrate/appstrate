@@ -11,7 +11,7 @@ import { useMyConnections } from "../../hooks/use-me-connections";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { agentSettingsHref, integrationSettingsHref } from "../../lib/settings-section-href";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { artifactFailureCodeKey, partialArtifactFailures } from "../run-artifacts";
@@ -25,6 +25,7 @@ import {
   type ScopeRequest,
   type UnavailableTool,
 } from "../../lib/run-degradation";
+import { useStudioPath } from "../../hooks/use-scope";
 
 /** « dégradé » next to a run's status: the run finished, but without something it needed. */
 export function RunDegradedBadge({ metadata }: { metadata: unknown }) {
@@ -42,9 +43,10 @@ const SETTLED_IN_TOOLS_SECTION: ReadonlySet<UnavailableTool["reason"]> = new Set
 function UnavailableToolItem({ tool }: { tool: UnavailableTool }) {
   const { t } = useTranslation("agents");
   const displayName = useIntegrationName(tool.integrationId);
+  const studio = useStudioPath();
   const canReach = useCanReach();
   const toolsPath = SETTLED_IN_TOOLS_SECTION.has(tool.reason)
-    ? integrationSettingsHref(packageDetailPath("integration", tool.integrationId), "tools")
+    ? integrationSettingsHref(studio(packageRest("integration", tool.integrationId)), "tools")
     : null;
   return (
     <HealthCardItem
@@ -62,8 +64,9 @@ function UnavailableToolItem({ tool }: { tool: UnavailableTool }) {
 function DegradedIntegrationItem({ integrationId }: { integrationId: string }) {
   const { t } = useTranslation("common");
   const displayName = useIntegrationName(integrationId);
+  const studio = useStudioPath();
   const canReach = useCanReach();
-  const integrationPath = packageDetailPath("integration", integrationId);
+  const integrationPath = studio(packageRest("integration", integrationId));
   return (
     <HealthCardItem
       title={displayName}
@@ -150,8 +153,9 @@ function ResolvedModelFallback({
   fallback: RunModelFallback;
 }) {
   const canReach = useCanReach();
+  const studio = useStudioPath();
   const { data: models } = useModels(usePermissions().can("models:read"));
-  const agentPath = packageDetailPath("agent", `${run.agent_scope}/${run.agent_name}`);
+  const agentPath = studio(packageRest("agent", `${run.agent_scope}/${run.agent_name}`));
   const reachable = !run.package_ephemeral && canReach(agentPath);
   return (
     <ModelFallbackCard

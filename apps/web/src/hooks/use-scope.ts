@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The scope of the page, read from its address (spec §5.3): the organization `/o/<org>` names and,
+ * in the Studio, the space `/s/<space>` names. The request middleware reads the same address
+ * (`lib/request-scope.ts`), so a page and its requests never disagree.
+ */
+
+import { useCallback, useMemo } from "react";
+import { useLocation } from "react-router-dom";
+import { useStore } from "zustand";
+import {
+  ALL_SPACES,
+  chatPath,
+  orgPath,
+  readAddress,
+  studioPath,
+  type Address,
+  type OrgRest,
+  type StudioRest,
+  type StudioScope,
+  type StudioSpace,
+} from "../lib/addresses";
+import { orgSlugStore } from "../lib/request-scope";
+import { authStore } from "../stores/auth-store";
+import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
+
+export function useAddress(): Address {
+  const { pathname } = useLocation();
+  return useMemo(() => readAddress(pathname), [pathname]);
+}
+
+/** The slug the address names, `null` in the Account frame and outside the app's frames. */
+export function useOrgSlug(): string | null {
+  const address = useAddress();
+  return "org" in address ? address.org : null;
+}
+
+/** The id of the organization the address names; `null` when none, or one the reader is not a member of. */
+export function useCurrentOrgId(): string | null {
+  const slug = useOrgSlug();
+  return useStore(orgSlugStore, (s) => (slug ? (s.ids[slug] ?? null) : null));
+}
+
+/** The Studio's space segment; `null` outside the Studio. */
+export function useStudioSpace(): StudioSpace | null {
+  const address = useAddress();
+  return address.frame === "studio" ? address.space : null;
+}
+
+/** Whether the address is « Tous les espaces ». */
+export function useAllSpaces(): boolean {
+  return useStudioSpace() === ALL_SPACES;
+}
+
+/**
+ * The space the page acts in: the one the Studio's address names or, where a Work address names
+ * none (« Tous les espaces », the chat), this tab's acting space. `null` in the Organization and
+ * Account frames.
+ */
+export function useCurrentSpaceId(): string | null {
+  const address = useAddress();
+  const orgId = useCurrentOrgId();
+  const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
+  if (address.frame === "studio" && address.space !== ALL_SPACES) return address.space;
+  return address.frame === "studio" || address.frame === "chat" ? acting : null;
+}
+
+/**
+ * The Studio scope links of this page build on: the address's in the Studio; elsewhere in the
+ * organization (the chat, the Organization frame) the reader's last Studio scope there, `all` by
+ * default. `null` outside an organization.
+ */
+export function useStudioScope(): StudioScope | null {
+  const address = useAddress();
+  const orgId = useCurrentOrgId();
+  const userId = useStore(authStore, (s) => s.user?.id);
+  const last = useStore(scopeMemoryStore, (s) =>
+    userId && orgId ? lastScopeOf(s, userId, orgId) : null,
+  );
+  if (address.frame === "studio") return { org: address.org, space: address.space };
+  if (!("org" in address)) return null;
+  return { org: address.org, space: last ?? ALL_SPACES };
+}
+
+/** Builds Studio addresses in this page's scope (`useStudioScope`); `space` overrides its segment. */
+export function useStudioPath(): (rest?: StudioRest, space?: StudioSpace) => string {
+  const scope = useStudioScope();
+  const org = scope?.org ?? null;
+  const current = scope?.space ?? null;
+  return useCallback(
+    (rest = "dashboard", space) =>
+      org && current ? studioPath({ org, space: space ?? current }, rest) : "/",
+    [org, current],
+  );
+}
+
+/** Builds Organization-frame addresses of this page's organization. */
+export function useOrgPath(): (rest: OrgRest) => string {
+  const slug = useOrgSlug();
+  return useCallback((rest) => (slug ? orgPath(slug, rest) : "/"), [slug]);
+}
+
+/** The chat's address in this page's organization. */
+export function useChatPath(): (conversationId?: string) => string {
+  const slug = useOrgSlug();
+  return useCallback((id) => (slug ? chatPath(slug, id) : "/"), [slug]);
+}

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useOrgSlug } from "../../hooks/use-scope";
 import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { modalOpeningState } from "../../hooks/use-url-modal";
@@ -24,14 +25,15 @@ import { catalogueHref, CATALOGUE_PACKAGE_PARAM } from "../../lib/catalogue-link
 export function useCatalogueEntry(type: PackageType, packageId: string, version?: string) {
   const { t } = useTranslation("settings");
   const canReach = useCanReach();
+  const org = useOrgSlug();
   const location = useLocation();
   const library = useCatalogueLibrary();
   const deedsOf = useCatalogueDeeds();
-  if (!canReach(catalogueHref(type))) return null;
+  if (!org || !canReach(catalogueHref(org, type))) return null;
   const row = libraryRow(library.data, packageId);
   const manages = !!row && Object.values(deedsOf(row)).some(Boolean);
   return {
-    to: catalogueHref(type, { packageId, version }),
+    to: catalogueHref(org, type, { packageId, version }),
     state: modalOpeningState(location.state, CATALOGUE_PACKAGE_PARAM),
     label: manages
       ? t("catalogue.manageInCatalogue")

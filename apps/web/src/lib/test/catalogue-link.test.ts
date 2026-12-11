@@ -13,43 +13,45 @@ import {
 
 describe("catalogueHref", () => {
   it("opens Découvrir on the kind", () => {
-    expect(catalogueHref("skill")).toBe("/catalogue/skill");
+    expect(catalogueHref("acme", "skill")).toBe("/o/acme/catalogue/skill");
   });
 
   it("opens one package's sheet when it names one", () => {
-    expect(catalogueHref("agent", { packageId: "@acme/radar-ia" })).toBe(
-      "/catalogue/agent?package=%40acme%2Fradar-ia",
+    expect(catalogueHref("acme", "agent", { packageId: "@acme/radar-ia" })).toBe(
+      "/o/acme/catalogue/agent?package=%40acme%2Fradar-ia",
     );
   });
 
   it("opens an integration on its own kind", () => {
-    expect(catalogueHref("integration")).toBe("/catalogue/integration");
+    expect(catalogueHref("acme", "integration")).toBe("/o/acme/catalogue/integration");
   });
 
   it("opens the sheet at a published version when it names one", () => {
-    expect(catalogueHref("skill", { packageId: "@acme/redactor", version: "1.2.0" })).toBe(
-      "/catalogue/skill?package=%40acme%2Fredactor&version=1.2.0",
+    expect(catalogueHref("acme", "skill", { packageId: "@acme/redactor", version: "1.2.0" })).toBe(
+      "/o/acme/catalogue/skill?package=%40acme%2Fredactor&version=1.2.0",
     );
   });
 
   it("encodes a pre-release version and ignores a version with no package", () => {
-    expect(catalogueHref("agent", { packageId: "@acme/a", version: "2.0.0-beta.1+build" })).toBe(
-      "/catalogue/agent?package=%40acme%2Fa&version=2.0.0-beta.1%2Bbuild",
-    );
-    expect(catalogueHref("agent", { version: "1.0.0" })).toBe("/catalogue/agent");
+    expect(
+      catalogueHref("acme", "agent", { packageId: "@acme/a", version: "2.0.0-beta.1+build" }),
+    ).toBe("/o/acme/catalogue/agent?package=%40acme%2Fa&version=2.0.0-beta.1%2Bbuild");
+    expect(catalogueHref("acme", "agent", { version: "1.0.0" })).toBe("/o/acme/catalogue/agent");
   });
 });
 
 describe("catalogueKindAddress", () => {
   it("keeps the view, the other params and the hash", () => {
     const from = { search: "?view=spaces&package=%40acme%2Fa&state=active", hash: "#tab" };
-    expect(catalogueKindAddress("integration", from)).toBe(
-      "/catalogue/integration?view=spaces&package=%40acme%2Fa&state=active#tab",
+    expect(catalogueKindAddress("acme", "integration", from)).toBe(
+      "/o/acme/catalogue/integration?view=spaces&package=%40acme%2Fa&state=active#tab",
     );
   });
 
   it("adds nothing when the address has no query", () => {
-    expect(catalogueKindAddress("agent", { search: "", hash: "" })).toBe("/catalogue/agent");
+    expect(catalogueKindAddress("acme", "agent", { search: "", hash: "" })).toBe(
+      "/o/acme/catalogue/agent",
+    );
   });
 });
 
@@ -57,20 +59,20 @@ describe("catalogueSheetAddress", () => {
   const from = { search: "?package=%40acme%2Fredactor&version=1.2.0", hash: "#notes" };
 
   it("leaves the address alone when no package is named", () => {
-    expect(catalogueSheetAddress("agent", undefined, from)).toBeNull();
+    expect(catalogueSheetAddress("acme", "agent", undefined, from)).toBeNull();
   });
 
   it("leaves the address alone when the package is of the kind shown", () => {
-    expect(catalogueSheetAddress("skill", "skill", from)).toBeNull();
+    expect(catalogueSheetAddress("acme", "skill", "skill", from)).toBeNull();
   });
 
   it("moves a package of another kind to its kind, in the same view", () => {
-    expect(catalogueSheetAddress("agent", "skill", from)).toBe(
-      "/catalogue/skill?package=%40acme%2Fredactor&version=1.2.0#notes",
+    expect(catalogueSheetAddress("acme", "agent", "skill", from)).toBe(
+      "/o/acme/catalogue/skill?package=%40acme%2Fredactor&version=1.2.0#notes",
     );
     const spaces = { search: "?view=spaces&package=%40acme%2Fredactor", hash: "" };
-    expect(catalogueSheetAddress("agent", "integration", spaces)).toBe(
-      "/catalogue/integration?view=spaces&package=%40acme%2Fredactor",
+    expect(catalogueSheetAddress("acme", "agent", "integration", spaces)).toBe(
+      "/o/acme/catalogue/integration?view=spaces&package=%40acme%2Fredactor",
     );
   });
 });
@@ -99,22 +101,24 @@ describe("catalogueVersionFor", () => {
 describe("catalogueListAddress", () => {
   it("closes the sheet and keeps search and filters on a kind change", () => {
     const search = "?view=spaces&q=radar&state=active&package=%40acme%2Fa&version=1.0.0";
-    expect(catalogueListAddress("skill", "spaces", search)).toBe(
-      "/catalogue/skill?view=spaces&q=radar&state=active",
+    expect(catalogueListAddress("acme", "skill", "spaces", search)).toBe(
+      "/o/acme/catalogue/skill?view=spaces&q=radar&state=active",
     );
   });
 
   it("drops the state filter when the view changes, either way", () => {
-    expect(catalogueListAddress("agent", "discover", "?view=spaces&q=radar&state=active")).toBe(
-      "/catalogue/agent?q=radar",
-    );
-    expect(catalogueListAddress("agent", "spaces", "?origin=local&state=active")).toBe(
-      "/catalogue/agent?origin=local&view=spaces",
+    expect(
+      catalogueListAddress("acme", "agent", "discover", "?view=spaces&q=radar&state=active"),
+    ).toBe("/o/acme/catalogue/agent?q=radar");
+    expect(catalogueListAddress("acme", "agent", "spaces", "?origin=local&state=active")).toBe(
+      "/o/acme/catalogue/agent?origin=local&view=spaces",
     );
   });
 
   it("writes Découvrir as no view at all", () => {
-    expect(catalogueListAddress("integration", "discover", "")).toBe("/catalogue/integration");
+    expect(catalogueListAddress("acme", "integration", "discover", "")).toBe(
+      "/o/acme/catalogue/integration",
+    );
   });
 });
 

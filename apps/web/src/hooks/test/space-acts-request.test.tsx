@@ -11,11 +11,15 @@ import { QueryClient } from "@tanstack/react-query";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
-installSpaStorage();
+// `window.location` is where the request scope reads the address: « Tous les espaces ».
+const PAGE = "/o/acme/s/all/dashboard";
+installSpaStorage({ location: { pathname: PAGE } });
 
 const { client } = await import("../../api/client.ts");
+const { packageRest, runRest, studioPath } = await import("../../lib/addresses.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
+const { actingSpaceOf, setActingSpace } = await import("../../stores/scope-memory-store.ts");
+const { learnOrgSlugs } = await import("../../lib/request-scope.ts");
 const { useAgentSpaceAction } = await import("../use-agent-run-space.ts");
 const { packageDetailQueryOptions, useDeletePackage, useForkPackage, usePackageVersions } =
   await import("../use-packages.ts");
@@ -49,17 +53,18 @@ let stubs: { mockRestore: () => void }[] = [];
 afterEach(() => {
   for (const stub of stubs) stub.mockRestore();
   stubs = [];
-  spaceStore.getState().setId("spc_a");
+  setActingSpace("org_1", "spc_a");
 });
 
 /** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded and `picked` the page's space. */
 function renderInMode(node: React.ReactElement, picked = "spc_b"): QueryClient {
-  spaceStore.getState().setId("spc_a");
+  learnOrgSlugs([{ id: "org_1", slug: "acme" }]);
+  setActingSpace("org_1", "spc_a");
   const qc = memberSpaceClient(SPACES);
   renderInSpace(node, {
     overview: true,
     queryClient: qc,
-    pageSpace: { pathname: "/", spaceId: picked },
+    pageSpace: { pathname: PAGE, spaceId: picked },
   });
   return qc;
 }
@@ -108,7 +113,7 @@ describe("entering a space to act there", () => {
     const [path, init] = get.mock.calls[0] as [string, { headers?: Record<string, string> }];
     expect(path).toBe("/api/packages/agents/{scope}/{name}");
     expect(init.headers?.["X-Space-Id"]).toBe("spc_c");
-    expect(spaceStore.getState().id).toBe("spc_c");
+    expect(actingSpaceOf("org_1")).toBe("spc_c");
     expect((entered as { id?: string } | undefined)?.id).toBe(PACKAGE_ID);
   });
 
@@ -120,7 +125,7 @@ describe("entering a space to act there", () => {
     action.current!.run(() => (ran = true));
     await Bun.sleep(5);
     expect(ran).toBe(false);
-    expect(spaceStore.getState().id).toBe("spc_a");
+    expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 
   it("offers nothing in the mode for an agent active in none of the reader's spaces", () => {
@@ -220,11 +225,23 @@ describe("the spanning reads of an agent", () => {
 });
 
 describe("resources opened from a spanning list", () => {
-  it("judges a notification's run link in its own space even when it is the hidden working space", () => {
+  it("judges a row's page in the row's own space", () => {
     const link = capture(() => useCanReachInSpace());
     renderInMode(<link.Probe />);
-    const target = "/agents/@acme/reporter/runs/run_1";
-    expect(link.current!(target, "spc_a")).toBe(false);
+    // A package page opens in the row's space, the only scope that holds it.
+    const target = studioPath(
+      { org: "acme", space: "all" },
+      packageRest("integration", PACKAGE_ID),
+    );
+    expect(link.current!(target, "spc_c")).toBe(false);
+    expect(link.current!(target, "spc_b")).toBe(true);
+  });
+
+  it("keeps a run's link under « Tous les espaces », judged across them whatever the row's space", () => {
+    const link = capture(() => useCanReachInSpace());
+    renderInMode(<link.Probe />);
+    const target = studioPath({ org: "acme", space: "all" }, runRest(PACKAGE_ID, "run_1"));
+    expect(link.current!(target, "spc_a")).toBe(true);
     expect(link.current!(target, "spc_b")).toBe(true);
   });
 
@@ -242,7 +259,7 @@ describe("resources opened from a spanning list", () => {
       expect(query?.queryKey[2]).toMatchObject({ params: { header: { "X-Space-Id": "spc_b" } } });
       expect(query?.options).toMatchObject({ enabled: true });
     }
-    expect(spaceStore.getState().id).toBe("spc_a");
+    expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 
   it("refreshes a previously opened catalogue after making and deleting a copy", async () => {
@@ -296,6 +313,6 @@ describe("resources opened from a spanning list", () => {
     for (const [, init] of calls) {
       expect(init).toMatchObject({ headers: { "X-Space-Id": "spc_b" } });
     }
-    expect(spaceStore.getState().id).toBe("spc_a");
+    expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 });

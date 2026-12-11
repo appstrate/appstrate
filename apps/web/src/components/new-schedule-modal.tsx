@@ -52,8 +52,9 @@ import {
   scheduleCreatePayload,
 } from "../lib/schedule-payload";
 import { scheduleVersionOptions, VERSION_INHERIT } from "../lib/schedule-options";
-import { scheduleDetailPath } from "../lib/package-paths";
+import { scheduleRest } from "../lib/addresses";
 import { VERSION_PUBLISHED } from "../lib/version-selector";
+import { useStudioPath } from "../hooks/use-scope";
 
 /** A new schedule's first rhythm: every day at 9, in UTC. */
 const DEFAULT_CRON = "0 9 * * *";
@@ -69,6 +70,7 @@ export function NewScheduleModal({
 }) {
   const { t } = useTranslation(["agents"]);
   const navigate = useNavigate();
+  const studio = useStudioPath();
   return (
     <Modal
       inSpace
@@ -79,7 +81,7 @@ export function NewScheduleModal({
       <NewScheduleForm
         initialAgentId={initialAgentId}
         onCancel={onClose}
-        onCreated={(schedule) => navigate(scheduleDetailPath(schedule.id))}
+        onCreated={(schedule) => navigate(studio(scheduleRest(schedule.id)))}
       />
     </Modal>
   );

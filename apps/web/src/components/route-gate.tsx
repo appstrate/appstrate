@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Lock, SearchX } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { usePermissions } from "../hooks/use-permissions";
-import { useHome, useRouteVerdict } from "../hooks/use-can-reach";
-import { useEnterLinkedSpace } from "../hooks/use-current-space";
-import type { RoutePath } from "../lib/route-access";
+import { useRouteVerdict } from "../hooks/use-can-reach";
+import { useOrg } from "../hooks/use-org";
+import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
+import { useSpaces } from "../hooks/use-spaces";
+import { ALL_SPACES } from "../lib/addresses";
+import { acceptsScope, type RoutePath } from "../lib/route-access";
+import { isSpaceEnterable } from "../lib/space-lists";
 import { routeOf } from "../lib/route-match";
 import { EmptyState } from "./page-states";
-import { PanelMessage } from "./panel-layout";
 
 /**
  * Route-level gate, read off the route's declaration in `lib/route-access.ts`:
@@ -24,35 +27,28 @@ import { PanelMessage } from "./panel-layout";
 export function RouteGate({
   path,
   pending,
-  inPanel = false,
   children,
 }: {
   path: RoutePath;
   /** Drawn while the permissions load: the page's own skeleton. */
   pending: ReactNode;
-  /** The route is a panel overlay's: a refusal is said inside the panel's box, in the width of its panes. */
-  inPanel?: boolean;
   children: ReactNode;
 }) {
   const { ready } = usePermissions();
-  // A link naming another space (`?enterSpace=`) is judged once the resolver has entered it,
-  // never on the previous space's permissions.
-  const entering = useEnterLinkedSpace();
   const verdictOf = useRouteVerdict();
+  const { pathname } = useLocation();
+  const space = useStudioSpace();
   const verdict = verdictOf(path);
-  const landing = routeOf(useLocation().pathname) ?? path;
+  const landing = routeOf(pathname) ?? path;
   const absent = verdict === "absent" ? path : verdictOf(landing) === "absent" ? landing : null;
 
-  const said = (state: ReactNode) => (inPanel ? <PanelMessage>{state}</PanelMessage> : state);
-
-  if (entering) return <>{pending}</>;
-  if (absent) {
-    return said(<UnavailableState />);
-  }
+  // A scope the route does not take (space settings under `/s/all`) is an address that does not exist.
+  if (!acceptsScope(path, space) || !acceptsScope(landing, space)) return <NotFoundPage />;
+  if (absent) return <UnavailableState />;
   if (verdict === "granted") return <>{children}</>;
   // An unloaded permission set answers `false` for everything.
   if (!ready) return <>{pending}</>;
-  return said(<NoAccessState />);
+  return <NoAccessState />;
 }
 
 /**
@@ -76,15 +72,39 @@ export function UnavailableState({ children }: { children?: ReactNode }) {
   );
 }
 
-/** The address matches no route: said, with the way back to what `/` shows the reader. */
+/** The address matches no route, or names a scope the reader cannot open: said, with the way home. */
 export function NotFoundPage() {
   const { t } = useTranslation("common");
-  const chat = useHome() === "chat";
   return (
     <UnavailableState>
-      <Button variant="outline" size="sm" render={<Link to={chat ? "/chat" : "/dashboard"} />}>
-        {t(chat ? "products.chat" : "nav.dashboard")}
+      <Button variant="outline" size="sm" render={<Link to="/" />}>
+        {t("nav.home")}
       </Button>
     </UnavailableState>
   );
+}
+
+/**
+ * `/o/:org`: the organization the address names, resolved against the reader's list. An unknown
+ * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
+ */
+export function OrgScopeGate({ pending }: { pending: ReactNode }) {
+  const { loading } = useOrg();
+  const orgId = useCurrentOrgId();
+  if (orgId) return <Outlet />;
+  return loading ? <>{pending}</> : <NotFoundPage />;
+}
+
+/**
+ * `/o/:org/s/:space`: a space segment the grammar refuses, or a space the reader cannot enter, is
+ * the not-found screen; `all` always opens.
+ */
+export function SpaceScopeGate({ pending }: { pending: ReactNode }) {
+  const space = useStudioSpace();
+  const { data: spaces, isError } = useSpaces();
+  if (space === null) return <NotFoundPage />;
+  if (space === ALL_SPACES) return <Outlet />;
+  if (!spaces && !isError) return <>{pending}</>;
+  const enterable = spaces?.some((s) => s.id === space && isSpaceEnterable(s));
+  return enterable ? <Outlet /> : <NotFoundPage />;
 }

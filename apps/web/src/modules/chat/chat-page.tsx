@@ -29,6 +29,9 @@ import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
+import { useChatPath, useOrgPath, useStudioPath } from "../../hooks/use-scope";
+import { packageRest, runRest } from "../../lib/addresses";
+import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { ChatConversationSkeleton, ChatPanelSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
@@ -71,6 +74,7 @@ export function ChatModulePage() {
   // updates out of the back-history.
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
+  const chat = useChatPath();
   // Context starts closed on every viewport. Selecting a context tab or
   // presenting any file (including the single file a run just produced)
   // expands it through the reducer's single action path.
@@ -115,9 +119,9 @@ export function ChatModulePage() {
   const onConversationChange = useCallback(
     (id: string | null) => {
       dispatchSidebar({ type: "conversation-change" });
-      navigate(id ? `/chat/${id}` : "/chat", { replace: true });
+      navigate(id ? chat(id) : chat(), { replace: true });
     },
-    [navigate],
+    [navigate, chat],
   );
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
@@ -179,8 +183,21 @@ export function ChatModulePage() {
     window.addEventListener("popstate", onHistoryNavigation);
     return () => window.removeEventListener("popstate", onHistoryNavigation);
   }, []);
-  // A run a conversation launched opens in its space, entering it when it is not this one.
-  const linkInSpace = useReachableSpaceLink();
+  // The addresses the chat asks for: a run or a package opens in the space its call named, the
+  // organization's pages in this organization. The chat itself names none (`ChatHost`).
+  const reachableLink = useReachableSpaceLink();
+  const studio = useStudioPath();
+  const orgHref = useOrgPath();
+  const runHref = useCallback(
+    (packageId: string, runId: string, spaceId: string | undefined) =>
+      reachableLink(studio(runRest(packageId, runId)), spaceId),
+    [reachableLink, studio],
+  );
+  const packageHref = useCallback(
+    (type: PackageType, packageId: string, spaceId: string | undefined) =>
+      reachableLink(studio(packageRest(type, packageId)), spaceId),
+    [reachableLink, studio],
+  );
   // The very same uploader every SchemaForm file field uses — including its
   // refresh of the org storage gauge — into the space the chat names for each file.
   const uploadFile = useUploadInSpace();
@@ -248,7 +265,9 @@ export function ChatModulePage() {
             onPackagesChanged={onPackagesChanged}
             firstName={firstName || null}
             renderSpaces={renderSpaces}
-            linkInSpace={linkInSpace}
+            runHref={runHref}
+            packageHref={packageHref}
+            orgHref={orgHref}
             useSpaceLabelOf={useSpaceLabelOf}
           />
         </ConversationSidebar>

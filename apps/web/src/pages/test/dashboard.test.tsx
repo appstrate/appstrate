@@ -12,7 +12,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedSchedule } from "@appstrate/shared-types";
 import type { components } from "../../api/client.ts";
 import { DashboardContent, type DashboardData } from "../dashboard-content.tsx";
-import { orgStore } from "../../stores/org-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import { makeRun } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
@@ -41,13 +41,12 @@ function asOrgMember(
     permissions,
     createdAt: "2026-09-05T00:00:00Z",
   };
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
+  const snapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: org.id },
   });
   queryClient.setQueryData(["orgs"], [org]);
   try {
-    return render(node, { queryClient });
+    return render(node, { queryClient, initialEntries: ["/o/acme/s/all/dashboard"] });
   } finally {
     snapshot.mockRestore();
   }

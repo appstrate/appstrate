@@ -67,7 +67,7 @@ export function ModelPanel({
   /** After a pick from the list. */
   onPicked: () => void;
 }) {
-  const { t, can, modelConfigs, modelCredentials } = useChatHost();
+  const { t, can, orgHref, modelConfigs, modelCredentials } = useChatHost();
   const translateSettings = (key: string, values?: Record<string, string>) =>
     t(`settings:${key}`, values);
   const active = selectedModel(models, selectedId);
@@ -148,7 +148,7 @@ export function ModelPanel({
         labels={buildModelPickerLabels(translateSettings)}
         // The module imports no router: the host's own page, a full navigation.
         fixLink={(label) => (
-          <a href="/preferences/models" className="underline underline-offset-2">
+          <a href={orgHref("me/models")} className="underline underline-offset-2">
             {label}
           </a>
         )}

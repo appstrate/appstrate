@@ -32,9 +32,10 @@ import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { chatDraftNavigationState } from "../lib/creation-handoff";
 import { ScheduledAt } from "../components/scheduled-at";
 import { dashboardSections } from "../lib/dashboard-sections";
-import { scheduleDetailPath } from "../lib/package-paths";
+import { scheduleRest } from "../lib/addresses";
 import { toast } from "sonner";
 import { SkeletonLine } from "../components/skeleton-line";
+import { useStudioPath, useChatPath } from "../hooks/use-scope";
 
 const CODING_AGENT_SETUP_URL = "https://raw.githubusercontent.com/appstrate/skills/main/README.md";
 
@@ -92,7 +93,8 @@ export function DashboardHeader({
 }) {
   const { t, i18n } = useTranslation("agents");
   const canReach = useCanReach();
-  const chatReachable = canReach("/chat");
+  const chat = useChatPath();
+  const chatReachable = canReach(chat());
   // The chat acts across the caller's spaces: writing is judged over them, as the product tabs do.
   const canChat = useChatCan()("chat:write");
   const { copy } = useCopyToClipboard();
@@ -106,7 +108,7 @@ export function DashboardHeader({
 
   const openChat = () => {
     setAssistOpen(false);
-    navigate("/chat", { state: chatDraftNavigationState(t("dashboard.askAi.draft")) });
+    navigate(chat(), { state: chatDraftNavigationState(t("dashboard.askAi.draft")) });
   };
 
   const copyCodingAgentSetup = async () => {
@@ -261,10 +263,11 @@ function DashboardScheduleRow({
 }) {
   const { t } = useTranslation("agents");
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
   const nextRunAt = scheduleNextRunAt(schedule);
   return (
     <Link
-      to={linkInSpace(scheduleDetailPath(schedule.id), schedule.spaceId)}
+      to={linkInSpace(studio(scheduleRest(schedule.id)), schedule.spaceId)}
       className="hover:bg-muted/50 flex min-h-[74px] items-center gap-3 px-4 py-3 transition-colors"
     >
       <PackageIcon
@@ -391,6 +394,7 @@ function dashboardMetrics(
 
 export function DashboardContent(data: DashboardData) {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const { can } = usePermissions();
   const { data: spaces } = useSpaces();
   // The dashboard is the fallback route and renders for ANY principal: each
@@ -438,7 +442,7 @@ export function DashboardContent(data: DashboardData) {
           <section>
             <SectionHeading
               title={t("dashboard.recentAgents")}
-              href="/agents"
+              href={studio("agents")}
               action={t("dashboard.allAgents")}
               spanning={data.spanning}
             />
@@ -461,7 +465,7 @@ export function DashboardContent(data: DashboardData) {
             <section className="min-w-0">
               <SectionHeading
                 title={t("dashboard.recentRuns")}
-                href="/runs"
+                href={studio("runs")}
                 action={t("dashboard.seeAll")}
                 spanning={data.spanning}
               />
@@ -477,7 +481,7 @@ export function DashboardContent(data: DashboardData) {
             <section className="min-w-0">
               <SectionHeading
                 title={t("dashboard.upcomingSchedules")}
-                href="/schedules"
+                href={studio("schedules")}
                 action={t("common:nav.schedules")}
                 spanning={data.spanning}
               />

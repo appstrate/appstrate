@@ -26,7 +26,7 @@ const { client, $api } = await import("../../api/client.ts");
 const { usePersonalSpaceRoleImpact, useUpdateOrgSettings } =
   await import("../../hooks/use-org-settings.ts");
 const { ApiError } = await import("../../api/errors.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { render } = await import("../../test/render.tsx");
 const { CUSTOM_ROLE_ID, ORG_ID, seedOrgAndRoles } =
   await import("../../test/personal-space-role-fixtures.ts");
@@ -44,12 +44,14 @@ function renderSetting(permissions: string[], role: SpaceRoleReference | null): 
       { personal_space_role: role },
     );
   }
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: ORG_ID },
   });
   try {
-    return render(<PersonalSpaceRoleSetting />, { queryClient });
+    return render(<PersonalSpaceRoleSetting />, {
+      queryClient,
+      initialEntries: ["/o/acme/settings/members"],
+    });
   } finally {
     orgSnapshot.mockRestore();
   }
@@ -69,12 +71,11 @@ describe("the personal space role picker", () => {
       labels = useSpaceRoleOptions().options.map((o) => o.label);
       return null;
     }
-    const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: ORG_ID,
+    const snapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+      ids: { acme: ORG_ID },
     });
     try {
-      render(<Probe />, { queryClient: qc });
+      render(<Probe />, { queryClient: qc, initialEntries: ["/o/acme/settings/members"] });
     } finally {
       snapshot.mockRestore();
     }
@@ -120,7 +121,7 @@ it("keeps the cached toggle after a refused PATCH and refreshes it after a succe
     updates.push(useUpdateOrgSettings());
     return null;
   }
-  render(<Probe />, { queryClient: qc });
+  render(<Probe />, { queryClient: qc, initialEntries: ["/o/acme/settings/members"] });
   const patch = spyOn(client, "PATCH")
     .mockRejectedValueOnce(new ApiError("forbidden", "Refused", 403))
     .mockResolvedValueOnce({
@@ -157,12 +158,11 @@ describe("picking a default that would stop schedules", () => {
       hooks = { impactOf: usePersonalSpaceRoleImpact(), update: useUpdateOrgSettings() };
       return null;
     }
-    const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: ORG_ID,
+    const snapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+      ids: { acme: ORG_ID },
     });
     try {
-      render(<Probe />, { queryClient: qc });
+      render(<Probe />, { queryClient: qc, initialEntries: ["/o/acme/settings/members"] });
     } finally {
       snapshot.mockRestore();
     }

@@ -6,7 +6,7 @@ import { render } from "../../../test/render.tsx";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { DepartureImpactItem } from "../../../lib/member-departure.ts";
 
-// The component reaches the space store, which reads `window.location` at import.
+// The stores read `window.location` at import.
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { origin: "https://app.example.test" },
@@ -22,6 +22,9 @@ const base = {
   actor: { name: "Alice" },
   lost_integrations: [],
 } as unknown as DepartureImpactItem;
+
+/** The page stands in the Organization frame: its fix links open the Studio of the organization's slug. */
+const ENTRIES = ["/o/acme/settings/members"];
 
 function item(overrides: Partial<DepartureImpactItem>): DepartureImpactItem {
   return { ...base, ...overrides };
@@ -46,8 +49,10 @@ describe("MemberDepartureImpact", () => {
           error: null,
         }}
       />,
+      { initialEntries: ENTRIES },
     );
     expect(html).toContain("Réassigner");
+    expect(html).toContain('href="/o/acme/s/');
     expect(html).toContain("Connexion de remplacement requise : @a/gmail");
     expect(html).not.toContain("Choisir une connexion");
   });
@@ -61,8 +66,10 @@ describe("MemberDepartureImpact", () => {
           error: null,
         }}
       />,
+      { initialEntries: ENTRIES },
     );
     expect(html).toContain("Choisir une connexion");
+    expect(html).toContain('href="/o/acme/s/');
     expect(html).not.toContain("Réassigner");
   });
 

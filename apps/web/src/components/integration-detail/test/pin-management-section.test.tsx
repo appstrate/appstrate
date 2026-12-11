@@ -12,7 +12,7 @@
  * a DOM), its draft and verdict from `lib/admin-pin-payload.ts`, whose payloads are pinned there.
  */
 
-import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
@@ -25,8 +25,8 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const i18nModule = await import("../../../i18n.ts");
 const { $api } = await import("../../../api/client.ts");
 const { render } = await import("../../../test/render.tsx");
+const { renderInSpace, TEST_ORG } = await import("../../../test/space-context.ts");
 const { ApiError } = await import("../../../api/errors.ts");
-const { spaceStore } = await import("../../../stores/space-store.ts");
 const { usePinColumns } = await import("../pin-columns.tsx");
 const { PinManagementSection } = await import("../pin-management-section.tsx");
 const { PinDeleteConfirm, PinFormFields } = await import("../pin-editor.tsx");
@@ -41,7 +41,7 @@ afterAll(() => i18n.changeLanguage("fr"));
 
 const GMAIL = "@acme/gmail";
 const SPACE = "spc_here";
-const header = { "X-Org-Id": undefined, "X-Space-Id": SPACE };
+const header = { "X-Org-Id": TEST_ORG.id, "X-Space-Id": SPACE };
 const path = { packageId: GMAIL };
 const AGENT = "@acme/ops";
 const WEB = "11111111-1111-4111-8111-111111111111";
@@ -112,16 +112,12 @@ function renderSection(opts: {
     { agent_package_id: AGENT, display_name: "Ops" },
     { agent_package_id: "@acme/triage", display_name: "Triage" },
   ]);
-  // SSR reads Zustand's hydration snapshot: only shared-into-this-space rows are pinnable.
-  const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE,
+  return renderInSpace(<PinManagementSection packageId={GMAIL} />, {
+    queryClient: qc,
+    overview: false,
+    spaceId: SPACE,
+    rest: "integrations",
   });
-  try {
-    return render(<PinManagementSection packageId={GMAIL} />, { queryClient: qc });
-  } finally {
-    space.mockRestore();
-  }
 }
 
 describe("a read the section's action needs fails", () => {

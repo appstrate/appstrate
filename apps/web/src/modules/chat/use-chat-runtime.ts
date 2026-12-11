@@ -8,9 +8,10 @@ import { buildScopingHeaders } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useStudioScope } from "../../hooks/use-scope";
+import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
-import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
+import { actingSpaces, grantedInSomeActingSpace, isSpaceEnterable } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
 
 /**
@@ -29,16 +30,18 @@ function useChatGetHeaders() {
 }
 
 /**
- * The space the chat is filtered to: the selected space, none in « Tous les espaces » (the chat holds
- * the mode). `known` once the space listing has answered: before, the mode cannot be told, and a
- * chat page would read the wrong list. `ready` once the filter itself is settled: known, and a
- * space resolved when one is selected.
+ * The space the chat is filtered to: the reader's last Studio scope in this organization (stored,
+ * never in the chat's address), none for « Tous les espaces » or a space no longer enterable.
+ * `known` once the space listing has answered; `ready` once the filter is settled.
  */
 export function useChatFilter(): { spaceId: string | null; known: boolean; ready: boolean } {
-  const { on, known } = useOverviewMode();
-  const currentSpaceId = useCurrentSpaceId();
-  const spaceId = on ? null : currentSpaceId;
-  return { spaceId, known, ready: known && (on || spaceId !== null) };
+  const scope = useStudioScope();
+  const { data: spaces, isError } = useSpaces();
+  const known = spaces !== undefined || isError;
+  const named = scope && scope.space !== ALL_SPACES ? scope.space : null;
+  const spaceId =
+    named && spaces?.some((space) => space.id === named && isSpaceEnterable(space)) ? named : null;
+  return { spaceId, known, ready: known };
 }
 
 /**

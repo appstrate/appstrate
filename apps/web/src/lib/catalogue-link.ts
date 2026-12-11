@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue's addresses: `/catalogue/:type`, the kind, and the view in the
+ * The catalogue's addresses: `/o/:org/catalogue/:type`, the kind, and the view in the
  * query. Links open on Découvrir, and given a package on that package's sheet.
  */
 
 import type { PackageType } from "@appstrate/core/validation";
+import { orgPath } from "./addresses";
 import { searchOf } from "./url-search";
 
 /** The route's `:type` segment, in the rail's order.  */
@@ -49,36 +50,39 @@ export function catalogueViewOf(search: string): CatalogueView | null {
  * published version of the package instead of the one the reader would see.
  */
 export function catalogueHref(
+  org: string,
   type: PackageType,
   options: { packageId?: string; version?: string } = {},
 ): string {
-  const base = cataloguePath(type);
+  const base = cataloguePath(org, type);
   if (!options.packageId) return base;
   const query = new URLSearchParams({ [CATALOGUE_PACKAGE_PARAM]: options.packageId });
   if (options.version) query.set(CATALOGUE_VERSION_PARAM, options.version);
   return `${base}?${query.toString().replace(/\+/g, "%20")}`;
 }
 
-function cataloguePath(type: PackageType): string {
-  return `/catalogue/${type}`;
+function cataloguePath(org: string, type: PackageType): string {
+  return orgPath(org, `catalogue/${type}`);
 }
 
 /** A kind's address, keeping the current query (the view, the sheet's `package`, `version`) and hash. */
 export function catalogueKindAddress(
+  org: string,
   type: PackageType,
   from: { search: string; hash: string },
 ): string {
-  return `${cataloguePath(type)}${from.search}${from.hash}`;
+  return `${cataloguePath(org, type)}${from.search}${from.hash}`;
 }
 
 /** Where the address must move for a package's sheet to open on its own kind, or `null` when it already can. */
 export function catalogueSheetAddress(
+  org: string,
   active: PackageType,
   target: PackageType | undefined,
   from: { search: string; hash: string },
 ): string | null {
   if (target === undefined || target === active) return null;
-  return catalogueKindAddress(target, from);
+  return catalogueKindAddress(org, target, from);
 }
 
 /**
@@ -87,6 +91,7 @@ export function catalogueSheetAddress(
  * per-space table has, when the view changes.
  */
 export function catalogueListAddress(
+  org: string,
   type: PackageType,
   view: CatalogueView,
   search: string,
@@ -97,7 +102,7 @@ export function catalogueListAddress(
   if (view !== catalogueViewOf(search)) query.delete("state");
   if (view === "discover") query.delete(CATALOGUE_VIEW_PARAM);
   else query.set(CATALOGUE_VIEW_PARAM, view);
-  return `${cataloguePath(type)}${searchOf(query)}`;
+  return `${cataloguePath(org, type)}${searchOf(query)}`;
 }
 
 /**
