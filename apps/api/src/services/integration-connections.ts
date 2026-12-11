@@ -35,8 +35,10 @@ import {
   spacePackages,
   integrationConnections,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
+  orgIntegrationDefaults,
+  orgIntegrationPins,
   orgPackageSettings,
   packages,
   schedules,
@@ -99,6 +101,9 @@ import {
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
+import { orgPinCovers, orgPinInForceIn } from "./admin-pins-in-force.ts";
+import { lockIntegrationGovernances, teamSpaceOf } from "./governance-levels.ts";
+import { orgDefaultCovers, orgDefaultInForceIn, type DefaultState } from "./defaults-in-force.ts";
 import {
   authClientFlags,
   readOAuthClientRegistrations,
@@ -155,7 +160,7 @@ import {
   pinLayer,
   schedulesLayersMayName,
 } from "./schedules-named-by-layer.ts";
-import { codeUnitOrder, lockIntegrationGovernances } from "./integration-pins-service.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import {
   actorIdentityOf,
   candidateOf,
@@ -164,10 +169,7 @@ import {
   toLaunchOverrides,
   translateResolutionError,
 } from "./integration-connection-resolver.ts";
-import {
-  listOrgDefaultsForResolver,
-  type OrgDefaultPick,
-} from "./integration-org-defaults-service.ts";
+import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import type { IntegrationAuthStatus } from "@appstrate/shared-types";
@@ -313,13 +315,17 @@ function assertDelegatedReconnect(
   }
 }
 
-/** The client minting or carrying the connection does not reach a space it would be minted, shared or used in. */
-function clientReachTooNarrow(clientRef: string, spaceIds: readonly string[]): ApiError {
+/** The client does not reach `spaceIds`, or with none, the team spaces to come `unreached` names. */
+function clientReachTooNarrow(
+  clientRef: string,
+  spaceIds: readonly string[],
+  unreached = "every space named (space_ids)",
+): ApiError {
   return new ApiError({
     status: 409,
     code: "client_reach_too_narrow",
     title: "OAuth Client Reach Too Narrow",
-    detail: `OAuth client '${clientRef}' does not reach every space named (space_ids): widen the client's access first, or use another client.`,
+    detail: `OAuth client '${clientRef}' does not reach ${unreached}: widen the client's access first, or use another client.`,
     extensions: { space_ids: [...spaceIds] },
   });
 }
@@ -440,10 +446,10 @@ type ConnectionSelectionContext = {
   spaceId: string;
   actor: Actor;
   /**
-   * The space's org defaults, when the caller already read them (the detail's verdict): outside a
+   * The space's defaults in force, when the caller already read them (the detail's verdict): outside a
    * run they are then not read again. Never mutated.
    */
-  orgDefaults?: Record<string, OrgDefaultPick>;
+  spaceDefaults?: Record<string, DefaultState>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
   /** How the caller names a connection; the header when omitted. */
@@ -488,7 +494,7 @@ async function selectConnection(
   const param = connectionParam(context.naming);
   let rows: SelectableRow[];
   // A run's bound set passed governance at kickoff, and the `own` reach skips every layer.
-  let orgDefaults: Record<string, OrgDefaultPick> | null = null;
+  let defaults: Record<string, DefaultState> | null = null;
   if (run) {
     const bound = await run.boundSet();
     if (named) {
@@ -516,9 +522,9 @@ async function selectConnection(
     }
   } else {
     // A copy: the named-member branch below removes this integration's entry.
-    const spaceDefaults = context.orgDefaults
-      ? { ...context.orgDefaults }
-      : await listOrgDefaultsForResolver(context.spaceId);
+    const spaceDefaults = context.spaceDefaults
+      ? { ...context.spaceDefaults }
+      : await listSpaceDefaultsForResolver(context.spaceId);
     const spaceDefault = spaceDefaults[packageId];
     const enforcedIds = spaceDefault?.enforce ? spaceDefault.connectionIds : null;
     if (reach === "usable") {
@@ -534,7 +540,7 @@ async function selectConnection(
         // The named member alone: the resolver would bind the imposed set whole.
         delete spaceDefaults[packageId];
       }
-      orgDefaults = spaceDefaults;
+      defaults = spaceDefaults;
     } else if (enforcedIds) {
       throw proxyProblem(
         "call_permission_required",
@@ -550,7 +556,7 @@ async function selectConnection(
     requirements: [proxyRequirement(packageId, manifest, context.tool)],
     accessibleConnections: rows,
     pins: [],
-    orgDefaults,
+    spaceDefaults: defaults,
     launchOverrides: toLaunchOverrides(named ? { [packageId]: [named] } : null, "run_override"),
     ...identity,
   });
@@ -621,14 +627,14 @@ async function proxyConnectionVerdict(
   auths: IntegrationAuthStatus[],
 ): Promise<{ status: ProxyConnectionStatus; imposed: boolean; connection_id?: string }> {
   // Read once, for `imposed` and for the selection.
-  const orgDefaults = await listOrgDefaultsForResolver(context.spaceId);
+  const spaceDefaults = await listSpaceDefaultsForResolver(context.spaceId);
   const proxyRead = await readIntegrationManifestForProxy(packageId, context.orgId, null);
   if (!proxyRead.ok && proxyRead.failure.kind === "not_published") {
-    return { status: "not_published", imposed: orgDefaults[packageId]?.enforce === true };
+    return { status: "not_published", imposed: spaceDefaults[packageId]?.enforce === true };
   }
   const { status, imposed, connectionId } = await proxyConnectionOutcome(packageId, manifest, {
     ...context,
-    orgDefaults,
+    spaceDefaults,
   });
   const visible =
     connectionId && auths.some((auth) => auth.connections.some((c) => c.id === connectionId));
@@ -647,7 +653,7 @@ async function proxyConnectionOutcome(
     spaceId: string;
     actor: Actor;
     reach: ReachOutsideRun;
-    orgDefaults: Record<string, OrgDefaultPick>;
+    spaceDefaults: Record<string, DefaultState>;
   },
 ): Promise<{
   status: ProxyConnectionStatus;
@@ -655,13 +661,13 @@ async function proxyConnectionOutcome(
   connectionId?: string;
   refusal?: ResolutionFieldError;
 }> {
-  const { orgDefaults, reach } = context;
-  const imposed = orgDefaults[packageId]?.enforce === true;
+  const { spaceDefaults, reach } = context;
+  const imposed = spaceDefaults[packageId]?.enforce === true;
   if (isUnauthenticatedIntegration(manifest)) return { status: "not_required", imposed };
   // The proxy route admits neither: nothing is selected for such a caller.
   if (reach === null) return { status: "not_permitted", imposed };
   if (reach === "closed") return { status: "proxy_closed", imposed };
-  const selection = { spaceId: context.spaceId, actor: context.actor, reach, orgDefaults };
+  const selection = { spaceId: context.spaceId, actor: context.actor, reach, spaceDefaults };
   return selectConnection(packageId, manifest, null, selection).then(
     ({ row, notConnected }) =>
       row
@@ -719,11 +725,11 @@ export async function proxyConnectionVerdicts(
   manifests: ReadonlyMap<string, IntegrationManifest>,
   context: { spaceId: string; actor: Actor; reach: ReachOutsideRun },
 ): Promise<IntegrationProxyVerdict[]> {
-  const orgDefaults = await listOrgDefaultsForResolver(context.spaceId);
+  const spaceDefaults = await listSpaceDefaultsForResolver(context.spaceId);
   return mapWithConcurrency([...manifests], VERDICT_CONCURRENCY, async ([id, manifest]) => ({
     integrationId: id,
     manifest,
-    ...(await proxyConnectionOutcome(id, manifest, { ...context, orgDefaults })),
+    ...(await proxyConnectionOutcome(id, manifest, { ...context, spaceDefaults })),
   }));
 }
 
@@ -1235,27 +1241,39 @@ export async function assertClientReaches(
   clientRef: string | null | undefined,
   spaceIds: readonly string[],
 ): Promise<void> {
-  if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
-  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
-  const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
+  if (!ownClientRef(clientRef)) return;
+  const outside = await spacesOutsideReach(executor, clientRef, spaceIds);
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
 
-/**
- * The spaces a reconnect of `connectionId` from `scope` needs its OAuth client to reach: the space it
- * runs from and every space the connection is used in; `null` for no connection of the org.
- */
-export async function reconnectReachSpaces(
+async function spacesOutsideReach(
+  executor: DbOrTx,
+  clientRef: string,
+  spaceIds: readonly string[],
+): Promise<string[]> {
+  if (spaceIds.length === 0) return [];
+  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
+  return [...new Set(spaceIds)].filter((id) => !reached.includes(id));
+}
+
+interface ReconnectedConnection extends UsedConnection {
+  orgId: string;
+  clientRef: string | null;
+}
+
+async function loadReconnectedConnection(
   executor: DbOrTx,
   scope: SpaceScope,
   connectionId: string,
-): Promise<string[] | null> {
+): Promise<ReconnectedConnection | null> {
   const [row] = await executor
     .select({
       id: integrationConnections.id,
+      orgId: integrationConnections.orgId,
       spaceId: integrationConnections.spaceId,
       userId: integrationConnections.userId,
       endUserId: integrationConnections.endUserId,
+      clientRef: integrationConnections.clientRef,
     })
     .from(integrationConnections)
     .where(
@@ -1265,22 +1283,105 @@ export async function reconnectReachSpaces(
       ),
     )
     .limit(1);
-  if (!row) return null;
-  return [scope.spaceId, ...(await spacesConnectionIsUsedIn(executor, row))];
+  return row ?? null;
+}
+
+/** A reconnect's new client must reach `spaceIds`, and be on the team axis while `orgLevel` names the row. */
+export interface ReconnectClientNeeds {
+  spaceIds: string[];
+  orgLevel: ConnectionLock | null;
+}
+
+async function needsOf(
+  executor: DbOrTx,
+  spaceId: string,
+  row: ReconnectedConnection,
+): Promise<ReconnectClientNeeds> {
+  return {
+    spaceIds: [spaceId, ...(await spacesConnectionIsUsedIn(executor, row))],
+    orgLevel: await orgLevelNaming(executor, row),
+  };
+}
+
+/** {@link ReconnectClientNeeds} of a reconnect of `connectionId` from `scope`; `null` for no connection of the org. */
+export async function reconnectClientNeeds(
+  executor: DbOrTx,
+  scope: SpaceScope,
+  connectionId: string,
+): Promise<ReconnectClientNeeds | null> {
+  const row = await loadReconnectedConnection(executor, scope, connectionId);
+  return row && needsOf(executor, scope.spaceId, row);
+}
+
+/** The row named at the organization level stays `sharedIntoEveryTeamSpace`, so its client too. */
+export function meetsReconnectTeamAxis(
+  needs: ReconnectClientNeeds,
+  client: { allTeamSpaces: boolean },
+): boolean {
+  return !needs.orgLevel || client.allTeamSpaces;
+}
+
+/** 409 `client_reach_too_narrow` for a client of the org failing `needs`; `null` when it meets them. */
+async function reconnectRefusal(
+  executor: DbOrTx,
+  orgId: string,
+  needs: ReconnectClientNeeds,
+  clientRef: string | null | undefined,
+): Promise<ApiError | null> {
+  if (!ownClientRef(clientRef)) return null;
+  const outside = await spacesOutsideReach(executor, clientRef, needs.spaceIds);
+  if (outside.length > 0) return clientReachTooNarrow(clientRef, outside);
+  if (!needs.orgLevel) return null;
+  const [client] = await executor
+    .select({ allTeamSpaces: integrationOauthClients.allTeamSpaces })
+    .from(integrationOauthClients)
+    .where(clientInOrg(orgId, clientRef))
+    .limit(1);
+  if (!client || meetsReconnectTeamAxis(needs, client)) return null;
+  const naming =
+    needs.orgLevel === "admin_pin" ? "an organization pin" : "the organization's default";
+  return clientReachTooNarrow(
+    clientRef,
+    [],
+    `every team space, future ones included, which ${naming} naming the connection requires`,
+  );
+}
+
+async function assertReconnectClient(
+  executor: DbOrTx,
+  row: ReconnectedConnection,
+  spaceId: string,
+  clientRef: string | null | undefined,
+): Promise<void> {
+  const refusal = await reconnectRefusal(
+    executor,
+    row.orgId,
+    await needsOf(executor, spaceId, row),
+    clientRef,
+  );
+  if (refusal) throw refusal;
 }
 
 /**
- * Refuse (409 `client_reach_too_narrow`) a reconnect of `connectionId` through `clientRef` when the
- * client does not reach every space of {@link reconnectReachSpaces}. Asked before consent; the write
- * asks again under its locks.
+ * {@link assertReconnectClient} for a reconnect of `connectionId` through `clientRef`. Asked before
+ * consent; the write asks again under its locks.
  */
 export async function assertReconnectClientReach(
   scope: SpaceScope,
   connectionId: string,
   clientRef: string,
 ): Promise<void> {
-  const spaceIds = await reconnectReachSpaces(db, scope, connectionId);
-  if (spaceIds) await assertClientReaches(db, clientRef, spaceIds);
+  const row = await loadReconnectedConnection(db, scope, connectionId);
+  if (row) await assertReconnectClient(db, row, scope.spaceId, clientRef);
+}
+
+/** The org's own client `connectionId` of `scope`'s org was minted through; `null` for none. */
+export async function connectionOwnClientRef(
+  scope: SpaceScope,
+  connectionId: string,
+): Promise<string | null> {
+  const row = await loadReconnectedConnection(db, scope, connectionId);
+  return row && ownClientRef(row.clientRef) ? row.clientRef : null;
 }
 
 /** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
@@ -1564,6 +1665,7 @@ export async function persistCredentialBundle(
           allTeamSpaces: integrationConnections.allTeamSpaces,
           userId: integrationConnections.userId,
           endUserId: integrationConnections.endUserId,
+          clientRef: integrationConnections.clientRef,
         })
         .from(integrationConnections)
         .where(ownerScope)
@@ -1571,13 +1673,10 @@ export async function persistCredentialBundle(
         .for("update");
       if (!existing) return undefined;
       assertDelegatedReconnect(target.delegated, existing.spaceId, target.scope.spaceId);
-      if (restamped) {
-        // Under the row lock, where it is used holds: the new client must serve all of it.
-        await assertClientReaches(tx, input.clientRef, [
-          target.scope.spaceId,
-          ...(await spacesConnectionIsUsedIn(tx, existing)),
-        ]);
-      }
+      // Under the row lock, which an organization pin or default write key-shares: where the row
+      // is used, and the organization level naming it, hold until commit.
+      if (restamped)
+        await assertReconnectClient(tx, existing, target.scope.spaceId, input.clientRef);
       if (!displayAccountId(input.accountId) || !displayAccountId(existing.accountId)) {
         throw conflict(
           "identity_mismatch",
@@ -2280,9 +2379,10 @@ export async function listUsableIntegrationsForActor(
 type ConnectionLock = NonNullable<IntegrationConnectionSummary["locked_by"]>;
 
 /**
- * Which of `ids` an admin pin or an org default names (the pin wins), in `inSpaceId` when given,
- * else anywhere: each binds whole, so neither may lose a member. A member pin never locks — its
- * owner's next run reports the loss.
+ * Which of `ids` an admin pin or a default names (the pin wins), in `inSpaceId` when given (the
+ * admin pin and default in force there, the organization's included), else anywhere: each binds
+ * whole, so neither may lose a member. A member pin never locks — its owner's next run reports the
+ * loss.
  */
 export async function connectionLocks(
   executor: DbOrTx,
@@ -2291,31 +2391,41 @@ export async function connectionLocks(
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
-  const pins = await executor
-    .select({ connectionIds: integrationPins.connectionIds })
-    .from(integrationPins)
-    .where(
+  const naming = (
+    table:
+      | typeof integrationPins
+      | typeof orgIntegrationPins
+      | typeof spaceIntegrationDefaults
+      | typeof orgIntegrationDefaults,
+    inForce: SQL | undefined,
+  ) =>
+    executor
+      .select({ connectionIds: table.connectionIds })
+      .from(table)
+      .where(and(inForce, arrayOverlaps(table.connectionIds, [...ids])));
+  const here = (inSpace: (spaceId: string) => SQL) =>
+    inSpaceId === undefined ? undefined : inSpace(inSpaceId);
+  const [pins, orgPins, defaults, orgDefaults] = await Promise.all([
+    naming(
+      integrationPins,
       and(
         isNull(integrationPins.userId),
-        inSpaceId === undefined ? undefined : eq(integrationPins.spaceId, inSpaceId),
-        arrayOverlaps(integrationPins.connectionIds, [...ids]),
+        here((id) => eq(integrationPins.spaceId, id)),
       ),
-    );
-  const orgDefaults = await executor
-    .select({ connectionIds: integrationOrgDefaults.connectionIds })
-    .from(integrationOrgDefaults)
-    .where(
-      and(
-        inSpaceId === undefined ? undefined : eq(integrationOrgDefaults.spaceId, inSpaceId),
-        arrayOverlaps(integrationOrgDefaults.connectionIds, [...ids]),
-      ),
-    );
+    ),
+    naming(orgIntegrationPins, here(orgPinInForceIn)),
+    naming(
+      spaceIntegrationDefaults,
+      here((id) => eq(spaceIntegrationDefaults.spaceId, id)),
+    ),
+    naming(orgIntegrationDefaults, here(orgDefaultInForceIn)),
+  ]);
   const wanted = new Set(ids);
   // Pins last, so they overwrite a default naming the same id.
-  for (const row of orgDefaults) {
+  for (const row of [...defaults, ...orgDefaults]) {
     for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "org_default");
   }
-  for (const row of pins) {
+  for (const row of [...pins, ...orgPins]) {
     for (const id of row.connectionIds) if (wanted.has(id)) locks.set(id, "admin_pin");
   }
   return locks;
@@ -2532,15 +2642,16 @@ function leavingRows(leaving: readonly ConnectionLeavingSpace[]): SQL {
 /** A row of `table` (an admin pin or an org default) naming a connection of `leaving` in its space. */
 function namesLeavingConnection(
   leaving: readonly ConnectionLeavingSpace[],
-  table: typeof integrationPins | typeof integrationOrgDefaults,
+  table: typeof integrationPins | typeof spaceIntegrationDefaults,
 ): SQL {
   return sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)}
     WHERE lv.space_id = ${table.spaceId} AND ${table.connectionIds} @> ARRAY[lv.id])`;
 }
 
 /**
- * 409 `connection_pinned` while an admin pin or an org default of a space of `leaving` names the
- * connection leaving it: one check over the whole set. `refused` words the refusal for that space.
+ * 409 `connection_pinned` while an admin pin or a default of a space of `leaving` names the
+ * connection leaving it, or an organization pin or default naming it covers that space (a team
+ * space): one check per layer over the whole set. `refused` words the refusal for that space.
  */
 export async function assertUnpinnedWhereLeaving(
   tx: Tx,
@@ -2548,6 +2659,19 @@ export async function assertUnpinnedWhereLeaving(
   refused: (spaceId: string) => string,
 ): Promise<void> {
   if (leaving.length === 0) return;
+  /** The first space of `leaving` where an organization row of `table` names the leaving connection. */
+  const orgLevelLeavingSpace = async (
+    table: typeof orgIntegrationPins | typeof orgIntegrationDefaults,
+  ) => {
+    const [row] = await tx
+      .select({ spaceId: sql<string>`lv.space_id` })
+      .from(table)
+      .innerJoin(sql`${leavingRows(leaving)}`, sql`${table.connectionIds} @> ARRAY[lv.id]`)
+      .where(teamSpaceOf(table.orgId, sql`lv.space_id`))
+      .orderBy(sql`lv.space_id`)
+      .limit(1);
+    return row?.spaceId;
+  };
   const [pin] = await tx
     .select({ spaceId: integrationPins.spaceId })
     .from(integrationPins)
@@ -2555,13 +2679,60 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(asc(integrationPins.spaceId))
     .limit(1);
   if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
-  const [orgDefault] = await tx
-    .select({ spaceId: integrationOrgDefaults.spaceId })
-    .from(integrationOrgDefaults)
-    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
-    .orderBy(asc(integrationOrgDefaults.spaceId))
+  const orgPinSpace = await orgLevelLeavingSpace(orgIntegrationPins);
+  if (orgPinSpace) throw connectionPinned(refused(orgPinSpace), "admin_pin");
+  const [spaceDefault] = await tx
+    .select({ spaceId: spaceIntegrationDefaults.spaceId })
+    .from(spaceIntegrationDefaults)
+    .where(namesLeavingConnection(leaving, spaceIntegrationDefaults))
+    .orderBy(asc(spaceIntegrationDefaults.spaceId))
     .limit(1);
-  if (orgDefault) throw connectionPinned(refused(orgDefault.spaceId), "org_default");
+  if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
+  const orgDefaultSpace = await orgLevelLeavingSpace(orgIntegrationDefaults);
+  if (orgDefaultSpace) throw connectionPinned(refused(orgDefaultSpace), "org_default");
+}
+
+/**
+ * The organization layer naming the connection, or one matching `minted`, `null` for none: either
+ * is in force in every team space, future ones included, so the connection keeps
+ * `all_team_spaces`, and so does its minting client.
+ */
+async function orgLevelNaming(
+  executor: DbOrTx,
+  connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
+): Promise<ConnectionLock | null> {
+  const c = integrationConnections;
+  const levels = [
+    [orgIntegrationPins, "admin_pin"],
+    [orgIntegrationDefaults, "org_default"],
+  ] as const;
+  for (const [table, layer] of levels) {
+    const [naming] = await executor
+      .select({ orgId: table.orgId })
+      .from(table)
+      .where(
+        and(
+          eq(table.orgId, connection.orgId),
+          "id" in connection
+            ? arrayContains(table.connectionIds, [connection.id])
+            : sql`EXISTS (SELECT 1 FROM ${c} WHERE ${connection.minted}
+                AND ${table.connectionIds} @> ARRAY[${c.id}])`,
+        ),
+      )
+      .limit(1);
+    if (naming) return layer;
+  }
+  return null;
+}
+
+/** 409 `connection_pinned` while {@link orgLevelNaming} finds a layer. */
+export async function assertNoOrgLevelNames(
+  executor: DbOrTx,
+  connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
+  refused: string,
+): Promise<void> {
+  const layer = await orgLevelNaming(executor, connection);
+  if (layer) throw connectionPinned(refused, layer);
 }
 
 /**
@@ -2614,7 +2785,8 @@ async function ownerStillReaches(
 /**
  * The connections matching `minted` leaving `spaceIds`, where they are named: a connection scoped
  * to a space leaves it, an org-scoped one the team spaces and its owner's personal space; of those,
- * the spaces where a pin, an org default or a schedule names it, the only rows a leaving touches.
+ * the spaces where a pin or a default (the organization's covering the space included) or a
+ * schedule names it, the only rows a leaving touches.
  * One statement, whatever the number of connections and spaces.
  */
 export async function connectionsLeavingWhereNamed(
@@ -2623,7 +2795,7 @@ export async function connectionsLeavingWhereNamed(
   spaceIds: readonly string[],
 ): Promise<ConnectionLeavingSpace[]> {
   const c = integrationConnections;
-  const named = (table: typeof integrationPins | typeof integrationOrgDefaults) =>
+  const named = (table: typeof integrationPins | typeof spaceIntegrationDefaults) =>
     sql`EXISTS (SELECT 1 FROM ${table} WHERE ${table.spaceId} = ${spaces.id}
       AND ${table.connectionIds} @> ARRAY[${c.id}])`;
   const rows = await tx
@@ -2644,7 +2816,11 @@ export async function connectionsLeavingWhereNamed(
         minted,
         or(
           named(integrationPins),
-          named(integrationOrgDefaults),
+          named(spaceIntegrationDefaults),
+          sql`EXISTS (SELECT 1 FROM ${orgIntegrationPins}
+            WHERE ${orgIntegrationPins.connectionIds} @> ARRAY[${c.id}] AND ${orgPinCovers(spaces.id)})`,
+          sql`EXISTS (SELECT 1 FROM ${orgIntegrationDefaults}
+            WHERE ${orgIntegrationDefaults.connectionIds} @> ARRAY[${c.id}] AND ${orgDefaultCovers(spaces.id)})`,
           sql`EXISTS (SELECT 1 FROM ${schedules} WHERE ${schedules.spaceId} = ${spaces.id}
             AND ${scheduleOverridesName(c.id)})`,
         ),
@@ -2766,7 +2942,7 @@ export async function forgetConnectionsInSpaces(
  */
 async function rewriteConnectionSets<R extends { id: string }>(
   tx: Tx,
-  table: typeof integrationPins | typeof integrationOrgDefaults,
+  table: typeof integrationPins | typeof spaceIntegrationDefaults,
   rows: readonly R[],
   nextOf: ReadonlyMap<string, readonly string[]>,
 ): Promise<R[]> {

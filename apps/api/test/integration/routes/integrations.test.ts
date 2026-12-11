@@ -1897,17 +1897,17 @@ describe("GET/PUT/DELETE /api/integrations/:packageId/default (org default conne
       {
         action: "integration.org_default.upserted",
         before: null,
-        after: { connectionIds: [a], enforce: false, memberPinsCleared: [] },
+        after: { connectionIds: [a], enforce: false, level: "space", memberPinsCleared: [] },
       },
       {
         action: "integration.org_default.upserted",
         before: { connectionIds: [a], enforce: false },
-        after: { connectionIds: [b], enforce: true, memberPinsCleared: [] },
+        after: { connectionIds: [b], enforce: true, level: "space", memberPinsCleared: [] },
       },
       {
         action: "integration.org_default.deleted",
         before: { connectionIds: [b], enforce: true },
-        after: { memberPinsCleared: [] },
+        after: { level: "space", memberPinsCleared: [] },
       },
     ]);
   });

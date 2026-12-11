@@ -611,11 +611,12 @@ export function createSpacesRouter() {
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const space = await convertPersonalSpaceToTeam(orgId, spaceId);
+    const { space, memberPinsCleared } = await convertPersonalSpaceToTeam(orgId, spaceId);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
+      ...(memberPinsCleared.length > 0 ? { after: { memberPinsCleared } } : {}),
     });
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.

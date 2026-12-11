@@ -36,6 +36,11 @@ import {
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
+import { applyAdminPinTransition, type PurgedMemberPin } from "./integration-pins-service.ts";
+import { lockGovernanceEnteringTeam, lockOrgGovernanceKey } from "./governance-levels.ts";
+import { applyDefaultTransition } from "./space-integration-defaults-service.ts";
+import { adminPinsInForce } from "./admin-pins-in-force.ts";
+import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 
 type SpaceRow = InferSelectModel<typeof spaces>;
@@ -58,6 +63,8 @@ export async function createSpace(
 ) {
   const id = prefixedId("spc");
   return db.transaction(async (tx) => {
+    // Else an in-flight org write misses it; a member pin written here meanwhile escapes its purge.
+    await lockOrgGovernanceKey(tx, orgId, "exclusive");
     await lockOrganizationRow(tx, orgId);
     const [space] = await tx
       .insert(spaces)
@@ -519,7 +526,9 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * exists to refuse.
  *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
- * space's own, as in any team space.
+ * space's own, as in any team space. The organization's admin pins and defaults it sets none of
+ * come in force with the transition of their write ({@link applyDefaultTransition},
+ * {@link applyAdminPinTransition}): purging member pins, or refusing with its 409.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -531,8 +540,9 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<SpaceRow> {
+): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[] }> {
   return db.transaction(async (tx) => {
+    await lockGovernanceEnteringTeam(tx, orgId, spaceId);
     // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
     const [current] = await tx
@@ -573,7 +583,28 @@ export async function convertPersonalSpaceToTeam(
           ),
         ),
       );
-    return space!;
+    // Read once the space is a team space.
+    const memberPinsCleared: PurgedMemberPin[] = [];
+    for (const def of await defaultsInForce(tx, spaceId)) {
+      if (def.level !== "organization") continue;
+      const done = await applyDefaultTransition(tx, orgId, [spaceId], def.integrationId, null, def);
+      memberPinsCleared.push(...done.memberPinsCleared);
+    }
+    for (const pin of await adminPinsInForce(tx, spaceId)) {
+      if (pin.level !== "organization") continue;
+      const { packageId, integrationId } = pin;
+      const done = await applyAdminPinTransition(
+        tx,
+        orgId,
+        [spaceId],
+        packageId,
+        integrationId,
+        null,
+        pin,
+      );
+      memberPinsCleared.push(...done.memberPinsCleared);
+    }
+    return { space: space!, memberPinsCleared };
   });
 }
 

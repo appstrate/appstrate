@@ -269,6 +269,9 @@ export interface AccessibleIntegrationConnection extends ConnectionReach {
   allowed_actions: ConnectionAction[];
 }
 
+/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
+export type GovernanceLevel = "space" | "organization";
+
 /**
  * A connection pin (`integration_pins`). Wire shape for the
  * `/api/integrations/:packageId/pins` surface (admin pins) and for the
@@ -283,21 +286,67 @@ export interface IntegrationPin {
   allow_additional_connections: boolean;
   /** Whether the pin's agent is active in the space; a pin of an inactive agent still stands. */
   agent_active: boolean;
+  /** Where the pin is stored: the space's own row, or the organization's a team space inherits. */
+  level: GovernanceLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An admin pin's set and openness: what a space overriding the organization's sets. */
+export interface AdminPinValue {
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+}
+
+/** A connection an organization pin or default may name: of the organization, shared with every team space. */
+export interface OrgNameableConnection {
+  id: string;
+  label: string;
+  owner_name: string | null;
+}
+
+/**
+ * The organization's level of an agent's admin pin for an integration: its set (`null`: none),
+ * the team spaces overriding it with their own, and the connections it may name.
+ */
+export interface OrgIntegrationPinView {
+  connection_ids: string[] | null;
+  allow_additional_connections: boolean;
+  /** The team spaces whose own admin pin replaces it; `can_reset`: the caller may delete it. */
+  overrides: { id: string; name: string; value: AdminPinValue; can_reset: boolean }[];
+  connections: OrgNameableConnection[];
+}
+
+/**
+ * The default connection set in force in a space for an integration (every consuming agent): the
+ * space's own, or the organization's it inherits. `enforce: true` locks members; `false` is a soft
+ * default they can override with their own pin. See the resolver cascade.
+ */
+export interface SpaceIntegrationDefault {
+  integration_package_id: string;
+  connection_ids: string[];
+  enforce: boolean;
+  /** Where the default in force is stored: the space's own row, or the organization's a team space inherits. */
+  level: GovernanceLevel;
   createdAt: string;
   updatedAt: string;
 }
 
 /**
- * Org-wide default connection set for an integration (all consuming agents).
- * `enforce: true` locks members; `false` is a soft default they can
- * override with their own pin. See the resolver cascade.
+ * The organization's level of an integration's default connection set: its set (`null`: none),
+ * the team spaces overriding it with their own, and the connections it may name.
  */
-export interface IntegrationOrgDefault {
-  integration_package_id: string;
-  connection_ids: string[];
+export interface OrgIntegrationDefaultView {
+  connection_ids: string[] | null;
   enforce: boolean;
-  createdAt: string;
-  updatedAt: string;
+  /** The team spaces whose own default replaces it; `can_reset`: the caller may delete it. */
+  overrides: {
+    id: string;
+    name: string;
+    value: Pick<SpaceIntegrationDefault, "connection_ids" | "enforce">;
+    can_reset: boolean;
+  }[];
+  connections: OrgNameableConnection[];
 }
 
 /**

@@ -58,7 +58,7 @@ Two common causes:
 - **Local integration refused under `process`.** A `source.kind: "local"` integration (for example `@appstrate/github-git`) does not start with `RUN_ADAPTER=process`, and no setting overrides that. Use `RUN_ADAPTER=docker` or `RUN_ADAPTER=firecracker`.
 - **"Run never started executing".** The runner posted no event within `RUN_BOOT_DEADLINE_SECONDS` (default 300). Look for a slow image pull, a missing image or a container that exits at boot.
 - **Run failed as stalled.** No heartbeat for `RUN_STALL_THRESHOLD_SECONDS` (default 60). Check the run's container logs and the host's resources.
-- **"Server restarted while run was in progress".** A restart finalizes in-flight runs as failed. Retry them.
+- **"Server restarted while run was in progress".** At boot, an in-flight run whose heartbeat is older than `RUN_STALL_THRESHOLD_SECONDS` (default 60) is finalized as failed. Retry it.
 - **Model on a private endpoint fails.** Add its host to `EGRESS_ALLOW_INTERNAL_HOSTS`. The host must resolve from the API process, where `localhost` is the API's own loopback.
 
 ## Outbound calls refused

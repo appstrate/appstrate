@@ -3102,6 +3102,7 @@ export const schemas = {
       "connection_ids",
       "allow_additional_connections",
       "agent_active",
+      "level",
       "createdAt",
       "updatedAt",
     ],
@@ -3122,6 +3123,12 @@ export const schemas = {
         type: "boolean",
         description:
           "Whether the pin's agent is active in this space — placed here and switched on, or on by the deployment's default. A pin of an inactive agent still stands and names its connections, but the agent runs nowhere here. Always true on a write's response: a pin is written only for an active agent.",
+      },
+      level: {
+        type: "string",
+        enum: ["space", "organization"],
+        description:
+          "Where the pin is stored: `space`, the space's own row (always on a write's response); `organization`, the organization's pin a team space inherits while it holds no admin pin of its own for the agent.",
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },

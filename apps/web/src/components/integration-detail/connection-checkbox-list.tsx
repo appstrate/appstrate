@@ -8,6 +8,10 @@ import { connectionOptionLabel, toggleCapped } from "../../lib/connection-set";
 
 const NONE: readonly string[] = [];
 
+/** A connection a set can name: the space's shared ones, or the organization's for its pin. */
+export type PinnableConnection = Pick<IntegrationConnection, "id" | "label" | "owner_name"> &
+  Partial<Pick<IntegrationConnection, "variables">>;
+
 /**
  * The set of connections an admin imposes for one integration (an agent's pin, the space default):
  * the connections shared into the space as a plain list of boxes, capped at
@@ -25,8 +29,8 @@ export function ConnectionCheckboxList({
 }: {
   /** Each box's id and test id read `<idPrefix>-<connection id>`. */
   idPrefix: string;
-  /** The connections shared into the space, in the server's order. */
-  connections: readonly IntegrationConnection[];
+  /** The connections the set may name, in the server's order. */
+  connections: readonly PinnableConnection[];
   unavailableIds?: readonly string[];
   value: readonly string[];
   onChange: (next: string[]) => void;

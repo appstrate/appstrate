@@ -60,7 +60,7 @@ import {
   connectionCalls,
   spacePackages,
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationConnectionShares,
   runs,
   spaces,
@@ -194,7 +194,7 @@ const templated = (name: string, authorizedUris: string[], fields: string[]) =>
 
 /** The Gmail integration's org default in the context's default space. */
 async function orgDefault(ctx: TestContext, connectionIds: string[], enforce: boolean) {
-  await db.insert(integrationOrgDefaults).values({
+  await db.insert(spaceIntegrationDefaults).values({
     spaceId: ctx.defaultSpaceId,
     integrationId: INTEGRATION_ID,
     connectionIds,
@@ -2190,7 +2190,7 @@ describe("GET /api/credential-proxy/connections", () => {
     // Soft: every row stays nameable. Enforced: naming a row outside the default is a 400.
     await orgDefault(ctx, [shared], false);
     expect(await listedFor(CALL)).toEqual(usable);
-    await db.update(integrationOrgDefaults).set({ enforce: true });
+    await db.update(spaceIntegrationDefaults).set({ enforce: true });
     expect(await listedFor(CALL)).toEqual([[shared, false, false]]);
     expect(await listedFor(ownAlone)).toEqual([[own, true, true]]);
   });
@@ -2239,7 +2239,7 @@ describe("POST /api/credential-proxy/proxy — a remote run lends what it bound 
     );
     await seedShares(shared, [spaceId]);
     await db
-      .insert(integrationOrgDefaults)
+      .insert(spaceIntegrationDefaults)
       .values({ spaceId, integrationId: SVC, connectionIds: [shared], enforce: true });
     await seedPackage({
       id: AGENT,

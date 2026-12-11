@@ -37,7 +37,7 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isCatalogueLayout, isSettingsIndex } from "../lib/route-access";
-import { CONFIGURATION_TAB, SECTION_PARAM, setInEachSpace } from "../lib/settings-section-href";
+import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { useCurrentOrgId } from "../hooks/use-org";
@@ -242,9 +242,9 @@ function ListTabBlocks({
 
 /**
  * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
- * in the tab panel's card. `headingOnly`: a section that is its heading alone.
+ * in the tab panel's card.
  */
-function RailPanelBlocks({ headingOnly = false }: { headingOnly?: boolean }) {
+function RailPanelBlocks() {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -267,7 +267,7 @@ function RailPanelBlocks({ headingOnly = false }: { headingOnly?: boolean }) {
                 <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
               </div>
             </header>
-            {!headingOnly && <SettingsSkeleton />}
+            <SettingsSkeleton />
           </div>
         </div>
       </div>
@@ -350,11 +350,6 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
   const { on: overview } = useOverviewMode();
-  // In « Tous les espaces » an agent's Connexions section, named in the address, is its heading
-  // alone: the accounts are chosen in each space.
-  const agentSection = new URLSearchParams(useLocation().search).get(SECTION_PARAM);
-  const headingOnly =
-    overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection);
   return (
     <DetailPageSkeleton
       title={title}
@@ -367,7 +362,7 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
       split
       panel={
         tab === CONFIGURATION_TAB ? (
-          <RailPanelBlocks headingOnly={headingOnly} />
+          <RailPanelBlocks />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" ? (

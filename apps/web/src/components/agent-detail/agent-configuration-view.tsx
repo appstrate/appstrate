@@ -7,7 +7,7 @@ import { AgentConnectionsSection } from "../package-detail/agent-connections-sec
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { setInEachSpace, type ConfigurationSection } from "../../lib/settings-section-href";
+import type { ConfigurationSection } from "../../lib/settings-section-href";
 
 /** Each section's heading; `organizationDescriptionKey`: its description in « Tous les espaces ». */
 const CONFIGURATION_SECTION_TEXT: Record<
@@ -34,7 +34,7 @@ const CONFIGURATION_SECTION_TEXT: Record<
   connections: {
     labelKey: "detail.configuration.connections",
     descriptionKey: "detail.configuration.connectionsDescription",
-    organizationDescriptionKey: "detail.configuration.connectionsPerSpace",
+    organizationDescriptionKey: "detail.configuration.connectionsOrganization",
   },
   schedules: {
     labelKey: "detail.configuration.schedulesShort",
@@ -53,15 +53,14 @@ export function AgentConfigurationView({
 }) {
   const { t } = useTranslation("agents");
   const { on: overview } = useOverviewMode();
-  const perSpace = overview && setInEachSpace("agent", section);
 
   const sectionBody = (() => {
     if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
       return <AgentConfigurationTab packageId={packageId} section={section} />;
     }
-    // Set per space.
+    // Neither belongs to a version: both read the installation, whatever version is being read.
     if (section === "connections") {
-      return perSpace ? null : <AgentConnectionsSection packageId={packageId} detail={detail} />;
+      return <AgentConnectionsSection packageId={packageId} detail={detail} />;
     }
     return <AgentSchedulesTab packageId={packageId} />;
   })();

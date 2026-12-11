@@ -49,7 +49,7 @@ import {
 import { sharedInSpace, type ConnectionCaller } from "../../../src/services/connection-reach.ts";
 import {
   assertReconnectClientReach,
-  reconnectReachSpaces,
+  reconnectClientNeeds,
   credentialRevision,
   listedConnectionActions,
   loadConnectionShares,
@@ -360,12 +360,10 @@ describe("connection shares", () => {
       userId: ctx.user.id,
       connectionOverrides: { [INTEGRATION]: [id] },
     });
-    expect(await reconnectReachSpaces(db, { orgId: ctx.orgId, spaceId: here }, id)).toEqual([
-      here,
-      ...[other, third].sort(),
-    ]);
+    const needs = await reconnectClientNeeds(db, { orgId: ctx.orgId, spaceId: here }, id);
+    expect(needs?.spaceIds).toEqual([here, ...[other, third].sort()]);
     expect(
-      await reconnectReachSpaces(db, { orgId: ctx.orgId, spaceId: here }, crypto.randomUUID()),
+      await reconnectClientNeeds(db, { orgId: ctx.orgId, spaceId: here }, crypto.randomUUID()),
     ).toBeNull();
   });
 

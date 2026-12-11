@@ -30,6 +30,12 @@
  * `org_package_settings` row, and nothing else.
  * A reset of spaces' settings to the organization's (`resetSpaceSettings`) takes 1 FOR SHARE, then
  * the spaces' `space_packages` rows (7) in space id order, and nothing else.
+ * An organization pin or default write or delete takes the organization's governance key shared,
+ * then 4 for every team space, then its row; a reset of spaces to either takes 4 for the spaces it
+ * names, then their rows. A conversion takes that key exclusively, then 4 for the space and every
+ * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row;
+ * a team space's creation takes it exclusively, then 2.
+ * A pin or default write key-shares the connections it names (6) after 4.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before
  * its home write key-shares the new home's space row. A space deletion locks
@@ -47,7 +53,8 @@
  * spaces) takes the governance of the member pins naming them before 6
  * (`lockGovernanceOfPinsNaming`), but a member pin written between that read and the row locks is
  * governed after 6 (`forgetDeletedConnection`, `forgetConnectionsInSpaces`): a deadlock with a
- * schedule write holding it is detected by Postgres and fails the write, never a race.
+ * schedule, pin or default write holding it is detected by Postgres and fails the write, never a
+ * race.
  *
  * A space's default client is resolved at read time ({@link resolveSpaceDefault}); no writer
  * materializes one. Governance fails closed: every write takes a `ClientGovernor`; the platform's
@@ -139,6 +146,7 @@ import {
 } from "./space-reach.ts";
 import {
   assertConnectionsUnpinned,
+  assertNoOrgLevelNames,
   assertUnpinnedWhereLeaving,
   connectionsLeavingWhereNamed,
   deletedConnectionOwner,
@@ -147,8 +155,10 @@ import {
   lockGovernanceOfPinsNaming,
   loadManifestOrThrow,
   lookupAuth,
+  meetsReconnectTeamAxis,
   schedulesByPinNaming,
   schedulesIn,
+  type ReconnectClientNeeds,
 } from "./integration-connections.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
@@ -1584,13 +1594,27 @@ export async function setIntegrationOAuthClientAccess(
       all.filter((space) => space.id !== home),
     );
     // Before the chosen spaces' rows, which writing them key-shares; {@link leaveSpaces} relies on
-    // it, and on the governance of each space left, where a pin write checks its targets.
+    // it, and on the governance of each space left, where a pin write checks its targets. Dropping
+    // the team axis also takes every team space's, where an organization pin or default write
+    // checks its own.
+    const axisOff = before.allTeamSpaces && !after.allTeamSpaces;
+    const governed = axisOff ? all.filter((space) => space.kind === "team").map((s) => s.id) : [];
     await lockGovernanceOfMinted(
       tx,
       orgId,
       [row],
-      left.map((spaceId) => ({ spaceId, integrationId: row.integrationId })),
+      [...new Set([...left, ...governed])].map((spaceId) => ({
+        spaceId,
+        integrationId: row.integrationId,
+      })),
     );
+    if (axisOff) {
+      await assertNoOrgLevelNames(
+        tx,
+        { minted: mintedBy(orgId, [row.id]), orgId },
+        `OAuth client '${row.id}' cannot stop reaching every team space: an organization pin or default names a connection it minted`,
+      );
+    }
 
     let isDefault = row.isDefault;
     if (row.isDefault && !after.allTeamSpaces) {
@@ -2110,8 +2134,8 @@ interface IntegrationClientList {
 }
 
 /**
- * The OAuth clients `scope` sees, secrets omitted, oldest-first; with `reaching`, only those reaching
- * every space of it (a reconnect's spaces). `default`: on a space list the space's default
+ * The OAuth clients `scope` sees, secrets omitted, oldest-first; with `reconnect`, only those the
+ * reconnect accepts: reaching every space it names, and {@link meetsReconnectTeamAxis}. `default`: on a space list the space's default
  * ({@link resolveSpaceDefault}), on an organization list the org default. Chosen spaces and an
  * organization list's `default_in_space_ids` name only the spaces among `spacesSeen`.
  * Auto-provisioned clients are listed for deletion, never as the default.
@@ -2122,7 +2146,7 @@ export async function listIntegrationClients(
   authKey: string,
   governor: ClientGovernor,
   spacesSeen: ReadonlySet<string>,
-  reaching?: readonly string[],
+  reconnect?: ReconnectClientNeeds,
 ): Promise<IntegrationClientList> {
   await assertListScope(scope, packageId, authKey);
   if (
@@ -2132,7 +2156,11 @@ export async function listIntegrationClients(
     throw notFound(`Integration '${packageId}' not found`);
   }
   const all = await loadScopeClients(scope, packageId, authKey, "all", db);
-  const listed = reaching ? await clientsReachingEvery(all, reaching) : all;
+  const listed = reconnect
+    ? (await clientsReachingEvery(all, reconnect.spaceIds)).filter((c) =>
+        meetsReconnectTeamAxis(reconnect, c.access),
+      )
+    : all;
   const manual = all.filter((c) => !c.autoProvisioned);
   const orgDefault = manual.find((c) => c.isDefault) ?? null;
   const resolved = isSpaceScope(scope)
@@ -2273,7 +2301,7 @@ function unusableClient(clientRef: string, integrationId: string, authKey: strin
  * organization: it reaches every space). 400 when unknown or out of reach, 409 for an adopted
  * client no longer provided.
  */
-async function requireUsableClient(
+export async function requireUsableClient(
   scope: ClientListScope,
   integrationId: string,
   authKey: string,

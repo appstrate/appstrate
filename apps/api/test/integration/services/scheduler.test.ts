@@ -16,7 +16,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   organizationMembers,
   runs,
@@ -1729,7 +1729,7 @@ describe("triggerScheduledRun — the schedule's own connection choice", () => {
   /** Names `connectionIds` as SVC's set in one layer other than the schedule's own. */
   async function nameSet(layer: Layer, connectionIds: string[]): Promise<void> {
     if (layer === "enforced org default") {
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: SVC,
         connectionIds,

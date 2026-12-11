@@ -297,12 +297,11 @@ package sheet follows the same order in its page column (`components/package-she
    settings never ask for a space: the switcher decides the level (`useSettingLevel`,
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
-   with a space selected, the space's own. What is only ever a space's (an agent's connections,
-   an integration's default connection and exceptions) is one plain sentence in the mode, saying
-   it is set in each space: no picker, no button (`setInEachSpace`, `lib/settings-section-href.ts`;
-   the skeleton draws an agent's connections as their heading alone). So are an integration's
-   OAuth clients for a reader without `org-integrations:configure`. An integration's tool review in the mode is the
-   organization's own policy, not a space's decisions.
+   with a space selected, the space's own. An integration's OAuth clients, for a reader without
+   `org-integrations:configure`, are one plain sentence in the mode, saying they are set in each
+   space: no picker, no button. An integration's default connection and an agent's specific
+   connections have both levels (the latter in the agent's Connexions section). An integration's
+   tool review in the mode is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
@@ -464,28 +463,40 @@ package sheet follows the same order in its page column (`components/package-she
     writes the additions only: an imposed id is never part of an override or a member pin, and
     unticking every addition means « no addition » (`null` for the member's pin, `[]` in an
     override), never « no connection »;
-  - the sets an admin imposes on an integration page (the space default and the agents' specific
+  - the sets an admin imposes on an integration page (the default and the agents' specific
     connections): `ConnectionCheckboxList` (`integration-detail/connection-checkbox-list.tsx`, the
     shared connections, capped, a stored member no longer shared listed as « Connexion
-    indisponible »: ticked it can be unticked, never ticked again). The space default
-    (`OrgDefaultSection`) lists it beside its usage select (an empty set is « no default », which
-    the select says), the set and its enforcement mode saved together by the section's save bar.
+    indisponible »: ticked it can be unticked, never ticked again). The default
+    (`IntegrationDefaultSection`, one editor at the reader's level) lists it beside its usage select (an
+    empty set is « no default », which the select says), the set and its enforcement mode saved
+    together by the section's save bar. In « Tous les espaces » it is the organization's (the
+    connections shared with every team space), the team spaces setting their own in the overrides
+    pill, reset through `…/default/reset`; in a team space the organization's reads « Hérité de
+    l’organisation » until edited (no « choisie par l’utilisateur »: the space cannot leave it but
+    by its own), and the space's own says « Organisation : X · Rétablir »; a personal space has its
+    own alone. « Rétablir » (`OrganizationValueNote`) asks first, in a `ConfirmModal`, when the
+    reset does more than restore the organization's value: the same sentence as the pill's.
     The **specific connections per agent** (`PinManagementSection`) are a read-only `DataTable`
-    (Agent, Connexions, Mode in words) whose « … » holds « Modifier » and « Supprimer »; « Ajouter »
+    (Agent, Connexions, Mode in words) whose « … » holds the agent's Connexions rows' actions
+    (`pinRowActions`, below), a click on the row opening what its menu opens (`openPin`: nothing
+    over a pin inherited from the organization for an agent not active in the space); « Ajouter »
     and « Modifier » open one `FormModal`: Agent (an `OptionSelect` of the agents without any,
     fixed when editing), the boxes (none ticked: « Aucune connexion »), Mode (an `OptionSelect`,
     « Exactement ces connexions » by default, « Ces connexions, plus celles de l’utilisateur »
     disabled with its reason under the field), then the one sentence saying whom saving affects.
-    « Supprimer » only opens its `ConfirmModal`, which says what the members and the schedules
-    lose. **The same connections are edited from the agent's Connexions**: for a caller holding
+    « Retirer » only opens its `ConfirmModal`, which says what the members and the schedules
+    lose. In a team space, a space's own pin replacing one of the organization's says it under
+    the agent (« Organisation : X · Rétablir », the default's note), and « Rétablir » takes the
+    place of « Retirer ». **The same connections are edited from the agent's Connexions**: for a caller holding
     `integrations:configure`, the « … » of a row whose integration is active in the space holds
     « Définir des connexions spécifiques » (none yet, and only for an agent active in the space) or
     « Modifier les connexions spécifiques » and « Retirer les connexions spécifiques », which open
     that same form, its Agent fixed to the agent, and that same confirmation. Both screens go
-    through one hook (`usePinEditor`, `integration-detail/use-pin-editor.tsx`: the specific
-    connections, the shared connections, the agents using the integration, the default's
-    enforcement, the two dialogs), so a write on either refreshes both and the readiness the
-    connections cell reads; a read it needs that fails is shown as an error where « Ajouter »
+    through one hook per level (`integration-detail/use-pin-editor.tsx`: `useSpacePinEditor`, the
+    specific connections, the shared connections, the agents using the integration, the default's
+    enforcement; `useOrgPinEditor`, one agent's organization pin in « Tous les espaces »), both
+    owning their two dialogs through `usePinDialogs`, so a write on either refreshes both and the
+    readiness the connections cell reads; a read it needs that fails is shown as an error where « Ajouter »
     would be, never as an empty list. A member sees no menu, and the cell stays their view
     (padlock, « Épinglée par un admin »), never a link to the specific connections; a schedule's
     rows have no menu (they bind the agent);

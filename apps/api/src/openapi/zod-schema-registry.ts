@@ -138,7 +138,7 @@ import {
   approveToolsSchema,
   blockToolsSchema,
   setPinSchema,
-  setOrgDefaultSchema,
+  setIntegrationDefaultSchema,
   oauthClientCreateSchema,
   oauthClientUpdateSchema,
   updateConnectionSchema,
@@ -153,7 +153,11 @@ import {
   orgPackageSettingsPatchSchema,
   orgPackageSettingsResetSchema,
 } from "../routes/org-packages.ts";
-import { scopeSetCreateSchema, scopeSetUpdateSchema } from "../routes/org-integrations.ts";
+import {
+  orgIntegrationResetSchema,
+  scopeSetCreateSchema,
+  scopeSetUpdateSchema,
+} from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
 // ---------------------------------------------------------------------------
@@ -704,8 +708,8 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/integrations/{packageId}/default",
-    jsonSchema: toJsonSchema(setOrgDefaultSchema),
-    description: "Set integration org default connection",
+    jsonSchema: toJsonSchema(setIntegrationDefaultSchema),
+    description: "Set the space default connection set of an integration",
   },
   {
     method: "PATCH",
@@ -772,6 +776,30 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/tool-policy/blocks",
     jsonSchema: toJsonSchema(blockToolsSchema),
     description: "Block tools of the integration in every space of the organization",
+  },
+  {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
+    jsonSchema: toJsonSchema(setPinSchema),
+    description: "Upsert the organization's admin pin of an agent",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset",
+    jsonSchema: toJsonSchema(orgIntegrationResetSchema),
+    description: "Return team spaces to the organization's admin pin of an agent",
+  },
+  {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/default",
+    jsonSchema: toJsonSchema(setIntegrationDefaultSchema),
+    description: "Set the organization's default connection set of an integration",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/default/reset",
+    jsonSchema: toJsonSchema(orgIntegrationResetSchema),
+    description: "Return team spaces to the organization's default connection set",
   },
   {
     method: "POST",

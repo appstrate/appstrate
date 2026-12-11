@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
@@ -116,7 +116,7 @@ describe("resolveAgentConnectionReadiness — { source, error_code } per verdict
   }
 
   async function orgDefault(connectionIds: string[], enforce: boolean) {
-    await db.insert(integrationOrgDefaults).values({
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: INTEG,
       connectionIds,
