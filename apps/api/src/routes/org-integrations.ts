@@ -28,6 +28,7 @@ import {
   upsertOrgIntegrationPin,
 } from "../services/org-integration-pins-service.ts";
 import { loadConfigurable } from "./org-packages.ts";
+import { readablePackageIds } from "../lib/package-access.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -181,22 +182,30 @@ export function createOrgIntegrationsRouter() {
 
   const pinsPath = "/:scope{@[^/]+}/:name/pins";
   const pinPath = `${pinsPath}/:agentPackageId{@[^/]+/[^/]+}`;
-  // Read as `GET /api/org-packages/…/settings` reads: the spaces named are those the caller sees.
+  // Read as `GET /api/org-packages/…/settings` reads, from the caller's team spaces only (where an
+  // org pin is in force), and naming only the agents the caller reads.
   router.get(pinsPath, requireAnyCeiling(["integrations:read"]), async (c) => {
     const { orgId } = getOrgScope(c);
-    const integration = await loadConfigurable(c, packageIdOf(c));
+    const integration = await loadConfigurable(c, packageIdOf(c), { teamSpacesOnly: true });
     if (integration.type !== "integration") {
       throw notFound(`Integration '${integration.id}' not found`);
     }
     const agentPackageId = c.req.query("agent_package_id");
-    return c.json(
-      await listOrgIntegrationPins(
-        orgId,
-        integration.id,
-        integration.visibleSpaces,
-        agentPackageId || undefined,
-      ),
+    const listing = await listOrgIntegrationPins(
+      orgId,
+      integration.id,
+      integration.visibleSpaces,
+      agentPackageId || undefined,
     );
+    const readable = await readablePackageIds(
+      c,
+      "agent",
+      listing.pins.map((pin) => pin.agent_package_id),
+    );
+    return c.json({
+      ...listing,
+      pins: listing.pins.filter((pin) => readable.has(pin.agent_package_id)),
+    });
   });
   router.put(pinPath, configure, orgWide, async (c) => {
     const { orgId } = getOrgScope(c);

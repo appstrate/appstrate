@@ -141,9 +141,14 @@ async function wire(
  * homed in another member's personal space is seen where it is placed, never in its home (RBAC
  * spec §3.6). 404 otherwise: a skill has no settings, and an unreadable package is not confirmed
  * to exist. `visibleSpaces`: the spaces where the caller holds that read, the only ones an answer
- * may name, each with whether the caller configures the type there (`canReset`).
+ * may name, each with whether the caller configures the type there (`canReset`). `teamSpacesOnly`
+ * judges both from the caller's team spaces alone.
  */
-export async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
+export async function loadConfigurable(
+  c: Context<AppEnv>,
+  packageId: string,
+  { teamSpacesOnly = false } = {},
+) {
   const [home, accessible] = await Promise.all([
     resolvePackageHome(c, packageId),
     packageAccessSpaces(c),
@@ -152,7 +157,9 @@ export async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
     const { type } = home;
     const read = packagePermission(type, "read");
     const visibleSpaces = accessible
-      .filter((space) => space.permissions.has(read))
+      .filter(
+        (space) => space.permissions.has(read) && (!teamSpacesOnly || space.ownerUserId === null),
+      )
       .map(({ id, name, permissions }) => ({
         id,
         name,

@@ -2588,6 +2588,28 @@ export async function assertUnpinnedWhereLeaving(
 }
 
 /**
+ * 409 `connection_pinned` while an organization pin names the connection: such a pin is in force
+ * in every team space, future ones included, so the connection keeps `all_team_spaces`.
+ */
+export async function assertNoOrgPinNames(
+  tx: Tx,
+  connection: { id: string; orgId: string },
+  refused: string,
+): Promise<void> {
+  const [orgPin] = await tx
+    .select({ packageId: orgIntegrationPins.packageId })
+    .from(orgIntegrationPins)
+    .where(
+      and(
+        eq(orgIntegrationPins.orgId, connection.orgId),
+        arrayContains(orgIntegrationPins.connectionIds, [connection.id]),
+      ),
+    )
+    .limit(1);
+  if (orgPin) throw connectionPinned(refused, "admin_pin");
+}
+
+/**
  * {@link lockIntegrationGovernances} for the member pins of `ownerIds` naming one of `connectionIds`, in
  * any space, and for `also`, in one batch: a writer about to lock those connections takes it first, the order a connection delete
  * takes ({@link schedulesByPinNaming}). A pin created after this read is locked late by

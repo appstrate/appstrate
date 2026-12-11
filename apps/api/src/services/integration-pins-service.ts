@@ -570,7 +570,7 @@ async function assertMemberPinBinds(
 
 /**
  * 409 `connection_additions_conflict`: the organization's open pin would come in force in a space
- * enforcing a default, which is always closed.
+ * running the agent and enforcing a default, which is always closed.
  */
 function inheritedPinConflict(agentPackageId: string, integrationId: string) {
   return conflict(
@@ -617,7 +617,11 @@ export async function deletePin(
       const inherited = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
       if (inherited) {
         // The organization's pin takes over: a replacement of the floor, purged as a write is.
-        if (inherited.allowAdditionalConnections && enforced) {
+        if (
+          inherited.allowAdditionalConnections &&
+          enforced &&
+          (await agentsActiveHere(tx, scope, [agentPackageId])).has(agentPackageId)
+        ) {
           throw inheritedPinConflict(agentPackageId, integrationId);
         }
         const closedBeforeOrAfter =

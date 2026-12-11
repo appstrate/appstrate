@@ -26,7 +26,6 @@ import type { Tx } from "../lib/db-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import { notEphemeralFilter, orgOrSystemFilter } from "../lib/package-helpers.ts";
 import { spacesInheritingOrgPin, teamSpaceIds } from "./admin-pins-in-force.ts";
-import { sharedInSpace } from "./connection-reach.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import { isDefaultEnforced } from "./integration-org-defaults-service.ts";
 import {
@@ -210,27 +209,21 @@ async function spacesRunning(
 
 /**
  * Every id is a connection of the organization for `integrationId` shared with every team space
- * (`all_team_spaces`), and serves each of `spaceIds` (where the pin comes in force and the agent
- * runs): one 404 naming the first refused id, as a space pin write refuses.
+ * ({@link pinnableByOrg}, the rule the listing applies): one 404 naming the first refused id, as a
+ * space pin write refuses. A team space its minting client does not reach answers it unavailable
+ * at resolution, as any admin pin naming an unreachable connection.
  */
 async function validateOrgPinTargets(
   tx: Tx,
   orgId: string,
   integrationId: string,
   connectionIds: readonly string[],
-  spaceIds: readonly string[],
 ): Promise<void> {
   if (connectionIds.length === 0) return;
   const found = await tx
     .select({ id: c.id })
     .from(c)
-    .where(
-      and(
-        inArray(c.id, [...connectionIds]),
-        pinnableByOrg(orgId, integrationId),
-        ...spaceIds.map((spaceId) => sharedInSpace(spaceId)),
-      ),
-    );
+    .where(and(inArray(c.id, [...connectionIds]), pinnableByOrg(orgId, integrationId)));
   const ids = new Set(found.map((row) => row.id));
   const refused = connectionIds.find((id) => !ids.has(id.toLowerCase()));
   if (refused === undefined) return;
@@ -269,10 +262,9 @@ export async function upsertOrgIntegrationPin(
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await spacesInheritingOrgPin(tx, orgId, agentPackageId, integrationId);
-    const running = await spacesRunning(tx, orgId, agentPackageId, inForce);
-    await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds, running);
+    await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds);
     if (allow) {
-      for (const spaceId of running) {
+      for (const spaceId of await spacesRunning(tx, orgId, agentPackageId, inForce)) {
         if (await isDefaultEnforced(tx, { orgId, spaceId }, integrationId)) {
           throw conflict(
             "connection_additions_conflict",

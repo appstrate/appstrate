@@ -14,6 +14,7 @@ import {
 import { getLatestVersionId } from "../services/package-versions.ts";
 import {
   isPackageActiveHere,
+  listPackagePlacements,
   packagePlacementsInSpaces,
   type PlacementAuthority,
 } from "../services/space-packages.ts";
@@ -307,6 +308,21 @@ export async function assertCatalogPackageRead(
   source?: ForeignOrgStanding,
 ) {
   return assertPackageReachable(c, packageId, packageAccessSpaces, "read", source);
+}
+
+/**
+ * Of `packageIds` (all of `type`), those {@link assertCatalogPackageRead} lets the caller read:
+ * placed in a space where it holds the type's read. One query for the whole list.
+ */
+export async function readablePackageIds(
+  c: Context<AppEnv>,
+  type: PackageType,
+  packageIds: readonly string[],
+): Promise<Set<string>> {
+  const spaceIds = spaceIdsWithReach(type, await packageAccessSpaces(c), "read");
+  if (packageIds.length === 0 || spaceIds.length === 0) return new Set();
+  const rows = await listPackagePlacements(c.get("orgId"), [...packageIds], spaceIds, type);
+  return new Set(rows.map((row) => row.packageId));
 }
 
 /** {@link assertCatalogPackageAccess} over {@link placementAccessSpaces}: the activation door, which may place. */

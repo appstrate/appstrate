@@ -377,7 +377,7 @@ export const orgIntegrationsPaths = {
       summary: "List the organization's admin pins of an integration",
       description:
         `${ORG_PIN_SCOPE} Each pin lists in \`overrides\` the team spaces the caller sees (with \`integrations:read\`) whose own admin pin replaces it, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections a pin may name: of the organization, of this integration, shared with every team space (\`all_team_spaces\`). ` +
-        "Readable with `integrations:read` in a space where the integration is readable, as the organization's settings of a package are.",
+        "Readable with `integrations:read` in a team space where the integration is readable (404 otherwise), as the organization's settings of a package are from team spaces; `pins` keeps only the agents the caller reads.",
       parameters: [
         ...packageParams,
         {
