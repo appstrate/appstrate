@@ -1148,12 +1148,12 @@ describe("/api/me/integration-pins", () => {
       },
       {
         name: "an enforced org default",
-        by: "the space's enforced default",
+        by: "the enforced default in force here",
         impose: (shared) => defaultRow([shared], true),
       },
       {
         name: "an open admin pin under an enforced default",
-        by: "an admin pin the space's enforced default closes to additions",
+        by: "an admin pin the enforced default in force here closes to additions",
         impose: async (shared) => {
           await adminPinRow([shared], true);
           await defaultRow([shared], true);

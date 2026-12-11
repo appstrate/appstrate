@@ -23,13 +23,13 @@ import {
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
 import type { DbOrTx } from "../lib/db-helpers.ts";
-import { teamSpaceOf, type AdminPinLevel } from "./admin-pins-in-force.ts";
+import { teamSpaceOf, type GovernanceLevel } from "./admin-pins-in-force.ts";
 
 export interface DefaultInForce {
   integrationId: string;
   connectionIds: string[];
   enforce: boolean;
-  level: AdminPinLevel;
+  level: GovernanceLevel;
   createdAt: Date;
   updatedAt: Date;
 }

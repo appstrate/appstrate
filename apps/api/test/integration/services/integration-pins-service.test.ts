@@ -66,9 +66,9 @@ import {
   SYSTEM_GOVERNOR,
 } from "../../../src/services/oauth-clients.ts";
 import {
-  deleteOrgDefault,
-  getOrgDefault,
-  upsertOrgDefault,
+  deleteSpaceDefault,
+  getSpaceDefault,
+  upsertSpaceDefault,
 } from "../../../src/services/integration-org-defaults-service.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { deleteSpace } from "../../../src/services/spaces.ts";
@@ -923,7 +923,7 @@ describe("integration-pins-service — DB access/ownership", () => {
     for (const enforce of [true, false]) {
       it(`an ${enforce ? "ENFORCED" : "SOFT"} org default blocks delete and unshare (409 connection_pinned)`, async () => {
         const [toDelete, toUnshare] = await seedSharedConnections(2);
-        await upsertOrgDefault(scope, INTEGRATION, {
+        await upsertSpaceDefault(scope, INTEGRATION, {
           connectionIds: [toDelete!, toUnshare!],
           enforce,
         });
@@ -1197,7 +1197,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         {
           name: "an enforced org default",
           impose: (id) =>
-            upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
+            upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
         },
         {
           name: "an open admin pin under an enforced default",
@@ -1261,7 +1261,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       it("ungoverned, or under a soft default: written as before", async () => {
         const id = await shared();
         expect((await memberPin([id])).pin.connection_ids).toEqual([id]);
-        await upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: false });
+        await upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: false });
         expect((await memberPin([])).pin.connection_ids).toEqual([]);
       });
     });
@@ -1341,7 +1341,7 @@ describe("integration-pins-service — DB access/ownership", () => {
     it("refuses to open under an ENFORCED default (409), and writes nothing", async () => {
       const id = await shared();
       await adminPin([id], false);
-      await upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true });
+      await upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true });
       // Past the write rule: the refused write must leave even a masked member pin in place.
       await memberPinRow({ userId: memberId });
 
@@ -1359,7 +1359,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
     it("opens under a SOFT default", async () => {
       const id = await shared();
-      await upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: false });
+      await upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: false });
       expect((await adminPin([id], true)).pin.allow_additional_connections).toBe(true);
     });
 
@@ -1373,10 +1373,10 @@ describe("integration-pins-service — DB access/ownership", () => {
           round % 2 === 0
             ? [
                 adminPin([id], true),
-                upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
+                upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
               ]
             : [
-                upsertOrgDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
+                upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [id], enforce: true }),
                 adminPin([id], true),
               ];
         const settled = await Promise.allSettled(writes);
@@ -1390,12 +1390,12 @@ describe("integration-pins-service — DB access/ownership", () => {
         const pinOpen =
           (await listIntegrationPins(scope, INTEGRATION)).at(0)?.allow_additional_connections ??
           false;
-        const enforced = (await getOrgDefault(scope, INTEGRATION))?.enforce ?? false;
+        const enforced = (await getSpaceDefault(scope, INTEGRATION))?.enforce ?? false;
         expect(pinOpen && enforced).toBe(false);
         expect(pinOpen || enforced).toBe(true);
 
         await db.delete(integrationPins);
-        await deleteOrgDefault(scope, INTEGRATION);
+        await deleteSpaceDefault(scope, INTEGRATION);
       }
     });
 
@@ -1423,10 +1423,13 @@ describe("integration-pins-service — DB access/ownership", () => {
           name: "enforcing the default",
           before: async () => {
             await db.delete(integrationPins);
-            await upsertOrgDefault(scope, INTEGRATION, { connectionIds: [floor], enforce: false });
+            await upsertSpaceDefault(scope, INTEGRATION, {
+              connectionIds: [floor],
+              enforce: false,
+            });
           },
           close: () =>
-            upsertOrgDefault(scope, INTEGRATION, { connectionIds: [floor], enforce: true }),
+            upsertSpaceDefault(scope, INTEGRATION, { connectionIds: [floor], enforce: true }),
         },
       ];
       for (const { name, before, close } of closers) {
@@ -1447,7 +1450,7 @@ describe("integration-pins-service — DB access/ownership", () => {
           }
           expect(await memberPins(), name).toEqual([]);
           await db.delete(integrationPins);
-          await deleteOrgDefault(scope, INTEGRATION);
+          await deleteSpaceDefault(scope, INTEGRATION);
         }
       }
     });
@@ -1791,7 +1794,7 @@ describe("integration-pins-service — DB access/ownership", () => {
         userId: memberId,
         sharedSpaceIds: [scope.spaceId, other],
       });
-      await upsertOrgDefault({ orgId: ctx.orgId, spaceId: other }, INTEGRATION, {
+      await upsertSpaceDefault({ orgId: ctx.orgId, spaceId: other }, INTEGRATION, {
         connectionIds: [id],
         enforce: false,
       });

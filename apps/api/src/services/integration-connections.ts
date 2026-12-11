@@ -170,8 +170,8 @@ import {
   translateResolutionError,
 } from "./integration-connection-resolver.ts";
 import {
-  listOrgDefaultsForResolver,
-  type OrgDefaultPick,
+  listSpaceDefaultsForResolver,
+  type SpaceDefaultPick,
 } from "./integration-org-defaults-service.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
 import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
@@ -448,7 +448,7 @@ type ConnectionSelectionContext = {
    * The space's org defaults, when the caller already read them (the detail's verdict): outside a
    * run they are then not read again. Never mutated.
    */
-  orgDefaults?: Record<string, OrgDefaultPick>;
+  orgDefaults?: Record<string, SpaceDefaultPick>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
   /** How the caller names a connection; the header when omitted. */
@@ -493,7 +493,7 @@ async function selectConnection(
   const param = connectionParam(context.naming);
   let rows: SelectableRow[];
   // A run's bound set passed governance at kickoff, and the `own` reach skips every layer.
-  let orgDefaults: Record<string, OrgDefaultPick> | null = null;
+  let orgDefaults: Record<string, SpaceDefaultPick> | null = null;
   if (run) {
     const bound = await run.boundSet();
     if (named) {
@@ -523,7 +523,7 @@ async function selectConnection(
     // A copy: the named-member branch below removes this integration's entry.
     const spaceDefaults = context.orgDefaults
       ? { ...context.orgDefaults }
-      : await listOrgDefaultsForResolver(context.spaceId);
+      : await listSpaceDefaultsForResolver(context.spaceId);
     const spaceDefault = spaceDefaults[packageId];
     const enforcedIds = spaceDefault?.enforce ? spaceDefault.connectionIds : null;
     if (reach === "usable") {
@@ -626,7 +626,7 @@ async function proxyConnectionVerdict(
   auths: IntegrationAuthStatus[],
 ): Promise<{ status: ProxyConnectionStatus; imposed: boolean; connection_id?: string }> {
   // Read once, for `imposed` and for the selection.
-  const orgDefaults = await listOrgDefaultsForResolver(context.spaceId);
+  const orgDefaults = await listSpaceDefaultsForResolver(context.spaceId);
   const proxyRead = await readIntegrationManifestForProxy(packageId, context.orgId, null);
   if (!proxyRead.ok && proxyRead.failure.kind === "not_published") {
     return { status: "not_published", imposed: orgDefaults[packageId]?.enforce === true };
@@ -652,7 +652,7 @@ async function proxyConnectionOutcome(
     spaceId: string;
     actor: Actor;
     reach: ReachOutsideRun;
-    orgDefaults: Record<string, OrgDefaultPick>;
+    orgDefaults: Record<string, SpaceDefaultPick>;
   },
 ): Promise<{
   status: ProxyConnectionStatus;
@@ -724,7 +724,7 @@ export async function proxyConnectionVerdicts(
   manifests: ReadonlyMap<string, IntegrationManifest>,
   context: { spaceId: string; actor: Actor; reach: ReachOutsideRun },
 ): Promise<IntegrationProxyVerdict[]> {
-  const orgDefaults = await listOrgDefaultsForResolver(context.spaceId);
+  const orgDefaults = await listSpaceDefaultsForResolver(context.spaceId);
   return mapWithConcurrency([...manifests], VERDICT_CONCURRENCY, async ([id, manifest]) => ({
     integrationId: id,
     manifest,

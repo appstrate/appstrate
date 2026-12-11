@@ -33,7 +33,6 @@ import {
   type PurgedMemberPin,
 } from "./integration-pins-service.ts";
 import { byName, type VisibleSpace } from "./org-package-settings.ts";
-import { disableSchedulesOfRemovedLayers, pinLayer } from "./schedules-named-by-layer.ts";
 
 const pinState = {
   connectionIds: orgIntegrationPins.connectionIds,
@@ -126,6 +125,7 @@ function pinnableByOrg(orgId: string, integrationId: string) {
 /**
  * Every id is a connection the organization's pin or default may name ({@link pinnableByOrg}, the
  * rule the listing applies): one 404 naming the first refused id, as a space pin write refuses.
+ * Key-shared, as a space pin write's targets (`validatePinTargets`).
  */
 export async function validateOrgPinTargets(
   tx: Tx,
@@ -137,7 +137,9 @@ export async function validateOrgPinTargets(
   const found = await tx
     .select({ id: c.id })
     .from(c)
-    .where(and(inArray(c.id, [...connectionIds]), pinnableByOrg(orgId, integrationId)));
+    .where(and(inArray(c.id, [...connectionIds]), pinnableByOrg(orgId, integrationId)))
+    .orderBy(c.id)
+    .for("key share");
   const ids = new Set(found.map((row) => row.id));
   const refused = connectionIds.find((id) => !ids.has(id.toLowerCase()));
   if (refused === undefined) return;
@@ -196,8 +198,7 @@ export async function upsertOrgIntegrationPin(
 
 /**
  * Delete the organization's pin of (agent, integration): each space where it was in force is left
- * with no admin pin in force ({@link applyAdminPinTransition}), and the schedules it leaves unnamed
- * or that select within its floor are disabled.
+ * with no admin pin in force ({@link applyAdminPinTransition}).
  */
 export async function deleteOrgIntegrationPin(
   orgId: string,
@@ -216,23 +217,17 @@ export async function deleteOrgIntegrationPin(
       .where(orgPinKey(orgId, agentPackageId, integrationId))
       .returning(pinState);
     if (!row) return { previous: null, memberPinsCleared: [], disabledScheduleIds: [] };
-    const { memberPinsCleared, removedFloor } = await applyAdminPinTransition(
-      tx,
-      orgId,
-      inForce,
-      agentPackageId,
-      integrationId,
-      row,
-      null,
-    );
-    const disabledScheduleIds = await disableSchedulesOfRemovedLayers(
-      tx,
-      // In each space, the organization's pin was the admin pin layer naming the schedules.
-      inForce.map((spaceId) => ({
-        layer: pinLayer({ spaceId, agentPackageId, integrationId }, null),
-        removedFloor,
-      })),
-    );
-    return { previous: row, memberPinsCleared, disabledScheduleIds };
+    return {
+      previous: row,
+      ...(await applyAdminPinTransition(
+        tx,
+        orgId,
+        inForce,
+        agentPackageId,
+        integrationId,
+        row,
+        null,
+      )),
+    };
   });
 }

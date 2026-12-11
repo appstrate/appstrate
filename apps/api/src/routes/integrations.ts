@@ -228,9 +228,9 @@ import {
 } from "../services/connection-shares.ts";
 import { connectionAudience } from "../services/connection-audience.ts";
 import {
-  getOrgDefault,
-  upsertOrgDefault,
-  deleteOrgDefault,
+  getSpaceDefault,
+  upsertSpaceDefault,
+  deleteSpaceDefault,
 } from "../services/integration-org-defaults-service.ts";
 import { oauthStateStore } from "../services/connect/oauth-state-store.ts";
 import { clientMetadataRedirectTag } from "../lib/integration-callback-url.ts";
@@ -2173,7 +2173,7 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const item = await getOrgDefault(scope, packageId);
+      const item = await getSpaceDefault(scope, packageId);
       // Bare resource, or 204 when no default is set — the resource PUT
       // answers (plus its `schedules_disabled_count`), as the models/proxies
       // default endpoints do.
@@ -2190,7 +2190,7 @@ export function createIntegrationsRouter() {
       const scope = getSpaceScope(c);
       const body = await readJsonBody(c, setOrgDefaultSchema);
       const { previous, orgDefault, memberPinsCleared, disabledScheduleIds } =
-        await upsertOrgDefault(scope, packageId, {
+        await upsertSpaceDefault(scope, packageId, {
           connectionIds: body.connection_ids,
           enforce: body.enforce,
         });
@@ -2216,7 +2216,7 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgDefault(
+      const { previous, memberPinsCleared, disabledScheduleIds } = await deleteSpaceDefault(
         scope,
         packageId,
       );

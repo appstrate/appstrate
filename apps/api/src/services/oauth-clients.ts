@@ -30,8 +30,11 @@
  * `org_package_settings` row, and nothing else.
  * A reset of spaces' settings to the organization's (`resetSpaceSettings`) takes 1 FOR SHARE, then
  * the spaces' `space_packages` rows (7) in space id order, and nothing else.
- * An organization pin or default write or delete takes 4 for every team space, then its row; a
- * reset of spaces to either takes 4 for the spaces it names, then their rows.
+ * An organization pin or default write or delete takes the organization's governance key shared,
+ * then 4 for every team space, then its row; a reset of spaces to either takes 4 for the spaces it
+ * names, then their rows. A conversion takes that key exclusively, then 4 for the space and every
+ * integration the organization pins or defaults (`lockGovernanceEnteringTeam`), then the space row.
+ * A pin or default write key-shares the connections it names (6) after 4.
  * A write naming a space and a client locks the client first (`lockMintingClientThenSpaces`). An
  * integration's home move takes 3 and 4 for its clients ({@link lockClientsFollowingHome}) before
  * its home write key-shares the new home's space row. A space deletion locks
@@ -49,7 +52,8 @@
  * spaces) takes the governance of the member pins naming them before 6
  * (`lockGovernanceOfPinsNaming`), but a member pin written between that read and the row locks is
  * governed after 6 (`forgetDeletedConnection`, `forgetConnectionsInSpaces`): a deadlock with a
- * schedule write holding it is detected by Postgres and fails the write, never a race.
+ * schedule, pin or default write holding it is detected by Postgres and fails the write, never a
+ * race.
  *
  * A space's default client is resolved at read time ({@link resolveSpaceDefault}); no writer
  * materializes one. Governance fails closed: every write takes a `ClientGovernor`; the platform's

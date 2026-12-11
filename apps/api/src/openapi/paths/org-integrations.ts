@@ -165,11 +165,26 @@ const resetRequestBody = jsonBody({
   additionalProperties: false,
 });
 
+/** A reset's answer: the view it leaves, and the schedules its removals disabled. */
+const resetAnswerOf = <S extends { required: readonly string[]; properties: object }>(view: S) =>
+  ({
+    ...view,
+    required: [...view.required, "schedules_disabled_count"],
+    properties: {
+      ...view.properties,
+      schedules_disabled_count: {
+        ...namingLayerRemovalSchema.properties.schedules_disabled_count,
+        description:
+          "How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own.",
+      },
+    },
+  }) as const;
+
 /** What the two resets share, as `POST /api/org-packages/{scope}/{name}/settings/reset` states it. */
 const resetRule = (removal: string) =>
   `In each space of \`space_ids\`, one transaction for all, behind the governance of every named space: ${removal} A named space holding none of its own is left as is, and audits nothing. ` +
   "The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. " +
-  "An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.";
+  "A credential confined to a space (an API key, a token pinned to a space, the space-pinned MCP endpoint) is capped at the API-key allowlist, which never grants `integrations:configure`: 403. A chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.";
 
 export const orgIntegrationsPaths = {
   "/api/org-integrations/{scope}/{name}/auths/{authKey}/clients": {
@@ -555,7 +570,7 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "The organization's pin, with the overrides left",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: orgPinViewSchema } },
+          content: { "application/json": { schema: resetAnswerOf(orgPinViewSchema) } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
@@ -657,7 +672,7 @@ export const orgIntegrationsPaths = {
         "200": {
           description: "The organization's default, with the overrides left",
           headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: orgDefaultViewSchema } },
+          content: { "application/json": { schema: resetAnswerOf(orgDefaultViewSchema) } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },

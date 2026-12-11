@@ -3455,7 +3455,7 @@ export interface paths {
         put?: never;
         /**
          * Return team spaces to the organization's default connection set
-         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own default for this integration is deleted, as `DELETE /api/integrations/{packageId}/default` deletes it there (the organization's default in force after it), and audited as that door audits it (`integration.org_default.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.
+         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own default for this integration is deleted, as `DELETE /api/integrations/{packageId}/default` deletes it there (the organization's default in force after it), and audited as that door audits it (`integration.org_default.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. A credential confined to a space (an API key, a token pinned to a space, the space-pinned MCP endpoint) is capped at the API-key allowlist, which never grants `integrations:configure`: 403. A chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included.
          */
         post: operations["resetOrgIntegrationDefaultSpaces"];
         delete?: never;
@@ -3503,7 +3503,7 @@ export interface paths {
         put?: never;
         /**
          * Return team spaces to the organization's admin pin of an agent
-         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own admin pin of the agent for this integration is deleted, as `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` deletes it there (the member pins and schedules it governs follow that door's rule, the organization's pin in force after it), and audited as that door audits it (`integration.pin.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for an agent the caller does not read, as for an unknown one.
+         * @description In each space of `space_ids`, one transaction for all, behind the governance of every named space: the space's own admin pin of the agent for this integration is deleted, as `DELETE /api/integrations/{packageId}/pins/{agentPackageId}` deletes it there (the member pins and schedules it governs follow that door's rule, the organization's pin in force after it), and audited as that door audits it (`integration.pin.deleted`), with that space's id. A named space holding none of its own is left as is, and audits nothing. The whole request is refused, nothing written, when one space is not a team space where the caller sees the integration (404, as an unknown space) or one where the caller lacks `integrations:configure` (403): the `can_reset` of `overrides`. A credential confined to a space (an API key, a token pinned to a space, the space-pinned MCP endpoint) is capped at the API-key allowlist, which never grants `integrations:configure`: 403. A chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for an agent the caller does not read, as for an unknown one.
          */
         post: operations["resetOrgIntegrationPinSpaces"];
         delete?: never;
@@ -5881,7 +5881,7 @@ export interface paths {
         put?: never;
         /**
          * Convert a personal space to a team space
-         * @description Turn an ORPHANED personal space — one whose owner has left the organization — into an ordinary team space: it stops belonging to them, the offboarding window (`orphaned_at`) is cleared, and its `visibility` stays `private`. This is what keeps what a departing member built, and the ONE way an administrator reaches what is inside a personal space; it is recorded in the audit log (`space.converted_to_team`). A LIVE personal space is refused — an active member's private workspace is not administrable — and refused as a **404** to anybody but its owner, because a 409 there would confirm that the id is somebody's personal space. Requires the org-level `spaces:write` (owner or admin); delegated credentials are refused.
+         * @description Turn an ORPHANED personal space — one whose owner has left the organization — into an ordinary team space: it stops belonging to them, the offboarding window (`orphaned_at`) is cleared, and its `visibility` stays `private`. This is what keeps what a departing member built, and the ONE way an administrator reaches what is inside a personal space; it is recorded in the audit log (`space.converted_to_team`, with `after.memberPinsCleared` when it purged member pins). The organization's admin pins and default connection sets the space sets none of come in force there with the effect their write has in a team space: the member pins they mask are deleted, and a pair the space's own governance would contradict is refused. A LIVE personal space is refused — an active member's private workspace is not administrable — and refused as a **404** to anybody but its owner, because a 409 there would confirm that the id is somebody's personal space. Requires the org-level `spaces:write` (owner or admin); delegated credentials are refused.
          */
         post: operations["convertSpaceToTeam"];
         delete?: never;
@@ -24061,6 +24061,8 @@ export interface operations {
                             label: string;
                             owner_name: string | null;
                         }[];
+                        /** @description How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own. */
+                        schedules_disabled_count: number;
                     };
                 };
             };
@@ -24283,6 +24285,8 @@ export interface operations {
                             label: string;
                             owner_name: string | null;
                         }[];
+                        /** @description How many schedules the reset disabled, every named space summed, as the space's delete door counts them there; 0 when no named space held one of its own. */
+                        schedules_disabled_count: number;
                     };
                 };
             };
@@ -33229,7 +33233,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The space is already a team space (`space_not_personal`), or it is the CALLER'S OWN personal space and its owner — them — is still in the organization (`personal_space_not_orphaned`). Somebody else's live personal space answers 404, not 409. */
+            /** @description The space is already a team space (`space_not_personal`), or it is the CALLER'S OWN personal space and its owner — them — is still in the organization (`personal_space_not_orphaned`). Somebody else's live personal space answers 404, not 409. `connection_additions_conflict`: an organization admin pin open to additions would come in force where a default is enforced, or an enforced organization default where an admin pin open to additions stands, for an agent active in the space; nothing is written. */
             409: {
                 headers: {
                     [name: string]: unknown;

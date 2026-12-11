@@ -40,8 +40,8 @@ import {
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
-  deleteOrgDefault,
-  upsertOrgDefault,
+  deleteSpaceDefault,
+  upsertSpaceDefault,
 } from "../../../src/services/integration-org-defaults-service.ts";
 import {
   deletePin,
@@ -672,7 +672,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       await orgDefault(floor);
       const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
       const write = (enforce: boolean) =>
-        upsertOrgDefault(scope, INTEGRATION, { connectionIds: floor, enforce });
+        upsertSpaceDefault(scope, INTEGRATION, { connectionIds: floor, enforce });
       for (let round = 0; round < 4; round++) {
         // Fired together, in both orders. Soft last removes the floor the enforcing write imposed;
         // its candidates are read before its transaction, so they must not hang on what it reads
@@ -1140,7 +1140,7 @@ describe("removing the layer that names a schedule's connection set", () => {
         await holder.sql`BEGIN`;
         await holder.sql`SELECT id FROM package_schedules WHERE id = ${schedule.id} FOR UPDATE`;
         const pinRemoval = deletePin(scope, AGENT, INTEGRATION, ctx.user.id);
-        const defaultRemoval = deleteOrgDefault(scope, INTEGRATION);
+        const defaultRemoval = deleteSpaceDefault(scope, INTEGRATION);
         removals.push(pinRemoval, defaultRemoval);
 
         // The second waits on the first's tuple lock, not on the holder: follow the queue. Read

@@ -39,7 +39,7 @@ import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import { seedOAuthClient, seedPackage, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import { setIntegrationOAuthClientAccess } from "../../../src/services/oauth-clients.ts";
-import { upsertOrgDefault } from "../../../src/services/integration-org-defaults-service.ts";
+import { upsertSpaceDefault } from "../../../src/services/integration-org-defaults-service.ts";
 import {
   lockIntegrationGovernance,
   upsertIntegrationPin,
@@ -646,7 +646,7 @@ describeRequiresPostgres(
           .where(eq(integrationConnectionShares.connectionId, connection));
       });
       let settled = false;
-      const orgDefault = upsertOrgDefault({ orgId: ctx.orgId, spaceId: space }, INTEGRATION, {
+      const orgDefault = upsertSpaceDefault({ orgId: ctx.orgId, spaceId: space }, INTEGRATION, {
         connectionIds: [connection],
         enforce: false,
       }).finally(() => (settled = true));

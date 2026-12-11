@@ -24,10 +24,11 @@ import { recordAuditFromContext, recordAuditsFromContext } from "../services/aud
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import {
   pinAuditResourceId,
-  resetSpaceAdminPins,
+  removeOwnAdminPin,
+  resetSpaces,
   type SpaceReset,
 } from "../services/integration-pins-service.ts";
-import { resetSpaceDefaults } from "../services/integration-org-defaults-service.ts";
+import { removeOwnDefault } from "../services/integration-org-defaults-service.ts";
 import {
   deleteOrgIntegrationPin,
   readOrgIntegrationPin,
@@ -237,6 +238,8 @@ export function createOrgIntegrationsRouter() {
       })),
     );
   const resetGuard = requireAnyCeiling(["integrations:configure"]);
+  const disabledCount = (written: SpaceReset<unknown>[]) =>
+    written.reduce((sum, space) => sum + space.disabledScheduleIds.length, 0);
 
   router.get(pinPath, requireAnyCeiling(["integrations:read"]), async (c) => {
     const { orgId } = getOrgScope(c);
@@ -307,11 +310,8 @@ export function createOrgIntegrationsRouter() {
     const agentPackageId = await readableAgent(c);
     const body = await readJsonBody(c, orgIntegrationResetSchema);
     assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
-    const written = await resetSpaceAdminPins(
-      orgId,
-      body.space_ids,
-      agentPackageId,
-      integration.id,
+    const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
+      removeOwnAdminPin(tx, { orgId, spaceId }, agentPackageId, integration.id),
     );
     await removeScheduleJobs(written.flatMap((space) => space.disabledScheduleIds));
     await recordResets(
@@ -324,9 +324,15 @@ export function createOrgIntegrationsRouter() {
       },
       (previous) => previous,
     );
-    return c.json(
-      await readOrgIntegrationPin(orgId, agentPackageId, integration.id, integration.visibleSpaces),
-    );
+    return c.json({
+      ...(await readOrgIntegrationPin(
+        orgId,
+        agentPackageId,
+        integration.id,
+        integration.visibleSpaces,
+      )),
+      schedules_disabled_count: disabledCount(written),
+    });
   });
 
   const defaultPath = "/:scope{@[^/]+}/:name/default";
@@ -392,7 +398,9 @@ export function createOrgIntegrationsRouter() {
     const integration = await configurableIntegration(c);
     const body = await readJsonBody(c, orgIntegrationResetSchema);
     assertResettable(c, integration.visibleSpaces, body.space_ids, "integrations:configure");
-    const written = await resetSpaceDefaults(orgId, body.space_ids, integration.id);
+    const written = await resetSpaces(body.space_ids, integration.id, (tx, spaceId) =>
+      removeOwnDefault(tx, { orgId, spaceId }, integration.id),
+    );
     await removeScheduleJobs(written.flatMap((space) => space.disabledScheduleIds));
     await recordResets(
       c,
@@ -400,9 +408,10 @@ export function createOrgIntegrationsRouter() {
       { ...defaultAudit(c), action: "integration.org_default.deleted" },
       orgDefaultAudit,
     );
-    return c.json(
-      await readOrgIntegrationDefault(orgId, integration.id, integration.visibleSpaces),
-    );
+    return c.json({
+      ...(await readOrgIntegrationDefault(orgId, integration.id, integration.visibleSpaces)),
+      schedules_disabled_count: disabledCount(written),
+    });
   });
   return router;
 }

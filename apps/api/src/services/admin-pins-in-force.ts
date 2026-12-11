@@ -24,15 +24,15 @@ import { integrationPins, orgIntegrationPins, spaces } from "@appstrate/db/schem
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
 
-/** Where an admin pin in force is stored: the space's own row, or the organization's. */
-export type AdminPinLevel = "space" | "organization";
+/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
+export type GovernanceLevel = "space" | "organization";
 
 export interface AdminPinInForce {
   packageId: string;
   integrationId: string;
   connectionIds: string[];
   allowAdditionalConnections: boolean;
-  level: AdminPinLevel;
+  level: GovernanceLevel;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,6 +120,38 @@ export async function adminPinsInForce(
     ...own.map((row) => ({ ...row, level: "space" as const })),
     ...inherited.map((row) => ({ ...row, level: "organization" as const })),
   ].sort((a, b) => codeUnitOrder(a.packageId, b.packageId));
+}
+
+/** The (space, agent) pairs of `spaceIds` whose admin pin in force for `integrationId` is open to additions: one statement. */
+export async function openAdminPinsInForce(
+  executor: DbOrTx,
+  spaceIds: readonly string[],
+  integrationId: string,
+): Promise<{ spaceId: string; agentPackageId: string }[]> {
+  if (spaceIds.length === 0) return [];
+  const own = executor
+    .select({ spaceId: integrationPins.spaceId, agentPackageId: integrationPins.packageId })
+    .from(integrationPins)
+    .where(
+      and(
+        inArray(integrationPins.spaceId, [...spaceIds]),
+        eq(integrationPins.integrationId, integrationId),
+        isNull(integrationPins.userId),
+        eq(integrationPins.allowAdditionalConnections, true),
+      ),
+    );
+  const inherited = executor
+    .select({ spaceId: spaces.id, agentPackageId: orgIntegrationPins.packageId })
+    .from(orgIntegrationPins)
+    .innerJoin(spaces, inArray(spaces.id, [...spaceIds]))
+    .where(
+      and(
+        eq(orgIntegrationPins.integrationId, integrationId),
+        eq(orgIntegrationPins.allowAdditionalConnections, true),
+        orgPinInForceIn(spaces.id),
+      ),
+    );
+  return own.unionAll(inherited);
 }
 
 /** The admin pin in force for one (space, agent, integration), `null` when none governs it. */

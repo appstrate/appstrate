@@ -36,6 +36,14 @@ import {
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
+import {
+  applyAdminPinTransition,
+  lockGovernanceEnteringTeam,
+  type PurgedMemberPin,
+} from "./integration-pins-service.ts";
+import { applyDefaultTransition } from "./integration-org-defaults-service.ts";
+import { adminPinsInForce } from "./admin-pins-in-force.ts";
+import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 
 type SpaceRow = InferSelectModel<typeof spaces>;
@@ -519,7 +527,9 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * exists to refuse.
  *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
- * space's own, as in any team space.
+ * space's own, as in any team space. The organization's admin pins and defaults it sets none of
+ * come in force with the transition of their write ({@link applyDefaultTransition},
+ * {@link applyAdminPinTransition}): purging member pins, or refusing with its 409.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -531,8 +541,9 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<SpaceRow> {
+): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[] }> {
   return db.transaction(async (tx) => {
+    await lockGovernanceEnteringTeam(tx, orgId, spaceId);
     // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
     const [current] = await tx
@@ -573,7 +584,36 @@ export async function convertPersonalSpaceToTeam(
           ),
         ),
       );
-    return space!;
+    // Read once the space is a team space.
+    const memberPinsCleared: PurgedMemberPin[] = [];
+    for (const inherited of await defaultsInForce(tx, spaceId)) {
+      if (inherited.level !== "organization") continue;
+      const { integrationId } = inherited;
+      const transition = await applyDefaultTransition(
+        tx,
+        orgId,
+        [spaceId],
+        integrationId,
+        null,
+        inherited,
+      );
+      memberPinsCleared.push(...transition.memberPinsCleared);
+    }
+    for (const inherited of await adminPinsInForce(tx, spaceId)) {
+      if (inherited.level !== "organization") continue;
+      const { packageId, integrationId } = inherited;
+      const transition = await applyAdminPinTransition(
+        tx,
+        orgId,
+        [spaceId],
+        packageId,
+        integrationId,
+        null,
+        inherited,
+      );
+      memberPinsCleared.push(...transition.memberPinsCleared);
+    }
+    return { space: space!, memberPinsCleared };
   });
 }
 
