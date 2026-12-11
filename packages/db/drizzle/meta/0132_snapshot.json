@@ -7432,6 +7432,118 @@
       },
       "isRLSEnabled": false
     },
+    "public.org_integration_defaults": {
+      "name": "org_integration_defaults",
+      "schema": "",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "integration_package_id": {
+          "name": "integration_package_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "connection_ids": {
+          "name": "connection_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enforce": {
+          "name": "enforce",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_org_integration_defaults_integration_id": {
+          "name": "idx_org_integration_defaults_integration_id",
+          "columns": [
+            {
+              "expression": "integration_package_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_org_integration_defaults_connection_ids": {
+          "name": "idx_org_integration_defaults_connection_ids",
+          "columns": [
+            {
+              "expression": "connection_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "org_integration_defaults_org_id_organizations_id_fk": {
+          "name": "org_integration_defaults_org_id_organizations_id_fk",
+          "tableFrom": "org_integration_defaults",
+          "tableTo": "organizations",
+          "columnsFrom": ["org_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "org_integration_defaults_integration_package_id_packages_id_fk": {
+          "name": "org_integration_defaults_integration_package_id_packages_id_fk",
+          "tableFrom": "org_integration_defaults",
+          "tableTo": "packages",
+          "columnsFrom": ["integration_package_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "org_integration_defaults_pk": {
+          "name": "org_integration_defaults_pk",
+          "columns": ["org_id", "integration_package_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "org_integration_defaults_connection_ids_cardinality": {
+          "name": "org_integration_defaults_connection_ids_cardinality",
+          "value": "cardinality(connection_ids) BETWEEN 1 AND 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.integration_org_defaults": {
       "name": "integration_org_defaults",
       "schema": "",

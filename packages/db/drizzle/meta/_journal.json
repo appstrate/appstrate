@@ -930,14 +930,7 @@
       "idx": 132,
       "version": "7",
       "when": 1796990459139,
-      "tag": "0132_org_integration_pins",
-      "breakpoints": true
-    },
-    {
-      "idx": 133,
-      "version": "7",
-      "when": 1797000000000,
-      "tag": "0133_org_integration_defaults",
+      "tag": "0132_org_integration_settings",
       "breakpoints": true
     }
   ]
