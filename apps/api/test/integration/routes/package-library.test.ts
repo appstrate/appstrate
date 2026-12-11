@@ -61,6 +61,7 @@ interface Placement {
 
 interface LibraryRow {
   id: string;
+  used_by_agents: number;
   home_space_id: string | null;
   home_writable: boolean;
   allowed_actions: string[];
@@ -266,6 +267,72 @@ describe("GET /api/library — the organization map", () => {
     const ownerMap = await orgLibrary(owner(alphaId));
     expect(ownerMap.spaces.some((space) => space.id === hidden.id)).toBe(true);
     expect(rowOf(ownerMap, "agent", "@lib/hidden")).toBeDefined();
+  });
+});
+
+describe("used_by_agents", () => {
+  const SKILL = "@lib/shared-skill";
+  const UNUSED = "@lib/unused-skill";
+
+  beforeEach(async () => {
+    for (const id of [SKILL, UNUSED]) {
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        type: "skill",
+        homeSpaceId: alphaId,
+        draftManifest: { name: id, version: "0.1.0", type: "skill" },
+      });
+    }
+    // Two dependents: one in a space the member reads, one in a closed space it does not.
+    const hidden = await seedSpace({ orgId: ctx.orgId, name: "Hidden", visibility: "closed" });
+    for (const [id, homeSpaceId] of [
+      ["@lib/reader-a", betaId],
+      ["@lib/reader-b", hidden.id],
+    ] as const) {
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        type: "agent",
+        homeSpaceId,
+        draftManifest: {
+          name: id,
+          version: "0.1.0",
+          type: "agent",
+          dependencies: { skills: { [SKILL]: "^0.1.0" } },
+        },
+      });
+    }
+  });
+
+  it("counts the organization's dependents in every space, whatever the caller reads", async () => {
+    const member = await createTestUser();
+    await addOrgMember(ctx.orgId, member.id, "member");
+    for (const headers of [owner(alphaId), { Cookie: member.cookie, "X-Org-Id": ctx.orgId }]) {
+      const body = await orgLibrary(headers);
+      expect(rowOf(body, "skill", SKILL)?.used_by_agents).toBe(2);
+      expect(rowOf(body, "skill", UNUSED)?.used_by_agents).toBe(0);
+    }
+  });
+
+  it("announces the refusal of the deletion it counts", async () => {
+    const headers = owner(alphaId);
+    const res = await app.request(`/api/packages/skills/${SKILL}`, { method: "DELETE", headers });
+    await expectProblem(res, 409);
+    const unused = await app.request(`/api/packages/skills/${UNUSED}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(unused.status, await unused.clone().text()).toBe(204);
+  });
+
+  it("is the count the space's own index serves", async () => {
+    // The index lists what is active here.
+    await seedSpacePackage(alphaId, SKILL);
+    const index = await app.request("/api/packages/skills", { headers: owner(alphaId) });
+    expect(index.status).toBe(200);
+    const rows = ((await index.json()) as { data: { id: string; used_by_agents: number }[] }).data;
+    expect(rows.find((row) => row.id === SKILL)?.used_by_agents).toBe(2);
   });
 });
 

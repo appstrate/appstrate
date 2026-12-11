@@ -755,15 +755,16 @@ export async function triggerScheduledRun(
 /**
  * Schedules of `orgId` across the spaces of `grants` — one per space where the
  * caller holds `schedules:read` — oldest first. Powers `GET /api/schedules`
- * (one grant, the request's space) and `GET /api/orgs/{orgId}/schedules`. The
- * run counters of each schedule follow its own space's grant
- * (`runReadCondition`): a schedule's runs live in its space.
+ * (one grant, the request's space) and `GET /api/orgs/{orgId}/schedules`, and
+ * with `id` the two reads of one schedule. The run counters of each schedule
+ * follow its own space's grant (`runReadCondition`): a schedule's runs live in
+ * its space.
  */
 export async function listSchedules(
   orgId: string,
   grants: readonly SpaceGrant[],
   viewer: Actor | null,
-  { packageId }: { packageId?: string } = {},
+  { packageId, id }: { packageId?: string; id?: string } = {},
 ): Promise<EnrichedSchedule[]> {
   if (grants.length === 0) return [];
   const rows = await db
@@ -777,6 +778,7 @@ export async function listSchedules(
           grants.map((g) => g.spaceId),
         ),
         packageId ? eq(schedules.packageId, packageId) : undefined,
+        id ? eq(schedules.id, id) : undefined,
       ),
     )
     .orderBy(asc(schedules.createdAt), asc(schedules.id));

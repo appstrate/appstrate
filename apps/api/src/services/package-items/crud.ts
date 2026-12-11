@@ -121,7 +121,7 @@ async function findDependentPackages(
  * `extractDependencies` throw and 500 the whole catalog read. Here such a key
  * is simply counted under an id no package can have, so it matches nothing.
  */
-async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
+export async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
   const branches = DEPENDENCY_MAPS.map((map) =>
     db
       .select({

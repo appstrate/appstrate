@@ -254,6 +254,18 @@ const fileListResponses = {
   "429": { $ref: "#/components/responses/RateLimited" },
 };
 
+/** The answers of both file metadata reads (`GET /api/files/{id}`, `GET /api/orgs/{orgId}/files/{id}`). */
+const fileReadResponses = {
+  "200": {
+    description: "The file.",
+    headers: STD_RESPONSE_HEADERS,
+    content: { "application/json": { schema: fileWithPreviewSchema } },
+  },
+  "401": { $ref: "#/components/responses/Unauthorized" },
+  ...pipelineResponses,
+  "429": { $ref: "#/components/responses/RateLimited" },
+};
+
 export const filesPaths = {
   "/api/files": {
     get: {
@@ -292,6 +304,22 @@ export const filesPaths = {
       responses: fileListResponses,
     },
   },
+  "/api/orgs/{orgId}/files/{id}": {
+    get: {
+      operationId: "getOrgFile",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Files"],
+      summary: "Get a file's metadata in any space of the organization",
+      description:
+        "One file's metadata, in whichever space of the organization holds it — `GET /api/files/{id}` without `X-Space-Id`, with the same body (a freshly minted `preview_url` included), judged in the file's own space: it needs `files:read` there, and on top of it access is inherited from the file's container (the files of every run there where the caller holds `runs:read-all`, otherwise the files of the runs they launched, plus their own chat and container-less files). The file carries its `spaceId`; its content, deletion and keep go to `/api/files/{id}/…` in that space. 404, the same as for an unknown id, for a file in a space the caller does not reach or does not read files in. " +
+        ORG_READ_REACH,
+      parameters: [
+        { $ref: "#/components/parameters/OrgIdPath" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: fileReadResponses,
+    },
+  },
   "/api/files/{id}": {
     get: {
       operationId: "getFile",
@@ -308,16 +336,7 @@ export const filesPaths = {
         { $ref: "#/components/parameters/XSpaceId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
-      responses: {
-        "200": {
-          description: "The file.",
-          headers: STD_RESPONSE_HEADERS,
-          content: { "application/json": { schema: fileWithPreviewSchema } },
-        },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        ...pipelineResponses,
-        "429": { $ref: "#/components/responses/RateLimited" },
-      },
+      responses: fileReadResponses,
     },
     delete: {
       operationId: "deleteFile",

@@ -6783,6 +6783,98 @@
         }
       }
     },
+    "/api/orgs/{orgId}/schedules/{id}": {
+      "get": {
+        "operationId": "getOrgSchedule",
+        "x-appstrate-space": {
+          "kind": "aggregate"
+        },
+        "tags": ["Schedules"],
+        "summary": "Get a schedule in any space of the organization",
+        "description": "One schedule, in whichever space of the organization holds it — `GET /api/schedules/{id}` without naming the space, with the same body and `ETag`, judged in the schedule's own space: it needs `schedules:read` there, and its run counters follow the caller's run-read grant there. The schedule carries its `spaceId`; every act on it (update, delete, its runs) goes to its single-space route in that space. 404, the same as for an unknown id, for a schedule in a space the caller does not reach or does not read schedules in. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Schedule details",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              },
+              "ETag": {
+                "description": "The schedule's version (its `updatedAt` in milliseconds, quoted). Send it as `If-Match` on `PATCH /api/schedules/{id}` to refuse overwriting a write you have not seen.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                },
+                "example": {
+                  "id": "sched_cm1abc456def789",
+                  "packageId": "@acme/email-sorter",
+                  "userId": "usr_r3t5w8y1z6",
+                  "endUserId": null,
+                  "orgId": "org_r3t5w8y1z6",
+                  "spaceId": "spc_9c1f4a2e-7b30-4d58-9a61-2e5c8f0b3d47",
+                  "name": "Weekday morning sort",
+                  "enabled": true,
+                  "disabled_reason": null,
+                  "cron_expression": "0 9 * * 1-5",
+                  "timezone": "Europe/Paris",
+                  "input": {
+                    "folder": "inbox",
+                    "maxEmails": 50
+                  },
+                  "generation_config_override": null,
+                  "model_id_override": null,
+                  "proxy_id_override": null,
+                  "version_override": "1.2.0",
+                  "connection_overrides": null,
+                  "dependency_overrides": null,
+                  "last_run_at": "2026-01-15T09:00:00Z",
+                  "next_run_at": "2026-01-16T09:00:00Z",
+                  "createdAt": "2026-01-14T14:00:00Z",
+                  "updatedAt": "2026-01-15T09:00:05Z",
+                  "agent_name": "Email Sorter",
+                  "actor_name": "Pierre",
+                  "actor_type": "user",
+                  "running_runs": 0,
+                  "unread_count": 2,
+                  "last_run_number": 12
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/agents/{scope}/{name}/schedules": {
       "get": {
         "operationId": "listAgentSchedules",
@@ -35603,6 +35695,191 @@
         }
       }
     },
+    "/api/orgs/{orgId}/files/{id}": {
+      "get": {
+        "operationId": "getOrgFile",
+        "x-appstrate-space": {
+          "kind": "aggregate"
+        },
+        "tags": ["Files"],
+        "summary": "Get a file's metadata in any space of the organization",
+        "description": "One file's metadata, in whichever space of the organization holds it — `GET /api/files/{id}` without `X-Space-Id`, with the same body (a freshly minted `preview_url` included), judged in the file's own space: it needs `files:read` there, and on top of it access is inherited from the file's container (the files of every run there where the caller holds `runs:read-all`, otherwise the files of the runs they launched, plus their own chat and container-less files). The file carries its `spaceId`; its content, deletion and keep go to `/api/files/{id}/…` in that space. 404, the same as for an unknown id, for a file in a space the caller does not reach or does not read files in. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrgIdPath"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "id",
+                    "uri",
+                    "purpose",
+                    "spaceId",
+                    "runId",
+                    "chat_session_id",
+                    "packageId",
+                    "name",
+                    "mime",
+                    "size",
+                    "downloadable",
+                    "capabilities",
+                    "previewable",
+                    "preview_kind",
+                    "expiresAt",
+                    "createdAt"
+                  ],
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": ["file"]
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "Opaque file id (`file_…`)."
+                    },
+                    "uri": {
+                      "type": "string",
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                    },
+                    "purpose": {
+                      "type": "string",
+                      "enum": ["user_upload", "agent_output"]
+                    },
+                    "spaceId": {
+                      "type": "string"
+                    },
+                    "runId": {
+                      "type": ["string", "null"],
+                      "description": "Run container, or null."
+                    },
+                    "chat_session_id": {
+                      "type": ["string", "null"],
+                      "description": "Chat-session container, or null."
+                    },
+                    "packageId": {
+                      "type": ["string", "null"],
+                      "description": "Producing agent package id, or null."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Display name. Degrades to the generic `\"file\"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld."
+                    },
+                    "mime": {
+                      "type": "string",
+                      "description": "MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability."
+                    },
+                    "size": {
+                      "type": "integer",
+                      "description": "Size in bytes."
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "description": "SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator."
+                    },
+                    "downloadable": {
+                      "type": "boolean",
+                      "description": "Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`."
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "description": "The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from.",
+                      "required": ["visible", "metadata", "download", "preview", "keep", "delete"],
+                      "properties": {
+                        "visible": {
+                          "type": "boolean",
+                          "description": "The caller can resolve this file at all (container ACL)."
+                        },
+                        "metadata": {
+                          "type": "boolean",
+                          "description": "The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256)."
+                        },
+                        "download": {
+                          "type": "boolean",
+                          "description": "The caller may fetch the bytes (`/content`)."
+                        },
+                        "preview": {
+                          "type": "boolean",
+                          "description": "The caller may render an in-browser preview (download + a previewable mime)."
+                        },
+                        "keep": {
+                          "type": "boolean",
+                          "description": "The caller may pin/clear the retention deadline."
+                        },
+                        "delete": {
+                          "type": "boolean",
+                          "description": "The caller may delete the file."
+                        }
+                      }
+                    },
+                    "previewable": {
+                      "type": "boolean",
+                      "description": "Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below)."
+                    },
+                    "preview_kind": {
+                      "type": ["string", "null"],
+                      "enum": ["html", "image", "pdf", "text", null],
+                      "description": "How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row."
+                    },
+                    "expiresAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "Retention deadline, or null when permanent."
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "preview_url": {
+                      "type": ["string", "null"],
+                      "format": "uri",
+                      "description": "Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `previewable` instead. Non-null only for a previewable file. Load in a `sandbox=\"allow-scripts\"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/files/{id}": {
       "get": {
         "operationId": "getFile",
@@ -41912,6 +42189,7 @@
                         },
                         "allowed_actions": ["set_axis", "choose_spaces"],
                         "active_by_default": false,
+                        "used_by_agents": 0,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -41960,6 +42238,7 @@
                         },
                         "allowed_actions": [],
                         "active_by_default": true,
+                        "used_by_agents": 1,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -42111,6 +42390,7 @@
                         },
                         "allowed_actions": ["set_axis", "choose_spaces"],
                         "active_by_default": false,
+                        "used_by_agents": 0,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -42159,6 +42439,7 @@
                         },
                         "allowed_actions": [],
                         "active_by_default": true,
+                        "used_by_agents": 1,
                         "placements": [
                           {
                             "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -47204,6 +47485,7 @@
             "access",
             "allowed_actions",
             "active_by_default",
+            "used_by_agents",
             "placements",
             "activation"
           ],
@@ -47255,6 +47537,11 @@
             "active_by_default": {
               "type": "boolean",
               "description": "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off."
+            },
+            "used_by_agents": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many dependency declarations of the organization's packages name this one, counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While another package declares it, its deletion is refused (`409 in_use`)."
             },
             "activation": {
               "type": "array",

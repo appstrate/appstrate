@@ -493,11 +493,17 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided(
     "`schedules:read` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/schedules"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/schedules"],
+      [["GET"], "/api/orgs/{orgId}/schedules/{id}"],
+    ],
   ),
   ...rowDecided(
     "`files:read` in each space the caller reaches, and its run-read and `files:delete` grants there per row, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/files"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/files"],
+      [["GET"], "/api/orgs/{orgId}/files/{id}"],
+    ],
   ),
   ...rowDecided(
     "`agents:read` or `agents:run` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",

@@ -62,6 +62,7 @@ const PACKAGES_EXAMPLE = {
       access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: ["set_axis", "choose_spaces"],
       active_by_default: false,
+      used_by_agents: 0,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -104,6 +105,7 @@ const PACKAGES_EXAMPLE = {
       access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: [],
       active_by_default: true,
+      used_by_agents: 1,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
