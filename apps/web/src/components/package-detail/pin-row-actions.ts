@@ -20,11 +20,18 @@ export function isInherited(pin: EditorPin, level: SettingLevel): boolean {
 
 /**
  * Opening a pin at the editor's level: its own is edited, an inherited one opens the level's own,
- * prefilled with it. Undefined until the editor can open its form (the connections loaded).
+ * prefilled with it, except for an agent not active in the space, which the server refuses to pin.
+ * Undefined until the editor can open its form (the connections loaded). The row click and the
+ * menu both go through it.
  */
-export function openPin(pin: EditorPin, editor: PinActionsEditor): (() => void) | undefined {
-  const open = isInherited(pin, editor.level) ? editor.override : editor.edit;
-  return open && (() => open(pin));
+export function openPin(
+  pin: EditorPin,
+  editor: PinActionsEditor,
+  agentActive: boolean,
+): (() => void) | undefined {
+  const { edit, override } = editor;
+  if (!isInherited(pin, editor.level)) return edit && (() => edit(pin));
+  return agentActive && override ? () => override(pin) : undefined;
 }
 
 /**
@@ -52,7 +59,7 @@ export function pinRowActions({
 }): MenuAction[] {
   if (!pin || isInherited(pin, editor.level)) {
     const { add } = editor;
-    const open = pin ? openPin(pin, editor) : add && (() => add(agentPackageId));
+    const open = pin ? openPin(pin, editor, agentActive) : add && (() => add(agentPackageId));
     return [
       {
         id: "impose",
@@ -65,7 +72,7 @@ export function pinRowActions({
       },
     ];
   }
-  const edit = openPin(pin, editor);
+  const edit = openPin(pin, editor, agentActive);
   return [
     {
       id: "edit-pin",

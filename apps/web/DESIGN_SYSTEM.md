@@ -436,21 +436,24 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     (`OrgDefaultSection`) lists it beside its usage select (an empty set is « no default », which
     the select says), the set and its enforcement mode saved together by the section's save bar.
     The **specific connections per agent** (`PinManagementSection`) are a read-only `DataTable`
-    (Agent, Connexions, Mode in words) whose « … » holds « Modifier » and « Supprimer »; « Ajouter »
+    (Agent, Connexions, Mode in words) whose « … » holds the agent's Connexions rows' actions
+    (`pinRowActions`, below), a click on the row opening what its menu opens (`openPin`: nothing
+    over a pin inherited from the organization for an agent not active in the space); « Ajouter »
     and « Modifier » open one `FormModal`: Agent (an `OptionSelect` of the agents without any,
     fixed when editing), the boxes (none ticked: « Aucune connexion »), Mode (an `OptionSelect`,
     « Exactement ces connexions » by default, « Ces connexions, plus celles de l’utilisateur »
     disabled with its reason under the field), then the one sentence saying whom saving affects.
-    « Supprimer » only opens its `ConfirmModal`, which says what the members and the schedules
+    « Retirer » only opens its `ConfirmModal`, which says what the members and the schedules
     lose. **The same connections are edited from the agent's Connexions**: for a caller holding
     `integrations:configure`, the « … » of a row whose integration is active in the space holds
     « Définir des connexions spécifiques » (none yet, and only for an agent active in the space) or
     « Modifier les connexions spécifiques » and « Retirer les connexions spécifiques », which open
     that same form, its Agent fixed to the agent, and that same confirmation. Both screens go
-    through one hook (`usePinEditor`, `integration-detail/use-pin-editor.tsx`: the specific
-    connections, the shared connections, the agents using the integration, the default's
-    enforcement, the two dialogs), so a write on either refreshes both and the readiness the
-    connections cell reads; a read it needs that fails is shown as an error where « Ajouter »
+    through one hook per level (`integration-detail/use-pin-editor.tsx`: `useSpacePinEditor`, the
+    specific connections, the shared connections, the agents using the integration, the default's
+    enforcement; `useOrgPinEditor`, one agent's organization pin in « Tous les espaces »), both
+    owning their two dialogs through `usePinDialogs`, so a write on either refreshes both and the
+    readiness the connections cell reads; a read it needs that fails is shown as an error where « Ajouter »
     would be, never as an empty list. A member sees no menu, and the cell stays their view
     (padlock, « Épinglée par un admin »), never a link to the specific connections; a schedule's
     rows have no menu (they bind the agent);

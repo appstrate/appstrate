@@ -29,7 +29,7 @@ const { ApiError } = await import("../../../api/errors.ts");
 const { spaceStore } = await import("../../../stores/space-store.ts");
 const { usePinColumns } = await import("../pin-columns.tsx");
 const { PinManagementSection } = await import("../pin-management-section.tsx");
-const { PinDeleteConfirm, PinFormFields } = await import("../pin-editor.tsx");
+const { PinDeleteConfirm, PinFormFields, PinFormModal } = await import("../pin-editor.tsx");
 const { initialPinDraft, pinDraftVerdict } = await import("../../../lib/admin-pin-payload.ts");
 const settingsFr = (await import("../../../locales/fr/settings.json")).default;
 const settingsEn = (await import("../../../locales/en/settings.json")).default;
@@ -84,12 +84,14 @@ function pin(over: Partial<IntegrationPin> = {}): IntegrationPin {
 
 type PinRead = "pins" | "connections" | "consuming-agents";
 
-function renderSection(opts: {
+interface SectionReads {
   pins?: IntegrationPin[];
   connections?: unknown[];
   /** The reads that fail (a 500) instead of landing. */
   failed?: PinRead[];
-}): string {
+}
+
+function seededReads(opts: SectionReads): QueryClient {
   const qc = new QueryClient();
   const key = (p: string) =>
     $api.queryOptions("get", p as "/api/integrations/{packageId}/pins", {
@@ -113,16 +115,25 @@ function renderSection(opts: {
     { agent_package_id: AGENT, display_name: "Ops" },
     { agent_package_id: "@acme/triage", display_name: "Triage" },
   ]);
+  return qc;
+}
+
+/** Renders `node` in the space, on `opts`' reads. */
+function renderInSpace(node: ReactElement, opts: SectionReads): string {
   // SSR reads Zustand's hydration snapshot: only shared-into-this-space rows are pinnable.
   const space = spyOn(spaceStore, "getInitialState").mockReturnValue({
     ...spaceStore.getInitialState(),
     id: SPACE,
   });
   try {
-    return render(<PinManagementSection packageId={GMAIL} />, { queryClient: qc });
+    return render(node, { queryClient: seededReads(opts) });
   } finally {
     space.mockRestore();
   }
+}
+
+function renderSection(opts: SectionReads): string {
+  return renderInSpace(<PinManagementSection packageId={GMAIL} />, opts);
 }
 
 describe("a read the section's action needs fails", () => {
@@ -280,6 +291,79 @@ describe("the pins table", () => {
     });
     expect(full).not.toContain('data-testid="pin-add"');
     expect(full).toContain(fr("noConsumingAgents"));
+  });
+});
+
+type Element = ReactElement<Record<string, unknown>>;
+
+/** The first element of an element tree `match` accepts. */
+function findIn(node: ReactNode, match: (element: Element) => boolean): Element | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findIn(child, match);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  if (match(node)) return node;
+  return findIn(node.props.children as ReactNode, match);
+}
+
+interface PinsTable {
+  columns: DataColumn<IntegrationPin>[];
+  rowAction: (pin: IntegrationPin) => void;
+  rowActionable: (pin: IntegrationPin) => boolean;
+}
+
+/**
+ * The section's table holding `stored`, and the form open after `act` ran once on it: an update
+ * in render re-renders the section in the same pass, a DOM-less render's one way to see it.
+ */
+function sectionOn(stored: IntegrationPin, act?: (table: PinsTable) => void) {
+  let table: PinsTable | undefined;
+  let form: Record<string, unknown> | undefined;
+  let acted = false;
+  function Probe(): null {
+    const tree = PinManagementSection({ packageId: GMAIL });
+    table = findIn(tree, (el) => "rowAction" in el.props)?.props as unknown as PinsTable;
+    form = findIn(tree, (el) => el.type === PinFormModal)?.props;
+    if (act && !acted) {
+      acted = true;
+      act(table);
+    }
+    return null;
+  }
+  renderInSpace(<Probe />, { pins: [stored], connections: [WEB_CONNECTION] });
+  return { table: table!, form };
+}
+
+const menuOf = (table: PinsTable, row: IntegrationPin) =>
+  (table.columns[table.columns.length - 1]!.cell(row) as ReactElement<{ actions: MenuAction[] }>)
+    .props.actions;
+
+describe("a pin inherited from the organization, in the pins table", () => {
+  const inherited = pin({ level: "organization", allow_additional_connections: true });
+
+  it("opens the space's own form prefilled with it, from the row as from the menu", () => {
+    const own = { level: "space", pin: null, prefill: inherited, agentId: AGENT };
+    expect(sectionOn(inherited).form).toBeUndefined();
+    const byRow = sectionOn(inherited, (table) => {
+      expect(table.rowActionable(inherited)).toBe(true);
+      table.rowAction(inherited);
+    });
+    expect(byRow.form).toMatchObject(own);
+    const byMenu = sectionOn(inherited, (table) =>
+      menuOf(table, inherited).find((a) => a.id === "impose")!.onSelect!(),
+    );
+    expect(byMenu.form).toMatchObject(own);
+  });
+
+  it("offers nothing for an agent not active in the space: no menu, and no row click", () => {
+    const inactive = { ...inherited, agent_active: false };
+    const { table } = sectionOn(inactive);
+    expect(menuOf(table, inactive).filter((a) => !a.hidden)).toEqual([]);
+    expect(table.rowActionable(inactive)).toBe(false);
   });
 });
 

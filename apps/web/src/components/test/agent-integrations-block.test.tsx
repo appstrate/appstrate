@@ -23,6 +23,7 @@ const { AgentIntegrationsBlock } = await import("../package-detail/agent-integra
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
+const { useOrgPinEditor } = await import("../integration-detail/use-pin-editor.tsx");
 const { orgStore } = await import("../../stores/org-store.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api, client } = await import("../../api/client.ts");
@@ -685,6 +686,53 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     actions[0]!.onSelect!();
     actions[1]!.onSelect!();
     expect([edited, removed]).toEqual([[own], [own]]);
+  });
+
+  it("defines the organization's pin of an agent it sets none for, on the form fixed to it", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
+        params: {
+          path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
+          header: { "X-Org-Id": ORG },
+        },
+      }).queryKey,
+      orgView(),
+    );
+    const org = spyOn(orgStore, "getInitialState").mockReturnValue({
+      ...orgStore.getInitialState(),
+      id: ORG,
+    });
+    let read: unknown;
+    let actions: ReturnType<typeof pinRowActions> = [];
+    let form: unknown;
+    // The update in render re-renders in the same pass: a DOM-less render's one way to see the form.
+    let acted = false;
+    function Probe(): null {
+      const editor = useOrgPinEditor(GMAIL, { agent_package_id: AGENT, display_name: "Mailer" });
+      read = editor.read;
+      actions = pinRowActions({
+        t,
+        testKey: GMAIL,
+        agentPackageId: AGENT,
+        pin: editor.pin,
+        editor,
+      });
+      form = findElement(editor.dialogs, PinFormModal)?.props;
+      if (!acted) {
+        acted = true;
+        actions[0]?.onSelect?.();
+      }
+      return null;
+    }
+    try {
+      render(<Probe />, { queryClient: qc });
+    } finally {
+      org.mockRestore();
+    }
+    expect(read).toBeDefined();
+    expect(actions.map((a) => [a.id, a.hidden === true])).toEqual([["impose", false]]);
+    expect(form).toMatchObject({ level: "organization", pin: null, agentId: AGENT });
   });
 
   it("opens the integration page's form with this agent chosen and fixed", () => {

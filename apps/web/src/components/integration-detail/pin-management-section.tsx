@@ -55,8 +55,8 @@ export function PinManagementSection({
           columns={columns}
           rows={editor.pins ?? []}
           rowKey={(pin) => pin.agent_package_id}
-          rowAction={(pin) => openPin(pin, editor)?.()}
-          rowActionable={(pin) => openPin(pin, editor) !== undefined}
+          rowAction={(pin) => openPin(pin, editor, pin.agent_active)?.()}
+          rowActionable={(pin) => openPin(pin, editor, pin.agent_active) !== undefined}
           isLoading={editor.pinsLoading || editor.agentsLoading}
           failure={editor.pinsError}
           empty={
