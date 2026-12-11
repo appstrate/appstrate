@@ -7,7 +7,18 @@
  * the result as it reads an admin pin (`source: admin_pin`), whatever its level.
  */
 
-import { and, eq, inArray, isNull, notExists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  notExists,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationPins, orgIntegrationPins, spaces } from "@appstrate/db/schema";
 import type { GovernanceLevel } from "@appstrate/shared-types";
@@ -30,25 +41,32 @@ export function orgPinCovers(space: string | SQLWrapper): SQL {
   return teamSpaceOf(orgIntegrationPins.orgId, space);
 }
 
+/** `space`'s own admin pin rows for (`packageId`, `integrationId`), values or columns. */
+function ownAdminPin(
+  space: string | SQLWrapper,
+  packageId: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+) {
+  return db
+    .select({ one: sql`1` })
+    .from(integrationPins)
+    .where(
+      and(
+        sql`${integrationPins.spaceId} = ${space}`,
+        sql`${integrationPins.packageId} = ${packageId}`,
+        sql`${integrationPins.integrationId} = ${integrationId}`,
+        isNull(integrationPins.userId),
+      ),
+    );
+}
+
 /** `space` holds no admin pin of its own for (`packageId`, `integrationId`), values or columns. */
 export function noOwnAdminPin(
   space: string | SQLWrapper,
   packageId: string | SQLWrapper,
   integrationId: string | SQLWrapper,
 ): SQL {
-  return notExists(
-    db
-      .select({ one: sql`1` })
-      .from(integrationPins)
-      .where(
-        and(
-          sql`${integrationPins.spaceId} = ${space}`,
-          sql`${integrationPins.packageId} = ${packageId}`,
-          sql`${integrationPins.integrationId} = ${integrationId}`,
-          isNull(integrationPins.userId),
-        ),
-      ),
-  );
+  return notExists(ownAdminPin(space, packageId, integrationId));
 }
 
 /** The org pin row is in force in `space`: it covers it and the space holds no admin pin of its own. */
@@ -56,6 +74,41 @@ export function orgPinInForceIn(space: string | SQLWrapper): SQL {
   return and(
     orgPinCovers(space),
     noOwnAdminPin(space, orgIntegrationPins.packageId, orgIntegrationPins.integrationId),
+  )!;
+}
+
+/** An org pin of (`packageId`, `integrationId`) covers `space`, shadowed by its own or not. */
+export function orgPinCoveringSql(
+  space: string | SQLWrapper,
+  packageId: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(orgIntegrationPins)
+      .where(
+        and(
+          sql`${orgIntegrationPins.packageId} = ${packageId}`,
+          sql`${orgIntegrationPins.integrationId} = ${integrationId}`,
+          orgPinCovers(space),
+        ),
+      ),
+  );
+}
+
+/**
+ * An admin pin is in force for (`space`, `packageId`, `integrationId`), values or columns: the
+ * space's own, else a covering org pin: the two reduce to `own OR covering`.
+ */
+export function adminPinInForceSql(
+  space: string | SQLWrapper,
+  packageId: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+): SQL {
+  return or(
+    exists(ownAdminPin(space, packageId, integrationId)),
+    orgPinCoveringSql(space, packageId, integrationId),
   )!;
 }
 

@@ -16,7 +16,7 @@ import {
   orgIntegrationPins,
   spaces,
 } from "@appstrate/db/schema";
-import type { OrgIntegrationPinView, OrgPinnableConnection } from "@appstrate/shared-types";
+import type { OrgIntegrationPinView, OrgNameableConnection } from "@appstrate/shared-types";
 import type { Tx } from "../lib/db-helpers.ts";
 import { notFound } from "../lib/errors.ts";
 import { noOwnAdminPin } from "./admin-pins-in-force.ts";
@@ -79,7 +79,7 @@ export async function readOrgIntegrationPin(
           isNull(integrationPins.userId),
         ),
       ),
-    listOrgPinnableConnections(orgId, integrationId),
+    listOrgNameableConnections(orgId, integrationId),
   ]);
   return {
     connection_ids: pin?.connectionIds ?? null,
@@ -92,31 +92,31 @@ export async function readOrgIntegrationPin(
   };
 }
 
-/** The connections an organization pin or default of `integrationId` may name ({@link pinnableByOrg}). */
-export async function listOrgPinnableConnections(
+/** The connections an organization pin or default of `integrationId` may name ({@link nameableByOrg}). */
+export async function listOrgNameableConnections(
   orgId: string,
   integrationId: string,
-): Promise<OrgPinnableConnection[]> {
+): Promise<OrgNameableConnection[]> {
   const rows = await db
     .select({ id: c.id, label: c.label, userId: c.userId, endUserId: c.endUserId })
     .from(c)
-    .where(pinnableByOrg(orgId, integrationId))
+    .where(nameableByOrg(orgId, integrationId))
     .orderBy(c.createdAt, c.id);
   const ownerName = await resolveConnectionOwnerNames(rows);
   return rows.map((row) => ({ id: row.id, label: row.label, owner_name: ownerName(row) }));
 }
 
 /** A connection of the org for `integrationId` shared into every team space, future ones too. */
-function pinnableByOrg(orgId: string, integrationId: string) {
+function nameableByOrg(orgId: string, integrationId: string) {
   return and(eq(c.orgId, orgId), eq(c.integrationId, integrationId), sharedIntoEveryTeamSpace());
 }
 
 /**
- * Every id is a connection the organization's pin or default may name ({@link pinnableByOrg}, the
+ * Every id is a connection the organization's pin or default may name ({@link nameableByOrg}, the
  * rule the listing applies): one 404 naming the first refused id, as a space pin write refuses.
  * Key-shared, as a space pin write's targets (`validatePinTargets`).
  */
-export async function validateOrgPinTargets(
+export async function validateOrgLevelTargets(
   tx: Tx,
   orgId: string,
   integrationId: string,
@@ -126,7 +126,7 @@ export async function validateOrgPinTargets(
   const found = await tx
     .select({ id: c.id })
     .from(c)
-    .where(and(inArray(c.id, [...connectionIds]), pinnableByOrg(orgId, integrationId)))
+    .where(and(inArray(c.id, [...connectionIds]), nameableByOrg(orgId, integrationId)))
     .orderBy(c.id)
     .for("key share");
   const ids = new Set(found.map((row) => row.id));
@@ -150,7 +150,7 @@ export async function upsertOrgIntegrationPin(
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await inheritingSpaces(tx, orgId, agentPackageId, integrationId);
-    await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds);
+    await validateOrgLevelTargets(tx, orgId, integrationId, input.connectionIds);
     const [previous] = await tx
       .select(pinState)
       .from(orgIntegrationPins)

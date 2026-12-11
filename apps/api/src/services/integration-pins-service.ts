@@ -395,8 +395,8 @@ export async function purgeMemberPins(
 function byPurgedOrder(a: PurgedMemberPin, b: PurgedMemberPin): number {
   return (
     codeUnitOrder(a.spaceId, b.spaceId) ||
-    a.agentPackageId.localeCompare(b.agentPackageId) ||
-    a.userId.localeCompare(b.userId)
+    codeUnitOrder(a.agentPackageId, b.agentPackageId) ||
+    codeUnitOrder(a.userId, b.userId)
   );
 }
 

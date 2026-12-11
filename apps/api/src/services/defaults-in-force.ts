@@ -19,7 +19,7 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
+import { spaceIntegrationDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
 import type { GovernanceLevel } from "@appstrate/shared-types";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
@@ -47,11 +47,11 @@ export function noOwnDefault(space: string | SQLWrapper, integrationId: string |
   return notExists(
     db
       .select({ one: sql`1` })
-      .from(integrationOrgDefaults)
+      .from(spaceIntegrationDefaults)
       .where(
         and(
-          sql`${integrationOrgDefaults.spaceId} = ${space}`,
-          sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
+          sql`${spaceIntegrationDefaults.spaceId} = ${space}`,
+          sql`${spaceIntegrationDefaults.integrationId} = ${integrationId}`,
         ),
       ),
   );
@@ -62,6 +62,24 @@ export function orgDefaultInForceIn(space: string | SQLWrapper): SQL {
   return and(orgDefaultCovers(space), noOwnDefault(space, orgIntegrationDefaults.integrationId))!;
 }
 
+/** An org default for `integrationId` covers `space`, shadowed by its own or not. */
+export function orgDefaultCoveringSql(
+  space: string | SQLWrapper,
+  integrationId: string | SQLWrapper,
+): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(orgIntegrationDefaults)
+      .where(
+        and(
+          sql`${orgIntegrationDefaults.integrationId} = ${integrationId}`,
+          orgDefaultCovers(space),
+        ),
+      ),
+  );
+}
+
 /** The default in force in `space` for `integrationId` (values or columns) is enforced. */
 export function enforcedDefaultInForce(
   space: string | SQLWrapper,
@@ -69,12 +87,12 @@ export function enforcedDefaultInForce(
 ): SQL {
   const own = db
     .select({ one: sql`1` })
-    .from(integrationOrgDefaults)
+    .from(spaceIntegrationDefaults)
     .where(
       and(
-        sql`${integrationOrgDefaults.spaceId} = ${space}`,
-        sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
-        eq(integrationOrgDefaults.enforce, true),
+        sql`${spaceIntegrationDefaults.spaceId} = ${space}`,
+        sql`${spaceIntegrationDefaults.integrationId} = ${integrationId}`,
+        eq(spaceIntegrationDefaults.enforce, true),
       ),
     );
   const inherited = db
@@ -97,20 +115,22 @@ export async function defaultsInForce(
   filter: { integrationIds?: readonly string[] } = {},
 ): Promise<DefaultInForce[]> {
   if (filter.integrationIds?.length === 0) return [];
-  const columns = (table: typeof integrationOrgDefaults | typeof orgIntegrationDefaults) => ({
+  const columns = (table: typeof spaceIntegrationDefaults | typeof orgIntegrationDefaults) => ({
     integrationId: table.integrationId,
     connectionIds: table.connectionIds,
     enforce: table.enforce,
     createdAt: table.createdAt,
     updatedAt: table.updatedAt,
   });
-  const matching = (table: typeof integrationOrgDefaults | typeof orgIntegrationDefaults) =>
+  const matching = (table: typeof spaceIntegrationDefaults | typeof orgIntegrationDefaults) =>
     filter.integrationIds ? inArray(table.integrationId, [...filter.integrationIds]) : undefined;
   const [own, inherited] = await Promise.all([
     executor
-      .select(columns(integrationOrgDefaults))
-      .from(integrationOrgDefaults)
-      .where(and(eq(integrationOrgDefaults.spaceId, spaceId), matching(integrationOrgDefaults))),
+      .select(columns(spaceIntegrationDefaults))
+      .from(spaceIntegrationDefaults)
+      .where(
+        and(eq(spaceIntegrationDefaults.spaceId, spaceId), matching(spaceIntegrationDefaults)),
+      ),
     executor
       .select(columns(orgIntegrationDefaults))
       .from(orgIntegrationDefaults)

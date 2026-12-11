@@ -13,6 +13,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { ApiError, parseBody } from "../lib/errors.ts";
 import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import {
   emptyOrgSettings,
   ORG_SETTINGS_FIELDS,
@@ -111,9 +112,9 @@ export interface VisibleSpace {
   canReset: boolean;
 }
 
-/** The order overrides are listed in: by space name, then id. */
+/** The order overrides are listed in: by space name (shown, so locale order), then id. */
 function byName(a: VisibleSpace, b: VisibleSpace): number {
-  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  return a.name.localeCompare(b.name) || codeUnitOrder(a.id, b.id);
 }
 
 /** The spaces of `seen` holding a row of `own`, by name, each with `value(row)`: a view's `overrides`. */

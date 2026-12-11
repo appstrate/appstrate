@@ -1,5 +1,6 @@
 -- The organization's level of an agent's admin pin and of an integration's default connection set,
--- each inherited by every team space holding none of its own (#2650). DDL only: two new, empty tables.
+-- each inherited by every team space holding none of its own (#2650), and the space's level of that
+-- default renamed after the level it holds. DDL only: two new, empty tables and renames.
 CREATE TABLE "org_integration_pins" (
 	"org_id" uuid NOT NULL,
 	"package_id" text NOT NULL,
@@ -33,4 +34,11 @@ CREATE TABLE "org_integration_defaults" (
 ALTER TABLE "org_integration_defaults" ADD CONSTRAINT "org_integration_defaults_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "org_integration_defaults" ADD CONSTRAINT "org_integration_defaults_integration_package_id_packages_id_fk" FOREIGN KEY ("integration_package_id") REFERENCES "public"."packages"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "idx_org_integration_defaults_integration_id" ON "org_integration_defaults" USING btree ("integration_package_id");--> statement-breakpoint
-CREATE INDEX "idx_org_integration_defaults_connection_ids" ON "org_integration_defaults" USING gin ("connection_ids");
+CREATE INDEX "idx_org_integration_defaults_connection_ids" ON "org_integration_defaults" USING gin ("connection_ids");--> statement-breakpoint
+ALTER TABLE "integration_org_defaults" RENAME TO "space_integration_defaults";--> statement-breakpoint
+ALTER TABLE "space_integration_defaults" RENAME CONSTRAINT "integration_org_defaults_pkey" TO "space_integration_defaults_pkey";--> statement-breakpoint
+ALTER TABLE "space_integration_defaults" RENAME CONSTRAINT "integration_org_defaults_space_id_spaces_id_fk" TO "space_integration_defaults_space_id_spaces_id_fk";--> statement-breakpoint
+ALTER TABLE "space_integration_defaults" RENAME CONSTRAINT "integration_org_defaults_integration_package_id_packages_id_fk" TO "space_integration_defaults_integration_package_id_fk";--> statement-breakpoint
+ALTER TABLE "space_integration_defaults" RENAME CONSTRAINT "integration_org_defaults_connection_ids_cardinality" TO "space_integration_defaults_connection_ids_cardinality";--> statement-breakpoint
+ALTER INDEX "idx_integration_org_defaults_unique" RENAME TO "idx_space_integration_defaults_unique";--> statement-breakpoint
+ALTER INDEX "idx_integration_org_defaults_connection_ids" RENAME TO "idx_space_integration_defaults_connection_ids";

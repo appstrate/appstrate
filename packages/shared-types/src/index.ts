@@ -59,7 +59,7 @@ export type {
   AdminPinValue,
   OrgIntegrationDefaultView,
   OrgIntegrationPinView,
-  OrgPinnableConnection,
+  OrgNameableConnection,
   IntegrationSummary,
 } from "./integrations.ts";
 

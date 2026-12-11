@@ -13,7 +13,7 @@ import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import {
   auditEvents,
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   orgIntegrationDefaults,
   orgIntegrationPins,
@@ -333,16 +333,16 @@ const auditCount = async (action: string) => (await auditsOf(action)).length;
 
 async function ownDefaultSpaces(): Promise<string[]> {
   const rows = await db
-    .select({ spaceId: integrationOrgDefaults.spaceId })
-    .from(integrationOrgDefaults)
-    .where(eq(integrationOrgDefaults.integrationId, INTEGRATION));
+    .select({ spaceId: spaceIntegrationDefaults.spaceId })
+    .from(spaceIntegrationDefaults)
+    .where(eq(spaceIntegrationDefaults.integrationId, INTEGRATION));
   return rows.map((row) => row.spaceId).sort();
 }
 
 /** A default of the personal space's own, stored as is (no connection reaches it here). */
 const personalDefault = (connectionId: string) =>
   db
-    .insert(integrationOrgDefaults)
+    .insert(spaceIntegrationDefaults)
     .values({ spaceId: personal, integrationId: INTEGRATION, connectionIds: [connectionId] });
 
 async function ownPinSpaces(): Promise<string[]> {
@@ -403,7 +403,7 @@ const LEVELS = [
     ownSpaces: ownDefaultSpaces,
     seedOwn: (spaceId: string, ids: string[]) =>
       db
-        .insert(integrationOrgDefaults)
+        .insert(spaceIntegrationDefaults)
         .values({ spaceId, integrationId: INTEGRATION, connectionIds: ids }),
     ownPut: (spaceId: string, ids: string[]) => putSpaceDefault(spaceId, ids, false),
     ownDelete: deleteSpaceDefault,
@@ -1602,7 +1602,7 @@ describe("a personal space converted to a team space", () => {
   it("is refused, nothing written, where the organization's open pin would meet its own enforced default", async () => {
     const conn = await orgConnection();
     await personalPins(conn, null);
-    await db.insert(integrationOrgDefaults).values({
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: personal,
       integrationId: INTEGRATION,
       connectionIds: [conn],

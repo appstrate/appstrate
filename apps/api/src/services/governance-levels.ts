@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * What the two levels of connection governance share, the admin pins and the defaults alike: the
- * team spaces an organization row covers, the locks their writers take, and the return of spaces
- * to the organization's level.
- */
+/** What both governance levels share, pins and defaults alike: coverage, writer locks, resets. */
 
 import { and, asc, eq, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -14,7 +10,6 @@ import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import type { PurgedMemberPin } from "./integration-pins-service.ts";
 
-/** The covered space, aliased so an outer query may pass a column of `spaces`. */
 const covered = alias(spaces, "covered");
 
 /** `space` (a value, or a column of an outer query) is a team space of the organization `orgId`. */
@@ -38,13 +33,9 @@ export async function teamSpaceIds(
 }
 
 /**
- * Serialize the writers of a (space, integration)'s governance — the admin and member pin upsert
- * and delete, the default upsert and delete, and an armed schedule write's re-check
- * (`assertScheduleGovernanceUnchanged`) — for the rest of the transaction. Each writer checks the
- * OTHER side, or purges the member pins it masks, and then writes its own, and under READ
- * COMMITTED two concurrent writers can both pass the check before either commits; with the lock the
- * second one reads the first's committed rows: refused, or purging the member pin written in
- * between. Taken FIRST, before any read.
+ * Serialize a (space, integration)'s governance writers (pins, defaults, an armed schedule's
+ * re-check) to the end of the transaction, so under READ COMMITTED the second reads the first's
+ * commit. Taken FIRST, before any read.
  */
 export async function lockIntegrationGovernance(
   tx: Tx,
@@ -54,10 +45,7 @@ export async function lockIntegrationGovernance(
   await lockIntegrationGovernances(tx, [{ spaceId, integrationId }]);
 }
 
-/**
- * {@link lockIntegrationGovernance} for every pair of `pairs`, deduplicated, in one statement and
- * in (space, integration) code-unit order, the order every multi-pair writer takes them in.
- */
+/** {@link lockIntegrationGovernance} per distinct pair, in one statement, in code-unit order. */
 export async function lockIntegrationGovernances(
   tx: Tx,
   pairs: readonly { spaceId: string; integrationId: string }[],
@@ -75,10 +63,7 @@ export async function lockIntegrationGovernances(
       WITH ORDINALITY AS t(key, n) ORDER BY n) AS k`);
 }
 
-/**
- * The organization's governance key: shared by its writers, exclusive while a team space appears
- * (created, or a personal one converted), so an organization write reads it as there or not.
- */
+/** The organization's key: shared by its writers, exclusive while a team space appears. */
 export function lockOrgGovernanceKey(tx: Tx, orgId: string, mode: "shared" | "exclusive") {
   const key = `org-governance:${orgId}`;
   return tx.execute(
@@ -88,10 +73,7 @@ export function lockOrgGovernanceKey(tx: Tx, orgId: string, mode: "shared" | "ex
   );
 }
 
-/**
- * The lock an organization-level governance write takes, first: the organization's key, shared,
- * then {@link lockIntegrationGovernances} of every team space of `orgId` for `integrationId`.
- */
+/** An org-level write's first lock: the org key shared, then each team space's lock. */
 export async function lockOrgGovernance(
   tx: Tx,
   orgId: string,
@@ -105,10 +87,7 @@ export async function lockOrgGovernance(
   );
 }
 
-/**
- * A personal space turning team, first: the organization's key, exclusive, then the governance of
- * `spaceId` for every integration the organization governs.
- */
+/** A space turning team: the org key exclusive, then its lock per org-governed integration. */
 export async function lockGovernanceEnteringTeam(
   tx: Tx,
   orgId: string,
@@ -131,10 +110,7 @@ export async function lockGovernanceEnteringTeam(
   );
 }
 
-/**
- * A governance row written or removed: the one it replaced (`previous`, `null`: none), and the
- * member pins and schedules the change cleared.
- */
+/** A row written or removed: the row it replaced, the member pins and schedules cleared. */
 export type GovernanceChange<P> = {
   previous: P | null;
   memberPinsCleared: PurgedMemberPin[];
@@ -144,10 +120,7 @@ export type GovernanceChange<P> = {
 /** What a reset did in one space where it removed something: the space door's removal there. */
 type SpaceReset<P> = GovernanceChange<P> & { spaceId: string; previous: P };
 
-/**
- * `remove` each of `spaceIds`'s own row, as its delete door does, in one transaction behind the
- * governance of every named space; a space holding none is absent from the answer.
- */
+/** `remove` each space's own row in one transaction behind their locks; none held: omitted. */
 export async function resetSpaces<P>(
   spaceIds: readonly string[],
   integrationId: string,

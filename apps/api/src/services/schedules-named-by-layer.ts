@@ -12,7 +12,7 @@
  * either commits before the removal's read (found there), or re-checks
  * after it (refused).
  *
- * Removing an imposed FLOOR (an admin pin, an enforced org default, or the enforcement itself) also
+ * Removing an imposed FLOOR (an admin pin, an enforced default, or the enforcement itself) also
  * disables the schedules whose selection strictly narrows it ({@link withinFloor}): under the floor
  * it meant "no addition", ungoverned it would bind fewer connections, or none. Those are read
  * inside the removal's transaction, behind `lockIntegrationGovernance`: a key in
@@ -35,10 +35,8 @@ import {
 } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
-  orgIntegrationDefaults,
-  orgIntegrationPins,
   schedules,
   type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
@@ -53,12 +51,12 @@ import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { fetchIntegrationManifest } from "./integration-service.ts";
-import { noOwnAdminPin, orgPinCovers } from "./admin-pins-in-force.ts";
-import { enforcedDefaultInForce, orgDefaultCovers } from "./defaults-in-force.ts";
+import { adminPinInForceSql, orgPinCoveringSql } from "./admin-pins-in-force.ts";
+import { enforcedDefaultInForce, orgDefaultCoveringSql } from "./defaults-in-force.ts";
 
-/** A layer naming `integrationId`'s set in a space: its org default, or a pin on one agent. */
+/** A layer naming `integrationId`'s set in a space: its own default, or a pin on one agent. */
 export type NamingLayer = { spaceId: string; integrationId: string } & (
-  | { kind: "org_default" }
+  | { kind: "space_default" }
   | { kind: "admin_pin"; agentPackageId: string }
   | { kind: "member_pin"; agentPackageId: string; userId: string }
 );
@@ -76,9 +74,9 @@ export function pinLayer(
 
 type ScheduleRow = typeof schedules.$inferSelect;
 
-/** `layer`'s own row among the pins, `undefined` for an org default; `orgDefaultOf` mirrors it. */
+/** `layer`'s row among the pins, `undefined` for a space default; `spaceDefaultOf` mirrors it. */
 function pinOf(layer: NamingLayer): SQL | undefined {
-  if (layer.kind === "org_default") return undefined;
+  if (layer.kind === "space_default") return undefined;
   return and(
     eq(integrationPins.spaceId, layer.spaceId),
     eq(integrationPins.packageId, layer.agentPackageId),
@@ -89,11 +87,11 @@ function pinOf(layer: NamingLayer): SQL | undefined {
   );
 }
 
-function orgDefaultOf(layer: NamingLayer): SQL | undefined {
-  if (layer.kind !== "org_default") return undefined;
+function spaceDefaultOf(layer: NamingLayer): SQL | undefined {
+  if (layer.kind !== "space_default") return undefined;
   return and(
-    eq(integrationOrgDefaults.spaceId, layer.spaceId),
-    eq(integrationOrgDefaults.integrationId, layer.integrationId),
+    eq(spaceIntegrationDefaults.spaceId, layer.spaceId),
+    eq(spaceIntegrationDefaults.integrationId, layer.integrationId),
   );
 }
 
@@ -109,50 +107,19 @@ function noOverrideKey(integrationId: string | SQLWrapper): SQL {
 /** No layer but `layer` names the enabled schedule's set: what a preview of its removal reads. */
 function leftUnnamedBesides(layer: NamingLayer): SQL {
   const besides = (own: SQL | undefined) => (own ? sql`(${own}) IS NOT TRUE` : undefined);
-  return namedByNoLayer(layer.integrationId, besides(pinOf(layer)), besides(orgDefaultOf(layer)));
-}
-
-/** No org pin of the schedule's agent for `integrationId` covers its space (a team space). */
-function noOrgPinCovering(integrationId: string | SQLWrapper): SQL {
-  return notExists(
-    db
-      .select({ one: sql`1` })
-      .from(orgIntegrationPins)
-      .where(
-        and(
-          eq(orgIntegrationPins.packageId, schedules.packageId),
-          sql`${orgIntegrationPins.integrationId} = ${integrationId}`,
-          orgPinCovers(schedules.spaceId),
-        ),
-      ),
-  );
-}
-
-/** No org default for `integrationId` covers the schedule's space (a team space). */
-function noOrgDefaultCovering(integrationId: string | SQLWrapper): SQL {
-  return notExists(
-    db
-      .select({ one: sql`1` })
-      .from(orgIntegrationDefaults)
-      .where(
-        and(
-          sql`${orgIntegrationDefaults.integrationId} = ${integrationId}`,
-          orgDefaultCovers(schedules.spaceId),
-        ),
-      ),
-  );
+  return namedByNoLayer(layer.integrationId, besides(pinOf(layer)), besides(spaceDefaultOf(layer)));
 }
 
 /**
  * The enabled schedule names no set for `integrationId` (a value, or a column of an outer query):
  * no key of its own, no pin of its agent (the admin's or its member's, the organization's in a team
  * space), no default (the organization's in a team space); a pin or default matching `besidesPin` /
- * `besidesOrgDefault` aside.
+ * `besidesSpaceDefault` aside.
  */
 function namedByNoLayer(
   integrationId: string | SQLWrapper,
   besidesPin?: SQL,
-  besidesOrgDefault?: SQL,
+  besidesSpaceDefault?: SQL,
 ): SQL {
   return and(
     eq(schedules.enabled, true),
@@ -171,20 +138,20 @@ function namedByNoLayer(
           ),
         ),
     ),
-    noOrgPinCovering(integrationId),
+    not(orgPinCoveringSql(schedules.spaceId, schedules.packageId, integrationId)),
     notExists(
       db
         .select({ one: sql`1` })
-        .from(integrationOrgDefaults)
+        .from(spaceIntegrationDefaults)
         .where(
           and(
-            eq(integrationOrgDefaults.spaceId, schedules.spaceId),
-            sql`${integrationOrgDefaults.integrationId} = ${integrationId}`,
-            besidesOrgDefault,
+            eq(spaceIntegrationDefaults.spaceId, schedules.spaceId),
+            sql`${spaceIntegrationDefaults.integrationId} = ${integrationId}`,
+            besidesSpaceDefault,
           ),
         ),
     ),
-    noOrgDefaultCovering(integrationId),
+    not(orgDefaultCoveringSql(schedules.spaceId, integrationId)),
   )!;
 }
 
@@ -196,7 +163,7 @@ function layerRows(layers: readonly NamingLayer[]): SQL {
   const rows = layers.map((layer, n) => ({
     n,
     space_id: layer.spaceId,
-    package_id: layer.kind === "org_default" ? null : layer.agentPackageId,
+    package_id: layer.kind === "space_default" ? null : layer.agentPackageId,
     user_id: layer.kind === "member_pin" ? layer.userId : null,
     integration_id: layer.integrationId,
   }));
@@ -270,7 +237,7 @@ export async function schedulesLayerMayName(
 /** The schedule row is in `layer`'s scope: {@link inLyScope} on a read row. */
 function rowInLayerScope(schedule: ScheduleRow, layer: NamingLayer): boolean {
   if (schedule.spaceId !== layer.spaceId) return false;
-  if (layer.kind === "org_default") return true;
+  if (layer.kind === "space_default") return true;
   if (schedule.packageId !== layer.agentPackageId) return false;
   return layer.kind === "admin_pin" || schedule.userId === layer.userId;
 }
@@ -364,8 +331,7 @@ export function withinFloor(selection: readonly string[], floor: readonly string
 /** No admin pin in force on the schedule's agent and no enforced default in force governs `integrationId`. */
 function leftUngoverned(integrationId: string | SQLWrapper): SQL {
   return and(
-    noOwnAdminPin(schedules.spaceId, schedules.packageId, integrationId),
-    noOrgPinCovering(integrationId),
+    not(adminPinInForceSql(schedules.spaceId, schedules.packageId, integrationId)),
     not(enforcedDefaultInForce(schedules.spaceId, integrationId)),
   )!;
 }

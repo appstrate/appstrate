@@ -5,7 +5,7 @@
  * run binds to each integration.
  *
  * GOVERNED — by the admin pin (`integration_pins`, user_id IS NULL, per agent), else an enforced
- * org default (`integration_org_defaults`, every agent of the space) — the run binds
+ * default in force (`defaults-in-force.ts`, every agent of the space) — the run binds
  * `floor ∪ selection`: that set whole, in its order, then the selection's other ids, deduped. The
  * selection is the launch override (the run body's or the schedule row's `connection_overrides`),
  * else the member pin when additions are open ({@link additionsOpen}); additions come from the
@@ -16,7 +16,7 @@
  * rather than binds (`selectAccessibleConnection`, `integration-connections.ts`).
  *
  * UNGOVERNED, the cascade, highest precedence first: launch override, member pin
- * (`integration_pins`, user_id = actor), soft org default, then the fallback — the actor's ONE
+ * (`integration_pins`, user_id = actor), soft default, then the fallback — the actor's ONE
  * own usable connection on an auth serving the selection; several (one too under `noFallback`)
  * → `must_choose_connection`; none → as below.
  *
@@ -417,11 +417,11 @@ const MEMBER_PIN_LAYER: ExplicitLayerRef = {
   noun: "Your pinned connection",
 };
 
-function orgDefaultLayer(enforce: boolean): ExplicitLayerRef {
+function defaultLayer(enforce: boolean): ExplicitLayerRef {
   return {
     source: enforce ? "org_default_enforced" : "org_default",
     code: "pinned_connection_unavailable",
-    noun: "Org default connection",
+    noun: "Default connection",
   };
 }
 
@@ -451,10 +451,10 @@ export function unavailableMemberError(
 
 /**
  * Whether a selection may add connections to an admin pin's imposed set: the pin allows it and
- * no enforced org default governs the integration in the space — the more restrictive rule wins.
+ * no enforced default governs the integration in the space — the more restrictive rule wins.
  */
-export function additionsOpen(adminPinAllows: boolean, orgDefaultEnforced: boolean): boolean {
-  return adminPinAllows && !orgDefaultEnforced;
+export function additionsOpen(adminPinAllows: boolean, defaultEnforced: boolean): boolean {
+  return adminPinAllows && !defaultEnforced;
 }
 
 function resolveOne(args: ResolveOneArgs): ResolveOneResult {
@@ -465,7 +465,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
   const floor: ExplicitLayer<readonly string[]> | null = args.adminPin
     ? { ids: args.adminPin.ids, ...ADMIN_PIN_LAYER }
     : enforcedIds
-      ? { ids: enforcedIds, ...orgDefaultLayer(true) }
+      ? { ids: enforcedIds, ...defaultLayer(true) }
       : null;
   if (floor) {
     const open =
@@ -479,7 +479,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
   const explicit: ExplicitLayer[] = [
     ...(override ? [override] : []),
     { ids: args.memberPinIds, ...MEMBER_PIN_LAYER },
-    { ids: args.spaceDefault?.connectionIds ?? null, ...orgDefaultLayer(false) },
+    { ids: args.spaceDefault?.connectionIds ?? null, ...defaultLayer(false) },
   ];
   for (const layer of explicit) {
     if (layer.ids === null) continue;

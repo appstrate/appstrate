@@ -35,7 +35,7 @@ import {
   spacePackages,
   integrationConnections,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   orgIntegrationDefaults,
   orgIntegrationPins,
@@ -2395,7 +2395,7 @@ export async function connectionLocks(
     table:
       | typeof integrationPins
       | typeof orgIntegrationPins
-      | typeof integrationOrgDefaults
+      | typeof spaceIntegrationDefaults
       | typeof orgIntegrationDefaults,
     inForce: SQL | undefined,
   ) =>
@@ -2415,8 +2415,8 @@ export async function connectionLocks(
     ),
     naming(orgIntegrationPins, here(orgPinInForceIn)),
     naming(
-      integrationOrgDefaults,
-      here((id) => eq(integrationOrgDefaults.spaceId, id)),
+      spaceIntegrationDefaults,
+      here((id) => eq(spaceIntegrationDefaults.spaceId, id)),
     ),
     naming(orgIntegrationDefaults, here(orgDefaultInForceIn)),
   ]);
@@ -2642,7 +2642,7 @@ function leavingRows(leaving: readonly ConnectionLeavingSpace[]): SQL {
 /** A row of `table` (an admin pin or an org default) naming a connection of `leaving` in its space. */
 function namesLeavingConnection(
   leaving: readonly ConnectionLeavingSpace[],
-  table: typeof integrationPins | typeof integrationOrgDefaults,
+  table: typeof integrationPins | typeof spaceIntegrationDefaults,
 ): SQL {
   return sql`EXISTS (SELECT 1 FROM ${leavingRows(leaving)}
     WHERE lv.space_id = ${table.spaceId} AND ${table.connectionIds} @> ARRAY[lv.id])`;
@@ -2682,10 +2682,10 @@ export async function assertUnpinnedWhereLeaving(
   const orgPinSpace = await orgLevelLeavingSpace(orgIntegrationPins);
   if (orgPinSpace) throw connectionPinned(refused(orgPinSpace), "admin_pin");
   const [spaceDefault] = await tx
-    .select({ spaceId: integrationOrgDefaults.spaceId })
-    .from(integrationOrgDefaults)
-    .where(namesLeavingConnection(leaving, integrationOrgDefaults))
-    .orderBy(asc(integrationOrgDefaults.spaceId))
+    .select({ spaceId: spaceIntegrationDefaults.spaceId })
+    .from(spaceIntegrationDefaults)
+    .where(namesLeavingConnection(leaving, spaceIntegrationDefaults))
+    .orderBy(asc(spaceIntegrationDefaults.spaceId))
     .limit(1);
   if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
   const orgDefaultSpace = await orgLevelLeavingSpace(orgIntegrationDefaults);
@@ -2795,7 +2795,7 @@ export async function connectionsLeavingWhereNamed(
   spaceIds: readonly string[],
 ): Promise<ConnectionLeavingSpace[]> {
   const c = integrationConnections;
-  const named = (table: typeof integrationPins | typeof integrationOrgDefaults) =>
+  const named = (table: typeof integrationPins | typeof spaceIntegrationDefaults) =>
     sql`EXISTS (SELECT 1 FROM ${table} WHERE ${table.spaceId} = ${spaces.id}
       AND ${table.connectionIds} @> ARRAY[${c.id}])`;
   const rows = await tx
@@ -2816,7 +2816,7 @@ export async function connectionsLeavingWhereNamed(
         minted,
         or(
           named(integrationPins),
-          named(integrationOrgDefaults),
+          named(spaceIntegrationDefaults),
           sql`EXISTS (SELECT 1 FROM ${orgIntegrationPins}
             WHERE ${orgIntegrationPins.connectionIds} @> ARRAY[${c.id}] AND ${orgPinCovers(spaces.id)})`,
           sql`EXISTS (SELECT 1 FROM ${orgIntegrationDefaults}
@@ -2942,7 +2942,7 @@ export async function forgetConnectionsInSpaces(
  */
 async function rewriteConnectionSets<R extends { id: string }>(
   tx: Tx,
-  table: typeof integrationPins | typeof integrationOrgDefaults,
+  table: typeof integrationPins | typeof spaceIntegrationDefaults,
   rows: readonly R[],
   nextOf: ReadonlyMap<string, readonly string[]>,
 ): Promise<R[]> {

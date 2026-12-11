@@ -7544,8 +7544,8 @@
       },
       "isRLSEnabled": false
     },
-    "public.integration_org_defaults": {
-      "name": "integration_org_defaults",
+    "public.space_integration_defaults": {
+      "name": "space_integration_defaults",
       "schema": "",
       "columns": {
         "id": {
@@ -7596,8 +7596,8 @@
         }
       },
       "indexes": {
-        "idx_integration_org_defaults_unique": {
-          "name": "idx_integration_org_defaults_unique",
+        "idx_space_integration_defaults_unique": {
+          "name": "idx_space_integration_defaults_unique",
           "columns": [
             {
               "expression": "space_id",
@@ -7617,8 +7617,8 @@
           "method": "btree",
           "with": {}
         },
-        "idx_integration_org_defaults_connection_ids": {
-          "name": "idx_integration_org_defaults_connection_ids",
+        "idx_space_integration_defaults_connection_ids": {
+          "name": "idx_space_integration_defaults_connection_ids",
           "columns": [
             {
               "expression": "connection_ids",
@@ -7634,18 +7634,18 @@
         }
       },
       "foreignKeys": {
-        "integration_org_defaults_space_id_spaces_id_fk": {
-          "name": "integration_org_defaults_space_id_spaces_id_fk",
-          "tableFrom": "integration_org_defaults",
+        "space_integration_defaults_space_id_spaces_id_fk": {
+          "name": "space_integration_defaults_space_id_spaces_id_fk",
+          "tableFrom": "space_integration_defaults",
           "tableTo": "spaces",
           "columnsFrom": ["space_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "integration_org_defaults_integration_package_id_packages_id_fk": {
-          "name": "integration_org_defaults_integration_package_id_packages_id_fk",
-          "tableFrom": "integration_org_defaults",
+        "space_integration_defaults_integration_package_id_fk": {
+          "name": "space_integration_defaults_integration_package_id_fk",
+          "tableFrom": "space_integration_defaults",
           "tableTo": "packages",
           "columnsFrom": ["integration_package_id"],
           "columnsTo": ["id"],
@@ -7657,8 +7657,8 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "integration_org_defaults_connection_ids_cardinality": {
-          "name": "integration_org_defaults_connection_ids_cardinality",
+        "space_integration_defaults_connection_ids_cardinality": {
+          "name": "space_integration_defaults_connection_ids_cardinality",
           "value": "cardinality(connection_ids) BETWEEN 1 AND 20"
         }
       },

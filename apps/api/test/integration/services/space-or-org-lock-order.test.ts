@@ -23,7 +23,7 @@ import {
   integrationConnections,
   integrationOauthClientSpaces,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   organizations,
   packages,
@@ -662,8 +662,8 @@ describeRequiresPostgres(
       expect(
         await db
           .select()
-          .from(integrationOrgDefaults)
-          .where(eq(integrationOrgDefaults.spaceId, space)),
+          .from(spaceIntegrationDefaults)
+          .where(eq(spaceIntegrationDefaults.spaceId, space)),
       ).toEqual([]);
     });
 

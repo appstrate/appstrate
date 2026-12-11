@@ -7,7 +7,7 @@
  *
  * This is the cross-agent governance primitive that `integration_pins` is
  * not: a pin is keyed per `(agent, integration)`, so forcing a connection
- * across N agents meant N pin rows. An org default is keyed per
+ * across N agents meant N pin rows. A space default is keyed per
  * `(space, integration)` — one row covers every agent.
  *
  * `enforce` discriminates the two governance strengths:
@@ -25,7 +25,7 @@
  * Resolver cascade: see `apps/api/src/services/integration-connection-resolver.ts`.
  *
  * Same invariants as admin pins: every referenced connection MUST be
- * shared into this space (`integration_connection_shares`, validated in the org-defaults
+ * shared into this space (`integration_connection_shares`, validated in the space-defaults
  * service — an admin can't coerce a member's personal connection), and `connection_ids`
  * carries no FK, as `integration_pins.connection_ids` does not: Postgres has no
  * FK on array elements, so deleting a named connection is refused by the
@@ -43,6 +43,7 @@ import {
   index,
   uniqueIndex,
   check,
+  foreignKey,
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -72,25 +73,29 @@ function defaultSetCheck(tableName: string) {
   );
 }
 
-export const integrationOrgDefaults = pgTable(
-  "integration_org_defaults",
+export const spaceIntegrationDefaults = pgTable(
+  "space_integration_defaults",
   {
     id: uuid("id").defaultRandom().primaryKey(),
     spaceId: text("space_id")
       .notNull()
       .references(() => spaces.id, { onDelete: "cascade" }),
     /** Integration package this default governs. */
-    integrationId: text("integration_package_id")
-      .notNull()
-      .references(() => packages.id, { onDelete: "cascade" }),
+    integrationId: text("integration_package_id").notNull(),
     ...defaultSetColumns(),
   },
   (table) => [
+    // Named: the derived `…_integration_package_id_packages_id_fk` passes 63 bytes.
+    foreignKey({
+      name: "space_integration_defaults_integration_package_id_fk",
+      columns: [table.integrationId],
+      foreignColumns: [packages.id],
+    }).onDelete("cascade"),
     // One default per (space, integration).
-    uniqueIndex("idx_integration_org_defaults_unique").on(table.spaceId, table.integrationId),
+    uniqueIndex("idx_space_integration_defaults_unique").on(table.spaceId, table.integrationId),
     // Reverse lookup (`connection_ids @> …`) for the unshare guard.
-    index("idx_integration_org_defaults_connection_ids").using("gin", table.connectionIds),
-    defaultSetCheck("integration_org_defaults"),
+    index("idx_space_integration_defaults_connection_ids").using("gin", table.connectionIds),
+    defaultSetCheck("space_integration_defaults"),
   ],
 );
 

@@ -298,8 +298,8 @@ export interface AdminPinValue {
   allow_additional_connections: boolean;
 }
 
-/** A connection an organization pin may name: of the organization, shared with every team space. */
-export interface OrgPinnableConnection {
+/** A connection an organization pin or default may name: of the organization, shared with every team space. */
+export interface OrgNameableConnection {
   id: string;
   label: string;
   owner_name: string | null;
@@ -314,7 +314,7 @@ export interface OrgIntegrationPinView {
   allow_additional_connections: boolean;
   /** The team spaces whose own admin pin replaces it; `can_reset`: the caller may delete it. */
   overrides: { id: string; name: string; value: AdminPinValue; can_reset: boolean }[];
-  connections: OrgPinnableConnection[];
+  connections: OrgNameableConnection[];
 }
 
 /**
@@ -346,7 +346,7 @@ export interface OrgIntegrationDefaultView {
     value: Pick<SpaceIntegrationDefault, "connection_ids" | "enforce">;
     can_reset: boolean;
   }[];
-  connections: OrgPinnableConnection[];
+  connections: OrgNameableConnection[];
 }
 
 /**

@@ -36,7 +36,7 @@ import {
   integrationConnectionShares,
   integrationConnections,
   integrationOauthClients,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   runs,
   schedules,
@@ -1183,7 +1183,7 @@ describe("integration-pins-service — DB access/ownership", () => {
 
       /** An enforced default row written straight to the table, past the 409 beside an open pin. */
       async function enforcedDefaultRow(connectionIds: string[]): Promise<void> {
-        await db.insert(integrationOrgDefaults).values({
+        await db.insert(spaceIntegrationDefaults).values({
           spaceId: scope.spaceId,
           integrationId: INTEGRATION,
           connectionIds,
@@ -1304,7 +1304,7 @@ describe("integration-pins-service — DB access/ownership", () => {
       const [id, addition] = [await shared(), await shared()];
       await adminPin([id], true);
       // Past the 409 beside an open pin (an inactive agent's pin does not refuse it).
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: scope.spaceId,
         integrationId: INTEGRATION,
         connectionIds: [id],

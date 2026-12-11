@@ -9,7 +9,7 @@
  * The default is the cross-agent governance baseline: one row covers every
  * agent that consumes the integration, instead of one `integration_pins`
  * row per agent. `enforce` discriminates strength (see the table doc in
- * `packages/db/src/schema/integration-org-defaults.ts` and the resolver
+ * `packages/db/src/schema/integration-defaults.ts` and the resolver
  * cascade in `integration-connection-resolver.ts`).
  *
  * Same target validation as admin pins (`validatePinTargets`, shared-only):
@@ -28,7 +28,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationOrgDefaults } from "@appstrate/db/schema";
+import { spaceIntegrationDefaults } from "@appstrate/db/schema";
 import type { SpaceIntegrationDefault } from "@appstrate/shared-types";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { Tx } from "../lib/db-helpers.ts";
@@ -92,8 +92,8 @@ export async function listSpaceDefaultsForResolver(
 
 function spaceDefaultKey(scope: SpaceScope, integrationId: string) {
   return and(
-    eq(integrationOrgDefaults.spaceId, scope.spaceId),
-    eq(integrationOrgDefaults.integrationId, integrationId),
+    eq(spaceIntegrationDefaults.spaceId, scope.spaceId),
+    eq(spaceIntegrationDefaults.integrationId, integrationId),
   );
 }
 
@@ -117,7 +117,7 @@ export async function applyDefaultTransition(
       ? await purgeMemberPins(tx, spaceIds, integrationId, null)
       : [];
   const layers = spaceIds.map((spaceId): NamingLayer => ({
-    kind: "org_default",
+    kind: "space_default",
     spaceId,
     integrationId,
   }));
@@ -200,10 +200,10 @@ export async function upsertSpaceDefault(
     // Atomic upsert on the (space, integration) unique index: two concurrent first writers cannot
     // have the loser's INSERT throw a raw unique violation.
     const [row] = await tx
-      .insert(integrationOrgDefaults)
+      .insert(spaceIntegrationDefaults)
       .values({ spaceId: scope.spaceId, integrationId, ...input, createdAt: now, updatedAt: now })
       .onConflictDoUpdate({
-        target: [integrationOrgDefaults.spaceId, integrationOrgDefaults.integrationId],
+        target: [spaceIntegrationDefaults.spaceId, spaceIntegrationDefaults.integrationId],
         set: { ...input, updatedAt: now },
       })
       .returning();
@@ -234,7 +234,7 @@ export async function removeOwnDefault(
   integrationId: string,
 ): Promise<GovernanceChange<SpaceIntegrationDefault>> {
   const [row] = await tx
-    .delete(integrationOrgDefaults)
+    .delete(spaceIntegrationDefaults)
     .where(spaceDefaultKey(scope, integrationId))
     .returning();
   if (!row) return { previous: null, memberPinsCleared: [], disabledScheduleIds: [] };

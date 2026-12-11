@@ -11,7 +11,7 @@ export * from "./notifications.ts";
 export * from "./run-reads.ts";
 export * from "./integrations.ts";
 export * from "./integration-pins.ts";
-export * from "./integration-org-defaults.ts";
+export * from "./integration-defaults.ts";
 export * from "./integration-tool-policy.ts";
 export * from "./integration-scope-sets.ts";
 export * from "./connection-requests.ts";

@@ -10,14 +10,14 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationOrgDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
+import { spaceIntegrationDefaults, orgIntegrationDefaults, spaces } from "@appstrate/db/schema";
 import type { OrgIntegrationDefaultView } from "@appstrate/shared-types";
 import { applyDefaultTransition } from "./space-integration-defaults-service.ts";
 import { lockOrgGovernance, teamSpaceIds, type GovernanceChange } from "./governance-levels.ts";
 import { noOwnDefault, type DefaultState } from "./defaults-in-force.ts";
 import {
-  listOrgPinnableConnections,
-  validateOrgPinTargets,
+  listOrgNameableConnections,
+  validateOrgLevelTargets,
 } from "./org-integration-pins-service.ts";
 import { overridesAmong, type VisibleSpace } from "./org-package-settings.ts";
 
@@ -44,24 +44,28 @@ export async function readOrgIntegrationDefault(
   seen: readonly VisibleSpace[],
 ): Promise<OrgIntegrationDefaultView> {
   const [[stored], own, connections] = await Promise.all([
-    db.select(defaultState).from(orgIntegrationDefaults).where(orgDefaultKey(orgId, integrationId)),
+    db
+      .select(defaultState)
+      .from(orgIntegrationDefaults)
+      .where(orgDefaultKey(orgId, integrationId))
+      .limit(1),
     db
       .select({
-        spaceId: integrationOrgDefaults.spaceId,
-        connectionIds: integrationOrgDefaults.connectionIds,
-        enforce: integrationOrgDefaults.enforce,
+        spaceId: spaceIntegrationDefaults.spaceId,
+        connectionIds: spaceIntegrationDefaults.connectionIds,
+        enforce: spaceIntegrationDefaults.enforce,
       })
-      .from(integrationOrgDefaults)
+      .from(spaceIntegrationDefaults)
       .where(
         and(
           inArray(
-            integrationOrgDefaults.spaceId,
+            spaceIntegrationDefaults.spaceId,
             seen.map((space) => space.id),
           ),
-          eq(integrationOrgDefaults.integrationId, integrationId),
+          eq(spaceIntegrationDefaults.integrationId, integrationId),
         ),
       ),
-    listOrgPinnableConnections(orgId, integrationId),
+    listOrgNameableConnections(orgId, integrationId),
   ]);
   return {
     connection_ids: stored?.connectionIds ?? null,
@@ -86,11 +90,12 @@ export async function upsertOrgIntegrationDefault(
   return db.transaction(async (tx) => {
     await lockOrgGovernance(tx, orgId, integrationId);
     const inForce = await teamSpaceIds(tx, orgId, noOwnDefault(spaces.id, integrationId));
-    await validateOrgPinTargets(tx, orgId, integrationId, input.connectionIds);
+    await validateOrgLevelTargets(tx, orgId, integrationId, input.connectionIds);
     const [previous] = await tx
       .select(defaultState)
       .from(orgIntegrationDefaults)
-      .where(orgDefaultKey(orgId, integrationId));
+      .where(orgDefaultKey(orgId, integrationId))
+      .limit(1);
     await tx
       .insert(orgIntegrationDefaults)
       .values({ orgId, integrationId, ...input })

@@ -63,7 +63,7 @@ export async function createSpace(
 ) {
   const id = prefixedId("spc");
   return db.transaction(async (tx) => {
-    // A new team space: no organization governance write may miss it.
+    // Else an in-flight org write misses it; a member pin written here meanwhile escapes its purge.
     await lockOrgGovernanceKey(tx, orgId, "exclusive");
     await lockOrganizationRow(tx, orgId);
     const [space] = await tx
