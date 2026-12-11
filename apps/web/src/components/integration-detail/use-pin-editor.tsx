@@ -11,7 +11,7 @@ import {
   useIntegrationPins,
   useIntegrationConnections,
   useAgentsConsumingIntegration,
-  useIntegrationOrgDefault,
+  useSpaceIntegrationDefault,
   useDeleteIntegrationPin,
 } from "../../hooks/use-integrations";
 import { useDeleteOrgIntegrationPin, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
@@ -109,7 +109,7 @@ export function useSpacePinEditor(packageId: string): PinEditor {
     isLoading: agentsLoading,
     error: agentsError,
   } = useAgentsConsumingIntegration(packageId);
-  const { data: orgDefault } = useIntegrationOrgDefault(packageId);
+  const { data: defaultInForce } = useSpaceIntegrationDefault(packageId);
   const deletePin = useDeleteIntegrationPin();
 
   const pinnable = (connections ?? []).filter((c) => c.shared_here);
@@ -125,7 +125,7 @@ export function useSpacePinEditor(packageId: string): PinEditor {
     packageId,
     level: "space",
     pinnable,
-    enforcedDefault: orgDefault?.enforce === true,
+    enforcedDefault: defaultInForce?.enforce === true,
     agentName,
     deletion: {
       isPending: deletePin.isPending,

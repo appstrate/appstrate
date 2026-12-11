@@ -433,7 +433,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     connections): `ConnectionCheckboxList` (`integration-detail/connection-checkbox-list.tsx`, the
     shared connections, capped, a stored member no longer shared listed as « Connexion
     indisponible »: ticked it can be unticked, never ticked again). The default
-    (`OrgDefaultSection`, one editor at the reader's level) lists it beside its usage select (an
+    (`IntegrationDefaultSection`, one editor at the reader's level) lists it beside its usage select (an
     empty set is « no default », which the select says), the set and its enforcement mode saved
     together by the section's save bar. In « Tous les espaces » it is the organization's (the
     connections shared with every team space), the team spaces setting their own in the overrides

@@ -29,7 +29,7 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { integrationOrgDefaults } from "@appstrate/db/schema";
-import type { IntegrationOrgDefault } from "@appstrate/shared-types";
+import type { SpaceIntegrationDefault } from "@appstrate/shared-types";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { Tx } from "../lib/db-helpers.ts";
 import { conflict } from "../lib/errors.ts";
@@ -55,8 +55,8 @@ import {
 import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import { openAdminPinsInForce } from "./admin-pins-in-force.ts";
 
-/** Identical wire shape to {@link IntegrationOrgDefault}; aliased for the canonical pattern (cf. `PinSummary`). */
-type SpaceDefaultSummary = IntegrationOrgDefault;
+/** Identical wire shape to {@link SpaceIntegrationDefault}; aliased for the canonical pattern (cf. `PinSummary`). */
+type SpaceDefaultSummary = SpaceIntegrationDefault;
 
 export interface SpaceDefaultPick {
   connectionIds: string[];

@@ -51,7 +51,7 @@ export type {
   IntegrationManifestAuth,
   IntegrationManifestView,
   IntegrationOAuthClient,
-  IntegrationOrgDefault,
+  SpaceIntegrationDefault,
   OAuthClientAction,
   ReachAccessWire,
   IntegrationPin,

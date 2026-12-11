@@ -13,7 +13,7 @@ import {
   useSettingLevel,
   useUpdateOrgPackageSettings,
 } from "../../hooks/use-org-package-settings";
-import { OrgDefaultSection } from "./org-default-section";
+import { IntegrationDefaultSection } from "./integration-default-section";
 import { PinManagementSection } from "./pin-management-section";
 
 /**
@@ -53,7 +53,7 @@ export function AccessRulesSection({
         <SpaceBlockToggle packageId={packageId} blocked={blocked} imposed={blockedByOrganization} />
       )}
       {scopeSets}
-      <OrgDefaultSection packageId={packageId} existingOnly={existingOnly} />
+      <IntegrationDefaultSection packageId={packageId} existingOnly={existingOnly} />
       {atOrg ? (
         <p className="text-muted-foreground text-sm" data-testid="agent-connections-per-agent">
           {t("integration.config.agentConnectionsInAgentSettings")}

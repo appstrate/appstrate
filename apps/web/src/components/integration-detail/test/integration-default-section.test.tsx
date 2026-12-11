@@ -20,7 +20,7 @@ import type { IntegrationConnection } from "../../../hooks/use-integrations.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { OrgDefaultSection } = await import("../org-default-section.tsx");
+const { IntegrationDefaultSection } = await import("../integration-default-section.tsx");
 const { AccessRulesSection } = await import("../access-rules-section.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
@@ -171,7 +171,7 @@ function section(
         existingOnly
       />
     ) : (
-      <OrgDefaultSection packageId={INTEGRATION} />
+      <IntegrationDefaultSection packageId={INTEGRATION} />
     ),
     { queryClient: seeded(storedIds, { ...fixture, pins }), ...inSpace(fixture) },
   );
@@ -196,7 +196,7 @@ function form(storedIds: string[], fixture: Fixture): FormProps | undefined {
     if (typeof node.type === "function") walk((node.type as (p: unknown) => ReactNode)(node.props));
   };
   function Probe() {
-    walk(<OrgDefaultSection packageId={INTEGRATION} />);
+    walk(<IntegrationDefaultSection packageId={INTEGRATION} />);
     return null;
   }
   renderInSpace(<Probe />, { queryClient: seeded(storedIds, fixture), ...inSpace(fixture) });
@@ -232,7 +232,7 @@ describe("the space default's usage mode", () => {
       [{ agent_package_id: "@acme/ops", allow_additional_connections: false }],
       { enforce: true, retiredAuth: true },
     );
-    expect(html).toContain('data-testid="org-default-section"');
+    expect(html).toContain('data-testid="integration-default-section"');
     expect(html).toContain('data-testid="pin-management-section"');
     expect(html).toContain("Ops");
     expect(html).not.toContain('data-testid="pin-add"');
@@ -430,7 +430,7 @@ describe("the organization's default, in « Tous les espaces »", () => {
   it("says the integration is read in no team space on a 404", () => {
     const html = section([SHARED], [], { ...AT_ORG, organization: null });
     expect(html).toContain('data-testid="org-default-unreadable"');
-    expect(html).not.toContain('data-testid="org-default-section"');
+    expect(html).not.toContain('data-testid="integration-default-section"');
   });
 
   it("saves on the organization's door, enforced or soft, and removes it there", async () => {

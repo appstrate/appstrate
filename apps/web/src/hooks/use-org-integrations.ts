@@ -9,7 +9,7 @@ import { spacesResetBody } from "../lib/setting-level";
 import type { OverridesReset } from "../components/settings/overrides-pill";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
-import { invalidateSchedules, warnSchedulesDisabled } from "./use-schedules";
+import { warnSchedulesDisabled } from "./use-schedules";
 
 const PIN = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
 const DEFAULT = "/api/org-integrations/{scope}/{name}/default";
@@ -65,13 +65,18 @@ export function useDeleteOrgIntegrationPin(integrationId: string) {
   };
 }
 
-/** Returns spaces to the organization's value through `post`, one request (whole or nothing). */
-function useSpacesReset(post: (spaceIds: readonly string[]) => Promise<unknown>): OverridesReset {
+/**
+ * Returns spaces to the organization's value through `post`, one request (whole or nothing), and
+ * says how many schedules the spaces' own removed floors disabled.
+ */
+function useSpacesReset(
+  post: (spaceIds: readonly string[]) => Promise<{ schedules_disabled_count: number }>,
+): OverridesReset {
   const qc = useQueryClient();
   const mutation = useMutation({
     mutationFn: post,
-    onSuccess: () => {
-      invalidateSchedules(qc);
+    onSuccess: ({ schedules_disabled_count: disabledCount }) => {
+      if (disabledCount > 0) warnSchedulesDisabled(qc, disabledCount);
       return invalidateIntegrationQueries(qc);
     },
   });
@@ -84,20 +89,26 @@ function useSpacesReset(post: (spaceIds: readonly string[]) => Promise<unknown>)
 
 /** Returns spaces to the organization's pin of an agent: `POST …/pins/{agentPackageId}/reset`. */
 export function useResetOrgPinSpaces(integrationId: string, agentPackageId: string) {
-  return useSpacesReset((spaceIds) =>
-    client.POST("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset", {
-      ...orgPinRequest(integrationId, agentPackageId),
-      body: spacesResetBody(spaceIds),
-    }),
+  return useSpacesReset(
+    async (spaceIds) =>
+      (
+        await client.POST("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset", {
+          ...orgPinRequest(integrationId, agentPackageId),
+          body: spacesResetBody(spaceIds),
+        })
+      ).data!,
   );
 }
 
 /** Returns spaces to the organization's default: `POST …/default/reset`. */
 export function useResetOrgDefaultSpaces(integrationId: string) {
-  return useSpacesReset((spaceIds) =>
-    client.POST("/api/org-integrations/{scope}/{name}/default/reset", {
-      ...orgIntegrationRequest(integrationId),
-      body: spacesResetBody(spaceIds),
-    }),
+  return useSpacesReset(
+    async (spaceIds) =>
+      (
+        await client.POST("/api/org-integrations/{scope}/{name}/default/reset", {
+          ...orgIntegrationRequest(integrationId),
+          body: spacesResetBody(spaceIds),
+        })
+      ).data!,
   );
 }

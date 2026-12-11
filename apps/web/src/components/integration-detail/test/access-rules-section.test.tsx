@@ -123,7 +123,7 @@ describe("who may create connections", () => {
     const order = [
       'data-testid="block-user-connections-section"',
       'data-testid="scope-sets-slot"',
-      'data-testid="org-default-section"',
+      'data-testid="integration-default-section"',
       'data-testid="pin-management-section"',
     ].map((marker) => html.indexOf(marker));
     expect(order.every((at) => at >= 0)).toBe(true);
@@ -169,7 +169,7 @@ describe("an organization's block", () => {
 describe("the connection rules in « Tous les espaces »", () => {
   it("hold the organization's default, and one sentence sending the exceptions to each agent", () => {
     const html = renderSection(false, undefined, { overview: true });
-    expect(html).toContain('data-testid="org-default-section"');
+    expect(html).toContain('data-testid="integration-default-section"');
     expect(html).toContain(t("integration.config.agentConnectionsInAgentSettings"));
     expect(html).not.toContain('data-testid="pin-management-section"');
   });

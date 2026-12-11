@@ -318,11 +318,11 @@ export interface OrgIntegrationPinView {
 }
 
 /**
- * Org-wide default connection set for an integration (all consuming agents).
- * `enforce: true` locks members; `false` is a soft default they can
- * override with their own pin. See the resolver cascade.
+ * The default connection set in force in a space for an integration (every consuming agent): the
+ * space's own, or the organization's it inherits. `enforce: true` locks members; `false` is a soft
+ * default they can override with their own pin. See the resolver cascade.
  */
-export interface IntegrationOrgDefault {
+export interface SpaceIntegrationDefault {
   integration_package_id: string;
   connection_ids: string[];
   enforce: boolean;
@@ -333,7 +333,7 @@ export interface IntegrationOrgDefault {
 }
 
 /** The organization's default connection set for an integration (`org_integration_defaults`). */
-export type OrgIntegrationDefault = Omit<IntegrationOrgDefault, "level">;
+export type OrgIntegrationDefault = Omit<SpaceIntegrationDefault, "level">;
 
 /**
  * The organization's level of an integration's default connection set: its set (`null`: none),
@@ -346,7 +346,7 @@ export interface OrgIntegrationDefaultView {
   overrides: {
     id: string;
     name: string;
-    value: Pick<IntegrationOrgDefault, "connection_ids" | "enforce">;
+    value: Pick<SpaceIntegrationDefault, "connection_ids" | "enforce">;
     can_reset: boolean;
   }[];
   connections: OrgPinnableConnection[];

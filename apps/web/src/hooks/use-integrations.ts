@@ -16,7 +16,7 @@ import type {
   ConsumingAgentSummary,
   IntegrationConnection,
   IntegrationManifestView,
-  IntegrationOrgDefault,
+  SpaceIntegrationDefault,
   IntegrationPin,
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
@@ -865,7 +865,7 @@ export function useDeleteIntegrationPin() {
 // ─── Org default connection (cross-agent governance) ───────────────────────
 
 /** The default in force in the working space: its own, or the organization's (`level`). */
-export function useIntegrationOrgDefault(packageId: string | undefined) {
+export function useSpaceIntegrationDefault(packageId: string | undefined) {
   const scope = useSpaceReadScope("integrations:read");
   return $api.useQuery(
     "get",
@@ -876,7 +876,7 @@ export function useIntegrationOrgDefault(packageId: string | undefined) {
     {
       enabled: scope.enabled && !!packageId,
       // A 204 (no default set) maps to null.
-      select: (data): IntegrationOrgDefault | null => data ?? null,
+      select: (data): SpaceIntegrationDefault | null => data ?? null,
     },
   );
 }

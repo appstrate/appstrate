@@ -11,7 +11,7 @@ import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { useSettingLevel } from "../../hooks/use-org-package-settings";
 import { usePermissions } from "../../hooks/use-permissions";
 import {
-  useIntegrationOrgDefault,
+  useSpaceIntegrationDefault,
   useIntegrationConnections,
   useIntegrationPins,
   useAgentsConsumingIntegration,
@@ -44,7 +44,7 @@ type StoredDefault = { connection_ids: string[]; enforce: boolean };
  * overrides it, enforced or soft — at the reader's level: the organization's in « Tous les
  * espaces », else the working space's. The set and the mode are saved together.
  */
-export function OrgDefaultSection({
+export function IntegrationDefaultSection({
   packageId,
   existingOnly = false,
 }: {
@@ -66,7 +66,7 @@ export function OrgDefaultSection({
 function SpaceDefault({ packageId, existingOnly }: { packageId: string; existingOnly: boolean }) {
   const { t } = useTranslation("settings");
   const { inPersonalSpace } = usePermissions();
-  const inForce = useIntegrationOrgDefault(packageId);
+  const inForce = useSpaceIntegrationDefault(packageId);
   const own = inForce.data?.level === "space";
   const organization = useOrgIntegrationDefault(packageId, own && !inPersonalSpace);
   const { data: connections, isLoading: connectionsLoading } = useIntegrationConnections(packageId);
@@ -299,7 +299,7 @@ function DefaultForm({
   if (existingOnly && !loading && !error && !stored) return null;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="org-default-section">
+    <div className="flex flex-col gap-4" data-testid="integration-default-section">
       {unavailableIds.length > 0 && (
         <Alert
           variant="warning"
