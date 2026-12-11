@@ -255,7 +255,8 @@ export function PackageAudienceDialog({
                 destinations={destinations}
                 movable={movable}
                 owner={owner}
-                keep={!!move?.keep}
+                // What the save leaves there: the move's keep, or the access unticking it.
+                keep={!!plan.rows.find((row) => row.previous)?.checked}
                 disabled={pending}
                 onOwnerChange={(spaceId) => {
                   edit();

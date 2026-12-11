@@ -100,7 +100,7 @@ export function AudienceOwner({
   movable: boolean;
   /** The owner picked; the current one until another is. */
   owner: string | undefined;
-  /** The space it leaves keeps it (a team space, its row ticked or reached by the offer). */
+  /** The space it leaves keeps it once saved: its row in the list stays ticked. */
   keep: boolean;
   disabled?: boolean;
   onOwnerChange: (spaceId: string) => void;
