@@ -47,6 +47,7 @@ const { sheetTabsOf } = await import("../sheet-tabs.ts");
 const { libraryReadSpaceId } = await import("../../../lib/page-space.ts");
 const { scopeOfAddress } = await import("../../../lib/request-scope.ts");
 const { VersionHistory } = await import("../../version-history.tsx");
+const { invalidateCreatedPackage } = await import("../../../hooks/use-mutations.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -442,5 +443,41 @@ describe("a published version's address", () => {
       { path: `/o/acme/packages/${SKILL_ID}`, queryClient: qc },
     );
     expect(html).toContain(`href="/o/acme/packages/${SKILL_ID}/versions/1.0.0#overview"`);
+  });
+});
+
+describe("a package just created", () => {
+  // Studio › Skills read the library (its links ask `sheetOpens`), then « Nouveau skill » lands on
+  // the new skill's sheet before that copy is read again.
+  it("opens its sheet once the library is read again, never not-found while it is", () => {
+    const qc = memberSpaceClient(SPACES);
+    // The app's default: a copy read moments ago is fresh, so nothing re-reads it by itself.
+    qc.setQueryDefaults(libraryKey, { staleTime: 30_000 });
+    const library = (rows: LibraryPackageItem[]) => ({
+      object: "library",
+      spaces: SPACES.map(({ id, name }) => ({ id, name })),
+      packages: { agent: [], skill: rows, integration: [] },
+    });
+    qc.setQueryData(libraryKey, library([]));
+    const notFound = i18n.t("access.unavailable", { ns: "common" });
+    const path = `/o/acme/packages/${SKILL_ID}#files`;
+
+    // CONTROL: a fresh library that does not list it, nothing written since: not found here.
+    expect(renderSheet(path, qc)).toContain(notFound);
+
+    invalidateCreatedPackage(qc, "skill");
+    const reading = renderSheet(path, qc);
+    expect(reading).toContain('data-testid="package-sheet-skeleton"');
+    expect(reading).not.toContain(notFound);
+
+    qc.setQueryData(libraryKey, library([skillRow()]));
+    qc.setQueryData(
+      packageDetailQueryOptions("skill", { orgId: "org_1", spaceId: "spc_a" }, SKILL_ID).queryKey,
+      skillDetail({ definition: "draft", version: null, version_count: 0 }),
+    );
+    const read = renderSheet(path, qc);
+    expect(read).not.toContain(notFound);
+    expect(read).not.toContain('data-testid="package-sheet-skeleton"');
+    expect(read).toContain("Notes");
   });
 });

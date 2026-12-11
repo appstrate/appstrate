@@ -64,7 +64,9 @@ export function PackageSheetPage() {
   if (library.error) return <ResourceErrorState error={library.error} />;
   if (!library.data) return <PackageSheetSkeleton />;
   // The library lists every package the reader may read somewhere: none, no such address for them.
-  if (!row) return <NotFoundPage />;
+  // Not while it is being read again: a package just created or imported is not in the copy a write
+  // invalidated.
+  if (!row) return library.isFetching ? <PackageSheetSkeleton /> : <NotFoundPage />;
   const type = row.type;
   const tabCount = sheetTabsOf(type, { system: row.source === "system" }).length;
   return (

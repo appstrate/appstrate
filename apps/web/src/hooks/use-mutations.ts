@@ -379,11 +379,17 @@ export function useCreatePackage<T extends PackageType>(type: T) {
       // create that asked for no version expects none.
       if (data.version_count === 0 && !("publish" in body && body.publish === false))
         toast.warning(i18n.t("agents:editor.createdUnpublished"));
-      qc.invalidateQueries({ queryKey: packageKeys.all });
-      if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
-      if (type === "integration") void invalidateIntegrationQueries(qc);
+      invalidateCreatedPackage(qc, type);
     },
   });
+}
+
+/** What a package's creation changes: its kind's lists, and the library its sheet finds it in. */
+export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): void {
+  qc.invalidateQueries({ queryKey: packageKeys.all });
+  void invalidateLibraries(qc);
+  if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
+  if (type === "integration") void invalidateIntegrationQueries(qc);
 }
 
 /** Saves the draft in the page's space (under « Tous les espaces », the one its page reads in). */
