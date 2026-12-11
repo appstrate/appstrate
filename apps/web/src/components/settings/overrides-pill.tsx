@@ -19,7 +19,7 @@ import {
   resetAll,
   type OverrideRow,
   type ResetTarget,
-  type SpaceOverride,
+  type SpaceValueOverride,
 } from "../../lib/setting-level";
 
 /** How the pill returns spaces to the organization's value. */
@@ -35,7 +35,7 @@ export function SettingOverridesPill({
   packageId,
   target,
   ...pill
-}: Omit<OverridesPillProps, "reset"> & { packageId: string; target: ResetTarget }) {
+}: Omit<OverridesPillProps<unknown>, "reset"> & { packageId: string; target: ResetTarget }) {
   const reset = useResetOrgPackageSettings(packageId, pill.type);
   return (
     <OverridesPill
@@ -49,14 +49,14 @@ export function SettingOverridesPill({
   );
 }
 
-interface OverridesPillProps {
+interface OverridesPillProps<T> {
   type: PackageKind;
-  overrides: readonly SpaceOverride[];
-  /** What a space following the organization gets: its value, and that value's name. */
-  organization: { value: unknown; label: string };
+  overrides: readonly SpaceValueOverride<T>[];
+  /** What a space following the organization gets: its value (`null`: none), and that value's name. */
+  organization: { value: T | null; label: string };
   /** A space's own value, named as the setting names its values. */
-  format: (value: unknown) => string;
-  same?: (a: unknown, b: unknown) => boolean;
+  format: (value: T) => string;
+  same?: (a: T, b: T | null) => boolean;
   summaryKey?: string;
   reset: OverridesReset;
 }
@@ -66,7 +66,7 @@ interface OverridesPillProps {
  * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
  * value, or all at once after a confirmation.
  */
-export function OverridesPill({
+export function OverridesPill<T>({
   type,
   overrides,
   organization,
@@ -74,7 +74,7 @@ export function OverridesPill({
   same,
   summaryKey = "levelOverrides.overriddenIn",
   reset,
-}: OverridesPillProps) {
+}: OverridesPillProps<T>) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);

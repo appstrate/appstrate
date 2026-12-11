@@ -734,6 +734,78 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     expect(form).toMatchObject({ level: "organization", pin: null, agentId: AGENT });
   });
 
+  it("locks « plus » in the organization's form while the organization's default is enforced", () => {
+    /** The form's `enforcedDefault` under the organization's default `connection_ids`/`enforce`. */
+    const enforcedDefault = (orgDefault: { connection_ids: string[] | null; enforce: boolean }) => {
+      const qc = new QueryClient();
+      qc.setQueryData(
+        $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/default", {
+          params: { path: { scope: "@acme", name: "gmail" }, header: { "X-Org-Id": ORG } },
+        }).queryKey,
+        { ...orgDefault, overrides: [], connections: [ORG_CONNECTION] },
+      );
+      const org = spyOn(orgStore, "getInitialState").mockReturnValue({
+        ...orgStore.getInitialState(),
+        id: ORG,
+      });
+      let form: { enforcedDefault?: boolean } | undefined;
+      let acted = false;
+      function Probe(): null {
+        const editor = useOrgPinEditor(GMAIL, { agent_package_id: AGENT, display_name: "Mailer" });
+        form = findElement(editor.dialogs, PinFormModal)?.props;
+        if (!acted) {
+          acted = true;
+          editor.add();
+        }
+        return null;
+      }
+      try {
+        render(<Probe />, { queryClient: qc });
+      } finally {
+        org.mockRestore();
+      }
+      return form?.enforcedDefault;
+    };
+    const ids = [ORG_CONNECTION.id];
+    expect(enforcedDefault({ connection_ids: ids, enforce: true })).toBe(true);
+    expect(enforcedDefault({ connection_ids: ids, enforce: false })).toBe(false);
+    expect(enforcedDefault({ connection_ids: null, enforce: true })).toBe(false);
+  });
+
+  it("names the organization's enforced default, not the space's, as what refuses « plus »", () => {
+    const refusal = (level: "space" | "organization") => {
+      function Probe() {
+        const tree = PinFormModal({
+          packageId: GMAIL,
+          level,
+          pin: null,
+          prefill: {
+            agent_package_id: AGENT,
+            connection_ids: [ORG_CONNECTION.id],
+            allow_additional_connections: true,
+          },
+          agents: [{ agent_package_id: AGENT, display_name: "Mailer" }],
+          agentId: AGENT,
+          connections: [ORG_CONNECTION],
+          enforcedDefault: true,
+          onClose: () => {},
+        });
+        return findElement(tree, PinFormFields) ?? null;
+      }
+      return render(<Probe />);
+    };
+    const at = (key: string) => i18n.t(key, { ns: "settings" });
+    expect(refusal("organization")).toContain(
+      at("integration.admin.orgPin.additionsEnforcedDefault"),
+    );
+    expect(refusal("organization")).not.toContain(
+      at("integration.admin.pinManagement.additionsEnforcedDefault"),
+    );
+    expect(refusal("space")).toContain(
+      at("integration.admin.pinManagement.additionsEnforcedDefault"),
+    );
+  });
+
   it("opens the integration page's form with this agent chosen and fixed", () => {
     let tree: ReactNode = null;
     function Probe(): null {

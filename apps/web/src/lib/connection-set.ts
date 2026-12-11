@@ -78,6 +78,21 @@ export function connectionSetToSave(input: {
   return unchanged ? undefined : value;
 }
 
+/** An integration's stored default, at either level: its set, and whether it is imposed. */
+export interface StoredDefault {
+  connection_ids: string[];
+  enforce: boolean;
+}
+
+/** The organization's default in its read (`connection_ids: null`: none), `null` too while the read is not there. */
+export function orgDefaultOf(
+  read: { connection_ids: string[] | null; enforce: boolean } | null | undefined,
+): StoredDefault | null {
+  return read?.connection_ids
+    ? { connection_ids: read.connection_ids, enforce: read.enforce }
+    : null;
+}
+
 /** An integration's default as its editor holds it: members choose (none), soft, or enforced. */
 export interface DefaultDraft {
   connection_ids: string[];
@@ -85,25 +100,29 @@ export interface DefaultDraft {
 }
 
 /** The draft a stored default (`null`: none) opens. */
-export function defaultDraft(
-  stored: { connection_ids: string[]; enforce: boolean } | null,
-): DefaultDraft {
+export function defaultDraft(stored: StoredDefault | null): DefaultDraft {
   if (!stored) return { connection_ids: [], mode: "choice" };
   return { connection_ids: stored.connection_ids, mode: stored.enforce ? "forced" : "default" };
 }
 
+/**
+ * « Rétablir » on a space's own default: removes it (`save(null)`), then, once removed, drops the
+ * draft (`discard`), which saved would write it back. A refusal keeps the draft (it is toasted).
+ */
+export function restoreDefault(
+  save: (value: null) => Promise<void>,
+  discard: () => void,
+): Promise<void> {
+  return save(null).then(discard, () => {});
+}
+
 /** Two defaults binding the same: the same set (any order), enforced alike. */
-export function sameDefault(
-  a: { connection_ids: readonly string[]; enforce: boolean },
-  b: { connection_ids: readonly string[]; enforce: boolean } | null,
-): boolean {
+export function sameDefault(a: StoredDefault, b: StoredDefault | null): boolean {
   return b !== null && a.enforce === b.enforce && sameSet(a.connection_ids, b.connection_ids);
 }
 
 /** The default a draft writes (the PUT body), `null` for none: « choice », or no connection ticked. */
-export function defaultToSave(
-  draft: DefaultDraft,
-): { connection_ids: string[]; enforce: boolean } | null {
+export function defaultToSave(draft: DefaultDraft): StoredDefault | null {
   if (draft.mode === "choice" || draft.connection_ids.length === 0) return null;
   return { connection_ids: [...draft.connection_ids], enforce: draft.mode === "forced" };
 }

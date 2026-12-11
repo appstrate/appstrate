@@ -42,6 +42,7 @@ const LEVEL_KEYS = {
     deleteOpen: "integration.admin.pinManagement.deleteOpenClearsChoices",
     deleteClosed: "integration.admin.pinManagement.deleteClosedDisablesSchedules",
     noPinnable: "integration.admin.pinManagement.noPinnableConnections",
+    enforcedDefault: ADDITIONS_REFUSAL_KEYS.enforced_default,
     consequence: PIN_SAVE_CONSEQUENCE_KEYS,
   },
   organization: {
@@ -49,6 +50,7 @@ const LEVEL_KEYS = {
     deleteOpen: "integration.admin.orgPin.deleteOpenClearsChoices",
     deleteClosed: "integration.admin.orgPin.deleteClosedDisablesSchedules",
     noPinnable: "integration.admin.orgPin.noPinnableConnections",
+    enforcedDefault: "integration.admin.orgPin.additionsEnforcedDefault",
     consequence: {
       clears_choices: "integration.admin.orgPin.clearsMemberChoices",
       clears_choices_and_schedules: "integration.admin.orgPin.clearsMemberChoicesAndSchedules",
@@ -278,7 +280,9 @@ export function PinFormFields({
                   ADDITIONS_REFUSAL_KEYS.inactive_agent,
                   "integration.admin.pinManagement.additionsInactiveAgentIn",
                 )
-              : t(ADDITIONS_REFUSAL_KEYS[verdict.refusal])}
+              : verdict.refusal === "enforced_default"
+                ? t(LEVEL_KEYS[level].enforcedDefault)
+                : t(ADDITIONS_REFUSAL_KEYS[verdict.refusal])}
           </p>
         )}
       </div>

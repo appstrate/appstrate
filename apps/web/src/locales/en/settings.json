@@ -480,6 +480,7 @@
   "integration.admin.orgPin.deleteConfirm": "Team spaces that set no connections of their own for {{agent}} will go back to the integration’s general rule.",
   "integration.admin.orgPin.noPinnableConnections": "No connection is shared with every team space. A connection’s owner can share it with every team space so it can be imposed here.",
   "integration.admin.orgPin.noTeamSpace": "You do not read this integration in any of your team spaces.",
+  "integration.admin.orgPin.additionsEnforcedDefault": "The enforced organization default of this integration accepts only \"Exactly these connections\".",
   "integration.admin.orgPin.clearsMemberChoices": "In the team spaces that inherit it, the connections members chose themselves for this agent will be cleared; spaces that set their own connections do not change.",
   "integration.admin.orgPin.clearsMemberChoicesAndSchedules": "In the team spaces that inherit it, the connections members chose themselves for this agent will be cleared, and schedules whose overrides add connections will fail at their next run and be disabled, without being re-enabled if you switch back to \"These connections, plus the user’s\"; spaces that set their own connections do not change.",
   "integration.admin.orgPin.deleteClosedDisablesSchedules": "In the team spaces that inherit it, schedules whose override narrowed these connections will be disabled.",

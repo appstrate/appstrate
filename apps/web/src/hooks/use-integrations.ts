@@ -6,11 +6,13 @@
  */
 
 import {
+  hashKey,
   useMutation,
   useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
 } from "@tanstack/react-query";
 import type {
   ConsumingAgentSummary,
@@ -29,6 +31,7 @@ import type { ReachAccess } from "../lib/reach-axes";
 import { orgIntegrationRequest, orgPinRequest } from "../lib/org-integration-requests";
 import type { SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
+import type { StoredDefault } from "../lib/connection-set";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -74,12 +77,15 @@ export type {
 
 /**
  * Invalidate every cached integrations read plus the caller's cross-org connection list
- * (`locked_by` moves with pins and defaults). Typed keys are `[method, path, init]`, so a
- * key-prefix invalidation can't span sibling paths: match on the path element.
+ * (`locked_by` moves with pins and defaults), but `written`: the read a write's answer was just
+ * put into. Typed keys are `[method, path, init]`, so a key-prefix invalidation can't span
+ * sibling paths: match on the path element.
  */
-export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
+export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey): Promise<void> {
+  const writtenHash = written && hashKey(written);
   return qc.invalidateQueries({
     predicate: (query) => {
+      if (query.queryHash === writtenHash) return false;
       const path = query.queryKey[1];
       if (typeof path !== "string") return false;
       // The index lists the ACTIVE set, which activation changes.
@@ -888,7 +894,7 @@ export function useSpaceIntegrationDefault(packageId: string | undefined) {
 export function useSaveIntegrationDefault(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { connection_ids: string[]; enforce: boolean } | null) => {
+    mutationFn: async (body: StoredDefault | null) => {
       if (level === "organization") {
         const path = "/api/org-integrations/{scope}/{name}/default";
         const init = orgIntegrationRequest(packageId);

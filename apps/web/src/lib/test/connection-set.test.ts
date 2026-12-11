@@ -15,6 +15,7 @@ import {
   defaultDraft,
   defaultToSave,
   pickerSetToSave,
+  restoreDefault,
   sameDefault,
   imposedThenAdded,
   placeCreatedConnection,
@@ -369,5 +370,27 @@ describe("an integration's default", () => {
     expect(sameDefault(value, { connection_ids: ["a", "b"], enforce: false })).toBe(false);
     expect(sameDefault(value, { connection_ids: ["a"], enforce: true })).toBe(false);
     expect(sameDefault(value, null)).toBe(false);
+  });
+});
+
+describe("« Rétablir » on a space's own default", () => {
+  it("removes it, then drops the draft that would write it back", async () => {
+    const events: string[] = [];
+    await restoreDefault(
+      async (value) => {
+        events.push(`save ${String(value)}`);
+      },
+      () => events.push("discard"),
+    );
+    expect(events).toEqual(["save null", "discard"]);
+  });
+
+  it("keeps the draft when the removal is refused", async () => {
+    let discarded = false;
+    await restoreDefault(
+      () => Promise.reject(new Error("refused")),
+      () => (discarded = true),
+    );
+    expect(discarded).toBe(false);
   });
 });

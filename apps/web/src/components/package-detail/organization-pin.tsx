@@ -87,15 +87,11 @@ export function OrganizationPinSummary({
               label: pin ? describe(pin, t("integration.admin.unavailableConnection")) : none,
             }}
             // A space's own pin may name a connection shared with that space alone.
-            format={(value) =>
-              describe(value as AdminPinValue, t("integration.admin.orgPin.spaceConnection"))
-            }
+            format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}
             same={(a, b) =>
-              a !== null &&
               b !== null &&
-              sameSet((a as AdminPinValue).connection_ids, (b as AdminPinValue).connection_ids) &&
-              (a as AdminPinValue).allow_additional_connections ===
-                (b as AdminPinValue).allow_additional_connections
+              sameSet(a.connection_ids, b.connection_ids) &&
+              a.allow_additional_connections === b.allow_additional_connections
             }
             reset={reset}
           />

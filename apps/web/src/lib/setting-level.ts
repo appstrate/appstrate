@@ -85,11 +85,21 @@ export interface OverrideRow {
   locked: boolean;
 }
 
-export function overrideRows(
-  overrides: readonly (SpaceOverride | ValueOverride)[],
-  organization: unknown,
-  format: (value: unknown) => string,
-  same: (a: unknown, b: unknown) => boolean = (a, b) => a === b,
+/** A space setting its own value of a setting holding `T`, as an organization's read lists it. */
+export interface SpaceValueOverride<T> {
+  id: string;
+  name: string;
+  value: T;
+  can_reset: boolean;
+  /** An input field the space locks. */
+  locked?: boolean;
+}
+
+export function overrideRows<T>(
+  overrides: readonly SpaceValueOverride<T>[],
+  organization: T | null,
+  format: (value: T) => string,
+  same: (a: T, b: T | null) => boolean = (a, b) => a === b,
 ): OverrideRow[] {
   return overrides.map((space) => ({
     id: space.id,
@@ -97,7 +107,7 @@ export function overrideRows(
     label: format(space.value),
     sameAsOrganization: same(space.value, organization),
     canReset: space.can_reset,
-    locked: "locked" in space && space.locked,
+    locked: space.locked === true,
   }));
 }
 

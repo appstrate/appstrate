@@ -14,7 +14,12 @@ import {
   useSpaceIntegrationDefault,
   useDeleteIntegrationPin,
 } from "../../hooks/use-integrations";
-import { useDeleteOrgIntegrationPin, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
+import {
+  useDeleteOrgIntegrationPin,
+  useOrgIntegrationDefault,
+  useOrgIntegrationPin,
+} from "../../hooks/use-org-integrations";
+import { orgDefaultOf } from "../../lib/connection-set";
 import type { SettingLevel } from "../../lib/setting-level";
 import { PinDeleteConfirm, PinFormModal, type PinForm, type StoredPin } from "./pin-editor";
 import type { PinnableConnection } from "./connection-checkbox-list";
@@ -213,17 +218,20 @@ export interface PinEditor {
 /**
  * The organization's admin pin of one agent, as its row in « Tous les espaces » edits it: the
  * read (`null` when the reader holds the integration in no team space), the pin (none while the
- * organization sets none), and the dialogs naming the connections shared with every team space.
+ * organization sets none), and the dialogs naming the connections shared with every team space,
+ * « plus » locked while the organization's default is enforced.
  */
 export function useOrgPinEditor(packageId: string, agent: ConsumingAgentSummary) {
   const { data: read } = useOrgIntegrationPin(packageId, agent.agent_package_id);
+  const { data: orgDefault } = useOrgIntegrationDefault(packageId);
   const deletion = useDeleteOrgIntegrationPin(packageId);
   const dialogs = usePinDialogs({
     packageId,
     level: "organization",
     pinnable: read?.connections ?? [],
-    // A team space enforcing a default refuses an open pin: the server names it (409).
-    enforcedDefault: false,
+    // The organization's enforced default refuses an open pin; a team space enforcing its own
+    // refuses it too, and the server names it (409).
+    enforcedDefault: orgDefaultOf(orgDefault)?.enforce === true,
     agentName: () => agent.display_name,
     deletion,
   });

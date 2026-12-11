@@ -25,19 +25,21 @@ import {
   defaultDraft,
   defaultToSave,
   keepAvailable,
+  orgDefaultOf,
   pinConnectionEntries,
   pinConnectionsText,
+  restoreDefault,
   sameDefault,
   unavailableConnectionIds,
+  type StoredDefault,
 } from "../../lib/connection-set";
 import { organizationValueNote, type SettingLevel } from "../../lib/setting-level";
 import { ManualSave } from "../settings/manual-save";
 import { OrganizationValueNote } from "../settings/organization-value-note";
 import { OverridesPill } from "../settings/overrides-pill";
+import { ErrorState } from "../page-states";
 import { SelectOrText } from "../settings/select-or-text";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
-
-type StoredDefault = { connection_ids: string[]; enforce: boolean };
 
 /**
  * An integration's default connections — the baseline every consuming agent uses unless a pin
@@ -68,19 +70,24 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
   const { inPersonalSpace } = usePermissions();
   const inForce = useSpaceIntegrationDefault(packageId);
   const own = inForce.data?.level === "space";
-  const organization = useOrgIntegrationDefault(packageId, own && !inPersonalSpace);
+  const readsOrganization = own && !inPersonalSpace;
+  const organization = useOrgIntegrationDefault(packageId, readsOrganization);
   const { data: connections, isLoading: connectionsLoading } = useIntegrationConnections(packageId);
   const { data: pins } = useIntegrationPins(packageId);
   const { data: consumingAgents } = useAgentsConsumingIntegration(packageId);
   const write = useSaveIntegrationDefault(packageId, "space");
 
+  // Without an authentication method left, the space can neither remove nor replace the
+  // organization's default it inherits: there is nothing to show.
+  if (existingOnly && inForce.data?.level === "organization") return null;
+
   const stored: StoredDefault | null = inForce.data ?? null;
   // The organization's default reaching this space: the one in force, or the one its own replaces.
   const organizationValue = !own
     ? stored
-    : inPersonalSpace
-      ? null
-      : orgDefaultOf(organization.data);
+    : readsOrganization
+      ? orgDefaultOf(organization.data)
+      : null;
   // An enforced default accepts no addition: it cannot be set while an admin pin of this
   // integration lets runs add to it (the server answers 409), so those agents are named. The
   // server ignores the pins of agents inactive in the space (`agent_active`), so only active
@@ -92,48 +99,47 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
         consumingAgents?.find((a) => a.agent_package_id === p.agent_package_id)?.display_name ??
         p.agent_package_id,
     );
-  const describe = (value: StoredDefault) =>
-    describeDefault(t, value, connections ?? [], t("integration.admin.unavailableConnection"));
   const organizationText =
-    own &&
-    organizationValue &&
-    organizationValueNote(t, {
-      own: stored,
-      inherited: organizationValue,
-      inheritedLabel: describe(organizationValue),
-      same: sameDefault,
-    });
-  const note = organizationText ? (
-    <OrganizationValueNote
-      text={organizationText}
-      onReset={() => write.mutate(null)}
-      disabled={write.isPending}
-    />
-  ) : (
-    stored &&
-    !own && (
-      <Badge variant="secondary" data-testid="org-default-inherited">
-        {t("integration.admin.pinManagement.inherited")}
-      </Badge>
-    )
-  );
+    own && organizationValue
+      ? organizationValueNote(t, {
+          own: stored,
+          inherited: organizationValue,
+          inheritedLabel: describeDefault(
+            t,
+            organizationValue,
+            connections ?? [],
+            t("integration.admin.unavailableConnection"),
+          ),
+          same: sameDefault,
+        })
+      : null;
 
   return (
     <DefaultForm
       level="space"
+      origin={stored && !own ? "organization" : "space"}
       canWrite
       stored={stored}
       loading={inForce.isLoading || connectionsLoading || organization.isLoading}
-      error={inForce.isError}
+      // An unread organization's default is not « none »: no « choice » offered on that guess,
+      // whose save would delete the space's own and bring the organization's back.
+      error={inForce.error ?? (readsOrganization ? organization.error : null)}
       existingOnly={existingOnly}
       connections={connections?.filter((c) => c.shared_here)}
       offersChoice={!organizationValue}
       openPinAgents={openPinAgents}
-      note={note}
+      note={
+        stored &&
+        !own && (
+          <Badge variant="secondary" data-testid="org-default-inherited">
+            {t("integration.admin.pinManagement.inherited")}
+          </Badge>
+        )
+      }
+      organizationNote={organizationText}
       pending={write.isPending}
       save={async (value) => {
         await write.mutateAsync(value);
-        await inForce.refetch();
       }}
     />
   );
@@ -168,10 +174,11 @@ function OrganizationDefault({
   return (
     <DefaultForm
       level="organization"
+      origin="organization"
       canWrite={canWrite}
       stored={stored}
       loading={read.isLoading}
-      error={read.isError}
+      error={read.error}
       existingOnly={existingOnly}
       connections={read.data?.connections}
       offersChoice
@@ -183,15 +190,14 @@ function OrganizationDefault({
             overrides={overrides}
             organization={{
               value: stored,
+              // Without the organization's default, a space following it leaves the choice to members.
               label: stored
                 ? describe(stored, t("integration.admin.unavailableConnection"))
-                : t("integration.admin.orgPin.none"),
+                : t("integration.admin.usage.choice"),
             }}
             // A space's own default may name a connection shared with that space alone.
-            format={(value) =>
-              describe(value as StoredDefault, t("integration.admin.orgPin.spaceConnection"))
-            }
-            same={(a, b) => sameDefault(a as StoredDefault, b as StoredDefault | null)}
+            format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}
+            same={sameDefault}
             reset={reset}
           />
         )
@@ -199,19 +205,9 @@ function OrganizationDefault({
       pending={write.isPending}
       save={async (value) => {
         await write.mutateAsync(value);
-        await read.refetch();
       }}
     />
   );
-}
-
-/** The organization's default in its read, `null` while it sets none (or the read is not there). */
-function orgDefaultOf(
-  read: { connection_ids: string[] | null; enforce: boolean } | null | undefined,
-): StoredDefault | null {
-  return read?.connection_ids
-    ? { connection_ids: read.connection_ids, enforce: read.enforce }
-    : null;
 }
 
 /** A default as one line: its connections, then whether it is imposed. */
@@ -228,7 +224,10 @@ function describeDefault(
   return `${names} · ${mode}`;
 }
 
-/** The consequence sentences, by level; the setting's own words are the same at both. */
+/**
+ * The consequence sentences, by the level of the value they speak of; the setting's own words are
+ * the same at both.
+ */
 const WORDING = {
   space: {
     unavailable: "integration.admin.orgDefault.unavailableWarning",
@@ -245,6 +244,7 @@ const WORDING = {
 /** The one editor of a default, at either level: its usage mode beside the connections it names. */
 function DefaultForm({
   level,
+  origin,
   canWrite,
   stored,
   loading,
@@ -254,15 +254,19 @@ function DefaultForm({
   offersChoice,
   openPinAgents,
   note,
+  organizationNote,
   pending,
   save,
 }: {
   level: SettingLevel;
+  /** Where `stored` lives: a team space shows the organization's while it sets none of its own. */
+  origin: SettingLevel;
   canWrite: boolean;
   /** The default the level holds (or inherits), `null` for none. */
   stored: StoredDefault | null;
   loading: boolean;
-  error: boolean;
+  /** A read the form depends on failed: it says so, and offers nothing to write. */
+  error: unknown;
   /** No authentication method left: shown only while a default is stored, so it can be removed. */
   existingOnly: boolean;
   connections: readonly PinnableConnection[] | undefined;
@@ -270,11 +274,12 @@ function DefaultForm({
   offersChoice: boolean;
   openPinAgents: readonly string[];
   note: ReactNode;
+  /** In a space setting its own: the organization's value, with « Rétablir » removing the space's own. */
+  organizationNote?: string | null;
   pending: boolean;
   save: (value: StoredDefault | null) => Promise<void>;
 }) {
   const { t } = useTranslation("settings");
-  const wording = WORDING[level];
   const shared = connections ?? [];
   const sharedIds = shared.map((c) => c.id);
   const storedIds = stored?.connection_ids ?? [];
@@ -285,8 +290,12 @@ function DefaultForm({
   const draft = useSettingDraft(defaultDraft(stored));
   const connectionIds = keepAvailable(draft.value.connection_ids, sharedIds);
   const mode = draft.value.mode;
-  const disabled = loading || error || pending || !canWrite;
-  const modeLocked = !!stored && connectionIds.length === 0;
+  const disabled = loading || pending || !canWrite;
+  // A mode change writes the set: with every stored member unavailable, there is none left to write.
+  const modeLocked =
+    storedIds.length > 0 &&
+    unavailableIds.length === storedIds.length &&
+    connectionIds.length === 0;
   const forcedLocked = openPinAgents.length > 0 && mode !== "forced";
   const edit = (nextIds: string[], nextMode: typeof mode) =>
     draft.set({ connection_ids: nextIds, mode: nextMode });
@@ -295,8 +304,30 @@ function DefaultForm({
     await save(defaultToSave(sent));
     draft.accept(sent);
   };
+  // Untouched, the sentences speak of the value shown; edited, of what saving writes here.
+  const wording = WORDING[origin];
+  const clears = WORDING[draft.dirty ? level : origin].clears;
+  const noteShown = organizationNote ? (
+    <OrganizationValueNote
+      text={organizationNote}
+      // The draft goes with the space's own: saved, it would write it back.
+      onReset={() => void restoreDefault(save, draft.reset)}
+      disabled={pending}
+    />
+  ) : (
+    note
+  );
 
-  if (existingOnly && !loading && !error && !stored) return null;
+  if (error) return <ErrorState error={error} compact />;
+  if (existingOnly && !loading && !stored) {
+    // Nothing stored here to remove; the spaces' own stay reachable (the organization's pill).
+    return noteShown ? (
+      <div className="flex flex-col gap-1.5" data-testid="integration-default-section">
+        <p className="text-sm font-medium">{t("integration.admin.usage.title")}</p>
+        <div className="text-sm">{noteShown}</div>
+      </div>
+    ) : null;
+  }
 
   return (
     <div className="flex flex-col gap-4" data-testid="integration-default-section">
@@ -326,7 +357,8 @@ function DefaultForm({
         </Alert>
       )}
       {loading ? (
-        // The two columns below: a usage select, and the connections it names.
+        // The two columns below: a usage select with its help and note lines, and the
+        // connections it names.
         <div className="grid items-start gap-6 md:grid-cols-2" aria-hidden>
           {[0, 1].map((i) => (
             <div key={i} className="min-w-0">
@@ -334,6 +366,16 @@ function DefaultForm({
                 <Skeleton className="h-3.5 w-32" />
               </div>
               <Skeleton className="h-10 w-full" />
+              {i === 0 && (
+                <>
+                  <div className="mt-2 flex h-5 items-center">
+                    <Skeleton className="h-3.5 w-3/4" />
+                  </div>
+                  <div className="mt-1.5 flex h-5 items-center">
+                    <Skeleton className="h-3.5 w-40" />
+                  </div>
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -366,23 +408,27 @@ function DefaultForm({
             <p className="text-muted-foreground mt-2 text-sm">
               {t(`integration.admin.usage.${mode}Help`)}
             </p>
-            {note && <div className="mt-1.5 text-sm">{note}</div>}
+            {noteShown && <div className="mt-1.5 text-sm">{noteShown}</div>}
             {(mode === "forced" || stored?.enforce === true) && (
               <p
                 className="text-muted-foreground mt-1 text-sm"
                 data-testid="org-default-clears-choices"
               >
-                {t(wording.clears)}
+                {t(clears)}
               </p>
             )}
-            {shared.length === 0 ? (
-              <p className="text-muted-foreground text-xs italic">{t(wording.noConnection)}</p>
-            ) : modeLocked ? (
-              <p className="text-muted-foreground text-xs" data-testid="org-default-mode-locked">
-                {t("integration.admin.orgDefault.pickBeforeMode")}
-              </p>
-            ) : null}
-            {shared.length > 0 && forcedLocked && (
+            {/* What only a writer can act on. */}
+            {canWrite &&
+              (shared.length === 0 ? (
+                <p className="text-muted-foreground text-xs italic">
+                  {t(WORDING[level].noConnection)}
+                </p>
+              ) : modeLocked ? (
+                <p className="text-muted-foreground text-xs" data-testid="org-default-mode-locked">
+                  {t("integration.admin.orgDefault.pickBeforeMode")}
+                </p>
+              ) : null)}
+            {canWrite && shared.length > 0 && forcedLocked && (
               <p className="text-muted-foreground text-xs" data-testid="org-default-forced-locked">
                 {t("integration.admin.orgDefault.forcedNeedsClosedPins", {
                   agents: openPinAgents.join(", "),
@@ -408,14 +454,9 @@ function DefaultForm({
           ) : null}
         </div>
       )}
-      {mode !== "choice" && connectionIds.length === 0 && (
-        <p className="text-muted-foreground text-xs">
-          {t("integration.admin.orgDefault.pickBeforeMode")}
-        </p>
-      )}
       <ManualSave
         dirty={draft.dirty}
-        saveDisabled={loading || error || (mode !== "choice" && connectionIds.length === 0)}
+        saveDisabled={loading || (mode !== "choice" && connectionIds.length === 0)}
         onSave={onSave}
         onDiscard={draft.reset}
       />
