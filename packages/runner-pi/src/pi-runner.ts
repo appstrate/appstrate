@@ -707,6 +707,7 @@ export class PiRunner {
     const harnessExtensions: ExtensionFactory[] = [
       ...(outputRequired ? [buildOutputExtension(outputSchema, emitHarnessEvent)] : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, emitHarnessEvent)] : []),
+      ...(this.opts.noWorkspace ? [workspacelessPrompt(systemPrompt)] : []),
     ];
     const session = await createPiSession({
       sdk,
@@ -748,108 +749,151 @@ export class PiRunner {
       },
     });
 
-    // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
-    // for why this placement is the cheap one. The search tools are built-ins.
-    if (!this.opts.noWorkspace) enableSearchTools(session);
-
-    const bridge = installSessionBridge(session, internalSink, context.runId, {
-      outputRequired,
-      contextWindow: budget.contextWindow,
-      ...(this.opts.contextWindowAssumed ? { contextWindowAssumed: true as const } : {}),
-      cost: sessionModel.cost,
-      ...(this.opts.unpriced ? { unpriced: true } : {}),
-      ...(this.opts.toolResultByteLimit !== undefined
-        ? { toolResultByteLimit: this.opts.toolResultByteLimit }
-        : {}),
-      toolIntegration: (toolName) => integrationOf(session.getToolDefinition(toolName)),
-      // Abort the SDK loop as soon as `output` has settled the run
-      // (delivered, or refused too often). `session.abort()` resolves once the agent
-      // is idle; detached because the bridge callback is synchronous.
-      onOutputSettled: () => {
-        void session.abort().catch(() => {});
-      },
-    });
-    // Hand the bridge to `run()` immediately so a throw from
-    // `session.prompt()` further down does not lose the accumulator.
-    onBridgeReady?.(bridge);
-
-    // Cancellation: Pi SDK does not expose a native abort. We race the
-    // prompt against the signal and let the caller's abort bubble up.
-    const abortPromise = signal
-      ? new Promise<never>((_resolve, reject) => {
-          const onAbort = () => reject(signal.reason ?? new Error("Run cancelled"));
-          if (signal.aborted) onAbort();
-          else signal.addEventListener("abort", onAbort, { once: true });
-        })
-      : null;
-    const raceAbort = abortPromise
-      ? <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, abortPromise])
-      : <T>(promise: Promise<T>): Promise<T> => promise;
-
-    // Mid-run wall-clock steering. The agent has no clock: the budget is
-    // stated once in the turn-1 system prompt and never again, so it over-explores
-    // and the watchdog kills it at 100% with nothing delivered.
-    //
-    // Timing asymmetry, stated rather than left implicit: the watchdog in `run()`
-    // counts from ITS `runStart`, while these checkpoints only start counting
-    // here, after session construction (SDK eval, auth storage, resource loader,
-    // MCP-backed extensions) — call that delta D. Each nudge therefore fires D
-    // late and advertises D seconds more runway than the watchdog will actually
-    // grant. Accepted, not ignored: D is bounded by session construction (sub-
-    // second on a warm SDK, a couple of seconds cold) against budgets of minutes,
-    // so the figure is honest at the granularity the agent plans in, and closing
-    // the gap would mean threading `runStart` through a protected method that
-    // exists to be overridden. Revisit if D ever becomes a visible share of a
-    // real budget.
-    const cancelDeadlineNudges = scheduleDeadlineNudges({
-      timeoutSeconds: context.timeoutSeconds ?? 0,
-      steer: (text) => session.steer(text),
-      emit: (event) => internalSink.emit(event),
-      runId: context.runId,
-    });
-    markSetup("createSessionMs");
-    const sessionSetupMs = Math.round(performance.now() - setupStart);
-    void internalSink
-      .emit({
-        type: "appstrate.progress",
-        timestamp: Date.now(),
-        runId: context.runId,
-        message: `session ready in ${sessionSetupMs}ms`,
-        data: { sessionSetupMs, ...setupTimings },
-        level: "info",
-      })
-      .catch(() => {});
+    // The run's abort stops the session, not only the wait on it: `session.abort()` aborts the
+    // signal of the model request and the tool call in flight, and ends the loop before another
+    // turn or retry. Nothing else ends a session hosted in a long-lived process.
+    let stopping: Promise<void> | undefined;
+    const stopSession = (): void => {
+      stopping ??= session.abort().catch(() => {});
+    };
+    /** Every prompt started on the session: an aborted run is released once they settle. */
+    const prompts: Promise<unknown>[] = [];
     try {
-      await raceAbort(session.prompt(startMessage ?? systemPrompt));
+      // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}
+      // for why this placement is the cheap one. The search tools are built-ins.
+      if (!this.opts.noWorkspace) enableSearchTools(session);
+
+      const bridge = installSessionBridge(session, internalSink, context.runId, {
+        outputRequired,
+        contextWindow: budget.contextWindow,
+        ...(this.opts.contextWindowAssumed ? { contextWindowAssumed: true as const } : {}),
+        cost: sessionModel.cost,
+        ...(this.opts.unpriced ? { unpriced: true } : {}),
+        ...(this.opts.toolResultByteLimit !== undefined
+          ? { toolResultByteLimit: this.opts.toolResultByteLimit }
+          : {}),
+        toolIntegration: (toolName) => integrationOf(session.getToolDefinition(toolName)),
+        // Abort the SDK loop as soon as `output` has settled the run
+        // (delivered, or refused too often). `session.abort()` resolves once the agent
+        // is idle; detached because the bridge callback is synchronous.
+        onOutputSettled: () => {
+          void session.abort().catch(() => {});
+        },
+      });
+      // Hand the bridge to `run()` immediately so a throw from
+      // `session.prompt()` further down does not lose the accumulator.
+      onBridgeReady?.(bridge);
+
+      if (signal?.aborted) stopSession();
+      else signal?.addEventListener("abort", stopSession, { once: true });
+      // `session.abort()` marks an ACTIVE run only, and `prompt()` awaits its preparation before
+      // it starts one: an abort landing meanwhile stops nothing, and Pi then starts a run with a
+      // fresh controller. That run is stopped as it starts, before its first request.
+      session.subscribe((event) => {
+        if ((event as { type?: unknown }).type === "agent_start" && signal?.aborted) {
+          void session.abort().catch(() => {});
+        }
+      });
+
+      const cancelled = (): unknown => signal?.reason ?? new Error("Run cancelled");
+      const abortPromise = signal
+        ? new Promise<never>((_resolve, reject) => {
+            const onAbort = () => reject(cancelled());
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          })
+        : null;
+      // Raced by every prompt started below; one never started must not leave it unhandled.
+      abortPromise?.catch(() => {});
+      /**
+       * Starts a prompt on a live signal only, and races it against the signal so the caller's
+       * abort bubbles up at once.
+       */
+      const prompt = (text: string): Promise<unknown> => {
+        if (signal?.aborted) return Promise.reject(cancelled());
+        const started = session.prompt(text);
+        prompts.push(started);
+        return abortPromise ? Promise.race([started, abortPromise]) : started;
+      };
+
+      // Mid-run wall-clock steering. The agent has no clock: the budget is
+      // stated once in the turn-1 system prompt and never again, so it over-explores
+      // and the watchdog kills it at 100% with nothing delivered.
+      //
+      // Timing asymmetry, stated rather than left implicit: the watchdog in `run()`
+      // counts from ITS `runStart`, while these checkpoints only start counting
+      // here, after session construction (SDK eval, auth storage, resource loader,
+      // MCP-backed extensions) — call that delta D. Each nudge therefore fires D
+      // late and advertises D seconds more runway than the watchdog will actually
+      // grant. Accepted, not ignored: D is bounded by session construction (sub-
+      // second on a warm SDK, a couple of seconds cold) against budgets of minutes,
+      // so the figure is honest at the granularity the agent plans in, and closing
+      // the gap would mean threading `runStart` through a protected method that
+      // exists to be overridden. Revisit if D ever becomes a visible share of a
+      // real budget.
+      const cancelDeadlineNudges = scheduleDeadlineNudges({
+        timeoutSeconds: context.timeoutSeconds ?? 0,
+        steer: (text) => session.steer(text),
+        emit: (event) => internalSink.emit(event),
+        runId: context.runId,
+      });
+      markSetup("createSessionMs");
+      const sessionSetupMs = Math.round(performance.now() - setupStart);
+      void internalSink
+        .emit({
+          type: "appstrate.progress",
+          timestamp: Date.now(),
+          runId: context.runId,
+          message: `session ready in ${sessionSetupMs}ms`,
+          data: { sessionSetupMs, ...setupTimings },
+          level: "info",
+        })
+        .catch(() => {});
+      try {
+        await prompt(startMessage ?? systemPrompt);
+      } finally {
+        // Stand the nudges down the moment the loop settles — before the
+        // missing-`output` re-prompt below, so a checkpoint firing during that
+        // corrective turn cannot compete with it for the agent's attention.
+        cancelDeadlineNudges();
+      }
+
+      // The agent loop settled on its own. When the agent owed a structured
+      // `output` and never delivered one, this is the LAST moment its context
+      // still exists — give it exactly one nudge before the platform's
+      // finalize-time validation turns a fully-paid run into a failure.
+      await maybeRepromptForOutput({
+        session,
+        bridge,
+        outputRequired,
+        sink: internalSink,
+        runId: context.runId,
+        signal,
+        prompt,
+      });
+
+      // Pi SDK's auto-compaction recovery is fire-and-forget: an
+      // `agent_end` event with overflow status triggers a background
+      // `_runAutoCompaction(...)` that `session.prompt()` does NOT await.
+      // Without this wait, the entrypoint can `process.exit(0)` before
+      // the compaction LLM call has a chance to start, and the next run
+      // turn re-encounters the same prompt-too-long 400. Polling
+      // `isCompacting` here lets that recovery actually drain.
+      await waitForCompactionToSettle(session, signal);
     } finally {
-      // Stand the nudges down the moment the loop settles — before the
-      // missing-`output` re-prompt below, so a checkpoint firing during that
-      // corrective turn cannot compete with it for the agent's attention.
-      cancelDeadlineNudges();
+      signal?.removeEventListener("abort", stopSession);
+      // The caller heard of the abort at once (the race above). The session is released once its
+      // stop and its prompts settle — `dispose()` under a prompt still preparing would leave the
+      // run it starts unwatched — within a bound, as a tool that ignores its signal never lets
+      // the agent idle.
+      if (signal?.aborted) {
+        await settledWithin(
+          Promise.allSettled([stopping, ...prompts]).then(() => {}),
+          SESSION_STOP_GRACE_MS,
+        );
+      }
+      session.dispose();
     }
-
-    // The agent loop settled on its own. When the agent owed a structured
-    // `output` and never delivered one, this is the LAST moment its context
-    // still exists — give it exactly one nudge before the platform's
-    // finalize-time validation turns a fully-paid run into a failure.
-    await maybeRepromptForOutput({
-      session,
-      bridge,
-      outputRequired,
-      sink: internalSink,
-      runId: context.runId,
-      signal,
-      race: raceAbort,
-    });
-
-    // Pi SDK's auto-compaction recovery is fire-and-forget: an
-    // `agent_end` event with overflow status triggers a background
-    // `_runAutoCompaction(...)` that `session.prompt()` does NOT await.
-    // Without this wait, the entrypoint can `process.exit(0)` before
-    // the compaction LLM call has a chance to start, and the next run
-    // turn re-encounters the same prompt-too-long 400. Polling
-    // `isCompacting` here lets that recovery actually drain.
-    await waitForCompactionToSettle(session, signal);
   }
 }
 
@@ -987,8 +1031,11 @@ export async function maybeRepromptForOutput(opts: {
   sink: InternalSink;
   runId: string;
   signal?: AbortSignal;
-  /** Races the corrective prompt against the run's abort signal. Identity by default. */
-  race?: <T>(promise: Promise<T>) => Promise<T>;
+  /**
+   * Starts the corrective prompt: the runner's, which refuses an aborted run and races the
+   * prompt against its signal. `session.prompt` by default.
+   */
+  prompt?: (text: string) => Promise<unknown>;
   /** Clock override for tests. */
   now?: () => number;
 }): Promise<boolean> {
@@ -1018,8 +1065,7 @@ export async function maybeRepromptForOutput(opts: {
     session.setActiveToolsByName(OUTPUT_REPROMPT_TOOLS.filter((name) => resolvable.has(name)));
   }
 
-  const race = opts.race ?? (<T>(promise: Promise<T>): Promise<T> => promise);
-  await race(session.prompt(OUTPUT_REPROMPT_INSTRUCTION));
+  await (opts.prompt ?? ((text) => session.prompt(text)))(OUTPUT_REPROMPT_INSTRUCTION);
   return true;
 }
 
@@ -1105,6 +1151,40 @@ export function enableSearchTools(session: ToolWideningSession): void {
 const COMPACTION_WAIT_TIMEOUT_MS = 60_000;
 /** Poll cadence for {@link waitForCompactionToSettle}. */
 const COMPACTION_POLL_INTERVAL_MS = 100;
+
+/**
+ * Pi appends a `<cwd>` section naming the session's working directory to every prompt, whatever
+ * the caller's own prompt says; a session with no workspace has none to name. Replacing the whole
+ * prompt of each turn (`before_agent_start`) is Pi's one way to leave it out: the caller's prompt
+ * is then what the model reads, as no built-in tool, skill or context file adds a section to it.
+ */
+function workspacelessPrompt(systemPrompt: string): ExtensionFactory {
+  return (pi) => {
+    pi.on("before_agent_start", () => ({ systemPrompt }));
+  };
+}
+
+/** How long a stopped session may take to go idle before it is released anyway. */
+const SESSION_STOP_GRACE_MS = 10_000;
+
+/** Waits for `pending`, at most `ms`; a session still busy past it is logged, not awaited. */
+async function settledWithin(pending: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = await Promise.race([
+    pending.then(() => false),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (late) {
+    process.stderr.write(
+      formatLogLine("warn", "[pi-runner] stopped session still busy — released anyway", {
+        graceMs: ms,
+      }),
+    );
+  }
+}
 
 /**
  * Drain Pi SDK's fire-and-forget compaction pass before the caller

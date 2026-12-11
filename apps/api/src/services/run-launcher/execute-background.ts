@@ -124,7 +124,7 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       return false;
     }
     // Platform-owned latency before the runner takes over: entry → running flip.
-    logger.info("run spawn timings", { runId, flipMs: Date.now() - startTime });
+    logger.info("run flipped to running", { runId, flipMs: Date.now() - startTime });
     // Streams live over the run_logs pg_notify → SSE path. Best-effort: a failed breadcrumb
     // must never fail the run.
     void appendRunLog(

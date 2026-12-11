@@ -13,6 +13,7 @@ import {
   declaresConnectionParam,
   readToolIntegration,
 } from "@appstrate/mcp-transport";
+import { mcpNamespaceSlot } from "@appstrate/afps-shared/mcp-naming";
 import { runCallGate } from "@appstrate/runner-pi/large-result";
 import {
   toolSourceFactories,
@@ -166,14 +167,20 @@ async function openSources(
     return opened;
   };
 
+  // Each spec under the namespace the sidecar's host gives it, allocated in the plan's order (its
+  // registration order): its other connections and its `api_call` share it, a colliding id
+  // takes `_2`.
+  const held = new Map<string, string>();
+  for (const spec of input.specs) held.set(spec.namespace, mcpNamespaceSlot(spec.namespace, held));
+  const specs = input.specs.map((spec) => ({ ...spec, namespace: held.get(spec.namespace)! }));
   // Every spec at once: servers listed first connect concurrently, not one deadline after another.
-  const settled = await Promise.allSettled(input.specs.map(openSpec));
+  const settled = await Promise.allSettled(specs.map(openSpec));
   const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (rejected) throw rejected.reason;
   const failed: IntegrationBootReport["failed"] = [];
   const hosted: Array<{ spec: IntegrationSpawnSpec; source: HostedSource }> = [];
   settled.forEach((result, index) => {
-    const spec = input.specs[index]!;
+    const spec = specs[index]!;
     const opened = (result as PromiseFulfilledResult<OpenedSpec>).value;
     hosted.push(...opened.hosted);
     if (opened.failed) {

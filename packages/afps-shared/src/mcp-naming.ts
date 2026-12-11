@@ -99,6 +99,20 @@ export function allocateMcpToolNamespace(base: string, used: ReadonlySet<string>
   throw new Error(`exhausted MCP namespace suffixes for ${JSON.stringify(base)}`);
 }
 
+/**
+ * The namespace a run's host gives an upstream registered under `requested` (its integration
+ * id), given the namespaces earlier registrations hold (`requested` → namespace): the one its id
+ * already holds, so its other connections and its `api_call` share it, else its normalised form
+ * with the first free `_2`…`_999` suffix. Registration order decides who keeps the plain form.
+ */
+export function mcpNamespaceSlot(requested: string, held: ReadonlyMap<string, string>): string {
+  const own = held.get(requested);
+  if (own !== undefined) return own;
+  const base = normaliseMcpToolNamespace(requested);
+  if (!base) throw new Error(`MCP namespace '${requested}' is empty after normalisation`);
+  return allocateMcpToolNamespace(base, new Set(held.values()));
+}
+
 /** Hex digits of the package id's hash a clashing namespace takes first; 16 at most. */
 const NAMESPACE_HASH_LENGTH = 6;
 const MAX_NAMESPACE_HASH_LENGTH = 16;

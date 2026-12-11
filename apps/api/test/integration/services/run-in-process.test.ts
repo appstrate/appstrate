@@ -8,7 +8,7 @@
  * endpoint served on loopback: no real model is called.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { llmUsage, packages, runLogs, runs } from "@appstrate/db/schema";
@@ -29,6 +29,7 @@ import {
 } from "../../../src/services/run-launcher/in-process.ts";
 import {
   IN_PROCESS_PLATFORM_ORIGIN,
+  inProcessRunTransport,
   setInProcessRunTransport,
 } from "../../../src/services/run-launcher/run-transport.ts";
 import { signRunToken } from "../../../src/lib/run-token.ts";
@@ -41,7 +42,8 @@ import { acquireRunSlot, runGateStats } from "../../../src/services/run-loop/run
 import { createRunResourceResolver } from "../../../src/services/run-loop/bundle-resources.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { seedAgent, seedOrgModel, seedOrgModelProviderKey, seedRun } from "../../helpers/seed.ts";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
 import {
@@ -54,7 +56,13 @@ import {
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
-import { remoteIntegrationManifest } from "../../helpers/integration-manifests.ts";
+import {
+  apiIntegrationManifest,
+  remoteIntegrationManifest,
+} from "../../helpers/integration-manifests.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { sidecarToolNames } from "../../helpers/sidecar-tool-names.ts";
+import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { startFakeMcpServer, type FakeMcpServer } from "../../helpers/fake-mcp-server.ts";
 
 getTestApp();
@@ -70,14 +78,18 @@ const SKILL_TEXT = "Always answer in one sentence.";
 
 type Turn =
   | { text: string }
-  | { toolCall: { name: string; args: unknown } }
+  /** Answers `text`, holding the answer until `held` settles: before its headers, or after its first frame. */
+  | { text: string; held: Promise<unknown>; at: "headers" | "body" }
+  /** `name` may pick among the tools the request declares. */
+  | { toolCall: { name: string | ((declared: string[]) => string); args: unknown } }
   | { hang: true }
   | { status: number };
 
 interface ModelServer {
   origin: string;
   turns: Turn[];
-  requests: Array<{ path: string; authorization: string | null; body: unknown }>;
+  /** `aborted`: the caller went away before the answer was sent. */
+  requests: Array<{ path: string; authorization: string | null; body: unknown; aborted: boolean }>;
   /** Called with each request's index once it is recorded. */
   onRequest?: (index: number) => void;
   stop(): void;
@@ -95,11 +107,16 @@ function startModelServer(): ModelServer {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
-      state.requests.push({
+      const request = {
         path: url.pathname,
         authorization: req.headers.get("authorization"),
-        body: await req.json().catch(() => null),
+        body: (await req.json().catch(() => null)) as unknown,
+        aborted: false,
+      };
+      req.signal.addEventListener("abort", () => {
+        request.aborted = true;
       });
+      state.requests.push(request);
       state.onRequest?.(state.requests.length - 1);
       const turn = state.turns.shift() ?? { text: "done" };
       if ("status" in turn) {
@@ -130,7 +147,18 @@ function startModelServer(): ModelServer {
                       id: "call_1",
                       type: "function",
                       function: {
-                        name: turn.toolCall.name,
+                        name:
+                          typeof turn.toolCall.name === "string"
+                            ? turn.toolCall.name
+                            : turn.toolCall.name(
+                                (
+                                  (
+                                    request.body as {
+                                      tools?: Array<{ function: { name: string } }>;
+                                    }
+                                  ).tools ?? []
+                                ).map((tool) => tool.function.name),
+                              ),
                         arguments: JSON.stringify(turn.toolCall.args),
                       },
                     },
@@ -143,7 +171,7 @@ function startModelServer(): ModelServer {
           { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage },
         ]);
       }
-      return sse([
+      const frames = [
         {
           ...base,
           choices: [
@@ -151,7 +179,27 @@ function startModelServer(): ModelServer {
           ],
         },
         { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
-      ]);
+      ];
+      if (!("held" in turn)) return sse(frames);
+      if (turn.at === "headers") {
+        await turn.held;
+        return sse(frames);
+      }
+      const encoder = new TextEncoder();
+      const frame = (chunk: unknown) => encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
+      const { held } = turn;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(frame(frames[0]));
+            await held;
+            controller.enqueue(frame(frames[1]));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
     },
   });
   state.origin = `http://127.0.0.1:${server.port}`;
@@ -289,6 +337,21 @@ function expectReleased(runId: string): void {
   expect(runGateStats().active).toBe(0);
 }
 
+/** Waits until the model server (or another fake) has seen what `predicate` reads. */
+async function seen(predicate: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`never saw ${what}`);
+    await Bun.sleep(10);
+  }
+}
+
+/**
+ * How long a test listens, once a run settled, for a model request its session should not
+ * send: the stopped loop used to send its next one within milliseconds.
+ */
+const STRAY_REQUEST_WINDOW_MS = 300;
+
 /** The test app's transport of in-process runs (`helpers/app.ts`), restored after the file. */
 let appTransport: ReturnType<typeof setInProcessRunTransport>;
 
@@ -301,6 +364,8 @@ function scriptedTransport() {
         method: request.method,
         headers: request.headers,
         body: await request.arrayBuffer(),
+        // A caller that goes away closes its request, as over a socket.
+        signal: request.signal,
       });
     },
     provider: (request: Request) => fetch(request),
@@ -379,7 +444,8 @@ describe("in-process run", () => {
     expect(system).not.toContain("ephemeral container");
     // The second call carries the skill's text as the read_resource result.
     expect(JSON.stringify(model.requests[1]!.body)).toContain(SKILL_TEXT);
-    // Pi names its working directory in the prompt: a neutral one, never the host's.
+    // A run with no workspace is told it has no file system, and no working directory either.
+    expect(system).not.toContain("<cwd>");
     expect(system).not.toContain(process.cwd());
     if (Bun.env.HOME) expect(system).not.toContain(Bun.env.HOME);
     // Only the read tool and no Pi built-in reached the model, describing what it serves.
@@ -542,6 +608,187 @@ describe("a cancel landing between the status read and the flip", () => {
     expect(built).toBe(0);
     expect(model.requests).toHaveLength(0);
     expectReleased(runId);
+  });
+});
+
+describe("a hosted run's stop ends its session", () => {
+  const ARMS = {
+    cancel: {
+      plan: buildPlan,
+      stop: (runId: string) => abortRun(runId),
+      extra: {},
+      // The canceller names the terminal; the loop only stops.
+      status: "running",
+    },
+    timeout: {
+      plan: () => buildPlan({ timeout: 1 }),
+      // The runner's own budget fires: nothing outside stops the run.
+      stop: () => {},
+      extra: { timeoutBootGraceMs: 30_000 },
+      status: "timeout",
+    },
+  } as const;
+
+  for (const [arm, { plan, stop, extra, status }] of Object.entries(ARMS)) {
+    it(`${arm} during a model call aborts that call, and no other follows`, async () => {
+      const runId = await seedPendingRun();
+      model.turns.push({ hang: true });
+
+      const done = launch(runId, plan(), extra);
+      await seen(() => model.requests.length === 1, "the model call");
+      stop(runId);
+      await done;
+
+      await seen(() => model.requests[0]!.aborted, "the model call aborted");
+      await Bun.sleep(STRAY_REQUEST_WINDOW_MS);
+      expect(model.requests).toHaveLength(1);
+      expect((await statusOf(runId))?.status).toBe(status);
+      expectReleased(runId);
+    });
+
+    it(`${arm} during a tool call ends the loop: no model call follows`, async () => {
+      forgetProtocolEras();
+      let arrived!: () => void;
+      const callArrived = new Promise<void>((resolve) => (arrived = resolve));
+      let release!: () => void;
+      const until = new Promise<void>((resolve) => (release = resolve));
+      const slow = startFakeMcpServer({
+        tools: ["search"],
+        bearer: "tok-RIGHT",
+        hold: { method: "tools/call", arrived, until },
+      });
+      try {
+        await seedProxyIntegration(
+          ctx,
+          remoteIntegrationManifest({
+            name: REMOTE,
+            url: slow.url,
+            tools_policy: { search: {} },
+            auths: { api_key: bearerApiKeyAuth([`${slow.origin}/**`]) },
+          }),
+        );
+        const connection = await seedProxyConnection(ctx, REMOTE, "api_key", {
+          token: "tok-RIGHT",
+        });
+        const resolvedConnections = {
+          [REMOTE]: [
+            {
+              connectionId: connection,
+              source: "member_pin" as const,
+              label: "acct-1",
+              accountId: "acct-1",
+            },
+          ],
+        };
+        const runId = await seedPendingRun({ resolvedConnections });
+        const manifest = {
+          ...AGENT_MANIFEST,
+          dependencies: { integrations: { [REMOTE]: "^1.0.0" } },
+        };
+        await db
+          .update(packages)
+          .set({ draftManifest: manifest })
+          .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+        model.turns.push(
+          {
+            toolCall: {
+              name: (declared) => declared.find((name) => name.endsWith("search"))!,
+              args: {},
+            },
+          },
+          { text: "Answered after the tool." },
+        );
+
+        const done = launch(
+          runId,
+          {
+            ...plan(),
+            bundle: buildBundle(manifest),
+            integrations: [
+              {
+                integrationId: REMOTE,
+                namespace: "docs",
+                connection: { id: connection, label: "acct-1", accountId: "acct-1" },
+                sourceKind: "remote",
+                manifest: { name: REMOTE, version: "1.0.0", server: { url: slow.url } },
+                spawnEnv: {},
+                toolAllowlist: ["search"],
+              },
+            ],
+          },
+          extra,
+        );
+        await callArrived;
+        stop(runId);
+        await done;
+
+        await Bun.sleep(STRAY_REQUEST_WINDOW_MS);
+        expect(model.requests).toHaveLength(1);
+        expect((await statusOf(runId))?.status).toBe(status);
+        expectReleased(runId);
+      } finally {
+        release();
+        slow.stop();
+      }
+    });
+  }
+});
+
+describe("a user's cancel of a hosted run", () => {
+  it("answers once the loop is released, never before, with no unacknowledged-stop warning", async () => {
+    const runId = await seedPendingRun();
+    model.turns.push({ hang: true });
+    // A loop slow to release once stopped: its runner returns only when the test lets it.
+    let aborted = false;
+    let letGo!: () => void;
+    const released = new Promise<void>((resolve) => (letGo = resolve));
+    class SlowToRelease extends PiRunner {
+      override async run(options: Parameters<PiRunner["run"]>[0]): Promise<void> {
+        try {
+          await super.run(options);
+        } finally {
+          if (options.signal?.aborted) {
+            aborted = true;
+            await released;
+          }
+        }
+      }
+    }
+    const warn = spyOn(logger, "warn");
+    try {
+      const done = launch(runId, buildPlan(), {
+        deps: { createRunner: (options) => new SlowToRelease(options) },
+      });
+      await seen(() => model.requests.length === 1, "the model call");
+
+      let answered = false;
+      const cancel = Promise.resolve(
+        getTestApp().request(`/api/runs/${runId}/cancel`, {
+          method: "POST",
+          headers: authHeaders(ctx),
+        }),
+      ).then((res) => {
+        answered = true;
+        return { status: res.status, hosted: isHostedRun(runId) };
+      });
+      await seen(() => aborted, "the loop stopped");
+      // The window the cancel would answer in if it did not wait for the loop.
+      await Bun.sleep(STRAY_REQUEST_WINDOW_MS);
+      expect(answered).toBe(false);
+
+      letGo();
+      // At its answer, the loop no longer holds anything.
+      expect(await cancel).toEqual({ status: 200, hosted: false });
+      await done;
+      expect((await statusOf(runId))?.status).toBe("cancelled");
+      expect(warn.mock.calls.map(([message]) => message)).not.toContain(
+        "run cancel: workload stop unacknowledged, force-finalizing",
+      );
+      expectReleased(runId);
+    } finally {
+      warn.mockRestore();
+      letGo();
+    }
   });
 });
 
@@ -763,7 +1010,8 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     setInProcessRunTransport(scriptedTransport());
   });
 
-  it("meters one proxy row on the run and keeps an alias's backing out of what the run records", async () => {
+  /** A run on an aliased org model, served by the run llm-proxy from the scripted endpoint. */
+  async function proxiedRun() {
     const providerKey = await seedOrgModelProviderKey({
       orgId: ctx.orgId,
       label: "Upstream",
@@ -789,6 +1037,11 @@ describe("through the test app's run llm-proxy, handed over as the composition d
       aliased: true,
       aliasId: preset.id,
     };
+    return { runId, plan, preset };
+  }
+
+  it("meters one proxy row on the run and keeps an alias's backing out of what the run records", async () => {
+    const { runId, plan, preset } = await proxiedRun();
     model.turns.push({ text: `I am ${REAL}.` });
 
     await launch(runId, plan);
@@ -823,6 +1076,53 @@ describe("through the test app's run llm-proxy, handed over as the composition d
     expect(JSON.stringify(logs)).not.toContain(`"model":"${REAL}"`);
     expect(JSON.stringify(row)).not.toContain(`"${REAL}"`);
   });
+
+  // The billing behaviour: a stopped run's model call is not cut at the provider. The proxy
+  // finishes it and meters it in full against the run, as when a container is killed.
+  for (const at of ["headers", "body"] as const) {
+    it(`lets the run go at once when cancelled during a model call (held before its ${at}), and meters the call in full`, async () => {
+      const { runId, plan } = await proxiedRun();
+      let finish!: () => void;
+      const held = new Promise<void>((resolve) => (finish = resolve));
+      model.turns.push({ text: "A long answer.", held, at });
+      // Counts the dispatches the proxy answered, to know which side of the answer the cancel lands.
+      let answered = 0;
+      setInProcessRunTransport({
+        platform: async (request) => {
+          const response = await appTransport.platform(request);
+          answered++;
+          return response;
+        },
+        provider: appTransport.provider,
+      });
+
+      const done = launch(runId, plan);
+      await seen(() => model.requests.length === 1, "the proxy's call to the provider");
+      if (at === "body") await seen(() => answered === 1, "the proxy's answer");
+      abortRun(runId);
+      await done;
+
+      // Released while the provider still holds its answer.
+      expect(answered).toBe(at === "body" ? 1 : 0);
+      expectReleased(runId);
+      expect((await statusOf(runId))?.status).toBe("running");
+
+      finish();
+      const deadline = Date.now() + 5_000;
+      let rows = await db.select().from(llmUsage).where(eq(llmUsage.runId, runId));
+      while (rows.length === 0 && Date.now() < deadline) {
+        await Bun.sleep(20);
+        rows = await db.select().from(llmUsage).where(eq(llmUsage.runId, runId));
+      }
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.source).toBe("proxy");
+      expect(rows[0]!.inputTokens).toBe(100);
+      expect(rows[0]!.outputTokens).toBe(10);
+      expect(model.requests[0]!.aborted).toBe(false);
+      await Bun.sleep(STRAY_REQUEST_WINDOW_MS);
+      expect(model.requests).toHaveLength(1);
+    });
+  }
 });
 
 describe("a required integration that fails to start", () => {
@@ -948,6 +1248,107 @@ describe("a required integration that fails to start", () => {
   });
 });
 
+describe("the platform transport of in-process runs", () => {
+  afterEach(() => setInProcessRunTransport(scriptedTransport()));
+
+  it("lets its caller go the moment it aborts, as a closed socket would", async () => {
+    const dispatched: Request[] = [];
+    setInProcessRunTransport({
+      // A handler that never answers, whatever its request's signal says.
+      platform: (request) => {
+        dispatched.push(request);
+        return new Promise<Response>(() => {});
+      },
+      provider: (request) => fetch(request),
+    });
+    const { platform } = inProcessRunTransport();
+
+    const caller = new AbortController();
+    const pending = platform(`${IN_PROCESS_PLATFORM_ORIGIN}/internal/llm-proxy/x`, {
+      method: "POST",
+      body: "{}",
+      signal: caller.signal,
+    });
+    await seen(() => dispatched.length === 1, "the dispatch");
+    caller.abort(new Error("run stopped"));
+    // Bounded, so a transport that keeps waiting on the handler fails here instead of hanging.
+    const outcome = await Promise.race([
+      pending.then(
+        () => "answered",
+        (err: Error) => err.message,
+      ),
+      Bun.sleep(2_000).then(() => "still waiting on the handler"),
+    ]);
+    expect(outcome).toBe("run stopped");
+    // The handler sees the abort too, on the request it was handed.
+    expect(dispatched[0]!.signal.aborted).toBe(true);
+
+    // An aborted caller dispatches nothing.
+    await expect(
+      platform(`${IN_PROCESS_PLATFORM_ORIGIN}/internal/llm-proxy/x`, { signal: caller.signal }),
+    ).rejects.toThrow("run stopped");
+    expect(dispatched).toHaveLength(1);
+  });
+
+  /** A body that records its cancellation, after a first chunk. */
+  function recordedBody() {
+    const state = { cancelled: false };
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("first"));
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    return { state, stream };
+  }
+
+  it("cancels the body of an answer that arrives after its caller aborted", async () => {
+    const body = recordedBody();
+    let answer!: (response: Response) => void;
+    setInProcessRunTransport({
+      platform: () => new Promise<Response>((resolve) => (answer = resolve)),
+      provider: (request) => fetch(request),
+    });
+    const caller = new AbortController();
+    const pending = inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}/x`, {
+      signal: caller.signal,
+    });
+    pending.catch(() => {});
+    await seen(() => answer !== undefined, "the dispatch");
+    caller.abort(new Error("run stopped"));
+    answer(new Response(body.stream));
+    await seen(() => body.state.cancelled, "the body cancelled");
+  });
+
+  it("cancels the body its caller was reading when it aborts", async () => {
+    const body = recordedBody();
+    setInProcessRunTransport({
+      platform: async () => new Response(body.stream),
+      provider: (request) => fetch(request),
+    });
+    const caller = new AbortController();
+    const response = await inProcessRunTransport().platform(`${IN_PROCESS_PLATFORM_ORIGIN}/x`, {
+      signal: caller.signal,
+    });
+    const reader = response.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("first");
+    const next = reader.read();
+    caller.abort(new Error("run stopped"));
+    // Bounded, so a body left open fails here instead of hanging.
+    const outcome = await Promise.race([
+      next.then(
+        () => "read on",
+        (err: Error) => err.message,
+      ),
+      Bun.sleep(2_000).then(() => "still reading"),
+    ]);
+    expect(outcome).toBe("run stopped");
+    await seen(() => body.state.cancelled, "the body cancelled");
+  });
+});
+
 describe("read_resource resolver", () => {
   it("serves this run's large results only, never another run's link", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 22 });
@@ -965,5 +1366,89 @@ describe("read_resource resolver", () => {
     expect((await resolve(`skill://${SKILL}/SKILL.md`))?.text).toContain(SKILL_TEXT);
     expect(await resolve("appstrate://run-input/notes.txt")).toBeNull();
     expect(await resolve("appfile://file_notaninput1")).toBeNull();
+  });
+});
+
+describe("the tool names a run's model is given", () => {
+  const API = "@recette-r3/api-amont";
+  const NOTES = "@recette-r3/notes-mcp";
+  const PLATFORM = "@appstrate/platform";
+  const PLATFORM_TOOLS = ["log", "note", "pin", "recall_memory", "run_history"];
+  let notes: FakeMcpServer;
+  let restoreSystem: () => void = () => {};
+
+  beforeAll(() => {
+    notes = startFakeMcpServer({ tools: ["search", "gros"], bearer: "tok-notes" });
+  });
+  afterAll(() => notes.stop());
+  afterEach(() => restoreSystem());
+
+  it("are the sidecar's names for the same plan, each one a provider accepts", async () => {
+    forgetProtocolEras();
+    restoreSystem = await installRuntimeBoundSystemPackages();
+    await seedProxyIntegration(
+      ctx,
+      apiIntegrationManifest({
+        name: API,
+        apiCall: { authKey: "api_key" },
+        auths: { api_key: bearerApiKeyAuth(["https://api.example.test/**"]) },
+      }),
+    );
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({
+        name: NOTES,
+        url: notes.url,
+        tools_policy: { search: {}, gros: {} },
+        auths: { api_key: bearerApiKeyAuth([`${notes.origin}/**`]) },
+      }),
+    );
+    const bound = (connectionId: string) => [
+      { connectionId, source: "member_pin" as const, label: "acct-1", accountId: "acct-1" },
+    ];
+    const resolvedConnections = {
+      [API]: bound(await seedProxyConnection(ctx, API, "api_key", { token: "tok-api" })),
+      [NOTES]: bound(await seedProxyConnection(ctx, NOTES, "api_key", { token: "tok-notes" })),
+    };
+    const manifest = {
+      ...AGENT_MANIFEST,
+      schema_version: "0.2",
+      display_name: "Agent",
+      dependencies: {
+        integrations: { [API]: "^1.0.0", [NOTES]: "^1.0.0", [PLATFORM]: "^1.0.0" },
+      },
+      integrations_configuration: {
+        [API]: { tools: ["api_call"] },
+        [NOTES]: { tools: ["search", "gros"] },
+        [PLATFORM]: { tools: PLATFORM_TOOLS },
+      },
+    };
+    await db
+      .update(packages)
+      .set({ draftManifest: manifest })
+      .where(and(eq(packages.id, AGENT), eq(packages.orgId, ctx.orgId)));
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: manifest,
+      resolvedConnections,
+    });
+    expect(dropped).toEqual([]);
+    const runId = await seedPendingRun({ resolvedConnections });
+    model.turns.push({ text: "Done." });
+
+    await launch(runId, buildPlan({ bundle: buildBundle(manifest), integrations: specs }));
+
+    expect((await statusOf(runId))?.status).toBe("success");
+    const given = (
+      model.requests[0]!.body as { tools?: Array<{ function: { name: string } }> }
+    ).tools!.map((t) => t.function.name);
+    expect(given.every((name) => /^[a-zA-Z0-9_-]{1,64}$/.test(name))).toBe(true);
+    const expected = await sidecarToolNames(specs, {
+      [NOTES]: ["search", "gros"],
+      [PLATFORM]: PLATFORM_TOOLS,
+    });
+    expect(given.filter((name) => name.includes("__")).sort()).toEqual(expected);
+    expectReleased(runId);
   });
 });

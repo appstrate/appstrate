@@ -211,7 +211,7 @@ describe("maybeRepromptForOutput — guards", () => {
         outputRequired: true,
         sink,
         runId: RUN_ID,
-        race: (promise) => Promise.race([promise, rejection]) as typeof promise,
+        prompt: (text) => Promise.race([session.prompt(text), rejection]),
       }),
     ).rejects.toThrow("Run cancelled");
   });

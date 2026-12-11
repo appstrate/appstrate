@@ -18,6 +18,7 @@
  */
 
 import { getOrchestrator } from "./orchestrator/index.ts";
+import { hostedRunReleased } from "./run-tracker.ts";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 
@@ -28,6 +29,10 @@ const STOP_ACK_TIMEOUT_MS = 10_000;
  * Stop the run's workload and wait (bounded) for the stop to complete.
  * Resolves `true` when the stop acknowledged within the timeout, `false` when
  * it failed or timed out (caller should force-finalize). Never rejects.
+ *
+ * A run whose loop this process hosts has no sandbox: its stop is the abort the
+ * caller already sent, acknowledged when the loop has released its session, its
+ * tool sources and its slot.
  */
 export async function stopWorkloadAndWait(
   runId: string,
@@ -38,8 +43,8 @@ export async function stopWorkloadAndWait(
     timer = setTimeout(() => resolve("timeout"), timeoutMs);
   });
   try {
-    const stop = getOrchestrator()
-      .stopByRunId(runId)
+    const hosted = hostedRunReleased(runId);
+    const stop = (hosted ?? getOrchestrator().stopByRunId(runId))
       .then(() => "stopped" as const)
       .catch((err) => {
         logger.warn("stopWorkloadAndWait: workload stop failed; will force-finalize", {
@@ -50,10 +55,12 @@ export async function stopWorkloadAndWait(
       });
     const outcome = await Promise.race([stop, timeout]);
     if (outcome === "timeout") {
-      logger.warn("stopWorkloadAndWait: workload stop did not ack in time; force-finalizing", {
-        runId,
-        timeoutMs,
-      });
+      logger.warn(
+        hosted
+          ? "stopWorkloadAndWait: hosted loop not released in time; force-finalizing"
+          : "stopWorkloadAndWait: workload stop did not ack in time; force-finalizing",
+        { runId, timeoutMs },
+      );
       // Leave the stop promise running in the background so a slow-but-eventual
       // stop still reclaims the workload; we just do not block finalize on it.
       void stop;

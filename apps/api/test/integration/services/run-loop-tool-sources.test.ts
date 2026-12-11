@@ -48,6 +48,9 @@ import {
   remoteIntegrationManifest,
 } from "../../helpers/integration-manifests.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
+import { sidecarToolNames } from "../../helpers/sidecar-tool-names.ts";
+import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import {
   startFakeMcpServer,
   type FakeMcpServer,
@@ -1127,5 +1130,128 @@ describe("run integration access", () => {
       refused = err;
     }
     expect((refused as ApiError).code).toBe("connection_not_in_run");
+  });
+});
+
+describe("exposed tool names, as the sidecar's host names them", () => {
+  // Real `@scope/name` ids, normalised as the sidecar does: none of them is a valid prefix as is.
+  const API = "@recette-r3/api-amont";
+  const NOTES = "@recette-r3/notes-mcp";
+  const PLATFORM = "@appstrate/platform";
+  const PLATFORM_SELECTION = ["log", "note", "pin", "recall_memory", "run_history"];
+  // Two ids whose normalised forms are cut to the same 20 characters.
+  const COLLIDE_ONE = "@recette-r3/collide-alpha-one";
+  const COLLIDE_TWO = "@recette-r3/collide-alpha-two";
+  const PROVIDER_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+  const NOTES_TOKEN = "tok-notes-SECRET";
+
+  let notes: FakeMcpServer;
+  let restoreSystem: () => void = () => {};
+  // The platform's own listing is the helper's, from its source.
+  const listed = { [NOTES]: ["search", "gros"] };
+
+  beforeAll(() => {
+    notes = startFakeMcpServer({ tools: ["search", "gros"], bearer: NOTES_TOKEN });
+  });
+  afterAll(() => notes.stop());
+  afterEach(() => restoreSystem());
+
+  const apiManifest = (name: string) =>
+    apiIntegrationManifest({
+      name,
+      apiCall: { authKey: "api_key" },
+      auths: { api_key: bearerApiKeyAuth(["https://api.example.test/**"]) },
+    });
+
+  /** Seeds the integrations and their connections; returns the run's specs from the real resolver. */
+  async function resolvedSpecs(opts: { apis: string[]; extraApiConnection?: boolean }) {
+    restoreSystem = await installRuntimeBoundSystemPackages();
+    const bindings: ResolvedConnectionMap = {};
+    const bind = (id: string, connection: string, label: string) => {
+      (bindings[id] ??= []).push({
+        connectionId: connection,
+        source: "member_pin",
+        label,
+        accountId: label,
+      });
+    };
+    for (const id of opts.apis) {
+      await seedProxyIntegration(ctx, apiManifest(id));
+      bind(id, await seedProxyConnection(ctx, id, "api_key", { token: TOKEN }), "acct-1");
+    }
+    if (opts.extraApiConnection) {
+      const id = opts.apis[0]!;
+      bind(id, await seedProxyConnection(ctx, id, "api_key", { token: TOKEN }, "acct-2"), "acct-2");
+    }
+    await seedProxyIntegration(
+      ctx,
+      remoteIntegrationManifest({
+        name: NOTES,
+        url: notes.url,
+        tools_policy: { search: {}, gros: {} },
+        auths: { api_key: bearerApiKeyAuth([`${notes.origin}/**`]) },
+      }),
+    );
+    bind(NOTES, await seedProxyConnection(ctx, NOTES, "api_key", { token: NOTES_TOKEN }), "acct-1");
+
+    const declared = [...opts.apis, NOTES, PLATFORM];
+    const { specs, dropped } = await resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: {
+        schema_version: "0.2",
+        type: "agent",
+        name: AGENT,
+        version: "1.0.0",
+        display_name: "Agent",
+        dependencies: { integrations: Object.fromEntries(declared.map((id) => [id, "^1.0.0"])) },
+        integrations_configuration: {
+          ...Object.fromEntries(opts.apis.map((id) => [id, { tools: ["api_call"] }])),
+          [NOTES]: { tools: ["search", "gros"] },
+          [PLATFORM]: { tools: PLATFORM_SELECTION },
+        },
+      },
+      resolvedConnections: bindings,
+    });
+    expect(dropped).toEqual([]);
+    await seedRunFor(declared);
+    host.resolvedConnections = bindings;
+    await db.update(runs).set({ resolvedConnections: bindings }).where(eq(runs.id, host.id));
+    return specs;
+  }
+
+  const exposed = async (specs: IntegrationSpawnSpec[]) => {
+    const { sources } = await open(specs);
+    expect(sources.bootReport.failed).toEqual([]);
+    await sources.close();
+    return [...sources.toolNames].sort();
+  };
+
+  it("exposes api_call, platform and remote MCP tools under the sidecar's names", async () => {
+    const specs = await resolvedSpecs({ apis: [API] });
+    // The resolver hands the raw package id as the namespace: nothing is normalised before.
+    expect(specs.map((s) => s.namespace).sort()).toEqual([API, PLATFORM, NOTES].sort());
+    const names = await exposed(specs);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual(await sidecarToolNames(specs, listed));
+  });
+
+  it("gives two ids that normalise alike distinct namespaces, stable and the sidecar's", async () => {
+    const specs = await resolvedSpecs({ apis: [COLLIDE_ONE, COLLIDE_TWO] });
+    const names = await exposed(specs);
+    const apiCalls = names.filter((name) => name.endsWith("__api_call"));
+    expect(new Set(apiCalls).size).toBe(2);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual(await sidecarToolNames(specs, listed));
+    // The same plan gets the same names on every open.
+    expect(await exposed(specs)).toEqual(names);
+  });
+
+  it("exposes one name per tool for an integration bound through several connections", async () => {
+    const specs = await resolvedSpecs({ apis: [API], extraApiConnection: true });
+    expect(specs.filter((s) => s.integrationId === API)).toHaveLength(2);
+    const names = await exposed(specs);
+    expect(names.every((name) => PROVIDER_NAME.test(name))).toBe(true);
+    expect(names).toEqual(await sidecarToolNames(specs, listed));
   });
 });

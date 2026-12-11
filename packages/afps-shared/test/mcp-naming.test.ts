@@ -6,6 +6,7 @@ import {
   integrationNamespaces,
   isValidMcpToolName,
   MCP_TOOL_NAME_MAX_LENGTH,
+  mcpNamespaceSlot,
   normaliseMcpToolBody,
 } from "../src/mcp-naming.ts";
 
@@ -72,4 +73,19 @@ it("keeps space namespaces stable under ordering, repeated binds and long collid
   expect([...integrationNamespaces([b, a, a, "@scope/plain"])]).toEqual([...names]);
   expect(names.get(a)).not.toBe(names.get(b));
   expect(integrationNamespaces([a]).get(a)).not.toBe(names.get(a));
+});
+
+describe("mcpNamespaceSlot", () => {
+  it("normalises an id, reuses its slot, and suffixes another id that normalises alike", () => {
+    const held = new Map<string, string>();
+    const take = (id: string) => {
+      const slot = mcpNamespaceSlot(id, held);
+      held.set(id, slot);
+      return slot;
+    };
+    expect(take("@recette-r3/collide-alpha-one")).toBe("recette_r3_collide_a");
+    expect(take("@recette-r3/collide-alpha-one")).toBe("recette_r3_collide_a");
+    expect(take("@recette-r3/collide-alpha-two")).toBe("recette_r3_collide_a_2");
+    expect(() => mcpNamespaceSlot("@-/-", held)).toThrow("empty after normalisation");
+  });
 });

@@ -32,11 +32,11 @@
 import { isMcpProtocolError } from "@appstrate/mcp-transport";
 import { assistantVisibleMcpResult } from "@appstrate/core/mcp-result";
 import {
-  allocateMcpToolNamespace,
   isValidToolName,
   normaliseMcpToolBody,
   normaliseMcpToolNamespace,
 } from "@appstrate/core/naming";
+import { mcpNamespaceSlot } from "@appstrate/afps-shared/mcp-naming";
 import type { IntegrationSpawnSpec, UnavailableTool } from "@appstrate/core/sidecar-types";
 import {
   CONNECTION_PARAM,
@@ -321,7 +321,10 @@ export class McpHost {
     }
     const normalisedNs = merging
       ? upstream.intoNamespace!
-      : (slot?.slot ?? this.allocateNamespace(baseNamespace));
+      : mcpNamespaceSlot(
+          upstream.namespace,
+          new Map([...this.namespaceSlots].map(([requested, held]) => [requested, held.slot])),
+        );
     if (slot) slot.labels.add(label);
     else if (!merging) {
       this.namespaceSlots.set(upstream.namespace, { slot: normalisedNs, labels: new Set([label]) });
@@ -620,16 +623,6 @@ export class McpHost {
       bySlot.set(slot, labels);
     }
     return bySlot;
-  }
-
-  /**
-   * Find a free namespace slot. The base slug is tried first; if it is
-   * already in use we suffix `_2`, `_3`, … until we find an unused slot.
-   * The chosen slot is what every subsequent index ({@link toolToNamespace},
-   * {@link namespaceSlots}) keys against.
-   */
-  private allocateNamespace(base: string): string {
-    return allocateMcpToolNamespace(base, this.allocatedNamespaces());
   }
 
   private allocatedNamespaces(): Set<string> {

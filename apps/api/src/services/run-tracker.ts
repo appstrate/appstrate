@@ -18,7 +18,7 @@ const inFlight = new Map<string, AbortController>();
  * remote host. Only this process can keep such a run alive, so only it may vouch for it: the
  * platform stop finalises these, and the shutdown gate lets their model calls through.
  */
-const hosted = new Set<string>();
+const hosted = new Map<string, Promise<void>>();
 
 export function trackRun(runId: string): AbortController {
   const controller = new AbortController();
@@ -30,12 +30,22 @@ export function untrackRun(runId: string): void {
   inFlight.delete(runId);
 }
 
-/** Records that this process hosts `runId`'s loop. Returns the idempotent unregister. */
+/**
+ * Records that this process hosts `runId`'s loop. Returns the idempotent unregister, called once
+ * the loop has released everything it held.
+ */
 export function registerHostedRun(runId: string): () => void {
-  hosted.add(runId);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  hosted.set(runId, promise);
   return () => {
-    hosted.delete(runId);
+    if (hosted.get(runId) === promise) hosted.delete(runId);
+    resolve();
   };
+}
+
+/** Settles once the loop of `runId` this process hosts is released; undefined when it hosts none. */
+export function hostedRunReleased(runId: string): Promise<void> | undefined {
+  return hosted.get(runId);
 }
 
 export function isHostedRun(runId: string): boolean {
@@ -43,7 +53,7 @@ export function isHostedRun(runId: string): boolean {
 }
 
 export function listHostedRuns(): string[] {
-  return [...hosted];
+  return [...hosted.keys()];
 }
 
 /** Aborts the run's signal in this process only, without asking the other instances. */
@@ -96,7 +106,9 @@ export async function initCancelSubscriber(): Promise<void> {
       await getPubSub()
     ).subscribe(CANCEL_CHANNEL, (runId: string) => {
       const controller = inFlight.get(runId);
-      if (controller) {
+      // The channel also hands this instance its own stop requests, already applied by
+      // `abortRun`: only a run still going here is stopped by another instance's request.
+      if (controller && !controller.signal.aborted) {
         logger.info("Aborting run on a cross-instance stop request", { runId });
         controller.abort();
       }

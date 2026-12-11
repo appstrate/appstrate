@@ -32,6 +32,65 @@ const asFetch = (call: Dispatch) =>
       input instanceof Request ? new Request(input, init) : new Request(String(input), init),
     )) as typeof fetch;
 
+/**
+ * A dispatch into this process that lets its caller go as a closed socket would: refused once
+ * aborted, rejected the moment the caller aborts while it waits, and the answer's body cancelled
+ * when the caller aborts before or while reading it. The handler is not interrupted: the run
+ * llm-proxy finishes its upstream call and meters it in full (its metering reads a branch of the
+ * upstream body of its own).
+ */
+const abortable =
+  (dispatch: Dispatch): Dispatch =>
+  (request) => {
+    const { signal } = request;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<Response>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      dispatch(request).then(
+        (response) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(releasedOnAbort(response, signal));
+        },
+        (err: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
+  };
+
+/** `response`, whose body is cancelled once `signal` aborts: nothing is buffered for nobody. */
+function releasedOnAbort(response: Response, signal: AbortSignal): Response {
+  const source = response.body;
+  if (!source) return response;
+  if (signal.aborted) {
+    void source.cancel(signal.reason).catch(() => {});
+    return response;
+  }
+  const reader = source.getReader();
+  const release = () => void reader.cancel(signal.reason).catch(() => {});
+  signal.addEventListener("abort", release, { once: true });
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (!done) return controller.enqueue(value);
+      signal.removeEventListener("abort", release);
+      if (signal.aborted) controller.error(signal.reason);
+      else controller.close();
+    },
+    cancel(reason) {
+      signal.removeEventListener("abort", release);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 const uncomposed: InProcessRunTransport = {
   platform: asFetch(() =>
     Promise.reject(new Error("In-process runs were handed no platform app at composition")),
@@ -47,7 +106,7 @@ export function setInProcessRunTransport(
 ): InProcessRunTransport {
   const previous = current;
   current = next
-    ? { platform: asFetch(next.platform), provider: asFetch(next.provider) }
+    ? { platform: asFetch(abortable(next.platform)), provider: asFetch(next.provider) }
     : uncomposed;
   return previous;
 }
