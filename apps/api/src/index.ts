@@ -12,6 +12,7 @@ import {
   probeUsercontentReachability,
 } from "./lib/boot.ts";
 import { createShutdownHandler } from "./lib/shutdown.ts";
+import { shutdownGate } from "./middleware/shutdown-gate.ts";
 import { isSpaceScopedPath, requireSpaceContext } from "./middleware/space-context.ts";
 import { requestId } from "./middleware/request-id.ts";
 import { accessLog } from "./middleware/access-log.ts";
@@ -68,7 +69,7 @@ import {
   getModuleAuthStrategies,
   registerModuleRoutes,
 } from "./lib/modules/module-loader.ts";
-import { ApiError, notFound } from "./lib/errors.ts";
+import { notFound } from "./lib/errors.ts";
 import { markFallback } from "./lib/route-requirements.ts";
 import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.ts";
 import { apiVersion } from "./middleware/api-version.ts";
@@ -184,29 +185,9 @@ app.get("/llms.txt", (c) => c.text(LLMS_TXT));
 // collides with the `/files` SPA page route below.
 app.route("/", createFilePreviewRouter());
 
-// Shutdown gate — reject new write requests during graceful shutdown
-let shuttingDown = false;
-
-// Every mutating method must be drained, not just POST — a PUT/PATCH/DELETE
-// arriving mid-shutdown would otherwise slip past the gate and race the
-// in-flight wait, leaving a half-applied write behind.
-const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const SHUTDOWN_RETRY_AFTER_SECONDS = 5;
-
-app.use("*", async (c, next) => {
-  if (shuttingDown && MUTATING_METHODS.has(c.req.method)) {
-    throw new ApiError({
-      status: 503,
-      code: "shutting_down",
-      title: "Service Unavailable",
-      detail: "Server is shutting down",
-      // Short on purpose: behind a load balancer the retry lands on a live
-      // replica (or this one's successor) within seconds, not after the drain.
-      retryAfter: SHUTDOWN_RETRY_AFTER_SECONDS,
-    });
-  }
-  return next();
-});
+// Shutdown gate — refuses new writes during graceful shutdown, keeps serving
+// the in-flight runs while they drain.
+app.use("*", shutdownGate());
 
 // Bootstrap-token redemption — registered BEFORE the
 // Better Auth catch-all so the more-specific path wins. This route owns
@@ -301,9 +282,7 @@ function buildAppConfigScript(): string {
 }
 
 // Graceful shutdown
-const shutdown = createShutdownHandler(() => {
-  shuttingDown = true;
-});
+const shutdown = createShutdownHandler();
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
