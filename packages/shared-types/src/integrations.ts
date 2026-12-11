@@ -298,15 +298,6 @@ export interface AdminPinValue {
   allow_additional_connections: boolean;
 }
 
-/** A space whose own admin pin replaces the organization's for an agent. */
-export interface OrgIntegrationPinOverride {
-  id: string;
-  name: string;
-  value: AdminPinValue;
-  /** The caller may delete the space's pin, returning the space to the organization's. */
-  can_reset: boolean;
-}
-
 /** A connection an organization pin may name: of the organization, shared with every team space. */
 export interface OrgPinnableConnection {
   id: string;
@@ -321,7 +312,8 @@ export interface OrgPinnableConnection {
 export interface OrgIntegrationPinView {
   connection_ids: string[] | null;
   allow_additional_connections: boolean;
-  overrides: OrgIntegrationPinOverride[];
+  /** The team spaces whose own admin pin replaces it; `can_reset`: the caller may delete it. */
+  overrides: { id: string; name: string; value: AdminPinValue; can_reset: boolean }[];
   connections: OrgPinnableConnection[];
 }
 

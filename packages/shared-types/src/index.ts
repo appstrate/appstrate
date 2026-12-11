@@ -57,7 +57,6 @@ export type {
   IntegrationPin,
   AdminPinValue,
   OrgIntegrationPin,
-  OrgIntegrationPinOverride,
   OrgIntegrationPinView,
   OrgPinnableConnection,
   IntegrationSummary,
