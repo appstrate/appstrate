@@ -142,8 +142,9 @@ test("a conversation that leaves the address's space while open follows to « To
     restricted: false,
   });
   expect(created.status(), await created.text()).toBe(201);
-  const session = (await created.json()) as SessionDto;
+  const session = (await created.json()) as SessionDto & { space_ids: string[] };
   expect(session.spaceId).toBeNull();
+  expect(session.space_ids).toEqual([]);
 
   // The turn acts in `there` only: one platform operation naming that space, then an answer.
   const answer = "Fichiers listés.";

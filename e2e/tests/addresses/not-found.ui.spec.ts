@@ -9,7 +9,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
-import { addressesOf, atPath, orgPath } from "../../helpers/addresses.ts";
+import { addressesOf, atPath } from "../../helpers/addresses.ts";
 
 const NOT_FOUND = "Cette page n'existe pas ici.";
 
@@ -41,27 +41,6 @@ test("every former address answers the bare not-found screen, at that address", 
     await expect(page.getByText(NOT_FOUND), path).toBeVisible();
     await expect(page, path).toHaveURL(atPath(path));
     await expect(switcher(page), path).toHaveCount(0);
-  }
-});
-
-test("an organization's former addresses answer not-found, at that address", async ({
-  authedPage: page,
-  browserCtx,
-}) => {
-  const slug = browserCtx.org.orgSlug;
-  // The chat lives in a Work scope (`/s/<all|space>/chat`); « Accès MCP » and the access grants
-  // are « Applications » (`me/apps`); « Mes connexions » is the account's (`/account/connections`).
-  const former = [
-    orgPath(slug, "chat"),
-    orgPath(slug, "chat/some-conversation"),
-    orgPath(slug, "me/mcp-access"),
-    orgPath(slug, "settings/access-grants"),
-    orgPath(slug, "me/connections"),
-  ];
-  for (const path of former) {
-    await page.goto(path);
-    await expect(page.getByText(NOT_FOUND), path).toBeVisible();
-    await expect(page, path).toHaveURL(atPath(path));
   }
 });
 
@@ -100,4 +79,22 @@ test("space settings under « Tous les espaces » are not found; the space's own
   await page.goto(at.spaceSettings("general"));
   await expect(switcher(page)).toBeVisible();
   await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
+});
+
+test("a space the reader cannot enter answers not-found, and the home does not reopen it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const at = addressesOf(browserCtx.org);
+  // No such space in the organization: nothing the reader could enter.
+  const unknown = "spc_00000000-0000-4000-8000-000000000000";
+  await page.goto(at.studio("agents", unknown));
+  await expect(page.getByText(NOT_FOUND)).toBeVisible();
+  await expect(page).toHaveURL(atPath(at.studio("agents", unknown)));
+
+  await page.goto(at.home());
+  await expect(page).not.toHaveURL(atPath(at.home()));
+  await expect(switcher(page)).toBeVisible();
+  await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
+  expect(page.url()).not.toContain(unknown);
 });

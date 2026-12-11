@@ -185,9 +185,9 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   await createAgent(apiClient, scope, name);
 
   await page.goto(at.studio(packageRest("agent", id)));
-  // The header's id line carries an icon link to the same sheet.
+  // The header's id is a chip leading to the same sheet.
   await expect(
-    page.getByRole("link", { name: "Voir dans le catalogue", exact: true }),
+    page.getByRole("link", { name: `Voir dans le catalogue : ${id}`, exact: true }),
   ).toHaveAttribute("href", at.packageSheet(id));
   await page.getByRole("link", { name: "Voir le package", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.packageSheet(id)));
@@ -202,7 +202,9 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   const { id: integration } = await createIntegration(apiClient, scope, `conn-${Date.now()}`);
   const integrationPage = at.studio(packageRest("integration", integration));
   await page.goto(integrationPage);
-  await page.getByRole("link", { name: "Voir dans le catalogue", exact: true }).click();
+  await page
+    .getByRole("link", { name: `Voir dans le catalogue : ${integration}`, exact: true })
+    .click();
   await expect(page).toHaveURL(atPath(at.packageSheet(integration)));
   await page.goto(integrationPage);
   await page.getByRole("tab", { name: "Connexions", exact: true }).click();

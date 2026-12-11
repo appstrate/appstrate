@@ -22,7 +22,7 @@ import {
   PREVIEW_STORAGE_KEY,
 } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
-import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
+import { accountPath, addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 
@@ -472,5 +472,41 @@ test.describe("View as role", () => {
     await expect(page.getByRole("heading", { name: "Utilisateurs" })).toBeVisible();
     await expect(invite).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Actions", exact: true })).toHaveCount(0);
+  });
+
+  test("survives a visit to the account's connections", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    const at = addressesOf(browserCtx.org);
+    // Seeded on the tab's first load only: what comes back afterwards is the app's own state.
+    await page.addInitScript(
+      ([key, value]) => {
+        if (sessionStorage.getItem("e2e:preview-seeded")) return;
+        sessionStorage.setItem("e2e:preview-seeded", "1");
+        localStorage.setItem(key, value);
+      },
+      [
+        PREVIEW_STORAGE_KEY,
+        JSON.stringify({
+          orgId: browserCtx.org.orgId,
+          orgRole: "member",
+          space: null,
+          returnSpaceId: null,
+        }),
+      ] as const,
+    );
+    await page.goto(at.studio("agents"));
+    await expect(banner(page)).toBeVisible();
+
+    await page.goto(accountPath("connections"));
+    await expect(
+      page.getByRole("navigation").getByRole("link", { name: "Mes connexions", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+
+    await page.goto(at.studio("agents"));
+    await expect(banner(page)).toBeVisible();
   });
 });

@@ -31,25 +31,23 @@ async function personalSpaceOf(
 }
 
 /**
- * A Découvrir card, by the package's display name: the innermost block holding
- * both its title and its add slot, « Ajouter » or « Ajouté » (cards carry no role of their own),
- * so the same locator holds before and after the click.
+ * A Découvrir card, by the package's display name: the innermost block holding both its title and
+ * its access control, « Gérer l'accès… » (cards carry no role of their own).
  */
 function catalogueCard(page: Page, displayName: string): Locator {
   return page
     .locator("div")
     .filter({ has: page.getByRole("link", { name: displayName, exact: true }) })
-    .filter({ hasText: /Ajout/ })
+    .filter({ has: page.getByRole("button", { name: /^Gérer l'accès…/ }) })
     .last();
 }
 
 // A GUEST in their own personal space holds no `<type>:activate` grant there, yet the server lets
 // the owner of a personal space activate (RBAC spec §3.6). The catalogue
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
-// an offered agent the guest deactivated can be added back from its Découvrir card. A personal
-// space is not a column of the read-only « Par espace » map: the card's « Ajouter » is the
-// activation door, and the switch of its personal row in the package sheet's « Accès » the
-// deactivation door.
+// an offered agent the guest deactivated can be switched on again from its Découvrir card. A
+// personal space is not a column of the read-only « Par espace » map: the switch of its personal
+// row in « Accès » (the card's « Gérer l'accès… », or the sheet's) is the door both ways.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
 test("a guest activates an offered agent again from the catalogue card", async ({
@@ -113,10 +111,15 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    // The catalogue acts in the last space worked in: the guest's own.
-    await card.getByRole("button", { name: "Ajouter à Mon espace", exact: true }).click();
+    // The card's « Accès » switches the guest's own space on.
+    await card.getByRole("button", { name: /^Gérer l'accès…/ }).click();
+    await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
+    await page.getByTestId("audience-submit").click();
     expect((await activated).status()).toBe(201);
-    await expect(card.getByText("Ajouté", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("audience-submit")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Gérer l'accès…/ })).toHaveAccessibleName(
+      /Activé dans au moins un espace/,
+    );
 
     // « Retour » leads back to the index visited before the add, which now lists it, no reload.
     await page.getByRole("link", { name: "Retour", exact: true }).click();
@@ -124,8 +127,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
     // Off again from the package's sheet (« Gérer l'accès… », its personal row's switch), and back on
-    // from the card. Deactivating keeps the placement: the card offers « Ajouter » again, and
-    // adding it back is another 201.
+    // from the card. Deactivating keeps the placement: switching it on again is another 201.
     await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
@@ -145,9 +147,11 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    await again.getByRole("button", { name: "Ajouter à Mon espace", exact: true }).click();
+    await again.getByRole("button", { name: /^Gérer l'accès…/ }).click();
+    await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
+    await page.getByTestId("audience-submit").click();
     expect((await reactivated).status()).toBe(201);
-    await expect(again.getByText("Ajouté", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   } finally {
     await page.context().close();
   }

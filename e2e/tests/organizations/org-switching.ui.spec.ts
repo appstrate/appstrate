@@ -219,4 +219,45 @@ test.describe("Org switching in UI", () => {
     await agents.waitForLoaded();
     await agents.expectAgentNotVisible(uniqueAgent);
   });
+
+  test("Back after switching organization shows the first organization's agents, never the second's", async ({
+    authedPage: page,
+    clientA,
+    clientB,
+    orgA,
+    orgB,
+  }) => {
+    const agentA = `back-a-${Date.now()}`;
+    const agentB = `back-b-${Date.now()}`;
+    await createAgent(clientA, `@${orgA.orgSlug}`, agentA);
+    await createAgent(clientB, `@${orgB.orgSlug}`, agentB);
+
+    const agents = new AgentsPage(page, orgA.orgSlug, orgA.defaultSpaceId);
+    await agents.goto();
+    await agents.expectAgentVisible(agentA);
+
+    const sidebar = new Sidebar(page);
+    await sidebar.clickOrg(orgB.orgName);
+    await expect(page).toHaveURL(underPath(addressesOf(orgB).home()));
+    await page.keyboard.press("Escape");
+    await sidebar.openStudio();
+    await page
+      .getByRole("link", { name: "Agents", exact: true })
+      .and(page.locator("[data-sidebar=menu-button]"))
+      .click();
+    await expect(page).toHaveURL(underPath(addressesOf(orgB).home()));
+    await agents.expectAgentVisible(agentB);
+
+    // Back through B's own entries until the address is A's again.
+    for (let step = 0; step < 5 && !page.url().includes(`/o/${orgA.orgSlug}/`); step++) {
+      await page.goBack();
+    }
+    await expect(page).toHaveURL(atPath(addressesOf(orgA).studio("agents")));
+    await agents.waitForLoaded();
+    await agents.expectAgentVisible(agentA);
+    await agents.expectAgentNotVisible(agentB);
+    await expect
+      .poll(() => sidebar.switcherButton.getAttribute("aria-label"))
+      .toContain(`actuel : ${orgA.orgName}`);
+  });
 });
