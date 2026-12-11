@@ -18,7 +18,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
   return page
     .locator("div")
     .filter({ has: page.getByRole("button", { name: displayName, exact: true }) })
-    .filter({ hasText: /Ajout/ })
+    .filter({ hasText: /Ajout|Gérer l'accès…/ })
     .last();
 }
 
@@ -76,9 +76,9 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
   try {
     await page.goto("/catalogue/agent");
     const card = catalogueCard(page, displayName);
-    // Owned by Alpha, added to Beta: « Gérer l'accès… » counts the team spaces beyond its owner.
+    // Running in Alpha and Beta: « Gérer l'accès… » is checked, with no count.
     const trigger = card.getByRole("button", { name: /^Gérer l'accès…/ });
-    await expect(trigger).toHaveAccessibleName(/\b1 espace d'équipe$/);
+    await expect(trigger).toHaveAccessibleName("Gérer l'accès… Activé dans au moins un espace");
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
     await expect(dialog).toBeVisible();
@@ -105,8 +105,8 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
     });
     expect(response.status()).toBe(200);
     await expect(dialog).toHaveCount(0);
-    // The count follows: Default is the second team space beyond its owner.
-    await expect(trigger).toHaveAccessibleName(/\b2 espaces d'équipe$/);
+    // One more space changes nothing on the button: still checked.
+    await expect(trigger).toHaveAccessibleName("Gérer l'accès… Activé dans au moins un espace");
   } finally {
     await context.close();
   }

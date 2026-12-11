@@ -2,22 +2,18 @@
 
 // « Accès » on the shared reach editor: the team spaces in three modes (its owner alone, the whole
 // organization, the chosen ones), each space with two controls: its checkbox is its access, its
-// switch whether the package runs there. A note under the name says what the controls cannot
-// (waiting for members, removed on save, locked, what an agent misses), the owner first: who edits
-// the package, and the link to the owner's members. The reader's personal space, which takes no
-// access, leads with its switch alone when the package is there.
+// switch whether the package runs there. Tags after the name, on its line, say what the space is
+// to it (owner, former owner, here), then what the controls cannot (waiting for members, removed on
+// save, locked, what an agent misses). The reader's personal space, which takes no access, leads
+// with its switch alone when the package is there.
 
-import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import type { PackageType } from "@appstrate/core/validation";
 import { Switch } from "@appstrate/ui/components/switch";
-import { HereBadge } from "../here-badge";
+import { HereBadge, SpaceTag } from "../here-badge";
 import { ReachEditor } from "../reach-editor";
 import type { SpaceListed } from "../space-name";
 import { spaceLabel } from "../../lib/space-label";
-import { homeOwnerKind } from "../../lib/package-owner";
-import { isOwnPersonalSpace } from "../../lib/own-personal-space";
 import { ACTIVATION_REFUSAL_KEY, type ActivationRefusal } from "../../lib/catalogue-gates";
 import {
   homeOnlyBlocked,
@@ -31,21 +27,11 @@ import type { ReachMode } from "../../lib/reach-axes";
 /** The home as the reader's listing draws it. */
 export type HomeListed = SpaceListed & { isDefault: boolean; access: "member" | "none" };
 
-const WHO_EDITS: Record<
-  ReturnType<typeof homeOwnerKind>,
-  (t: TFunction, type: PackageType) => string
-> = {
-  organization: (t, context) => t("packages.homeOrg", { context }),
-  team: (t, context) => t("packages.homeTeam", { context }),
-  personal: (t) => t("packages.homePersonal"),
-};
-
 export function AudienceReach({
   plan,
   type,
   home,
   personalSpace,
-  onManageMembers,
   disabled,
   offerEditable,
   hint,
@@ -56,12 +42,10 @@ export function AudienceReach({
   plan: Pick<AudiencePlan, "rows" | "chosen" | "offerShown" | "ownShown" | "byAccess" | "personal">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
-  /** Absent when the listing lacks the home: its row, if any, then says nothing of who edits. */
+  /** The owner as the listing draws it: a personal one not the reader's leads the list. */
   home?: HomeListed;
   /** The reader's own personal space as the listing draws it, for its row. */
   personalSpace?: SpaceListed;
-  /** Stands in the home space; absent when the reader cannot enter it. */
-  onManageMembers?: () => void;
   disabled?: boolean;
   /** The reader may change the offer. */
   offerEditable: boolean;
@@ -75,30 +59,19 @@ export function AudienceReach({
   onSwitch: (spaceId: string, active: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const kind = home && homeOwnerKind(home);
-  // A personal home that is not the reader's own gets no sentence: « yours » would be false.
-  const whoEdits =
-    kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
-  // A personal space takes no other member (`personal_space_has_no_members`).
-  const members = kind && kind !== "personal" && onManageMembers && (
-    <Link
-      to="/workspace-settings/members"
-      onClick={onManageMembers}
-      className="w-fit text-xs underline"
-    >
-      {t("packages.homeManageMembers", { context: type })}
-    </Link>
-  );
-  const refusalText = (refusal: ActivationRefusal | null) =>
-    refusal ? t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" }) : null;
+  // A note is a tag on the row's line: a refusal shows « Non modifiable », its sentence on hover.
+  const note = (text: string, title?: string) => <SpaceTag title={title}>{text}</SpaceTag>;
+  const refusalNote = (refusal: ActivationRefusal | null) =>
+    refusal ? note(t("reach.locked"), t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" })) : null;
   const noteOf = (row: AudienceSpaceRow) => {
-    if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
-    if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
-    if (row.previous) return t("audience.space.previousOwner");
+    if (row.after === "awaitingMembers") return note(t("audience.space.awaitingMembers"));
+    if (row.write === "remove" || (row.previous && !row.checked))
+      return note(t("audience.space.removedOnSave", { context: type }));
+    const missing = runs(row.after) ? hint?.(row.id) : null;
     return (
-      refusalText(row.refusal) ??
-      (row.checked ? refusalText(row.switchRefusal) : null) ??
-      (runs(row.after) ? (hint?.(row.id) ?? null) : null)
+      refusalNote(row.refusal) ??
+      (row.checked ? refusalNote(row.switchRefusal) : null) ??
+      (missing ? note(missing) : null)
     );
   };
   const switchOf = (space: { id: string }, name: string, active: boolean, verb: string | null) => (
@@ -113,7 +86,6 @@ export function AudienceReach({
   // A space the reader may not untick keeps the package beyond its owner.
   const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
   const own = plan.personal;
-  const ownRefusal = own && refusalText(own.switchRefusal);
   const ownRow = own &&
     personalSpace && {
       space: personalSpace,
@@ -121,12 +93,7 @@ export function AudienceReach({
       disabled: true,
       pinned: true,
       owner: own.home,
-      description: (
-        <>
-          {own.home && whoEdits && <span>{whoEdits}</span>}
-          {ownRefusal && <span>{ownRefusal}</span>}
-        </>
-      ),
+      marker: refusalNote(own.switchRefusal),
       action: switchOf(own, spaceLabel(personalSpace, t), own.active, own.switchVerb),
     };
   return (
@@ -162,25 +129,21 @@ export function AudienceReach({
             ? [ownRow]
             : // Another member's personal home is no team space: its row leads the list, read-only.
               home?.personal
-              ? [{ space: home, checked: true, disabled: true, owner: true, description: whoEdits }]
+              ? [{ space: home, checked: true, disabled: true, owner: true }]
               : []),
           ...plan.rows.map((row) => {
-            const note = noteOf(row);
+            const after = noteOf(row);
             return {
               space: row,
               checked: row.checked,
               disabled: !row.verb,
               owner: row.home,
-              pinned: row.previous,
-              marker: row.here && <HereBadge />,
-              description: row.home ? (
+              marker: (row.previous || row.here || after) && (
                 <>
-                  {whoEdits && <span>{whoEdits}</span>}
-                  {members}
-                  {note && <span>{note}</span>}
+                  {row.previous && <SpaceTag>{t("audience.space.previousOwner")}</SpaceTag>}
+                  {row.here && <HereBadge />}
+                  {after}
                 </>
-              ) : (
-                note
               ),
               action: plan.byAccess
                 ? switchOf(row, spaceLabel(row, t), row.active, row.switchVerb)
