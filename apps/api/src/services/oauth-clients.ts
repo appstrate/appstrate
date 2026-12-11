@@ -2301,7 +2301,7 @@ function unusableClient(clientRef: string, integrationId: string, authKey: strin
  * organization: it reaches every space). 400 when unknown or out of reach, 409 for an adopted
  * client no longer provided.
  */
-async function requireUsableClient(
+export async function requireUsableClient(
   scope: ClientListScope,
   integrationId: string,
   authKey: string,

@@ -315,10 +315,7 @@ function assertDelegatedReconnect(
   }
 }
 
-/**
- * The client minting or carrying the connection does not reach a space it would be minted, shared
- * or used in (`spaceIds`), or, with none, every team space to come that `unreached` names.
- */
+/** The client does not reach `spaceIds`, or with none, the team spaces to come `unreached` names. */
 function clientReachTooNarrow(
   clientRef: string,
   spaceIds: readonly string[],
@@ -1249,7 +1246,6 @@ export async function assertClientReaches(
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
 
-/** The spaces of `spaceIds` the org's client `clientRef` does not reach. */
 async function spacesOutsideReach(
   executor: DbOrTx,
   clientRef: string,
@@ -1260,13 +1256,11 @@ async function spacesOutsideReach(
   return [...new Set(spaceIds)].filter((id) => !reached.includes(id));
 }
 
-/** A connection a reconnect re-stamps, as {@link assertReconnectClient} judges it. */
 interface ReconnectedConnection extends UsedConnection {
   orgId: string;
   clientRef: string | null;
 }
 
-/** The connection `connectionId` of `scope`'s org, as a reconnect judges it; `null` for none. */
 async function loadReconnectedConnection(
   executor: DbOrTx,
   scope: SpaceScope,
@@ -1292,11 +1286,9 @@ async function loadReconnectedConnection(
   return row ?? null;
 }
 
-/** What a reconnect of a connection asks of its new OAuth client. */
+/** A reconnect's new client must reach `spaceIds`, and be on the team axis while `orgLevel` names the row. */
 export interface ReconnectClientNeeds {
-  /** The space it runs from and every space the connection is used in, which the client must reach. */
   spaceIds: string[];
-  /** The organization layer naming the connection, which then needs a client on the team axis. */
   orgLevel: ConnectionLock | null;
 }
 
@@ -1321,12 +1313,7 @@ export async function reconnectClientNeeds(
   return row && needsOf(executor, scope.spaceId, row);
 }
 
-/**
- * The team axis rule of {@link ReconnectClientNeeds} for a client of the org: while the
- * organization level names the connection, it must stay shared into every team space
- * (`sharedIntoEveryTeamSpace`, `connection-reach.ts`), future ones included, so its client needs
- * `all_team_spaces`.
- */
+/** The row named at the organization level stays `sharedIntoEveryTeamSpace`, so its client too. */
 export function meetsReconnectTeamAxis(
   needs: ReconnectClientNeeds,
   client: { allTeamSpaces: boolean },
@@ -1334,11 +1321,7 @@ export function meetsReconnectTeamAxis(
   return !needs.orgLevel || client.allTeamSpaces;
 }
 
-/**
- * The 409 `client_reach_too_narrow` a reconnect through `clientRef` failing `needs` answers: the
- * spaces it does not reach, or, for the team axis rule, none; `null` when it meets them. A ref
- * naming none of the org's own clients is bounded by neither.
- */
+/** 409 `client_reach_too_narrow` for a client of the org failing `needs`; `null` when it meets them. */
 async function reconnectRefusal(
   executor: DbOrTx,
   orgId: string,
@@ -1364,7 +1347,6 @@ async function reconnectRefusal(
   );
 }
 
-/** Refuse a reconnect of `row` from `spaceId` through `clientRef` with its {@link reconnectRefusal}. */
 async function assertReconnectClient(
   executor: DbOrTx,
   row: ReconnectedConnection,
@@ -1393,22 +1375,13 @@ export async function assertReconnectClientReach(
   if (row) await assertReconnectClient(db, row, scope.spaceId, clientRef);
 }
 
-/**
- * For a reconnect of `connectionId` without a client choice, whose default client is `defaultRef`:
- * the connection's current client of the org when the default would be refused
- * ({@link reconnectRefusal}) and the current one would not, so a caller who may not choose a client
- * keeps one; `null` otherwise.
- */
-export async function reconnectKeepsCurrentClient(
+/** The org's own client `connectionId` of `scope`'s org was minted through; `null` for none. */
+export async function connectionOwnClientRef(
   scope: SpaceScope,
   connectionId: string,
-  defaultRef: string | null,
 ): Promise<string | null> {
   const row = await loadReconnectedConnection(db, scope, connectionId);
-  if (!row || !ownClientRef(row.clientRef) || row.clientRef === defaultRef) return null;
-  const needs = await needsOf(db, scope.spaceId, row);
-  if (!(await reconnectRefusal(db, row.orgId, needs, defaultRef))) return null;
-  return (await reconnectRefusal(db, row.orgId, needs, row.clientRef)) ? null : row.clientRef;
+  return row && ownClientRef(row.clientRef) ? row.clientRef : null;
 }
 
 /** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */

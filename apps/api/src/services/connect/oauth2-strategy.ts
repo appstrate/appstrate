@@ -9,6 +9,7 @@
  */
 
 import { decodeJwtPayload } from "@appstrate/core/jwt";
+import { db } from "@appstrate/db/client";
 import {
   acquiresByConnectLogin,
   getAppstrateOAuthMeta,
@@ -30,8 +31,8 @@ import { buildIntegrationOAuthRefreshContext } from "../integration-token-refres
 import { integrationCallbackUrl } from "../../lib/integration-callback-url.ts";
 import {
   hasPerConnectionAuthServer,
-  isClientChoosable,
   toSupportedTokenEndpointAuthMethod,
+  usesRegisteredClient,
   type AfpsManifestAuth,
 } from "../integration-manifest-helpers.ts";
 import { resolveConnectionVariables, type ConnectionVariables } from "./connection-variables.ts";
@@ -47,11 +48,12 @@ import {
   getIntegrationConnectionCredentialFields,
   readIntegrationAuth,
   assertReconnectClientReach,
-  reconnectKeepsCurrentClient,
+  connectionOwnClientRef,
   saveIntegrationConnection,
   type IntegrationConnectionSummary,
 } from "../integration-connections.ts";
 import {
+  requireUsableClient,
   resolveClientChoice,
   resolveConnectClient,
   type IntegrationOAuthClientWithSecret,
@@ -299,10 +301,9 @@ function grantRefusal(err: unknown): unknown {
 }
 
 /**
- * The OAuth client of a connect: the caller's choice, else the space's default, except on a
- * reconnect the default would refuse while the connection's current client serves it
- * ({@link reconnectKeepsCurrentClient}): that one. A reconnect through a client that does not serve
- * the connection is refused before consent; the write asks again.
+ * The OAuth client of a connect: the caller's choice, else the space's default. A reconnect the
+ * default cannot serve (unresolvable, or refused by `assertReconnectClientReach`) goes through the
+ * connection's current client when that one serves it, else answers the default's refusal.
  */
 async function connectClientFor(
   ctx: ConnectContext,
@@ -322,24 +323,26 @@ async function connectClientFor(
       choice,
     );
     const client = resolveConnectClient(ctx.integrationId, ctx.authKey, manifest, auth, resolved);
+    if (ctx.target) await assertReconnectClientReach(ctx.scope, ctx.target.id, client.clientRef);
     return { resolved, client };
   };
-  let picked = await pick(explicitChoice);
-  if (!ctx.target) return picked;
-  if (!explicitChoice && isClientChoosable(manifest, auth)) {
-    const kept = await reconnectKeepsCurrentClient(
-      ctx.scope,
-      ctx.target.id,
-      picked.client.clientRef,
-    );
-    if (kept) {
-      picked = await pick(
-        await resolveClientChoice(ctx.scope, ctx.integrationId, ctx.authKey, manifest, auth, kept),
+  if (!ctx.target || explicitChoice || !usesRegisteredClient(manifest, auth)) {
+    return pick(explicitChoice);
+  }
+  try {
+    return await pick();
+  } catch (refusal) {
+    if (!(refusal instanceof ApiError)) throw refusal;
+    const current = await connectionOwnClientRef(ctx.scope, ctx.target.id);
+    if (!current) throw refusal;
+    try {
+      return await pick(
+        await requireUsableClient(ctx.scope, ctx.integrationId, ctx.authKey, current, db),
       );
+    } catch (err) {
+      throw err instanceof ApiError ? refusal : err;
     }
   }
-  await assertReconnectClientReach(ctx.scope, ctx.target.id, picked.client.clientRef);
-  return picked;
 }
 
 export class OAuth2Strategy implements IntegrationConnectStrategy {

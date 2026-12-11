@@ -14,6 +14,7 @@ import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
 import {
   integrationConnections,
+  integrationOauthClients,
   orgIntegrationDefaults,
   orgIntegrationPins,
   packages,
@@ -732,6 +733,36 @@ describe("an org-scoped row reconnects through an org client", () => {
       await seedSpaceDefaultClient();
       await reconnectFromOrigin(row.id);
       expect(await clientRefOf(row.id)).toBe(row.adoptionId);
+    });
+
+    it("keeps the row's current client when no client is chosen and the space has no default", async () => {
+      const row = await orgLevelRow(null);
+      await db
+        .update(integrationOauthClients)
+        .set({ isDefault: false })
+        .where(eq(integrationOauthClients.id, row.adoptionId));
+      await seedOAuthClient({
+        orgId: ctx.orgId,
+        integrationId: INTEGRATION,
+        authKey: "google",
+        clientId: "second-client",
+      });
+      await reconnectFromOrigin(row.id);
+      expect(await clientRefOf(row.id)).toBe(row.adoptionId);
+    });
+
+    it("answers the default's refusal when the row's current client would be refused too", async () => {
+      const row = await orgLevelRow("pin");
+      // Off the team axis too: a state the access doors refuse to reach.
+      await db
+        .update(integrationOauthClients)
+        .set({ allTeamSpaces: false, isDefault: false })
+        .where(eq(integrationOauthClients.id, row.adoptionId));
+      const spaceClient = await seedSpaceDefaultClient();
+      const problem = await expectProblem(await kickoffReconnect(row.id), 409, {
+        code: "client_reach_too_narrow",
+      });
+      expect(problem.detail).toContain(spaceClient);
     });
 
     it("lists for the reconnect only the clients it accepts: off the team axis only when nothing at the organization level names the row", async () => {
