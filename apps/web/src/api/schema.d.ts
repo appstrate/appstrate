@@ -7517,6 +7517,13 @@ export interface components {
             name: string;
             /** @description Description from the package draft manifest; empty string when not provided. */
             description: string;
+            /** @description An integration's logo: its draft manifest `icon`, read as written (an Iconify id or an image URL, as the integration index rows carry it), `null` when it declares none. Always `null` for an agent or a skill: an agent's identity (icon and colour) is the agent index's, a skill is drawn by its type. */
+            icon: string | null;
+            /**
+             * @description An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.
+             * @enum {string|null}
+             */
+            source_kind: "local" | "remote" | "none" | null;
             /** @description Space (`spc_…`) whose `<type>:write` authorizes editing, publishing, renaming and deleting this package — emitted ONLY when the caller reaches that space. `null` means the home is not a space this caller can see: a colleague's personal space, for instance, which is readable through a placement but never nameable, or a system package, which the platform ships into every space instead of housing in one. Use `home_writable` rather than inferring authority from this field. Other spaces the package is placed in consume it and never gain write authority. */
             home_space_id: string | null;
             /** @description Whether THIS caller holds the package type's `write` in its home space — the exact predicate the write routes enforce (`PUT`, publish, restore, rename, move). `false` on a package the caller may read but not author, including one whose `home_space_id` is withheld. It does NOT answer for `DELETE`, which enforces `<type>:delete`: read `home_deletable` for that. */
@@ -18525,6 +18532,8 @@ export interface operations {
                      *             "source": "local",
                      *             "name": "Inbox Triage",
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
+                     *             "icon": null,
+                     *             "source_kind": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -18577,6 +18586,8 @@ export interface operations {
                      *             "source": "system",
                      *             "name": "Gmail",
                      *             "description": "Google Mail OAuth integration.",
+                     *             "icon": "logos:google-gmail",
+                     *             "source_kind": "none",
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -32894,6 +32905,8 @@ export interface operations {
                      *             "source": "local",
                      *             "name": "Inbox Triage",
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
+                     *             "icon": null,
+                     *             "source_kind": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -32946,6 +32959,8 @@ export interface operations {
                      *             "source": "system",
                      *             "name": "Gmail",
                      *             "description": "Google Mail OAuth integration.",
+                     *             "icon": "logos:google-gmail",
+                     *             "source_kind": "none",
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,

@@ -21,6 +21,8 @@ function integration(
     source: "local",
     name: id.split("/").pop() ?? id,
     description: "",
+    icon: null,
+    source_kind: "none",
     home_space_id: "spc_home",
     home_writable: true,
     home_deletable: true,

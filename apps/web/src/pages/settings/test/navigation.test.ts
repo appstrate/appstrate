@@ -20,7 +20,7 @@ import {
 
 type Features = Record<string, boolean>;
 
-const ALL_FEATURES: Features = { oidc: true, billing: true, webhooks: true };
+const ALL_FEATURES: Features = { oidc: true, mcp: true, billing: true, webhooks: true };
 const NO_FEATURES: Features = {};
 
 const ADDRESS = { org: "acme", space: "spc_a" };
@@ -160,21 +160,23 @@ describe("« Moi ici » entries", () => {
   /** A team-space operator and viewer. */
   const OPERATOR = ["agents:read", "agents:run", "runs:read", "files:read", "schedules:read"];
   const VIEWER = ["agents:read", "runs:read", "files:read", "schedules:read"];
-  const meDestinations = (granted: string[], inPersonalSpace = false) =>
-    sectionsFor(NO_FEATURES, granted, inPersonalSpace, ["me"]).flatMap((section) =>
+  const meDestinations = (granted: string[], inPersonalSpace = false, features = ALL_FEATURES) =>
+    sectionsFor(features, granted, inPersonalSpace, ["me"]).flatMap((section) =>
       section.items.map((item) => item.to),
     );
 
-  it("lists access, connections and apps to every member, whatever their role in the space", () => {
+  it("lists access and apps to every member, whatever their role in the space", () => {
     for (const granted of [[], GUEST, OPERATOR, VIEWER, SPACE_ADMIN]) {
       for (const inPersonalSpace of [false, true]) {
-        expect(meDestinations(granted, inPersonalSpace)).toEqual([
-          `${ME}/access`,
-          `${ME}/connections`,
-          `${ME}/apps`,
-        ]);
+        expect(meDestinations(granted, inPersonalSpace)).toEqual([`${ME}/access`, `${ME}/apps`]);
       }
     }
+  });
+
+  it("lists apps while the oidc or the mcp module loads, which fill the page", () => {
+    expect(meDestinations([], false, NO_FEATURES)).toEqual([`${ME}/access`]);
+    expect(meDestinations([], false, { oidc: true })).toContain(`${ME}/apps`);
+    expect(meDestinations([], false, { mcp: true })).toContain(`${ME}/apps`);
   });
 
   it("lists the caller's model keys only where their route opens", () => {
@@ -279,7 +281,12 @@ describe("settings index", () => {
 });
 
 describe("account section (/account)", () => {
-  const OWN_ACCOUNT_PAGES = ["/account/general", "/account/appearance", "/account/security"];
+  const OWN_ACCOUNT_PAGES = [
+    "/account/general",
+    "/account/appearance",
+    "/account/security",
+    "/account/connections",
+  ];
   const accountSections = (features: Features) => sectionsFor(features, [], false, ["account"]);
 
   it("is built for a caller with no organization or space permission", () => {

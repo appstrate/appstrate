@@ -37,6 +37,14 @@ describe("leavesEditor on an agent's Définition", () => {
     expect(leaves(definition, "/o/acme/catalogue/agent")).toBe(true);
   });
 
+  // Définition and Fichiers each stage a draft of the manifest; neither stays mounted while the
+  // other is open, so leaving one with unsaved edits asks first and two drafts never coexist.
+  it("stops a switch between Définition and Fichiers, both ways", () => {
+    const files = `${SHEET}?file=manifest.json#files`;
+    expect(leaves(definition, files)).toBe(true);
+    expect(leavesEditor(url(files), url(definition), () => "")).toBe(true);
+  });
+
   it("lets the definition editor move between its own sections", () => {
     expect(leaves(definition, definitionHref("skills"))).toBe(false);
   });

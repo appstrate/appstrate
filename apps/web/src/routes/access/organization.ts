@@ -11,9 +11,6 @@ import type { RouteAccess } from "./types";
 // Graded inside: `/api/library` is organization-wide and the server grades it to the spaces where
 // the caller holds `spaces:read` (the floor).
 const CATALOGUE: RouteAccess = { anyOf: ["spaces:read"], operations: ["getLibrary"] };
-const OWN_ACCOUNT_HERE: RouteAccess = {
-  open: "the caller's own account in this organization; no org or space permission",
-};
 
 export const ORGANIZATION_ROUTES = {
   "/o/:org/catalogue": CATALOGUE,
@@ -51,9 +48,13 @@ export const ORGANIZATION_ROUTES = {
   "/o/:org/me/access": {
     open: "the caller's own role in the organization and in each space they can enter; no org or space permission",
   },
-  "/o/:org/me/connections": OWN_ACCOUNT_HERE,
-  // The org-wide list of the page is mounted for `access-grants:read` only, inside.
-  "/o/:org/me/apps": OWN_ACCOUNT_HERE,
+  // Its grant lists are the oidc module's, its connection instructions the mcp module's: with
+  // neither loaded the page has nothing to show. The org-wide list is mounted for
+  // `access-grants:read` only, inside.
+  "/o/:org/me/apps": {
+    anyFeature: ["oidc", "mcp"],
+    open: "the caller's own account in this organization; no org or space permission",
+  },
   // Its one read is the list, guarded read|connect; a personal credential's actions need `connect`.
   "/o/:org/me/models": {
     anyOf: ["model-provider-credentials:read", "model-provider-credentials:connect"],

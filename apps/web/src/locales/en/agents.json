@@ -667,7 +667,6 @@
   "editor.fieldStep": "Step",
   "editor.jsonErrorStructure": "JSON must contain \"manifest\" (object) and \"prompt\" (string).",
   "editor.jsonInvalid": "Invalid JSON: check the syntax.",
-  "editor.jsonApply": "Apply to form",
   "log.copyLogs": "Copy logs",
   "log.search": "Search execution log…",
   "log.filterLevel": "Level",

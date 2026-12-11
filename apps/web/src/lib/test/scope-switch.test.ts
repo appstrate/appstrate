@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { conversationInScope, spaceSwitchTarget } from "../scope-switch.ts";
+import { chatScopeOutcome, conversationInScope, spaceSwitchTarget } from "../scope-switch.ts";
 
 const at = (pathname: string, search = "", hash = "") => ({ pathname, search, hash });
 
@@ -88,5 +88,20 @@ describe("conversationInScope", () => {
     expect(conversationInScope(["spc_1", "spc_2"], "spc_2")).toBe(true);
     expect(conversationInScope([], "spc_2")).toBe(true);
     expect(conversationInScope(["spc_1"], "spc_2")).toBe(false);
+  });
+});
+
+describe("chatScopeOutcome", () => {
+  it("shows a conversation in scope, seen or not", () => {
+    expect(chatScopeOutcome({ inScope: true, seenInScope: false })).toBe("show");
+    expect(chatScopeOutcome({ inScope: true, seenInScope: true })).toBe("show");
+  });
+
+  it("answers not-found for one first met outside the scope", () => {
+    expect(chatScopeOutcome({ inScope: false, seenInScope: false })).toBe("notFound");
+  });
+
+  it("follows one that left the scope while open to « Tous les espaces »", () => {
+    expect(chatScopeOutcome({ inScope: false, seenInScope: true })).toBe("toAll");
   });
 });

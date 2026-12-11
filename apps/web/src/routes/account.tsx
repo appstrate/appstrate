@@ -30,6 +30,10 @@ const PreferencesSecurityPage = lazyPage(
   () => import("../pages/preferences/security"),
   "PreferencesSecurityPage",
 );
+const PreferencesConnectionsPage = lazyPage(
+  () => import("../pages/preferences/connections"),
+  "PreferencesConnectionsPage",
+);
 const PreferencesDevicesPage = lazyPage(
   () => import("../pages/preferences/devices"),
   "PreferencesDevicesPage",
@@ -41,6 +45,10 @@ const PAGES: Record<AccountPath, { page: ReactNode; skeleton: ReactNode }> = {
   "/account/general": { page: <PreferencesGeneralPage />, skeleton: <SettingsSkeleton /> },
   "/account/appearance": { page: <PreferencesAppearancePage />, skeleton: <SettingsSkeleton /> },
   "/account/security": { page: <PreferencesSecurityPage />, skeleton: <SettingsSkeleton /> },
+  "/account/connections": {
+    page: <PreferencesConnectionsPage />,
+    skeleton: <SettingsSkeleton />,
+  },
   "/account/devices": {
     page: <PreferencesDevicesPage />,
     skeleton: <SettingsTableSkeleton intro="hint" groups={2} />,

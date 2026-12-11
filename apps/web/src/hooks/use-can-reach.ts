@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
+import { useStore } from "zustand";
 import { usePermissions, useRowSpaceGrants } from "./use-permissions";
 import { useAppConfig } from "./use-app-config";
 import { useOverviewMode } from "./use-overview-mode";
-import { useSpaces } from "./use-spaces";
+import { useSpaces, useSpacesByOrg } from "./use-spaces";
+import { useOrg } from "./use-org";
+import { useViewer } from "./use-viewer";
 import { useCurrentSpaceId, useSpaceLink } from "./use-current-space";
 import { useAddress, useChatPath, useStudioPath, useStudioScope } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import { ALL_SPACES, isSpaceId, readAddress } from "../lib/addresses";
+import { ALL_SPACES, isSpaceId, readAddress, studioPath, type StudioRest } from "../lib/addresses";
+import { lastOpenedOrg } from "../lib/onboarding-entry";
+import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 import { homeOf, type Home } from "../lib/home-route";
 import {
   grantedInSomeActingSpace,
   isSpaceEnterable,
+  opensInScope,
   spacesWhere,
   spanningRouteVerdict,
 } from "../lib/space-lists";
@@ -149,4 +155,28 @@ export function useHome(): { kind: Home; to: string | null } {
       : reachable && (!studio || grantedInSomeActingSpace(spaces, "chat:write"));
   const kind = homeOf({ ready, studio, chat });
   return { kind, to: kind === "chat" ? toChat : kind === "studio" ? toStudio : null };
+}
+
+/**
+ * A Studio page for a page whose address names no organization (the Account frame), by the home's
+ * rule (`RootRedirect`, `useHome`): the organization the reader opened last, else their first, in
+ * its last scope, « Tous les espaces » when none or when that space can no longer be entered.
+ * `null` until that organization's space listing answers, and where the page does not open for
+ * the reader there (`opensInScope`).
+ */
+export function useLastOrgStudioPath(rest: StudioRest): string | null {
+  const { orgs } = useOrg();
+  const viewer = useViewer();
+  const lastOrgId = useStore(scopeMemoryStore, (s) => s.lastOrgId);
+  const org = lastOpenedOrg(orgs, lastOrgId);
+  const last = useStore(scopeMemoryStore, (s) =>
+    viewer && org ? lastScopeOf(s, viewer.id, org.id) : null,
+  );
+  const spaces = useSpacesByOrg(org ? [org.id] : []).get(org?.id ?? "");
+  if (!org || !spaces) return null;
+  const space =
+    isSpaceId(last) && spaces.some((s) => s.id === last && isSpaceEnterable(s)) ? last : ALL_SPACES;
+  const target = studioPath({ org: org.slug, space }, rest);
+  const route = routeOf(target);
+  return route && opensInScope(route, spaces, space === ALL_SPACES ? null : space) ? target : null;
 }

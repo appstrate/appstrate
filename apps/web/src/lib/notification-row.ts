@@ -3,8 +3,8 @@
 import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
 import {
+  accountPath,
   notificationRest,
-  orgPath,
   packageRest,
   runRest,
   studioPath,
@@ -43,8 +43,8 @@ export function notificationRow(
   t: TFunction<["common", "agents"]>,
   scope: StudioScope,
 ): NotificationRow {
-  // The caller's own connections, where a dead one is reconnected.
-  const reconnectPath = orgPath(scope.org, "me/connections");
+  // The caller's own connections, in every organization, where a dead one is reconnected.
+  const reconnectPath = accountPath("connections");
   const date = formatDateField(notification.createdAt);
   if (notification.type === "credential_needs_reconnection") {
     // The owner's own connections: where a dead connection is reconnected.

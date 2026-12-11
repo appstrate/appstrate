@@ -44,7 +44,7 @@ export interface StudioScope {
   space: StudioSpace;
 }
 
-export type AccountSection = "general" | "appearance" | "security" | "devices";
+export type AccountSection = "general" | "appearance" | "security" | "connections" | "devices";
 
 /**
  * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
@@ -59,7 +59,7 @@ export type OrgSettingsSection =
  * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
  * @typeContract
  */
-export type OrgMeSection = "access" | "connections" | "apps" | "models";
+export type OrgMeSection = "access" | "apps" | "models";
 
 /**
  * Named only as an arm of `StudioRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).

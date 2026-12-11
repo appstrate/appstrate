@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { $api } from "../api/client";
@@ -27,6 +27,27 @@ export function useSpaces(enabled = true) {
     select: (e) => e.data,
   });
 }
+
+/**
+ * The space listing of each organization of `orgIds`, by organization id, each read with its own
+ * `X-Org-Id` (under the key `useSpaces` reads there): for a page whose address names no
+ * organization and whose rows belong to several. `undefined` for a listing not answered yet.
+ */
+export function useSpacesByOrg(
+  orgIds: readonly string[],
+): ReadonlyMap<string, SpaceListing | undefined> {
+  return useQueries({
+    queries: orgIds.map((orgId) =>
+      $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId)), {
+        select: (e) => e.data,
+      }),
+    ),
+    combine: (results) => new Map(orgIds.map((orgId, i) => [orgId, results[i]?.data])),
+  });
+}
+
+/** One organization's space listing, as `useSpaces` selects it. */
+export type SpaceListing = NonNullable<ReturnType<typeof useSpaces>["data"]>;
 
 /**
  * The caller's personal space id (« Mon espace »): `null` until the listing answers, and when it

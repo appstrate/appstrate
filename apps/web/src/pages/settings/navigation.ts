@@ -82,7 +82,6 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
   // What concerns the reader in this organization; open to every member, its first entry too.
   me: [
     ["/o/:org/me/access", IdCard, "myAccess.tabTitle"],
-    ["/o/:org/me/connections", Plug, "connections.myConnections"],
     ["/o/:org/me/apps", Blocks, "orgSettings.tabApps"],
     ["/o/:org/me/models", KeyRound, "preferences.tabModels"],
   ],
@@ -99,6 +98,7 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
     ["/account/general", User, "orgSettings.tabGeneral"],
     ["/account/appearance", Palette, "preferences.tabAppearance"],
     ["/account/security", Shield, "preferences.tabSecurity"],
+    ["/account/connections", Plug, "connections.myConnections"],
     ["/account/devices", Laptop, "preferences.tabDevices"],
   ],
 };

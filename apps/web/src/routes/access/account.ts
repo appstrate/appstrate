@@ -14,5 +14,7 @@ export const ACCOUNT_ROUTES = {
   "/account/general": OWN_ACCOUNT,
   "/account/appearance": OWN_ACCOUNT,
   "/account/security": OWN_ACCOUNT,
+  // Every connection the reader owns, across all their organizations (`GET /api/me/connections`).
+  "/account/connections": OWN_ACCOUNT,
   "/account/devices": { ...OWN_ACCOUNT, feature: "oidc" },
 } as const satisfies Record<string, RouteAccess>;

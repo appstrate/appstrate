@@ -71,10 +71,6 @@ const OrgSettingsMyAccessPage = lazyPage(
   () => import("../pages/org-settings/my-access"),
   "OrgSettingsMyAccessPage",
 );
-const PreferencesConnectionsPage = lazyPage(
-  () => import("../pages/preferences/connections"),
-  "PreferencesConnectionsPage",
-);
 const PreferencesAppsPage = lazyPage(
   () => import("../pages/preferences/apps"),
   "PreferencesAppsPage",
@@ -112,7 +108,6 @@ const SETTINGS: Record<SettingsPath, Entry> = {
 
 const ME: Record<MePath, Entry> = {
   "/o/:org/me/access": { page: <OrgSettingsMyAccessPage />, skeleton: <MyAccessSkeleton /> },
-  "/o/:org/me/connections": { page: <PreferencesConnectionsPage />, skeleton: fields },
   "/o/:org/me/apps": { page: <PreferencesAppsPage />, skeleton: <AppsPageSkeleton /> },
   "/o/:org/me/models": {
     page: <PreferencesModelsPage />,

@@ -10,6 +10,8 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     source: "local",
     name: "Notes",
     description: "",
+    icon: null,
+    source_kind: null,
     home_space_id: "spc_a",
     home_writable: true,
     home_deletable: true,

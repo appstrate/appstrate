@@ -3589,6 +3589,8 @@ export const schemas = {
         "source",
         "name",
         "description",
+        "icon",
+        "source_kind",
         "home_space_id",
         "home_writable",
         "home_deletable",
@@ -3616,6 +3618,17 @@ export const schemas = {
           type: "string",
           description:
             "Description from the package draft manifest; empty string when not provided.",
+        },
+        icon: {
+          type: ["string", "null"],
+          description:
+            "An integration's logo: its draft manifest `icon`, read as written (an Iconify id or an image URL, as the integration index rows carry it), `null` when it declares none. Always `null` for an agent or a skill: an agent's identity (icon and colour) is the agent index's, a skill is drawn by its type.",
+        },
+        source_kind: {
+          type: ["string", "null"],
+          enum: ["local", "remote", "none", null],
+          description:
+            "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
         },
         ...LIBRARY_HOME_PROPERTIES,
         access: {

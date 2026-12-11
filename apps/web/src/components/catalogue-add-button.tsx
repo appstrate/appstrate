@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The deed and state of a Découvrir card: add the package to the catalogue's space (a split button
-// with the choice of space, as « Lancer dans… » is), or say it is added; with no space to add to,
-// « Gérer l'accès… » with a check when it runs in a space.
+// The deed and state of a Découvrir card, drawn in the card's footer row: add the package to the
+// catalogue's space (a split button with the choice of space, as « Lancer dans… » is), or say it is
+// added; with no space to add to, « Gérer l'accès… » with a check when it runs in a space.
 
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
@@ -10,6 +10,7 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { spaceLabel } from "../lib/space-label";
+import type { AddState } from "../lib/catalogue-add";
 import { SpacePicker } from "./page-space-picker";
 
 /** The button's height and type: the state takes the same, so a card does not jump on a click. */
@@ -23,12 +24,6 @@ function Added({ label }: { label: string }) {
     </Badge>
   );
 }
-
-type AddState =
-  /** With a space to add to: it runs there, the reader may add it there, or neither. */
-  | { space: "added" | "addable" | null }
-  /** With none: whether it runs in at least one space the reader sees, theirs included. */
-  | { active: boolean };
 
 /** The catalogue's space and the choice of another: the picker half of the split button. */
 export interface AddSpaces {
@@ -58,15 +53,24 @@ export function CatalogueAddButton({
     if (state.space === "added") return <Added label={t("catalogue.added")} />;
     if (state.space === null) return null;
     const name = into?.space ? spaceLabel(into.space, t) : undefined;
+    // A long space name shortens the label, never the card's footer row it sits in.
     const add = (
-      <Button size="sm" variant="outline" className={SLOT} disabled={busy} onClick={onAdd}>
+      <Button
+        size="sm"
+        variant="outline"
+        className={`${SLOT} min-w-0`}
+        disabled={busy}
+        onClick={onAdd}
+      >
         <Plus aria-hidden />
-        {name ? t("catalogue.addTo", { space: name }) : t("common:btn.add")}
+        <span className="truncate">
+          {name ? t("catalogue.addTo", { space: name }) : t("common:btn.add")}
+        </span>
       </Button>
     );
     if (!into) return add;
     return (
-      <ButtonGroup seamless>
+      <ButtonGroup seamless className="max-w-full min-w-0">
         {add}
         <SpacePicker
           spaces={into.spaces}

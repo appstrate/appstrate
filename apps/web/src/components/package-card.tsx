@@ -26,9 +26,11 @@ import { usePackagePagePath } from "../hooks/use-scope";
 /**
  * A package as a card, the same on every surface (the dashboard, the index
  * pages, the catalogue): its tile, name and description, its badges top right,
- * its keywords and an optional footer. The card is ONE link, its title's,
+ * its keywords and an optional footer row. The card is ONE link, its title's,
  * stretched over the surface (`after:absolute after:inset-0`); what acts on
- * its own (run, the state control, the footer) is raised above it.
+ * its own (run, the footer) is raised above it. A deed wider than an icon (the
+ * catalogue's « Ajouter à … ») goes in the footer row, never beside the title:
+ * there it would take the width the name and the description need.
  */
 const KEYWORD_PILL = "bg-background text-muted-foreground shrink-0 px-2 text-[0.7rem] font-normal";
 
@@ -52,7 +54,6 @@ export function PackageCard({
   logo,
   integrations,
   inactiveIntegrations,
-  status,
   meta,
   showSpace = false,
   showRun = true,
@@ -181,9 +182,6 @@ export function PackageCard({
             </div>
           )}
         </div>
-        {/* Its own column, top-aligned with the title, the way a store's "+"
-            sits: the text wraps before it instead of running underneath. */}
-        {status && <div className="relative z-10 shrink-0 self-start">{status}</div>}
       </div>
       {keywords?.length || (type !== "agent" && (usedByAgents ?? 0) > 0) ? (
         <div className="no-scrollbar scroll-fade-x relative z-10 mt-2 flex w-full gap-1 overflow-x-auto">
@@ -216,7 +214,7 @@ export function PackageCard({
 /**
  * `PackageCard` while its collection loads, at its fullest: two lines of
  * description, a version, keywords — and, when `runnable`, the run button that
- * makes the title row `size-7` tall.
+ * makes the title row `size-7` tall; with `action`, the footer row and its button.
  */
 export function PackageCardSkeleton({
   runnable = false,
@@ -224,8 +222,11 @@ export function PackageCardSkeleton({
   spaceName = false,
   keywords = true,
   integrations = false,
+  action = false,
 }: {
   runnable?: boolean;
+  /** The footer row's button, at the card's end (the catalogue's « Ajouter »). */
+  action?: boolean;
   /** The stack of an agent's integration logos beside the version. */
   integrations?: boolean;
   /** The card names its space beside the version (a list spanning spaces). */
@@ -259,6 +260,14 @@ export function PackageCardSkeleton({
             <SkeletonBadge key={width} className={cn(KEYWORD_PILL, width)} />
           ))}
         </div>
+      )}
+      {action && (
+        <>
+          <div className="min-h-3" aria-hidden />
+          <div className="border-border mt-auto flex min-h-8 items-center justify-end border-t pt-3">
+            <Skeleton className="h-7 w-40 rounded-md" />
+          </div>
+        </>
       )}
     </Card>
   );

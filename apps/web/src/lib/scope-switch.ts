@@ -29,6 +29,25 @@ export function conversationInScope(spaceIds: readonly string[], space: StudioSp
   return space === ALL_SPACES || spaceIds.length === 0 || spaceIds.includes(space);
 }
 
+/** What the chat page does with its open conversation in the address's scope. */
+export type ChatScopeOutcome = "show" | "notFound" | "toAll";
+
+/**
+ * A conversation in scope shows. Out of it, one the page already showed in this scope (it left
+ * during the session: a turn touched other spaces only) follows to « Tous les espaces », so it
+ * never turns into not-found under the reader's eyes; one first met outside it is not found.
+ */
+export function chatScopeOutcome({
+  inScope,
+  seenInScope,
+}: {
+  inScope: boolean;
+  seenInScope: boolean;
+}): ChatScopeOutcome {
+  if (inScope) return "show";
+  return seenInScope ? "toAll" : "notFound";
+}
+
 /**
  * `conversationSpaces`: the spaces the open conversation touched, when the page opens one and they
  * are known; unknown, it is not kept in another space.

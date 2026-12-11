@@ -37,11 +37,10 @@ import {
   useStudioPath,
   useStudioSpace,
 } from "../../hooks/use-scope";
-import { runRest } from "../../lib/addresses";
+import { ALL_SPACES, runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
-import { conversationInScope } from "../../lib/scope-switch";
 import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
 import { useUploadInSpace } from "../../hooks/use-upload";
@@ -57,6 +56,7 @@ import { ConversationContextToggle, ConversationSidebar } from "./conversation-s
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { renderSpaces } from "./render-spaces";
+import { useConversationScope } from "./use-conversation-scope";
 import {
   useChatActingSpaceIds,
   useChatCan,
@@ -123,23 +123,34 @@ export function ChatModulePage() {
   );
   const contextViews = useConversationContextViews(selectContextTab);
   const initialComposerDraft = readChatComposerDraft(location.state);
-  const onConversationChange = useCallback(
-    (id: string | null) => {
-      dispatchSidebar({ type: "conversation-change" });
-      navigate(id ? chat(id) : chat(), { replace: true });
-    },
-    [navigate, chat],
-  );
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
   const translate = useChatTranslate();
   const { i18n } = useTranslation();
-  // A conversation the address's scope does not hold is not found here (`conversationInScope`).
+  // A conversation the address's scope does not hold is not found here, unless it left that scope
+  // while open: it then follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
   const conversation = useActiveSession(transport, conversationId ?? "", !!conversationId);
-  const outOfScope =
-    !!conversation && space !== null && !conversationInScope(conversation.space_ids, space);
+  const { outcome: scopeOutcome, markStarted } = useConversationScope(
+    conversationId,
+    conversation?.space_ids,
+    space,
+  );
+  useEffect(() => {
+    if (scopeOutcome === "toAll" && conversationId) {
+      navigate(chat(conversationId, ALL_SPACES), { replace: true, state: location.state });
+    }
+  }, [scopeOutcome, conversationId, navigate, chat, location.state]);
+  // A conversation the page started or picked here is its own: its first row may touch other spaces only.
+  const onConversationChange = useCallback(
+    (id: string | null) => {
+      dispatchSidebar({ type: "conversation-change" });
+      if (id) markStarted(id);
+      navigate(id ? chat(id) : chat(), { replace: true });
+    },
+    [navigate, chat, markStarted],
+  );
   // What the chat may do is judged over the spaces it acts in, not the working one.
   const can = useChatCan();
   // A call's grant is judged in the space the call acted in.
@@ -216,7 +227,7 @@ export function ChatModulePage() {
   const queryClient = useQueryClient();
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
-  if (outOfScope) return <NotFoundPage />;
+  if (scopeOutcome === "notFound") return <NotFoundPage />;
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
   // boot) — so tools are always available when the chat is reachable.

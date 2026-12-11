@@ -61,6 +61,8 @@ interface Placement {
 
 interface LibraryRow {
   id: string;
+  icon: string | null;
+  source_kind: string | null;
   used_by_agents: number;
   home_space_id: string | null;
   home_writable: boolean;
@@ -587,6 +589,39 @@ describe("integrations take their state from the activation resolver", () => {
     );
     expect(placement).toMatchObject({ via: "system", state: "none" });
     expect(await isIntegrationActive(CATALOG_INTEGRATION, personalId)).toBe(false);
+  });
+
+  it("carries an integration's manifest icon and source, even where it runs nowhere, and neither for the other types", async () => {
+    const LOGO_INTEGRATION = "@appstrate/system-logo";
+    await seedPackage({
+      id: LOGO_INTEGRATION,
+      orgId: null,
+      source: "system",
+      type: "integration",
+      homeSpaceId: null,
+      draftManifest: {
+        name: LOGO_INTEGRATION,
+        version: "1.0.0",
+        type: "integration",
+        icon: "logos:airtable",
+        source: { kind: "remote", url: "https://mcp.example.com/mcp" },
+      },
+    });
+    await db
+      .update(packages)
+      .set({ draftManifest: { name: AGENT, version: "0.1.0", type: "agent", icon: "lucide:bot" } })
+      .where(eq(packages.id, AGENT));
+
+    const body = await orgLibrary(owner(alphaId));
+    const logo = rowOf(body, "integration", LOGO_INTEGRATION);
+    // Active in no space: the index spanning the spaces does not list it, the library does.
+    expect(logo?.placements.every((p) => p.state !== "active")).toBe(true);
+    expect(logo).toMatchObject({ icon: "logos:airtable", source_kind: "remote" });
+    expect(rowOf(body, "integration", INTEGRATION)).toMatchObject({
+      icon: null,
+      source_kind: "none",
+    });
+    expect(rowOf(body, "agent", AGENT)).toMatchObject({ icon: null, source_kind: null });
   });
 });
 

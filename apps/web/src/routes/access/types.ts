@@ -14,6 +14,8 @@ export type Permission = CorePermission | (string & {});
 export type RouteAccess = {
   /** Module feature flag (`features.<key>`) without which the route does not exist. */
   readonly feature?: string;
+  /** Module feature flags of which at least one must be on, or the route does not exist. */
+  readonly anyFeature?: readonly string[];
   /** Absent in a personal space: the server refuses its writes there (409 `personal_space_*`). */
   readonly teamSpaceOnly?: true;
   /**

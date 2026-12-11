@@ -20,7 +20,6 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ButtonGroup } from "@appstrate/ui/components/button-group";
@@ -30,7 +29,6 @@ import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId } from "../hooks/use-overview-mode";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
 import { SpacePicker } from "./page-space-picker";
-import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import type { CatalogueActs } from "./catalogue-row";
@@ -39,8 +37,7 @@ import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-
 import { CATALOGUE_KINDS, catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
 import { useOrg } from "../hooks/use-org";
 import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
-import { fetchAgentActivationDetail, fetchPackageIndex, useAgents } from "../hooks/use-packages";
-import { packageKeys } from "../lib/query-keys";
+import { fetchAgentActivationDetail, useAgents } from "../hooks/use-packages";
 import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
 import { useIntegrationsById } from "../hooks/use-integrations";
 import { PackageIcon } from "./package-icon";
@@ -72,6 +69,7 @@ import { CollectionTabs } from "./detail-tabs";
 import type { CardItem } from "../lib/package-card-item";
 import { PackageCardSkeleton } from "./package-card";
 import { CatalogueAddButton } from "./catalogue-add-button";
+import { catalogueAddDraws, type AddState } from "../lib/catalogue-add";
 import { PackageCollection } from "./package-collection";
 import { usePackageNameColumn } from "./package-columns";
 import { useColumnVisibility } from "../stores/column-visibility-store";
@@ -148,49 +146,26 @@ export function OrgCatalogue({
     { enabled: active === "integration" },
   );
   const { data: integrations } = integrationsQuery;
-  // The library carries no icon: agents and integrations get theirs from their own reads — in
-  // every space reached, the index pages' own lists, so a package
-  // absent from the hidden working space still has its icon.
+  // An integration's logo and source ride on its library row, for every package listed (one
+  // active nowhere included). An agent's identity (icon and colour) is the agent index's, read in
+  // every space reached.
   const { data: agentsHere, isLoading: agentsHerePending } = useAgents({
     spanning: true,
     enabled: active === "agent",
   });
-  const acrossScope = useListScope(true, true);
-  const integrationsAcross = useQuery({
-    queryKey: packageKeys.list("integrations", acrossScope.orgId, acrossScope.keySpace),
-    queryFn: () => fetchPackageIndex("integration", acrossScope.acrossOrgId),
-    enabled: active === "integration" && acrossScope.enabled,
-  });
   const agentLook = new Map((agentsHere ?? []).map((agent) => [agent.id, agent] as const));
   const integrationById = new Map((integrations ?? []).map((row) => [row.id, row] as const));
-  const integrationIconOf = new Map(
-    (integrationsAcross.data ?? []).map((row) => [row.id, row.icon] as const),
-  );
-  // An integration's source: its read in the working space, else the index spanning the reader's
-  // spaces, so a package the working space does not hold keeps its kind.
-  const sourceKindAcross = new Map(
-    (integrationsAcross.data ?? []).map((row) => [row.id, row.source_kind] as const),
-  );
-  const sourceKindOf = (id: string) =>
-    integrationById.get(id)?.manifest.source.kind ?? sourceKindAcross.get(id);
-  // One tile per package; it waits for the read that carries it.
-  const iconPending =
-    (active === "agent" && agentsHerePending) ||
-    (active === "integration" && (integrationsQuery.isLoading || integrationsAcross.isLoading));
-  const tileOf = (id: string, name: string) =>
-    iconPending ? (
+  // One tile per package; an agent's waits for the read that carries it.
+  const tileOf = (item: LibraryPackageItem, name: string) =>
+    active === "agent" && agentsHerePending ? (
       <Skeleton className="size-10 rounded-[10px]" />
     ) : (
       <PackageIcon
         type={active}
-        id={id}
+        id={item.id}
         name={name}
-        icon={
-          active === "agent"
-            ? agentLook.get(id)?.icon
-            : (integrationById.get(id)?.manifest.icon ?? integrationIconOf.get(id))
-        }
-        color={agentLook.get(id)?.color}
+        icon={active === "agent" ? agentLook.get(item.id)?.icon : item.icon}
+        color={agentLook.get(item.id)?.color}
       />
     );
   const librarySpaces = library?.spaces ?? [];
@@ -221,17 +196,9 @@ export function OrgCatalogue({
   const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
   const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
-  // A source filter judges a row by its integration read: until it lands the list is loading, not
-  // empty.
-  const listLoading =
-    isLoading ||
-    (active === "integration" &&
-      sources.length > 0 &&
-      (integrationsQuery.isLoading || integrationsAcross.isLoading));
   const all = ofKind.filter((item) => {
     if (active === "integration" && sources.length > 0) {
-      const kind = sourceKindOf(item.id);
-      if (!kind || !sources.includes(kind)) return false;
+      if (!item.source_kind || !sources.includes(item.source_kind)) return false;
     }
     // Découvrir is the WHOLE catalogue, not the complement of the placed half: otherwise
     // agents and skills (placed by their home) would empty it.
@@ -348,39 +315,38 @@ export function OrgCatalogue({
     const row: CardItem = {
       ...toCardItem(item),
       ...(active === "agent" && { identity: { icon: look?.icon, color: look?.color } }),
-      ...(active === "integration" && {
-        logo:
-          integrationById.get(item.id)?.manifest.icon ??
-          integrationIconOf.get(item.id) ??
-          undefined,
-      }),
+      ...(active === "integration" && { logo: item.icon ?? undefined }),
     };
     if (layout !== "cards") return row;
     const placement = placementById.get(item.id);
-    const icon = tileOf(item.id, row.displayName);
+    const icon = tileOf(item, row.displayName);
     // Only the placement in the space on screen: another space's share says nothing here.
     const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
-    const sourceKind = active === "integration" ? sourceKindOf(item.id) : undefined;
+    const sourceKind = item.source_kind ?? undefined;
+    const addState: AddState = addSpaceId
+      ? { space: addStateOf(row) }
+      : { active: !!placement && placement.activeIn.length > 0 };
+    const canOpenAudience = deedsOfRow(item).audience;
     return {
       ...row,
       icon,
-      status: (
-        <CatalogueAddButton
-          state={
-            addSpaceId
-              ? { space: addStateOf(row) }
-              : { active: !!placement && placement.activeIn.length > 0 }
-          }
-          into={{ spaces: into.spaces, space: into.space, onPick: into.pick }}
-          busy={activate.isPending}
-          onAdd={() => {
-            if (!addSpaceId) return;
-            if (addOf(row) === "audience") openAccess(item.id, addSpaceId);
-            else void onSetActive(row, addSpaceId, true);
-          }}
-          onOpenAudience={deedsOfRow(item).audience ? () => openAccess(item.id) : undefined}
-        />
-      ),
+      // The deed sits in the footer row, at the card's end as « … » sits at the row's end in the
+      // table: beside the title it took the width the name and the description need.
+      actions: catalogueAddDraws(addState, canOpenAudience) ? (
+        <div className="ml-auto flex min-w-0 justify-end">
+          <CatalogueAddButton
+            state={addState}
+            into={{ spaces: into.spaces, space: into.space, onPick: into.pick }}
+            busy={activate.isPending}
+            onAdd={() => {
+              if (!addSpaceId) return;
+              if (addOf(row) === "audience") openAccess(item.id, addSpaceId);
+              else void onSetActive(row, addSpaceId, true);
+            }}
+            onOpenAudience={canOpenAudience ? () => openAccess(item.id) : undefined}
+          />
+        </div>
+      ) : undefined,
       meta: (
         <>
           <span className="truncate">
@@ -481,7 +447,7 @@ export function OrgCatalogue({
     currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
   });
-  const sourceColumn = useCatalogueSourceColumn((item) => sourceKindOf(item.id));
+  const sourceColumn = useCatalogueSourceColumn((item) => rowOf(item)?.source_kind ?? undefined);
   const actionsColumn = useCatalogueActionsColumn({
     isPending: activate.isPending,
     deedsOf,
@@ -540,8 +506,8 @@ export function OrgCatalogue({
       <PackageCollection
         columnMenu={columnMenu}
         items={offered}
-        // Icons wait on their own (`iconPending`): the rows never do.
-        isLoading={listLoading}
+        // An agent's tile waits on its own read (`tileOf`): the rows never do.
+        isLoading={isLoading}
         error={
           error instanceof Error
             ? error
@@ -572,7 +538,7 @@ export function OrgCatalogue({
         ]}
         // A package this space has not activated cannot be run from here.
         cardRun={false}
-        cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} />}
+        cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} action />}
         columns={[
           // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
           // either.

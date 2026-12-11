@@ -26,12 +26,11 @@ import {
 import { ConnectionDeleteConfirm } from "../../components/integration-connect/connection-delete-confirm";
 import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
-import { useCanReach } from "../../hooks/use-can-reach";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useLastOrgStudioPath } from "../../hooks/use-can-reach";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
-import { useCurrentOrgId } from "../../hooks/use-org";
-import { useSpaces } from "../../hooks/use-spaces";
+import { useSpacesByOrg, type SpaceListing } from "../../hooks/use-spaces";
 import { connectionRowConfigures } from "../../lib/space-lists";
+import { connectionsByOrg } from "../../lib/connection-rows";
 import { useHostedConnectPopup } from "../../components/integration-connect/use-hosted-connect-popup";
 import { ConnectionScopeBadge } from "../../components/integration-connect/connection-scope-badge";
 import { ConnectionShareEditor } from "../../components/integration-connect/connection-share-editor";
@@ -42,6 +41,7 @@ import { ConnectionShareEditor } from "../../components/integration-connect/conn
 
 function ConnectionRow({
   conn,
+  spaces,
   packageId,
   onRename,
   onShare,
@@ -50,6 +50,8 @@ function ConnectionRow({
   sharing,
 }: {
   conn: MeConnectionEntry;
+  /** The space listing of the row's own organization: its pins and shares are judged there. */
+  spaces: SpaceListing | undefined;
   packageId: string;
   onRename: (label: string) => Promise<unknown>;
   onShare: (spaceId: string) => void;
@@ -58,11 +60,9 @@ function ConnectionRow({
   sharing: boolean;
 }) {
   const { t } = useTranslation(["settings", "common", "agents"]);
-  const orgId = useCurrentOrgId();
-  const { data: spaces } = useSpaces();
   const [renaming, setRenaming] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const configures = connectionRowConfigures(conn, orgId, spaces);
+  const configures = connectionRowConfigures(conn, spaces);
   const lockKey = connectionLockHintKey(conn.locked_by, configures);
   const lockHint = lockKey ? t(lockKey) : null;
   const canRename = conn.allowed_actions.includes("rename");
@@ -271,6 +271,7 @@ function SourceGroupCard({
   renderRow: (conn: MeConnectionEntry) => React.ReactNode;
 }) {
   const { t } = useTranslation(["settings", "common"]);
+  const byOrg = connectionsByOrg(group.connections);
   return (
     <Card className="p-5">
       <div className="flex cursor-pointer items-center justify-between" onClick={onToggle}>
@@ -300,8 +301,16 @@ function SourceGroupCard({
 
       {expanded && (
         <div className="border-border mt-3 flex flex-col gap-2 border-t pt-3">
-          {group.connections.map((conn) => (
-            <div key={conn.connection_id}>{renderRow(conn)}</div>
+          {byOrg.map(({ org, connections }) => (
+            <Fragment key={org.id}>
+              {/* Rows of several organizations look alike: each set is headed by its own. */}
+              {byOrg.length > 1 && (
+                <h4 className="text-muted-foreground mt-1 text-xs font-medium">{org.name}</h4>
+              )}
+              {connections.map((conn) => (
+                <div key={conn.connection_id}>{renderRow(conn)}</div>
+              ))}
+            </Fragment>
           ))}
         </div>
       )}
@@ -337,8 +346,14 @@ function SourceGroupCardSkeleton() {
 export function PreferencesConnectionsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { data: groups, isLoading, error } = useMyConnections();
-  const canBrowseIntegrations = useCanReach()("/o/:org/s/:space/integrations");
-  const studioPath = useStudioPath();
+  // The address names no organization: the Studio is reached in the one the home opens.
+  const integrationsPath = useLastOrgStudioPath("integrations");
+  // Each row is judged in its own organization: one space listing per organization listed.
+  const orgIds = useMemo(
+    () => [...new Set((groups ?? []).flatMap((g) => g.connections.map((c) => c.org.id)))],
+    [groups],
+  );
+  const spacesByOrg = useSpacesByOrg(orgIds);
 
   const renameIntegration = useRenameMeConnection();
   const shareIntegration = useConnectionShare("share");
@@ -378,11 +393,11 @@ export function PreferencesConnectionsPage() {
       <Card className="mb-4 p-5">
         <p className="text-muted-foreground text-sm">
           {t("connections.descriptionUnified")}
-          {canBrowseIntegrations && (
+          {integrationsPath && (
             <>
               {" "}
               <Link
-                to={studioPath("integrations")}
+                to={integrationsPath}
                 className="text-primary text-sm no-underline hover:underline"
               >
                 {t("connections.connectMore")}
@@ -408,8 +423,8 @@ export function PreferencesConnectionsPage() {
               action={{
                 label: t("connections.goToConnections"),
                 icon: Boxes,
-                to: studioPath("integrations"),
-                hidden: !canBrowseIntegrations,
+                to: integrationsPath ?? "",
+                hidden: !integrationsPath,
               }}
             />
           </EmptyState>
@@ -424,6 +439,7 @@ export function PreferencesConnectionsPage() {
               renderRow={(conn) => (
                 <ConnectionRow
                   conn={conn}
+                  spaces={spacesByOrg.get(conn.org.id)}
                   packageId={group.source_id}
                   sharing={
                     shareIntegration.isPending ||

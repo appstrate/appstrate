@@ -51,7 +51,9 @@ describe("route declarations", () => {
     for (const former of ["/o/:org/me/mcp-access", "/o/:org/settings/access-grants"]) {
       expect(former in ROUTE_ACCESS).toBe(false);
     }
-    expect(routeVerdict("/o/:org/me/apps", () => false, false, {}, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/me/apps", () => false, false, { oidc: true }, false)).toBe(
+      "granted",
+    );
   });
 
   it("mounts every declared page from its frame's route table", () => {
@@ -166,6 +168,18 @@ describe("routeVerdict", () => {
     expect(routeVerdict("/o/:org/s/:space/chat", none, true, { chat: true }, false)).toBe("denied");
     expect(routeVerdict("/account/devices", all, true, {}, false)).toBe("absent");
     expect(routeVerdict("/account/devices", none, true, { oidc: true }, false)).toBe("granted");
+  });
+
+  it("opens « Moi ici › Applications » while one of the modules filling it loads, never empty", () => {
+    const all = () => true;
+    expect(routeVerdict("/o/:org/me/apps", all, true, {}, false)).toBe("absent");
+    expect(routeVerdict("/o/:org/me/apps", none, true, { oidc: true }, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/me/apps", none, true, { mcp: true }, false)).toBe("granted");
+  });
+
+  it("serves « Mes connexions » from the Account frame only", () => {
+    expect(routeVerdict("/account/connections", none, true, {}, false)).toBe("granted");
+    expect(Object.keys(ROUTE_ACCESS)).not.toContain("/o/:org/me/connections");
   });
 
   it("treats a team-space route as absent in a personal space, whatever the grants", () => {

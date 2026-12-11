@@ -2,7 +2,8 @@
 
 /**
  * The Account frame: a full page of its own around what concerns the person only (general,
- * appearance, security, devices), outside any organization. « Retour » leads back to the last Work
+ * appearance, security, their connections in every organization, applications), outside any
+ * organization. « Retour » leads back to the last Work
  * address of the last organization the reader worked in, else to `/`.
  */
 import { useStore } from "zustand";

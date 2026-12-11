@@ -36,6 +36,8 @@ const PACKAGE: LibraryPackageItem = {
   source: "local",
   name: "Notes",
   description: "",
+  icon: null,
+  source_kind: null,
   home_space_id: "spc_on",
   home_writable: true,
   home_deletable: true,

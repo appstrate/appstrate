@@ -116,6 +116,7 @@ export function routeVerdict(
 ): RouteVerdict {
   const access: RouteAccess = ROUTE_ACCESS[path];
   if (access.feature && !features[access.feature]) return "absent";
+  if (access.anyFeature && !access.anyFeature.some((flag) => features[flag])) return "absent";
   if (access.teamSpaceOnly && inPersonalSpace) return "absent";
   if ("open" in access) return "granted";
   return grantsRoute(path, can, showsStudio) ? "granted" : "denied";

@@ -12,7 +12,7 @@ import { PreferencesAppsPage } from "../apps.tsx";
 
 // The connection snippets are built on the page's own origin.
 installFakeStorage({
-  __APP_CONFIG__: { features: { oidc: true }, trustedOrigins: [] },
+  __APP_CONFIG__: { features: { oidc: true, mcp: true }, trustedOrigins: [] },
   location: { origin: "https://appstrate.test" },
 });
 
@@ -63,6 +63,23 @@ describe("« Applications » page", () => {
     expect(html).toContain(i18n.t("settings:orgSettings.mcpTitle"));
     expect(html).toContain(i18n.t("settings:appsPage.ownTitle"));
     expect(html).toContain('href="/account/devices"');
+  });
+
+  it("draws each block only while the module serving it loads", () => {
+    const features = window.__APP_CONFIG__.features;
+    try {
+      window.__APP_CONFIG__.features = { ...features, mcp: false };
+      const lists = renderPage(orgFixture([]));
+      expect(lists).not.toContain(i18n.t("settings:orgSettings.mcpTitle"));
+      expect(lists).toContain(i18n.t("settings:appsPage.ownTitle"));
+
+      window.__APP_CONFIG__.features = { ...features, oidc: false };
+      const instructions = renderPage(orgFixture([]));
+      expect(instructions).toContain(i18n.t("settings:orgSettings.mcpTitle"));
+      expect(instructions).not.toContain(i18n.t("settings:appsPage.ownTitle"));
+    } finally {
+      window.__APP_CONFIG__.features = features;
+    }
   });
 
   it("adds the organization-wide list for a holder of access-grants:read only", () => {

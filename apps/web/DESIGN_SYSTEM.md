@@ -167,11 +167,16 @@ they start with `packages/` or `e2e/`.
     settings; the catalogue and a sheet take the page's width. The **settings** (`/o/<org>/settings/…`,
     `/o/<org>/me/…`): a rail of the organization's settings, then « Moi ici »; a page reads as a
     column. « Moi ici » › « Applications » (`/o/<org>/me/apps`) is one page for what the reader
-    connected to this organization (its MCP clients) and, for an admin, every member's; the
+    connected to this organization (its MCP clients) and, for an admin, every member's (absent
+    when neither the oidc module, its lists, nor the mcp module, its instructions, loads); the
     CLI's and GitHub Action's sessions name no organization, so they stay in the Account frame
     (« Applications », `/account/devices`), linked from the page.
   - **Account** (`frames/account-frame.tsx`): what concerns the person only, the same
-    `SettingsFrame`, naming no organization.
+    `SettingsFrame`, naming no organization. « Mes connexions » (`/account/connections`) lives
+    here: it lists every connection the reader owns across all their organizations, each row
+    judged (its pins, its shares) in its own organization's space listing, the rows of one
+    integration headed by organization when several share it; its link into the Studio opens the
+    organization the home would (the last one opened, in its last scope).
 
   Every rail opens on one row of the bar's height (`RailHeader`): « Retour » as a chevron (its
   accessible name « Retour »), to the last Work address, then the tile and the name of who the rail

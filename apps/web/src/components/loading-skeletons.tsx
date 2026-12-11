@@ -39,6 +39,7 @@ import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isCatalogueLayout, isSettingsIndex } from "../lib/route-access";
 import { CONFIGURATION_TAB, SECTION_PARAM, setInEachSpace } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
+import { useAppConfig } from "../hooks/use-app-config";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
@@ -788,17 +789,23 @@ export function SettingsTableSkeleton({
 
 /** Moi ici › Applications: how to connect a client, then the table of the reader's apps here. */
 export function AppsPageSkeleton() {
+  // The page's two blocks, each drawn by its own module (`PreferencesAppsPage`).
+  const { features } = useAppConfig();
   return (
     <Waiting>
-      <div className="mb-8">
-        <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
-        <SkeletonLine className="mb-4 w-full max-w-2xl text-sm" />
-        <Skeleton className="h-40 w-full max-w-2xl" />
-      </div>
-      <div className="mb-8">
-        <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
-        <TableBlocks framed={false} />
-      </div>
+      {features.mcp && (
+        <div className="mb-8">
+          <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
+          <SkeletonLine className="mb-4 w-full max-w-2xl text-sm" />
+          <Skeleton className="h-40 w-full max-w-2xl" />
+        </div>
+      )}
+      {features.oidc && (
+        <div className="mb-8">
+          <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
+          <TableBlocks framed={false} />
+        </div>
+      )}
     </Waiting>
   );
 }

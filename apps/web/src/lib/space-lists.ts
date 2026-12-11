@@ -169,15 +169,30 @@ export function grantedInSomeActingSpace(
 
 /**
  * Whether the reader may remove the pins or defaults naming `conn` (its delete answers 409 until
- * then): judged in the row's space, any space they reach for an org-wide row, of the current
- * organization; never for another organization's row.
+ * then): judged in the row's space, any space they reach for an org-wide row. `spaces` is the
+ * listing of the row's own organization.
  */
 export function connectionRowConfigures(
-  conn: { org: { id: string }; space: { id: string } | null },
-  orgId: string | null | undefined,
+  conn: { space: { id: string } | null },
   spaces: readonly ListedSpace[] | undefined,
 ): boolean {
+  return grantedForRow(spaces, conn.space?.id ?? null, "integrations:configure");
+}
+
+/**
+ * Whether the Studio page `path` opens in one scope of an organization, judged by that
+ * organization's space listing alone: in the space `spaceId` names, or, `null` (« Tous les
+ * espaces »), in some space. For a page whose address names no organization (`useCanReach` judges
+ * the address's own).
+ */
+export function opensInScope(
+  path: RoutePath,
+  spaces: readonly ListedSpace[] | undefined,
+  spaceId: string | null,
+): boolean {
+  const admits = routeAdmits(path);
   return (
-    conn.org.id === orgId && grantedForRow(spaces, conn.space?.id ?? null, "integrations:configure")
+    spacesWhere(spaces, (can, space) => (!spaceId || space.id === spaceId) && admits(can, space))
+      .length > 0
   );
 }

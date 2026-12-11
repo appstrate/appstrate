@@ -10,6 +10,7 @@ installFakeStorage();
 const {
   actingSpaces,
   connectionRowConfigures,
+  opensInScope,
   grantedInSomeActingSpace,
   grantedForRow,
   grantsInRowSpace,
@@ -314,34 +315,47 @@ const CONNECTION_SPACES = [
   space("spc_a", ["integrations:read"]),
   space("spc_b", ["integrations:read", "integrations:configure"]),
 ];
-const connectionRow = (orgId: string, spaceId: string | null) => ({
-  org: { id: orgId, name: "Acme" },
+const connectionRow = (spaceId: string | null) => ({
   space: spaceId ? { id: spaceId, name: spaceId } : null,
 });
 
-describe("connectionRowConfigures (Préférences › Connexions)", () => {
-  it("follows the row's own space in the current organization", () => {
-    expect(
-      connectionRowConfigures(connectionRow("org_1", "spc_b"), "org_1", CONNECTION_SPACES),
-    ).toBe(true);
-    expect(
-      connectionRowConfigures(connectionRow("org_1", "spc_a"), "org_1", CONNECTION_SPACES),
-    ).toBe(false);
+describe("connectionRowConfigures (Préférences › Mes connexions)", () => {
+  it("follows the row's own space in its organization's listing", () => {
+    expect(connectionRowConfigures(connectionRow("spc_b"), CONNECTION_SPACES)).toBe(true);
+    expect(connectionRowConfigures(connectionRow("spc_a"), CONNECTION_SPACES)).toBe(false);
   });
 
   it("is any reached space's grant for an org-wide row", () => {
-    expect(connectionRowConfigures(connectionRow("org_1", null), "org_1", CONNECTION_SPACES)).toBe(
-      true,
-    );
+    expect(connectionRowConfigures(connectionRow(null), CONNECTION_SPACES)).toBe(true);
   });
 
-  it("is refused for another organization's row, whatever the current one grants", () => {
-    expect(
-      connectionRowConfigures(connectionRow("org_2", "spc_b"), "org_1", CONNECTION_SPACES),
-    ).toBe(false);
-    expect(connectionRowConfigures(connectionRow("org_2", null), "org_1", CONNECTION_SPACES)).toBe(
-      false,
-    );
+  it("is refused while the row's organization has not listed its spaces", () => {
+    expect(connectionRowConfigures(connectionRow("spc_b"), undefined)).toBe(false);
+    expect(connectionRowConfigures(connectionRow(null), undefined)).toBe(false);
+  });
+});
+
+describe("opensInScope", () => {
+  const studio = (id: string, permissions: string[], shows_studio = true) => ({
+    ...space(id, permissions),
+    shows_studio,
+  });
+  const spaces = [studio("spc_a", []), studio("spc_b", ["integrations:read"])];
+
+  it("judges a named space by its own grants", () => {
+    expect(opensInScope("/o/:org/s/:space/integrations", spaces, "spc_b")).toBe(true);
+    expect(opensInScope("/o/:org/s/:space/integrations", spaces, "spc_a")).toBe(false);
+  });
+
+  it("opens « Tous les espaces » where some space admits it", () => {
+    expect(opensInScope("/o/:org/s/:space/integrations", spaces, null)).toBe(true);
+    expect(opensInScope("/o/:org/s/:space/integrations", [studio("spc_a", [])], null)).toBe(false);
+  });
+
+  it("asks the Studio of the space, and refuses an unlisted organization", () => {
+    const hidden = [studio("spc_b", ["integrations:read"], false)];
+    expect(opensInScope("/o/:org/s/:space/integrations", hidden, "spc_b")).toBe(false);
+    expect(opensInScope("/o/:org/s/:space/integrations", undefined, null)).toBe(false);
   });
 });
 

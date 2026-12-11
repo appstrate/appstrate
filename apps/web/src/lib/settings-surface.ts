@@ -35,9 +35,9 @@ export interface RailPlaceholder {
 /** The rails' groups of each scope, in the order a frame draws them. */
 export const SETTINGS_RAIL_PLACEHOLDER: Record<SettingsScope, RailPlaceholder> = {
   organization: { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
-  me: { scope: "me", labelKey: SCOPE_LABEL_KEYS.me, rows: 4 },
+  me: { scope: "me", labelKey: SCOPE_LABEL_KEYS.me, rows: 3 },
   workspace: { scope: "workspace", labelKey: SCOPE_LABEL_KEYS.workspace, rows: 5 },
-  account: { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 4 },
+  account: { scope: "account", labelKey: SCOPE_LABEL_KEYS.account, rows: 5 },
 };
 
 export interface SettingsTab {

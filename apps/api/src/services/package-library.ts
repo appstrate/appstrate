@@ -13,8 +13,13 @@ import {
   spacePackages,
   user,
 } from "@appstrate/db/schema";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
+import { orgOrSystemFilter, notEphemeralFilter, getPackageIcon } from "../lib/package-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
+import {
+  getIntegrationSourceKind,
+  type IntegrationManifest,
+  type IntegrationSourceKind,
+} from "@appstrate/core/integration";
 import {
   packagePermission,
   spacePackagePermission,
@@ -87,6 +92,10 @@ interface LibraryPackage {
   source: string;
   name: string;
   description: string;
+  /** An integration's logo (its manifest `icon`); `null` for the other types, drawn from their own reads. */
+  icon: string | null;
+  /** An integration's `source.kind`, as its index row says it; `null` for the other types. */
+  source_kind: IntegrationSourceKind | null;
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
@@ -381,6 +390,11 @@ async function readPackageLibrary(
       used_by_agents: usedBy.get(row.id) ?? 0,
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
+      icon: row.type === "integration" ? getPackageIcon(row) : null,
+      source_kind:
+        row.type === "integration"
+          ? (getIntegrationSourceKind(m as IntegrationManifest) ?? "none")
+          : null,
       placements,
       activation,
     });
