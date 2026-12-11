@@ -8,7 +8,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { additionsRefusal, initialPinDraft, pinDraftVerdict, pinMode } from "../admin-pin-payload";
+import {
+  additionsRefusal,
+  initialPinDraft,
+  pinDraftVerdict,
+  pinMode,
+  pinResetConsequence,
+} from "../admin-pin-payload";
 
 const WEB = "11111111-1111-4111-8111-111111111111";
 const DB = "22222222-2222-4222-8222-222222222222";
@@ -261,5 +267,33 @@ describe("pinDraftVerdict", () => {
         chosenMode: "exact",
       }),
     ).toMatchObject({ refusal: "inactive_agent", savable: false });
+  });
+});
+
+describe("pinResetConsequence — a team space's own pin deleted, back to the organization's", () => {
+  const pin = (allow_additional_connections: boolean) => ({
+    connection_ids: [WEB],
+    allow_additional_connections,
+  });
+  const EXACT = pin(false);
+  const PLUS = pin(true);
+
+  it("states the full removal where the organization pins nothing, whatever the space's own", () => {
+    for (const own of [EXACT, PLUS]) {
+      expect(pinResetConsequence(null, own)).toBe("integration.admin.orgPin.resetConsequence");
+    }
+  });
+
+  it("clears choices and fails schedules adding connections from an open own pin to a closed one", () => {
+    expect(pinResetConsequence(EXACT, PLUS)).toBe(
+      "integration.admin.pinManagement.clearsMemberChoicesAndSchedules",
+    );
+  });
+
+  it("states nothing where no member choice is left to clear and no schedule is disabled", () => {
+    // Under a closed own pin no member choice survives; an open organization's pin purges none.
+    expect(pinResetConsequence(EXACT, EXACT)).toBeNull();
+    expect(pinResetConsequence(PLUS, EXACT)).toBeNull();
+    expect(pinResetConsequence(PLUS, PLUS)).toBeNull();
   });
 });

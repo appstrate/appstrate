@@ -22,6 +22,7 @@ import {
 } from "../../hooks/use-org-integrations";
 import {
   defaultDraft,
+  defaultResetConsequence,
   defaultToSave,
   keepAvailable,
   orgDefaultOf,
@@ -191,7 +192,10 @@ function OrganizationDefault({
             format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}
             same={sameDefault}
             reset={reset}
-            consequence={t("integration.admin.orgDefault.resetConsequence")}
+            consequence={(organization, own) => {
+              const key = defaultResetConsequence(organization, own);
+              return key && t(key);
+            }}
           />
         )
       }

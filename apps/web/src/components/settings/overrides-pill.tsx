@@ -44,16 +44,16 @@ interface OverridesPillProps<T> {
   summaryKey?: string;
   reset: OverridesReset;
   /**
-   * What returning a space to the organization's value does beyond it: each « Rétablir » then
-   * asks first, saying it.
+   * What returning a space to the organization's value does beyond it, from that value and the
+   * space's own (`null`: nothing): its « Rétablir » then asks first, saying it.
    */
-  consequence?: string;
+  consequence?: (organization: T | null, own: T) => string | null;
 }
 
 /**
  * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
  * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
- * value, or all at once after a confirmation; one space too when a `consequence` is given.
+ * value, or all at once after a confirmation; one space too when its reset has a `consequence`.
  */
 export function OverridesPill<T>({
   type,
@@ -67,21 +67,28 @@ export function OverridesPill<T>({
 }: OverridesPillProps<T>) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
-  // The spaces the confirmation is for: one, or all of them.
-  const [confirming, setConfirming] = useState<readonly string[] | null>(null);
+  // The confirmation open: of one space's « Rétablir », or of « Rétablir partout » (`null`).
+  const [confirming, setConfirming] = useState<{ spaceId: string | null } | null>(null);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
+  /** The distinct consequences of resetting `spaceIds`, in their order. */
+  const consequencesOf = (spaceIds: readonly string[]) => [
+    ...new Set(
+      overrides
+        .filter((space) => spaceIds.includes(space.id))
+        .map((space) => consequence?.(organization.value, space.value))
+        .filter((sentence) => sentence != null),
+    ),
+  ];
+  const one = rows.find((row) => row.id === confirming?.spaceId);
+  // A space gone from the list meanwhile closes its confirmation: never widened to every space.
   const confirmed =
     confirming &&
-    resetAll(
-      t,
-      i18n.language,
-      rows.filter((row) => confirming.includes(row.id)),
-      organization.label,
-    );
-  const ask = (spaceIds: readonly string[]) => {
+    (confirming.spaceId === null || one) &&
+    resetAll(t, i18n.language, one ? [one] : rows, organization.label);
+  const ask = (spaceId: string | null) => {
     setOpen(false);
-    setConfirming(spaceIds);
+    setConfirming({ spaceId });
   };
 
   return (
@@ -106,8 +113,10 @@ export function OverridesPill<T>({
             organization={organization.label}
             rows={rows}
             pending={reset.pendingIds}
-            onReset={(spaceId) => (consequence ? ask([spaceId]) : reset.reset([spaceId]))}
-            onResetAll={() => ask(rows.map((row) => row.id))}
+            onReset={(spaceId) =>
+              consequencesOf([spaceId]).length > 0 ? ask(spaceId) : reset.reset([spaceId])
+            }
+            onResetAll={() => ask(null)}
           />
         </PopoverContent>
       </Popover>
@@ -116,10 +125,12 @@ export function OverridesPill<T>({
           open
           onClose={() => setConfirming(null)}
           onConfirm={() => reset.reset(confirmed.ids, () => setConfirming(null))}
-          title={t("levelOverrides.resetAllTitle", { count: confirmed.ids.length })}
-          description={
-            consequence ? `${confirmed.description} ${consequence}` : confirmed.description
+          title={
+            one
+              ? t("levelOverrides.resetIn", { space: one.name })
+              : t("levelOverrides.resetAllTitle", { count: confirmed.ids.length })
           }
+          description={[confirmed.description, ...consequencesOf(confirmed.ids)].join(" ")}
           confirmLabel={t("levelOverrides.reset")}
           isPending={reset.pendingIds !== null}
         />

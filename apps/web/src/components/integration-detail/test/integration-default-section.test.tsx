@@ -18,6 +18,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { OrgIntegrationDefaultView } from "@appstrate/shared-types";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { IntegrationConnection } from "../../../hooks/use-integrations.ts";
+import type { StoredDefault } from "../../../lib/connection-set.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
@@ -535,12 +536,23 @@ describe("the organization's default, in « Tous les espaces »", () => {
     const note = form([SHARED], {
       overview: true,
       organization: orgView({ connection_ids: null, overrides: [VENTES] }),
-    })!.note as { props: { organization: { label: string }; consequence?: string } };
+    })!.note as {
+      props: {
+        organization: { label: string };
+        consequence: (organization: StoredDefault | null, own: StoredDefault) => string | null;
+      };
+    };
     expect(note.props.organization.label).toBe(settingsFr["integration.admin.usage.choice"]);
-    // Its own default deleted, the space's members' choices and schedules may go: asked first.
-    expect(note.props.consequence).toBe(
+    // A space's reset is announced by the default's own rule, from both values.
+    const soft = { connection_ids: [SHARED], enforce: false };
+    const enforced = { ...soft, enforce: true };
+    expect(note.props.consequence(null, soft)).toBe(
       settingsFr["integration.admin.orgDefault.resetConsequence"],
     );
+    expect(note.props.consequence(soft, enforced)).toBe(
+      settingsFr["integration.admin.orgDefault.resetClearsChoicesAndSchedules"],
+    );
+    expect(note.props.consequence(soft, soft)).toBeNull();
   });
 });
 

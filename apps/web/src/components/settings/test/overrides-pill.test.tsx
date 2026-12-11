@@ -108,18 +108,29 @@ describe("the overrides popover", () => {
   });
 });
 
+const SUD = { id: "spc_s", name: "Sud", value: "prx_us", can_reset: true };
+const NORD = { id: "spc_n", name: "Nord", value: "prx_ca", can_reset: true };
+/** A reset's consequence by the space's own value, under the organization's « Proxy EU ». */
+const SENTENCES: Record<string, string> = {
+  prx_us: "Les choix seront supprimés.",
+  prx_ca: "Des planifications pourront être désactivées.",
+};
+const consequenceOf = (organization: string | null, own: string) =>
+  organization === "prx_eu" ? (SENTENCES[own] ?? null) : "Mauvaise valeur d’organisation.";
+
 /**
- * The pill after one click in its popover (`spc_v`'s « Rétablir », or « Rétablir partout »): the
- * spaces reset at once, and the confirmation opened instead, if any.
+ * The pill over Ventes, Marketing, Sud and Nord after one click in its popover (a space's
+ * « Rétablir », or « Rétablir partout »): the spaces reset at once, and the confirmation opened
+ * instead, if any.
  */
-function pillAfter(click: "one" | "all", consequence?: string) {
+function pillAfter(click: string, consequence?: typeof consequenceOf) {
   const resets: (readonly string[])[] = [];
   let tree: ReactNode = null;
   let clicked = false;
   function Probe(): null {
     tree = OverridesPill({
       type: "integration",
-      overrides: [VENTES, MARKETING],
+      overrides: [VENTES, MARKETING, SUD, NORD],
       organization: { value: "prx_eu", label: "Proxy EU" },
       format: (value) => NAMES[value] ?? value,
       reset: { pendingIds: null, reset: (ids) => void resets.push(ids) },
@@ -131,8 +142,8 @@ function pillAfter(click: "one" | "all", consequence?: string) {
         tree,
         (el) => el.type === OverridesPopoverBody,
       )!.props;
-      if (click === "one") popover.onReset(VENTES.id);
-      else popover.onResetAll();
+      if (click === "all") popover.onResetAll();
+      else popover.onReset(click);
     }
     return null;
   }
@@ -145,31 +156,36 @@ function pillAfter(click: "one" | "all", consequence?: string) {
 }
 
 describe("returning spaces to the organization's value", () => {
-  const CONSEQUENCE = "Des planifications pourront être désactivées.";
+  const ALL =
+    "Ventes, Marketing, Sud et Nord reprendront la valeur de l’organisation (Proxy EU) et perdront la leur.";
 
-  it("resets one space at once, without a consequence to state", () => {
-    const { resets, confirm } = pillAfter("one");
-    expect(resets).toEqual([[VENTES.id]]);
-    expect(confirm).toBeUndefined();
+  it("resets one space at once when its reset has no consequence", () => {
+    for (const consequence of [undefined, consequenceOf]) {
+      const { resets, confirm } = pillAfter(MARKETING.id, consequence);
+      expect(resets).toEqual([[MARKETING.id]]);
+      expect(confirm).toBeUndefined();
+    }
   });
 
-  it("asks first for one space when resetting it has a consequence, and states it", () => {
-    const { resets, confirm } = pillAfter("one", CONSEQUENCE);
+  it("asks first for one space whose reset has a consequence, naming it, and states it", () => {
+    const { resets, confirm } = pillAfter(VENTES.id, consequenceOf);
     expect(resets).toEqual([]);
     expect(confirm).toMatchObject({
-      title: "Rétablir la valeur de l’organisation dans 1 espace ?",
-      description: `Ventes reprendra la valeur de l’organisation (Proxy EU) et perdra la sienne. ${CONSEQUENCE}`,
+      title: "Rétablir la valeur de l’organisation dans Ventes",
+      description:
+        "Ventes reprendra la valeur de l’organisation (Proxy EU) et perdra la sienne. Les choix seront supprimés.",
     });
     confirm!.onConfirm();
     expect(resets).toEqual([[VENTES.id]]);
   });
 
-  it("states the consequence when resetting every space, and only then", () => {
-    const names = "Ventes et Marketing reprendront la valeur de l’organisation (Proxy EU)";
-    expect(pillAfter("all").confirm?.description).toBe(`${names} et perdront la leur.`);
-    expect(pillAfter("all", CONSEQUENCE).confirm?.description).toBe(
-      `${names} et perdront la leur. ${CONSEQUENCE}`,
+  it("states, when resetting every space, each distinct consequence once, and none without", () => {
+    const all = pillAfter("all", consequenceOf).confirm;
+    expect(all?.title).toBe("Rétablir la valeur de l’organisation dans 4 espaces ?");
+    expect(all?.description).toBe(
+      `${ALL} Les choix seront supprimés. Des planifications pourront être désactivées.`,
     );
+    expect(pillAfter("all").confirm?.description).toBe(ALL);
   });
 });
 

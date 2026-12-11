@@ -13,6 +13,7 @@ import {
   keepAvailable,
   connectionSetToSave,
   defaultDraft,
+  defaultResetConsequence,
   defaultToSave,
   pickerSetToSave,
   restoreDefault,
@@ -392,5 +393,37 @@ describe("« Rétablir » on a space's own default", () => {
       () => (discarded = true),
     );
     expect(discarded).toBe(false);
+  });
+});
+
+describe("defaultResetConsequence — a team space's own default deleted, back to the organization's", () => {
+  const SOFT = { connection_ids: ["c1"], enforce: false };
+  const ENFORCED = { connection_ids: ["c1"], enforce: true };
+
+  it("states the full removal where the organization sets no default", () => {
+    for (const own of [SOFT, ENFORCED]) {
+      expect(defaultResetConsequence(null, own)).toBe(
+        "integration.admin.orgDefault.resetConsequence",
+      );
+    }
+  });
+
+  it("clears every member choice when either side is enforced", () => {
+    expect(defaultResetConsequence(ENFORCED, SOFT)).toBe(
+      "integration.admin.orgDefault.resetClearsChoices",
+    );
+    expect(defaultResetConsequence(ENFORCED, ENFORCED)).toBe(
+      "integration.admin.orgDefault.resetClearsChoices",
+    );
+  });
+
+  it("also disables the schedules narrowing the enforced set, from enforced to soft", () => {
+    expect(defaultResetConsequence(SOFT, ENFORCED)).toBe(
+      "integration.admin.orgDefault.resetClearsChoicesAndSchedules",
+    );
+  });
+
+  it("states nothing from soft to soft", () => {
+    expect(defaultResetConsequence(SOFT, SOFT)).toBeNull();
   });
 });

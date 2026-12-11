@@ -7,7 +7,7 @@ import { ErrorState } from "../page-states";
 import { OverridesPill } from "../settings/overrides-pill";
 import { PinConnectionNames } from "../integration-detail/pin-connection-names";
 import { useOrgIntegrationPin, useResetOrgPinSpaces } from "../../hooks/use-org-integrations";
-import { PIN_MODE_KEYS, orgPinOf, pinMode } from "../../lib/admin-pin-payload";
+import { PIN_MODE_KEYS, orgPinOf, pinMode, pinResetConsequence } from "../../lib/admin-pin-payload";
 import {
   pinConnectionEntries,
   pinConnectionsText,
@@ -88,7 +88,10 @@ export function OrganizationPinSummary({
               a.allow_additional_connections === b.allow_additional_connections
             }
             reset={reset}
-            consequence={t("integration.admin.orgPin.resetConsequence")}
+            consequence={(organization, own) => {
+              const key = pinResetConsequence(organization, own);
+              return key && t(key);
+            }}
           />
         </div>
       )}

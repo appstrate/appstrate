@@ -443,6 +443,8 @@
   "integration.admin.orgDefault.organization.unavailableWarning_other": "Le défaut de l'organisation contient {{count}} connexions qui ne sont plus partagées avec tous les espaces d’équipe (supprimées ou plus partagées) : chaque run qui s'appuie sur ce défaut est refusé.",
   "integration.admin.orgDefault.organization.clearsMemberChoices": "Dans les espaces d’équipe qui en héritent, imposer le défaut, ou modifier, retirer ou rendre non obligatoire un défaut déjà obligatoire, supprime les choix de connexions de tous les membres pour cette intégration ; les espaces qui définissent leur propre défaut ne changent pas. Les planifications ne sont désactivées que si le défaut est retiré ou cesse d’être obligatoire, pas quand son ensemble change.",
   "integration.admin.orgDefault.resetConsequence": "Les choix de connexions des membres pour cette intégration pourront être supprimés, et les planifications concernées pourront être désactivées, notamment celles qui ne nommeront plus aucune connexion.",
+  "integration.admin.orgDefault.resetClearsChoices": "Les choix de connexions des membres pour cette intégration seront supprimés.",
+  "integration.admin.orgDefault.resetClearsChoicesAndSchedules": "Les choix de connexions des membres pour cette intégration seront supprimés, et les planifications dont la surcharge ne faisait que restreindre les connexions imposées pourront être désactivées.",
   "integration.admin.unavailableConnection": "Connexion indisponible",
   "integration.admin.connectionList.maxReached": "{{max}} connexions au maximum.",
   "integration.admin.exceptions.title": "Connexions spécifiques par agent",

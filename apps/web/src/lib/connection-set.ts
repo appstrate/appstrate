@@ -119,6 +119,24 @@ export function sameDefault(a: StoredDefault, b: StoredDefault | null): boolean 
   return b !== null && a.enforce === b.enforce && sameSet(a.connection_ids, b.connection_ids);
 }
 
+/**
+ * The `settings` sentence saying what returning a team space to the organization's default
+ * (`organization`, `null`: none) does once its `own` is deleted, `null` when nothing. As the server
+ * applies it: no default left may clear member choices and disables the schedules it no longer
+ * names; an enforced default on either side clears every member choice of the integration; going
+ * from enforced to soft also disables the schedules that only narrowed the enforced set.
+ */
+export function defaultResetConsequence(
+  organization: StoredDefault | null,
+  own: StoredDefault,
+): string | null {
+  if (organization === null) return "integration.admin.orgDefault.resetConsequence";
+  if (own.enforce && !organization.enforce) {
+    return "integration.admin.orgDefault.resetClearsChoicesAndSchedules";
+  }
+  return organization.enforce ? "integration.admin.orgDefault.resetClearsChoices" : null;
+}
+
 /** The default a draft writes (the PUT body), `null` for none: « choice », or no connection ticked. */
 export function defaultToSave(draft: DefaultDraft): StoredDefault | null {
   if (draft.mode === "choice" || draft.connection_ids.length === 0) return null;

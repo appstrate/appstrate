@@ -23,6 +23,8 @@ const { AgentIntegrationsBlock } = await import("../package-detail/agent-integra
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
+const { OrganizationPinSummary } = await import("../package-detail/organization-pin.tsx");
+const { OverridesPill } = await import("../settings/overrides-pill.tsx");
 const { useOrgPinEditor } = await import("../integration-detail/use-pin-editor.tsx");
 const { orgStore } = await import("../../stores/org-store.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
@@ -885,6 +887,44 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
     expect(none).toContain('data-testid="overrides-pill"');
     expect(none).toContain("Réécrit dans 2 espaces");
     expect(atOrganization(imposed)).not.toContain("overrides-pill");
+  });
+
+  it("announces a space's reset by the pin's own rule, from the organization's pin and the space's", () => {
+    const qc = new QueryClient();
+    const read = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
+    const params = {
+      path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
+      header: { "X-Org-Id": ORG },
+    };
+    qc.setQueryData(
+      $api.queryOptions("get", read, { params }).queryKey,
+      orgView({ connection_ids: [ORG_CONNECTION.id], overrides }),
+    );
+    const org = spyOn(orgStore, "getInitialState").mockReturnValue({
+      ...orgStore.getInitialState(),
+      id: ORG,
+    });
+    type Consequence = (organization: typeof own | null, space: typeof own) => string | null;
+    let consequence: Consequence | undefined;
+    function Probe(): null {
+      const tree = OrganizationPinSummary({ integrationId: GMAIL, agentPackageId: AGENT });
+      consequence = findElement<{ consequence: Consequence }>(
+        tree,
+        (el) => el.type === OverridesPill,
+      )?.props.consequence;
+      return null;
+    }
+    try {
+      render(<Probe />, { queryClient: qc });
+    } finally {
+      org.mockRestore();
+    }
+    const plus = { ...own, allow_additional_connections: true };
+    expect(consequence?.(null, own)).toBe(settings("integration.admin.orgPin.resetConsequence"));
+    expect(consequence?.(own, plus)).toBe(
+      settings("integration.admin.pinManagement.clearsMemberChoicesAndSchedules"),
+    );
+    expect(consequence?.(own, own)).toBeNull();
   });
 });
 
