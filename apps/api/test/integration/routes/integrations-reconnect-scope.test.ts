@@ -12,7 +12,12 @@ import type { Hono } from "hono";
 import type { AppstrateModule, AuthResolution } from "@appstrate/core/module";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { eq } from "drizzle-orm";
-import { integrationConnections, packages } from "@appstrate/db/schema";
+import {
+  integrationConnections,
+  orgIntegrationDefaults,
+  orgIntegrationPins,
+  packages,
+} from "@appstrate/db/schema";
 import type {
   IntegrationAuthStatus,
   IntegrationConnection,
@@ -29,6 +34,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { expectProblem } from "../../helpers/assertions.ts";
 import {
   seedApiKey,
   seedOAuthClient,
@@ -468,7 +474,14 @@ describe("an org-scoped row reconnects through an org client", () => {
     const res = await kickoffReconnect(connectionId, clientRef);
     expect(res.status).toBe(200);
     const { state } = (await res.json()) as { state: string };
-    const pinned = (await oauthStateStore.get(state))!.integration!.clientRef;
+    return persistReconnect(
+      connectionId,
+      (await oauthStateStore.get(state))!.integration!.clientRef,
+    );
+  }
+
+  /** What the reconnect's callback writes, through the client `clientRef`. */
+  function persistReconnect(connectionId: string, clientRef: string | null | undefined) {
     return saveIntegrationConnection(
       { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
       {
@@ -478,9 +491,17 @@ describe("an org-scoped row reconnects through an org client", () => {
         credentials: { access_token: "new" },
         actor: { type: "user", id: ctx.user.id },
         connectionId,
-        clientRef: pinned,
+        clientRef,
       },
     );
+  }
+
+  async function clientRefOf(id: string) {
+    const [row] = await db
+      .select({ clientRef: integrationConnections.clientRef })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.id, id));
+    return row?.clientRef;
   }
 
   it("reconnects through the origin space's own default client and stays org-scoped, the client now bounding the row", async () => {
@@ -652,6 +673,93 @@ describe("an org-scoped row reconnects through an org client", () => {
     const orgRow = await seedRow("google", null);
     const res = await kickoffReconnect(orgRow.id, crypto.randomUUID());
     expect(res.status).toBe(400);
+  });
+
+  describe("a row the organization's pin or default names", () => {
+    /** A row shared with every team space through the whole-org client, named at `level` (or not). */
+    async function orgLevelRow(level: "pin" | "default" | null) {
+      const adoptionId = await seedOrgAdoption();
+      const row = await seedRow("google", null, adoptionId);
+      await db
+        .update(integrationConnections)
+        .set({ allTeamSpaces: true })
+        .where(eq(integrationConnections.id, row.id));
+      if (level === "pin") {
+        const agent = "@myorg/agent";
+        await seedPackage({ id: agent, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+        await db.insert(orgIntegrationPins).values({
+          orgId: ctx.orgId,
+          packageId: agent,
+          integrationId: INTEGRATION,
+          connectionIds: [row.id],
+        });
+      } else if (level === "default") {
+        await db
+          .insert(orgIntegrationDefaults)
+          .values({ orgId: ctx.orgId, integrationId: INTEGRATION, connectionIds: [row.id] });
+      }
+      return { id: row.id, adoptionId };
+    }
+
+    for (const level of ["pin", "default"] as const) {
+      it(`refuses a client off the team axis, before consent and at the write, while the ${level} names it`, async () => {
+        const row = await orgLevelRow(level);
+        // Reaches every current team space (the home is the only one), none created later.
+        const spaceClient = await seedSpaceDefaultClient();
+
+        await expectProblem(await kickoffReconnect(row.id, spaceClient), 409, {
+          code: "connection_pinned",
+        });
+        await expect(persistReconnect(row.id, spaceClient)).rejects.toMatchObject({
+          status: 409,
+          code: "connection_pinned",
+        });
+        expect(await clientRefOf(row.id)).toBe(row.adoptionId);
+      });
+    }
+
+    it("lists for the reconnect only the clients it accepts: off the team axis only when nothing at the organization level names the row", async () => {
+      const refsFor = async (connectionId: string) => {
+        const res = await app.request(
+          `/api/integrations/${INTEGRATION}/auths/google/clients?connection_id=${connectionId}`,
+          { headers: authHeaders(ctx) },
+        );
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { data: { client_ref: string }[] }).data
+          .map((c) => c.client_ref)
+          .sort();
+      };
+      const pinned = await orgLevelRow("pin");
+      const free = (await seedRow("google", null, pinned.adoptionId)).id;
+      await db
+        .update(integrationConnections)
+        .set({ allTeamSpaces: true })
+        .where(eq(integrationConnections.id, free));
+      const spaceClient = await seedSpaceDefaultClient();
+
+      expect(await refsFor(pinned.id)).toEqual([pinned.adoptionId]);
+      expect(await refsFor(free)).toEqual([pinned.adoptionId, spaceClient].sort());
+    });
+
+    it("accepts a client on the team axis", async () => {
+      const row = await orgLevelRow("pin");
+      const teamClient = await seedOAuthClient({
+        orgId: ctx.orgId,
+        access: WHOLE_ORG_ACCESS,
+        integrationId: INTEGRATION,
+        authKey: "google",
+        clientId: "team-client",
+      });
+      await reconnectFromOrigin(row.id, teamClient);
+      expect(await clientRefOf(row.id)).toBe(teamClient);
+    });
+
+    it("accepts a client off the team axis while nothing at the organization level names it", async () => {
+      const row = await orgLevelRow(null);
+      const spaceClient = await seedSpaceDefaultClient();
+      await reconnectFromOrigin(row.id, spaceClient);
+      expect(await clientRefOf(row.id)).toBe(spaceClient);
+    });
   });
 });
 

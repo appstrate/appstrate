@@ -151,7 +151,8 @@ import {
   assertIsIntegration,
   connectTarget,
   assertReconnectClientReach,
-  reconnectReachSpaces,
+  reconnectClientNeeds,
+  type ReconnectClientNeeds,
   getIntegrationAuthStatuses,
   getIntegrationConnectionCredentialFields,
   getReconnectedConnection,
@@ -590,7 +591,7 @@ async function clientList(
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
-  reaching?: readonly string[],
+  reconnect?: ReconnectClientNeeds,
 ) {
   const { governor, seen } = await clientCaller(c);
   const { clients, ...defaults } = await listIntegrationClients(
@@ -599,22 +600,22 @@ async function clientList(
     authKey,
     governor,
     seen,
-    reaching,
+    reconnect,
   );
   return { ...listResponse(clients), ...defaults };
 }
 
 /**
  * `?connection_id=` of a space's client list: the caller's own connection to reconnect from that
- * space, whose new client must reach every space {@link reconnectReachSpaces} names; 404 for a
- * connection the caller could not reconnect.
+ * space, whose new client must meet its {@link ReconnectClientNeeds}; 404 for a connection the
+ * caller could not reconnect.
  */
 async function reconnectReach(
   c: Context<AppEnv>,
   scope: SpaceScope | OrgScope,
   packageId: string,
   authKey: string,
-): Promise<string[] | undefined> {
+): Promise<ReconnectClientNeeds | undefined> {
   const connectionId = c.req.query("connection_id");
   if (connectionId === undefined) return undefined;
   if (!("spaceId" in scope)) {
@@ -625,7 +626,13 @@ async function reconnectReach(
     { spaceId: scope.spaceId, integrationId: packageId, authKey, connectionId },
     connectWriter(c),
   );
-  return (await reconnectReachSpaces(db, scope, target!.id)) ?? [scope.spaceId];
+  return (
+    (await reconnectClientNeeds(db, scope, target!.id)) ?? {
+      spaceIds: [scope.spaceId],
+      orgLevel: null,
+      currentClientRef: null,
+    }
+  );
 }
 
 /**
@@ -646,8 +653,8 @@ export function oauthClientListHandlers(
       const scope = scopeOf(c);
       // 404 an unknown integration/auth rather than list nothing (the org level's service does).
       if ("spaceId" in scope) await readIntegrationAuth(scope, packageId, authKey);
-      const reaching = await reconnectReach(c, scope, packageId, authKey);
-      return c.json(await clientList(c, scope, packageId, authKey, reaching));
+      const reconnect = await reconnectReach(c, scope, packageId, authKey);
+      return c.json(await clientList(c, scope, packageId, authKey, reconnect));
     },
 
     async setDefault(c: Context<AppEnv>) {

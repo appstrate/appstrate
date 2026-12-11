@@ -1243,21 +1243,26 @@ export async function assertClientReaches(
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
 }
 
-/**
- * The spaces a reconnect of `connectionId` from `scope` needs its OAuth client to reach: the space it
- * runs from and every space the connection is used in; `null` for no connection of the org.
- */
-export async function reconnectReachSpaces(
+/** A connection a reconnect re-stamps, as {@link assertReconnectClient} judges it. */
+interface ReconnectedConnection extends UsedConnection {
+  orgId: string;
+  clientRef: string | null;
+}
+
+/** The connection `connectionId` of `scope`'s org, as a reconnect judges it; `null` for none. */
+async function loadReconnectedConnection(
   executor: DbOrTx,
   scope: SpaceScope,
   connectionId: string,
-): Promise<string[] | null> {
+): Promise<ReconnectedConnection | null> {
   const [row] = await executor
     .select({
       id: integrationConnections.id,
+      orgId: integrationConnections.orgId,
       spaceId: integrationConnections.spaceId,
       userId: integrationConnections.userId,
       endUserId: integrationConnections.endUserId,
+      clientRef: integrationConnections.clientRef,
     })
     .from(integrationConnections)
     .where(
@@ -1267,22 +1272,94 @@ export async function reconnectReachSpaces(
       ),
     )
     .limit(1);
-  if (!row) return null;
-  return [scope.spaceId, ...(await spacesConnectionIsUsedIn(executor, row))];
+  return row ?? null;
+}
+
+/** What a reconnect of a connection asks of its new OAuth client. */
+export interface ReconnectClientNeeds {
+  /** The space it runs from and every space the connection is used in, which the client must reach. */
+  spaceIds: string[];
+  /** The organization layer naming the connection, which then needs a client on the team axis. */
+  orgLevel: ConnectionLock | null;
+  /** The connection's current client, which the team axis rule lets through unchanged. */
+  currentClientRef: string | null;
+}
+
+async function needsOf(
+  executor: DbOrTx,
+  spaceId: string,
+  row: ReconnectedConnection,
+): Promise<ReconnectClientNeeds> {
+  return {
+    spaceIds: [spaceId, ...(await spacesConnectionIsUsedIn(executor, row))],
+    orgLevel: await orgLevelNaming(executor, row),
+    currentClientRef: row.clientRef,
+  };
+}
+
+/** {@link ReconnectClientNeeds} of a reconnect of `connectionId` from `scope`; `null` for no connection of the org. */
+export async function reconnectClientNeeds(
+  executor: DbOrTx,
+  scope: SpaceScope,
+  connectionId: string,
+): Promise<ReconnectClientNeeds | null> {
+  const row = await loadReconnectedConnection(executor, scope, connectionId);
+  return row && needsOf(executor, scope.spaceId, row);
 }
 
 /**
- * Refuse (409 `client_reach_too_narrow`) a reconnect of `connectionId` through `clientRef` when the
- * client does not reach every space of {@link reconnectReachSpaces}. Asked before consent; the write
- * asks again under its locks.
+ * The team axis rule of {@link ReconnectClientNeeds} for a client of the org: while the
+ * organization level names the connection, it must stay shared into every team space
+ * (`sharedIntoEveryTeamSpace`, `connection-reach.ts`), so a new client needs `all_team_spaces`.
+ */
+export function meetsReconnectTeamAxis(
+  needs: ReconnectClientNeeds,
+  client: { id: string; allTeamSpaces: boolean },
+): boolean {
+  return !needs.orgLevel || client.allTeamSpaces || client.id === needs.currentClientRef;
+}
+
+/**
+ * Refuse a reconnect of `row` from `spaceId` through `clientRef` failing its
+ * {@link ReconnectClientNeeds}: 409 `client_reach_too_narrow`, or 409 `connection_pinned` for the
+ * team axis rule. A ref naming none of the org's own clients is bounded by neither.
+ */
+async function assertReconnectClient(
+  executor: DbOrTx,
+  row: ReconnectedConnection,
+  spaceId: string,
+  clientRef: string | null | undefined,
+): Promise<void> {
+  const needs = await needsOf(executor, spaceId, row);
+  await assertClientReaches(executor, clientRef, needs.spaceIds);
+  if (!needs.orgLevel || !ownClientRef(clientRef)) return;
+  const [client] = await executor
+    .select({
+      id: integrationOauthClients.id,
+      allTeamSpaces: integrationOauthClients.allTeamSpaces,
+    })
+    .from(integrationOauthClients)
+    .where(clientInOrg(row.orgId, clientRef))
+    .limit(1);
+  if (client && !meetsReconnectTeamAxis(needs, client)) {
+    throw connectionPinned(
+      `Connection cannot be reconnected through OAuth client '${clientRef}', which is not shared with every team space,`,
+      needs.orgLevel,
+    );
+  }
+}
+
+/**
+ * {@link assertReconnectClient} for a reconnect of `connectionId` through `clientRef`. Asked before
+ * consent; the write asks again under its locks.
  */
 export async function assertReconnectClientReach(
   scope: SpaceScope,
   connectionId: string,
   clientRef: string,
 ): Promise<void> {
-  const spaceIds = await reconnectReachSpaces(db, scope, connectionId);
-  if (spaceIds) await assertClientReaches(db, clientRef, spaceIds);
+  const row = await loadReconnectedConnection(db, scope, connectionId);
+  if (row) await assertReconnectClient(db, row, scope.spaceId, clientRef);
 }
 
 /** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
@@ -1566,6 +1643,7 @@ export async function persistCredentialBundle(
           allTeamSpaces: integrationConnections.allTeamSpaces,
           userId: integrationConnections.userId,
           endUserId: integrationConnections.endUserId,
+          clientRef: integrationConnections.clientRef,
         })
         .from(integrationConnections)
         .where(ownerScope)
@@ -1573,13 +1651,10 @@ export async function persistCredentialBundle(
         .for("update");
       if (!existing) return undefined;
       assertDelegatedReconnect(target.delegated, existing.spaceId, target.scope.spaceId);
-      if (restamped) {
-        // Under the row lock, where it is used holds: the new client must serve all of it.
-        await assertClientReaches(tx, input.clientRef, [
-          target.scope.spaceId,
-          ...(await spacesConnectionIsUsedIn(tx, existing)),
-        ]);
-      }
+      // Under the row lock, which an organization pin or default write key-shares: where the row
+      // is used, and the organization level naming it, hold until commit.
+      if (restamped)
+        await assertReconnectClient(tx, existing, target.scope.spaceId, input.clientRef);
       if (!displayAccountId(input.accountId) || !displayAccountId(existing.accountId)) {
         throw conflict(
           "identity_mismatch",
@@ -2596,22 +2671,21 @@ export async function assertUnpinnedWhereLeaving(
 }
 
 /**
- * 409 `connection_pinned` while an organization pin or default names the connection, or one
- * matching `minted`: either is in force in every team space, future ones included, so the
- * connection keeps `all_team_spaces`, and so does its minting client.
+ * The organization layer naming the connection, or one matching `minted`, `null` for none: either
+ * is in force in every team space, future ones included, so the connection keeps
+ * `all_team_spaces`, and so does its minting client.
  */
-export async function assertNoOrgLevelNames(
-  tx: Tx,
+async function orgLevelNaming(
+  executor: DbOrTx,
   connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
-  refused: string,
-): Promise<void> {
+): Promise<ConnectionLock | null> {
   const c = integrationConnections;
   const levels = [
     [orgIntegrationPins, "admin_pin"],
     [orgIntegrationDefaults, "org_default"],
   ] as const;
   for (const [table, layer] of levels) {
-    const [naming] = await tx
+    const [naming] = await executor
       .select({ orgId: table.orgId })
       .from(table)
       .where(
@@ -2624,8 +2698,19 @@ export async function assertNoOrgLevelNames(
         ),
       )
       .limit(1);
-    if (naming) throw connectionPinned(refused, layer);
+    if (naming) return layer;
   }
+  return null;
+}
+
+/** 409 `connection_pinned` while {@link orgLevelNaming} finds a layer. */
+export async function assertNoOrgLevelNames(
+  executor: DbOrTx,
+  connection: { id: string; orgId: string } | { minted: SQL; orgId: string },
+  refused: string,
+): Promise<void> {
+  const layer = await orgLevelNaming(executor, connection);
+  if (layer) throw connectionPinned(refused, layer);
 }
 
 /**

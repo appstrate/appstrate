@@ -155,8 +155,10 @@ import {
   lockGovernanceOfPinsNaming,
   loadManifestOrThrow,
   lookupAuth,
+  meetsReconnectTeamAxis,
   schedulesByPinNaming,
   schedulesIn,
+  type ReconnectClientNeeds,
 } from "./integration-connections.ts";
 import { inIds } from "../lib/sql-lists.ts";
 import { schedulesNamingAny } from "./schedules-naming-connection.ts";
@@ -2132,8 +2134,8 @@ interface IntegrationClientList {
 }
 
 /**
- * The OAuth clients `scope` sees, secrets omitted, oldest-first; with `reaching`, only those reaching
- * every space of it (a reconnect's spaces). `default`: on a space list the space's default
+ * The OAuth clients `scope` sees, secrets omitted, oldest-first; with `reconnect`, only those the
+ * reconnect accepts: reaching every space it names, and {@link meetsReconnectTeamAxis}. `default`: on a space list the space's default
  * ({@link resolveSpaceDefault}), on an organization list the org default. Chosen spaces and an
  * organization list's `default_in_space_ids` name only the spaces among `spacesSeen`.
  * Auto-provisioned clients are listed for deletion, never as the default.
@@ -2144,7 +2146,7 @@ export async function listIntegrationClients(
   authKey: string,
   governor: ClientGovernor,
   spacesSeen: ReadonlySet<string>,
-  reaching?: readonly string[],
+  reconnect?: ReconnectClientNeeds,
 ): Promise<IntegrationClientList> {
   await assertListScope(scope, packageId, authKey);
   if (
@@ -2154,7 +2156,11 @@ export async function listIntegrationClients(
     throw notFound(`Integration '${packageId}' not found`);
   }
   const all = await loadScopeClients(scope, packageId, authKey, "all", db);
-  const listed = reaching ? await clientsReachingEvery(all, reaching) : all;
+  const listed = reconnect
+    ? (await clientsReachingEvery(all, reconnect.spaceIds)).filter((c) =>
+        meetsReconnectTeamAxis(reconnect, { id: c.id, allTeamSpaces: c.access.allTeamSpaces }),
+      )
+    : all;
   const manual = all.filter((c) => !c.autoProvisioned);
   const orgDefault = manual.find((c) => c.isDefault) ?? null;
   const resolved = isSpaceScope(scope)
