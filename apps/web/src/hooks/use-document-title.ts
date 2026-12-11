@@ -13,10 +13,13 @@ export function documentTitle(trail: readonly BreadcrumbEntry[]): string {
   return current ? `${current.label} · ${APP_NAME}` : APP_NAME;
 }
 
-/** Fed by the trail the shell draws, so no page opts in. */
-export function useDocumentTitle(trail: readonly BreadcrumbEntry[]) {
-  const title = documentTitle(trail);
+/**
+ * Fed by the trail the shell draws, so no page opts in. A frame without that header passes its own
+ * trail; `undefined` leaves the title to whoever else sets it (a page that names itself).
+ */
+export function useDocumentTitle(trail: readonly BreadcrumbEntry[] | undefined) {
+  const title = trail && documentTitle(trail);
   useEffect(() => {
-    document.title = title;
+    if (title) document.title = title;
   }, [title]);
 }

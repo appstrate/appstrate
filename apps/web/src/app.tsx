@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
-import { RootRedirect, OrgHomeRedirect, HomeSkeleton } from "./pages/home-page";
+import { RootRedirect, HomeSkeleton } from "./pages/home-page";
 import { MagicLinkConfirmPage } from "./pages/magic-link-confirm";
 import { VerifyEmailPage } from "./pages/verify-email";
 import { BootScreen } from "./components/boot-screen";
@@ -149,7 +149,6 @@ export function App() {
           <Route path="/" element={<RootRedirect />} />
           {accountRoutes}
           <Route path="/o/:org" element={<OrgScopeGate pending={<HomeSkeleton />} />}>
-            <Route index element={<OrgHomeRedirect />} />
             {onboardingOrgRoutes}
             {organizationRoutes}
             <Route element={<WorkFrame />}>{workRoutes}</Route>

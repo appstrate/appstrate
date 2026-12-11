@@ -44,6 +44,7 @@ const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ViewAsBanner } = await import("../../components/view-as-banner.tsx");
+const { SettingsFrame } = await import("../../pages/settings/layout.tsx");
 const { render } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 
@@ -456,6 +457,7 @@ function renderBanner(
   orgId: string,
   here: { spaceId: string; spaces: SpaceObject[] } = { spaceId: "spc_1", spaces: [] },
   node: ReactElement = <ViewAsBanner />,
+  path = `/o/acme/s/${here.spaceId}/dashboard`,
 ): string {
   const viewAsSnapshot = spyOn(viewAsStore, "getInitialState").mockReturnValue({
     ...viewAsStore.getInitialState(),
@@ -472,7 +474,7 @@ function renderBanner(
   try {
     return render(node, {
       queryClient: client,
-      initialEntries: [`/o/acme/s/${here.spaceId}/dashboard`],
+      initialEntries: [path],
     });
   } finally {
     viewAsSnapshot.mockRestore();
@@ -563,5 +565,25 @@ describe("banner", () => {
 
   it("renders nothing with no persona", () => {
     expect(renderBanner(null, "org_a")).toBe("");
+  });
+
+  // The Organization frame names the organization too: a preview acts there as well.
+  it("shows in the Organization frame, and not in the Account frame, which names none", () => {
+    const frame = (
+      <SettingsFrame
+        scopes={["organization"]}
+        title="Acme"
+        listTitle="Réglages"
+        returnTo="/"
+        wide
+      />
+    );
+    const space = { spaceId: "spc_1", spaces: [] };
+    expect(renderBanner(PERSONA, "org_a", space, frame, "/o/acme/settings/general")).toContain(
+      'data-testid="view-as-banner"',
+    );
+    expect(renderBanner(PERSONA, "org_a", space, frame, "/account/profile")).not.toContain(
+      'data-testid="view-as-banner"',
+    );
   });
 });

@@ -65,9 +65,9 @@ export function useCanReach(): (target: string) => boolean {
 }
 
 /**
- * {@link useCanReach} judged in a row's space rather than the working one: what a link of a list
- * spanning spaces opens once retargeted to the row's space (`linkedSpacePath`). A row of no space
- * is judged as is.
+ * {@link useCanReach} judged where a row's link opens (`linkedSpacePath`): in the row's space from a
+ * single-space address, under « Tous les espaces » when the route accepts it. A row of no space is
+ * judged as is.
  */
 export function useCanReachInSpace(): (target: string, spaceId: string | undefined) => boolean {
   const canReach = useCanReach();

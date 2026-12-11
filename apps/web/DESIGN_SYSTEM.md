@@ -30,8 +30,8 @@ they start with `packages/` or `e2e/`.
 - **One frame per block**: a card (`Card`, `DetailSectionCard`, a `DataTable`) is
   `bg-card rounded-lg border`, with no shadow (shadows are for what floats:
   popovers, menus, dialogs). A table draws its own card on a page, a detail tab
-  included; inside a surface that is already framed (every overlay: settings and
-  the catalogue, every `Modal`, a `framed` `DetailTabPanel`) it draws none,
+  included; inside a surface that is already framed (every `Modal`, a `framed`
+  `DetailTabPanel`) it draws none,
   because that surface spreads `INTEGRATED_TABLE_SURFACE`. Never choose a
   table's frame at the call site. A detail tab lays its content on the page:
   a list tab (runs, memory, connections, usage, a run's journal) is its
@@ -150,37 +150,49 @@ they start with `packages/` or `e2e/`.
   limit, which is on whenever a space is selected). The model panel has no tabs: one icon at the end of
   each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
   arrow to the "+" panel it was opened from, and picking a model closes it.
-- Settings and the catalogue are **routed overlays**: one dialog, `OverlayFrame`
-  (`components/overlay-frame.tsx`, a layout route of the overlay tree), around
-  `PanelLayout` (`components/panel-layout.tsx`, a rail on the left, one scroll
-  per pane), opened by a plain navigation to a path under `OVERLAY_PREFIXES` (`lib/route-access.ts`).
-  `App` remembers the last page shown and keeps it rendered underneath (the
-  dashboard when the app opened on the overlay); closing returns to it
-  (`lib/modal-route.ts`). The background location and its history index are kept in
-  the overlay entry's history state, so reloading restores the background and closing
-  steps back over the overlay's entries. **The dialog opens once.** Everything an overlay goes through on a cold address — the skeleton while
-  its chunk or the permissions load (`OverlayPanelSkeleton`), a refusal
-  (`PanelMessage`), then the page — happens inside that one box; a skeleton or a
-  page that drew a `Dialog` of its own would be unmounted and mounted in turn,
-  and the backdrop and the zoom would play twice (#2008). Rail pieces:
-  `RailHeader`, `RailGroup`, `RailLink`, `ContextSelector`
-  (`components/settings/`). The rail's header and the content pane's sticky band are the
-  same fixed height, `PANEL_BAR_HEIGHT` (56 px, the close control centred in it), whatever
-  the band holds — never a height grown from its content. ONE shell (`pages/settings/layout.tsx`) draws two
-  dialogs, chosen by the URL (`lib/settings-surface.ts`): **Paramètres**, whose
-  rail lists Organisation and Espace de travail and ends on
-  the link « Ouvrir les préférences », and **Préférences** (`/preferences`), whose
-  rail lists Compte. The sections are built in `pages/settings/navigation.ts` from
-  what each route lets the caller reach, one group per scope. An entry may be split
-  into tabs (`SETTINGS_TABS`, `lib/settings-surface.ts`; « Utilisateurs finaux »:
-  Comptes, SSO, Moyens de connexion): each tab is a route with its own gate, a tab
-  the caller cannot reach is not drawn, the entry stays while one tab is reachable
-  and opens on the first. The shell draws the tabs under the heading with
-  `UnderlineTabList` (`href` per tab, so links activate on click, never on focus),
-  even when only one is left, so the page always names where it is; the breadcrumb
-  ends on the entry. The skeletons read the same table.
-- A detail page that draws its title in the header (the agent, run, schedule and
-  integration pages, and the skill and tool pages, through `DetailBar`,
+- **Four frames, chosen by the address** (spec `docs/plans/frames-package-vs-activation.md` §3).
+  No routed page is drawn in a dialog: a dialog is an action (« Gérer l'accès… », a confirmation).
+  - **Work** (`frames/work-frame.tsx`): Studio and the chat, one sidebar, one space selector
+    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…` and `/o/<org>/chat`, the
+    organization's bare address included (its home is picked inside the frame, so switching
+    organization keeps the frame and the switcher's panel). A space's settings live here, as a
+    secondary rail in the page (`SettingsSecondaryLayout`, `frames/space-settings-layout.tsx`).
+  - **Organization** (`frames/organization-frame.tsx`): the catalogue, the package sheets, the
+    organization's settings and « Moi ici », in `SettingsFrame` (`pages/settings/layout.tsx`): a rail
+    on the left (« Retour » to the last Work address, the organization's name, the groups), the page
+    on the right. The catalogue and a sheet take the page's width; a settings page reads as a column.
+  - **Account** (`frames/account-frame.tsx`): what concerns the person only, the same
+    `SettingsFrame`, naming no organization.
+  - **Instance**: sign-in, sign-up, invitation, onboarding, claim; no shell.
+
+  The rail's sections are built in `pages/settings/navigation.ts` from what each route lets the
+  caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
+  `lib/settings-surface.ts`; « Utilisateurs finaux »: Comptes, SSO, Moyens de connexion): each tab is
+  a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
+  tab is reachable and opens on the first. The shell draws the tabs under the heading with
+  `UnderlineTabList` (`href` per tab, so links activate on click, never on focus), even when only
+  one is left, so the page always names where it is. The skeletons read the same table. The tab's
+  title is the page's (`useDocumentTitle`): the section in a settings frame, the package's name on
+  its sheet. **The role preview's banner** (`ViewAsBanner`) opens the page column of every frame
+  that names an organization (Work and Organization), on every route.
+
+- **A package has two pages, one per question.** Its **sheet** (Organization frame,
+  `pages/package-sheet.tsx`, `/o/<org>/packages/<scope>/<name>`, a version at
+  `…/versions/<version>`) holds what the package IS, whatever the space: Aperçu, Définition,
+  Fichiers, Versions, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the package
+  as a whole (access, version, duplicate, download, export, use in an agent, delete; « Lancer
+  dans… » for an agent). Its **Studio page** (Work frame) holds what it does HERE: an agent's
+  Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
+  Connexions · Configuration. A skill has no Studio page: its rows open the sheet. **One place
+  edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
+  Aperçu shows the definition read-only with « Voir le package »), and nothing of a space is
+  editable from the sheet, except « Lancer dans… » and « Ajouter à… ». Links go through
+  `useSheetPath` / `usePackagePagePath` (`hooks/use-scope.ts`), never a hand-built path. The sheet
+  reads the package in the space derived from it (`usePackageReadSpace`: home, else the reader's
+  personal space, else the first holding it, a placement switched off included) and writes in that
+  space unless a deed names another.
+- A detail page of the Work frame that draws its title in the header (the agent, run, schedule
+  and integration pages, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
   title and its pills, then the id), the **actions** (the right end of the lead's
@@ -196,13 +208,14 @@ they start with `packages/` or `e2e/`.
 
 ## 3. Page anatomy (detail pages)
 
-Top to bottom, every detail page (agent, run, schedule, integration, skill):
+Top to bottom, every detail page of the Work frame (agent, run, schedule, integration). The
+package sheet follows the same order in its page column (`components/package-sheet/`).
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
    in the shell header (section 2). What the old header said under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings overlay's sub-page (a webhook) has no shell header behind its panel: it keeps the section heading and draws its tabs with `UnderlineTabList`.
+   duration (`RunHeaderSummary`). A settings frame's sub-page (a webhook) has no shell header: it keeps the section heading and draws its tabs with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
@@ -211,7 +224,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
    so a caller passes siblings and never wraps them. They come in one order: the
    page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une connexion), then
-   the Actions menu (which holds « Voir dans le catalogue », `useCatalogueEntry`).
+   the Actions menu.
    Every one is
    `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
    `HeaderActionButton` (`components/header-action-button.tsx`), `RunAgentButton`
@@ -280,7 +293,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
 4. **Tabs**: `HeaderTabBar` (`components/detail-tabs.tsx`, passed to `DetailBar`
    as `tabs`), underlined, an icon each, the tab kept in the URL hash
    (`useTabWithHash`, `hooks/use-tab-with-hash.ts`; it keeps the query string and pushes, so Back
-   undoes a switch). The summary tab is `overview`, the settings one `settings`. A tab that splits
+   undoes a switch). The summary tab is `overview`, a Studio page's space settings `configuration`
+   (« Configuration »), a schedule's `settings`. A tab that splits
    a COLLECTION (`CollectionTabs`) is `useQueryTab(name, options)` (`hooks/use-query-tab.ts`, the
    first option leaves the URL, also pushed); `CollectionTabs` with `hrefOf` draws links when the
    router owns more than one param (the catalogue's views).
@@ -289,7 +303,7 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    tabs for every role** (a package's « Utilisé par » included): what a role may
    not do is said inside the tab (`RoleLimitNotice`), never by removing it. A tab
    a type of package has no use for is not offered to that type, whatever the role. The agent's tab ids are
-   `AGENT_DETAIL_TABS` in `pages/unified-package-detail.tsx`.
+   `AGENT_TABS` in `pages/agent-detail.tsx`, the sheet's `SHEET_TABS` in `lib/addresses.ts`.
 5. **Vue d'ensemble**: a grid of `DetailSectionCard`
    (`components/detail-section-card.tsx`), each with an icon, a title and, when
    it summarises a settings section, a header arrow that opens it
@@ -303,15 +317,15 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
    read off the `model_fallback` row of the journal the page already holds.
-6. **Paramètres**: `AgentDetailSplit`
+6. **Configuration** (a schedule's « Paramètres »): `AgentDetailSplit`
    (`components/agent-detail/agent-detail-split.tsx`) with a `SectionRail`
    (`components/settings/section-rail.tsx`, one `RailLink` per section, a lock
    when the role may not open it) and one section at a time under
    `SettingsHeading` (title + one-sentence description). The section is chosen by a search param
-   (`?agentSettings=`, `?scheduleSettings=`; the default section leaves the
-   param out) and the tab by `#settings`. Reference implementations:
-   `components/agent-detail/agent-settings-view.tsx`,
-   `components/schedule-settings.tsx`.
+   (`?section=`, `?scheduleSettings=`; the default section leaves the
+   param out; `lib/settings-section-href.ts`) and the tab by its hash. Reference implementations:
+   `components/agent-detail/agent-configuration-view.tsx`,
+   `components/schedule-settings.tsx`. The sheet's Définition uses the same rail and the same param.
 
 ## 4. Settings: the control IS the setting
 
@@ -698,7 +712,7 @@ surface that picks a model uses this component.
   `packages-table.tsx`. Do not build another.
 - **An integration's source** (API · MCP distant · MCP local) is worded in one place,
   `IntegrationSourceLabel` (`components/integration-source-label.tsx`): the table column, the
-  card line, the catalogue sheet and the detail all draw it, and a local one says « indisponible ici »
+  card line, the package sheet and the Studio page all draw it, and a local one says « indisponible ici »
   (a focusable hint with its explanation) when this instance cannot run local servers.
 - **A row has ONE way to act** (`TableRowActions`, `components/table-row-actions.tsx`):
   the « … » menu holds EVERY action of the row, and nothing else sits at the
@@ -809,8 +823,7 @@ surface that picks a model uses this component.
 - Always `<Modal>` (`components/modal.tsx`, open while mounted: render it
   conditionally; give it a `description` when the title is not enough), never
   `Dialog` directly; a confirmation is `ConfirmModal`, an `AlertDialog` (an outside
-  click does not dismiss it); the
-  two-pane overlay is `PanelLayout` inside `OverlayFrame`. A popover that needs the whole width on a
+  click does not dismiss it). A page is never a dialog (§2, the four frames). A popover that needs the whole width on a
   phone becomes a bottom `Sheet` there (`notification-bell.tsx`).
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
@@ -970,13 +983,13 @@ surface that picks a model uses this component.
   (table, cards or compact list); every row opens the file's one page, the reader
   (`pages/file-reader.tsx`, `/o/<org>/s/<space|all>/files/<id>`, built by `fileReaderPath`),
   never a modal, from every list and every space.
-- **A package's files** are one explorer in Paramètres › Explorer
+- **A package's files** are one explorer, the sheet's Fichiers tab
   (`components/package-files/`: `FileTree` is a virtualised WAI-ARIA tree,
   `PackageFilesView` the editor). Edits stay in the package draft until the save
   bar sends them in one write; `useUnsavedChanges` blocks navigation while dirty.
 - **An agent's input and output schemas** are edited one way: `SchemaFieldList`
   (`components/agent-editor/schema-field-list.tsx`, a table and a modal at
-  `?field-input=` / `?field-output=`), in Paramètres › Schémas.
+  `?field-input=` / `?field-output=`), in the sheet's Définition.
 - **Code and JSON editors** are Monaco, only through the lazy facade
   `components/monaco/index.tsx` (`CodeEditor`, `CodeDiff`: the one theme and base options; self-hosted,
   never import `monaco-editor` elsewhere). `JsonEditor` for a JSON value,
@@ -1145,12 +1158,8 @@ wraps under the title as a whole), a page's primary deed and its « Actions »
 trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
 label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
 as the accessible name) so the title row stays one line, the sidebar becomes a
-sheet, a panel overlay
-covers the page (`OverlayFrame` goes full screen below `sm`), and below `md` its
-rail is not drawn: settings shows the list of sections as a scope's index, each
-page leading back to it from the band (« ‹ Paramètres »), and the catalogue puts
-its kinds in a row of chips in the band, beside the close control (`PanelLayout`'s
-`contentHeader`), so they stay in reach while the list scrolls.
+sheet, and below `md` a settings frame's rail is not drawn: the frame shows the list of
+sections as a scope's index, each page leading back to it from a sticky bar (« ‹ Paramètres »).
 A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
 (`PhoneNavigation`). Tabs tighten to `px-2`
 below `sm` (`UnderlineTabList`) so four of them fit 390 px.

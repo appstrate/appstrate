@@ -6,6 +6,14 @@ import type { MenuAction } from "../../lib/menu-action";
 const MENU_GROUPS = ["build", "execution", "export", "administration"] as const;
 export type PackageMenuGroup = (typeof MENU_GROUPS)[number];
 
+/** Each group's heading, an `agents` key. */
+export const GROUP_LABELS: Record<PackageMenuGroup, string> = {
+  build: "detail.actions.agent",
+  execution: "detail.actions.execution",
+  export: "detail.actions.export",
+  administration: "detail.actions.administration",
+};
+
 /** A deed of the package menu, in its group. */
 export interface PackageMenuEntry extends MenuAction {
   group: PackageMenuGroup;

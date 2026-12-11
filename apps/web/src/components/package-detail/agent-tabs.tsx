@@ -18,13 +18,7 @@ import { matchesSearch } from "../../lib/strings";
 import { deedEntry } from "../space-deed";
 import { useScheduleCreation } from "./use-schedule-creation";
 
-export function AgentRunsTab({
-  packageId,
-  versionLabel,
-}: {
-  packageId: string;
-  versionLabel: string | undefined;
-}) {
+export function AgentRunsTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   // The overview's counters open this tab already filtered.
   const list = usePanelListParams({ status: "agentRunStatus", q: "agentRunSearch" });
@@ -35,7 +29,7 @@ export function AgentRunsTab({
       list={list}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
-          <AgentRunButton packageId={packageId} versionLabel={versionLabel} />
+          <AgentRunButton packageId={packageId} versionLabel={undefined} />
         </EmptyState>
       }
     />

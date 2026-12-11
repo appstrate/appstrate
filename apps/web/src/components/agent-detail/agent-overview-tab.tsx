@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChartNoAxesCombined, Database, PlayCircle } from "lucide-react";
+import { ChartNoAxesCombined, Database, FileText, PlayCircle } from "lucide-react";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { useSchedules } from "../../hooks/use-schedules";
 import {
@@ -11,7 +11,7 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { useStudioPath } from "../../hooks/use-scope";
+import { usePackagePagePath, useSheetPath, useStudioPath } from "../../hooks/use-scope";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
@@ -19,7 +19,7 @@ import { ScheduledAt } from "../scheduled-at";
 import { latestMemoryDate } from "../../lib/agent-overview";
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
-import { agentSettingsHref } from "../../lib/settings-section-href";
+import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
@@ -47,23 +47,77 @@ function QueryValue({
 export function AgentOverviewTab({
   packageId,
   detail,
-  isHistorical,
 }: {
   packageId: string;
   detail: AgentDetail;
-  isHistorical: boolean;
 }) {
-  const { t } = useTranslation("agents");
-  if (isHistorical) {
-    return (
-      <div className="p-3">
-        <p className="text-muted-foreground rounded-lg border p-4 text-sm">
-          {t("detail.overview.historicalUnavailable")}
-        </p>
-      </div>
-    );
-  }
-  return <OperationalSummary packageId={packageId} detail={detail} />;
+  return (
+    <div className="flex flex-col gap-8">
+      <AgentDefinitionCard packageId={packageId} detail={detail} />
+      <OperationalSummary packageId={packageId} detail={detail} />
+    </div>
+  );
+}
+
+/**
+ * What the agent is, read-only: its description and what it uses. It is edited on its sheet, which
+ * the card's header opens (spec §6.1: one place to edit a fact).
+ */
+function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
+  const { t } = useTranslation(["agents", "common"]);
+  const sheet = useSheetPath();
+  const pagePath = usePackagePagePath();
+  const skills = detail.dependencies.skills ?? [];
+  const integrations = detail.dependencies.integrations;
+  const uses = (
+    label: string,
+    items: readonly { id: string; name?: string }[],
+    type: "skill" | "integration",
+  ) => (
+    <OperationalStat
+      size="sm"
+      label={label}
+      value={
+        items.length === 0 ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {items.map((item) => (
+              <Link
+                key={item.id}
+                to={pagePath(type, item.id)}
+                className="text-primary hover:underline"
+              >
+                {item.name || item.id}
+              </Link>
+            ))}
+          </span>
+        )
+      }
+    />
+  );
+  return (
+    <DetailSectionCard
+      title={t("detail.overview.definition")}
+      icon={FileText}
+      bodyClassName="p-0"
+      headerAction={{ label: t("detail.overview.viewPackage"), to: sheet(packageId) }}
+    >
+      <dl className="divide-y">
+        <OperationalStat
+          size="sm"
+          label={t("detail.overview.description")}
+          value={
+            detail.description || (
+              <span className="text-muted-foreground">{t("detail.overview.noDescription")}</span>
+            )
+          }
+        />
+        {uses(t("common:nav.skills"), skills, "skill")}
+        {uses(t("common:nav.integrations"), integrations, "integration")}
+      </dl>
+    </DetailSectionCard>
+  );
 }
 
 /** The live counters, read only where they are shown. */
@@ -180,7 +234,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 nextSchedule?.next_run_at
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -218,7 +272,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 activeScheduleCount && activeScheduleCount > 0
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -289,10 +343,33 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
  * drawn by the very components the loaded panel uses, labels included — only the values wait.
  */
 export function AgentOverviewSkeleton() {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const { on: spanning } = useOverviewMode();
   return (
     <div className="flex flex-col gap-8">
+      <DetailSectionCard
+        title={t("detail.overview.definition")}
+        icon={FileText}
+        bodyClassName="p-0"
+      >
+        <dl className="divide-y">
+          <OperationalStat
+            size="sm"
+            label={t("detail.overview.description")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.skills")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.integrations")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+        </dl>
+      </DetailSectionCard>
       <div className="flex flex-col gap-8">
         {/* Drawn out of « Tous les espaces », where the card exists. */}
         {!spanning && <AvailabilityCardSkeleton />}

@@ -14,6 +14,8 @@ import {
   parseStudioSpace,
   readAddress,
   runRest,
+  sheetRest,
+  isSheetAddress,
   studioPath,
 } from "../addresses.ts";
 
@@ -33,9 +35,21 @@ describe("address builders", () => {
   it("keeps a package id's `@` and `/` literal, the segments `:scope/:name` match", () => {
     expect(packageRest("agent", "@acme/triage")).toBe("agents/@acme/triage");
     expect(packageRest("integration", "@acme/gmail")).toBe("integrations/@acme/gmail");
-    expect(packageRest("unknown", "@acme/x")).toBe("agents/@acme/x");
+    expect(sheetRest("@acme/notes")).toBe("packages/@acme/notes");
+    expect(sheetRest("@acme/notes", "1.2.0-beta+1")).toBe(
+      "packages/@acme/notes/versions/1.2.0-beta%2B1",
+    );
     expect(packageListRest("skill")).toBe("skills");
     expect(runRest("@acme/triage", "run_1")).toBe("agents/@acme/triage/runs/run_1");
+  });
+});
+
+describe("isSheetAddress", () => {
+  it("is a package sheet of the Organization frame, nothing else", () => {
+    expect(isSheetAddress(readAddress("/o/acme/packages/@acme/notes"))).toBe(true);
+    expect(isSheetAddress(readAddress("/o/acme/packages/@acme/notes/versions/1.0.0"))).toBe(true);
+    expect(isSheetAddress(readAddress("/o/acme/catalogue/skill"))).toBe(false);
+    expect(isSheetAddress(readAddress("/o/acme/s/all/agents/@acme/a"))).toBe(false);
   });
 });
 
@@ -53,11 +67,9 @@ describe("readAddress", () => {
       space: "spc_1",
       rest: "",
     });
-    expect(readAddress("/o/acme/chat/cs_1")).toEqual({
-      frame: "chat",
-      org: "acme",
-      rest: "chat/cs_1",
-    });
+    // The chat's rest is the open conversation, which its sidebar marks active.
+    expect(readAddress("/o/acme/chat/cs_1")).toEqual({ frame: "chat", org: "acme", rest: "cs_1" });
+    expect(readAddress("/o/acme/chat")).toEqual({ frame: "chat", org: "acme", rest: "" });
     expect(readAddress("/o/acme/settings/members")).toEqual({
       frame: "organization",
       org: "acme",

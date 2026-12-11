@@ -11,6 +11,7 @@
  * sections (the list-detail pattern iOS and Material collapse a split view into), and every page
  * leads back to it from the top bar.
  */
+import { ViewAsBanner } from "../../components/view-as-banner";
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
@@ -44,7 +45,9 @@ import {
   useStudioSpace,
 } from "../../hooks/use-scope";
 import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
-import { breadcrumbStore } from "../../stores/breadcrumb-store";
+import { breadcrumbStore, useBreadcrumb } from "../../stores/breadcrumb-store";
+import { useDocumentTitle } from "../../hooks/use-document-title";
+import { spaceSettingsSectionKey } from "../../lib/frame-title";
 import { isSettingsIndex, settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../../lib/settings-surface";
 import {
@@ -266,6 +269,7 @@ export function SettingsFrame({
   returnTo,
   leading,
   wide,
+  titleKeyOf,
 }: {
   scopes: readonly SettingsScope[];
   /** Names the rail: the organization, the account. */
@@ -276,12 +280,17 @@ export function SettingsFrame({
   returnTo: string;
   leading?: (context: RailGroupsContext) => ReactNode;
   wide: boolean;
+  /** The tab's title key given the active entry's; defaults to the entry's own. */
+  titleKeyOf?: (activeLabelKey: string | undefined) => string | undefined;
 }) {
   const { t } = useTranslation("settings");
   const { pathname } = useLocation();
   const sections = useSettingsSections(scopes);
   const ready = useRailReady(scopes);
   const activeItem = activeSettingsItem(sections, pathname);
+  const titleKey = titleKeyOf ? titleKeyOf(activeItem?.labelKey) : activeItem?.labelKey;
+  // These frames draw no shell header, so none feeds the tab's title.
+  useDocumentTitle(titleKey ? [{ label: t(titleKey) }] : undefined);
   // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
   const showsList = useSectionListIsPage() && isSettingsIndex(pathname);
   const scope = settingsScopeFromPath(pathname) ?? scopes[0]!;
@@ -342,6 +351,9 @@ export function SettingsFrame({
             </Button>
           )}
         </div>
+        {/* Where the Work frame draws it: atop the page, on every route. It names an organization only
+            in the Organization frame; the Account frame's address names none, so it draws nothing. */}
+        <ViewAsBanner />
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
           {showsList ? (
             <div className="-mx-3 -mt-3 flex flex-col">
@@ -379,6 +391,7 @@ export function SettingsSecondaryLayout({
   const showsList = useSectionListIsPage() && isSettingsIndex(pathname);
   const scope = settingsScopeFromPath(pathname) ?? scopes[0]!;
   const indexHref = useSettingsAddress().index(scope);
+  const sectionKey = spaceSettingsSectionKey(activeItem, pathname);
 
   const groups = (asList: boolean) => (
     <RailGroups
@@ -392,6 +405,9 @@ export function SettingsSecondaryLayout({
 
   return (
     <div className="flex min-w-0 flex-1 gap-6">
+      {/* The Work frame's header draws this trail and titles the tab from it. */}
+      {sectionKey && <SectionTrail label={t(sectionKey)} />}
+      {!sectionKey && showsList && <SectionTrail label={listTitle} />}
       <aside className="border-border -ml-3 hidden w-52 shrink-0 border-r md:block">
         {groups(false)}
       </aside>
@@ -417,6 +433,12 @@ export function SettingsSecondaryLayout({
       </div>
     </div>
   );
+}
+
+/** Publishes a settings section's name as the Work frame's trail. */
+function SectionTrail({ label }: { label: string }) {
+  useBreadcrumb([{ label }]);
+  return null;
 }
 
 /** The scope the addresses of this page are filled with, and a scope's index in it. */

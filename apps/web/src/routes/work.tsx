@@ -7,7 +7,6 @@
 
 import { Suspense, type ReactNode } from "react";
 import { Navigate, Route } from "react-router-dom";
-import type { PackageType } from "@appstrate/core/validation";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import {
@@ -27,7 +26,7 @@ import {
 } from "../components/loading-skeletons";
 import { lazyPage } from "../lib/lazy-chunk";
 import { PackageIndexPage } from "../pages/package-index";
-import { DashboardRoute } from "../pages/home-page";
+import { DashboardRoute, OrgHomeRedirect } from "../pages/home-page";
 import { CHAT_ROUTES, STUDIO_ROOT, STUDIO_ROUTES } from "./access/work";
 import { layoutRoute, pageRoute } from "./page-route";
 
@@ -43,10 +42,7 @@ const WebhookDetailPage = lazyPage(
 );
 const ChatModulePage = lazyPage(() => import("../modules/chat/chat-page"), "ChatModulePage");
 
-const UnifiedPackageDetailPage = lazyPage(
-  () => import("../pages/unified-package-detail"),
-  "UnifiedPackageDetailPage",
-);
+const AgentDetailPage = lazyPage(() => import("../pages/agent-detail"), "AgentDetailPage");
 const IntegrationFromMcpUrlPage = lazyPage(
   () => import("../pages/integration-from-mcp-url"),
   "IntegrationFromMcpUrlPage",
@@ -97,7 +93,7 @@ type StudioPath = keyof typeof STUDIO_ROUTES;
 type SpaceSettingsPath = Extract<StudioPath, `${typeof STUDIO_ROOT}/settings/${string}`>;
 type StudioPagePath = Exclude<StudioPath, SpaceSettingsPath | `${typeof STUDIO_ROOT}/settings`>;
 
-const detail = (type: PackageType) => <PackageDetailSkeleton type={type} />;
+const detail = (type: "agent" | "integration") => <PackageDetailSkeleton type={type} />;
 
 /** The collection pages' skeletons: the same bar and rows their page draws for data. */
 const list = {
@@ -130,16 +126,8 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
   "/o/:org/s/:space/agents": { page: <PackageIndexPage type="agent" />, skeleton: list.agents },
   "/o/:org/s/:space/agents/:scope/:name": {
     page: (
-      <PackageReadSpace type="agent" pending={detail("agent")}>
-        <UnifiedPackageDetailPage type="agent" />
-      </PackageReadSpace>
-    ),
-    skeleton: detail("agent"),
-  },
-  "/o/:org/s/:space/agents/:scope/:name/:version": {
-    page: (
-      <PackageReadSpace type="agent" pending={detail("agent")}>
-        <UnifiedPackageDetailPage type="agent" />
+      <PackageReadSpace pending={detail("agent")}>
+        <AgentDetailPage />
       </PackageReadSpace>
     ),
     skeleton: detail("agent"),
@@ -161,22 +149,6 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
     skeleton: <NotificationDetailSkeleton />,
   },
   "/o/:org/s/:space/skills": { page: <PackageIndexPage type="skill" />, skeleton: list.skills },
-  "/o/:org/s/:space/skills/:scope/:name": {
-    page: (
-      <PackageReadSpace type="skill" pending={detail("skill")}>
-        <UnifiedPackageDetailPage type="skill" />
-      </PackageReadSpace>
-    ),
-    skeleton: detail("skill"),
-  },
-  "/o/:org/s/:space/skills/:scope/:name/:version": {
-    page: (
-      <PackageReadSpace type="skill" pending={detail("skill")}>
-        <UnifiedPackageDetailPage type="skill" />
-      </PackageReadSpace>
-    ),
-    skeleton: detail("skill"),
-  },
   "/o/:org/s/:space/integrations": { page: <IntegrationsPage />, skeleton: list.integrations },
   "/o/:org/s/:space/integrations/new/mcp": {
     page: <IntegrationFromMcpUrlPage />,
@@ -184,7 +156,7 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
   },
   "/o/:org/s/:space/integrations/:scope/:name": {
     page: (
-      <PackageReadSpace type="integration" pending={detail("integration")}>
+      <PackageReadSpace pending={detail("integration")}>
         <IntegrationDetailPage />
       </PackageReadSpace>
     ),
@@ -232,6 +204,9 @@ const CHAT: Record<keyof typeof CHAT_ROUTES, ReactNode> = {
 /** The frame's routes; render inside the Work frame, itself inside the organization scope gate. */
 export const workRoutes = (
   <>
+    {/* The organization's bare address picks its home inside this frame: switching organization
+        from the sidebar's switcher keeps the frame, and the switcher's panel, mounted. */}
+    <Route index element={<OrgHomeRedirect />} />
     {(Object.keys(CHAT) as (keyof typeof CHAT_ROUTES)[]).map((path) =>
       pageRoute(path, <ChatModulePage />, CHAT[path]),
     )}

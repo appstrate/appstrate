@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An agent's Paramètres: every rail entry opens a panel of its own, and the
- * rail's definition group is exactly the sections the definition editor serves.
+ * An agent's Configuration: exactly the space-level sections, each opening a panel of its own. The
+ * definition, files and versions are its sheet's.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -31,9 +31,8 @@ afterAll(() => {
 });
 
 const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
-const { AgentSettingsView } = await import("../agent-settings-view.tsx");
+const { AgentConfigurationRail } = await import("../agent-configuration-rail.tsx");
 const { orgKeys } = await import("../../../lib/query-keys.ts");
-const { AGENT_DEFINITION_SECTIONS } = await import("../../../lib/settings-section-href.ts");
 const agentsFr = (await import("../../../locales/fr/agents.json")).default;
 const i18nModule = await import("../../../i18n.ts");
 
@@ -93,40 +92,18 @@ function renderSection(section: string): string {
     hasMore: false,
     data: [testSpace("spc_a", ORG.permissions)],
   });
-  // No version published yet: the Versions panel then says so instead of loading.
-  queryClient.setQueryData(
-    [
-      "get",
-      "/api/packages/agents/{scope}/{name}/versions",
-      {
-        params: {
-          header: { "X-Org-Id": ORG.id, "X-Space-Id": "spc_a" },
-          path: { scope: "@acme", name: "worker" },
-        },
-      },
-    ],
-    { object: "list", hasMore: false, data: [] },
-  );
-  return renderInSpace(
-    <AgentSettingsView
-      packageId={DETAIL.id}
-      detail={DETAIL}
-      isHistorical={false}
-      versions={{ canRestore: false, canDelete: false }}
-    />,
-    {
-      queryClient,
-      overview: false,
-      orgId: ORG.id,
-      rest: "agents/@acme/worker",
-      search: `?agentSettings=${section}#settings`,
-    },
-  );
+  return renderInSpace(<AgentConfigurationRail packageId={DETAIL.id} detail={DETAIL} />, {
+    queryClient,
+    overview: false,
+    orgId: ORG.id,
+    rest: "agents/@acme/worker",
+    search: `?section=${section}#configuration`,
+  });
 }
 
 /** The section ids `html` links to, in order. */
 const railIds = (html: string) =>
-  [...html.matchAll(/href="[^"]*agentSettings=([a-z-]+)[^"]*"/g)].map((match) => match[1]!);
+  [...html.matchAll(/href="[^"]*section=([a-z-]+)[^"]*"/g)].map((match) => match[1]!);
 
 /** What the page shows beside the rail, past the phone menu. */
 function panel(html: string): string {
@@ -134,38 +111,19 @@ function panel(html: string): string {
   return content.slice(content.indexOf("</button></div>"));
 }
 
-// The definition editor is loaded lazily: a first render starts the load.
-renderSection("general");
-await import("../../../pages/package-editor");
-await Bun.sleep(0);
-
-describe("agent Paramètres", () => {
+describe("agent Configuration", () => {
   const page = renderSection("model");
   const rail = page.slice(0, page.indexOf("</aside>"));
-
-  it("groups exactly the definition editor's sections under the definition group", () => {
-    const title = agentsFr["detail.settings.definitionGroup"];
-    const group = rail.slice(rail.indexOf(`>${title}<`));
-    expect(railIds(group.slice(0, group.indexOf("</section>")))).toEqual([
-      ...AGENT_DEFINITION_SECTIONS,
-    ]);
-  });
 
   it("opens a panel of its own for every rail entry", () => {
     // A text only its own panel shows, per section.
     const ownText: Record<string, keyof typeof agentsFr> = {
-      files: "detail.files.version",
-      versions: "version.noVersions",
       model: "detail.configuration.modelIntro",
       proxy: "detail.configuration.proxyIntro",
       size: "detail.configuration.runSizeIntro",
       inputs: "detail.configuration.inputsDescription",
       connections: "detail.configuration.connectionsDescription",
       schedules: "detail.configuration.schedulesDescription",
-      general: "editor.description.general",
-      schema: "editor.description.schema",
-      skills: "editor.description.skills",
-      integrations: "editor.description.integrations",
     };
     const ids = railIds(rail);
     expect(ids).toEqual(Object.keys(ownText));

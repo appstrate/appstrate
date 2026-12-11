@@ -60,8 +60,9 @@ export function usePermissions() {
   // for `ready`, or a reload flashes "no access". A Work page reading in a space (the address's, a
   // page's under « Tous les espaces », the chat's target) waits for it unless none is enterable;
   // « Tous les espaces » outside such a page, and the Organization and Account frames, read in
-  // none: the organization's grants decide once the listing is known.
-  const work = address.frame === "studio" || address.frame === "chat";
+  // none: the organization's grants decide once the listing is known. A package sheet reads in a
+  // space of its package, like a Work page.
+  const work = address.frame === "studio" || address.frame === "chat" || !!spaceId;
   const enterableSpaceExists = spaces?.some(isSpaceEnterable) ?? false;
   const inSpace = !!spaceId || address.frame === "chat";
   const ready =

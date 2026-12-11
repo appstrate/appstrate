@@ -4,7 +4,8 @@
  * The address grammar of the signed-in app (`docs/plans/frames-package-vs-activation.md` §5):
  *
  * - Account: `/account/<section>`, no organization.
- * - Organization: `/o/<org>/…` (catalogue, settings, « Moi ici »), `<org>` being its slug.
+ * - Organization: `/o/<org>/…` (catalogue, package sheets, settings, « Moi ici »), `<org>` being its
+ *   slug.
  * - Work, Chat: `/o/<org>/chat/…`, an organization address.
  * - Work, Studio: `/o/<org>/s/<space>/…`, `<space>` being `all` or a raw space id.
  * - Onboarding: `/onboarding/create` and `/onboarding/waiting` name no organization (Instance frame);
@@ -82,17 +83,19 @@ export type SpaceSettingsSection =
   | "webhooks"
   | `webhooks/${string}`;
 
+/** A package id's path form: `@scope/name`, both segments literal (they match `:scope/:name`). */
+type PackageRef = `@${string}`;
+
 /** What follows `/o/<org>/` in an Organization-frame address. */
 export type OrgRest =
   | "catalogue"
   | `catalogue/${PackageType}`
+  | `packages/${PackageRef}`
+  | `packages/${PackageRef}/versions/${string}`
   | "settings"
   | `settings/${OrgSettingsSection}`
   | "me"
   | `me/${OrgMeSection}`;
-
-/** A package id's path form: `@scope/name`, both segments literal (they match `:scope/:name`). */
-type PackageRef = `@${string}`;
 
 /** What follows `/o/<org>/s/<space>/` in a Studio address. */
 export type StudioRest =
@@ -106,7 +109,6 @@ export type StudioRest =
   | "agents"
   | `agents/${PackageRef}`
   | "skills"
-  | `skills/${PackageRef}`
   | "integrations"
   | "integrations/new/mcp"
   | `integrations/${PackageRef}`
@@ -136,16 +138,29 @@ export const chatPath = (org: string, conversationId?: string): string =>
 export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
   `/o/${scope.org}/s/${scope.space}/${rest}`;
 
-/** The plural segment each package type's pages sit under (`PACKAGE_TYPE_ROUTE_SEGMENT`'s values). */
+/** The plural segment each package type's Studio lists sit under (`PACKAGE_TYPE_ROUTE_SEGMENT`'s values). */
 const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
 
+/** The package types with a Studio page of their own; a skill has none, its rows open its sheet. */
+export type StudioPackageType = Exclude<PackageType, "skill">;
+
+/** A package's Studio page rest: what it does in a space (an agent's runs, an integration's connections). */
+export function packageRest(type: StudioPackageType, packageId: string): StudioRest {
+  return `${PACKAGE_SEGMENT[type]}/${packageId as PackageRef}`;
+}
+
+/** The tabs of a package sheet, named in its address's hash. */
+export const SHEET_TABS = ["overview", "definition", "files", "versions", "used-by"] as const;
+
+export type SheetTab = (typeof SHEET_TABS)[number];
+
 /**
- * A package page's rest. Total over any string (a notification's jsonb payload type): an unknown
- * type reads as an agent rather than `undefined/…`.
+ * A package's sheet, the one place its definition, files and versions are edited (spec §6.1); with
+ * `version`, that published version read there.
  */
-export function packageRest(type: PackageType | string, packageId: string): StudioRest {
-  const segment = PACKAGE_SEGMENT[type as PackageType] ?? "agents";
-  return `${segment}/${packageId as PackageRef}`;
+export function sheetRest(packageId: string, version?: string): OrgRest {
+  const base = `packages/${packageId as PackageRef}` as const;
+  return version ? `${base}/versions/${encodeURIComponent(version)}` : base;
 }
 
 export function packageListRest(type: PackageType | string): StudioRest {
@@ -166,12 +181,17 @@ export const notificationRest = (notificationId: string): StudioRest =>
 /** Where an address sits: which frame draws it, and the scope it names. */
 export type Address =
   | { frame: "studio"; org: string; space: StudioSpace; rest: string }
-  | { frame: "chat"; org: string; rest: string }
+  | { frame: "chat"; org: string; /** The open conversation's id, empty when none. */ rest: string }
   | { frame: "organization"; org: string; rest: string }
   | { frame: "account"; rest: string }
   | { frame: "other" };
 
 const OTHER: Address = { frame: "other" };
+
+/** Whether `address` is a package sheet (`/o/<org>/packages/…`), the Organization page that reads in a space of its package. */
+export function isSheetAddress(address: Address): boolean {
+  return address.frame === "organization" && address.rest.startsWith("packages/");
+}
 
 /**
  * The frame and scope a pathname names. `/o/<org>` alone is the Organization frame's home
@@ -189,7 +209,7 @@ export function readAddress(pathname: string): Address {
     // A space segment the grammar refuses names no Studio: the organization's address answers it.
     return { frame: "organization", org, rest: segments.slice(2).join("/") };
   }
-  const rest = segments.slice(2).join("/");
-  if (segments[2] === "chat") return { frame: "chat", org, rest };
-  return { frame: "organization", org, rest };
+  // The chat's rest is what follows `chat/`: its conversation id, when one is open.
+  if (segments[2] === "chat") return { frame: "chat", org, rest: segments.slice(3).join("/") };
+  return { frame: "organization", org, rest: segments.slice(2).join("/") };
 }

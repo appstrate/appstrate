@@ -42,7 +42,7 @@ const { formatDateField } = await import("../../../lib/format-date.ts");
 const { AgentSchedulesTab, AgentMemoryTab } = await import("../../package-detail/agent-tabs.tsx");
 const { AgentOverviewTab } = await import("../agent-overview-tab.tsx");
 const { AgentConfigurationView } = await import("../agent-configuration-view.tsx");
-const { AgentSettingsView } = await import("../agent-settings-view.tsx");
+const { AgentConfigurationRail } = await import("../agent-configuration-rail.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -213,10 +213,7 @@ describe("the overview's figures", () => {
   const t = (key: string) => i18n.t(key, { ns: "agents" });
 
   it("count the schedules and the memory of every space in the mode", () => {
-    const html = renderIn(
-      true,
-      <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} isHistorical={false} />,
-    );
+    const html = renderIn(true, <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />);
     expect(figure(html, t("detail.overview.activeSchedules"))).toBe("2");
     expect(figure(html, t("detail.overview.archivedItems"))).toBe("2");
     expect(figure(html, t("detail.overview.pinnedItems"))).toBe("2");
@@ -230,10 +227,7 @@ describe("the overview's figures", () => {
   });
 
   it("CONTROL: count the working space's out of the mode", () => {
-    const html = renderIn(
-      false,
-      <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} isHistorical={false} />,
-    );
+    const html = renderIn(false, <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />);
     expect(figure(html, t("detail.overview.activeSchedules"))).toBe("1");
     expect(figure(html, t("schedule.paramNextRun"))).toEndWith(
       formatDateField("2026-12-03T09:00:00Z", "datetime", "UTC"),
@@ -266,7 +260,7 @@ describe("the configuration view", () => {
   });
 });
 
-describe("the settings rail in « Tous les espaces »", () => {
+describe("the Configuration rail in « Tous les espaces »", () => {
   // Atelier (working, hidden) reads but does not configure; Studio configures. The reader holds a
   // role in each, so a refusal may name it.
   const VIEWER = { preset_role: "viewer", name: "viewer" };
@@ -287,13 +281,8 @@ describe("the settings rail in « Tous les espaces »", () => {
   ) =>
     renderIn(
       overview,
-      <AgentSettingsView
-        packageId={PACKAGE_ID}
-        detail={detail}
-        isHistorical={false}
-        versions={{ canRestore: false, canDelete: false }}
-      />,
-      { rest: "agents/@acme/reporter", search: `?agentSettings=${section}` },
+      <AgentConfigurationRail packageId={PACKAGE_ID} detail={detail} />,
+      { rest: "agents/@acme/reporter", search: `?section=${section}#configuration` },
       spaces,
     );
   const t = (key: string) => i18n.t(key, { ns: "agents" });
@@ -313,15 +302,6 @@ describe("the settings rail in « Tous les espaces »", () => {
       withRole(testSpace("spc_b", READS)),
     ]);
     expect(html).not.toContain(REFUSED);
-  });
-
-  it("reads the files in the hidden space: a role there refusing them is the role limit, naming the space", () => {
-    const html = settings(true, "files", [withRole(testSpace("spc_a", [])), ...ROLED.slice(1)]);
-    expect(html).toContain(
-      "Votre rôle (Lecteur) dans Atelier ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",
-    );
-    // « Mon accès » lists every space: the link opens that space's rights.
-    expect(html).toContain('href="/o/acme/me/access?spaceRights=spc_a"');
   });
 
   it("never blames the role of a read-only placement that holds the setting's permission", () => {

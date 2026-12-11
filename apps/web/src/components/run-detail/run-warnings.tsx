@@ -12,7 +12,10 @@ import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect
 import { usePermissions } from "../../hooks/use-permissions";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { packageRest } from "../../lib/addresses";
-import { agentSettingsHref, integrationSettingsHref } from "../../lib/settings-section-href";
+import {
+  agentConfigurationHref,
+  integrationConfigurationHref,
+} from "../../lib/settings-section-href";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { artifactFailureCodeKey, partialArtifactFailures } from "../run-artifacts";
 import { MetaBadge } from "../status-badge";
@@ -46,7 +49,7 @@ function UnavailableToolItem({ tool }: { tool: UnavailableTool }) {
   const studio = useStudioPath();
   const canReach = useCanReach();
   const toolsPath = SETTLED_IN_TOOLS_SECTION.has(tool.reason)
-    ? integrationSettingsHref(studio(packageRest("integration", tool.integrationId)), "tools")
+    ? integrationConfigurationHref(studio(packageRest("integration", tool.integrationId)), "tools")
     : null;
   return (
     <HealthCardItem
@@ -161,7 +164,7 @@ function ResolvedModelFallback({
     <ModelFallbackCard
       chosen={models?.find((m) => m.id === fallback.pinnedModelId)?.label ?? fallback.pinnedModelId}
       used={fallback.model}
-      settingsTo={reachable ? agentSettingsHref(agentPath, "model") : null}
+      settingsTo={reachable ? agentConfigurationHref(agentPath, "model") : null}
     />
   );
 }

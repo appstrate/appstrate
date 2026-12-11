@@ -3,12 +3,21 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { useInvalidatePackageActivation } from "./use-library";
+import { spaceHeader } from "../lib/scoping-headers";
+import { useInvalidatePackageActivation, usePackageActSpaceOf } from "./use-library";
 
-/** Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the space's deactivation grant. */
-export async function removePackageFromSpace(packageId: string, spaceId: string) {
+/**
+ * Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the
+ * space's deactivation grant. Named from `actSpace` (`usePackageActSpaceOf`).
+ */
+export async function removePackageFromSpace(
+  packageId: string,
+  spaceId: string,
+  actSpace: string | null,
+) {
   await client.DELETE("/api/packages/{scope}/{name}/shares/{spaceId}", {
     params: { path: { ...splitPackageRef(packageId), spaceId } },
+    ...spaceHeader(actSpace),
   });
 }
 
@@ -17,6 +26,7 @@ export function useRemovePackageFromSpace() {
   const revoke = $api.useMutation("delete", "/api/packages/{scope}/{name}/shares/{spaceId}");
   const invalidate = useInvalidatePackageActivation();
   const qc = useQueryClient();
+  const actSpaceOf = usePackageActSpaceOf();
   return {
     isPending: revoke.isPending,
     remove: (
@@ -24,7 +34,10 @@ export function useRemovePackageFromSpace() {
       options?: { onSuccess?: () => void; leavesPage?: boolean },
     ) =>
       revoke.mutate(
-        { params: { path: { ...splitPackageRef(removal.packageId), spaceId: removal.target } } },
+        {
+          params: { path: { ...splitPackageRef(removal.packageId), spaceId: removal.target } },
+          ...spaceHeader(actSpaceOf(removal.packageId)),
+        },
         {
           onSuccess: () => {
             // A caller leaving the removed package's page only marks queries stale: refetching

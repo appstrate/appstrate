@@ -1,57 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An integration's Paramètres (its `#settings` tab): the address of each
- * section, and which navigations leave the definition editor its Définition
- * sections share.
+ * An integration's Configuration (its Studio `#configuration` tab): the address of each section;
+ * and on its sheet, which navigations leave the definition editor its Définition sections share.
  */
 
 import { describe, expect, it } from "bun:test";
 import { leavesEditor } from "../editor-place.ts";
-import { integrationSettingsHref, settingsEditorPlace } from "../settings-section-href.ts";
+import {
+  INTEGRATION_DEFINITION_SECTIONS,
+  integrationConfigurationHref,
+  SECTION_PARAM,
+  sectionHref,
+  settingsEditorPlace,
+} from "../settings-section-href.ts";
 
 const INTEGRATION = "/o/acme/s/spc_a/integrations/@acme/gmail";
+const SHEET = "/o/acme/packages/@acme/gmail";
 const url = (path: string) => new URL(path, "https://app.test");
-
-/** The rail ids the integration definition editor serves. */
-const DEFINITION_SECTIONS = ["identity", "source", "auth-methods", "tools"];
+const definitionHref = (section: string, extra?: Record<string, string>) =>
+  sectionHref(SHEET, "definition", SECTION_PARAM, section, extra);
 
 const place = (search: URLSearchParams) =>
   settingsEditorPlace(
-    search.get("integrationSettings") ?? "authentication",
+    search.get(SECTION_PARAM) ?? "identity",
     search,
-    DEFINITION_SECTIONS,
+    INTEGRATION_DEFINITION_SECTIONS,
   );
 const leaves = (from: string, to: string) => leavesEditor(url(from), url(to), place);
 
-describe("integrationSettingsHref", () => {
-  it("names the section under the configuration tab, and nothing from the page left", () => {
-    expect(integrationSettingsHref(INTEGRATION, "access")).toBe(
-      `${INTEGRATION}?integrationSettings=access#settings`,
+describe("integrationConfigurationHref", () => {
+  it("names the section under the Configuration tab, and nothing from the page left", () => {
+    expect(integrationConfigurationHref(INTEGRATION, "access")).toBe(
+      `${INTEGRATION}?section=access#configuration`,
     );
-    expect(integrationSettingsHref(INTEGRATION, "files", { file: "manifest.json" })).toBe(
-      `${INTEGRATION}?integrationSettings=files&file=manifest.json#settings`,
+    expect(integrationConfigurationHref(INTEGRATION, "tools")).toBe(
+      `${INTEGRATION}?section=tools#configuration`,
     );
   });
 });
 
-describe("leavesEditor on an integration's Paramètres", () => {
-  const identity = integrationSettingsHref(INTEGRATION, "identity");
+describe("leavesEditor on an integration's Définition", () => {
+  const identity = definitionHref("identity");
 
   it("lets the definition editor move between its own sections", () => {
-    expect(leaves(identity, integrationSettingsHref(INTEGRATION, "auth-methods"))).toBe(false);
-    expect(leaves(identity, integrationSettingsHref(INTEGRATION, "tools"))).toBe(false);
+    expect(leaves(identity, definitionHref("auth-methods"))).toBe(false);
+    expect(leaves(identity, definitionHref("tools"))).toBe(false);
   });
 
   it("stops a switch to a section another view renders", () => {
-    expect(leaves(identity, integrationSettingsHref(INTEGRATION, "authentication"))).toBe(true);
-    expect(leaves(identity, integrationSettingsHref(INTEGRATION, "functioning"))).toBe(true);
-    expect(leaves(identity, `${INTEGRATION}#connections`)).toBe(true);
+    expect(leaves(identity, definitionHref("functioning"))).toBe(true);
+    expect(leaves(identity, `${SHEET}#files`)).toBe(true);
   });
 
   it("lets the raw manifest open over Identité", () => {
-    expect(
-      leaves(identity, integrationSettingsHref(INTEGRATION, "identity", { editManifest: "1" })),
-    ).toBe(false);
+    expect(leaves(identity, definitionHref("identity", { editManifest: "1" }))).toBe(false);
   });
 });

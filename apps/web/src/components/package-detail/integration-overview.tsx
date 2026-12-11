@@ -13,14 +13,14 @@ import { useCurrentOrgId } from "../../hooks/use-org";
 import { connectionsInSpaces } from "../../lib/connection-count";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { packageRest } from "../../lib/addresses";
-import { integrationSettingsHref } from "../../lib/settings-section-href";
+import { sectionHref, SECTION_PARAM } from "../../lib/settings-section-href";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonLine } from "../skeleton-line";
 import { OperationalStat } from "../operational-stat";
 import { isUsableToolStatus } from "../../lib/integration-tool-policy";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
 
 export function IntegrationOverview({
   packageId,
@@ -47,6 +47,7 @@ export function IntegrationOverview({
   const { on } = useOverviewMode();
   const linkInSpace = useSpaceLink();
   const studio = useStudioPath();
+  const sheet = useSheetPath();
   const { data: spaceAgents, isLoading: agentsLoading } = useAgents({ spanning: on });
   const agents = dependentIds && spaceAgents?.filter((agent) => dependentIds.includes(agent.id));
   const previewAgent = agents?.[0];
@@ -84,7 +85,8 @@ export function IntegrationOverview({
   const available = catalog.filter((tool) => isUsableToolStatus(tool.status)).length;
   const pending = catalog.filter((tool) => tool.status === "pending").length;
   const connectionsTo = { pathname: location.pathname, hash: "#connections" };
-  const toolsTo = integrationSettingsHref(location.pathname, "tools");
+  // The catalogue is the package's, read on its sheet; its review is the Configuration's.
+  const toolsTo = sectionHref(sheet(packageId), "definition", SECTION_PARAM, "tools");
   const labelFor = (auth: IntegrationAuthStatus) =>
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>

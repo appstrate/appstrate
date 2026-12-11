@@ -4,6 +4,7 @@ import { describe, it, expect } from "bun:test";
 import type { RoleObject } from "../../hooks/use-roles";
 import {
   VIEW_AS_NO_SPACE,
+  viewAsEntryPath,
   viewAsRoleValue,
   viewAsSpace,
   type ViewAsPreset,
@@ -94,5 +95,18 @@ describe("viewAsRoleValue", () => {
 
   it("keeps the user's pick over the preset", () => {
     expect(viewAsRoleValue("viewer", "custom:srl_1", roles)).toBe("custom:srl_1");
+  });
+});
+
+describe("viewAsEntryPath", () => {
+  it("opens the persona's space dashboard", () => {
+    expect(viewAsEntryPath("acme", { space: { spaceId: "spc_1" } })).toBe(
+      "/o/acme/s/spc_1/dashboard",
+    );
+  });
+
+  it("stays put for an organization-only persona or an address naming no organization", () => {
+    expect(viewAsEntryPath("acme", { space: null })).toBeNull();
+    expect(viewAsEntryPath(null, { space: { spaceId: "spc_1" } })).toBeNull();
   });
 });

@@ -284,7 +284,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "orgRolesGuide.access.", // pages/org-settings/org-roles.tsx — space reach per org role
   "orgRolesGuide.can.", // pages/org-settings/org-roles.tsx — one key per capability row
   "orgSettings.roleHint.", // components/org-invitation-form.tsx + OAuth signup form
-  "packages.type.", // components/package-detail/shared-header.tsx, pages/unified-package-detail.tsx
+  "packages.type.", // components/package-detail/shared-header.tsx
   "permissions.label.", // lib/permission-labels.ts — permissionLabel()
   "permissions.resource.", // lib/permission-labels.ts — permissionResourceLabel()
   "purpose.", // components/document-columns.tsx — t(`purpose.${doc.purpose}`)

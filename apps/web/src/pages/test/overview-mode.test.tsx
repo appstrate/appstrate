@@ -279,7 +279,7 @@ describe("the agent index in the mode", () => {
     expect(asked("agents")).toEqual([["agents", "org_1", "across-spaces"]]);
     expect(rowsOf(html)).toHaveLength(1);
     // The row opens in its first space, the working one here.
-    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter"');
+    expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter"');
     // The « Espace » column names the home and counts the other, named in the badge's label.
     expect(html).toContain(">Espace<");
     expect(html).toMatch(/title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b"/);
@@ -367,7 +367,8 @@ describe("the skill index in the mode", () => {
       ),
     );
     expect(asked("packages")).toEqual([["packages", "skills", "org_1", "across-spaces"]]);
-    expect(html).toContain('href="/o/acme/s/spc_a/skills/@acme/crm"');
+    // A skill has no Studio page: its row opens its sheet, which names no space.
+    expect(html).toContain('href="/o/acme/packages/@acme/crm"');
     expect(html).not.toContain("enterSpace=");
     expect(html).toContain("1 élément");
     expect(html).toContain("data-page-actions-trigger");
@@ -404,7 +405,7 @@ describe("the integration index in the mode", () => {
   it("draws an integration of two spaces once, naming both and counting each connection once", () => {
     const { html, asked } = renderIn(true, <IntegrationsPage />, "/integrations", seed);
     expect(asked("packages")).toEqual([["packages", "integrations", "org_1", "across-spaces"]]);
-    expect(html).toContain('href="/o/acme/s/spc_a/integrations/@acme/crm"');
+    expect(html).toContain('href="/o/acme/s/all/integrations/@acme/crm"');
     // The org-scoped connection reaches both spaces and counts once.
     expect(html).toMatch(
       /title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b".*?<span aria-hidden="true">·<\/span>.*?2 connexions/,
@@ -582,8 +583,9 @@ describe("the dashboard in the mode", () => {
 
   it("draws an agent of two spaces once, and each run linking into its space", () => {
     const { html } = renderIn(true, <DashboardPage />, "/", seed);
+    // The agent's page accepts « Tous les espaces »: it derives its read space from the agent.
     expect(html.match(/href="\/o\/acme\/s\/[^/"]+\/agents\/@acme\/reporter"/g)).toEqual([
-      'href="/o/acme/s/spc_a/agents/@acme/reporter"',
+      'href="/o/acme/s/all/agents/@acme/reporter"',
     ]);
     // A run is a resource page: it stays under « Tous les espaces », which finds its space.
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter/runs/run_b"');

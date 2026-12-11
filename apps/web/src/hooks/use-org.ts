@@ -5,7 +5,12 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { $api, client } from "../api/client";
-import { exitViewAs, serializeViewAs, type ViewAsPersona } from "../stores/view-as-store";
+import {
+  exitViewAs,
+  serializeViewAs,
+  viewAsStore,
+  type ViewAsPersona,
+} from "../stores/view-as-store";
 import { learnOrgSlugs } from "../lib/request-scope";
 import { orgHomePath } from "../lib/addresses";
 import { rememberOrg } from "../stores/scope-memory-store";
@@ -121,10 +126,20 @@ export function useChangeMemberRole() {
   });
 }
 
-async function requestOrgs(viewAs?: string) {
+/**
+ * The listing, its persona's organization answered as the persona. It names that organization
+ * itself: the address's slug resolves only once this very listing is learnt, so at boot the
+ * scoping middleware could name neither the organization nor the persona.
+ */
+async function requestOrgs(persona: ViewAsPersona | null) {
   const { data } = await client.GET(
     "/api/orgs",
-    viewAs ? { params: { header: { [VIEW_AS_HEADER]: viewAs } } } : {},
+    persona
+      ? {
+          params: { header: { [VIEW_AS_HEADER]: serializeViewAs(persona) } },
+          headers: { "X-Org-Id": persona.orgId },
+        }
+      : {},
   );
   return data?.data ?? [];
 }
@@ -145,7 +160,8 @@ export async function readPastRefusedPreview<T>(read: () => Promise<T>): Promise
 
 /** The caller's org list, boot prime and mounted query alike. */
 function fetchOrgs() {
-  return readPastRefusedPreview(() => requestOrgs());
+  // Read at each try: a refused preview is ended by the first one.
+  return readPastRefusedPreview(() => requestOrgs(viewAsStore.getState().persona));
 }
 
 type OrgList = Awaited<ReturnType<typeof requestOrgs>>;
@@ -156,7 +172,7 @@ type OrgList = Awaited<ReturnType<typeof requestOrgs>>;
  * renders the previewer's authority under the persona's banner.
  */
 export function fetchOrgsAs(persona: ViewAsPersona) {
-  return requestOrgs(serializeViewAs(persona));
+  return requestOrgs(persona);
 }
 
 /** In-flight list from `primeOrgList()`, adopted once by the first `useOrg()` to mount. */

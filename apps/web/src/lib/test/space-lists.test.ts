@@ -115,7 +115,6 @@ describe("isListRow", () => {
       "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
       "/o/:org/s/:space/schedules/:id",
       "/o/:org/s/:space/files/:fileId",
-      "/o/:org/s/:space/skills/:scope/:name/:version",
       "/o/:org/s/:space/integrations/:scope/:name",
     ] as const) {
       expect({ path, row: isListRow(path) }).toEqual({ path, row: true });
@@ -148,17 +147,13 @@ describe("spanningRouteVerdict", () => {
     expect(
       spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name/runs/:runId", spaces, true),
     ).toBe("granted");
-    expect(spanningRouteVerdict("/o/:org/s/:space/skills/:scope/:name", spaces, true)).toBe(
+    expect(spanningRouteVerdict("/o/:org/s/:space/integrations/:scope/:name", spaces, true)).toBe(
       "denied",
     );
-    // A version reads the manifest: `agents:run` opens the agent, not its versions.
     const runner = [...spaces, space("spc_c", ["agents:run"])];
     expect(spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name", runner, true)).toBe(
       "granted",
     );
-    expect(
-      spanningRouteVerdict("/o/:org/s/:space/agents/:scope/:name/:version", runner, true),
-    ).toBe("denied");
     // An `open` row is its own declaration's.
     expect(spanningRouteVerdict("/o/:org/s/:space/files/:fileId", spaces, true)).toBeUndefined();
   });

@@ -3,10 +3,9 @@
 import { useTranslation } from "react-i18next";
 import type { CollectionState } from "./collection";
 import { DataTable, type DataColumn } from "./data-table";
-import { packageRest } from "../lib/addresses";
 import type { CardItem } from "../lib/package-card-item";
 import { useSpaceLink } from "../hooks/use-current-space";
-import { useStudioPath } from "../hooks/use-scope";
+import { usePackagePagePath } from "../hooks/use-scope";
 
 export function PackagesTable({
   tableId,
@@ -32,7 +31,7 @@ export function PackagesTable({
 } & CollectionState) {
   const { t } = useTranslation(["agents", "common"]);
   const linkInSpace = useSpaceLink();
-  const studio = useStudioPath();
+  const packagePage = usePackagePagePath();
 
   // The same state `CardGrid` takes, forwarded whole: the two bodies answer it
   // through the same `collectionVerdict`, so a caller can hand either one the
@@ -47,7 +46,7 @@ export function PackagesTable({
       rowHref={
         rowAction
           ? undefined
-          : (item) => linkInSpace(studio(packageRest(item.type, item.id)), item.spaceIds)
+          : (item) => linkInSpace(packagePage(item.type, item.id), item.spaceIds)
       }
       rowAction={rowAction}
       rowLabel={(item) => item.displayName}

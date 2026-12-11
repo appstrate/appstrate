@@ -17,10 +17,10 @@ import { useIntegrationDetail } from "../hooks/use-integrations";
 import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { newPackageBody, type NewPackageType } from "../lib/new-package-body";
-import { packageRest } from "../lib/addresses";
+import { createdPackageLanding } from "../lib/creation-landing";
 import { errorMessage } from "../lib/mutation-error";
 import { toLiveSlug, toSlug } from "../lib/strings";
-import { useStudioPath } from "../hooks/use-scope";
+import { useOrgPath, useStudioPath } from "../hooks/use-scope";
 
 const WORDS = {
   agent: {
@@ -60,6 +60,7 @@ export function CreatePackageModal({
   const { currentOrg } = useOrg();
   const navigate = useNavigate();
   const studio = useStudioPath();
+  const org = useOrgPath();
   const create = useCreatePackage(type);
   const [displayName, setDisplayName] = useState("");
   const [id, setId] = useState("");
@@ -98,7 +99,7 @@ export function CreatePackageModal({
         integrationId: offered !== undefined && useIntegration ? integrationId : undefined,
       }),
       {
-        onSuccess: (created) => navigate(studio(packageRest(type, created.id))),
+        onSuccess: (created) => navigate(createdPackageLanding(type, created.id, { studio, org })),
         onError: (err) => setError(errorMessage(err)),
       },
     );

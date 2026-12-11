@@ -10,9 +10,8 @@ import { Input } from "@appstrate/ui/components/input";
 import { useForkPackage } from "../hooks/use-packages";
 import { useSpaceLink } from "../hooks/use-current-space";
 import { useOrg } from "../hooks/use-org";
-import { packageRest } from "../lib/addresses";
 import { errorMessage } from "../lib/mutation-error";
-import { useStudioPath } from "../hooks/use-scope";
+import { usePackagePagePath } from "../hooks/use-scope";
 
 interface Props {
   onClose: () => void;
@@ -28,7 +27,7 @@ export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, typ
   const { currentOrg } = useOrg();
   const navigate = useNavigate();
   const linkInSpace = useSpaceLink();
-  const studio = useStudioPath();
+  const packagePage = usePackagePagePath();
   const forkMutation = useForkPackage();
 
   const [name, setName] = useState(defaultName.toLowerCase());
@@ -43,7 +42,7 @@ export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, typ
       {
         onSuccess: (result) => {
           onClose();
-          navigate(linkInSpace(studio(packageRest(type, result.id)), spaceId));
+          navigate(linkInSpace(packagePage(type, result.id), spaceId));
         },
         onError: (err) => setError(errorMessage(err)),
       },

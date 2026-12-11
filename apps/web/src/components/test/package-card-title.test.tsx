@@ -13,14 +13,19 @@ const { PackageCard } = await import("../package-card.tsx");
 const { render } = await import("../../test/render.tsx");
 
 describe("a package card's title", () => {
-  it("links to the package's page", () => {
-    const html = render(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
+  it("links to the package's page: a skill's sheet, an integration's Studio page", () => {
+    const skill = render(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
       initialEntries: ["/o/acme/s/spc_a/skills"],
     });
-    expect(html).toMatch(
-      /<a\b[^>]*href="\/o\/acme\/s\/spc_a\/skills\/@acme\/notes"[^>]*>Notes<\/a>/,
+    expect(skill).toMatch(/<a\b[^>]*href="\/o\/acme\/packages\/@acme\/notes"[^>]*>Notes<\/a>/);
+    expect(skill).not.toContain("<button");
+    const integration = render(
+      <PackageCard id="@acme/crm" displayName="CRM" type="integration" />,
+      { initialEntries: ["/o/acme/s/spc_a/integrations"] },
     );
-    expect(html).not.toContain("<button");
+    expect(integration).toMatch(
+      /<a\b[^>]*href="\/o\/acme\/s\/spc_a\/integrations\/@acme\/crm"[^>]*>CRM<\/a>/,
+    );
   });
 
   it("is a button, and no link, when the card opens in place", () => {

@@ -94,10 +94,8 @@ describe("roleRefusalText", () => {
     ).toBe(
       "Votre rôle (Opérateur) dans Default ne permet pas cette action : il faut le rôle Créateur. Demandez-le à un administrateur de l'espace.",
     );
-    expect(
-      roleRefusalText(t, "agents:detail.roleLimit.editDefinition", facts({ elsewhere: true })),
-    ).toBe(
-      "Votre rôle (Opérateur) dans Default ne permet pas de modifier la définition de cet agent. Demandez à un administrateur de l'espace.",
+    expect(roleRefusalText(t, "agents:detail.roleLimit.memory", facts({ elsewhere: true }))).toBe(
+      "Votre rôle (Opérateur) dans Default ne donne pas accès à la mémoire de cet agent. Demandez à un administrateur de l'espace.",
     );
   });
 

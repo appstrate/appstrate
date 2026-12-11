@@ -15,7 +15,6 @@ import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useSpaceSwitcher } from "../../hooks/use-current-space";
 import { useHereSpaceId } from "../../hooks/use-overview-mode";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { mayOffer } from "../../lib/catalogue-gates";
@@ -71,7 +70,6 @@ export function PackageAudienceDialog({
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
   // working one.
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
-  const { switchSpace } = useSpaceSwitcher();
   // Heard as soon as the access is written: a later step's refusal must not lose it.
   const [offered, setOffered] = useState<OfferedClosure | null>(null);
   const loaded = libraryRow(library.data, item.id);
@@ -201,18 +199,16 @@ export function PackageAudienceDialog({
     setMoved(false);
   };
 
-  // The members page edits the current space: reaching the owner's means standing in it.
-  const manageMembers =
-    homeId &&
-    homeListed &&
+  // The members page of the owner space, linked to by address: opening it enters that space.
+  const membersReachable =
+    !!homeId &&
+    !!homeListed &&
     isSpaceEnterable(homeListed) &&
     grantsRoute(
       "/o/:org/settings/members",
       (permission) => homeListed.permissions.includes(permission),
       homeListed.shows_studio,
-    )
-      ? () => switchSpace(homeId)
-      : undefined;
+    );
 
   return (
     <>
@@ -261,7 +257,7 @@ export function PackageAudienceDialog({
                 // What the save leaves there: the move's keep, or the access unticking it.
                 keep={!!plan.rows.find((row) => row.previous)?.checked}
                 disabled={pending}
-                onManageMembers={move ? undefined : manageMembers}
+                membersReachable={!move && membersReachable}
                 onOwnerChange={(spaceId) => {
                   edit();
                   setOwner(spaceId === homeId ? undefined : spaceId);

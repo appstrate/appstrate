@@ -38,7 +38,6 @@ import {
   reconcileModelGenerationSettings,
   type ModelGenerationSettings,
 } from "@appstrate/core/model-generation";
-import { JsonView } from "../json-view";
 import { SettingsSkeleton } from "../loading-skeletons";
 import { ErrorState } from "../page-states";
 import { SettingRow } from "../settings/setting-row";
@@ -104,7 +103,6 @@ function InputSettingsSection({
   initialLocked,
   inherited,
   overriding,
-  isHistorical,
 }: {
   packageId: string;
   level: SettingLevel;
@@ -116,7 +114,6 @@ function InputSettingsSection({
   inherited: Record<string, unknown>;
   /** At the organization's level, per field, the spaces setting their own value. */
   overriding: Record<string, ValueOverride[]>;
-  isHistorical?: boolean;
 }) {
   const { t } = useTranslation(["agents"]);
   const saveSpace = useSaveInputSettings(packageId);
@@ -178,7 +175,7 @@ function InputSettingsSection({
               inherited[key] !== undefined ||
               defaults[key] !== undefined
             }
-            disabled={isHistorical || !canWrite || pending}
+            disabled={!canWrite || pending}
             labels={labels}
             upload={upload}
             onValueChange={(next) => setFieldValue(key, next)}
@@ -680,14 +677,9 @@ function RunSizeSection(props: LevelProps) {
 
 export function AgentConfigurationTab({
   packageId,
-  inputWrapperOverride,
-  isHistorical,
   section,
 }: {
   packageId: string;
-  /** The pinned version's input wrapper — the schema a historical view edits against. */
-  inputWrapperOverride?: SchemaWrapper;
-  isHistorical?: boolean;
   /** One section per settings entry: the rail decides which, this renders it. */
   section: "model" | "proxy" | "size" | "inputs";
 }) {
@@ -695,11 +687,11 @@ export function AgentConfigurationTab({
   const { data: detail } = usePackageDetail("agent", packageId);
   const { level, canWrite } = useSettingLevel("agent");
   const atOrg = level === "organization";
-  const wrapper = inputWrapperOverride ?? detail?.input;
+  const wrapper = detail?.input;
   const showInputSettings = hasInputFields(wrapper);
   // In a space, the detail and the space's reads carry the organization's values; at its level,
   // the organization's read, for a section that edits it.
-  const readsOrganization = atOrg && (section !== "inputs" || (!isHistorical && showInputSettings));
+  const readsOrganization = atOrg && (section !== "inputs" || showInputSettings);
   const organization = useOrgPackageSettings(packageId, readsOrganization);
 
   if (readsOrganization && organization.isLoading) {
@@ -713,24 +705,6 @@ export function AgentConfigurationTab({
   if (section === "model") return <ModelSection {...levelProps} />;
   if (section === "proxy") return <ProxySection {...levelProps} />;
   if (section === "size") return <RunSizeSection {...levelProps} />;
-
-  // section === "inputs" — a pinned version has no editable defaults: the
-  // settings belong to the installation, not to the frozen bundle.
-  if (isHistorical) {
-    return (
-      <div className="flex flex-col gap-4">
-        <p className="text-muted-foreground text-sm">
-          {t("detail.configuration.historicalDefaultsUnavailable")}
-        </p>
-        {showInputSettings && wrapper && (
-          <div className="rounded-lg border p-4">
-            <h3 className="mb-3 text-sm font-medium">{t("detail.bundle.inputSchema")}</h3>
-            <JsonView data={wrapper.schema} />
-          </div>
-        )}
-      </div>
-    );
-  }
 
   if (!detail) return null;
   if (!showInputSettings || !wrapper) {
@@ -751,7 +725,6 @@ export function AgentConfigurationTab({
       initialLocked={atOrg ? [] : detail.input.locked_fields}
       inherited={atOrg ? {} : detail.input.organization.values}
       overriding={orgSettings?.overrides.values ?? {}}
-      isHistorical={isHistorical}
     />
   );
 }

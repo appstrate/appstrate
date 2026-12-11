@@ -164,9 +164,7 @@ describe("the integration overview", () => {
 
   it("opens the tools at their section's address, carrying nothing else", () => {
     const html = renderOverview([]);
-    expect(html).toContain(
-      'href="/o/acme/s/spc_a/integrations/@acme/gmail?integrationSettings=tools#settings"',
-    );
+    expect(html).toContain('href="/o/acme/packages/@acme/gmail?section=tools#definition"');
   });
 
   it("counts the working space's connections out of the mode", () => {

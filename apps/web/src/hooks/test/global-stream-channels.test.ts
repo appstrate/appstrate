@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from "bun:test";
 import {
+  extraSyncSpace,
   globalStreamChannels,
   isRetryableStreamStatus,
   reconnectUntilRefused,
@@ -75,5 +76,17 @@ describe("reconnectUntilRefused", () => {
       async () => {},
     );
     expect(connects).toBe(3);
+  });
+});
+
+describe("extraSyncSpace", () => {
+  it("asks for a second stream only for a read space the global stream does not listen in", () => {
+    expect(extraSyncSpace("spc_b", "spc_a")).toBe("spc_b");
+    expect(extraSyncSpace("spc_b", null)).toBe("spc_b");
+  });
+
+  it("never doubles the global stream's space, nor opens one without a read space", () => {
+    expect(extraSyncSpace("spc_a", "spc_a")).toBeNull();
+    expect(extraSyncSpace(null, "spc_a")).toBeNull();
   });
 });

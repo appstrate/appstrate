@@ -11,7 +11,6 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AgentDetail } from "@appstrate/shared-types";
 import { ALL_SPACES, studioPath, type StudioRest } from "../../lib/addresses.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -40,7 +39,6 @@ const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
 const { ACROSS_SPACES, paginatedRunsKeys, persistenceKeys } =
   await import("../../lib/query-keys.ts");
-const { usePackageActions } = await import("../package-detail/use-package-actions.tsx");
 const { useAgentActions } = await import("../package-detail/use-agent-actions.tsx");
 const { AgentRunButton } = await import("../package-detail/agent-run-button.tsx");
 
@@ -114,173 +112,12 @@ function renderIn(
   return renderInSpace(node, { overview, queryClient: qc, rest, pageSpace });
 }
 
-const NONE = { offered: false };
-
-/** The menu's visible entries: `id|label|spaces of its sub-menu`, `data-disabled` when greyed. */
-function MenuProbe({
-  isActiveHere,
-  source = "local",
-  deletable = false,
-  writable = false,
-  historical = false,
-  integration = false,
-  home = "spc_b",
-}: {
-  isActiveHere?: boolean;
-  source?: AgentDetail["source"];
-  deletable?: boolean;
-  writable?: boolean;
-  historical?: boolean;
-  /** Read as an integration, whose move also asks `integrations:configure` in its home. */
-  integration?: boolean;
-  /** The home as the reader sees it; `null` when they cannot see it. */
-  home?: string | null;
-}) {
-  const { sections } = usePackageActions({
-    packageId: PACKAGE_ID,
-    type: integration ? "integration" : "agent",
-    detail: reporter({
-      source,
-      home_deletable: deletable,
-      home_writable: writable,
-      home_space_id: home,
-    }),
-    isHistoricalVersion: historical,
-    isActiveHere,
-    agent: integration
-      ? undefined
-      : {
-          runWithOptions: NONE,
-          addSchedule: NONE,
-          bundle: NONE,
-          clearRuns: NONE,
-          clearMemories: NONE,
-        },
-  });
-  return (
-    <ul>
-      {sections
-        .flatMap((section) => section.entries)
-        .map((entry) => (
-          <li key={entry.id} data-disabled={entry.disabled ? "" : undefined}>
-            {`${entry.id}|${entry.label}|${entry.inSpaces?.spaces.map((s) => s.id).join(",") ?? ""}`}
-          </li>
-        ))}
-    </ul>
-  );
-}
-
-const entry = (html: string, id: string) =>
-  html.match(new RegExp(`<li[^>]*>${id}\\|([^<]*)</li>`))?.[1] ?? null;
-const disabledEntry = (html: string, id: string) =>
-  new RegExp(`<li data-disabled="">${id}\\|`).test(html);
-
-/** The deeds deciding where a package goes: the catalogue's, never its page's. */
-const GOVERNING = ["access", "activation", "move-home", "remove-here", "activate", "deactivate"];
-const governing = (html: string) => GOVERNING.filter((id) => entry(html, id) !== null);
-
-const noDeeds = (qc: QueryClient) =>
-  qc.setQueryData(
-    $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
-      .queryKey,
-    { ...LIBRARY, packages: { ...LIBRARY.packages, agent: [] } },
-  );
-
-/** The working space's library: the agent shared to Atelier and running there. */
-const sharedHere = (qc: QueryClient) =>
-  qc.setQueryData(
-    [
-      "get",
-      "/api/spaces/{id}/library",
-      { params: { path: { id: "spc_a" }, header: { "X-Org-Id": "org_1" } } },
-    ],
-    {
-      ...LIBRARY,
-      packages: {
-        ...LIBRARY.packages,
-        agent: [
-          {
-            id: PACKAGE_ID,
-            access: { all_team_spaces: false, space_ids: ["spc_a"] },
-            allowed_actions: [],
-            placements: [{ space_id: "spc_a", via: "shared", state: "active", shared_by: null }],
-            activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
-          },
-        ],
-      },
-    },
-  );
-
-describe("the Actions menu", () => {
-  it("governs nothing in « Tous les espaces »: access, activation, owner and « Retirer » are the catalogue's", () => {
-    // Off in Atelier, running in Studio, the reader holding placement deeds and the write verdict.
-    expect(governing(renderIn(true, <MenuProbe isActiveHere={false} writable />))).toEqual([]);
-    expect(governing(renderIn(true, <MenuProbe writable historical />))).toEqual([]);
-  });
-
-  it("governs nothing with a space selected either, where the package is shared and runs", () => {
-    expect(governing(renderIn(false, <MenuProbe isActiveHere writable />, sharedHere))).toEqual([]);
-    // CONTROL: the probe reads the menu, which still holds the package's own deeds.
-    expect(entry(renderIn(true, <MenuProbe source="system" />), "fork")).toBe("Dupliquer|");
-  });
-
-  it("copies into the page's space, among those the reader writes agents in", () => {
-    // A system agent is duplicated, never edited in place.
-    const html = renderIn(true, <MenuProbe source="system" />);
-    expect(entry(html, "fork")).toBe("Dupliquer|");
-    expect(disabledEntry(html, "fork")).toBe(false);
-    // Atelier does not grant `agents:write`: the copy cannot go there.
-    expect(
-      disabledEntry(
-        renderIn(true, <MenuProbe source="system" />, undefined, { picked: "spc_a" }),
-        "fork",
-      ),
-    ).toBe(true);
-    // Nor out of the mode, Atelier being the working space.
-    expect(entry(renderIn(false, <MenuProbe source="system" />), "fork")).toBeNull();
-  });
-
-  it("words its way to the catalogue « Gérer » where the reader holds a deed there", () => {
-    // The catalogue's own gate (`spaces:read`), granted in every space.
-    const readsSpaces = (qc: QueryClient) =>
-      qc.setQueryData(
-        $api.queryOptions("get", "/api/spaces", { params: { header: { "X-Org-Id": "org_1" } } })
-          .queryKey,
-        {
-          object: "list",
-          hasMore: false,
-          data: SPACES.map((space) => ({
-            ...space,
-            permissions: [...space.permissions, "spaces:read"],
-          })),
-        },
-      );
-    // Placement deeds in Studio and Atelier: « Gérer l'accès… » is theirs.
-    expect(entry(renderIn(true, <MenuProbe />, readsSpaces), "catalogue")).toBe(
-      "Gérer dans le catalogue|",
-    );
-    // CONTROL: no library row, no deed: the entry only shows the package there.
-    const html = renderIn(true, <MenuProbe />, (qc) => {
-      readsSpaces(qc);
-      noDeeds(qc);
-    });
-    expect(entry(html, "catalogue")).toBe("Voir dans le catalogue|");
-  });
-});
-
-type AgentDeed = "runWithOptions" | "addSchedule" | "bundle" | "clearRuns" | "clearMemories";
+type AgentDeed = "runWithOptions" | "addSchedule" | "clearRuns" | "clearMemories";
 
 /** One deed of the agent menu: `offered|label|spaces of its sub-menu|disabled`. */
 function DeedProbe({ of }: { of: AgentDeed }) {
-  const { dropdown } = useAgentActions({
-    packageId: PACKAGE_ID,
-    isHistoricalVersion: false,
-    downloadVersion: "1.0.0",
-    downloadPackage: () => {},
-    downloadBundle: () => {},
-    onCreateVersion: () => {},
-  });
-  const deed = dropdown?.agent?.[of];
+  const { deeds } = useAgentActions(PACKAGE_ID);
+  const deed = deeds?.[of];
   if (!deed) return <p>none</p>;
   return (
     <p>{`${deed.offered}|${deed.label ?? ""}|${deed.inSpaces?.spaces.map((s) => s.id).join(",") ?? ""}|${deed.disabled ? "disabled" : ""}`}</p>
@@ -409,30 +246,6 @@ describe("the agent's deeds in the mode", () => {
       probe(true, "clearMemories", (qc) => seedMemories(qc, ["spc_b", "spc_b"]), "spc_c"),
     ).toContain("<p>true|||disabled</p>");
     expect(probe(true, "clearMemories", (qc) => seedMemories(qc, []))).toContain("<p>false|||</p>");
-  });
-
-  it("offer the bundle from a space the agent runs in, though off in the hidden one, naming none", () => {
-    expect(probe(true, "bundle")).toContain("<p>true|||</p>");
-  });
-
-  it("CONTROL: offer the bundle out of the mode only where the agent is active", () => {
-    expect(probe(false, "bundle")).toContain("<p>false|||</p>");
-  });
-});
-
-describe("« Supprimer » in the mode", () => {
-  const runsInFlight = (inFlight: string[]) => (qc: QueryClient) =>
-    seedRuns(qc, { latest: inFlight, inFlight });
-
-  it("waits for the agent's runs in flight in every space", () => {
-    const html = renderIn(true, <MenuProbe deletable />, runsInFlight(["spc_c"]));
-    expect(disabledEntry(html, "delete")).toBe(true);
-  });
-
-  it("is open once no run is in flight anywhere, whatever the hidden space counts", () => {
-    const html = renderIn(true, <MenuProbe deletable />, runsInFlight([]));
-    expect(entry(html, "delete")).not.toBeNull();
-    expect(disabledEntry(html, "delete")).toBe(false);
   });
 });
 

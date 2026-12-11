@@ -13,10 +13,11 @@ import { pageSpaceStore } from "../stores/page-space-store";
 import { useAppConfig } from "./use-app-config";
 import { useOverviewMode } from "./use-overview-mode";
 import { usePackageDetail } from "./use-packages";
+import { useSheetPackage } from "./sheet-package";
 import { useSpaces } from "./use-spaces";
 
 // The page's space (shared by its split buttons) among `spaces`: those admitting the route and,
-// on a package's page, holding the package. The pick is per page, the default `pageSpaceId`'s.
+// on a package's page or sheet, holding the package. The pick is per page, the default `pageSpaceId`'s.
 export function usePageSpace() {
   const { t } = useTranslation("common");
   const { on } = useOverviewMode();
@@ -25,7 +26,8 @@ export function usePageSpace() {
   const { pathname } = useLocation();
   const picked = useStore(pageSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
   const route = routeOf(pathname);
-  const pkg = packageOfPage(pathname, route);
+  const sheet = useSheetPackage();
+  const pkg = sheet ?? packageOfPage(pathname, route);
   // The page's own read: the same key the page holds, so no request of its own.
   const { data: detail } = usePackageDetail(pkg?.type ?? "agent", pkg?.id, { enabled: on });
 

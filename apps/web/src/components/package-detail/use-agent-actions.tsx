@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
@@ -20,8 +21,8 @@ import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
-import type { PackageActionsDropdownProps } from "./use-package-actions";
-import { deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
+import { menuSections, type PackageMenuEntry } from "./package-menu";
+import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
 type Confirmation = "clearRuns" | "clearMemories";
 
@@ -39,36 +40,14 @@ const NO_SPACES: readonly string[] = [];
 const CLEAR_RUNS = ["runs:delete", "runs:read-all"] as const;
 const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
-export interface AgentActionsProps {
-  packageId: string;
-  isHistoricalVersion: boolean;
-  downloadVersion: string | undefined;
-  downloadPackage: (version: string, spaceId?: string) => void;
-  /** Export the agent + transitive deps as a single .afps-bundle, from `spaceId` when given. */
-  downloadBundle?: (version?: string, spaceId?: string) => void;
-  onCreateVersion: () => void;
-  /** Set while the page holds unsaved definition edits a version or run would not carry. */
-  unsavedReason?: string;
-  /** The published version the catalogue sheet opens on (`catalogueVersionFor`). */
-  catalogueVersion?: string;
-}
-
 /**
- * The agent page's Actions menu and the dialogs its deeds open. With a space selected every deed
- * acts there. In « Tous les espaces » every deed acts in the page's space: run and schedule
- * dialogs enter it; forks and deletions send it with their request. The bundle can be read
- * from any active placement. The menu is available once the agent detail has loaded.
+ * The agent Studio page's Actions menu and the dialogs its deeds open: what the agent does in a
+ * space (run with options, schedule, clear its runs or memory). What it IS — its versions, export,
+ * fork, deletion — is acted on from its sheet. With a space selected every deed acts there; in
+ * « Tous les espaces » in the page's space: run and schedule dialogs enter it. The menu is
+ * available once the agent detail has loaded.
  */
-export function useAgentActions({
-  packageId,
-  isHistoricalVersion,
-  downloadVersion,
-  downloadPackage,
-  downloadBundle,
-  onCreateVersion,
-  unsavedReason,
-  catalogueVersion,
-}: AgentActionsProps) {
+export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
   const { on: overview } = useOverviewMode();
   const { can } = usePermissions();
@@ -132,21 +111,11 @@ export function useAgentActions({
     (memories ?? []).map((memory) => memory.spaceId),
   );
 
-  // « Télécharger le bundle »: the export answers in a space where the agent is active, the same
-  // bundle from any of them: the working space when it is one, else the first that reads agents.
-  const bundleReaders = useSpacesFor({ permission: "agents:read" }, spaceIds);
-  const bundleFrom = bundleReaders.anyOf;
-  const bundle: SpaceDeed = {
-    offered:
-      !!downloadBundle && (overview ? !!bundleFrom : bundleReaders.offered && !!detail?.active),
-    onSelect: () => downloadBundle?.(downloadVersion, bundleFrom),
-  };
-
-  if (!detail) return { dropdown: undefined, dialogs: null };
+  if (!detail) return { sections: undefined, deeds: undefined, dialogs: null };
 
   // Not the full run verdict: the options modal picks the model and the version.
   const refusal = agentLaunchRefusal(detail, { spanning: overview });
-  const runBlockedReason = refusal ? t(refusal) : unsavedReason;
+  const runBlockedReason = refusal ? t(refusal) : undefined;
   const canRunWithOptions = can("agents:run") && !runBlockedReason;
 
   const confirm = () => {
@@ -159,29 +128,47 @@ export function useAgentActions({
     ? (spaceLabelOf(confirming.spaceId) ?? confirming.spaceId)
     : "";
 
-  const dropdown: PackageActionsDropdownProps = {
-    packageId,
-    type: "agent",
-    detail,
-    isHistoricalVersion,
-    downloadVersion,
-    onDownload: downloadPackage,
-    onCreateVersion,
-    createVersionBlockedReason: unsavedReason,
-    catalogueVersion,
-    agent: {
-      runWithOptions: deedOfAction(
-        runSpace,
-        // Opened once in the space: the modal reads the agent of the space entered.
-        () => setRunOptionsOpen(true),
-      ),
-      runBlockedReason,
-      addSchedule: schedule.deed,
-      bundle,
-      clearRuns,
-      clearMemories,
+  const deeds = {
+    // Opened once in the space: the modal reads the agent of the space entered.
+    runWithOptions: deedOfAction(runSpace, () => setRunOptionsOpen(true)),
+    addSchedule: schedule.deed,
+    clearRuns,
+    clearMemories,
+  } satisfies Record<string, SpaceDeed>;
+  const entries: PackageMenuEntry[] = [
+    {
+      id: "run-options",
+      group: "execution",
+      icon: SlidersHorizontal,
+      label: t("run.options.menuItem"),
+      reason: runBlockedReason,
+      ...deedEntry(deeds.runWithOptions),
     },
-  };
+    {
+      id: "schedule",
+      group: "execution",
+      icon: CalendarPlus,
+      label: t("schedule.titleNew"),
+      ...deedEntry(deeds.addSchedule),
+    },
+    {
+      id: "clear-runs",
+      group: "administration",
+      icon: Trash2,
+      label: t("detail.clearRuns"),
+      destructive: true,
+      ...deedEntry(deeds.clearRuns),
+    },
+    {
+      id: "clear-memories",
+      group: "administration",
+      icon: Trash2,
+      label: t("detail.clearMemories"),
+      destructive: true,
+      ...deedEntry(deeds.clearMemories),
+    },
+  ];
+  const sections = menuSections(entries);
 
   const dialogs = (
     <>
@@ -214,5 +201,5 @@ export function useAgentActions({
     </>
   );
 
-  return { dropdown, dialogs };
+  return { sections, deeds, dialogs };
 }

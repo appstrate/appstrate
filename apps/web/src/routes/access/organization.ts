@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization frame's routes, under `/o/:org`: the catalogue, the organization's settings and
- * « Moi ici » (what concerns the reader in this organization). None names a space. Pure data (see
- * `./types.ts`).
+ * The Organization frame's routes, under `/o/:org`: the catalogue, the package sheets, the
+ * organization's settings and « Moi ici » (what concerns the reader in this organization). None names
+ * a space. Pure data (see `./types.ts`).
  */
 
 import type { RouteAccess } from "./types";
@@ -18,6 +18,10 @@ const OWN_ACCOUNT_HERE: RouteAccess = {
 export const ORGANIZATION_ROUTES = {
   "/o/:org/catalogue": CATALOGUE,
   "/o/:org/catalogue/:type": CATALOGUE,
+  // The sheet finds its package in the library and reads it in a space derived from it; each tab
+  // and each deed is graded inside by that space's grants and the home's verdicts.
+  "/o/:org/packages/:scope/:name": CATALOGUE,
+  "/o/:org/packages/:scope/:name/versions/:version": CATALOGUE,
 
   "/o/:org/settings": {
     open: "layout only: the index opens the rail's first entry, every tab gates itself",

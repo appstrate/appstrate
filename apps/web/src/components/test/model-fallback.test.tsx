@@ -25,13 +25,13 @@ describe("the run's « Modèle remplacé » card", () => {
       <ModelFallbackCard
         chosen="Mistral local"
         used="Claude Sonnet 5"
-        settingsTo={{ pathname: AGENT_PATH, search: "?agentSettings=model", hash: "#settings" }}
+        settingsTo={{ pathname: AGENT_PATH, search: "?section=model", hash: "#configuration" }}
       />,
     );
     expect(html).toContain("Modèle remplacé");
     expect(html).toContain("Modèle choisi : Mistral local");
     expect(html).toContain("Modèle utilisé : Claude Sonnet 5");
-    expect(html).toContain(`href="${AGENT_PATH}?agentSettings=model#settings"`);
+    expect(html).toContain(`href="${AGENT_PATH}?section=model#configuration"`);
   });
 
   it("offers no link to a reader who cannot reach the agent's settings", () => {

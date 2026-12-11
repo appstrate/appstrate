@@ -89,6 +89,7 @@ describe("AudienceOwner", () => {
     movable: true,
     owner: "spc_next",
     keep: false,
+    membersReachable: false,
     onOwnerChange: () => {},
   };
 
@@ -103,7 +104,7 @@ describe("AudienceOwner", () => {
   const MEMBERS = 'href="/o/acme/s/spc_home/settings/members"';
 
   it("says who edits the package under the owner, with the members link, once", () => {
-    const html = inStudio(<AudienceOwner {...settled} onManageMembers={() => {}} />);
+    const html = inStudio(<AudienceOwner {...settled} membersReachable />);
     expect(html).toContain(settingsFr["packages.homeTeam"]);
     expect(html.split(MEMBERS).length - 1).toBe(1);
     const org = inStudio(<AudienceOwner {...settled} home={{ ...props.home, isDefault: true }} />);
@@ -115,15 +116,22 @@ describe("AudienceOwner", () => {
   it("links the members only for a reader who may enter a team owner, and names a personal owner for its own reader only", () => {
     expect(inStudio(<AudienceOwner {...settled} />)).not.toContain(MEMBERS);
     const me = { ...props.home, personal: true };
-    const own = inStudio(<AudienceOwner {...settled} home={me} onManageMembers={() => {}} />);
+    const own = inStudio(<AudienceOwner {...settled} home={me} membersReachable />);
     expect(own).toContain(settingsFr["packages.homePersonal"]);
     expect(own).not.toContain(MEMBERS);
     const foreign = inStudio(<AudienceOwner {...settled} home={{ ...me, access: "none" }} />);
     expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
   });
 
+  it("links the owner space's members by address from a package sheet, which names no space", () => {
+    const html = render(<AudienceOwner {...settled} membersReachable />, {
+      initialEntries: ["/o/acme/packages/@acme/agent"],
+    });
+    expect(html.split(MEMBERS).length - 1).toBe(1);
+  });
+
   it("says the publisher once moving, not who edits it now", () => {
-    const html = inStudio(<AudienceOwner {...props} onManageMembers={() => {}} />);
+    const html = inStudio(<AudienceOwner {...props} membersReachable />);
     expect(html).toContain(settingsFr["packages.moveHomePublisher"]);
     expect(html).not.toContain(settingsFr["packages.homeTeam"]);
   });

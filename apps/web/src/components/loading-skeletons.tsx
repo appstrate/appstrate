@@ -19,7 +19,6 @@ import { Card } from "@appstrate/ui/components/card";
 import { CardList } from "./card-list";
 import { PackageCardSkeleton } from "./package-card";
 import { AgentOverviewSkeleton } from "./agent-detail/agent-overview-tab";
-import { PackageOverviewSkeleton } from "./package-detail/package-overview";
 import { IntegrationOverviewSkeleton } from "./package-detail/integration-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
@@ -38,7 +37,7 @@ import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex } from "../lib/route-access";
-import { setInEachSpace } from "../lib/settings-section-href";
+import { CONFIGURATION_TAB, SECTION_PARAM, setInEachSpace } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
@@ -334,7 +333,7 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
  * A package's page while its detail loads (and its route's fallback): its
  * family's list as the parent, and its name when the list was read on the way here.
  */
-export function PackageDetailSkeleton({ type }: { type: PackageType }) {
+export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" }) {
   const { scope, name } = useParams();
   const packageId = scope && name ? `${scope}/${name}` : undefined;
   const listCrumb = usePackageListCrumb(type);
@@ -343,34 +342,32 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const { on: overview } = useOverviewMode();
   // In « Tous les espaces » an agent's Connexions section, named in the address, is its heading
   // alone: the accounts are chosen in each space.
-  const agentSection = new URLSearchParams(useLocation().search).get("agentSettings");
+  const agentSection = new URLSearchParams(useLocation().search).get(SECTION_PARAM);
   const headingOnly =
     overview && type === "agent" && !!agentSection && setInEachSpace("agent", agentSection);
   return (
     <DetailPageSkeleton
       title={title}
       trail={[listCrumb]}
-      // An agent offers four tabs, every other family three.
+      // An agent offers four tabs (Aperçu, Runs, Mémoire, Configuration), an integration three.
       tabCount={type === "agent" ? 4 : 3}
       // A package's line opens with the spaces it is active in where the reader reaches one, as
       // most do: a package active nowhere they reach draws none, which only its detail says.
       spaces
       split
       panel={
-        tab === "settings" ? (
+        tab === CONFIGURATION_TAB ? (
           <RailPanelBlocks headingOnly={headingOnly} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
-        ) : tab === "runs" || tab === "connections" || tab === "usedBy" ? (
+        ) : tab === "runs" || tab === "connections" ? (
           <ListTabBlocks
             footerLine={type === "integration" && tab === "connections" && !overview}
           />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
-        ) : type === "integration" ? (
-          <IntegrationOverviewSkeleton />
         ) : (
-          <PackageOverviewSkeleton />
+          <IntegrationOverviewSkeleton />
         )
       }
     />

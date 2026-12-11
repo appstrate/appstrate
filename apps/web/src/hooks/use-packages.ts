@@ -22,9 +22,7 @@ import { invalidateLibraries } from "./use-library";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
-import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
 import {
-  ACROSS_SPACES,
   packageKeys,
   agentsKeys,
   invalidatePackageCaches,
@@ -43,7 +41,7 @@ import type {
   VersionListItem,
   VersionDetailResponse,
 } from "@appstrate/shared-types";
-import { useStudioPath } from "./use-scope";
+import { useOrgPath } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the space-switch reset reach them by name. The version reads are typed.
@@ -253,12 +251,16 @@ function usePackageDetail<T extends PackageType>(
   });
 }
 
-/** Deletes in the page's space (under « Tous les espaces », the one its page reads in). */
+/**
+ * Deletes from the package's sheet, in the space it reads the package in: its home whenever the
+ * reader reaches it (`libraryReadSpaceId`), where the server judges the deletion anyway. Leaves
+ * for the catalogue, the sheet being gone.
+ */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();
   const navigate = useNavigate();
-  const studio = useStudioPath();
+  const orgPath = useOrgPath();
   const { t } = useTranslation("settings");
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
@@ -275,19 +277,24 @@ function useDeletePackage(type: PackageType) {
       if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
       if (type === "integration") void invalidateIntegrationQueries(qc);
       toast.success(t("packages.deleted"));
-      navigate(studio());
+      navigate(orgPath("catalogue"));
     },
   });
 }
 
-/** Moves `id`'s home (`PUT …/home`); `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
+/**
+ * Moves `id`'s home (`PUT …/home`), named from `spaceId` (`usePackageActSpaceOf`);
+ * `keepInPreviousHome` is sent explicitly: the server defaults it to `true`.
+ */
 export async function movePackageHome(
   id: string,
   homeSpaceId: string,
   keepInPreviousHome: boolean,
+  spaceId: string | null,
 ): Promise<void> {
   await client.PUT("/api/packages/{scope}/{name}/home", {
     params: { path: splitPackageRef(id) },
+    ...spaceHeader(spaceId),
     body: { home_space_id: homeSpaceId, keep_in_previous_home: keepInPreviousHome },
   });
 }
@@ -306,14 +313,7 @@ export function invalidateAfterMove(qc: QueryClient, type: PackageType): void {
 }
 
 // Re-export factory hooks for direct use
-export {
-  // The imperative read, for a handler that has to KNOW before it writes.
-  fetchPackageDetail,
-  usePackageList,
-  usePackageDetail,
-  useDeletePackage,
-  type PackageType,
-};
+export { usePackageList, usePackageDetail, useDeletePackage, type PackageType };
 
 // --- Agents ---
 
@@ -365,37 +365,6 @@ export async function fetchAgents(
     author: a.author ?? "",
     forked_from: null,
   }));
-}
-
-/**
- * A package's row in the organization's index (`GET /api/orgs/{orgId}/agents`,
- * `/packages/{segment}`): the spaces holding it, home first, where the reader reads it. The same
- * cache entry as the index page of « Tous les espaces », so a page opened from it asks nothing.
- * `undefined` while loading or not asked; `null` when the index does not list it.
- */
-export function useOrgIndexRow(type: PackageType, id: string | undefined, enabled: boolean) {
-  const orgId = useCurrentOrgId();
-  const segment: Segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
-  const asked = enabled && !!orgId && !!id;
-  const agents = useQuery({
-    queryKey: agentsKeys.list(orgId, ACROSS_SPACES),
-    queryFn: () => fetchAgents(orgId),
-    enabled: asked && type === "agent",
-    refetchInterval: ACROSS_SPACES_POLL_MS,
-  });
-  const packages = useQuery({
-    queryKey: packageKeys.list(segment, orgId, ACROSS_SPACES),
-    queryFn: () => fetchPackageIndex(type, orgId),
-    enabled: asked && type !== "agent",
-  });
-  const query = type === "agent" ? agents : packages;
-  const rows:
-    readonly { id: string; space_ids: string[]; home_space_id: string | null }[] | undefined =
-    query.data;
-  return {
-    row: asked && rows ? (rows.find((row) => row.id === id) ?? null) : undefined,
-    error: query.error,
-  };
 }
 
 // --- Package download ---

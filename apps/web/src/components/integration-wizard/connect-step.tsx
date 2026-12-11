@@ -14,7 +14,7 @@ import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageRest } from "../../lib/addresses";
-import { integrationSettingsHref } from "../../lib/settings-section-href";
+import { integrationConfigurationHref } from "../../lib/settings-section-href";
 import { WizardSection } from "./wizard-section";
 import { useStudioPath } from "../../hooks/use-scope";
 
@@ -76,7 +76,10 @@ export function ConnectStep({
     enabled: offerConnect,
     onConfigure: () =>
       navigate(
-        integrationSettingsHref(studio(packageRest("integration", packageId)), "authentication"),
+        integrationConfigurationHref(
+          studio(packageRest("integration", packageId)),
+          "authentication",
+        ),
       ),
   });
   return (

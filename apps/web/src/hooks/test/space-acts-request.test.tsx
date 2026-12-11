@@ -228,9 +228,9 @@ describe("resources opened from a spanning list", () => {
   it("judges a row's page in the row's own space", () => {
     const link = capture(() => useCanReachInSpace());
     renderInMode(<link.Probe />);
-    // A package page opens in the row's space, the only scope that holds it.
+    // A package page addressed in one space is retargeted to the row's space and judged there.
     const target = studioPath(
-      { org: "acme", space: "all" },
+      { org: "acme", space: "spc_a" },
       packageRest("integration", PACKAGE_ID),
     );
     expect(link.current!(target, "spc_c")).toBe(false);

@@ -10,7 +10,7 @@ import {
   studioPath,
   type StudioScope,
 } from "./addresses";
-import { integrationSettingsHref } from "./settings-section-href";
+import { integrationConfigurationHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
@@ -97,10 +97,10 @@ export function notificationRow(
     };
   }
   if (notification.type === "integration_tools_review") {
-    // The tools wait in the integration's Outils section, where they are settled.
+    // The tools wait in the integration's Configuration › Outils, where they are reviewed.
     const review = notification.payload;
     const href = review
-      ? integrationSettingsHref(
+      ? integrationConfigurationHref(
           studioPath(scope, packageRest("integration", review.packageId)),
           "tools",
         )

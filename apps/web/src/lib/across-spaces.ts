@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Lists spanning several spaces (« Tous les espaces »). A row names its space in the address it
- * opens: a resource of one space (run, schedule, file, notification) stays under `all`, where its
- * page reads it through the organization's endpoint and finds its space; any other page opens in the
- * row's space, the only scope that holds it.
+ * Lists spanning several spaces (« Tous les espaces »). Under `all`, a row opens its page under
+ * `all` whenever the route accepts that scope (the route table decides, `acceptsScope`): the page
+ * then derives the space it reads in from the resource itself. Only a route that accepts no `all`
+ * opens in the row's space, the one scope that holds it. In a single-space address a row of another
+ * space is retargeted to that space.
  */
 
 import { ALL_SPACES, readAddress } from "./addresses";
-import { switchFallbackOf } from "./route-access";
+import { acceptsScope } from "./route-access";
 import { routeOf } from "./route-match";
 
 /**
@@ -25,7 +26,7 @@ export function rowSpace(
 
 /**
  * `path`, a Studio address, retargeted to the row's space `spaceId`: unchanged without one, and
- * under `all` for a resource page, which reads across spaces. Query and hash are kept.
+ * unchanged under `all` where the route accepts `all`. Query and hash are kept.
  */
 export function linkedSpacePath(path: string, spaceId: string | undefined): string {
   if (!spaceId) return path;
@@ -35,7 +36,7 @@ export function linkedSpacePath(path: string, spaceId: string | undefined): stri
   if (address.frame !== "studio" || address.space === spaceId) return path;
   if (address.space === ALL_SPACES) {
     const route = routeOf(pathname);
-    if (route && switchFallbackOf(route)) return path;
+    if (route && acceptsScope(route, ALL_SPACES)) return path;
   }
   return `/o/${address.org}/s/${spaceId}/${address.rest}${end < 0 ? "" : path.slice(end)}`;
 }

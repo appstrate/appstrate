@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { $api } from "../api/client";
 import { ReadSpaceProvider } from "../hooks/read-space";
+import { useReadSpaceRunSync } from "../hooks/use-global-run-sync";
 import { useAllSpaces, useCurrentOrgId } from "../hooks/use-scope";
 import { isQueryInFlight } from "../lib/query-state";
 import { ResourceErrorState } from "./page-states";
@@ -62,6 +63,8 @@ function AcrossSpaces({
     { params: { path: { orgId: orgId ?? "", id } } },
     { enabled: !!orgId && !!id },
   );
+  // Called here, above the provider: `useCurrentSpaceId` must still see the address, not the read space.
+  useReadSpaceRunSync(query.data?.spaceId ?? null);
   if (isQueryInFlight(query)) return <>{pending}</>;
   // Not found, refused, or not askable (no organization): said, never waited for.
   if (!query.data) {

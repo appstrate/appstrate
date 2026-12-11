@@ -20,6 +20,7 @@ import { orgHomePath, readAddress } from "../lib/addresses";
 import { isUnder, type SettingsScope } from "../lib/route-access";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
+import { organizationTitleKey } from "../lib/frame-title";
 import { scopeMemoryStore } from "../stores/scope-memory-store";
 
 /** What follows `/o/<org>/` in an address; empty where the address names no frame. */
@@ -85,8 +86,9 @@ export function OrganizationFrame() {
     scopeMemoryStore,
     (s) => (orgId ? s.workReturn[orgId] : undefined) ?? (slug ? orgHomePath(slug) : "/"),
   );
-  // The catalogue's table and cards take the page's width; a settings page reads as a column.
-  const wide = isUnder(restOf(pathname), "catalogue");
+  const rest = restOf(pathname);
+  // The catalogue's table and cards and a package's sheet take the page's width; a settings page reads as a column.
+  const wide = isUnder(rest, "catalogue") || isUnder(rest, "packages");
   return (
     <SettingsFrame
       scopes={SCOPES}
@@ -95,6 +97,7 @@ export function OrganizationFrame() {
       returnTo={returnTo}
       leading={CatalogueGroup}
       wide={wide}
+      titleKeyOf={(activeLabelKey) => organizationTitleKey(rest, activeLabelKey)}
     />
   );
 }

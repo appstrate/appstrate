@@ -61,9 +61,6 @@ describe("packageOfPage", () => {
       id: "@acme/reporter",
     });
     expect(
-      of("/o/acme/s/all/skills/@acme/notes", "/o/:org/s/:space/skills/:scope/:name")?.type,
-    ).toBe("skill");
-    expect(
       of("/o/acme/s/all/integrations/@acme/crm", "/o/:org/s/:space/integrations/:scope/:name")
         ?.type,
     ).toBe("integration");

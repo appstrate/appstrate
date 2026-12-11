@@ -30,12 +30,11 @@ afterAll(() => {
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { IntegrationSettings } = await import("../integration-detail.tsx");
+const { IntegrationConfiguration } = await import("../integration-detail.tsx");
 const { useConfiguresPackage } = await import("../../hooks/use-org-package-settings.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
-const agentsT = i18n.getFixedT("fr", "agents");
 const settingsT = i18n.getFixedT("fr", "settings");
 
 const DETAIL = {
@@ -64,7 +63,7 @@ function Settings({
 }) {
   const canConfigure = useConfiguresPackage("integration", spaceIds);
   return (
-    <IntegrationSettings
+    <IntegrationConfiguration
       packageId="@acme/crm"
       detail={{
         ...DETAIL,
@@ -81,8 +80,6 @@ function Settings({
       }}
       canConfigure={canConfigure}
       published
-      isOwned={false}
-      versionGrants={{ canRestore: false, canDelete: false }}
     />
   );
 }
@@ -101,14 +98,16 @@ function settings(
     overview,
     queryClient,
     rest: "integrations/@acme/crm",
-    search: "?integrationSettings=authentication#settings",
+    search: "?section=authentication#configuration",
   });
 }
 
-const GROUP = `>${agentsT("detail.settings.configurationGroup")}<`;
+const NONE_TEXT = settingsT("integration.auth.none").replace(/'/g, "&#x27;");
+/** The Authentification opens: what it holds is drawn, not the role's refusal. */
+const GROUP = NONE_TEXT;
 const HINT = 'data-testid="activation-hint"';
 const ACTIVATE = 'data-testid="detail-activate-btn"';
-const NONE = settingsT("integration.auth.none").replace(/'/g, "&#x27;");
+const NONE = NONE_TEXT;
 
 describe("an integration's configuration in « Tous les espaces »", () => {
   it("opens where another of its spaces grants it, the hidden working space unnamed", () => {
@@ -188,7 +187,7 @@ describe("an integration's tool review", () => {
       overview,
       queryClient,
       rest: "integrations/@acme/crm",
-      search: "?integrationSettings=tools#settings",
+      search: "?section=tools#configuration",
     });
   }
 

@@ -13,11 +13,13 @@
  *   it runs (none until it has);
  * - the chat, reads and writes alike: its selector's space, where a new conversation opens and what
  *   its list narrows to.
- * The Organization frame sends the organization only, the Account frame nothing.
+ * A package sheet acts across spaces as « Tous les espaces » does: its reads name their space at the
+ * call site, its writes take the acting space. The rest of the Organization frame sends the
+ * organization only, the Account frame nothing.
  */
 
 import { createStore } from "zustand/vanilla";
-import { ALL_SPACES, readAddress } from "./addresses";
+import { ALL_SPACES, isSheetAddress, readAddress } from "./addresses";
 import { actingSpaceOf } from "../stores/scope-memory-store";
 
 /**
@@ -58,7 +60,9 @@ export function scopeOfAddress(
   if (address.frame === "account" || address.frame === "other") return NONE;
   const orgId = resolveOrg(address.org);
   if (!orgId) return NONE;
-  if (address.frame === "organization") return { orgId, spaceId: null };
+  if (address.frame === "organization") {
+    return { orgId, spaceId: isSheetAddress(address) && intent === "write" ? acting(orgId) : null };
+  }
   if (address.frame === "studio" && address.space !== ALL_SPACES) {
     return { orgId, spaceId: address.space };
   }

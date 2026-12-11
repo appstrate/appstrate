@@ -32,16 +32,15 @@ describe("route declarations", () => {
     for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
     for (const path of Object.keys(CHAT_ROUTES)) expect(path).toMatch(/^\/o\/:org\/chat(\/|$)/);
     for (const path of Object.keys(ORGANIZATION_ROUTES)) {
-      expect(path).toMatch(/^\/o\/:org\/(catalogue|settings|me)(\/|$)/);
+      expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);
     }
     for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
   });
 
-  it("declares no former address and no page on the reserved package sheet", () => {
+  it("declares no former address", () => {
     const former =
       /^\/(agents|skills|integrations|runs|files|schedules|notifications|dashboard|catalogue|chat|org-settings|workspace-settings|preferences)(\/|$)/;
     expect(Object.keys(ROUTE_ACCESS).filter((path) => former.test(path))).toEqual([]);
-    expect(routeOf("/o/acme/packages/@acme/triage")).toBeUndefined();
   });
 
   it("mounts every declared page from its frame's route table", () => {
@@ -197,9 +196,6 @@ describe("routeOf", () => {
     expect(routeOf("/o/acme/s/all/agents/@acme/triage")).toBe(
       "/o/:org/s/:space/agents/:scope/:name",
     );
-    expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/1.2.0")).toBe(
-      "/o/:org/s/:space/agents/:scope/:name/:version",
-    );
     expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/runs/run_1?tab=logs#x")).toBe(
       "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
     );
@@ -207,6 +203,16 @@ describe("routeOf", () => {
       "/o/:org/s/:space/integrations/new/mcp",
     );
     expect(routeOf("/o/acme/catalogue/skill")).toBe("/o/:org/catalogue/:type");
+    expect(routeOf("/o/acme/packages/@acme/notes")).toBe("/o/:org/packages/:scope/:name");
+    expect(routeOf("/o/acme/packages/@acme/notes/versions/1.2.0")).toBe(
+      "/o/:org/packages/:scope/:name/versions/:version",
+    );
+  });
+
+  it("covers no Studio page of a skill nor a version page: a package's versions are on its sheet", () => {
+    expect(routeOf("/o/acme/s/spc_1/skills/@acme/notes")).toBeUndefined();
+    expect(routeOf("/o/acme/s/all/skills/@acme/notes/1.0.0")).toBeUndefined();
+    expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/1.2.0")).toBeUndefined();
   });
 
   it("covers no address outside the declarations", () => {

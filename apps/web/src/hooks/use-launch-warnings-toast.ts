@@ -7,9 +7,9 @@ import { authStore } from "../stores/auth-store";
 import { useIntegrationNames } from "./use-integrations";
 import { usePermissions } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
-import { agentConnectionsTabVisible } from "../lib/agent-settings-sections";
+import { agentConnectionsTabVisible } from "../lib/agent-configuration-sections";
 import { packageRest } from "../lib/addresses";
-import { agentSettingsHref } from "../lib/settings-section-href";
+import { agentConfigurationHref } from "../lib/settings-section-href";
 import {
   isViewersLaunch,
   launchWarningsToast,
@@ -21,7 +21,7 @@ import { useStudioPath } from "./use-scope";
 
 /**
  * Toasts which integrations a launch or schedule write starts without, once their names are
- * known (fire-and-forget). "Connecter" opens the agent's Paramètres › Connexions, whose pickers
+ * known (fire-and-forget). "Connecter" opens the agent's Configuration › Connexions, whose pickers
  * hold the VIEWER's connections: offered only when the run is theirs.
  */
 export function useLaunchWarningsToast() {
@@ -49,7 +49,7 @@ export function useLaunchWarningsToast() {
           ? {
               action: {
                 label: i18n.t("detail.integrationConnect", { ns: "agents" }),
-                onClick: () => navigate(agentSettingsHref(agentPath, "connections")),
+                onClick: () => navigate(agentConfigurationHref(agentPath, "connections")),
               },
             }
           : {}),

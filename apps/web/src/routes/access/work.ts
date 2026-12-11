@@ -31,12 +31,6 @@ export const STUDIO_ROUTES = {
     anyOf: AGENT_SIGHT,
     operations: ["getAgentPackage"],
   },
-  // A version is the full manifest; `agents:run` reads only the summary (RBAC spec §3.4).
-  "/o/:org/s/:space/agents/:scope/:name/:version": {
-    scopes: ANY_SCOPE,
-    anyOf: ["agents:read"],
-    operations: ["getAgentVersionDetail"],
-  },
   "/o/:org/s/:space/agents/:scope/:name/runs/:runId": {
     scopes: ANY_SCOPE,
     switchTo: "runs",
@@ -80,16 +74,6 @@ export const STUDIO_ROUTES = {
     scopes: ANY_SCOPE,
     anyOf: ["skills:read"],
     operations: ["listSkills"],
-  },
-  "/o/:org/s/:space/skills/:scope/:name": {
-    scopes: ANY_SCOPE,
-    anyOf: ["skills:read"],
-    operations: ["getSkill"],
-  },
-  "/o/:org/s/:space/skills/:scope/:name/:version": {
-    scopes: ANY_SCOPE,
-    anyOf: ["skills:read"],
-    operations: ["getSkillVersionDetail"],
   },
 
   "/o/:org/s/:space/integrations": {

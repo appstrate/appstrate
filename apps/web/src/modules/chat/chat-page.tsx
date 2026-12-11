@@ -29,8 +29,8 @@ import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import { useChatPath, useOrgPath, useStudioPath } from "../../hooks/use-scope";
-import { packageRest, runRest } from "../../lib/addresses";
+import { useChatPath, useOrgPath, usePackagePagePath, useStudioPath } from "../../hooks/use-scope";
+import { runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { ChatConversationSkeleton, ChatPanelSkeleton } from "../../components/loading-skeletons";
@@ -193,10 +193,11 @@ export function ChatModulePage() {
       reachableLink(studio(runRest(packageId, runId)), spaceId),
     [reachableLink, studio],
   );
+  const packagePage = usePackagePagePath();
   const packageHref = useCallback(
     (type: PackageType, packageId: string, spaceId: string | undefined) =>
-      reachableLink(studio(packageRest(type, packageId)), spaceId),
-    [reachableLink, studio],
+      reachableLink(packagePage(type, packageId), spaceId),
+    [reachableLink, packagePage],
   );
   // The very same uploader every SchemaForm file field uses — including its
   // refresh of the org storage gauge — into the space the chat names for each file.

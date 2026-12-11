@@ -9,6 +9,8 @@ import {
   useSetPackageActive,
   type LibraryPackageItem,
 } from "../../hooks/use-library";
+import { useSpaces } from "../../hooks/use-spaces";
+import { libraryReadSpaceId } from "../../lib/page-space";
 import { invalidateAfterMove, movePackageHome } from "../../hooks/use-packages";
 import { invalidateSchedules } from "../../hooks/use-schedules";
 import { removePackageFromSpace } from "../../hooks/use-package-shares";
@@ -60,6 +62,10 @@ export function useAudienceSave(
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const setActive = useSetPackageActive({ chained: true });
+  const { data: listed } = useSpaces();
+  // Every `/api/packages/…` write names a space; the server judges it in the home whatever it is.
+  const actSpace = (current: LibraryPackageItem | undefined) =>
+    current && listed ? libraryReadSpaceId(current, listed, null) : null;
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async ({ move, plan }: AudienceSave) => {
@@ -68,14 +74,14 @@ export function useAudienceSave(
       try {
         let current = row;
         if (move) {
-          await movePackageHome(packageId, move.spaceId, move.keep);
+          await movePackageHome(packageId, move.spaceId, move.keep, actSpace(current));
           moved = true;
           onMoved?.();
           current = await reload();
         }
         for (const step of current ? plan(current) : []) {
           if (step.kind === "access") {
-            const written = await setPackageAccess(packageId, step.access);
+            const written = await setPackageAccess(packageId, step.access, actSpace(current));
             const all = written?.warnings ?? [];
             // A space it switched on reports what it lacks there; the rest is the offer's closure.
             toastInactiveIntegrations(
@@ -90,7 +96,7 @@ export function useAudienceSave(
               onOffered?.(offered);
             }
           } else if (step.verb === "remove") {
-            await removePackageFromSpace(packageId, step.spaceId);
+            await removePackageFromSpace(packageId, step.spaceId, actSpace(current));
           } else if (step.verb === "deactivate" || !(await beforeActivate?.(step.spaceId))) {
             const active = step.verb === "activate";
             await setActive.mutateAsync({ spaceId: step.spaceId, packageId, active });

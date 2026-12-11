@@ -9,7 +9,6 @@ import { usePackageVersions, useRestoreVersion, useDeleteVersion } from "../hook
 import { DataTable } from "./data-table";
 import { ListToolbar } from "./list-toolbar";
 import { EmptyState, EmptyStateAction, NoMatchState } from "./page-states";
-import { packageRest } from "../lib/addresses";
 import { useLocalListParams } from "../lib/list-params";
 import { matchesSearch } from "../lib/strings";
 import { TableRowActions } from "./table-row-actions";
@@ -17,7 +16,7 @@ import { rowActionsColumn } from "./row-actions-column";
 import { CellDate } from "./table-cells";
 import { ConfirmModal } from "./confirm-modal";
 import { Trash2, RotateCcw, History, GitCompareArrows } from "lucide-react";
-import { useStudioPath } from "../hooks/use-scope";
+import { useSheetPath } from "../hooks/use-scope";
 
 interface VersionHistoryProps {
   packageId: string;
@@ -49,7 +48,7 @@ export function VersionHistory({
   const { search } = list;
   const states = list.values("status", ["published", "yanked"] as const);
   const restoreVersion = useRestoreVersion(type, packageId);
-  const studio = useStudioPath();
+  const sheet = useSheetPath();
   const deleteVersion = useDeleteVersion(type, packageId);
   const busy = restoreVersion.isPending || deleteVersion.isPending;
   const [confirmState, setConfirmState] = useState<{
@@ -108,17 +107,15 @@ export function VersionHistory({
             header: t("run.infoVersion"),
             width: 80,
             elastic: true,
-            cell: (version) =>
-              type === "integration" ? (
-                <span className="font-mono text-sm">{version.version}</span>
-              ) : (
-                <Link
-                  className="text-primary font-mono text-sm hover:underline"
-                  to={`${studio(packageRest(type, packageId))}/${version.version}`}
-                >
-                  {version.version}
-                </Link>
-              ),
+            // Read on the sheet's address of that version.
+            cell: (version) => (
+              <Link
+                className="text-primary font-mono text-sm hover:underline"
+                to={sheet(packageId, { version: version.version, tab: "overview" })}
+              >
+                {version.version}
+              </Link>
+            ),
           },
           {
             id: "date",

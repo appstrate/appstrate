@@ -12,11 +12,15 @@ import { useStore } from "zustand";
 import {
   ALL_SPACES,
   chatPath,
+  isSheetAddress,
   orgPath,
+  packageRest,
   readAddress,
+  sheetRest,
   studioPath,
   type Address,
   type OrgRest,
+  type SheetTab,
   type StudioRest,
   type StudioScope,
   type StudioSpace,
@@ -54,10 +58,16 @@ export function useAllSpaces(): boolean {
   return useStudioSpace() === ALL_SPACES;
 }
 
+/** Whether the address is a package sheet, the Organization page that acts across spaces. */
+export function usePackageSheet(): boolean {
+  return isSheetAddress(useAddress());
+}
+
 /**
- * The space the page reads in: the one the Studio's address names; under « Tous les espaces » the
- * one the enclosing page names (`ReadSpaceProvider`: a package's, a resource's), else none; in the
- * chat its selector's target space. `null` in the Organization and Account frames.
+ * The space the page reads in: the one the Studio's address names; under « Tous les espaces » and
+ * on a package sheet the one the enclosing page names (`ReadSpaceProvider`: a package's, a
+ * resource's), else none; in the chat its selector's target space. `null` elsewhere in the
+ * Organization frame and in the Account frame.
  */
 export function useCurrentSpaceId(): string | null {
   const address = useAddress();
@@ -65,6 +75,7 @@ export function useCurrentSpaceId(): string | null {
   const readSpace = useReadSpace();
   const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
   if (address.frame === "studio") return address.space !== ALL_SPACES ? address.space : readSpace;
+  if (isSheetAddress(address)) return readSpace;
   return address.frame === "chat" ? acting : null;
 }
 
@@ -101,6 +112,41 @@ export function useStudioPath(): (rest?: StudioRest, space?: StudioSpace) => str
 export function useOrgPath(): (rest: OrgRest) => string {
   const slug = useOrgSlug();
   return useCallback((rest) => (slug ? orgPath(slug, rest) : "/"), [slug]);
+}
+
+/**
+ * A package sheet's address in this page's organization: the package, or one of its published
+ * versions, opened on `tab` (its hash).
+ */
+export function useSheetPath(): (
+  packageId: string,
+  options?: { version?: string; tab?: SheetTab },
+) => string {
+  const orgPathOf = useOrgPath();
+  return useCallback(
+    (packageId, options = {}) => {
+      const path = orgPathOf(sheetRest(packageId, options.version));
+      return options.tab ? `${path}#${options.tab}` : path;
+    },
+    [orgPathOf],
+  );
+}
+
+/**
+ * Where a link to a package leads: an agent's or an integration's Studio page in this page's
+ * Studio scope (what it does there), a skill's sheet (a skill has no Studio page). Total over any
+ * string (a notification's jsonb payload type): an unknown type reads as an agent.
+ */
+export function usePackagePagePath(): (type: string, packageId: string) => string {
+  const studio = useStudioPath();
+  const sheet = useSheetPath();
+  return useCallback(
+    (type, packageId) =>
+      type === "skill"
+        ? sheet(packageId)
+        : studio(packageRest(type === "integration" ? "integration" : "agent", packageId)),
+    [studio, sheet],
+  );
 }
 
 /** The chat's address in this page's organization. */

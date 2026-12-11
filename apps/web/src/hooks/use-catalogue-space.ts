@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { useStore } from "zustand";
 import type { PackageType } from "@appstrate/core/validation";
 import { catalogueSpaceId, catalogueSpaces } from "../lib/catalogue-space";
-import { authStore } from "../stores/auth-store";
-import { lastSpaceOf, scopeMemoryStore } from "../stores/scope-memory-store";
-import { useCurrentOrgId } from "./use-scope";
+import { useLastSpaceId } from "./use-current-space";
 import { useSpaces } from "./use-spaces";
 
 /**
@@ -16,11 +13,7 @@ import { useSpaces } from "./use-spaces";
  */
 export function useCatalogueSpace(type: PackageType) {
   const { data: listed } = useSpaces();
-  const userId = useStore(authStore, (s) => s.user?.id);
-  const orgId = useCurrentOrgId();
-  const last = useStore(scopeMemoryStore, (s) =>
-    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
-  );
+  const last = useLastSpaceId();
   const [picked, setPicked] = useState<{ type: PackageType; spaceId: string } | null>(null);
 
   const spaces = catalogueSpaces(listed, type);

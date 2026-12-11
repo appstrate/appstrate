@@ -3,9 +3,6 @@
 // Pure verdicts on what a reader may DO to a package: controls read them so none offers what the server refuses.
 
 import type { LibraryPackageItem, LibraryPlacement } from "../hooks/use-library";
-import type { CataloguePlacement } from "./catalogue-placement";
-import { linkedSpacePath } from "./across-spaces";
-import { packageRest, studioPath, type StudioScope } from "./addresses";
 import { hasOrgAxis } from "./reach-axes";
 
 export type ActivationRefusal = "notPlaced" | "activate" | "deactivate" | "runtimeBound";
@@ -191,40 +188,13 @@ export function audienceActivation(
   return added?.packageId === packageId ? { spaceId: added.spaceId } : undefined;
 }
 
-type PagePlacement = Pick<CataloguePlacement, "here" | "activeIn" | "inactiveIn" | "homeSpaceId">;
-
 /**
- * The space a package's own page opens in from the catalogue: the current one when it holds the
- * package; with none (« Tous les espaces »), a space the reader can enter where it runs, else
- * where it is placed switched off, else its home. `null`: nowhere the page could be read.
+ * What a catalogue row opens: on the spaces map, « Accès » for a reader who holds the access
+ * deed (it is what the map changes); everywhere else, and for anyone else, the package's sheet.
  */
-export function pageSpace(
-  placement: PagePlacement,
-  enterable: readonly string[],
-  currentSpaceId: string | null,
-): string | null {
-  if (currentSpaceId) return placement.here !== null ? currentSpaceId : null;
-  const reached = (ids: readonly (string | null)[]) =>
-    ids.find((id): id is string => !!id && enterable.includes(id)) ?? null;
-  return (
-    reached(placement.activeIn) ?? reached(placement.inactiveIn) ?? reached([placement.homeSpaceId])
-  );
-}
-
-/**
- * The address of a package's own page from its catalogue sheet, in the space `pageSpace` picks
- * (the page's own when it is the working one); a system package held nowhere opens as is. `null`:
- * no page to offer. `scope` is the Studio scope links are built in (the reader's last one, from
- * the catalogue).
- */
-export function catalogueOpenPage(
-  pkg: Pick<LibraryPackageItem, "id" | "type" | "source">,
-  placement: PagePlacement,
-  enterable: readonly string[],
-  currentSpaceId: string | null,
-  scope: StudioScope,
-): string | null {
-  const space = pageSpace(placement, enterable, currentSpaceId);
-  if (space === null && pkg.source !== "system") return null;
-  return linkedSpacePath(studioPath(scope, packageRest(pkg.type, pkg.id)), space ?? undefined);
+export function catalogueRowOpens(
+  layout: "cards" | "table",
+  holdsAudience: boolean,
+): "access" | "sheet" {
+  return layout === "table" && holdsAudience ? "access" : "sheet";
 }

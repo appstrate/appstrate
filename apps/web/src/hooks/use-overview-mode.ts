@@ -3,16 +3,18 @@
 import { useTranslation } from "react-i18next";
 import { listAdmitsOn, spacesWhere, type ListSurface, type SpaceList } from "../lib/space-lists";
 import { useSpaceLabelOf, useSpaces } from "./use-spaces";
-import { useAllSpaces, useCurrentSpaceId } from "./use-scope";
+import { useAllSpaces, useCurrentSpaceId, usePackageSheet } from "./use-scope";
 
 /**
- * « Tous les espaces »: the Studio's address names `all` (`/o/<org>/s/all/…`). A surface passes
- * `on` to its data hooks as `spanning`; a data hook never reads it itself. A row's detail page acts
- * in the one space it was opened in, and reads it to name that space, list across spaces, or ask
- * where to act.
+ * « Tous les espaces »: the Studio's address names `all` (`/o/<org>/s/all/…`), and a package
+ * sheet, which belongs to no space, acts the same way. A surface passes `on` to its data hooks as
+ * `spanning`; a data hook never reads it itself. A row's detail page acts in the one space it was
+ * opened in, and reads it to name that space, list across spaces, or ask where to act.
  */
 export function useOverviewMode() {
-  return { on: useAllSpaces() };
+  const all = useAllSpaces();
+  const sheet = usePackageSheet();
+  return { on: all || sheet };
 }
 
 /**

@@ -4,7 +4,6 @@ import { requestScopeChange } from "../hooks/use-unsaved-changes";
 
 import { useEffect } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Eye } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -18,7 +17,7 @@ import {
   useViewAsStopped,
 } from "../stores/view-as-store";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { roleI18nKey } from "../hooks/use-permissions";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -40,8 +39,6 @@ export function ViewAsBanner() {
   const orgId = useCurrentOrgId();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces, isPending: spacesPending } = useSpaces();
-  const { switchSpace } = useSpaceSwitcher();
-  const navigate = useNavigate();
 
   // The refusal lands on the boot org list, before `<Toaster/>` subscribes; this is the first mount that can report it.
   useEffect(() => {
@@ -65,14 +62,8 @@ export function ViewAsBanner() {
   // A guest holds no space of its own, so the app has none to stand in.
   const noSpace = !inPersonaSpace && !!spaces && !spaces.some(isSpaceEnterable);
 
-  // Back to the space the preview moved the admin out of, then home (as on the way in).
-  const exit = () =>
-    requestScopeChange(() => {
-      const back = exitViewAs();
-      if (!back || back === currentSpaceId) return;
-      switchSpace(back);
-      navigate("/", { replace: true });
-    });
+  // The reader stays on the address they are on: leaving clears the persona, nothing else.
+  const exit = () => requestScopeChange(() => void exitViewAs());
 
   return (
     <Alert

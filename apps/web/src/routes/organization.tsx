@@ -11,6 +11,7 @@ import { NotFoundPage } from "../components/route-gate";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ORGANIZATION_ROUTES } from "./access/organization";
 import { layoutRoute, pageRoute } from "./page-route";
+import { PackageSheetSkeleton } from "../components/package-sheet/sheet-header";
 import {
   ModelsPageSkeleton,
   MyAccessSkeleton,
@@ -27,6 +28,7 @@ const SettingsIndexRedirect = lazyPage(
   () => import("../pages/settings/layout"),
   "SettingsIndexRedirect",
 );
+const PackageSheetPage = lazyPage(() => import("../pages/package-sheet"), "PackageSheetPage");
 const CataloguePage = lazyPage(() => import("../pages/catalogue"), "CataloguePage");
 const CatalogueIndexRedirect = lazyPage(
   () => import("../pages/catalogue"),
@@ -126,6 +128,8 @@ const ME: Record<MePath, Entry> = {
 };
 
 const catalogueSkeleton = <OrganizationFrameSkeleton list />;
+// Drawn in the frame's pane, like the sheet: its type, and so its tab count, is not known yet.
+const sheetSkeleton = <PackageSheetSkeleton />;
 
 const entries = <P extends SettingsPath | MePath>(table: Record<P, Entry>) =>
   (Object.keys(table) as P[]).map((path) =>
@@ -143,6 +147,12 @@ export const organizationRoutes = (
   >
     {pageRoute("/o/:org/catalogue", <CatalogueIndexRedirect />, catalogueSkeleton)}
     {pageRoute("/o/:org/catalogue/:type", <CataloguePage />, catalogueSkeleton)}
+    {pageRoute("/o/:org/packages/:scope/:name", <PackageSheetPage />, sheetSkeleton)}
+    {pageRoute(
+      "/o/:org/packages/:scope/:name/versions/:version",
+      <PackageSheetPage />,
+      sheetSkeleton,
+    )}
     {layoutRoute(
       "/o/:org/settings",
       <Outlet />,

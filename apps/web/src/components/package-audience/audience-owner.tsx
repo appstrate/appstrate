@@ -103,7 +103,7 @@ export function AudienceOwner({
   owner,
   keep,
   disabled,
-  onManageMembers,
+  membersReachable,
   onOwnerChange,
 }: {
   packageId: string;
@@ -119,8 +119,8 @@ export function AudienceOwner({
   /** The space it leaves keeps it once saved: its row in the list stays ticked. */
   keep: boolean;
   disabled?: boolean;
-  /** Stands in the owner space; absent when the reader cannot enter it. */
-  onManageMembers?: () => void;
+  /** The reader may open the owner space's members page. */
+  membersReachable: boolean;
   onOwnerChange: (spaceId: string) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -149,8 +149,8 @@ export function AudienceOwner({
   const whoEdits =
     kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
   // A personal space takes no other member (`personal_space_has_no_members`).
-  const members = kind !== "personal" && onManageMembers && (
-    <Link to={membersHref} onClick={onManageMembers} className="underline">
+  const members = kind !== "personal" && membersReachable && (
+    <Link to={membersHref} className="underline">
       {t("packages.homeManageMembers", { context: type })}
     </Link>
   );

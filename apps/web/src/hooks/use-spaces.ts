@@ -10,7 +10,7 @@ import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
 import { packageOwner } from "../lib/package-owner";
-import { scopeOfAddress } from "../lib/request-scope";
+import { learnOrgSlugs, scopeOfAddress } from "../lib/request-scope";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
 
@@ -70,11 +70,10 @@ export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
 export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {
   orgs.then(
     (list) => {
-      const { orgId } = scopeOfAddress(
-        window.location.pathname,
-        "read",
-        (slug) => list.find((org) => org.slug === slug)?.id ?? null,
-      );
+      // Learnt before the request, not when the org query adopts the list: the scoping middleware
+      // resolves the address's organization, and with it the role preview's `X-View-As`, from it.
+      learnOrgSlugs(list);
+      const { orgId } = scopeOfAddress(window.location.pathname);
       if (!orgId) return;
       void queryClient.prefetchQuery(
         $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId))),

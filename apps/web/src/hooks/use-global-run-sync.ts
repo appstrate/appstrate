@@ -4,7 +4,7 @@ import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
 import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId, useLastSpaceId } from "./use-current-space";
 import { usePermissions } from "./use-permissions";
 import { useCanReach } from "./use-can-reach";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -33,9 +33,6 @@ import {
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
 import { useAllSpaces, useChatPath } from "./use-scope";
-import { useStore } from "zustand";
-import { authStore } from "../stores/auth-store";
-import { lastSpaceOf, scopeMemoryStore } from "../stores/scope-memory-store";
 
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
@@ -304,31 +301,35 @@ export async function reconnectUntilRefused(
 }
 
 /**
- * Global SSE subscription on run changes. Uses fetch + ReadableStream, NOT EventSource, to avoid
- * Safari's uncontrolled auto-reconnect — do not convert.
+ * The space the global stream listens in. It is one space's (the server requires it). Under
+ * « Tous les espaces » the address names none: it listens in the reader's last single space, for
+ * its runs and for the org- and actor-wide channels (connections, conversations); the lists
+ * spanning spaces poll the others.
  */
-export function useGlobalRunSync() {
-  const qc = useQueryClient();
-  const orgId = useCurrentOrgId();
-  const userId = useStore(authStore, (s) => s.user?.id);
-  const lastSpaceId = useStore(scopeMemoryStore, (s) =>
-    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
-  );
-  // The stream is one space's (the server requires it). Under « Tous les espaces » the address
-  // names none: it listens in the reader's last single space, for its runs and for the org- and
-  // actor-wide channels (connections, conversations); the lists spanning spaces poll the others.
+function useGlobalSyncSpace(): string | null {
+  const lastSpaceId = useLastSpaceId();
   const pageSpaceId = useCurrentSpaceId();
   const all = useAllSpaces();
-  const spaceId = pageSpaceId ?? (all ? lastSpaceId : null);
+  return pageSpaceId ?? (all ? lastSpaceId : null);
+}
+
+/**
+ * The space a resource page must listen in ITSELF: its read space, unless the global stream already
+ * listens there (two streams on one space would patch every frame twice). Exported for its test.
+ */
+export function extraSyncSpace(readSpace: string | null, globalSpace: string | null) {
+  return readSpace && readSpace !== globalSpace ? readSpace : null;
+}
+
+/**
+ * One SSE subscription in one space. Uses fetch + ReadableStream, NOT EventSource, to avoid
+ * Safari's uncontrolled auto-reconnect — do not convert. `channels` null = not ready, no stream.
+ */
+function useRunStream(spaceId: string | null, channels: string | null) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
   const viewAs = useViewAsHeader();
-  const { can, ready } = usePermissions();
-  const canReach = useCanReach();
-  const chat = useChatPath();
-  // Null until the grants load, or the stream opens without `run_update` and reopens.
-  const channels = ready
-    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach(chat()) })
-    : null;
   const qcRef = useRef(qc);
   qcRef.current = qc;
 
@@ -427,4 +428,29 @@ export function useGlobalRunSync() {
       broad.dispose();
     };
   }, [orgId, spaceId, viewAs, channels]);
+}
+
+/** Global SSE subscription on run, connection and conversation changes, mounted once in the Work frame. */
+export function useGlobalRunSync() {
+  const spaceId = useGlobalSyncSpace();
+  const { can, ready } = usePermissions();
+  const canReach = useCanReach();
+  const chat = useChatPath();
+  // Null until the grants load, or the stream opens without `run_update` and reopens.
+  const channels = ready
+    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach(chat()) })
+    : null;
+  useRunStream(spaceId, channels);
+}
+
+/**
+ * A resource page's own subscription (`ResourceReadSpace`, `PackageReadSpace`): under « Tous les
+ * espaces » a resource of another space than the global stream's would get its status only on
+ * refetch. `run_update` only: the org- and actor-wide channels are the global stream's.
+ */
+export function useReadSpaceRunSync(readSpace: string | null) {
+  const globalSpace = useGlobalSyncSpace();
+  const { can, ready } = usePermissions();
+  const channels = ready && canReadRuns(can) ? "run_update" : null;
+  useRunStream(extraSyncSpace(readSpace, globalSpace), channels);
 }

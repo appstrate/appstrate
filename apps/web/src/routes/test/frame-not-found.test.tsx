@@ -65,6 +65,11 @@ describe("not-found inside a frame", () => {
     expect(answer("/o/acme/s/bogus/agents")).toMatchObject({ frame: "work", spaceGate: true });
   });
 
+  it("opens the organization's bare address inside the Work frame", () => {
+    // `switchOrg` navigates there: leaving the frame would remount the switcher and close its panel.
+    expect(answer("/o/acme")).toMatchObject({ frame: "work", notFound: false });
+  });
+
   it("keeps declared pages ahead of the not-found routes", () => {
     expect(answer("/o/acme/s/spc_1/agents")).toMatchObject({ frame: "work", notFound: false });
     expect(answer("/o/acme/settings/members")).toMatchObject({

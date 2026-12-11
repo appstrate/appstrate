@@ -10,8 +10,8 @@
  * one kind the library cannot answer for (its offered set is a boot-time env
  * constant), so only `/api/integrations` is trusted for it.
  *
- * A row opens HERE, on the sheet, not on the package's page: the page is a Studio address in one
- * space, and the catalogue is the organization's.
+ * A row opens the package's sheet (`/o/<org>/packages/…`), the organization's page of the package,
+ * not a Studio page: a Studio address is in one space, and the catalogue is the organization's.
  *
  * It names no space of its own: nothing is « here » (`useHereSpaceId`), its lists span the
  * reader's spaces, and every deed names its space: « Ajouter » and the bulk activation are split
@@ -23,8 +23,6 @@ import type { LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ExternalLink } from "lucide-react";
-import { Button } from "@appstrate/ui/components/button";
 import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
@@ -38,15 +36,7 @@ import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import type { CatalogueActs } from "./catalogue-row";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
-import {
-  CATALOGUE_KINDS,
-  CATALOGUE_PACKAGE_PARAM,
-  CATALOGUE_VERSION_PARAM,
-  catalogueListAddress,
-  catalogueSheetAddress,
-  type CatalogueView,
-} from "../lib/catalogue-link";
-import { searchOf } from "../lib/url-search";
+import { CATALOGUE_KINDS, catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
 import { useOrg } from "../hooks/use-org";
 import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
 import { fetchAgentActivationDetail, fetchPackageIndex, useAgents } from "../hooks/use-packages";
@@ -64,10 +54,9 @@ import {
   activationGate,
   audienceActivation,
   catalogueAdd,
-  catalogueOpenPage,
+  catalogueRowOpens,
   type AddedThroughAudience,
 } from "../lib/catalogue-gates";
-import { isSpaceEnterable } from "../lib/space-lists";
 import {
   cataloguePlacement,
   detailSpace,
@@ -82,10 +71,7 @@ import { IntegrationSourceLabel } from "./integration-source-label";
 import { CollectionTabs } from "./detail-tabs";
 import type { CardItem } from "../lib/package-card-item";
 import { PackageCardSkeleton } from "./package-card";
-import { CataloguePreview } from "./catalogue-preview";
-import { CatalogueMenuItems } from "./catalogue-row";
 import { CatalogueAddButton } from "./catalogue-add-button";
-import { PageActionsMenu } from "./page-actions-menu";
 import { PackageCollection } from "./package-collection";
 import { usePackageNameColumn } from "./package-columns";
 import { useColumnVisibility } from "../stores/column-visibility-store";
@@ -101,10 +87,7 @@ import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import { teamSpacePredicate } from "../lib/org-offer-change";
 import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
-import { useStudioScope } from "../hooks/use-scope";
-
-/** The parameter that qualifies the sheet's `?package=`, and leaves with it. */
-const SHEET_COMPANIONS = [CATALOGUE_VERSION_PARAM];
+import { useSheetPath } from "../hooks/use-scope";
 
 const toCardItem = (pkg: LibraryPackageItem): CardItem => ({
   id: pkg.id,
@@ -189,7 +172,7 @@ export function OrgCatalogueModal({
   );
   const sourceKindOf = (id: string) =>
     integrationById.get(id)?.manifest.source.kind ?? sourceKindAcross.get(id);
-  // One tile per package, the card's and the sheet's alike; it waits for the read that carries it.
+  // One tile per package; it waits for the read that carries it.
   const iconPending =
     (active === "agent" && agentsHerePending) ||
     (active === "integration" && (integrationsQuery.isLoading || integrationsAcross.isLoading));
@@ -215,13 +198,11 @@ export function OrgCatalogueModal({
   const spaces = [...librarySpaces].sort(
     (a, b) => Number(b.id === spaceId) - Number(a.id === spaceId),
   );
-  // The spaces the reader can enter: where a package's own page may open.
   const { data: reachable } = useSpaces();
-  const enterable = (reachable ?? []).filter(isSpaceEnterable).map((space) => space.id);
   const isTeamSpace = teamSpacePredicate(reachable);
   // The map's columns: the team spaces.
   const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
-  const studioScope = useStudioScope();
+  const sheet = useSheetPath();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -236,21 +217,6 @@ export function OrgCatalogueModal({
   };
 
   const ofKind: LibraryPackageItem[] = library?.packages[active] ?? [];
-  // The read has an address of its own: reload lands on it, Back leaves it.
-  // Looked up in the whole library, not the kind shown nor the rows the filters leave: a link
-  // to a package (a share notification) opens its sheet whatever the list shows, a
-  // filtered-out integration included. An id the library does not hold drops from the address.
-  const preview = useUrlModalTarget(
-    CATALOGUE_PACKAGE_PARAM,
-    library ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]) : undefined,
-    { companions: SHEET_COMPANIONS },
-  );
-  // A package of another kind moves the address to its kind; the sheet renders only once the
-  // address is its own (`previewed`).
-  const sheetAddress = catalogueSheetAddress(org, active, preview.target?.type, location);
-  useEffect(() => {
-    if (sheetAddress !== null) navigate(sheetAddress, { replace: true, state: location.state });
-  }, [sheetAddress, navigate, location.state]);
   const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
   const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
@@ -438,25 +404,7 @@ export function OrgCatalogueModal({
   const activatable = offered.filter(canActivate).map((item) => item.id);
   const allSelected = activatable.length > 0 && activatable.every((id) => selected.has(id));
   const picked = offered.filter((item) => selected.has(item.id));
-  const previewed = sheetAddress === null ? preview.target : undefined;
-  // A system package ships one definition and answers no version: the sheet reads it as is.
-  const pinnedVersion =
-    previewed && previewed.source !== "system"
-      ? new URLSearchParams(location.search).get(CATALOGUE_VERSION_PARAM) || undefined
-      : undefined;
-  const unpin = () => {
-    const params = new URLSearchParams(location.search);
-    params.delete(CATALOGUE_VERSION_PARAM);
-    navigate(
-      { pathname: location.pathname, search: searchOf(params), hash: location.hash },
-      { replace: true, state: location.state },
-    );
-  };
-  const previewedItem = previewed ? toCardItem(previewed) : undefined;
-  const openPage =
-    previewed && studioScope
-      ? catalogueOpenPage(previewed, placementOf(previewed), enterable, spaceId, studioScope)
-      : null;
+  const openSheet = (item: Pick<CardItem, "id">) => navigate(sheet(item.id));
 
   const { columns: nameColumns, menu: columnMenu } = useColumnVisibility(`catalogue-${active}`, [
     usePackageNameColumn(),
@@ -536,7 +484,7 @@ export function OrgCatalogueModal({
   const actionsColumn = useCatalogueActionsColumn({
     isPending: activate.isPending,
     deedsOf,
-    onOpen: (item) => preview.open(item.id),
+    onOpen: openSheet,
     acts,
   });
 
@@ -564,19 +512,16 @@ export function OrgCatalogueModal({
     count: library?.packages[type]?.length,
     current: type === active,
   }));
-  // The current kind's chip in view, on arrival, once the counts land (they widen the chips
-  // before it) and when the row comes back from a package preview — not on every refetch, which
-  // would undo the reader's own scroll.
+  // The current kind's chip in view, on arrival and once the counts land (they widen the chips
+  // before it) — not on every refetch, which would undo the reader's own scroll.
   const kindChipsRef = useRef<HTMLElement>(null);
   const countsLoaded = library !== undefined;
-  const chipsShown = !previewed;
   useEffect(() => {
     kindChipsRef.current
       ?.querySelector('[aria-current="page"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, countsLoaded, chipsShown]);
-  // `-mx-4 px-4` lets the chips scroll out faded under the page's padding. A package opened from
-  // the list has its own way back, so the row steps aside there.
+  }, [active, countsLoaded]);
+  // `-mx-4 px-4` lets the chips scroll out faded under the page's padding.
   const kindChips = (
     <nav
       ref={kindChipsRef}
@@ -590,121 +535,78 @@ export function OrgCatalogueModal({
   );
   return (
     <>
-      {previewed ? (
-        <Button variant="ghost" size="sm" className="mb-4 -ml-2 gap-1.5" onClick={preview.close}>
-          <ArrowLeft />
-          {t("catalogue.back")}
-        </Button>
-      ) : (
-        kindChips
-      )}
-      {previewed && previewedItem ? (
-        <CataloguePreview
-          item={previewed}
-          type={active}
-          icon={tileOf(previewed.id, previewed.name || previewed.id)}
-          spaces={librarySpaces}
-          placement={placementOf(previewed)}
-          integrations={library?.packages.integration ?? []}
-          agents={library?.packages.agent ?? []}
-          pinnedVersion={pinnedVersion}
-          onUnpin={unpin}
-          source={active === "integration" ? sourceKindOf(previewed.id) : undefined}
-          actionsMenu={
-            <PageActionsMenu>
-              <CatalogueMenuItems
-                item={previewedItem}
-                deeds={deedsOfRow(previewed)}
-                // The page reads the package where it is placed: a space without it would 404.
-                open={
-                  openPage
-                    ? {
-                        label: t("catalogue.openFullPage"),
-                        icon: ExternalLink,
-                        onSelect: () => navigate(openPage),
-                      }
-                    : undefined
-                }
-                acts={acts}
-              />
-            </PageActionsMenu>
-          }
-        />
-      ) : (
-        <PackageCollection
-          columnMenu={columnMenu}
-          items={offered}
-          // Icons wait on their own (`iconPending`): the rows never do.
-          isLoading={listLoading}
-          error={
-            error instanceof Error
-              ? error
-              : active === "integration" && integrationsQuery.error instanceof Error
-                ? integrationsQuery.error
-                : null
-          }
-          holds={active}
-          tableId={`catalogue-${active}`}
-          entity={t(titleKey)}
-          emptyMessage={t(discovering ? "catalogue.emptyDiscover" : "catalogue.emptyPlaced")}
-          emptyHint={t(discovering ? "catalogue.emptyDiscoverHint" : "catalogue.emptyPlacedHint")}
-          emptyIcon={PACKAGE_TYPE_ICON[active]}
-          list={list}
-          view={layout}
-          header={<SettingsHeading className="mb-4" title={t(titleKey)} />}
-          // The library says where a package is placed, not what uses it: an activity filter would
-          // match nothing.
-          activityFilter={false}
-          originLabels={{
-            title: t("catalogue.origin"),
-            local: t("catalogue.sourceOrg", { name: orgName }),
-            system: t("catalogue.sourceSystem"),
-          }}
-          extraFilters={[
-            ...(discovering ? [] : [stateFilter]),
-            ...(active === "integration" ? [sourceFilter] : []),
-          ]}
-          // A package this space has not activated cannot be run from here.
-          cardRun={false}
-          cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} />}
-          columns={[
-            // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
-            // either.
-            ...(activatable.length > 0 ? [selectColumn] : []),
-            ...nameColumns,
-            originColumn,
-            ...(active === "integration" ? [sourceColumn] : []),
-            ...spaceColumns,
-            actionsColumn,
-          ]}
-          // On the map a row opens « Accès », which changes it; a reader it is closed to gets the
-          // sheet.
-          rowAction={(item) =>
-            layout === "table" && deedsOf(item)?.audience
-              ? openAccess(item.id)
-              : preview.open(item.id)
-          }
-          actions={
-            <>
-              {viewSwitcher}
-              {layout === "table" && picked.length > 0 ? (
-                <ButtonGroup seamless>
-                  <PendingButton
-                    type="button"
-                    size="sm"
-                    pending={activate.isPending}
-                    disabled={!addSpaceId}
-                    onClick={activatePicked}
-                  >
-                    {t("catalogue.activateSelection", { count: picked.length })}
-                  </PendingButton>
-                  <SpacePicker spaces={into.spaces} space={into.space} onPick={into.pick} />
-                </ButtonGroup>
-              ) : null}
-            </>
-          }
-        />
-      )}
+      {kindChips}
+      <PackageCollection
+        columnMenu={columnMenu}
+        items={offered}
+        // Icons wait on their own (`iconPending`): the rows never do.
+        isLoading={listLoading}
+        error={
+          error instanceof Error
+            ? error
+            : active === "integration" && integrationsQuery.error instanceof Error
+              ? integrationsQuery.error
+              : null
+        }
+        holds={active}
+        tableId={`catalogue-${active}`}
+        entity={t(titleKey)}
+        emptyMessage={t(discovering ? "catalogue.emptyDiscover" : "catalogue.emptyPlaced")}
+        emptyHint={t(discovering ? "catalogue.emptyDiscoverHint" : "catalogue.emptyPlacedHint")}
+        emptyIcon={PACKAGE_TYPE_ICON[active]}
+        list={list}
+        view={layout}
+        header={<SettingsHeading className="mb-4" title={t(titleKey)} />}
+        // The library says where a package is placed, not what uses it: an activity filter would
+        // match nothing.
+        activityFilter={false}
+        originLabels={{
+          title: t("catalogue.origin"),
+          local: t("catalogue.sourceOrg", { name: orgName }),
+          system: t("catalogue.sourceSystem"),
+        }}
+        extraFilters={[
+          ...(discovering ? [] : [stateFilter]),
+          ...(active === "integration" ? [sourceFilter] : []),
+        ]}
+        // A package this space has not activated cannot be run from here.
+        cardRun={false}
+        cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} />}
+        columns={[
+          // No row to tick (« Tous les espaces », or all already on here): no « tout cocher »
+          // either.
+          ...(activatable.length > 0 ? [selectColumn] : []),
+          ...nameColumns,
+          originColumn,
+          ...(active === "integration" ? [sourceColumn] : []),
+          ...spaceColumns,
+          actionsColumn,
+        ]}
+        rowAction={(item) =>
+          catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "access"
+            ? openAccess(item.id)
+            : openSheet(item)
+        }
+        actions={
+          <>
+            {viewSwitcher}
+            {layout === "table" && picked.length > 0 ? (
+              <ButtonGroup seamless>
+                <PendingButton
+                  type="button"
+                  size="sm"
+                  pending={activate.isPending}
+                  disabled={!addSpaceId}
+                  onClick={activatePicked}
+                >
+                  {t("catalogue.activateSelection", { count: picked.length })}
+                </PendingButton>
+                <SpacePicker spaces={into.spaces} space={into.space} onPick={into.pick} />
+              </ButtonGroup>
+            ) : null}
+          </>
+        }
+      />
       {closure && (
         <ActivationClosureDialog
           packageName={closure.item.displayName}

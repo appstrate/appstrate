@@ -5,7 +5,13 @@ import { useStore } from "zustand";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { linkedSpacePath, rowSpace } from "../lib/across-spaces";
-import { ALL_SPACES, isSpaceId, studioPath, type StudioSpace } from "../lib/addresses";
+import {
+  ALL_SPACES,
+  isSheetAddress,
+  isSpaceId,
+  studioPath,
+  type StudioSpace,
+} from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";
 import { isSpaceEnterable } from "../lib/space-lists";
 import {
@@ -30,6 +36,28 @@ import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 export { useCurrentSpaceId } from "./use-scope";
 
 /** Whether the space the page acts in is the caller's own personal space. */
+/**
+ * The last single space the reader worked in, in this organization (spec §5.3): what a button that
+ * must pick a space offers first. Never what a page shows.
+ */
+export function useLastSpaceId(): string | null {
+  const orgId = useCurrentOrgId();
+  const userId = useStore(authStore, (s) => s.user?.id);
+  return useStore(scopeMemoryStore, (s) =>
+    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
+  );
+}
+
+/**
+ * The space a dialog that picks one offers first: the one its trigger is about, else the one the
+ * address names, else the last one worked in (the Organization frame names none).
+ */
+export function useSpaceOfferedFirst(about?: string | null): string | null {
+  const current = useCurrentSpaceId();
+  const last = useLastSpaceId();
+  return about ?? current ?? last;
+}
+
 export function useInOwnPersonalSpace(): boolean {
   const working = useCurrentSpaceId();
   const { spaceId } = useOwnPersonalSpaceId();
@@ -37,9 +65,10 @@ export function useInOwnPersonalSpace(): boolean {
 }
 
 /**
- * Where a row opens: `path` (a Studio address) in the row's own space (`linkedSpacePath`). Every
- * list spanning spaces links its rows so. A row listed in several spaces passes them all and opens
- * in {@link rowSpace}.
+ * Where a row opens: `path` (a Studio address) kept under « Tous les espaces » when its route
+ * accepts that scope, else retargeted to the row's space (`linkedSpacePath`); in a single-space
+ * address a row of another space opens in its own. A row listed in several spaces passes them all
+ * and, in a single-space address, opens in {@link rowSpace}.
  */
 export function useSpaceLink(): (
   path: string,
@@ -124,6 +153,8 @@ export function useSpaceSwitcher() {
       // Under « Tous les espaces », the target of the action about to run: no read moves.
       if (address.frame === "studio" && orgId) return setActingSpace(orgId, spaceId);
       if (address.frame === "chat" && orgId) return selectActingSpace(queryClient, orgId, spaceId);
+      // A package sheet acts across spaces as « Tous les espaces » does.
+      if (isSheetAddress(address) && orgId) return setActingSpace(orgId, spaceId);
       if (address.frame === "organization")
         navigate(studioPath({ org: address.org, space: spaceId }));
     },
@@ -170,9 +201,7 @@ export function useWorkScope(): void {
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
   const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
-  const last = useStore(scopeMemoryStore, (s) =>
-    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
-  );
+  const last = useLastSpaceId();
   const { data: spaces } = useSpaces();
   const named = address.frame === "studio" ? address.space : null;
 
