@@ -15,6 +15,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import type {
+  AdminPinValue,
   ConsumingAgentSummary,
   IntegrationConnection,
   IntegrationManifestView,
@@ -118,9 +119,10 @@ export const ORG_DEFAULT = "/api/org-integrations/{scope}/{name}/default";
  * reads but `orgRead`, the organization's read its answer is (an org write, delete or reset
  * answers it), written into its cache.
  */
-export function settleGovernanceWrite(
+export function settleGovernanceWrite<View extends object>(
   qc: QueryClient,
-  answer: { schedules_disabled_count?: number },
+  // A write that disables no schedule (the organization's pin PUT) answers no count.
+  answer: View & { schedules_disabled_count?: number },
   orgRead?: QueryKey,
 ): Promise<void> {
   const { schedules_disabled_count: disabledCount = 0, ...view } = answer;
@@ -809,6 +811,9 @@ export function useDeleteIntegrationOAuthClient() {
 // Admin: block_user_connections + pins + connection metadata
 // ─────────────────────────────────────────────
 
+/** A pin of the space's list: a team space's own carries the organization's it replaces, else `null`. */
+export type ListedIntegrationPin = IntegrationPin & { organization: AdminPinValue | null };
+
 export function useIntegrationPins(packageId: string | undefined, spaceId?: string) {
   const scope = useSpaceReadScope("integrations:read", spaceId);
   return $api.useQuery(
@@ -819,7 +824,7 @@ export function useIntegrationPins(packageId: string | undefined, spaceId?: stri
     },
     {
       enabled: scope.enabled && !!packageId,
-      select: (envelope): IntegrationPin[] => envelope.data,
+      select: (envelope): ListedIntegrationPin[] => envelope.data,
     },
   );
 }

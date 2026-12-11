@@ -388,9 +388,7 @@ function IntegrationPinParts({
         {editor.dialogs}
       </>
     ),
-    note: pin && editor.organizationPinOf(pin).kind !== "none" && (
-      <OrganizationPinNote editor={editor} pin={pin} />
-    ),
+    note: pin?.organization && <OrganizationPinNote editor={editor} pin={pin} />,
   });
 }
 

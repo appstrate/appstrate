@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, type ReactNode } from "react";
-import { useQueries } from "@tanstack/react-query";
-import type {
-  AdminPinValue,
-  ConsumingAgentSummary,
-  IntegrationConnection,
-  IntegrationPin,
-} from "@appstrate/shared-types";
+import type { ConsumingAgentSummary, IntegrationConnection } from "@appstrate/shared-types";
 import {
   useIntegrationPins,
   useIntegrationConnections,
   useAgentsConsumingIntegration,
   useSpaceIntegrationDefault,
   useDeleteAdminPin,
+  type ListedIntegrationPin,
 } from "../../hooks/use-integrations";
-import {
-  orgPinQuery,
-  useOrgIntegrationDefault,
-  useOrgIntegrationPin,
-} from "../../hooks/use-org-integrations";
-import { useOrgOnlyScope } from "../../hooks/use-org-scope";
-import { usePermissions } from "../../hooks/use-permissions";
+import { useOrgIntegrationDefault, useOrgIntegrationPin } from "../../hooks/use-org-integrations";
 import { orgPinOf } from "../../lib/admin-pin-payload";
 import { orgDefaultOf } from "../../lib/connection-set";
 import type { SettingLevel } from "../../lib/setting-level";
-import type { PinRemoval } from "../package-detail/pin-row-actions";
 import { PinDeleteConfirm, PinFormModal, type EditorPin, type PinForm } from "./pin-editor";
 import type { PinnableConnection } from "./connection-checkbox-list";
 
@@ -118,29 +106,6 @@ export function useSpacePinEditor(packageId: string): PinEditor {
     error: agentsError,
   } = useAgentsConsumingIntegration(packageId);
   const { data: defaultInForce } = useSpaceIntegrationDefault(packageId);
-  // A team space's own pin replaces the organization's, read to say so beside it.
-  const { inPersonalSpace } = usePermissions();
-  const orgScope = useOrgOnlyScope();
-  const ownIds = inPersonalSpace
-    ? []
-    : (pins ?? []).filter((p) => p.level === "space").map((p) => p.agent_package_id);
-  const orgPins = useQueries({
-    queries: ownIds.map((id) => ({
-      ...orgPinQuery(packageId, id, orgScope.header),
-      enabled: orgScope.enabled,
-    })),
-  });
-  const organizationPinOf = (pin: EditorPin): OrganizationPinState => {
-    const read = orgPins[ownIds.indexOf(pin.agent_package_id)];
-    if (!read) return { kind: "none" };
-    if (read.error) return { kind: "error", error: read.error };
-    if (read.data === undefined) return { kind: "pending" };
-    const organization = read.data && orgPinOf(read.data);
-    // A 404 (`null`): the organization's pin does not reach this reader, none to name.
-    return read.data && organization
-      ? { kind: "organization", pin: organization, connections: read.data.connections }
-      : { kind: "none" };
-  };
 
   const pinnable = (connections ?? []).filter((c) => c.shared_here);
   const agentName = (id: string) =>
@@ -190,35 +155,15 @@ export function useSpacePinEditor(packageId: string): PinEditor {
           })
       : undefined,
     remove: dialogs.remove,
-    removal: (pin) => REMOVAL[organizationPinOf(pin).kind],
-    organizationPinOf,
     reset: dialogs.reset,
     isDeleting: dialogs.isDeleting,
     dialogs: dialogs.dialogs,
   };
 }
 
-/**
- * What a space's own pin falls back to once deleted: the organization's (read here, with the
- * connections it may name), or none, the integration's general rule (in a personal space too).
- */
-export type OrganizationPinState =
-  | { kind: "none" }
-  | { kind: "pending" }
-  | { kind: "error"; error: unknown }
-  | { kind: "organization"; pin: AdminPinValue; connections: PinnableConnection[] };
-
-/** « Retirer » says where the agent goes: offered on none, replaced by « Rétablir » otherwise. */
-const REMOVAL = {
-  none: "offered",
-  pending: "waiting",
-  error: "waiting",
-  organization: "replaced",
-} as const satisfies Record<OrganizationPinState["kind"], PinRemoval>;
-
 export interface PinEditor {
   level: "space";
-  pins: IntegrationPin[] | undefined;
+  pins: ListedIntegrationPin[] | undefined;
   pinsLoading: boolean;
   pinsError: unknown;
   /** Undefined while loading: an unknown connection is then not yet "unavailable". */
@@ -250,10 +195,6 @@ export interface PinEditor {
   override: ((pin: EditorPin) => void) | undefined;
   /** Asks to delete the space's own pin: only the confirmation's button deletes. */
   remove: (pin: EditorPin) => void;
-  /** Whether « Retirer » is offered on a space's own pin (`pinRowActions`). */
-  removal: (pin: EditorPin) => PinRemoval;
-  /** The organization's pin a space's own replaces. */
-  organizationPinOf: (pin: EditorPin) => OrganizationPinState;
   /** Deletes the space's own pin, back to the organization's, then `onSuccess`. */
   reset: (pin: EditorPin, onSuccess: () => void) => void;
   /** Only the pin being deleted shows the spinner. */

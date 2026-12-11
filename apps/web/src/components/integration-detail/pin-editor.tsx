@@ -8,7 +8,7 @@ import type { ConsumingAgentSummary, IntegrationPin } from "@appstrate/shared-ty
 import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
-import { useUpsertAdminPin } from "../../hooks/use-integrations";
+import { useUpsertAdminPin, type ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { SettingLevel } from "../../lib/setting-level";
 import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { errorMessage } from "../../lib/mutation-error";
@@ -30,7 +30,7 @@ export type EditorPin = Pick<
   IntegrationPin,
   "agent_package_id" | "connection_ids" | "allow_additional_connections" | "level"
 > &
-  Partial<Pick<IntegrationPin, "agent_active">>;
+  Partial<Pick<ListedIntegrationPin, "agent_active" | "organization">>;
 
 /**
  * The consequence sentences, by the level a pin is written at: the organization's land in the team

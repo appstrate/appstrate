@@ -15,10 +15,9 @@
 import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import type { IntegrationPin } from "@appstrate/shared-types";
 import type { DataColumn } from "../../data-table.tsx";
 import type { MenuAction } from "../../../lib/menu-action.ts";
-import type { OrganizationPinState } from "../use-pin-editor.tsx";
+import type { ListedIntegrationPin } from "../../../hooks/use-integrations.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -70,7 +69,7 @@ function connection(id: string, label: string) {
 const WEB_CONNECTION = connection(WEB, "Équipe");
 const DB_CONNECTION = connection(DB, "Base");
 
-function pin(over: Partial<IntegrationPin> = {}): IntegrationPin {
+function pin(over: Partial<ListedIntegrationPin> = {}): ListedIntegrationPin {
   return {
     agent_package_id: AGENT,
     integration_package_id: GMAIL,
@@ -80,6 +79,7 @@ function pin(over: Partial<IntegrationPin> = {}): IntegrationPin {
     level: "space",
     createdAt: "2026-10-17T10:00:00Z",
     updatedAt: "2026-10-17T10:00:00Z",
+    organization: null,
     ...over,
   };
 }
@@ -87,7 +87,7 @@ function pin(over: Partial<IntegrationPin> = {}): IntegrationPin {
 type PinRead = "pins" | "connections" | "consuming-agents";
 
 interface SectionReads {
-  pins?: IntegrationPin[];
+  pins?: ListedIntegrationPin[];
   connections?: unknown[];
   /** The reads that fail (a 500) instead of landing. */
   failed?: PinRead[];
@@ -169,11 +169,12 @@ describe("a read the section's action needs fails", () => {
 });
 
 /** The pins table's columns, with the pins its « … » hands back. */
-function pinColumns(opts: { loaded?: boolean; organization?: OrganizationPinState } = {}) {
-  const connections = opts.loaded === false ? undefined : [WEB_CONNECTION as never];
-  const edited: IntegrationPin[] = [];
-  const deleted: IntegrationPin[] = [];
-  let columns: DataColumn<IntegrationPin>[] = [];
+function pinColumns(opts: { loaded?: boolean } = {}) {
+  const connections =
+    opts.loaded === false ? undefined : ([WEB_CONNECTION, DB_CONNECTION] as never[]);
+  const edited: ListedIntegrationPin[] = [];
+  const deleted: ListedIntegrationPin[] = [];
+  let columns: DataColumn<ListedIntegrationPin>[] = [];
   function Probe(): ReactElement | null {
     columns = usePinColumns({
       level: "space",
@@ -182,12 +183,10 @@ function pinColumns(opts: { loaded?: boolean; organization?: OrganizationPinStat
       connections,
       connectionsLoading: opts.loaded === false,
       isDeleting: () => false,
-      edit: connections ? (p) => edited.push(p as IntegrationPin) : undefined,
+      edit: connections ? (p) => edited.push(p as ListedIntegrationPin) : undefined,
       add: connections ? () => {} : undefined,
       override: connections ? () => {} : undefined,
-      remove: (p) => deleted.push(p as IntegrationPin),
-      removal: () => "offered",
-      organizationPinOf: () => opts.organization ?? { kind: "none" },
+      remove: (p) => deleted.push(p as ListedIntegrationPin),
       reset: () => {},
     });
     return null;
@@ -201,7 +200,7 @@ const propsOf = (node: ReactNode, testId: string) =>
   findElement(node, (element) => element.props["data-testid"] === testId)?.props;
 
 /** The actions of `row`'s « … » in the pins table. */
-const menuOf = (columns: DataColumn<IntegrationPin>[], row: IntegrationPin) =>
+const menuOf = (columns: DataColumn<ListedIntegrationPin>[], row: ListedIntegrationPin) =>
   (columns[columns.length - 1]!.cell(row) as ReactElement<{ actions: MenuAction[] }>).props.actions;
 
 describe("the pins table", () => {
@@ -245,17 +244,18 @@ describe("the pins table", () => {
   });
 
   it("says, under a team space's own pin, the organization's it replaces, with « Rétablir »", () => {
-    const organization: OrganizationPinState = {
-      kind: "organization",
-      pin: { connection_ids: [DB], allow_additional_connections: false },
-      connections: [DB_CONNECTION],
-    };
-    const agentCell = (state?: OrganizationPinState) =>
-      render(<>{pinColumns({ organization: state }).columns[0]!.cell(pin())}</>);
-    const html = agentCell(organization);
+    const agentCell = (row: ListedIntegrationPin) =>
+      render(<>{pinColumns().columns[0]!.cell(row)}</>);
+    const organization = { connection_ids: [DB], allow_additional_connections: false };
+    const html = agentCell(pin({ organization }));
     expect(html).toContain('data-testid="organization-value-note"');
     expect(html).toContain("Organisation : Base");
-    expect(agentCell()).not.toContain("organization-value-note");
+    expect(agentCell(pin())).not.toContain("organization-value-note");
+    // « Retirer » gives way to « Rétablir », the same deletion.
+    const removeOf = (row: ListedIntegrationPin) =>
+      menuOf(pinColumns().columns, row).find((a) => a.id === "remove-pin");
+    expect(removeOf(pin({ organization }))?.hidden).toBe(true);
+    expect(removeOf(pin())?.hidden).toBe(false);
   });
 
   it("marks a pin inherited from the organization", () => {
@@ -271,7 +271,7 @@ describe("the pins table", () => {
   });
 
   it("with no authentication method left, lists only the space's own pins, none to add", () => {
-    const section = (pins: IntegrationPin[]) =>
+    const section = (pins: ListedIntegrationPin[]) =>
       renderInSpace(<PinManagementSection packageId={GMAIL} existingOnly />, {
         pins,
         connections: [WEB_CONNECTION],
@@ -317,16 +317,16 @@ describe("the pins table", () => {
 });
 
 interface PinsTable {
-  columns: DataColumn<IntegrationPin>[];
-  rowAction: (pin: IntegrationPin) => void;
-  rowActionable: (pin: IntegrationPin) => boolean;
+  columns: DataColumn<ListedIntegrationPin>[];
+  rowAction: (pin: ListedIntegrationPin) => void;
+  rowActionable: (pin: ListedIntegrationPin) => boolean;
 }
 
 /**
  * The section's table holding `stored`, and the form open after `act` ran once on it: an update
  * in render re-renders the section in the same pass, a DOM-less render's one way to see it.
  */
-function sectionOn(stored: IntegrationPin, act?: (table: PinsTable) => void) {
+function sectionOn(stored: ListedIntegrationPin, act?: (table: PinsTable) => void) {
   let table: PinsTable | undefined;
   let form: Record<string, unknown> | undefined;
   let acted = false;
@@ -371,7 +371,7 @@ describe("a pin inherited from the organization, in the pins table", () => {
 
 /** The form's fields for `stored` (`null` adds), after `edit` changed the draft. */
 function formFields(
-  stored: IntegrationPin | null,
+  stored: ListedIntegrationPin | null,
   opts: {
     edit?: Partial<ReturnType<typeof initialPinDraft>>;
     enforcedDefault?: boolean;
@@ -493,7 +493,11 @@ describe("the pin form, editing", () => {
 
   it("says each consequence of saving by the move it makes, nothing for an « exact » pin edited", () => {
     const plusPin = pin({ allow_additional_connections: true });
-    const cases: [IntegrationPin, Partial<ReturnType<typeof initialPinDraft>>, string | null][] = [
+    const cases: [
+      ListedIntegrationPin,
+      Partial<ReturnType<typeof initialPinDraft>>,
+      string | null,
+    ][] = [
       // A closed pin has no member choice left to clear: editing it or opening it says nothing.
       [pin(), { connectionIds: [DB] }, null],
       [pin(), { connectionIds: [WEB, DB] }, null],
@@ -595,7 +599,7 @@ describe("the pin form's sentences", () => {
 });
 
 /** The confirmation of deleting `row`: the props it hands `ConfirmModal`, and its button's deed. */
-function deleteConfirm(row: IntegrationPin, level: "space" | "organization" = "space") {
+function deleteConfirm(row: ListedIntegrationPin, level: "space" | "organization" = "space") {
   const confirmed: string[] = [];
   let props: Record<string, unknown> = {};
   function Probe(): null {

@@ -12,7 +12,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import type { IntegrationPin } from "@appstrate/shared-types";
+import type { ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { components } from "../../api/schema";
 import type { EditorPin } from "../integration-detail/pin-editor.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -434,7 +434,7 @@ function orgView(over: Record<string, unknown> = {}) {
   };
 }
 
-function adminPin(over: Partial<IntegrationPin> = {}): IntegrationPin {
+function adminPin(over: Partial<ListedIntegrationPin> = {}): ListedIntegrationPin {
   return {
     agent_package_id: AGENT,
     integration_package_id: GMAIL,
@@ -444,6 +444,7 @@ function adminPin(over: Partial<IntegrationPin> = {}): IntegrationPin {
     level: "space",
     createdAt: "2026-10-17T10:00:00Z",
     updatedAt: "2026-10-17T10:00:00Z",
+    organization: null,
     ...over,
   };
 }
@@ -458,7 +459,9 @@ function renderAs(
   opts: {
     schedule?: boolean;
     active?: boolean;
-    pins?: IntegrationPin[];
+    pins?: ListedIntegrationPin[];
+    /** The space's connections to Gmail (none by default), or a fetch in flight. */
+    connections?: unknown[] | "loading";
     /** The rows of « Tous les espaces ». */
     organization?: {
       canWrite: boolean;
@@ -469,9 +472,6 @@ function renderAs(
     };
     /** The working space's own detail of Gmail. */
     detail?: Record<string, unknown>;
-    /** Inside a space: the organization's pin read (`orgView()` by default). */
-    orgRead?: Seeded;
-    personal?: boolean;
     /** Rendered instead of the block, on the same reads. */
     element?: ReactElement;
   } = {},
@@ -495,7 +495,7 @@ function renderAs(
         settings: {},
         visibility: "open",
         default_role: "viewer",
-        personal: opts.personal ?? false,
+        personal: false,
         access: "member",
         role: null,
         permissions,
@@ -533,19 +533,21 @@ function renderAs(
       );
     } else qc.setQueryData(queryKey, value);
   };
-  const orgRead = opts.organization ? opts.organization.read : opts.orgRead;
   seed(
     key("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
       path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
       header: { "X-Org-Id": ORG },
     }),
-    orgRead === undefined ? orgView() : orgRead,
+    opts.organization?.read === undefined ? orgView() : opts.organization.read,
   );
   seed(
     packageKeys.list("integrations", ORG, ACROSS_SPACES),
     opts.organization?.index ?? [{ id: GMAIL, name: "Gmail", authenticated: true }],
   );
-  qc.setQueryData(key("/api/integrations/{packageId}/connections", integration), list([]));
+  seed(
+    key("/api/integrations/{packageId}/connections", integration),
+    opts.connections === "loading" ? "loading" : list(opts.connections ?? []),
+  );
   qc.setQueryData(
     key("/api/integrations/{packageId}/consuming-agents", integration),
     list([{ agent_package_id: AGENT, display_name: "Mailer" }]),
@@ -1045,27 +1047,28 @@ describe("the admin pin inherited from the organization, inside a space", () => 
 });
 
 describe("a team space's own admin pin, beside the organization's", () => {
-  const imposed = orgView({ connection_ids: [ORG_CONNECTION.id] });
+  // The list carries the organization's pin a team space's own replaces; it names a shared one.
+  const organization = { connection_ids: [ORG_CONNECTION.id], allow_additional_connections: false };
+  const shared = [{ ...ORG_CONNECTION, shared_here: true }];
   const NOTE = 'data-testid="organization-value-note"';
 
   it("says the organization's pin under the row, with « Rétablir »", () => {
-    const html = renderAs(ADMIN, { pins: [adminPin()], orgRead: imposed });
+    const html = renderAs(ADMIN, { pins: [adminPin({ organization })], connections: shared });
     expect(html).toContain(NOTE);
     expect(html).toContain("Organisation : Équipe — Bob");
     expect(html).toContain('data-testid="organization-value-reset"');
   });
 
-  it("CONTROL: says nothing when the organization sets none, over an inherited pin, or in a personal space", () => {
-    expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain(NOTE);
-    const inherited = adminPin({ level: "organization" });
-    expect(renderAs(ADMIN, { pins: [inherited], orgRead: imposed })).not.toContain(NOTE);
-    expect(renderAs(ADMIN, { pins: [adminPin()], orgRead: imposed, personal: true })).not.toContain(
-      NOTE,
-    );
+  it("CONTROL: says nothing when the list carries no organization's pin, nor names one too early", () => {
+    expect(renderAs(ADMIN, { pins: [adminPin()], connections: shared })).not.toContain(NOTE);
+    // While the connections load, a named one is not yet « unavailable ».
+    const loading = renderAs(ADMIN, { pins: [adminPin({ organization })], connections: "loading" });
+    expect(loading).not.toContain(NOTE);
+    expect(loading).not.toContain(i18n.t("settings:integration.admin.unavailableConnection"));
   });
 
   /** The space's pin editor on these reads: the row's menu, and what the note's « Rétablir » does. */
-  function ownPin(own: IntegrationPin, orgRead: Seeded) {
+  function ownPin(own: ListedIntegrationPin) {
     let actions: ReturnType<typeof pinRowActions> = [];
     let note: { consequence: string | null; onReset: (done: () => void) => void } | undefined;
     function Probe(): null {
@@ -1083,20 +1086,19 @@ describe("a team space's own admin pin, beside the organization's", () => {
       )?.props;
       return null;
     }
-    renderAs(ADMIN, { pins: [own], orgRead, element: <Probe /> });
+    renderAs(ADMIN, { pins: [own], connections: shared, element: <Probe /> });
     return { removal: actions.find((a) => a.id === "remove-pin"), note };
   }
 
   it("leaves « Retirer » to the note's « Rétablir » while the organization's pin takes over", () => {
-    expect(ownPin(adminPin(), imposed).removal).toMatchObject({ hidden: true });
-    expect(ownPin(adminPin(), orgView()).removal).toMatchObject({ hidden: false, disabled: false });
-    expect(ownPin(adminPin(), "loading").removal).toMatchObject({ disabled: true });
+    expect(ownPin(adminPin({ organization })).removal).toMatchObject({ hidden: true });
+    expect(ownPin(adminPin()).removal).toMatchObject({ hidden: false });
   });
 
   it("asks first only when restoring the organization's pin does more, as its pill does", () => {
-    expect(ownPin(adminPin(), imposed).note?.consequence).toBeNull();
-    const open = adminPin({ allow_additional_connections: true });
-    expect(ownPin(open, imposed).note?.consequence).toBe(
+    expect(ownPin(adminPin({ organization })).note?.consequence).toBeNull();
+    const open = adminPin({ organization, allow_additional_connections: true });
+    expect(ownPin(open).note?.consequence).toBe(
       i18n.t("settings:integration.admin.orgPin.resetClearsChoicesAndSchedules"),
     );
   });
@@ -1107,7 +1109,7 @@ describe("a team space's own admin pin, beside the organization's", () => {
     });
     try {
       let done = false;
-      ownPin(adminPin(), imposed).note!.onReset(() => (done = true));
+      ownPin(adminPin({ organization })).note!.onReset(() => (done = true));
       for (let turn = 0; turn < 100 && !done; turn++) await Bun.sleep(1);
       expect(del.mock.calls).toEqual([
         [

@@ -24,7 +24,6 @@ import {
   pinConnectionsText,
   type PinConnectionEntry,
 } from "../../lib/connection-set";
-import { errorMessage } from "../../lib/mutation-error";
 import { organizationValueNote } from "../../lib/setting-level";
 
 /** A pin's connections, or « Aucune connexion ». */
@@ -142,28 +141,27 @@ export function OrganizationPinNote({
   editor,
   pin,
 }: {
-  editor: Pick<PinEditor, "organizationPinOf" | "reset" | "isDeleting">;
+  editor: Pick<PinEditor, "pinnable" | "connections" | "reset" | "isDeleting">;
   pin: EditorPin;
 }) {
   const { t } = useTranslation("settings");
-  const organization = editor.organizationPinOf(pin);
-  if (organization.kind === "pending") return <Skeleton className="h-3 w-40" />;
-  if (organization.kind === "error") {
-    return <span className="text-warning text-xs">{errorMessage(organization.error)}</span>;
-  }
-  if (organization.kind !== "organization") return null;
+  const organization = pin.organization;
+  if (!organization) return null;
+  // An unknown connection is not yet "unavailable" while they load.
+  if (editor.connections === undefined) return <Skeleton className="h-3 w-40" />;
   const text = organizationValueNote(t, {
     own: pin,
-    inherited: organization.pin,
+    inherited: organization,
+    // The organization names connections shared with every team space: this one's.
     inheritedLabel: describePin(
       t,
-      organization.pin,
-      organization.connections,
+      organization,
+      editor.pinnable,
       t("integration.admin.unavailableConnection"),
     ),
     same: samePin,
   });
-  const consequence = pinResetConsequence(organization.pin, pin);
+  const consequence = pinResetConsequence(organization, pin);
   return (
     text && (
       <OrganizationValueNote

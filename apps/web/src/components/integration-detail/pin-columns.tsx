@@ -8,7 +8,7 @@ import { TableRowActions } from "../table-row-actions";
 import { CellText } from "../table-cells";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
 import { pinConnectionEntries, pinConnectionsText } from "../../lib/connection-set";
-import type { IntegrationPin } from "@appstrate/shared-types";
+import type { ListedIntegrationPin } from "../../hooks/use-integrations";
 import { PinConnectionNames } from "./pin-connection-names";
 import { InheritedBadge } from "./inherited-badge";
 import { isInherited, pinRowActions } from "../package-detail/pin-row-actions";
@@ -33,14 +33,12 @@ export function usePinColumns(
     | "add"
     | "override"
     | "remove"
-    | "removal"
-    | "organizationPinOf"
     | "reset"
   >,
-): DataColumn<IntegrationPin>[] {
+): DataColumn<ListedIntegrationPin>[] {
   const { t } = useTranslation("settings");
   const { connections, connectionsLoading, pinnable, isDeleting } = editor;
-  const agentName = (pin: IntegrationPin) => editor.agentName(pin.agent_package_id);
+  const agentName = (pin: ListedIntegrationPin) => editor.agentName(pin.agent_package_id);
 
   return [
     {
@@ -58,7 +56,7 @@ export function usePinColumns(
               <InheritedBadge testId={`pin-inherited-${pin.agent_package_id}`} />
             )}
           </span>
-          {editor.organizationPinOf(pin).kind !== "none" && (
+          {pin.organization && (
             <span className="text-muted-foreground text-xs">
               <OrganizationPinNote editor={editor} pin={pin} />
             </span>
@@ -98,7 +96,7 @@ export function usePinColumns(
       elastic: true,
       cell: (pin) => <CellText>{t(PIN_MODE_KEYS[pinMode(pin)])}</CellText>,
     },
-    rowActionsColumn((pin: IntegrationPin) => (
+    rowActionsColumn((pin: ListedIntegrationPin) => (
       <TableRowActions
         menuLabel={t("integration.admin.pinManagement.rowActions", { agent: agentName(pin) })}
         isPending={isDeleting(pin)}
