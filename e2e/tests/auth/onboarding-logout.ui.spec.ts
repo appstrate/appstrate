@@ -13,7 +13,7 @@
  *     from a step that names the organization (`/o/<org>/onboarding/<step>`).
  *
  * They also pin that the onboarding menu is `minimal`: it offers no
- * « Préférences » entry.
+ * « Compte » entry (the full menu's, `organization-layouts.ui.spec.ts`).
  *
  * @tags @critical
  */
@@ -62,8 +62,8 @@ test.describe("Onboarding — account menu", () => {
 
     // Identity is visible, so a wrong-account user can tell before acting.
     await expect(page.getByText(auth.email)).toBeVisible();
-    // The minimal menu: no « Préférences » entry.
-    await expect(page.getByRole("menuitem", { name: "Préférences" })).toHaveCount(0);
+    // The minimal menu: no « Compte » entry.
+    await expect(page.getByRole("menuitem", { name: "Compte", exact: true })).toHaveCount(0);
 
     await page.getByRole("menuitem", { name: "Déconnexion" }).click();
 

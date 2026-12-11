@@ -9,7 +9,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { accountPath, addressesOf, atPath } from "../../helpers/addresses.ts";
+import { accountPath, addressesOf, atPath, underPath } from "../../helpers/addresses.ts";
 
 const group = (page: Page, name: string) => page.getByRole("navigation", { name, exact: true });
 
@@ -50,6 +50,12 @@ test("the Account frame's rail opens on the same header, its name the reader's",
   authedPage: page,
   browserCtx,
 }) => {
+  // The user menu's « Compte » entry opens it.
+  await page.goto(addressesOf(browserCtx.org).studio());
+  await page.getByRole("button", { name: "Menu utilisateur" }).click();
+  await page.getByRole("menuitem", { name: "Compte", exact: true }).click();
+  await expect(page).toHaveURL(underPath(accountPath()));
+
   await page.goto(accountPath("general"));
   await expect(page.getByRole("link", { name: "Retour", exact: true }).first()).toBeVisible();
   await expect(page.getByText(browserCtx.auth.name, { exact: true }).first()).toBeVisible();
