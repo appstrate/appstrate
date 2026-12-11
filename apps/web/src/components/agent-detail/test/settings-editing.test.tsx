@@ -40,7 +40,7 @@ const { AgentSettingsView } = await import("../agent-settings-view.tsx");
 const { AgentConfigurationView } = await import("../agent-configuration-view.tsx");
 const { PackageSettingsView } = await import("../../package-detail/package-settings-view.tsx");
 
-const AGENT_PATH = "/agents/@acme/worker";
+const AGENT_PATH = "/o/acme/s/spc_a/agents/@acme/worker";
 const VERSIONS = { canRestore: false, canDelete: false };
 
 function agent(over: Partial<AgentDetail> = {}): Versioned<AgentDetail> {
@@ -141,7 +141,7 @@ describe("agent definition editing", () => {
 describe("skill definition editing", () => {
   const renderSkill = (detail: Versioned<OrgPackageItemDetail>) =>
     render(<PackageSettingsView packageId={detail.id} detail={detail} versions={VERSIONS} />, {
-      initialEntries: ["/skills/@acme/style?packageSettings=versions#settings"],
+      initialEntries: ["/o/acme/s/spc_a/skills/@acme/style?packageSettings=versions#settings"],
     });
 
   it("offers Identité to a home writer", () => {

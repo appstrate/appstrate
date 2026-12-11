@@ -63,7 +63,7 @@ describe("DefaultConnectionLine", () => {
   });
 
   it("offers the way to Paramètres only when it is given one", () => {
-    const href = "/integrations/@acme/gmail?integrationSettings=access#settings";
+    const href = "/o/acme/s/spc_a/integrations/@acme/gmail?integrationSettings=access#settings";
     const ready = { status: "ready", imposed: false, connection_id: "personal" } as const;
     expect(section(ready)).toContain(
       t("integration.defaultConnection.direct.account", { account: "Mon compte" }),

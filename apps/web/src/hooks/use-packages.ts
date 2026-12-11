@@ -22,7 +22,9 @@ import { invalidateLibraries } from "./use-library";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
+import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
 import {
+  ACROSS_SPACES,
   packageKeys,
   agentsKeys,
   invalidatePackageCaches,
@@ -165,7 +167,7 @@ type PackageIndexItem<T extends PackageType> = T extends "integration"
 type Segment = (typeof PACKAGE_TYPE_ROUTE_SEGMENT)[PackageType];
 
 /**
- * One type's INDEX for the current space: the active set (placed and switched on, the launch routes' rule). Packages placed here but switched off (or never switched on) live in the catalogue's per-space view (`/catalogue/:type?view=spaces`).
+ * One type's INDEX for the current space: the active set (placed and switched on, the launch routes' rule). Packages placed here but switched off (or never switched on) live in the catalogue's per-space view (`/o/:org/catalogue/:type?view=spaces`).
  * `spanning` (any type but the agent, whose index is `useAgents`): every space the reader reaches instead (`GET /api/orgs/{orgId}/packages/…`), each package once with its `space_ids` — asked by an index PAGE in « Tous les espaces », never by a surface of one space.
  */
 function usePackageList<T extends PackageType>(
@@ -176,20 +178,21 @@ function usePackageList<T extends PackageType>(
   const scope = useListScope(spanning, useCanReadPackages(type));
   return useQuery({
     queryKey: packageKeys.list(segment, scope.orgId, scope.keySpace),
-    queryFn: () => fetchPackageIndex(type, scope.acrossOrgId),
+    queryFn: () => fetchPackageIndex(type, scope.acrossOrgId, scope.spaceId),
     enabled: scope.enabled,
     // No poll: an index carries nothing a run moves, and the writes that move it invalidate it.
   });
 }
 
-/** The current space's index, or every space's of `acrossOrgId`. Exported for its test. */
+/** `spaceId`'s index, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchPackageIndex<T extends PackageType>(
   type: T,
   acrossOrgId: string | null,
+  spaceId: string | null = null,
 ): Promise<PackageIndexItem<T>[]> {
   const segment: Segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   const rows = !acrossOrgId
-    ? (await client.GET(`/api/packages/${segment}`)).data!.data
+    ? (await client.GET(`/api/packages/${segment}`, spaceHeader(spaceId))).data!.data
     : (
         await client.GET(`/api/orgs/{orgId}/packages/${segment as Exclude<Segment, "agents">}`, {
           params: { path: { orgId: acrossOrgId } },
@@ -250,8 +253,10 @@ function usePackageDetail<T extends PackageType>(
   });
 }
 
+/** Deletes in the page's space (under « Tous les espaces », the one its page reads in). */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const navigate = useNavigate();
   const studio = useStudioPath();
   const { t } = useTranslation("settings");
@@ -260,6 +265,7 @@ function useDeletePackage(type: PackageType) {
     mutationFn: async (id: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}`, {
         params: { path: splitPackageRef(id) },
+        ...spaceHeader(spaceId),
       });
     },
     onSuccess: () => {
@@ -320,7 +326,7 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
   const scope = useListScope(spanning, useCanSeePackage("agent"));
   return useQuery({
     queryKey: agentsKeys.list(scope.orgId, scope.keySpace),
-    queryFn: () => fetchAgents(scope.acrossOrgId),
+    queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
     // The running and unread counts of other spaces' agents reach no SSE stream here.
     refetchInterval: scope.refetchInterval,
@@ -341,11 +347,14 @@ export function useAgentsAmong(agentIds: readonly string[] | undefined, spanning
   };
 }
 
-/** The current space's agent index, or every space's of `acrossOrgId`. Exported for its test. */
-export async function fetchAgents(acrossOrgId: string | null): Promise<AgentListItem[]> {
+/** `spaceId`'s agent index, or every space's of `acrossOrgId`. Exported for its test. */
+export async function fetchAgents(
+  acrossOrgId: string | null,
+  spaceId: string | null = null,
+): Promise<AgentListItem[]> {
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/agents", { params: { path: { orgId: acrossOrgId } } })
-    : await client.GET("/api/agents");
+    : await client.GET("/api/agents", spaceHeader(spaceId));
   // Manifest-derived text can be absent. Fork provenance is detail-only.
   return data!.data.map((a) => ({
     ...a,
@@ -356,6 +365,37 @@ export async function fetchAgents(acrossOrgId: string | null): Promise<AgentList
     author: a.author ?? "",
     forked_from: null,
   }));
+}
+
+/**
+ * A package's row in the organization's index (`GET /api/orgs/{orgId}/agents`,
+ * `/packages/{segment}`): the spaces holding it, home first, where the reader reads it. The same
+ * cache entry as the index page of « Tous les espaces », so a page opened from it asks nothing.
+ * `undefined` while loading or not asked; `null` when the index does not list it.
+ */
+export function useOrgIndexRow(type: PackageType, id: string | undefined, enabled: boolean) {
+  const orgId = useCurrentOrgId();
+  const segment: Segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
+  const asked = enabled && !!orgId && !!id;
+  const agents = useQuery({
+    queryKey: agentsKeys.list(orgId, ACROSS_SPACES),
+    queryFn: () => fetchAgents(orgId),
+    enabled: asked && type === "agent",
+    refetchInterval: ACROSS_SPACES_POLL_MS,
+  });
+  const packages = useQuery({
+    queryKey: packageKeys.list(segment, orgId, ACROSS_SPACES),
+    queryFn: () => fetchPackageIndex(type, orgId),
+    enabled: asked && type !== "agent",
+  });
+  const query = type === "agent" ? agents : packages;
+  const rows:
+    readonly { id: string; space_ids: string[]; home_space_id: string | null }[] | undefined =
+    query.data;
+  return {
+    row: asked && rows ? (rows.find((row) => row.id === id) ?? null) : undefined,
+    error: query.error,
+  };
 }
 
 // --- Package download ---
@@ -458,6 +498,8 @@ export function usePackageVersions(
 
 export function useCreateVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  // In the page's space: under « Tous les espaces », the one its page reads in.
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     meta: { errorHandledByCaller: true },
@@ -475,6 +517,7 @@ export function useCreateVersion(type: PackageType, packageId: string) {
           path: splitPackageRef(packageId),
           ...(etag ? { header: { "If-Match": etag } } : {}),
         },
+        ...spaceHeader(spaceId),
         body: version ? { version } : undefined,
       });
       return { id: data!.id, version: data!.version };
@@ -500,11 +543,14 @@ export function useCreateVersion(type: PackageType, packageId: string) {
 
 export function useDeleteVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  // In the page's space: under « Tous les espaces », the one its page reads in.
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     mutationFn: async (version: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}/versions/{version}`, {
         params: { path: { ...splitPackageRef(packageId), version } },
+        ...spaceHeader(spaceId),
       });
     },
     onSuccess: () => {
@@ -515,6 +561,8 @@ export function useDeleteVersion(type: PackageType, packageId: string) {
 
 export function useRestoreVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  // In the page's space: under « Tous les espaces », the one its page reads in.
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     mutationFn: async (
@@ -524,7 +572,7 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       // reflected in `version`/`manifest`/`content`; its `ETag` is the new draft version.
       const { data, response } = await client.POST(
         `/api/packages/${segment}/{scope}/{name}/versions/{version}/restore`,
-        { params: { path: { ...splitPackageRef(packageId), version } } },
+        { params: { path: { ...splitPackageRef(packageId), version } }, ...spaceHeader(spaceId) },
       );
       return {
         id: data!.id,

@@ -9,6 +9,7 @@ import { Modal } from "../modal";
 import { TextSkeleton } from "../loading-skeletons";
 import { useHostedConnectPopup } from "../integration-connect/use-hosted-connect-popup";
 import { useUrlModal } from "../../hooks/use-url-modal";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import {
   useDeclineConnectionRequest,
   useReceivedConnectionRequests,
@@ -82,6 +83,8 @@ export function ConnectScopesModal({
   const [pickedClient, setPickedClient] = useState<string | null>(null);
   const { request, set, pending } = useRequestedConnection(target);
   const decline = useDeclineConnectionRequest();
+  // Declined where the request was received: the page's space (the address names none under all).
+  const spaceId = useCurrentSpaceId();
   const formId = `connect-scopes-${target.authKey}`;
 
   if (modal.value !== target.authKey) return null;
@@ -107,7 +110,15 @@ export function ConnectScopesModal({
               pending={decline.isPending}
               data-testid={`${formId}-decline`}
               onClick={() =>
-                decline.mutate({ params: { path: { id: request.id } } }, { onSuccess: close })
+                decline.mutate(
+                  {
+                    params: {
+                      path: { id: request.id },
+                      header: { "X-Space-Id": spaceId ?? undefined },
+                    },
+                  },
+                  { onSuccess: close },
+                )
               }
             >
               {t("integration.connectionRequests.decline")}

@@ -7,7 +7,7 @@
  *
  * Header: type icon and kind, name, size, retention. Actions: copy (text kinds
  * only), download (when the caller may), open in a new tab (the reader page,
- * `/files/:fileId`), copy its link, full screen. The body is `FileViewer`,
+ * `/o/:org/s/:space/files/:fileId`), copy its link, full screen. The body is `FileViewer`,
  * strict HTML sandbox included.
  *
  * Full screen is the browser's own (`requestFullscreen` on the frame), not a

@@ -11,7 +11,7 @@ import { describe, expect, it } from "bun:test";
 import { leavesEditor } from "../editor-place.ts";
 import { agentSettingsHref, settingsEditorPlace } from "../settings-section-href.ts";
 
-const AGENT = "/agents/@acme/worker";
+const AGENT = "/o/acme/s/spc_a/agents/@acme/worker";
 const origin = "https://app.test";
 const url = (path: string) => new URL(path, origin);
 
@@ -28,7 +28,7 @@ describe("leavesEditor on an agent's Paramètres", () => {
     expect(leaves(definition, `${AGENT}#runs`)).toBe(true);
     expect(leaves(definition, `${AGENT}?agentSettings=schema`)).toBe(true);
     expect(leaves(definition, agentSettingsHref(AGENT, "model"))).toBe(true);
-    expect(leaves(definition, "/agents")).toBe(true);
+    expect(leaves(definition, "/o/acme/s/spc_a/agents")).toBe(true);
   });
 
   it("lets the definition editor move between its own sections", () => {

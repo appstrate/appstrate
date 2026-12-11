@@ -37,7 +37,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useStudioPath } from "./use-scope";
+import { useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
@@ -60,7 +60,8 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
-function useRunAgent(packageId: string) {
+/** Launches `packageId` in `spaceId`; without one, in the space the request scope names. */
+function useRunAgent(packageId: string, spaceId?: string | null) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
@@ -82,6 +83,7 @@ function useRunAgent(packageId: string) {
           // "run the working copy" is `version: "draft"` at the call site, never inferred here.
           query: { version },
         },
+        ...spaceHeader(spaceId),
         body: {
           // The spec types free-form input as `Record<string, never>`; the server validates it.
           ...(input !== undefined ? { input: input as Record<string, never> } : {}),
@@ -115,8 +117,8 @@ function useRunAgent(packageId: string) {
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-export function useRunLauncher(packageId: string) {
-  const runAgent = useRunAgent(packageId);
+export function useRunLauncher(packageId: string, spaceId?: string | null) {
+  const runAgent = useRunAgent(packageId, spaceId);
   const studio = useStudioPath();
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
@@ -384,8 +386,10 @@ export function useCreatePackage<T extends PackageType>(type: T) {
   });
 }
 
+/** Saves the draft in the page's space (under « Tous les espaces », the one its page reads in). */
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     // Callers build `body` via `packageUpdateBody` and never send `content`: the primary file is written as a file operation.
@@ -403,6 +407,7 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
     }): Promise<{ id: string; etag: string | null }> => {
       const { data, response } = await client.PATCH(`/api/packages/${segment}/{scope}/{name}`, {
         params: { path: splitPackageRef(packageId), header: { "If-Match": etag } },
+        ...spaceHeader(spaceId),
         body,
       });
       return { id: data!.id, etag: response.headers.get("ETag") };

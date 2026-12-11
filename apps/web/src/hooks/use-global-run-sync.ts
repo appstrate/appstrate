@@ -32,7 +32,10 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
-import { useChatPath } from "./use-scope";
+import { useAllSpaces, useChatPath } from "./use-scope";
+import { useStore } from "zustand";
+import { authStore } from "../stores/auth-store";
+import { lastSpaceOf, scopeMemoryStore } from "../stores/scope-memory-store";
 
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
@@ -307,7 +310,16 @@ export async function reconnectUntilRefused(
 export function useGlobalRunSync() {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
+  const userId = useStore(authStore, (s) => s.user?.id);
+  const lastSpaceId = useStore(scopeMemoryStore, (s) =>
+    userId && orgId ? lastSpaceOf(s, userId, orgId) : null,
+  );
+  // The stream is one space's (the server requires it). Under « Tous les espaces » the address
+  // names none: it listens in the reader's last single space, for its runs and for the org- and
+  // actor-wide channels (connections, conversations); the lists spanning spaces poll the others.
+  const pageSpaceId = useCurrentSpaceId();
+  const all = useAllSpaces();
+  const spaceId = pageSpaceId ?? (all ? lastSpaceId : null);
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
   const viewAs = useViewAsHeader();
   const { can, ready } = usePermissions();

@@ -34,10 +34,16 @@ function renderIn(
   overview: boolean,
   node: ReactElement,
   seed: (queryClient: QueryClient) => void = () => {},
+  /** Whether `node` sits in a page naming its read space (an integration's), not the shell. */
+  readSpace = true,
 ) {
   const queryClient = memberSpaceClient(SPACES);
   seed(queryClient);
-  const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, { overview, queryClient });
+  const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
+    overview,
+    queryClient,
+    readSpace,
+  });
   const asked = (root: string) =>
     queryClient
       .getQueryCache()
@@ -49,7 +55,7 @@ function renderIn(
 
 describe("the sidebar's Runs entry", () => {
   it("counts unread and running runs across the spaces in the mode, the runs page's own query", () => {
-    const keys = renderIn(true, <NavOrg />).asked("paginated-runs");
+    const keys = renderIn(true, <NavOrg />, undefined, false).asked("paginated-runs");
     expect(keys.length).toBe(2);
     expect(keys.every((key) => key[1] === "org_1" && key[2] === "across-spaces")).toBe(true);
     // The unread count (`unread: true`) and the runs in flight (`status: pending,running`).
@@ -68,7 +74,7 @@ describe("the sidebar's Runs entry", () => {
   });
 
   it("counts the working space's out of the mode", () => {
-    const keys = renderIn(false, <NavOrg />).asked("paginated-runs");
+    const keys = renderIn(false, <NavOrg />, undefined, false).asked("paginated-runs");
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.every((key) => key[2] === "spc_a")).toBe(true);
   });

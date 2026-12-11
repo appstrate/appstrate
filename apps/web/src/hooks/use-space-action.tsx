@@ -30,7 +30,7 @@ export function actInSpace(
   act: () => void,
   switchSpace: (spaceId: string) => void,
 ): void {
-  if (spaceId === currentRequestScope().spaceId) return act();
+  if (spaceId === currentRequestScope("write").spaceId) return act();
   requestScopeChange(() => {
     switchSpace(spaceId);
     act();
@@ -104,7 +104,8 @@ export function useSpaceAction(
   const reason = usePageSpaceReason(page, on && !target, need, among);
 
   const actIn = (spaceId: string, act: () => void) => {
-    if (!prepare || spaceId === currentRequestScope().spaceId) return actInSpace(spaceId, act);
+    if (!prepare || spaceId === currentRequestScope("write").spaceId)
+      return actInSpace(spaceId, act);
     prepare(spaceId, act).then(
       (prepared) => actInSpace(spaceId, prepared),
       () => undefined,

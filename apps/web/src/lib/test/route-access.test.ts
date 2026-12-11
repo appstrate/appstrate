@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import {
   acceptsScope,
   isSettingsIndex,
+  isStudioRoute,
   ROUTE_ACCESS,
   routeVerdict,
   settingsScopeFromPath,
@@ -53,6 +54,14 @@ describe("route declarations", () => {
 });
 
 describe("scope acceptance", () => {
+  it("tells the Studio's routes, which name a space, from every other frame's", () => {
+    expect(isStudioRoute("/o/:org/s/:space/agents")).toBe(true);
+    expect(isStudioRoute("/o/:org/s/:space/settings/members")).toBe(true);
+    expect(isStudioRoute("/o/:org/chat")).toBe(false);
+    expect(isStudioRoute("/o/:org/settings/members")).toBe(false);
+    expect(isStudioRoute("/account/general")).toBe(false);
+  });
+
   it("refuses `all` to the space settings and to a creation in one space", () => {
     expect(acceptsScope("/o/:org/s/:space/settings/general", "all")).toBe(false);
     expect(acceptsScope("/o/:org/s/:space/settings", "all")).toBe(false);
@@ -202,6 +211,7 @@ describe("routeOf", () => {
 
   it("covers no address outside the declarations", () => {
     expect(routeOf("/onboarding/create")).toBeUndefined();
+    expect(routeOf("/o/acme/onboarding/plan")).toBeUndefined();
     expect(routeOf("/agents")).toBeUndefined();
     expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/runs/run_1/logs")).toBeUndefined();
   });

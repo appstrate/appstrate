@@ -1360,6 +1360,7 @@
   "catalogue.identifier": "Identifiant",
   "catalogue.openFullPage": "Ouvrir la fiche complète",
   "catalogue.activeSomewhere": "Activé dans au moins un espace",
+  "catalogue.addTo": "Ajouter à {{space}}",
   "catalogue.added": "Ajouté",
   "catalogue.sourceOrg": "{{name}} (organisation)",
   "catalogue.sourceSystem": "Appstrate (système)",

@@ -34,7 +34,11 @@ import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/mo
 import type { PackageType } from "@appstrate/core/validation";
 import type { ModelSizing } from "./model-fit.ts";
 
-/** The organization pages the chat points an administrator or a member to. */
+/**
+ * The organization pages the chat points an administrator or a member to. Named only inside
+ * `ChatOrgHref`, whose callers pass a literal (`knip.config.ts` on `@typeContract`).
+ * @typeContract
+ */
 export type ChatOrgRest = "settings/billing" | "settings/models" | "me/models";
 
 /** The address of one of them (`ChatHost.orgHref`). */
@@ -112,7 +116,7 @@ export function jsonInit(method: string, body: unknown): RequestInit {
  * Selecting a conversation = changing the host URL (the single source of truth).
  * The list (`thread-list.tsx`) calls this on click; the host navigates and the
  * keyed `<Conversation>` remounts on the new id. `null` means "new conversation"
- * (`/chat`). Carried through context so module-chat never imports a router.
+ * (`/o/:org/chat`). Carried through context so module-chat never imports a router.
  *
  * A conversation opens in place, whatever the list's filter.
  */

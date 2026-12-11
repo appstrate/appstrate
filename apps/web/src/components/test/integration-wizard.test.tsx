@@ -176,7 +176,7 @@ describe("the tools step", () => {
         includeDocs
         onIncludeDocsChange={noop}
         otherDraftChanges={over.otherDraftChanges ?? false}
-        detailPath="/integrations/@org/acme"
+        detailPath="/o/acme/s/spc_a/integrations/@org/acme"
         version="1.1.0"
         onSubmit={noop}
         pending={over.pending ?? false}
@@ -204,7 +204,7 @@ describe("the tools step", () => {
     expect(choice(false)).not.toContain("integration-wizard-draft-changes");
     const html = choice(false, { otherDraftChanges: true });
     expect(html).toContain("integration-wizard-draft-changes");
-    expect(html).toContain('href="/integrations/@org/acme"');
+    expect(html).toContain('href="/o/acme/s/spc_a/integrations/@org/acme"');
   });
 
   it("says the draft moved after a publish refused with 412, and offers the full submit again", () => {
@@ -231,7 +231,7 @@ describe("the tools step", () => {
         saveError={null}
         publishError={null}
         otherDraftChanges={false}
-        detailPath="/integrations/@org/acme"
+        detailPath="/o/acme/s/spc_a/integrations/@org/acme"
       />,
     );
     expect(html).toContain(agentsFr["integrationWizard.tools.docs"]);
@@ -403,7 +403,7 @@ describe("the connect step, when the role refuses", () => {
   });
 
   it("CONTROL: links nothing beside a blocker the role has no part in", () => {
-    expect(connect("proxy_closed")).not.toContain('href="/org-settings/my-access');
+    expect(connect("proxy_closed")).not.toContain('href="/o/acme/me/access');
   });
 
   it("without the right to connect, says a member who may can finish the addition", () => {
@@ -421,7 +421,7 @@ describe("the connect step, when the role refuses", () => {
     const html = connect("not_permitted", holding);
     expect(html).toContain(agentsFr["integrationWizard.connect.blocker.notPermittedGeneric"]);
     expect(html).not.toContain("Indisponible");
-    expect(html).not.toContain('href="/org-settings/my-access');
+    expect(html).not.toContain('href="/o/acme/me/access');
   });
 
   it("keeps its own sentence, with no dangling last one, where no role is known", () => {

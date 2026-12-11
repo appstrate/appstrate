@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   OnboardingLayout,
-  useOnboardingGuard,
+  useOnboardingOrgId,
   useOnboardingNav,
 } from "../../components/onboarding-layout";
 import { CopyLinkButton } from "../../components/copy-link-button";
@@ -22,7 +22,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingMembersStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingGuard();
+  const orgId = useOnboardingOrgId();
   const { nextRoute, prevRoute } = useOnboardingNav("members");
   const inviteFormRef = useRef<OrgInvitationFormHandle>(null);
 

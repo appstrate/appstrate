@@ -157,7 +157,7 @@ export function DashboardHeader({
         >
           <p className="text-muted-foreground text-sm">{t("dashboard.askAi.description")}</p>
           <div className="flex flex-col gap-2">
-            {/* Offered where `/chat` opens (the module loaded AND the caller's grants) and the caller may write in it. */}
+            {/* Offered where `/o/:org/chat` opens (the module loaded AND the caller's grants) and the caller may write in it. */}
             {chatReachable && canChat && (
               <ChoiceCard
                 icon={MessageSquareText}

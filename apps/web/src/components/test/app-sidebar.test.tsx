@@ -45,20 +45,35 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-/** The sidebar standing in spc_a, which reads the catalogue when `workingReads`; spc_b does. */
-const sidebar = (overview: boolean, workingReads = false): string =>
-  renderInSpace(
+/**
+ * The sidebar standing in spc_a, which reads the catalogue when `workingReads`; spc_b does. Under
+ * « Tous les espaces » it stands in no space: the organization's grants decide, `orgReads`.
+ */
+const sidebar = (overview: boolean, workingReads = false, orgReads = workingReads): string => {
+  const queryClient = memberSpaceClient([
+    testSpace("spc_a", ["runs:read", "agents:read", ...(workingReads ? ["spaces:read"] : [])]),
+    testSpace("spc_b", ["runs:read", "spaces:read"]),
+  ]);
+  queryClient.setQueryData(
+    ["orgs"],
+    [
+      {
+        id: "org_1",
+        name: "Acme",
+        slug: "acme",
+        role: "member",
+        permissions: orgReads ? ["spaces:read"] : [],
+      },
+    ],
+  );
+  // The sidebar sits in no page space.
+  return renderInSpace(
     <SidebarProvider>
       <AppSidebar product="studio" />
     </SidebarProvider>,
-    {
-      overview,
-      queryClient: memberSpaceClient([
-        testSpace("spc_a", ["runs:read", "agents:read", ...(workingReads ? ["spaces:read"] : [])]),
-        testSpace("spc_b", ["runs:read", "spaces:read"]),
-      ]),
-    },
+    { overview, readSpace: false, queryClient },
   );
+};
 
 /** Whether the Catalogue entry shows: its menu is always drawn, `hidden` when not offered. */
 function catalogueShown(html: string): boolean {
@@ -79,6 +94,12 @@ describe("the sidebar in « Tous les espaces »", () => {
         shown: false,
       });
     }
+  });
+
+  it("judges it in the mode by the organization's grants, as the catalogue's own gate does", () => {
+    // The working space reads it, the organization does not: no page space under `all`.
+    expect(catalogueShown(sidebar(true, true, false))).toBe(false);
+    expect(catalogueShown(sidebar(false, true, false))).toBe(true);
   });
 
   it("links it straight to the catalogue: no space is asked for", () => {

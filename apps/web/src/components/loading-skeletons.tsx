@@ -511,7 +511,7 @@ export function ListPageSkeleton({
   list?: string;
   /** The namespaced key of the page's title, published as its crumb like the page does. */
   titleKey?: string;
-  /** The header's buttons (`HeaderBlocks`): `/files` has none, an index its catalogue and menu. */
+  /** The header's buttons (`HeaderBlocks`): `/o/:org/s/:space/files` has none, an index its catalogue and menu. */
   deeds?: 0 | 1 | 2;
   inSpace?: boolean;
   /** The bar ends with the cards-or-table switch. */
@@ -1169,7 +1169,7 @@ function ChatHeaderActionsBlocks({ conversation }: { conversation: boolean }) {
 }
 
 /**
- * `/chat` while its code loads: `ThreadWelcome` — the greeting and hint over the composer (with
+ * `/o/:org/chat` while its code loads: `ThreadWelcome` — the greeting and hint over the composer (with
  * its limit chip when a space is selected), centred in the thread's 42rem column. The module's own wait for a stored conversation is
  * {@link ChatConversationSkeleton}'s shape.
  */
@@ -1202,7 +1202,7 @@ export function ChatPanelSkeleton() {
 }
 
 /**
- * `/chat/:conversationId` while its code loads: the stored conversation's wait, as the module
+ * `/o/:org/chat/:conversationId` while its code loads: the stored conversation's wait, as the module
  * draws it (`ConversationSkeleton`) — turns at the top, the composer and its line at the bottom.
  */
 export function ChatConversationSkeleton() {

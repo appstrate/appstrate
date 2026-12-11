@@ -15,6 +15,7 @@ import {
 import type { PackageFileWriteOperation } from "../../lib/package-file-tree";
 import { DiscoveryWarnings } from "./discovery-warnings";
 import { ServerReadControl } from "./server-read-control";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 
 /** What a read fills: an identity field, or the instructions document. */
 type FilledKey = ServerIdentityKey | "doc";
@@ -85,9 +86,11 @@ export function ServerIdentityFill({
       }
     },
   });
+  // Read from the page's space: under « Tous les espaces », the one the integration's page reads in.
+  const spaceId = useCurrentSpaceId();
   const run = (connectionId?: string) =>
     read.mutate({
-      params: { path: { packageId } },
+      params: { path: { packageId }, header: { "X-Space-Id": spaceId ?? undefined } },
       body: connectionChoiceBody(connectionId),
     });
   const labels: Record<FilledKey, string> = {

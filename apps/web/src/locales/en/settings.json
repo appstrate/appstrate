@@ -1359,6 +1359,7 @@
   "catalogue.identifier": "Identifier",
   "catalogue.openFullPage": "Open the full page",
   "catalogue.activeSomewhere": "Active in at least one space",
+  "catalogue.addTo": "Add to {{space}}",
   "catalogue.added": "Added",
   "catalogue.sourceOrg": "{{name}} (organization)",
   "catalogue.sourceSystem": "Appstrate (system)",

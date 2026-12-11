@@ -39,13 +39,13 @@ describe("PageActionsMenu", () => {
   it("draws the primary deed as a button, apart from the menu of the rest", () => {
     const html = render(
       <PageActionsMenu
-        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/catalogue" }}
+        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/o/acme/catalogue" }}
         actions={[{ id: "create", label: "Créer", icon: Plus, onSelect: () => {} }]}
       />,
     );
 
     expect(html).toMatch(/<a[^>]*data-page-action="catalogue"/);
-    expect(html).toContain('href="/catalogue"');
+    expect(html).toContain('href="/o/acme/catalogue"');
     expect(html.match(/data-page-actions-trigger/g)).toHaveLength(1);
     // The menu's entries render only once it opens.
     expect(html).not.toContain('data-page-action="create"');
@@ -92,7 +92,7 @@ describe("PageActionsMenu", () => {
   it("shrinks the primary deed and the trigger to their icon on a phone, keeping their names", () => {
     const html = render(
       <PageActionsMenu
-        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/catalogue" }}
+        primary={{ id: "catalogue", label: "Catalogue", icon: LibraryBig, to: "/o/acme/catalogue" }}
         actions={[{ id: "create", label: "Créer", icon: Plus, onSelect: () => {} }]}
       />,
     );

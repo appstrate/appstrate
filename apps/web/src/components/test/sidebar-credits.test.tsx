@@ -56,6 +56,7 @@ function gauge(permissions: string[]): string {
   return renderInSpace(<SidebarCredits />, {
     queryClient,
     overview: true,
+    readSpace: false,
     spaceId: null,
     orgId: ORG_ID,
   });

@@ -140,7 +140,12 @@ export function ScheduleActionsMenu({
         onSelect: () =>
           schedule.etag &&
           toggle.mutate(
-            { id: schedule.id, etag: schedule.etag, enabled: !schedule.enabled },
+            {
+              id: schedule.id,
+              etag: schedule.etag,
+              spaceId: schedule.spaceId,
+              enabled: !schedule.enabled,
+            },
             { onError: (err) => toastScheduleConnectionChoice(err) },
           ),
         disabled: !schedule.etag || toggle.isPending || !ready,
@@ -292,7 +297,12 @@ function ScheduleSettingsPanel({
   const save = async () => {
     try {
       if (!schedule.etag || conflict) return;
-      await update.mutateAsync({ id: schedule.id, etag: schedule.etag, ...body });
+      await update.mutateAsync({
+        id: schedule.id,
+        etag: schedule.etag,
+        spaceId: schedule.spaceId,
+        ...body,
+      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 412) setConflict(true);
       const choices = scheduleConnectionChoices(err);

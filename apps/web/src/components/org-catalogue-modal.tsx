@@ -14,7 +14,8 @@
  * space, and the catalogue is the organization's.
  *
  * It names no space of its own: nothing is « here » (`useHereSpaceId`), its lists span the
- * reader's spaces, and every deed names its space.
+ * reader's spaces, and every deed names its space: « Ajouter » and the bulk activation are split
+ * buttons with a choice of space (`useCatalogueSpace`), the request naming the one chosen.
  */
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useEffect, useRef, useState } from "react";
@@ -24,10 +25,13 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
+import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useHereSpaceId } from "../hooks/use-overview-mode";
+import { useCatalogueSpace } from "../hooks/use-catalogue-space";
+import { SpacePicker } from "./page-space-picker";
 import { useListScope } from "../hooks/use-org-scope";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
@@ -67,6 +71,7 @@ import { isSpaceEnterable } from "../lib/space-lists";
 import {
   cataloguePlacement,
   detailSpace,
+  placementIn,
   type CataloguePlacement,
   type PlacementState,
 } from "../lib/catalogue-placement";
@@ -128,9 +133,11 @@ export function OrgCatalogueModal({
   type: PackageType;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
-  // « Here »: the catalogue claims no space (no « ici », no bulk activation): a card's
-  // « Gérer l'accès… » opens « Accès », and the « Par espace » map names the space of every state.
+  // « Here »: the catalogue claims no space; the « Par espace » map names the space of every state.
+  // What it adds to is the space chosen on the page (`into`), never a default of the request.
   const spaceId = useHereSpaceId();
+  const into = useCatalogueSpace(active);
+  const addSpaceId = into.spaceId;
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const activate = useSetPackageActive();
@@ -266,17 +273,20 @@ export function OrgCatalogueModal({
     return !!placement && !placement.unplaced;
   });
   const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
-  /** « Ajouter » here, by `catalogueAdd`: `null` once it runs here or with no working space. */
+  /** Runs in the space « Ajouter » acts in: its placement there is switched on. */
+  const runsInAddSpace = (item: Pick<CardItem, "id">) => {
+    const placement = placementById.get(item.id);
+    return !!placement && !!addSpaceId && placementIn(placement, addSpaceId) === "active";
+  };
+  /** « Ajouter » in the chosen space, by `catalogueAdd`: `null` once it runs there or with no space. */
   const addOf = (item: CardItem) => {
     const row = rowOf(item);
-    return row && spaceId && placementById.get(item.id)?.here !== "active"
-      ? catalogueAdd(row, spaceId)
-      : null;
+    return row && addSpaceId && !runsInAddSpace(item) ? catalogueAdd(row, addSpaceId) : null;
   };
   /** A row joins a bulk activation only when « Ajouter » switches it on: « Accès » asks one at a time. */
   const canActivate = (item: CardItem) => addOf(item) === "activate";
   const addStateOf = (item: CardItem) =>
-    placementById.get(item.id)?.here === "active" ? "added" : addOf(item) ? "addable" : null;
+    runsInAddSpace(item) ? "added" : addOf(item) ? "addable" : null;
   const deedsOfRow = useCatalogueDeeds();
 
   const deedsOf = (item: Pick<CardItem, "id">) => {
@@ -390,15 +400,16 @@ export function OrgCatalogueModal({
       status: (
         <CatalogueAddButton
           state={
-            spaceId
+            addSpaceId
               ? { space: addStateOf(row) }
               : { active: !!placement && placement.activeIn.length > 0 }
           }
+          into={{ spaces: into.spaces, space: into.space, onPick: into.pick }}
           busy={activate.isPending}
           onAdd={() => {
-            if (!spaceId) return;
-            if (addOf(row) === "audience") openAccess(item.id, spaceId);
-            else void onSetActive(row, spaceId, true);
+            if (!addSpaceId) return;
+            if (addOf(row) === "audience") openAccess(item.id, addSpaceId);
+            else void onSetActive(row, addSpaceId, true);
           }}
           onOpenAudience={deedsOfRow(item).audience ? () => openAccess(item.id) : undefined}
         />
@@ -511,8 +522,8 @@ export function OrgCatalogueModal({
 
   /** The ticked rows, each through the door of the card's « Ajouter ». */
   const activatePicked = () => {
-    if (!spaceId) return;
-    for (const item of picked) void onSetActive(item, spaceId, true);
+    if (!addSpaceId) return;
+    for (const item of picked) void onSetActive(item, addSpaceId, true);
     setSelected(new Set());
   };
 
@@ -677,15 +688,18 @@ export function OrgCatalogueModal({
             <>
               {viewSwitcher}
               {layout === "table" && picked.length > 0 ? (
-                <PendingButton
-                  type="button"
-                  size="sm"
-                  pending={activate.isPending}
-                  disabled={!spaceId}
-                  onClick={activatePicked}
-                >
-                  {t("catalogue.activateSelection", { count: picked.length })}
-                </PendingButton>
+                <ButtonGroup seamless>
+                  <PendingButton
+                    type="button"
+                    size="sm"
+                    pending={activate.isPending}
+                    disabled={!addSpaceId}
+                    onClick={activatePicked}
+                  >
+                    {t("catalogue.activateSelection", { count: picked.length })}
+                  </PendingButton>
+                  <SpacePicker spaces={into.spaces} space={into.space} onPick={into.pick} />
+                </ButtonGroup>
               ) : null}
             </>
           }

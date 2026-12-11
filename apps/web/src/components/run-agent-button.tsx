@@ -151,7 +151,7 @@ export function RunAgentButton({
   };
 
   const start = () => {
-    const target = currentRequestScope().spaceId;
+    const target = currentRequestScope("write").spaceId;
     const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId: target }, packageId);
     // The target's own: the one held when it is the working space, else the one read on entering it.
     const known =

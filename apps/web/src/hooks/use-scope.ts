@@ -22,6 +22,7 @@ import {
   type StudioSpace,
 } from "../lib/addresses";
 import { orgSlugStore } from "../lib/request-scope";
+import { useReadSpace } from "./read-space";
 import { authStore } from "../stores/auth-store";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 
@@ -54,16 +55,17 @@ export function useAllSpaces(): boolean {
 }
 
 /**
- * The space the page acts in: the one the Studio's address names or, where a Work address names
- * none (« Tous les espaces », the chat), this tab's acting space. `null` in the Organization and
- * Account frames.
+ * The space the page reads in: the one the Studio's address names; under « Tous les espaces » the
+ * one the enclosing page names (`ReadSpaceProvider`: a package's, a resource's), else none; in the
+ * chat its selector's target space. `null` in the Organization and Account frames.
  */
 export function useCurrentSpaceId(): string | null {
   const address = useAddress();
   const orgId = useCurrentOrgId();
+  const readSpace = useReadSpace();
   const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
-  if (address.frame === "studio" && address.space !== ALL_SPACES) return address.space;
-  return address.frame === "studio" || address.frame === "chat" ? acting : null;
+  if (address.frame === "studio") return address.space !== ALL_SPACES ? address.space : readSpace;
+  return address.frame === "chat" ? acting : null;
 }
 
 /**

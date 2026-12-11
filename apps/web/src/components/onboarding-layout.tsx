@@ -1,80 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useMemo } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { useOrg } from "../hooks/use-org";
+import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
+import {
+  onboardingNeighbours,
+  onboardingSteps,
+  type OnboardingStepKey,
+} from "../lib/onboarding-entry";
 import { useTheme } from "../stores/theme-store";
 import { useAppConfig } from "../hooks/use-app-config";
 import { NavUser } from "./nav-user";
 import { SkeletonLine } from "./skeleton-line";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
-type StepKey = "create" | "plan" | "model" | "members" | "complete";
-
-interface StepDef {
-  key: StepKey;
-  route: string;
-}
-
-const ALL_STEPS: (StepDef & { showWhen?: "billing" })[] = [
-  { key: "create", route: "/onboarding/create" },
-  { key: "plan", route: "/onboarding/plan", showWhen: "billing" },
-  { key: "model", route: "/onboarding/model" },
-  { key: "members", route: "/onboarding/members" },
-  { key: "complete", route: "/onboarding/complete" },
-];
+type StepKey = OnboardingStepKey;
 
 /** The onboarding steps, filtered by feature flags (`plan` only with billing, `@appstrate/module-billing`). */
-function useOnboardingSteps(): StepDef[] {
+function useOnboardingSteps(): readonly StepKey[] {
   const { features } = useAppConfig();
-  return useMemo(
-    () =>
-      ALL_STEPS.filter((s) => {
-        if (!s.showWhen) return true;
-        return features[s.showWhen];
-      }),
-    [features],
-  );
+  return useMemo(() => onboardingSteps(!!features.billing), [features.billing]);
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function useOnboardingNav(current: StepKey) {
   const steps = useOnboardingSteps();
-  const idx = steps.findIndex((s) => s.key === current);
-  return useMemo(
-    () => ({
+  const org = useOrgSlug();
+  const idx = steps.indexOf(current);
+  return useMemo(() => {
+    const here = onboardingNeighbours(steps, current, org);
+    return {
       steps,
       index: idx,
       total: steps.length,
-      nextRoute: idx < steps.length - 1 ? steps[idx + 1]!.route : null,
-      prevRoute: idx > 0 ? steps[idx - 1]!.route : null,
-    }),
-    [steps, idx],
-  );
+      nextRoute: here.next,
+      prevRoute: here.prev,
+      /** The step after this one in `slug`'s onboarding: the create step has no organization in its own address yet. */
+      nextRouteIn: (slug: string) => onboardingNeighbours(steps, current, slug).next,
+    };
+  }, [steps, current, org, idx]);
 }
 
 /**
- * Guard hook: redirects to /onboarding/create if the user has no real org (steps 2-5).
- * Uses the resolved currentOrg, not the raw localStorage orgId (stale after a deletion).
+ * The id of the organization this step configures: the one its address names (`/o/<org>/onboarding/…`,
+ * behind `OrgScopeGate`, so an unknown or foreign organization is the not-found screen and an
+ * account with none reaches `OrgGate`'s redirect to the create step first).
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useOnboardingGuard() {
-  const { currentOrg, loading, orgs } = useOrg();
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    // Wait until orgs are fully loaded before deciding to redirect.
-    // After switchOrg(), the query cache is cleared and briefly returns
-    // orgs=[] with isLoading=false before the refetch starts.
-    if (!loading && orgs.length === 0) {
-      navigate("/onboarding/create", { replace: true });
-    }
-  }, [orgs, loading, navigate]);
-
-  return currentOrg?.id ?? null;
+export function useOnboardingOrgId(): string | null {
+  return useCurrentOrgId();
 }
 
 interface OnboardingLayoutProps {
@@ -139,7 +117,7 @@ export function OnboardingLayout({
 
         <div className="mb-8 flex items-center gap-2">
           {steps.map((s, i) => (
-            <div key={s.key} className="flex flex-1 items-center gap-2">
+            <div key={s} className="flex flex-1 items-center gap-2">
               <div
                 className={cn(
                   "h-1.5 w-full rounded-full transition-colors",

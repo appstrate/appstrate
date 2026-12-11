@@ -13,6 +13,7 @@ import {
   settingsContentKey,
   settingsIndexOf,
   visibleSettingsSections,
+  addressOf,
 } from "../navigation";
 
 type Features = Record<string, boolean>;
@@ -61,6 +62,16 @@ const SPACE_ADMIN = [
   "end-users:read",
   "webhooks:read",
 ];
+
+describe("addressOf", () => {
+  it("fills a pattern's organization and space from the scope", () => {
+    expect(addressOf("/o/:org/settings/members", { org: "acme" })).toBe("/o/acme/settings/members");
+    expect(
+      addressOf("/o/:org/s/:space/settings/webhooks/:id", { org: "acme", space: "spc_1" }),
+    ).toBe("/o/acme/s/spc_1/settings/webhooks/:id");
+    expect(addressOf("/account/security", {})).toBe("/account/security");
+  });
+});
 
 describe("unified settings navigation", () => {
   it("keeps collaborator SSO available independently of its activation state", () => {

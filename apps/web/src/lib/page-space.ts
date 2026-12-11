@@ -36,3 +36,23 @@ export function pageSpaceId(
   if (has(homeSpaceId)) return homeSpaceId;
   return eligible.find(isOwnPersonalSpace)?.id ?? null;
 }
+
+/**
+ * The space a package's page reads it in under « Tous les espaces » (spec §5.3), derived from the
+ * package alone: the space picked on the page, else its home, else the reader's own personal space,
+ * else the first space holding it (`holdingIds`, the organization index's `space_ids`, home first),
+ * among the spaces of the reader's listing that hold it. `null` when the reader reads it nowhere.
+ */
+export function packageReadSpaceId(
+  holdingIds: readonly string[],
+  listed: readonly { id: string; personal: boolean; access: "member" | "none" }[],
+  picked: string | null,
+  homeSpaceId: string | null | undefined,
+): string | null {
+  const holding = listed.filter((space) => holdingIds.includes(space.id));
+  return (
+    pageSpaceId(holding, picked, homeSpaceId) ??
+    holdingIds.find((id) => holding.some((s) => s.id === id)) ??
+    null
+  );
+}

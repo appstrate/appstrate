@@ -5,7 +5,7 @@
  * (table, cards, compact list), and the delete confirmation. Used by the
  * gallery page and the run page. Data fetching and pagination stay with the
  * caller; this component is fed an already-resolved list. A file opens on its
- * one page, the reader (`/files/:fileId`), from every list and every space:
+ * one page, the reader (`/o/:org/s/:space/files/:fileId`), from every list and every space:
  * download, keep and delete gating live here since they are identical on every
  * surface.
  */

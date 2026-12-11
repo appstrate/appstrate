@@ -47,6 +47,8 @@ function navFor(
     </SidebarProvider>,
     {
       overview,
+      // The sidebar sits in no page space.
+      readSpace: false,
       spaceId: spaces[0]?.id ?? null,
       queryClient,
       rest,

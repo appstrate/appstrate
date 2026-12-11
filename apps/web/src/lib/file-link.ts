@@ -24,17 +24,16 @@ export function fileReaderUrl(scope: StudioScope, fileId: string): string {
 }
 
 /**
- * The context a file of `spaceId` is read in: its own space when the reader stands in another
- * (a list spanning spaces); none for a file of the current space, or before there is one.
+ * The context a file of `spaceId` is read in: its own space when the reader stands in another or
+ * in none (a list spanning spaces, « Tous les espaces », whose address names no space); none for
+ * a file of the current space.
  */
 export function otherSpaceFileContext(
   spaceId: string | undefined,
   orgId: string | null,
   currentSpaceId: string | null,
 ): FileContext | undefined {
-  return spaceId && orgId && currentSpaceId && spaceId !== currentSpaceId
-    ? { orgId, spaceId }
-    : undefined;
+  return spaceId && orgId && spaceId !== currentSpaceId ? { orgId, spaceId } : undefined;
 }
 
 /** `context` as request headers; without one the client's middleware sends the current scope. */

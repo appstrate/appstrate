@@ -42,8 +42,12 @@ describe("reader link", () => {
       spaceId: "spc_2",
     });
     expect(otherSpaceFileContext("spc_1", "org_1", "spc_1")).toBeUndefined();
-    // No current space yet, no org yet, or no space on the row: nothing to read elsewhere.
-    expect(otherSpaceFileContext("spc_2", "org_1", null)).toBeUndefined();
+    // No current space (« Tous les espaces »): the row is read in its own space.
+    expect(otherSpaceFileContext("spc_2", "org_1", null)).toEqual({
+      orgId: "org_1",
+      spaceId: "spc_2",
+    });
+    // No org yet, or no space on the row: nothing to read elsewhere.
     expect(otherSpaceFileContext("spc_2", null, "spc_1")).toBeUndefined();
     expect(otherSpaceFileContext(undefined, "org_1", "spc_1")).toBeUndefined();
   });

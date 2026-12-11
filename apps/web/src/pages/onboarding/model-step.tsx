@@ -9,7 +9,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import {
   OnboardingLayout,
-  useOnboardingGuard,
+  useOnboardingOrgId,
   useOnboardingNav,
 } from "../../components/onboarding-layout";
 import { AddConfigFlow } from "../../components/model-configs/add-config-flow";
@@ -25,7 +25,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingModelStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingGuard();
+  const orgId = useOnboardingOrgId();
   const { nextRoute } = useOnboardingNav("model");
 
   const [adding, setAdding] = useState(false);

@@ -5,6 +5,8 @@ import { schemaHasFileFields } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { NewScheduleModal } from "../new-schedule-modal";
+import { ReadSpaceProvider } from "../../hooks/read-space";
+import { currentRequestScope } from "../../lib/request-scope";
 import { deedOfAction, type SpaceDeed } from "../space-deed";
 
 /**
@@ -13,14 +15,17 @@ import { deedOfAction, type SpaceDeed } from "../space-deed";
  * with the agent already read there. A schedule cannot carry a file input: none is offered then.
  */
 export function useScheduleCreation(packageId: string, detail: AgentDetail | undefined) {
-  const [open, setOpen] = useState(false);
+  // Open: the space the action chose, where the dialog reads the agent and creates the schedule.
+  const [open, setOpen] = useState<{ spaceId: string | null } | null>(null);
   const action = useAgentSpaceAction(packageId, "schedules:write", detail?.space_ids);
   const deed: SpaceDeed = {
-    ...deedOfAction(action, () => setOpen(true)),
+    ...deedOfAction(action, () => setOpen({ spaceId: currentRequestScope("write").spaceId })),
     offered: action.offered && !schemaHasFileFields(detail?.input?.schema),
   };
   const dialog = open ? (
-    <NewScheduleModal initialAgentId={packageId} onClose={() => setOpen(false)} />
+    <ReadSpaceProvider spaceId={open.spaceId}>
+      <NewScheduleModal initialAgentId={packageId} onClose={() => setOpen(null)} />
+    </ReadSpaceProvider>
   ) : null;
   return { deed, dialog };
 }

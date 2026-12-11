@@ -19,6 +19,7 @@ import { RunLaunchRecovery } from "../components/run-launch-recovery";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
+import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
 import { useMarkRunRead } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
@@ -59,10 +60,17 @@ type RunLogEntry = components["schemas"]["RunLog"];
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
 
-/** One body per run: a re-run leaves for another run, and the form it came from must not follow it. */
+/**
+ * One body per run: a re-run leaves for another run, and the form it came from must not follow it.
+ * Its logs, memory and actions are read in the run's own space (`ResourceReadSpace`).
+ */
 export function RunDetailPage() {
-  const { runId } = useParams<{ runId: string }>();
-  return <RunDetailBody key={runId} />;
+  const { runId = "" } = useParams<{ runId: string }>();
+  return (
+    <ResourceReadSpace key={runId} kind="run" id={runId} pending={<RunDetailSkeleton />}>
+      <RunDetailBody />
+    </ResourceReadSpace>
+  );
 }
 
 function RunDetailBody() {
@@ -134,12 +142,15 @@ function RunDetailBody() {
   useEffect(() => {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal) {
-      markRead.mutate({ params: { path: { id: runId } } });
+      markRead.mutate({
+        params: { path: { id: runId }, header: { "X-Space-Id": run.spaceId } },
+      });
       void invalidateRunLogs(qc, orgId, spaceId, runId);
     }
   }, [status, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const launcher = useRunLauncher(packageId);
+  // A re-run runs where the run ran: its own space (the page's read space under all).
+  const launcher = useRunLauncher(packageId, spaceId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const { historicalLogs, structuredOutput, turnRows } = useMemo(() => {
@@ -341,7 +352,7 @@ function RunDetailBody() {
                   version: replayVersion(run.version_ref, agent?.home_writable),
                 });
             }}
-            onCancel={() => cancelRun.mutate({ id: runId! })}
+            onCancel={() => cancelRun.mutate({ id: runId!, spaceId: run.spaceId })}
           />
         }
       />

@@ -41,6 +41,7 @@ import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
 import { useStudioPath } from "../../hooks/use-scope";
+import { spaceHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
@@ -122,6 +123,7 @@ function PublishChoice({
     queryFn: async () => {
       const { data } = await client.POST("/api/integrations/{packageId}/discover", {
         params: { path: { packageId } },
+        ...spaceHeader(spaceId),
         body: {},
       });
       return data!;

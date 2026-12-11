@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { components } from "../../../api/client.ts";
+import { onboardingPath, type OnboardingStep } from "../../../lib/addresses.ts";
 
 installFakeStorage({
   __APP_CONFIG__: { features: { billing: true }, trustedOrigins: [] },
@@ -51,7 +52,7 @@ await i18nModule.default.changeLanguage("fr");
 
 const ORG_ID = "org_onb";
 
-function page(node: React.ReactElement): string {
+function page(node: React.ReactElement, step: OnboardingStep): string {
   const qc = new QueryClient();
   const org: components["schemas"]["Organization"] = {
     id: ORG_ID,
@@ -67,15 +68,15 @@ function page(node: React.ReactElement): string {
   qc.setQueryData(["orgs"], [org]);
   const spy = spyOn(orgSlugStore, "getInitialState").mockReturnValue({ ids: { onb: ORG_ID } });
   try {
-    // The organization is read from the address (`/o/<slug>`); see the report on `/onboarding/*`.
-    return render(node, { queryClient: qc, initialEntries: ["/o/onb/onboarding"] });
+    // The organization is read from the address: the step's own (`/o/<slug>/onboarding/<step>`).
+    return render(node, { queryClient: qc, initialEntries: [onboardingPath("onb", step)] });
   } finally {
     spy.mockRestore();
   }
 }
 
 describe("onboarding recap while its reads load", () => {
-  const html = page(<OnboardingDoneStep />);
+  const html = page(<OnboardingDoneStep />, "done");
 
   it("does not claim « no model » or « no member » before the lists answer", () => {
     expect(html).not.toContain(settingsFr["onboarding.summaryModelNone"]);
@@ -89,7 +90,7 @@ describe("onboarding recap while its reads load", () => {
 });
 
 describe("onboarding model step while the models load", () => {
-  const html = page(<OnboardingModelStep />);
+  const html = page(<OnboardingModelStep />, "model");
 
   it("picks no label for « Ajouter » until the list is known", () => {
     expect(html).not.toContain(settingsFr["models.add"]);

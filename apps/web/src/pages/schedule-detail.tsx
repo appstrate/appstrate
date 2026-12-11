@@ -21,6 +21,7 @@ import { DetailBar } from "../components/detail-bar";
 import { DisabledReasonTooltip } from "../components/disabled-reason-tooltip";
 import { EmptyState } from "../components/page-states";
 import { UnreadableDetail } from "../components/unreadable-detail";
+import { ResourceReadSpace } from "../components/resource-read-space";
 import { ScheduleDetailSkeleton, SettingsSkeleton } from "../components/loading-skeletons";
 import { JsonView } from "../components/json-view";
 import { ActorLabel } from "../components/actor-label";
@@ -58,7 +59,17 @@ import {
 type ScheduleTab = "overview" | "runs" | "settings";
 const SCHEDULE_TABS: readonly ScheduleTab[] = ["overview", "runs", "settings"];
 
+/** The schedule's runs, settings and actions are read in its own space (`ResourceReadSpace`). */
 export function ScheduleDetailPage() {
+  const { id = "" } = useParams<{ id: string }>();
+  return (
+    <ResourceReadSpace key={id} kind="schedule" id={id} pending={<ScheduleDetailSkeleton />}>
+      <ScheduleDetailBody />
+    </ResourceReadSpace>
+  );
+}
+
+function ScheduleDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
   const { can } = usePermissions();
   const { id } = useParams<{ id: string }>();
@@ -189,13 +200,16 @@ export function ScheduleDetailPage() {
         description={t("schedule.deleteConfirm")}
         isPending={deleteSchedule.isPending}
         onConfirm={() => {
-          deleteSchedule.mutate(schedule.id, {
-            onSuccess: () => {
-              setConfirmOpen(false);
-              toast.success(t("schedule.deleted"));
-              navigate(studio("schedules"));
+          deleteSchedule.mutate(
+            { id: schedule.id, spaceId: schedule.spaceId },
+            {
+              onSuccess: () => {
+                setConfirmOpen(false);
+                toast.success(t("schedule.deleted"));
+                navigate(studio("schedules"));
+              },
             },
-          });
+          );
         }}
       />
     </div>

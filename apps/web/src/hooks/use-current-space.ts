@@ -78,8 +78,8 @@ export function droppedOnSpaceSwitch(queryKey: readonly unknown[]): boolean {
 }
 
 /**
- * Moves the space a Work page acts in where its address names none (« Tous les espaces », the
- * chat). Skipping the cache reset would serve rows keyed on the previous space as the new one's.
+ * Moves the chat's target space. Its reads are keyed on it: skipping the cache reset would serve
+ * rows keyed on the previous space as the new one's.
  */
 function selectActingSpace(queryClient: QueryClient, orgId: string, spaceId: string | null): void {
   if ((scopeMemoryStore.getState().acting[orgId] ?? null) === spaceId) return;
@@ -90,7 +90,8 @@ function selectActingSpace(queryClient: QueryClient, orgId: string, spaceId: str
 /**
  * `switchSpace` acts in a space: where the address names one, it moves to the same page in the new
  * space (`spaceSwitchTarget`); where a Work address names none, it moves the acting space and the
- * page stays; from the Organization frame it opens the Studio there. `goToScope` is the space
+ * page stays (under « Tous les espaces » it only names the next write's target, in the chat it
+ * moves the chat's target space); from the Organization frame it opens the Studio there. `goToScope` is the space
  * selector's: it changes the Studio's address, « Tous les espaces » included; in the chat it
  * changes the stored scope the chat filters on.
  */
@@ -120,9 +121,9 @@ export function useSpaceSwitcher() {
     (spaceId: string) => {
       if (!isSpaceId(spaceId)) return;
       if (address.frame === "studio" && address.space !== ALL_SPACES) return goToScope(spaceId);
-      if ((address.frame === "studio" || address.frame === "chat") && orgId) {
-        return selectActingSpace(queryClient, orgId, spaceId);
-      }
+      // Under « Tous les espaces », the target of the action about to run: no read moves.
+      if (address.frame === "studio" && orgId) return setActingSpace(orgId, spaceId);
+      if (address.frame === "chat" && orgId) return selectActingSpace(queryClient, orgId, spaceId);
       if (address.frame === "organization")
         navigate(studioPath({ org: address.org, space: spaceId }));
     },
@@ -158,12 +159,14 @@ export function enterableSpaceId(
 
 /**
  * The Work frame's scope bookkeeping (render inside it): a Studio address is remembered as the last
- * scope, and where the address names no space the acting space is seeded from the last single
- * space, else the default (`enterableSpaceId`), and dropped once it stops being enterable.
+ * scope; in the chat its target space is seeded from the last single space, else the default
+ * (`enterableSpaceId`), and dropped once it stops being enterable; under « Tous les espaces » an
+ * action's target is forgotten when the page changes.
  */
 export function useWorkScope(): void {
   const queryClient = useQueryClient();
   const address = useAddress();
+  const { pathname } = useLocation();
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
   const acting = useStore(scopeMemoryStore, (s) => (orgId ? (s.acting[orgId] ?? null) : null));
@@ -177,10 +180,18 @@ export function useWorkScope(): void {
     if (userId && orgId && named) rememberStudioScope(userId, orgId, named);
   }, [userId, orgId, named]);
 
-  const needsActing = address.frame === "chat" || named === ALL_SPACES;
+  // The chat's target space: the remembered one while enterable.
+  const chat = address.frame === "chat";
   useEffect(() => {
-    if (!needsActing || !orgId || !spaces) return;
+    if (!chat || !orgId || !spaces) return;
     const next = enterableSpaceId(acting ?? last, spaces);
     if (next !== acting) selectActingSpace(queryClient, orgId, next);
-  }, [needsActing, orgId, spaces, acting, last, queryClient]);
+  }, [chat, orgId, spaces, acting, last, queryClient]);
+
+  // Under « Tous les espaces » an action's target lasts until the page changes: the next write of
+  // another page names its own (`actInSpace`) or is refused, never sent to the last one's.
+  const allSpaces = named === ALL_SPACES;
+  useEffect(() => {
+    if (allSpaces && orgId) setActingSpace(orgId, null);
+  }, [allSpaces, orgId, pathname]);
 }

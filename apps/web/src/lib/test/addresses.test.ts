@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { matchRoutes } from "react-router-dom";
 import {
   accountPath,
   chatPath,
+  ONBOARDING_STEPS,
+  onboardingPath,
   orgHomePath,
   orgPath,
   packageListRest,
@@ -64,9 +67,14 @@ describe("readAddress", () => {
     expect(readAddress("/account/general")).toEqual({ frame: "account", rest: "general" });
   });
 
-  it("refuses a space segment the grammar does not know, and every former address", () => {
-    expect(readAddress("/o/acme/s/marketing/agents")).toEqual({ frame: "other" });
-    expect(readAddress("/o/acme/s/spc_/agents")).toEqual({ frame: "other" });
+  it("reads a refused space segment as the organization's, and refuses every former address", () => {
+    // A refused space segment names no Studio: the organization's address, which answers not-found.
+    expect(readAddress("/o/acme/s/marketing/agents")).toEqual({
+      frame: "organization",
+      org: "acme",
+      rest: "s/marketing/agents",
+    });
+    expect(readAddress("/o/acme/s/spc_/agents").frame).toBe("organization");
     expect(readAddress("/agents")).toEqual({ frame: "other" });
     expect(readAddress("/org-settings/members")).toEqual({ frame: "other" });
     expect(readAddress("/")).toEqual({ frame: "other" });
@@ -77,5 +85,39 @@ describe("readAddress", () => {
     expect(parseStudioSpace("spc_1")).toBe("spc_1");
     expect(parseStudioSpace("ALL")).toBeNull();
     expect(parseStudioSpace(undefined)).toBeNull();
+  });
+});
+
+describe("onboarding addresses", () => {
+  it("names the organization the steps configure", () => {
+    expect(ONBOARDING_STEPS).toEqual(["plan", "model", "members", "done"]);
+    expect(onboardingPath("acme", "plan")).toBe("/o/acme/onboarding/plan");
+    expect(onboardingPath("acme", "done")).toBe("/o/acme/onboarding/done");
+  });
+
+  it("sends the organization's scope: the address reads as the organization's, no Studio or chat", () => {
+    expect(readAddress(onboardingPath("acme", "model"))).toEqual({
+      frame: "organization",
+      org: "acme",
+      rest: "onboarding/model",
+    });
+    // The steps that name no organization stay out of the grammar's scopes.
+    expect(readAddress("/onboarding/create")).toEqual({ frame: "other" });
+    expect(readAddress("/onboarding/waiting")).toEqual({ frame: "other" });
+    expect(readAddress("/welcome")).toEqual({ frame: "other" });
+  });
+
+  it("outranks the Organization frame's not-found: each step's path wins over `/o/:org/*`", () => {
+    const routes = [
+      { path: "/o/:org/*", id: "frame-not-found" },
+      ...ONBOARDING_STEPS.map((step) => ({ path: `/o/:org/onboarding/${step}`, id: step })),
+    ];
+    for (const step of ONBOARDING_STEPS) {
+      const match = matchRoutes(routes, onboardingPath("acme", step));
+      expect(match?.[0]?.route.id).toBe(step);
+    }
+    expect(matchRoutes(routes, "/o/acme/onboarding/unknown")?.[0]?.route.id).toBe(
+      "frame-not-found",
+    );
   });
 });

@@ -77,6 +77,8 @@ function renderAt(space: "all" | string, actingSpaceId: string) {
     </Routes>,
     {
       overview: space === "all",
+      // The page names its read space itself, from the notification.
+      readSpace: false,
       spaceId: space === "all" ? actingSpaceId : space,
       queryClient,
       rest: `notifications/${NOTIFICATION.id}`,

@@ -10,7 +10,7 @@ import { describe, expect, it } from "bun:test";
 import { leavesEditor } from "../editor-place.ts";
 import { integrationSettingsHref, settingsEditorPlace } from "../settings-section-href.ts";
 
-const INTEGRATION = "/integrations/@acme/gmail";
+const INTEGRATION = "/o/acme/s/spc_a/integrations/@acme/gmail";
 const url = (path: string) => new URL(path, "https://app.test");
 
 /** The rail ids the integration definition editor serves. */

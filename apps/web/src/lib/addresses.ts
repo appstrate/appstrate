@@ -7,6 +7,10 @@
  * - Organization: `/o/<org>/…` (catalogue, settings, « Moi ici »), `<org>` being its slug.
  * - Work, Chat: `/o/<org>/chat/…`, an organization address.
  * - Work, Studio: `/o/<org>/s/<space>/…`, `<space>` being `all` or a raw space id.
+ * - Onboarding: `/onboarding/create` and `/onboarding/waiting` name no organization (Instance frame);
+ *   every step that configures the organization just created names it, `/o/<org>/onboarding/<step>`
+ *   (Instance frame too: scope and frame are two axes, so `readAddress` reads these as
+ *   `organization` addresses, which sends the scope, while the router draws no Organization frame).
  *
  * Pure: the API's route-access test and the request middleware read it, so nothing here reaches
  * React. Every in-app link is built here; a hand-written path is a link the grammar cannot check.
@@ -41,6 +45,10 @@ export interface StudioScope {
 
 export type AccountSection = "general" | "appearance" | "security" | "devices";
 
+/**
+ * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
+ * @typeContract
+ */
 export type OrgSettingsSection =
   | "general"
   | "members"
@@ -52,9 +60,18 @@ export type OrgSettingsSection =
   | "access-grants"
   | "billing";
 
-/** « Moi ici »: what concerns the reader in one organization. */
+/**
+ * « Moi ici »: what concerns the reader in one organization.
+ *
+ * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
+ * @typeContract
+ */
 export type OrgMeSection = "access" | "connections" | "mcp-access" | "models";
 
+/**
+ * Named only as an arm of `StudioRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
+ * @typeContract
+ */
 export type SpaceSettingsSection =
   | "general"
   | "members"
@@ -103,6 +120,15 @@ export const accountPath = (section?: AccountSection): string =>
 export const orgHomePath = (org: string): string => `/o/${org}`;
 
 export const orgPath = (org: string, rest: OrgRest): string => `/o/${org}/${rest}`;
+
+/** The onboarding steps that configure the organization just created: they run once it exists, so they name it. */
+export const ONBOARDING_STEPS = ["plan", "model", "members", "done"] as const;
+
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+
+/** `/o/<org>/onboarding/<step>`: a step of the onboarding of `<org>`, drawn in the Instance frame. */
+export const onboardingPath = (org: string, step: OnboardingStep): string =>
+  `/o/${org}/onboarding/${step}`;
 
 export const chatPath = (org: string, conversationId?: string): string =>
   conversationId ? `/o/${org}/chat/${encodeURIComponent(conversationId)}` : `/o/${org}/chat`;
@@ -159,16 +185,11 @@ export function readAddress(pathname: string): Address {
   const org = segments[1];
   if (segments[2] === "s") {
     const space = parseStudioSpace(segments[3]);
-    return space ? { frame: "studio", org, space, rest: segments.slice(4).join("/") } : OTHER;
+    if (space) return { frame: "studio", org, space, rest: segments.slice(4).join("/") };
+    // A space segment the grammar refuses names no Studio: the organization's address answers it.
+    return { frame: "organization", org, rest: segments.slice(2).join("/") };
   }
   const rest = segments.slice(2).join("/");
   if (segments[2] === "chat") return { frame: "chat", org, rest };
   return { frame: "organization", org, rest };
-}
-
-/** The Work frame's addresses: the Studio and the chat. */
-export function isWorkAddress(address: Address): address is Extract<Address, { org: string }> & {
-  frame: "studio" | "chat";
-} {
-  return address.frame === "studio" || address.frame === "chat";
 }

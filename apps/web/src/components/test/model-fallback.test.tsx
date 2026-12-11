@@ -17,7 +17,7 @@ const i18nModule = await import("../../i18n.ts");
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
-const AGENT_PATH = "/agents/@acme/worker";
+const AGENT_PATH = "/o/acme/s/spc_a/agents/@acme/worker";
 
 describe("the run's « Modèle remplacé » card", () => {
   it("names the model chosen, the model that served, and where to change it", () => {

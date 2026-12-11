@@ -6,10 +6,12 @@
  *
  * Persisted (per browser): the last organization (what `/` opens), and per account and
  * organization the last Studio scope (`all` or a space: what the organization's home and the
- * Studio tab open) and the last single space (what the chat's filter and the split buttons default
- * to). In memory (per tab): the space a Work page acts in when its address names none (« Tous les
- * espaces », the chat), and the last Work address left for the Organization or Account frame (their
- * « Retour »).
+ * Studio tab open) and the last single space (what the chat's selector and the split buttons
+ * default to). In memory (per tab): the « acting space » — only the chat's target space (where a new
+ * conversation opens, what its list narrows to) and, under « Tous les espaces », the transient
+ * target `actInSpace` names for the write it runs, forgotten when the page changes; never what a
+ * page reads (`lib/request-scope.ts`) — and the last Work address left for the Organization or
+ * Account frame (their « Retour »).
  */
 
 import { createStore } from "zustand/vanilla";
@@ -86,14 +88,9 @@ export function rememberStudioScope(userId: string, orgId: string, space: Studio
   if (state.lastScope[key] !== space) {
     scopeMemoryStore.setState({ lastScope: writeEntry(storedLastScope, key, space) });
   }
-  if (space !== ALL_SPACES) rememberSpace(userId, orgId, space);
-}
-
-/** Remembers the last single space without touching the Studio scope (a pick in the chat's filter). */
-export function rememberSpace(userId: string, orgId: string, spaceId: string): void {
-  const key = rememberedScopeKey(userId, orgId);
-  if (scopeMemoryStore.getState().lastSpace[key] === spaceId) return;
-  scopeMemoryStore.setState({ lastSpace: writeEntry(storedLastSpace, key, spaceId) });
+  if (space !== ALL_SPACES && state.lastSpace[key] !== space) {
+    scopeMemoryStore.setState({ lastSpace: writeEntry(storedLastSpace, key, space) });
+  }
 }
 
 /** The remembered Studio scope, `null` when none was remembered or it is malformed. */

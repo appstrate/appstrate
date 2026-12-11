@@ -43,6 +43,7 @@ const trigger = (
     {
       queryClient: memberSpaceClient(spaces),
       overview,
+      readSpace: false,
       pageSpace: pageSpace
         ? {
             pathname: studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }),

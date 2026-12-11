@@ -7,6 +7,7 @@
 
 import { Suspense, type ReactNode } from "react";
 import { Outlet, Route } from "react-router-dom";
+import { NotFoundPage } from "../components/route-gate";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ORGANIZATION_ROUTES } from "./access/organization";
 import { layoutRoute, pageRoute } from "./page-route";
@@ -160,5 +161,7 @@ export const organizationRoutes = (
       </Suspense>,
       entries(ME),
     )}
+    {/* Any other address of an organization the reader opens: said inside the frame. */}
+    <Route path="/o/:org/*" element={<NotFoundPage />} />
   </Route>
 );

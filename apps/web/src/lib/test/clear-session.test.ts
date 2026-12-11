@@ -14,6 +14,7 @@ installFakeStorage();
 
 const { clearSession } = await import("../clear-session.ts");
 const { queryClient } = await import("../query-client.ts");
+const { learnOrgSlugs, orgSlugStore } = await import("../request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { scopeMemoryStore, rememberOrg, rememberStudioScope, setActingSpace, rememberWorkAddress } =
   await import("../../stores/scope-memory-store.ts");
@@ -38,6 +39,7 @@ describe("clearSession", () => {
       loading: false,
     });
     rememberOrg("org_a");
+    learnOrgSlugs([{ id: "org_a", slug: "acme" }]);
     rememberStudioScope("usr_a", "org_a", "spc_studio");
     setActingSpace("org_a", "spc_studio");
     rememberWorkAddress("org_a", "/o/acme/s/spc_studio/agents");
@@ -59,6 +61,8 @@ describe("clearSession", () => {
     expect(after.workReturn).toEqual({});
     expect(after.lastScope).toEqual(lastScope);
     expect(after.lastSpace).toEqual(lastSpace);
+    // The previous account's organizations no longer resolve from an address.
+    expect(orgSlugStore.getState().ids).toEqual({});
   });
 
   it("forgets a pairing in flight, so the next session is never handed its command", () => {

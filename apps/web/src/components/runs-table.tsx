@@ -51,7 +51,7 @@ export function RunsTable({
       empty={empty}
       banner={banner}
       rowKey={(run) => run.id}
-      // A deleted agent has no agent page, so `/agents/:packageId/runs/:id`
+      // A deleted agent has no agent page, so `/o/:org/s/:space/agents/:packageId/runs/:id`
       // would 404: that row stays static rather than leading nowhere.
       rowHref={(run) =>
         run.packageId == null

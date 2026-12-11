@@ -9,6 +9,7 @@ import { useAppConfig } from "../hooks/use-app-config";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { ALL_SPACES, isSpaceId, orgHomePath, readAddress, studioPath } from "../lib/addresses";
+import { lastOpenedOrg } from "../lib/onboarding-entry";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { useSpaces } from "../hooks/use-spaces";
 import { scopeMemoryStore } from "../stores/scope-memory-store";
@@ -21,7 +22,7 @@ import { DashboardPage } from "./dashboard";
 export function RootRedirect() {
   const { orgs } = useOrg();
   const lastOrgId = useStore(scopeMemoryStore, (s) => s.lastOrgId);
-  const org = orgs.find((o) => o.id === lastOrgId) ?? orgs[0];
+  const org = lastOpenedOrg(orgs, lastOrgId);
   return org ? <Navigate to={orgHomePath(org.slug)} replace /> : null;
 }
 

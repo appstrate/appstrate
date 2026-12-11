@@ -14,6 +14,7 @@ import { DetailSectionCard } from "../components/detail-section-card";
 import { HeaderActionButton } from "../components/header-action-button";
 import { NotificationDetailSkeleton } from "../components/loading-skeletons";
 import { UnreadableDetail } from "../components/unreadable-detail";
+import { ResourceReadSpace } from "../components/resource-read-space";
 import { SpaceNameOf } from "../components/space-name";
 import { RunStatusBadge } from "../components/status-badge";
 import { notificationRow } from "../lib/notification-row";
@@ -25,9 +26,23 @@ import { useCurrentOrgId, useStudioScope } from "../hooks/use-scope";
 import { scopeHeader } from "../lib/scoping-headers";
 import { isQueryInFlight } from "../lib/query-state";
 
+/** The page names the agents, and reaches its targets, in the notification's own space. */
 export function NotificationDetailPage() {
+  const { id = "" } = useParams<{ id: string }>();
+  return (
+    <ResourceReadSpace
+      key={id}
+      kind="notification"
+      id={id}
+      pending={<NotificationDetailSkeleton />}
+    >
+      <NotificationDetailBody id={id} />
+    </ResourceReadSpace>
+  );
+}
+
+function NotificationDetailBody({ id }: { id: string }) {
   const { t } = useTranslation(["common", "agents"]);
-  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const canReach = useCanReachInSpace();
   const scope = useStudioScope();
@@ -59,7 +74,7 @@ export function NotificationDetailPage() {
     return (
       <UnreadableDetail
         kind="notification"
-        id={id ?? ""}
+        id={id}
         error={error}
         pending={<NotificationDetailSkeleton />}
       />

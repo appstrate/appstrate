@@ -13,13 +13,16 @@ import { FieldError } from "@appstrate/ui/components/field";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
 import { $api, ApiError } from "../../api/client";
+import { useStore } from "zustand";
 import { useOrg } from "../../hooks/use-org";
 import { useAuth, useCanCreateOrg } from "../../hooks/use-auth";
 import { usePendingInvitations } from "../../hooks/use-invitations";
-import { createStepRedirect, createStepView } from "../../lib/onboarding-entry";
+import { exitViewAs } from "../../stores/view-as-store";
+import { scopeMemoryStore } from "../../stores/scope-memory-store";
+import { createStepRedirect, createStepView, lastOpenedOrg } from "../../lib/onboarding-entry";
 import { toSlug, toLiveSlug } from "../../lib/strings";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
-import { orgKeys } from "../../lib/query-keys";
+import { orgKeys, removeOrgScopedQueries } from "../../lib/query-keys";
 import { errorMessage, errorField } from "../../lib/mutation-error";
 import { Waiting } from "../../components/loading-skeletons";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -45,10 +48,11 @@ export function OnboardingCreateStep() {
   const { t, i18n } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { switchOrg, currentOrg, orgs, loading } = useOrg();
+  const { orgs, loading } = useOrg();
+  const lastOrgId = useStore(scopeMemoryStore, (s) => s.lastOrgId);
   const { user } = useAuth();
   const canCreateOrg = useCanCreateOrg();
-  const { nextRoute } = useOnboardingNav("create");
+  const { nextRouteIn } = useOnboardingNav("create");
 
   const location = useLocation();
   const fromSwitcher = (location.state as { fromSwitcher?: boolean })?.fromSwitcher;
@@ -70,11 +74,13 @@ export function OnboardingCreateStep() {
     createInstead,
   });
 
-  // Organization already created (back navigation): skip to the next step. Waits for
-  // `currentOrg` (resolved from the API), not the stored id of a deleted organization.
+  // Organization already created (back navigation): skip to the next step of the one the reader
+  // last opened (this address names none).
+  const resumeSlug = lastOpenedOrg(orgs, lastOrgId)?.slug;
   useEffect(() => {
-    if (view === "next" && currentOrg && nextRoute) navigate(nextRoute, { replace: true });
-  }, [view, currentOrg, navigate, nextRoute]);
+    const next = view === "next" && resumeSlug ? nextRouteIn(resumeSlug) : null;
+    if (next) navigate(next, { replace: true });
+  }, [view, resumeSlug, navigate, nextRouteIn]);
 
   const {
     register,
@@ -112,9 +118,11 @@ export function OnboardingCreateStep() {
     onSuccess: async (data) => {
       // The org list is served solely by the legacy ["orgs"] key (use-org.ts).
       await queryClient.invalidateQueries({ queryKey: orgKeys.all });
-      // No choice is stored for a new organization yet: it opens on « Tous les espaces ».
-      if (data.id) switchOrg(data.id);
-      if (nextRoute) navigate(nextRoute);
+      // The new organization's own onboarding: its address names it (the list above taught the slug).
+      exitViewAs();
+      removeOrgScopedQueries(queryClient);
+      const next = nextRouteIn(data.slug);
+      if (next) navigate(next);
     },
     onError: (err) => {
       const message = errorMessage(err);

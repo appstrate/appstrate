@@ -72,6 +72,7 @@ export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string
     (list) => {
       const { orgId } = scopeOfAddress(
         window.location.pathname,
+        "read",
         (slug) => list.find((org) => org.slug === slug)?.id ?? null,
       );
       if (!orgId) return;

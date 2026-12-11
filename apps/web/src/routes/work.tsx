@@ -8,7 +8,8 @@
 import { Suspense, type ReactNode } from "react";
 import { Navigate, Route } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
-import { SpaceScopeGate } from "../components/route-gate";
+import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
+import { PackageReadSpace } from "../components/package-read-space";
 import {
   ChatConversationSkeleton,
   ChatPanelSkeleton,
@@ -128,11 +129,19 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
   "/o/:org/s/:space/dashboard": { page: <DashboardRoute />, skeleton: <DashboardSkeleton /> },
   "/o/:org/s/:space/agents": { page: <PackageIndexPage type="agent" />, skeleton: list.agents },
   "/o/:org/s/:space/agents/:scope/:name": {
-    page: <UnifiedPackageDetailPage type="agent" />,
+    page: (
+      <PackageReadSpace type="agent" pending={detail("agent")}>
+        <UnifiedPackageDetailPage type="agent" />
+      </PackageReadSpace>
+    ),
     skeleton: detail("agent"),
   },
   "/o/:org/s/:space/agents/:scope/:name/:version": {
-    page: <UnifiedPackageDetailPage type="agent" />,
+    page: (
+      <PackageReadSpace type="agent" pending={detail("agent")}>
+        <UnifiedPackageDetailPage type="agent" />
+      </PackageReadSpace>
+    ),
     skeleton: detail("agent"),
   },
   "/o/:org/s/:space/agents/:scope/:name/runs/:runId": {
@@ -153,11 +162,19 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
   },
   "/o/:org/s/:space/skills": { page: <PackageIndexPage type="skill" />, skeleton: list.skills },
   "/o/:org/s/:space/skills/:scope/:name": {
-    page: <UnifiedPackageDetailPage type="skill" />,
+    page: (
+      <PackageReadSpace type="skill" pending={detail("skill")}>
+        <UnifiedPackageDetailPage type="skill" />
+      </PackageReadSpace>
+    ),
     skeleton: detail("skill"),
   },
   "/o/:org/s/:space/skills/:scope/:name/:version": {
-    page: <UnifiedPackageDetailPage type="skill" />,
+    page: (
+      <PackageReadSpace type="skill" pending={detail("skill")}>
+        <UnifiedPackageDetailPage type="skill" />
+      </PackageReadSpace>
+    ),
     skeleton: detail("skill"),
   },
   "/o/:org/s/:space/integrations": { page: <IntegrationsPage />, skeleton: list.integrations },
@@ -166,7 +183,11 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
     skeleton: <FormPageSkeleton />,
   },
   "/o/:org/s/:space/integrations/:scope/:name": {
-    page: <IntegrationDetailPage />,
+    page: (
+      <PackageReadSpace type="integration" pending={detail("integration")}>
+        <IntegrationDetailPage />
+      </PackageReadSpace>
+    ),
     skeleton: detail("integration"),
   },
 };
@@ -233,6 +254,8 @@ export const workRoutes = (
           pageRoute(path, SPACE_SETTINGS[path].page, SPACE_SETTINGS[path].skeleton),
         ),
       )}
+      {/* An unknown page of a space the reader opens: said inside the frame, the sidebar kept. */}
+      <Route path={`${STUDIO_ROOT}/*`} element={<NotFoundPage />} />
     </Route>
   </>
 );

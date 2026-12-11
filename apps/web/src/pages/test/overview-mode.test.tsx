@@ -128,6 +128,8 @@ function renderIn(
   spaces: readonly ReturnType<typeof space>[] = SPACES,
   /** The space picked on the page (« Tous les espaces »' split buttons); none: its default. */
   picked: string | null = "spc_a",
+  /** Whether `node` sits in a page naming spc_a its read space (a package's); lists do not. */
+  readSpace = false,
 ) {
   const queryClient = memberSpaceClient(spaces);
   seed(queryClient);
@@ -137,6 +139,8 @@ function renderIn(
   const pathname = `/o/acme/s/${overview ? "all" : "spc_a"}/${rest}`;
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
     overview,
+    // Lists, the dashboard and the shell read in no page space.
+    readSpace,
     queryClient,
     rest,
     search,
@@ -178,7 +182,7 @@ describe("the switcher", () => {
         <SidebarProvider>
           <OrgSwitcher />
         </SidebarProvider>,
-        { overview, queryClient },
+        { overview, queryClient, readSpace: false },
       );
     };
     expect(pending(true)).toContain('title="Tous les espaces"');
@@ -253,8 +257,13 @@ describe("a list page in the mode", () => {
 
 describe("the space a screen acts in", () => {
   it("is named in the mode, the working space's own name; nothing out of it", () => {
-    expect(renderIn(true, <WorkingSpaceName />).html).toContain('title="Studio">Studio</span>');
-    expect(renderIn(false, <WorkingSpaceName />).html).not.toContain("Studio");
+    // Named by the page it sits in (a package's, a resource's): it reads in spc_a.
+    const named = (overview: boolean) =>
+      renderIn(overview, <WorkingSpaceName />, "/", () => {}, SPACES, "spc_a", true).html;
+    expect(named(true)).toContain('title="Studio">Studio</span>');
+    expect(named(false)).not.toContain("Studio");
+    // On a list, under « Tous les espaces », no page names a space: nothing to name.
+    expect(renderIn(true, <WorkingSpaceName />).html).not.toContain("Studio");
   });
 });
 
@@ -684,6 +693,9 @@ describe("an agent's page", () => {
           detail(spaceIds),
         ),
       spaces,
+      "spc_a",
+      // The agent's page reads in spc_a.
+      true,
     );
     const at = html.search(/>Lancer</);
     const button =
@@ -718,10 +730,16 @@ describe("an agent's page", () => {
       useRuns({ packageId: "@acme/reporter" });
       return null;
     }
-    const { asked } = renderIn(true, <Probe />, "/agents/@acme/reporter", () => {}, [
-      runner("spc_a"),
-      runner("spc_b"),
-    ]);
+    // The agent's page reads in spc_a.
+    const { asked } = renderIn(
+      true,
+      <Probe />,
+      "/agents/@acme/reporter",
+      () => {},
+      [runner("spc_a"), runner("spc_b")],
+      "spc_a",
+      true,
+    );
     expect(asked("paginated-runs")).toMatchObject([
       ["paginated-runs", "org_1", "across-spaces", { endpoint: "/agents/@acme/reporter/runs" }],
       ["paginated-runs", "org_1", "spc_a", { endpoint: "/agents/@acme/reporter/runs" }],

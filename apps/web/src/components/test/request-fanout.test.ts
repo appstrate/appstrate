@@ -104,7 +104,7 @@ describe("dashboard reuses its own runs", () => {
 
   it("keeps the table free of queries, and the fetching list exported", () => {
     // The split must not have turned the paginated list into a dead export:
-    // /runs, the agent tab and the schedule detail all rely on it. And the
+    // the runs page, the agent tab and the schedule detail all rely on it. And the
     // table must stay row-taking — the day it fetches for itself, mounting it
     // under a page that already has the rows brings the duplicate query back.
     expect(RUN_LIST).toContain("export function RunList(");

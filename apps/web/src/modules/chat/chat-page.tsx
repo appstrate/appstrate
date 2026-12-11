@@ -69,7 +69,7 @@ export function ChatModulePage() {
   const userId = user?.id ?? null;
   const firstName = useFirstName();
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
-  // Conversation id lives in the URL (`/chat/:conversationId`) so a refresh or
+  // Conversation id lives in the URL (`/o/:org/chat/:conversationId`) so a refresh or
   // deep-link restores the open conversation. `replace` keeps message/title
   // updates out of the back-history.
   const { conversationId } = useParams<{ conversationId?: string }>();
@@ -86,7 +86,7 @@ export function ChatModulePage() {
   // conversation id whenever it changes (a new-chat navigation: "+", the nav
   // link, or deleting the active one), so a brand-new conversation is created
   // lazily on its first message (ChatGPT-style) without ever resurfacing the
-  // previous one on a bare `/chat`.
+  // previous one on a bare `/o/:org/chat`.
   const location = useLocation();
   // A conversation picked in the shell's list arrives as a URL change only (the
   // list lives in the layout, above this page): reset the panel the same way

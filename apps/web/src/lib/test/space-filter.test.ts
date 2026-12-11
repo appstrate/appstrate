@@ -173,10 +173,10 @@ describe("withSpaceChoice", () => {
 
 describe("withAllSpaces", () => {
   it("leaves the link alone when not spanning", () => {
-    expect(withAllSpaces("/runs", false)).toBe("/runs");
+    expect(withAllSpaces("/o/acme/s/spc_a/runs", false)).toBe("/o/acme/s/spc_a/runs");
   });
 
   it("adds the parameter when spanning", () => {
-    expect(withAllSpaces("/runs", true)).toBe("/runs?space=all");
+    expect(withAllSpaces("/o/acme/s/spc_a/runs", true)).toBe("/o/acme/s/spc_a/runs?space=all");
   });
 });

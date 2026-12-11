@@ -126,7 +126,7 @@ describe("NotificationContent", () => {
     // own page, not the run: viewing the run does not read the message.
     expect(html).toContain("Message de Worker");
     expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n7"`);
-    expect(html).not.toContain(`href="/agents/${PACKAGE_ID}/runs/run_4"`);
+    expect(html).not.toContain(`href="/o/acme/s/${SPACE}/agents/${PACKAGE_ID}/runs/run_4"`);
   });
 
   it("renders a `credential_needs_reconnection` row as the connection to reconnect, on its own page", () => {
@@ -333,7 +333,7 @@ describe("NotificationContent", () => {
           onItemClick={() => {}}
           markAllRead={() => {}}
         />,
-        { queryClient, overview: true, spaceId: SPACE },
+        { queryClient, overview: true, spaceId: SPACE, readSpace: false },
       );
     }
 

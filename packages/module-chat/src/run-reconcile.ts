@@ -51,6 +51,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, organizations, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
+import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice } from "./persistence.ts";
 import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
@@ -101,19 +102,6 @@ function renderNoticeName(name: string): string {
 }
 
 /**
- * The run's page address, `/o/<org>/s/<space>/agents/<package>/runs/<run>`. Server-side: the notice
- * is persisted text in the transcript, so no host is at hand to build the link. `packageId` keeps
- * its `@scope/name` slashes literal to match the route; only the run id is encoded.
- */
-function runPageHref(
-  packageId: string,
-  runId: string,
-  page: { orgSlug: string; spaceId: string },
-): string {
-  return `/o/${page.orgSlug}/s/${page.spaceId}/agents/${packageId}/runs/${encodeURIComponent(runId)}`;
-}
-
-/**
  * The user-facing notice (French — this product's UI language, matching
  * `turnDeadlineNoticeText`). States that the run finished after its turn, names
  * it, links its run page when there is one, and lists what it produced.
@@ -126,8 +114,13 @@ export function runNoticeText(input: {
   /** The run's space and its organization's slug: the link opens the run in that space. */
   runPage: { orgSlug: string; spaceId: string };
 }): string {
+  // The notice is persisted text in the transcript: no host is at hand to build the link.
   const href = input.packageId
-    ? runPageHref(input.packageId, input.runId, input.runPage)
+    ? runPath(
+        { orgSlug: input.runPage.orgSlug, space: input.runPage.spaceId },
+        input.packageId,
+        input.runId,
+      )
     : undefined;
   const lines = input.files.map(
     (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,

@@ -32,7 +32,7 @@ function productTabs(
   const queryClient = memberSpaceClient(spaces);
   seed?.(queryClient);
   try {
-    return renderInSpace(<ProductTabs />, { queryClient, overview });
+    return renderInSpace(<ProductTabs />, { queryClient, overview, readSpace: false });
   } finally {
     window.__APP_CONFIG__ = config;
   }

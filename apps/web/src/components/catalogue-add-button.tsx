@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The deed and state of a Découvrir card: add the package to the working space, or say it is
-// added; in « Tous les espaces », « Gérer l'accès… » with a check when it runs in a space.
+// The deed and state of a Découvrir card: add the package to the catalogue's space (a split button
+// with the choice of space, as « Lancer dans… » is), or say it is added; with no space to add to,
+// « Gérer l'accès… » with a check when it runs in a space.
 
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
+import { ButtonGroup } from "@appstrate/ui/components/button-group";
+import { spaceLabel } from "../lib/space-label";
+import { SpacePicker } from "./page-space-picker";
 
 /** The button's height and type: the state takes the same, so a card does not jump on a click. */
 const SLOT = "h-7 gap-1 px-2 text-xs";
@@ -21,21 +25,31 @@ function Added({ label }: { label: string }) {
 }
 
 type AddState =
-  /** With a working space: it runs there, the reader may add it there, or neither. */
+  /** With a space to add to: it runs there, the reader may add it there, or neither. */
   | { space: "added" | "addable" | null }
-  /** In « Tous les espaces »: whether it runs in at least one space the reader sees, theirs included. */
+  /** With none: whether it runs in at least one space the reader sees, theirs included. */
   | { active: boolean };
+
+/** The catalogue's space and the choice of another: the picker half of the split button. */
+export interface AddSpaces {
+  spaces: Parameters<typeof SpacePicker>[0]["spaces"];
+  space: Parameters<typeof SpacePicker>[0]["space"];
+  onPick: (spaceId: string) => void;
+}
 
 export function CatalogueAddButton({
   state,
   busy,
   onAdd,
+  into,
   onOpenAudience,
 }: {
   state: AddState;
   busy: boolean;
   onAdd: () => void;
-  /** Opens « Accès » in « Tous les espaces »; absent when not the reader's. */
+  /** The space « Ajouter » acts in, and the others to choose: named by the button. */
+  into?: AddSpaces;
+  /** Opens « Accès » with no space to add to; absent when not the reader's. */
   onOpenAudience?: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -43,11 +57,24 @@ export function CatalogueAddButton({
   if ("space" in state) {
     if (state.space === "added") return <Added label={t("catalogue.added")} />;
     if (state.space === null) return null;
-    return (
+    const name = into?.space ? spaceLabel(into.space, t) : undefined;
+    const add = (
       <Button size="sm" variant="outline" className={SLOT} disabled={busy} onClick={onAdd}>
         <Plus aria-hidden />
-        {t("common:btn.add")}
+        {name ? t("catalogue.addTo", { space: name }) : t("common:btn.add")}
       </Button>
+    );
+    if (!into) return add;
+    return (
+      <ButtonGroup seamless>
+        {add}
+        <SpacePicker
+          spaces={into.spaces}
+          space={into.space}
+          onPick={into.onPick}
+          className="h-7 px-1.5"
+        />
+      </ButtonGroup>
     );
   }
 

@@ -2,7 +2,7 @@
 
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { getViewAsHeader } from "../stores/view-as-store";
-import { currentRequestScope } from "./request-scope";
+import { currentRequestScope, intentOf } from "./request-scope";
 
 /**
  * The org/space/persona headers for hand-rolled fetches that bypass the typed
@@ -19,6 +19,11 @@ export function buildScopingHeaders(
   if (spaceId) headers["X-Space-Id"] = spaceId;
   if (viewAs) headers[VIEW_AS_HEADER] = viewAs;
   return headers;
+}
+
+/** The scoping headers the address gives a request of `method` (`lib/request-scope.ts`). */
+export function addressScopingHeaders(method: string): Record<string, string> {
+  return buildScopingHeaders(undefined, currentRequestScope(intentOf(method)).spaceId);
 }
 
 /**
@@ -38,7 +43,8 @@ export function missingScopingHeaders(
 
 /**
  * The request options naming the space a typed-client request acts in (spread into the
- * options): none without `spaceId`, so the middleware scopes it to the space the address names.
+ * options): none without `spaceId`, so the middleware scopes it to the space the address names
+ * (none under « Tous les espaces » for a read).
  */
 export function spaceHeader(spaceId?: string | null): { headers?: { "X-Space-Id": string } } {
   return spaceId ? { headers: { "X-Space-Id": spaceId } } : {};

@@ -27,7 +27,7 @@ const SPACES = [
 /** The paths the bell's enabled queries read, the bell closed. */
 function readsOfClosedBell(overview: boolean): string[] {
   const queryClient = memberSpaceClient(SPACES);
-  renderInSpace(<NotificationBell />, { overview, queryClient });
+  renderInSpace(<NotificationBell />, { overview, queryClient, readSpace: false });
   return queryClient
     .getQueryCache()
     .findAll()
