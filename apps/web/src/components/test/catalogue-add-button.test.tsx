@@ -2,7 +2,7 @@
 
 /**
  * The Découvrir card's slot: with a working space it adds there in one click or says « Ajouté »;
- * in « Tous les espaces » « Gérer l'accès… » opens « Accès », beside the team spaces it runs in.
+ * in « Tous les espaces » « Gérer l'accès… » opens « Accès », checked when it runs in a space.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -69,10 +69,12 @@ describe("with a working space", () => {
 });
 
 describe("in « Tous les espaces »", () => {
+  const ACTIVE = settingsFr["catalogue.activeSomewhere"];
+
   it("opens « Accès » on a click", () => {
     let opened = 0;
     const props = {
-      state: { reach: 0 } as const,
+      state: { active: false } as const,
       busy: false,
       onAdd: () => {},
       onOpenAudience: () => (opened += 1),
@@ -82,25 +84,24 @@ describe("in « Tous les espaces »", () => {
     expect(opened).toBe(1);
   });
 
-  it("states how many team spaces run it, or « Toutes »", () => {
-    expect(slot({ reach: 2 })).toContain(
-      settingsFr["catalogue.addedCount_other"].replace("{{count}}", "2"),
-    );
-    const all = slot({ reach: "all" });
-    expect(all).toContain(settingsFr["catalogue.allTeamsShort"]);
-    expect(all).toContain(settingsFr["catalogue.addedAllTeams"]);
+  it("checks it when it runs in at least one space, and says nothing else", () => {
+    const on = slot({ active: true });
+    expect(on).toContain(ACTIVE);
+    expect(on).toContain("text-success");
+    expect(on.replace(/<[^>]*>/g, "")).toBe(manage + ACTIVE);
   });
 
-  it("states no reach where it runs in no team space", () => {
-    expect(slot({ reach: 0 })).not.toContain("sr-only");
+  it("draws no check where it runs nowhere", () => {
+    const off = slot({ active: false });
+    expect(off).not.toContain(ACTIVE);
+    expect(off).not.toContain("text-success");
   });
 
-  it("draws the state alone for a reader the dialog is not open to", () => {
+  it("draws the check alone for a reader the dialog is not open to", () => {
     const none = { onOpenAudience: undefined };
-    const html = slot({ reach: 2 }, none);
-    expect(html).toContain(settingsFr["catalogue.addedCount_other"].replace("{{count}}", "2"));
+    const html = slot({ active: true }, none);
+    expect(html).toContain(ACTIVE);
     expect(html).not.toContain("<button");
-    expect(slot({ reach: "all" }, none)).toContain(settingsFr["catalogue.addedAllTeams"]);
-    expect(slot({ reach: 0 }, none)).toBe("");
+    expect(slot({ active: false }, none)).toBe("");
   });
 });

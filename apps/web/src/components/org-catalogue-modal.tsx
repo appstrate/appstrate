@@ -396,7 +396,11 @@ export function OrgCatalogueModal({
       icon,
       status: (
         <CatalogueAddButton
-          state={spaceId ? { space: addStateOf(row) } : { reach: teamReach(item) }}
+          state={
+            spaceId
+              ? { space: addStateOf(row) }
+              : { active: !!placement && placement.activeIn.length > 0 }
+          }
           busy={activate.isPending}
           onAdd={() => {
             if (!spaceId) return;
