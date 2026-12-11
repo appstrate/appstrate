@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The file reader page (`/files/:fileId?org=…&space=…`) (#2056).
+ * The file reader page (`/o/<org>/s/<space>/files/:fileId`) (#2056).
  *
  * Files are not creatable through a public endpoint (they come from agent runs and chat uploads),
  * so, like `grid.ui.spec.ts`, the file routes are answered by `context.route`. The
@@ -15,7 +15,12 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { registerUser, createOrg, createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
-import type { FileDto } from "../../../apps/web/src/hooks/use-files.ts";
+import { addressesOf, atPath, fileRest } from "../../helpers/addresses.ts";
+import type { paths } from "../../../apps/web/src/api/schema.d.ts";
+
+/** Wire shape of a single file (the list item of `GET /api/files`). */
+type FileDto =
+  paths["/api/files"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 type StubFile = FileDto & { preview_url?: string };
 
@@ -87,12 +92,13 @@ test.describe("file reader page", () => {
     authedPage: page,
     browserCtx,
   }) => {
-    const { orgId, defaultSpaceId } = browserCtx.org;
+    const { defaultSpaceId } = browserCtx.org;
+    const at = addressesOf(browserCtx.org);
     const html = file("file_html", "rapport.html", defaultSpaceId, "text/html", "html");
     await stubFiles(page.context(), { files: [html] });
 
     // Reader page: the iframe is isolated and its body is the RENDERED page.
-    await page.goto(`/files/file_html?org=${orgId}&space=${defaultSpaceId}`);
+    await page.goto(at.studio(fileRest("file_html")));
     await expect(page.getByText("Ce contenu s'exécute dans un cadre isolé.")).toBeVisible();
     const frame = page.locator("iframe[title]").first();
     await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
@@ -103,28 +109,26 @@ test.describe("file reader page", () => {
     await expect(page.getByRole("button", { name: "Ouvrir dans un nouvel onglet" })).toHaveCount(0);
 
     // The Files list opens the same page, whatever the view; its crumb leads back to the list.
-    await page.goto("/files");
+    await page.goto(at.studio("files"));
     await page
       .getByRole("link", { name: /rapport\.html/ })
       .first()
       .click();
-    await expect(page).toHaveURL(
-      new RegExp(`/files/file_html\\?org=${orgId}&space=${defaultSpaceId}`),
-    );
+    await expect(page).toHaveURL(atPath(at.studio(fileRest("file_html"))));
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page
       .locator("nav[data-trail]")
       .getByRole("link", { name: "Fichiers", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/files$/);
+    await expect(page).toHaveURL(atPath(at.studio("files")));
   });
 
-  test("a link to a file of another space opens without changing the current space", async ({
+  test("a link to a file of another space opens it in that space, read there", async ({
     authedPage: page,
     browserCtx,
     apiClient,
   }) => {
-    const { orgId, defaultSpaceId } = browserCtx.org;
+    const at = addressesOf(browserCtx.org);
     const other = await createSpace(apiClient, "Autre espace");
     const reads: Array<string | undefined> = [];
     await stubFiles(page.context(), {
@@ -132,54 +136,47 @@ test.describe("file reader page", () => {
       onFileRead: (_id, spaceId) => reads.push(spaceId),
     });
 
-    await page.goto("/files");
+    await page.goto(at.studio("files"));
     const sidebar = new Sidebar(page);
-    // The space label renders once the spaces query lands: capture the switcher only then.
+    // The space label renders once the spaces query lands.
     await expect(sidebar.switcherButton).toContainText("Default");
-    const switcherBefore = (await sidebar.switcherButton.textContent()) ?? "";
-    const stores = () =>
-      page.evaluate(() => ({
-        org: localStorage.getItem("appstrate:web:currentOrg"),
-        space: localStorage.getItem("appstrate:web:lastSpace"),
-      }));
-    const before = await stores();
 
-    await page.goto(`/files/file_other?org=${orgId}&space=${other.id}`);
+    // The link names the file's space: the reader opens there, and the address keeps it.
+    const link = at.studio(fileRest("file_other"), other.id);
+    await page.goto(link);
     await expect(page.getByText("autre.html", { exact: true }).first()).toBeVisible();
     await expect(page.frameLocator("iframe[sandbox]").locator("#hello")).toBeVisible();
+    await expect(page).toHaveURL(atPath(link));
 
-    // The read was made in the LINK's space, and nothing about the current one moved.
+    // The read was made in the LINK's space, which the switcher now names.
     expect(reads.length).toBeGreaterThan(0);
     expect(new Set(reads)).toEqual(new Set([other.id]));
-    expect(await stores()).toEqual(before);
-    expect(JSON.parse(before.space ?? "{}")).toEqual(
-      expect.objectContaining({
-        [`${browserCtx.auth.userId}:${orgId}`]: defaultSpaceId,
-      }),
-    );
-    await expect(sidebar.switcherButton).toHaveText(switcherBefore);
+    await expect(sidebar.switcherButton).toContainText(other.name);
   });
 
-  test("a non-member sees « Fichier introuvable ou inaccessible »", async ({
+  test("a file nobody can read shows « Fichier introuvable ou inaccessible »", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    // No stub: the real server refuses a file id it cannot find for this reader.
+    await page.goto(addressesOf(browserCtx.org).studio(fileRest("file_nobody")));
+    await expect(page.getByText("Fichier introuvable ou inaccessible")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+  });
+
+  test("a non-member of the organization gets the not-found screen for its file's address", async ({
     browser,
     request,
     browserCtx,
   }) => {
-    // No stub: the real server refuses a caller who belongs to neither the org nor the space.
+    // The address names an organization the reader does not belong to: it does not resolve.
     const outsider = await registerUser(request, { name: "Outsider" });
-    const outsiderOrg = await createOrg(request, outsider.cookie);
-    const context = await createAuthedContext(
-      browser,
-      outsider,
-      outsiderOrg.orgId,
-      outsiderOrg.defaultSpaceId,
-    );
+    await createOrg(request, outsider.cookie);
+    const context = await createAuthedContext(browser, outsider);
     try {
       const page = await context.newPage();
-      await page.goto(
-        `/files/file_nobody?org=${browserCtx.org.orgId}&space=${browserCtx.org.defaultSpaceId}`,
-      );
-      await expect(page.getByText("Fichier introuvable ou inaccessible")).toBeVisible();
+      await page.goto(addressesOf(browserCtx.org).studio(fileRest("file_nobody")));
+      await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
       await expect(page.locator("iframe")).toHaveCount(0);
     } finally {
       await context.close();

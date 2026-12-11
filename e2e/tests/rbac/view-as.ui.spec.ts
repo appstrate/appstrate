@@ -22,13 +22,14 @@ import {
   PREVIEW_STORAGE_KEY,
 } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
+import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 
 /**
  * The preview is a deed of the page's Actions menu (Roles, Space members): open
  * the menu, take the entry by its test id, and answer the modal it opens over
- * the settings overlay.
+ * the settings page.
  */
 async function openViewAs(page: Page, entry: "view-as-button" | "view-as-space-button") {
   await page.getByRole("button", { name: "Actions", exact: true }).click();
@@ -51,15 +52,16 @@ test.describe("View as role", () => {
     const scope = `@${browserCtx.org.orgSlug}`;
     const agentName = `view-as-entry-${Date.now()}`;
     await createAgent(apiClient, scope, agentName);
-    const agentUrl = `/agents/${scope}/${agentName}`;
+    const at = addressesOf(browserCtx.org);
+    const agentUrl = at.studio(packageRest("agent", `${scope}/${agentName}`));
 
     // Start in ANOTHER open space: entering a space-scoped preview has to land
     // where the persona's role applies, not leave the user where they were.
     const elsewhere = await createSpace(apiClient, `elsewhere-${Date.now()}`);
-    // (The settings overlay covers the sidebar, so the switch is made before
-    // opening it, and the overlay is reached by the app's own links: a fresh page
-    // load would restore the default space.)
-    await page.goto("/agents");
+    // (The organization's settings are a page of their own with no space in their
+    // address: the switch is made in the Studio before reaching them by the app's
+    // own links, so the dialog's space default is the one last worked in.)
+    await page.goto(at.studio("agents"));
     await new Sidebar(page).switchSpace(elsewhere.name);
     await page.getByRole("link", { name: "Paramètres", exact: true }).click();
     await page.getByRole("link", { name: "Rôles", exact: true }).click();
@@ -80,6 +82,8 @@ test.describe("View as role", () => {
 
     await dialog.getByTestId("view-as-submit").click();
 
+    // A space persona lands on that space's Studio, where the banner is drawn.
+    await expect(page).toHaveURL(atPath(at.studio("dashboard")));
     await expect(banner(page)).toBeVisible();
     await expect(banner(page)).toContainText("Lecteur");
     await expect(banner(page)).not.toContainText(
@@ -106,7 +110,10 @@ test.describe("View as role", () => {
     await expect(runButton(page).first()).toBeVisible();
   });
 
-  test("waits for the role catalog instead of calling it empty", async ({ authedPage: page }) => {
+  test("waits for the role catalog instead of calling it empty", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
     // The catalog is what says which roles are grantable HERE; treating "not
     // answered yet" as "none" told every cold open that no role was previewable.
     let release = () => {};
@@ -118,7 +125,7 @@ test.describe("View as role", () => {
       await route.continue();
     });
 
-    await page.goto("/workspace-settings/members");
+    await page.goto(addressesOf(browserCtx.org).spaceSettings("members"));
     const dialog = await openViewAs(page, "view-as-space-button");
 
     await expect(dialog.getByRole("status")).toBeVisible();
@@ -130,8 +137,11 @@ test.describe("View as role", () => {
     await expect(dialog.getByRole("status")).toHaveCount(0);
   });
 
-  test("is entered from Space members, as a guest with no space", async ({ authedPage: page }) => {
-    await page.goto("/workspace-settings/members");
+  test("is entered from Space members, as a guest with no space", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    await page.goto(addressesOf(browserCtx.org).spaceSettings("members"));
     const dialog = await openViewAs(page, "view-as-space-button");
     await dialog.getByRole("radio", { name: /^Invité/ }).click();
     // A guest belongs to no space unless assigned; drop the space half so the
@@ -179,6 +189,7 @@ test.describe("View as role", () => {
 
   test("does not start a preview the user cancelled while it was loading", async ({
     authedPage: page,
+    browserCtx,
   }) => {
     // Submitting loads the persona's org row before committing anything, and
     // that load is the whole window: the dialog unmounts on Cancel but the
@@ -201,7 +212,7 @@ test.describe("View as role", () => {
       },
     );
 
-    await page.goto("/workspace-settings/members");
+    await page.goto(addressesOf(browserCtx.org).spaceSettings("members"));
     const dialog = await openViewAs(page, "view-as-space-button");
     await dialog.locator("#view-as-space").click();
     await page.getByRole("option", { name: "Aucun espace" }).click();
@@ -226,9 +237,14 @@ test.describe("View as role", () => {
 
   test("does not activate a loading preview after SPA navigation unmounts the dialog", async ({
     authedPage: page,
+    browserCtx,
   }) => {
-    await page.goto("/org-settings");
-    await page.locator('a[href="/org-settings/roles"]').first().click();
+    const at = addressesOf(browserCtx.org);
+    await page.goto(at.settings());
+    await page
+      .locator(`a[href="${at.settings("roles")}"]`)
+      .first()
+      .click();
     await expect(page.getByRole("button", { name: "Actions", exact: true })).toBeVisible();
 
     let release = () => {};
@@ -283,7 +299,9 @@ test.describe("View as role", () => {
     const scope = `@${browserCtx.org.orgSlug}`;
     const agentName = `view-as-${Date.now()}`;
     await createAgent(apiClient, scope, agentName);
-    const agentUrl = `/agents/${scope}/${agentName}`;
+    const agentUrl = addressesOf(browserCtx.org).studio(
+      packageRest("agent", `${scope}/${agentName}`),
+    );
 
     // Control: the owner can run it.
     await page.goto(agentUrl);
@@ -335,7 +353,7 @@ test.describe("View as role", () => {
       },
       [PREVIEW_STORAGE_KEY, browserCtx.org.orgId] as const,
     );
-    await page.goto("/agents");
+    await page.goto(addressesOf(browserCtx.org).studio("agents"));
     await expect(page.getByText(/Relancez la prévisualisation du rôle/)).toBeVisible();
     await expect(banner(page)).toHaveCount(0);
     expect(await page.evaluate((key) => localStorage.getItem(key), PREVIEW_STORAGE_KEY)).toBeNull();
@@ -356,7 +374,9 @@ test.describe("View as role", () => {
         spaceName: "Default",
       },
     });
-    await page.goto(`/agents/${scope}/${agentName}`);
+    await page.goto(
+      addressesOf(browserCtx.org).studio(packageRest("agent", `${scope}/${agentName}`)),
+    );
     await expect(banner(page)).toBeVisible();
 
     await page.reload();
@@ -390,7 +410,7 @@ test.describe("View as role", () => {
       },
     });
 
-    await page.goto("/agents");
+    await page.goto(addressesOf(browserCtx.org).studio("agents"));
     await expect(page.getByText(/Prévisualisation indisponible|Preview unavailable/)).toBeVisible();
     await expect(banner(page)).toHaveCount(0);
   });
@@ -403,14 +423,9 @@ test.describe("View as role", () => {
     const doomed = await createSpace(orgOnlyClient, `Doomed ${Date.now()}`);
     expect((await orgOnlyClient.delete(`/spaces/${doomed.id}`)).status()).toBe(204);
 
-    // The default space stays selected — only the PERSONA names the dead one,
+    // The page stays in the default space — only the PERSONA names the dead one,
     // so what fails is the preview, not the page.
-    const context = await createAuthedContext(
-      browser,
-      browserCtx.auth,
-      browserCtx.org.orgId,
-      browserCtx.org.defaultSpaceId,
-    );
+    const context = await createAuthedContext(browser, browserCtx.auth);
     // A returning user's browser: the boot primes the org list before React
     // mounts, and that primed read is the one the refusal answers.
     await context.addInitScript(() => localStorage.setItem("appstrate:auth:signedIn", "1"));
@@ -426,7 +441,7 @@ test.describe("View as role", () => {
           spaceName: doomed.name,
         },
       });
-      await page.goto("/agents");
+      await page.goto(addressesOf(browserCtx.org).studio("agents"));
 
       await expect(
         page.getByText(/Prévisualisation indisponible|Preview unavailable/),
@@ -441,7 +456,7 @@ test.describe("View as role", () => {
     authedPage: page,
     browserCtx,
   }) => {
-    await page.goto("/org-settings/members");
+    await page.goto(addressesOf(browserCtx.org).settings("members"));
     const invite = page.getByRole("button", { name: /^(Inviter un membre|Invite a member)$/ });
     await expect(invite).toBeVisible();
 
@@ -450,7 +465,7 @@ test.describe("View as role", () => {
       orgRole: "member",
       space: null,
     });
-    await page.goto("/org-settings/members");
+    await page.goto(addressesOf(browserCtx.org).settings("members"));
 
     await expect(banner(page)).toBeVisible();
     // Nothing is left to offer: neither the button nor an Actions menu.

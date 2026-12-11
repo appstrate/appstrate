@@ -4,6 +4,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createSpace } from "../../helpers/seed.ts";
 import { openRowMenuItem } from "../../helpers/table.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 const GUEST = /^(Invité|Guest)$/;
 const GUEST_TEXT = /Invité|Guest/;
@@ -25,7 +26,7 @@ test("OAuth signup assignments survive create, edit, and temporary role changes"
     dashboard_sso_enabled: true,
   });
   expect(enabled.status()).toBe(200);
-  await page.goto("/org-settings/oauth");
+  await page.goto(addressesOf(browserCtx.org).settings("oauth"));
   // The page action; the empty list repeats it under the same name.
   await page
     .getByRole("button", { name: /Nouveau client|New client/i })

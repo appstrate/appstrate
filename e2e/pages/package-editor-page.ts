@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { Addresses } from "../helpers/addresses.ts";
 
 /**
- * The query parameter naming a detail page's settings section, and the hash of the tab holding
- * it, per route segment (`apps/web/src/lib/settings-section-href.ts`).
- */
-const SETTINGS_ADDRESS: Record<string, [param: string, tab: string]> = {
-  agents: ["agentSettings", "settings"],
-  skills: ["packageSettings", "settings"],
-  integrations: ["integrationSettings", "settings"],
-};
-
-/**
- * Page Object for the package file editor: Paramètres › Fichiers on a saved package's detail page
+ * Page Object for the package file editor: the « Fichiers » tab of a saved package's sheet
  * ({@link goto}), where a file's text is changed in a modal from the file's « Actions » menu
  * ({@link editFile}). Every change is staged until « Enregistrer ».
  *
@@ -28,20 +19,19 @@ const SETTINGS_ADDRESS: Record<string, [param: string, tab: string]> = {
 export class PackageEditorPage {
   constructor(
     private page: Page,
+    private at: Addresses,
     private scope: string,
     private name: string,
-    private type = "skills",
   ) {}
 
-  /** The saved package's Paramètres › Fichiers address. */
-  get settingsUrl(): string {
-    const [param, tab] = SETTINGS_ADDRESS[this.type]!;
-    return `/${this.type}/${this.scope}/${this.name}?${param}=files#${tab}`;
+  /** The saved package's « Fichiers » tab, on its sheet in the Organization frame. */
+  get filesUrl(): string {
+    return this.at.packageSheet(`${this.scope}/${this.name}`, "files");
   }
 
-  /** Open the saved package's Paramètres › Fichiers section and wait for the tree to render. */
+  /** Open the saved package's « Fichiers » tab and wait for the tree to render. */
   async goto() {
-    await this.page.goto(this.settingsUrl);
+    await this.page.goto(this.filesUrl);
     await expect(this.tree).toBeVisible();
   }
 

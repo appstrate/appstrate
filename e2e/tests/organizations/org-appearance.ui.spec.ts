@@ -8,6 +8,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 for (const width of [1440, 390]) {
   test(`organization appearance: image, emoji, colour and removal at ${width}px`, async ({
@@ -18,16 +19,18 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" });
     const { orgId, orgName } = browserCtx.org;
+    const at = addressesOf(browserCtx.org);
     const stored = async () => {
       const res = await orgOnlyClient.get(`/orgs/${orgId}`);
       expect(res.status()).toBe(200);
       const org = await res.json();
       return { icon: org.icon as string | null, color: org.color as string | null };
     };
-    const settings = page.getByRole("dialog", { name: "Paramètres", exact: true });
+    // « Paramètres › Paramètres de l'organisation › Général »: a full page of the Organization frame, its content the frame's `main`.
+    const settings = page.getByRole("main");
     const openSettings = async () => {
-      await page.goto("/org-settings/general");
-      await expect(settings).toBeVisible();
+      await page.goto(at.settings("general"));
+      await expect(settings.getByRole("tab", { name: "Image", exact: true })).toBeVisible();
     };
     /**
      * The org's tile in the shell, on a fresh load. On a phone the switcher is
@@ -35,7 +38,7 @@ for (const width of [1440, 390]) {
      * current space's follows it.
      */
     const shellTile = async () => {
-      await page.goto("/dashboard");
+      await page.goto(at.studio());
       if (width === 390) {
         await page.getByRole("button", { name: "Afficher ou masquer le menu latéral" }).click();
         await expect(page.getByRole("dialog", { name: "Menu latéral", exact: true })).toBeVisible();

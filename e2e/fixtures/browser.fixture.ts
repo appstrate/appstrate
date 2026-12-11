@@ -42,16 +42,12 @@ interface BrowserFixtures {
 }
 
 /**
- * Create an authenticated browser context with org/space localStorage set. `overview` is the
- * reader's stored « Tous les espaces » choice: off by default, so a spec works in `spaceId`;
- * `null` seeds none, which the app reads as on (an organization opens on the mode).
+ * Create a browser context signed in as `auth`. It seeds no scope: the organization and the space
+ * are the address a spec navigates to (`helpers/addresses.ts`).
  */
 export async function createAuthedContext(
   browser: import("@playwright/test").Browser,
   auth: AuthResult,
-  orgId: string,
-  spaceId: string,
-  { overview = false }: { overview?: boolean | null } = {},
 ): Promise<import("@playwright/test").BrowserContext> {
   const context = await browser.newContext();
   const sessionToken = auth.cookie.match(/better-auth\.session_token=([^;]+)/)?.[1];
@@ -65,18 +61,6 @@ export async function createAuthedContext(
       },
     ]);
   }
-  await context.addInitScript(
-    ({ userId, orgId, spaceId, overview }) => {
-      const key = `${userId}:${orgId}`;
-      localStorage.setItem("appstrate:web:currentOrg", orgId);
-      localStorage.setItem("appstrate:web:lastSpace", JSON.stringify({ [key]: spaceId }));
-      // Runs on every load: `null` leaves the store to the app, which keeps what the reader picks.
-      if (overview !== null) {
-        localStorage.setItem("appstrate:web:overview", JSON.stringify({ [key]: overview }));
-      }
-    },
-    { userId: auth.userId, orgId, spaceId, overview },
-  );
   return context;
 }
 
@@ -88,12 +72,7 @@ export const test = base.extend<BrowserFixtures>({
   },
 
   async authedPage({ browser, browserCtx }, use) {
-    const context = await createAuthedContext(
-      browser,
-      browserCtx.auth,
-      browserCtx.org.orgId,
-      browserCtx.org.defaultSpaceId,
-    );
+    const context = await createAuthedContext(browser, browserCtx.auth);
     const page = await context.newPage();
     await use(page);
     await context.close();

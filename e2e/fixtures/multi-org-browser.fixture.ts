@@ -57,8 +57,8 @@ export const test = base.extend<MultiOrgBrowserFixtures>({
     );
   },
 
-  async authedPage({ browser, auth, orgA }, use) {
-    const context = await createAuthedContext(browser, auth, orgA.orgId, orgA.defaultSpaceId);
+  async authedPage({ browser, auth }, use) {
+    const context = await createAuthedContext(browser, auth);
     const page = await context.newPage();
     await use(page);
     await context.close();

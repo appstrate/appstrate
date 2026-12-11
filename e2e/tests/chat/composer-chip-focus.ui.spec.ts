@@ -6,9 +6,9 @@
  * worst), also when the chip leaves only once its request lands (a lifted limit).
  */
 
-import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import { createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
 
 test("a chip's X hands the focus to the next chip, then back to the settings button", async ({
   browser,
@@ -21,12 +21,8 @@ test("a chip's X hands the focus to the next chip, then back to the settings but
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
 
-  const context = await createOverviewContext(
-    browser,
-    browserCtx.auth,
-    orgId,
-    browserCtx.org.defaultSpaceId,
-  );
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   // The inline-run model switch lives beside the model picker, which needs a model: its stored
   // preference stands in for the click.
   await context.addInitScript(
@@ -35,7 +31,7 @@ test("a chip's X hands the focus to the next chip, then back to the settings but
   );
   const page = await context.newPage();
   try {
-    await page.goto(`/chat/${id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
     await expect(page.locator("[data-trail]")).toContainText("Focus");
     // Two settings off their default: two chips, the inline-run model first.
     const settings = page.getByTestId("composer-settings-trigger");
@@ -83,10 +79,11 @@ test("lifting a limit from its chip keeps the focus once the request lands", asy
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
 
-  const context = await createOverviewContext(browser, browserCtx.auth, orgId, spaceId);
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   try {
-    await page.goto(`/chat/${id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
     const chip = page.getByTestId("composer-limit-chip");
     await expect(chip).toBeVisible();
     await page.getByRole("button", { name: /^Lever la limite/ }).focus();

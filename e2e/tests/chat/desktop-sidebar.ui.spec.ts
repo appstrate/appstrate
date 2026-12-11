@@ -2,6 +2,7 @@
 
 import type { Locator } from "@playwright/test";
 import { expect, test } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -9,8 +10,9 @@ const widthOf = async (locator: Locator) => Math.round((await locator.boundingBo
 
 test("the sidebar resizes by drag, keys and double-click, and keeps its width", async ({
   authedPage: page,
+  browserCtx,
 }) => {
-  await page.goto("/chat");
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
   const sidebar = page.locator("#app-sidebar");
   const handle = page.getByRole("separator", { name: "Redimensionner le menu latéral" });
   await expect(handle).toHaveAttribute("aria-valuenow", "256");
@@ -44,8 +46,8 @@ test("the sidebar resizes by drag, keys and double-click, and keeps its width", 
   await expect.poll(() => widthOf(sidebar)).toBe(432);
 });
 
-test("the Studio sidebar has the same resize handle", async ({ authedPage: page }) => {
-  await page.goto("/dashboard");
+test("the Studio sidebar has the same resize handle", async ({ authedPage: page, browserCtx }) => {
+  await page.goto(addressesOf(browserCtx.org).studio());
   const handle = page.getByRole("separator", { name: "Redimensionner le menu latéral" });
   await expect(handle).toHaveAttribute("aria-valuenow", "256");
   await expect.poll(() => widthOf(page.locator("#app-sidebar"))).toBe(256);
@@ -65,7 +67,8 @@ test("a date group folds from its heading, stays folded, and keeps the open conv
   const first = await create("Pli ouvert");
   await create("Pli caché");
 
-  await page.goto("/chat");
+  const a = addressesOf(browserCtx.org);
+  await page.goto(a.chat(ALL_SPACES));
   const sidebar = page.locator("#app-sidebar");
   const today = sidebar.getByRole("button", { name: "Aujourd’hui", exact: true });
   const open = sidebar.getByRole("button", { name: /^Pli ouvert/ });
@@ -89,7 +92,7 @@ test("a date group folds from its heading, stays folded, and keeps the open conv
 
   // Folded over the open conversation: its row alone stays under the heading.
   await today.click();
-  await page.goto(`/chat/${first}`);
+  await page.goto(a.chat(ALL_SPACES, first));
   await expect(today).toHaveAttribute("aria-expanded", "false");
   await expect(open).toBeVisible();
   await expect(hidden).toHaveCount(0);

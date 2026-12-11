@@ -8,6 +8,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 test("a team space's icon and colour, set in its settings, show in the switcher", async ({
   authedPage: page,
@@ -21,9 +22,11 @@ test("a team space's icon and colour, set in its settings, show in the switcher"
     const space = await res.json();
     return { icon: space.icon as string | null, color: space.color as string | null };
   };
-  const settings = page.getByRole("dialog", { name: "Paramètres", exact: true });
+  const at = addressesOf(browserCtx.org);
+  // The space's settings are a page of the Work frame: no dialog around them.
+  const settings = page.getByRole("main");
 
-  await page.goto("/workspace-settings/general");
+  await page.goto(at.spaceSettings("general"));
   // The Lucide trigger is a combobox named « Icône » and its current value (the picker draws no heading).
   const iconPicker = settings.getByRole("combobox", { name: /^Icône /u });
   await expect(iconPicker).toHaveText("Choisir une icône");
@@ -35,7 +38,7 @@ test("a team space's icon and colour, set in its settings, show in the switcher"
   await settings.getByTitle("Émeraude", { exact: true }).click();
   await expect.poll(stored).toEqual({ icon: "lucide:rocket", color: "emerald" });
 
-  await page.goto("/dashboard");
+  await page.goto(at.studio());
   const sidebar = new Sidebar(page);
   await sidebar.openSwitcher();
   const tile = page.getByTestId(`space-item-${spaceId}`).locator('[class*="@container"]');
@@ -47,8 +50,10 @@ test("a team space's icon and colour, set in its settings, show in the switcher"
 
 test("a personal space draws no appearance editor, and the route refuses one", async ({
   authedPage: page,
+  browserCtx,
   orgOnlyClient,
 }) => {
+  const at = addressesOf(browserCtx.org);
   const listed = await orgOnlyClient.get("/spaces");
   expect(listed.status()).toBe(200);
   const personal = ((await listed.json()).data as Array<{ id: string; personal: boolean }>).find(
@@ -60,13 +65,14 @@ test("a personal space draws no appearance editor, and the route refuses one", a
   expect(refused.status()).toBe(409);
   expect((await refused.json()).code).toBe("personal_space_immutable");
 
-  // Switched in place: a reload would land back in the default space the fixture pins.
-  await page.goto("/workspace-settings/general");
-  const settings = page.getByRole("dialog", { name: "Paramètres", exact: true });
+  // The default space's settings first, then the selector moves the same page to the personal space.
+  await page.goto(at.spaceSettings("general"));
+  const settings = page.getByRole("main");
   // The picker's colour choice: drawn for the team space the page opens on.
   const colours = settings.getByRole("radiogroup", { name: "Couleur", exact: true });
   await expect(colours).toBeVisible();
-  await new Sidebar(page).switchSpaceInSettings("Mon espace");
+  await new Sidebar(page).switchSpace("Mon espace");
+  await expect(page).toHaveURL(at.spaceSettings("general", personal.id));
   // The personal page is the one on screen: its one sentence says so.
   await expect(settings.getByText(/toujours privé/)).toBeVisible();
   await expect(colours).toHaveCount(0);

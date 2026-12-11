@@ -2,6 +2,15 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
+  ALL_SPACES,
+  accountPath,
+  addressesOf,
+  atPath,
+  configurationRest,
+  packageRest,
+  underPath,
+} from "../../helpers/addresses.ts";
+import {
   activatePackageInSpace,
   createAgentWithInputSchema,
   createSpace,
@@ -32,7 +41,7 @@ test("settings never write on typing, blur, delay or cancel; a refused save keep
       });
     return route.continue();
   });
-  await page.goto("/workspace-settings/general");
+  await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
   const name = page.getByRole("textbox", { name: "Nom", exact: true });
   const original = await name.inputValue();
   await name.fill("Not saved");
@@ -64,7 +73,8 @@ test("single choices apply at once, and a failed save from the leave dialog keep
   authedPage: page,
   browserCtx,
 }) => {
-  await page.goto("/preferences/appearance");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(accountPath("appearance"));
   // A single choice is the command: no save bar.
   await page.getByRole("combobox", { name: "Thème", exact: true }).click();
   await page.getByRole("option", { name: "Sombre", exact: true }).click();
@@ -87,21 +97,20 @@ test("single choices apply at once, and a failed save from the leave dialog keep
       });
     return route.continue();
   });
-  await page.goto("/workspace-settings/general");
+  await page.goto(at.spaceSettings("general"));
   await page.getByRole("textbox", { name: "Nom", exact: true }).fill("Saved on leave");
-  // Settings' rail ends on the way to Preferences, the other dialog.
-  const leave = () =>
-    page.getByRole("link", { name: "Ouvrir les préférences", exact: true }).click();
+  // The space settings sit in the Work frame: its sidebar's « Catalogue » leaves the page.
+  const leave = () => page.getByRole("link", { name: "Catalogue", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await leave();
   await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/workspace-settings\/general/);
+  await expect(page).toHaveURL(atPath(at.spaceSettings("general")));
   expect(writes).toBe(1);
   refuse = false;
   await leave();
   await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
-  await expect(page).toHaveURL(/preferences\/general/);
+  await expect(page).toHaveURL(underPath(at.catalogue()));
   expect(writes).toBe(2);
 });
 
@@ -111,17 +120,29 @@ test("switching spaces asks before discarding the current form", async ({
   orgOnlyClient,
 }) => {
   const target = await createSpace(orgOnlyClient, `Manual target ${Date.now()}`);
-  await page.goto("/workspace-settings/general");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.spaceSettings("general"));
   const name = page.getByRole("textbox", { name: "Nom", exact: true });
   await name.fill("Unsaved space name");
   const sidebar = new Sidebar(page);
-  await sidebar.switchSpaceInSettings(target.name);
+  // The space settings are a Work-frame page: the header's switcher changes the space.
+  const switchSpace = async () => {
+    await sidebar.openSwitcher();
+    await sidebar.dropdownMenu
+      .getByTestId(/^space-item-/)
+      .filter({ has: page.getByText(target.name, { exact: true }) })
+      .click();
+  };
+  await switchSpace();
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
   await expect(name).toHaveValue("Unsaved space name");
-  await sidebar.switchSpaceInSettings(target.name);
+  await expect(page).toHaveURL(atPath(at.spaceSettings("general")));
+  await switchSpace();
   await dialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+  // The switch rewrites the space segment and keeps the page.
+  await expect(page).toHaveURL(atPath(at.spaceSettings("general", target.id)));
   await expect(name).toHaveValue(target.name);
   const original = await orgOnlyClient.get(`/spaces/${browserCtx.org.defaultSpaceId}`);
   expect((await original.json()).name).not.toBe("Unsaved space name");
@@ -129,26 +150,25 @@ test("switching spaces asks before discarding the current form", async ({
 
 test("a form that outlives a space switch drops its draft and stays guarded", async ({
   authedPage: page,
+  browserCtx,
   orgOnlyClient,
 }) => {
   const target = await createSpace(orgOnlyClient, `Manual survivor ${Date.now()}`);
-  // The organization's page does not depend on the space, so it stays mounted across the switch.
-  await page.goto("/org-settings/general");
+  // The organization frame has no space selector any more: the form that outlives a space switch
+  // is the space's own settings page, whose route stays mounted when only the space segment moves.
+  await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
   const name = page.getByRole("textbox", { name: "Nom", exact: true });
-  const original = await name.inputValue();
   const save = page.getByRole("button", { name: "Enregistrer", exact: true });
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await name.fill("Draft before the switch");
-  await new Sidebar(page).switchSpaceInSettings(target.name);
+  await new Sidebar(page).switchSpace(target.name);
   await dialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-  // The organization's form stays mounted: the draft is gone, not left unguarded.
-  await expect(name).toHaveValue(original);
+  // The form stays mounted: the draft is gone, not left unguarded.
+  await expect(name).toHaveValue(target.name);
   await expect(save).toHaveCount(0);
   await name.fill("Draft after the switch");
-  await page
-    .getByRole("navigation", { name: "Organisation", exact: true })
-    .getByRole("link", { name: "Utilisateurs", exact: true })
-    .click();
+  // The space's settings are the Studio sidebar's « Espace de travail » group.
+  await page.locator("#app-sidebar").getByRole("link", { name: "Membres", exact: true }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
   await expect(name).toHaveValue("Draft after the switch");
@@ -172,7 +192,9 @@ test("switching spaces under a mounted agent page drops its draft instead of sav
     if (request.method() === "PUT" && request.url().endsWith("/input-settings"))
       writes.push(request.postDataJSON());
   });
-  await page.goto(`/agents/${scope}/${name}?agentSettings=inputs#settings`);
+  const agentRest = packageRest("agent", `${scope}/${name}`);
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.studio(configurationRest("agent", `${scope}/${name}`, "inputs")));
   const destination = page.getByRole("textbox", { name: "Destination", exact: true });
   const save = page.getByRole("button", { name: "Enregistrer", exact: true });
   await destination.fill("Draft made in the first space");
@@ -181,7 +203,7 @@ test("switching spaces under a mounted agent page drops its draft instead of sav
   await new Sidebar(page).switchSpace(target.name);
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await dialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-  await expect(page).toHaveURL(new RegExp(`/agents/${scope}/${name}`));
+  await expect(page).toHaveURL(atPath(at.studio(agentRest, target.id)));
   await expect(destination).toHaveValue("");
   await expect(save).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -190,7 +212,7 @@ test("switching spaces under a mounted agent page drops its draft instead of sav
 test("browser Back can be cancelled without unmounting the edited form", async ({
   authedPage: page,
 }) => {
-  await page.goto("/preferences/appearance");
+  await page.goto(accountPath("appearance"));
   await page
     .getByRole("navigation", { name: "Compte", exact: true })
     .getByRole("link", { name: "Général", exact: true })
@@ -202,12 +224,12 @@ test("browser Back can be cancelled without unmounting the edited form", async (
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
-  await expect(page).toHaveURL(/preferences\/general/);
+  await expect(page).toHaveURL(atPath(accountPath("general")));
   await expect(name).toHaveValue("Unsaved display name");
   await page.goBack();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-  await expect(page).toHaveURL(/preferences\/appearance/);
+  await expect(page).toHaveURL(atPath(accountPath("appearance")));
 });
 
 test("the trail shows a conversation's name, and the header's « … » renames it: Annuler writes nothing, Renommer writes to its own target", async ({
@@ -232,7 +254,8 @@ test("the trail shows a conversation's name, and the header's « … » renames 
       });
     }
   });
-  await page.goto(`/chat/${a}`);
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.chat(ALL_SPACES, a));
   const trail = page.locator("[data-trail]:visible");
   // The trail names where you are, like every page; it edits nothing.
   await expect(trail).toContainText("Chat");
@@ -255,7 +278,7 @@ test("the trail shows a conversation's name, and the header's « … » renames 
 
   // A row reads its title, then the spaces it touched.
   await page.getByRole("button", { name: /^Rename B\b/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/chat/${b}$`));
+  await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES, b)));
   await openRename();
   await expect(name).toHaveValue("Rename B");
   // Unchanged, nothing to save.
@@ -292,7 +315,9 @@ test("author defaults never dirty input settings, and Save sends only edited val
     if (request.method() === "PUT" && request.url().endsWith("/input-settings"))
       writes.push(request.postDataJSON());
   });
-  await page.goto(`/agents/${scope}/${name}?agentSettings=inputs#settings`);
+  await page.goto(
+    addressesOf(browserCtx.org).studio(configurationRest("agent", `${scope}/${name}`, "inputs")),
+  );
   const destination = page.getByRole("textbox", { name: "Destination", exact: true });
   const save = page.getByRole("button", { name: "Enregistrer", exact: true });
   const lock = page

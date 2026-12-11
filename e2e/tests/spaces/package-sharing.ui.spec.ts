@@ -12,7 +12,8 @@ import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace, registerUser } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
-import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { addressesOf, packageListRest, packageRest } from "../../helpers/addresses.ts";
 
 /** The caller's own personal space id, from the listing that also repairs it. */
 async function personalSpaceOf(
@@ -37,7 +38,7 @@ async function personalSpaceOf(
 function catalogueCard(page: Page, displayName: string): Locator {
   return page
     .locator("div")
-    .filter({ has: page.getByRole("button", { name: displayName, exact: true }) })
+    .filter({ has: page.getByRole("link", { name: displayName, exact: true }) })
     .filter({ hasText: /Ajout/ })
     .last();
 }
@@ -47,7 +48,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
 // an offered agent the guest deactivated can be added back from its Découvrir card. A personal
 // space is not a column of the read-only « Par espace » map: the card's « Ajouter » is the
-// activation door, and the switch of its personal row in the catalogue sheet's « Accès » the
+// activation door, and the switch of its personal row in the package sheet's « Accès » the
 // deactivation door.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
@@ -59,6 +60,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
   orgOnlyClient,
 }) => {
   const orgId = browserCtx.org.orgId;
+  const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const name = `guest-shared-${Date.now().toString(36)}`;
   await createAgent(apiClient, scope, name);
@@ -90,7 +92,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
     (await guestClient.delete(`/spaces/${guestSpaceId}/packages/${scope}/${name}`)).status(),
   ).toBe(204);
 
-  const page = await (await createAuthedContext(browser, guest, orgId, guestSpaceId)).newPage();
+  const page = await (await createAuthedContext(browser, guest)).newPage();
   try {
     const displayName = `Test Agent ${name}`;
     // The index lists what RUNS here: the switched-off placement is not on it. Visited first, in
@@ -99,29 +101,32 @@ test("a guest activates an offered agent again from the catalogue card", async (
       (response) =>
         response.request().method() === "GET" && new URL(response.url()).pathname === "/api/agents",
     );
-    await page.goto("/agents");
+    const index = at.studio(packageListRest("agent"), guestSpaceId);
+    await page.goto(index);
     expect((await indexRead).status()).toBe(200);
     await expect(page.getByText(displayName, { exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: /^Catalogue/ }).click({ timeout: 5_000 });
+    await expect(page).toHaveURL(at.catalogue("agent"));
     const card = catalogueCard(page, displayName);
     const activated = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    await card.getByRole("button", { name: "Ajouter", exact: true }).click();
+    // The catalogue acts in the last space worked in: the guest's own.
+    await card.getByRole("button", { name: "Ajouter à Mon espace", exact: true }).click();
     expect((await activated).status()).toBe(201);
     await expect(card.getByText("Ajouté", { exact: true })).toBeVisible();
 
-    // The index visited before the add now lists it, with no reload.
-    await page.getByRole("button", { name: "Fermer", exact: true }).click();
-    await page.locator('a[href="/agents"]').first().click();
+    // « Retour » leads back to the index visited before the add, which now lists it, no reload.
+    await page.getByRole("link", { name: "Retour", exact: true }).click();
+    await expect(page).toHaveURL(index);
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
-    // Off again from the catalogue sheet (« Gérer l'accès… », its personal row's switch), and back on
+    // Off again from the package's sheet (« Gérer l'accès… », its personal row's switch), and back on
     // from the card. Deactivating keeps the placement: the card offers « Ajouter » again, and
     // adding it back is another 201.
-    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+    await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
@@ -131,15 +136,16 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
+    await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 
-    await page.goto("/catalogue/agent");
+    await page.goto(at.catalogue("agent"));
     const again = catalogueCard(page, displayName);
     const reactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    await again.getByRole("button", { name: "Ajouter", exact: true }).click();
+    await again.getByRole("button", { name: "Ajouter à Mon espace", exact: true }).click();
     expect((await reactivated).status()).toBe(201);
     await expect(again.getByText("Ajouté", { exact: true })).toBeVisible();
   } finally {
@@ -153,7 +159,6 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
   apiClient,
   orgOnlyClient,
 }) => {
-  const orgId = browserCtx.org.orgId;
   const scope = `@${browserCtx.org.orgSlug}`;
   const name = `unpublished-${Date.now().toString(36)}`;
 
@@ -167,11 +172,9 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
 
   const destination = await createSpace(orgOnlyClient, `Recipient${Date.now().toString(36)}`);
 
-  const page = await (
-    await createAuthedContext(browser, browserCtx.auth, orgId, browserCtx.org.defaultSpaceId)
-  ).newPage();
+  const page = await (await createAuthedContext(browser, browserCtx.auth)).newPage();
   try {
-    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+    await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     await sheetAction(page, /Gérer l'accès…|Manage access…/);
     // Its home alone: the spaces are listed under « Espaces choisis ».
     await chooseReachMode(page, "audience-space", "chosen");
@@ -264,7 +267,8 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
       })
     ).status(),
   ).toBe(201);
-  const page = await (await createAuthedContext(browser, member, orgId, spaceId)).newPage();
+  const at = addressesOf(browserCtx.org);
+  const page = await (await createAuthedContext(browser, member)).newPage();
   try {
     const displayName = `Test Agent ${name}`;
     // The « Par espace » map is read-only: one row, whose Default cell tells the state. A
@@ -273,13 +277,13 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     // addressed by its column id (`space:<id>`), not by header text or position.
     const row = () => page.getByRole("row").filter({ hasText: displayName });
     const cell = () => row().locator(`[data-column="space:${spaceId}"]`);
-    await page.goto("/catalogue/agent?view=spaces");
+    await page.goto(at.catalogue("agent", "spaces"));
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Actif");
 
-    // The builder deactivates from the catalogue sheet (« Gérer l'accès… », the space's switch):
+    // The builder deactivates from the package's sheet (« Gérer l'accès… », the space's switch):
     // the access is not theirs to change, the switch is, and the map carries no control.
-    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+    await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const deactivated = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" &&
@@ -289,14 +293,16 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     await page.getByTestId(`audience-switch-${spaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
+    // The save closes the dialog and puts the sheet's address back: let it land before leaving.
+    await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 
     // The row survives — deactivating is not a removal — and its cell reads « Inactif ».
-    await page.goto("/catalogue/agent?view=spaces");
+    await page.goto(at.catalogue("agent", "spaces"));
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Inactif");
 
     // The page now carries the banner whose « Activer » is the door back.
-    await page.goto(`/agents/${scope}/${name}`);
+    await page.goto(at.studio(packageRest("agent", `${scope}/${name}`), spaceId));
     const activated = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -304,7 +310,7 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     );
     await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
     expect((await activated).status()).toBe(201);
-    await page.goto("/catalogue/agent?view=spaces");
+    await page.goto(at.catalogue("agent", "spaces"));
     await expect(cell()).toContainText("Actif");
   } finally {
     await page.context().close();

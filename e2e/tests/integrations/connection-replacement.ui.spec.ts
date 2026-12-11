@@ -2,6 +2,7 @@
 
 import { createServer } from "node:http";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, configurationRest } from "../../helpers/addresses.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 import { registerUser } from "../../helpers/seed.ts";
@@ -33,7 +34,7 @@ test("an owner replaces an expired key in the agent picker when the space allows
     res.end();
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  const context = await createAuthedContext(browser, member, orgId, spaceId);
+  const context = await createAuthedContext(browser, member);
   try {
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("Test server has no port");
@@ -110,7 +111,9 @@ test("an owner replaces an expired key in the agent picker when the space allows
       )
       .toBe(true);
     const page = await context.newPage();
-    const agentSettings = `/agents/${agent}?agentSettings=connections#settings`;
+    const agentSettings = addressesOf(browserCtx.org).studio(
+      configurationRest("agent", agent, "connections"),
+    );
     const setBlocked = async (blocked: boolean) => {
       const updated = await admin.patch(`${base}/settings`, { block_user_connections: blocked });
       expect(updated.ok(), await updated.text()).toBe(true);

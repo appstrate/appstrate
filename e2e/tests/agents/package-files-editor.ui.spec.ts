@@ -6,7 +6,31 @@ import { createAgent, createSkill, createSpace, registerUser } from "../../helpe
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 import type { ApiClient } from "../../helpers/api-client.ts";
 import { PackageEditorPage } from "../../pages/package-editor-page.ts";
+import {
+  addressesOf,
+  atPath,
+  packageListRest,
+  packageRest,
+  type PackageKind,
+} from "../../helpers/addresses.ts";
 import { apiIntegrationManifest } from "../../../apps/api/test/helpers/integration-manifests.ts";
+
+/** The Studio's route segment of each kind, as `PackageEditorPage` takes it. */
+const KIND: Record<string, PackageKind> = {
+  skills: "skill",
+  agents: "agent",
+  integrations: "integration",
+};
+
+/** The file editor of `scope/name`: the « Fichiers » tab of its sheet. */
+function editorOf(
+  page: import("@playwright/test").Page,
+  org: { orgSlug: string; defaultSpaceId: string },
+  scope: string,
+  name: string,
+) {
+  return new PackageEditorPage(page, addressesOf(org), scope, name);
+}
 
 interface FileEntry {
   path: string;
@@ -45,7 +69,7 @@ for (const type of ["skills", "agents", "integrations"]) {
       });
       expect(response.status()).toBe(201);
     }
-    const editor = new PackageEditorPage(page, scope, name, type);
+    const editor = editorOf(page, browserCtx.org, scope, name);
     await editor.goto();
     await editor.createFile("scripts/run.py");
     await editor.editFile("scripts/run.py", "print(1)");
@@ -82,15 +106,16 @@ test("rename, delete and discard leave server files unchanged until Save", async
     id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
   await writeElsewhere(apiClient, id, "run.py", "print(1)");
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   await editor.renameFile("run.py", "main.py");
   await editor.deleteFile("main.py");
   expect((await listFiles(apiClient, id)).map((entry) => entry.path)).toContain("run.py");
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  // Leaving the sheet with staged changes (the catalogue's « Skills »): the guard asks first.
+  await page.getByRole("link", { name: /^Skills/ }).click();
   await expect(editor.confirmDialog).toContainText("Modifications non enregistrées");
   await editor.confirmDialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
-  await expect(page).toHaveURL("/agents");
+  await expect(page).toHaveURL(atPath(addressesOf(browserCtx.org).catalogue("skill")));
   expect((await listFiles(apiClient, id)).map((entry) => entry.path)).toContain("run.py");
   await editor.goto();
   await editor.renameFile("run.py", "main.py");
@@ -109,7 +134,7 @@ test("an in-flight save locks the staged changes and structural actions", async 
     name = `saving-${Date.now()}`,
     id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   await editor.createFile("notes.txt");
   await editor.editFile("notes.txt", "BEFORE");
@@ -156,7 +181,7 @@ test("a concurrent manifest update refuses repeated saves and preserves the whol
     name = `conflict-${Date.now()}`,
     id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   await editor.createFile("notes.txt");
   await editor.editFile("notes.txt", "MINE");
@@ -194,13 +219,14 @@ test("Save draft in the navigation guard uses the same save", async ({
     name = `guard-${Date.now()}`,
     id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   await editor.createFile("notes.txt");
   await editor.editFile("notes.txt", "Saved via guard");
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  // Leaving the sheet with staged changes (the catalogue's « Skills »): the guard asks first.
+  await page.getByRole("link", { name: /^Skills/ }).click();
   await editor.confirmDialog.getByRole("button", { name: "Enregistrer le brouillon" }).click();
-  await expect(page).toHaveURL("/agents");
+  await expect(page).toHaveURL(atPath(addressesOf(browserCtx.org).catalogue("skill")));
   expect((await listFiles(apiClient, id)).find((entry) => entry.path === "notes.txt")?.inline).toBe(
     "Saved via guard",
   );
@@ -216,7 +242,7 @@ test("required files are protected and new paths reject canonical directory coll
     id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
   await writeElsewhere(apiClient, id, "scripts", "file");
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   for (const path of ["SKILL.md", "manifest.json"])
     await expect(editor.fileRow(path).getByRole("button")).toHaveCount(0);
@@ -240,7 +266,7 @@ test("import refuses collisions without losing local edits; Replace remains expl
   const id = `${scope}/${name}`;
   await createSkill(apiClient, scope, name);
   await writeElsewhere(apiClient, id, "run.py", "SERVER");
-  const editor = new PackageEditorPage(page, scope, name);
+  const editor = editorOf(page, browserCtx.org, scope, name);
   await editor.goto();
   await editor.editFile("run.py", "SERVER LOCAL");
   const preview = page.locator("#agent-file-preview");
@@ -299,7 +325,7 @@ for (const nonInline of [false, true]) {
     await writeElsewhere(apiClient, id, "z-notes.txt", "OLD ".repeat(50));
     const indexed = (await listFiles(apiClient, id)).find((entry) => entry.path === "z-notes.txt")!;
     expect(indexed.inline === undefined).toBe(nonInline);
-    const editor = new PackageEditorPage(page, scope, name);
+    const editor = editorOf(page, browserCtx.org, scope, name);
     await editor.goto();
     await editor.editFile("z-notes.txt", "NEW ".repeat(50));
     await editor.saveButton.click();
@@ -352,7 +378,8 @@ for (const type of ["skills", "integrations"] as const) {
     const name = `new-files-${Date.now()}`;
     const id = `${scope}/${name}`;
     const description = "Created from its dialog";
-    await page.goto(`/${type}`);
+    const at = addressesOf(browserCtx.org);
+    await page.goto(at.studio(packageListRest(KIND[type]!)));
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page.getByRole("menuitem", { name: menuItem }).click();
     await page.getByRole("button", { name: /Créer manuellement/ }).click();
@@ -387,7 +414,13 @@ for (const type of ["skills", "integrations"] as const) {
     expect((await apiClient.get(`/packages/${id}/files`)).status()).toBe(404);
     await expect(dialog.getByLabel("Description")).toHaveValue(description);
     await create.click();
-    await expect(page).toHaveURL(`/${type}/${id}`);
+    // A new skill opens on its sheet's « Fichiers », a new integration on its Studio page.
+    await expect(page).toHaveURL(
+      type === "skills"
+        ? atPath(at.packageSheet(id))
+        : atPath(at.studio(packageRest(KIND[type]!, id))),
+    );
+    if (type === "skills") await expect(page).toHaveURL(/#files$/);
     expect(writes).toHaveLength(2);
     expect(writes[1]).toEqual(writes[0]);
     expect(writes[1]).toMatchObject({ manifest: { name: id, description } });
@@ -396,8 +429,8 @@ for (const type of ["skills", "integrations"] as const) {
         `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n`,
       );
 
-    // The saved package's files are authored where every package's are: Paramètres › Fichiers.
-    const editor = new PackageEditorPage(page, scope, name, type);
+    // The saved package's files are authored where every package's are: its sheet's « Fichiers ».
+    const editor = editorOf(page, browserCtx.org, scope, name);
     await editor.goto();
     await editor.createFile("notes.md");
     await editor.editFile("notes.md", "Local notes");
@@ -421,7 +454,8 @@ test("agents: the creation dialog keeps what was typed after a failed create", a
   const name = `new-agent-${Date.now()}`;
   const id = `${scope}/${name}`;
   const instructions = "Agent instructions.";
-  await page.goto("/agents");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.studio("agents"));
   await page.getByRole("button", { name: "Actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Nouvel agent" }).click();
   await page.getByRole("button", { name: /Créer manuellement/ }).click();
@@ -455,7 +489,9 @@ test("agents: the creation dialog keeps what was typed after a failed create", a
   expect((await apiClient.get(`/packages/${id}/files`)).status()).toBe(404);
   await expect(dialog.getByLabel("Prompt")).toHaveValue(instructions);
   await create.click();
-  await expect(page).toHaveURL(`/agents/${id}`);
+  // A new agent opens on its sheet's « Définition ».
+  await expect(page).toHaveURL(atPath(at.packageSheet(id)));
+  await expect(page).toHaveURL(/#definition$/);
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[1]?.content).toBe(instructions);
@@ -497,10 +533,11 @@ test("a skill home author edits files while browsing a read-only placement", asy
       })
     ).status(),
   ).toBe(200);
-  const context = await createAuthedContext(browser, author, orgId, destinationId);
+  const context = await createAuthedContext(browser, author);
   try {
     const page = await context.newPage();
-    const editor = new PackageEditorPage(page, scope, name, "skills");
+    // A placement the author only reads elsewhere: the sheet edits the package in its home.
+    const editor = editorOf(page, browserCtx.org, scope, name);
     await editor.goto();
     await editor.createFile("notes.txt");
     await editor.editFile("notes.txt", "Written by the home author");

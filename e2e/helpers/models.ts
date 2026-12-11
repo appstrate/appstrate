@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Driving Settings › Models: the « Ajouter une configuration » flow and the rows of the
+ * Driving « Paramètres › Paramètres de l'organisation › Modèles »: the « Ajouter une configuration » flow and the rows of the
  * configurations, shared by the specs that add configurations and models.
  *
  * The flow is one dialog whose title follows the step: the service (and a gateway's API type and
@@ -17,9 +17,11 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
+import { orgPath } from "./addresses.ts";
 import { selectOption } from "./select.ts";
 
-export const MODELS_SETTINGS_PATH = "/org-settings/models";
+/** The organization's « Paramètres › Paramètres de l'organisation › Modèles » page. */
+export const modelsSettingsPath = (orgSlug: string): string => orgPath(orgSlug, "settings/models");
 /** The page action and the first dialog's title (`modelConfigs.add.*`). */
 const ADD_CONFIG = "Ajouter une configuration";
 /** The first dialog's button (`modelConfigs.add.submit`). */
@@ -28,18 +30,18 @@ const NEXT = "Suivant";
 export const SAVE = "Enregistrer";
 
 /**
- * Open Settings › Models, then « Ajouter une configuration », pick the service (and, for a
+ * Open « Paramètres › Paramètres de l'organisation › Modèles », then « Ajouter une configuration », pick the service (and, for a
  * gateway, answer its endpoint), and go on; resolves to « Connecter « … » ».
  */
 export async function addConfiguration(
   page: Page,
+  orgSlug: string,
   service: string,
   endpoint?: { apiType: string; baseUrl: string },
 ): Promise<Locator> {
-  await page.goto(MODELS_SETTINGS_PATH);
+  await page.goto(modelsSettingsPath(orgSlug));
   // The page action; an empty list repeats it under the same name.
   await page.getByRole("button", { name: ADD_CONFIG }).first().click();
-  // Named, because the settings overlay around it is a `dialog` too.
   const dialog = page.getByRole("dialog", { name: ADD_CONFIG });
   await expect(dialog).toBeVisible();
 
@@ -243,9 +245,9 @@ export async function seedGateway(
   return { configId, keyId, keyLabel, label };
 }
 
-/** Settings › Models with the row of the configuration `label` open; resolves to the row. */
-export async function openConfigRow(page: Page, label: string): Promise<Locator> {
-  await page.goto(MODELS_SETTINGS_PATH);
+/** « Paramètres › Paramètres de l'organisation › Modèles » with the row of the configuration `label` open; resolves to the row. */
+export async function openConfigRow(page: Page, orgSlug: string, label: string): Promise<Locator> {
+  await page.goto(modelsSettingsPath(orgSlug));
   const row = configRow(page, label);
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();

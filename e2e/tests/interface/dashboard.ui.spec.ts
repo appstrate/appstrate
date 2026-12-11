@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { createAgent } from "../../helpers/seed.ts";
 
 for (const available of [true, false]) {
@@ -21,7 +22,7 @@ for (const available of [true, false]) {
       ),
     );
     const counted = page.waitForResponse((response) => filteredCount(new URL(response.url())));
-    await page.goto("/dashboard");
+    await page.goto(addressesOf(browserCtx.org).studio("dashboard"));
     await counted;
     await expect(page.getByText("Test Agent count-check", { exact: true })).toBeVisible();
     if (available) await expect(page.getByText(/26 runs en cours/)).toBeVisible();

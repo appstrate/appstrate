@@ -3,10 +3,12 @@
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, registerUser } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
+import { E2E_BASE_URL } from "../../helpers/base-url.ts";
+import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 
 /**
- * « Mon accès »: a member's role is named on the space switcher, explained on its own organization
- * settings page (each space's rights in a modal), and every role refusal names it, with the lowest
+ * « Mon accès »: a member's role is named on the space switcher, explained on its « Moi ici » page
+ * of the organization (each space's rights in a modal), and every role refusal names it, with the lowest
  * role allowing the deed and a link to that space's rights.
  * The member is an explicit Exécutant (runner) of the Default space: it launches agents but does
  * not see their content, which the agent page says.
@@ -32,24 +34,28 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
   expect(invited.status()).toBe(201);
   const { token } = await invited.json();
   const accepted = await request.post(`/invite/${token}/accept`, {
-    headers: { Cookie: member.cookie, Origin: "http://localhost:3000" },
+    headers: { Cookie: member.cookie, Origin: E2E_BASE_URL },
   });
   expect(accepted.status()).toBe(200);
 
-  const context = await createAuthedContext(browser, member, browserCtx.org.orgId, spaceId);
+  const at = addressesOf(browserCtx.org);
+  const myAccess = at.me("access");
+  const context = await createAuthedContext(browser, member);
   const page = await context.newPage();
+  /** Whether the address carries a space's rights modal (`?spaceRights=`). */
+  const showsRights = () => new URL(page.url()).searchParams.has("spaceRights");
   try {
     const sidebar = new Sidebar(page);
 
     // 1. The switcher's trigger names the role after the space.
-    await page.goto("/dashboard");
+    await page.goto(at.studio("dashboard", spaceId));
     await expect(sidebar.switcherButton).toContainText("Default · Exécutant");
 
-    // 2. « Mon accès », from the switcher: an organization settings page, every space's role.
+    // 2. « Mon accès », from the switcher: a full page of the Organization frame, every space's role.
     await sidebar.openSwitcher();
     await sidebar.dropdownMenu.getByRole("link", { name: "Mon accès" }).click();
-    await expect(page).toHaveURL(/\/org-settings\/my-access$/);
-    const access = page.getByRole("dialog");
+    await expect(page).toHaveURL(myAccess);
+    const access = page.getByRole("main");
     await expect(access.getByText("Vos rôles dans les espaces")).toBeVisible();
     await expect(access.getByText("Exécutant").first()).toBeVisible();
     await expect(access.getByText(/Lance ce qui est construit/)).toBeVisible();
@@ -58,22 +64,24 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await access.getByRole("button", { name: "Voir vos droits dans Default" }).click();
     const rights = page.getByRole("dialog", { name: "Vos droits dans Default" });
     await expect(rights).toBeVisible();
-    await expect(page).toHaveURL(/\/org-settings\/my-access\?spaceRights=/);
+    await expect(page).toHaveURL(atPath(myAccess));
+    await expect.poll(showsRights).toBe(true);
     await expect(
       rights.getByText("Pour obtenir davantage, demandez à un administrateur de l'espace."),
     ).toBeVisible();
     await rights.getByRole("button", { name: "Fermer", exact: true }).click();
     await expect(rights).toHaveCount(0);
-    await expect(page).toHaveURL(/\/org-settings\/my-access$/);
+    await expect(page).toHaveURL(myAccess);
 
     // 3. The agent page's refusal names the role and the one that allows it.
-    await page.goto(`/agents/${scope}/${name}`);
-    await page.getByRole("tab", { name: /Vue d.ensemble/ }).click();
+    await page.goto(at.studio(packageRest("agent", `${scope}/${name}`), spaceId));
+    await page.getByRole("tab", { name: "Aperçu", exact: true }).click();
     const notice = page.getByRole("note").filter({ hasText: "Votre rôle (Exécutant)" });
     await expect(notice).toContainText("il faut le rôle Opérateur");
     await expect(notice).toContainText("Demandez-le à un administrateur de l'espace.");
     await notice.getByRole("link", { name: "Voir mon accès" }).click();
-    await expect(page).toHaveURL(/\/org-settings\/my-access\?spaceRights=/);
+    await expect(page).toHaveURL(atPath(myAccess));
+    await expect.poll(showsRights).toBe(true);
     await expect(page.getByRole("dialog", { name: "Vos droits dans Default" })).toBeVisible();
   } finally {
     await context.close();

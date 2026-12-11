@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A Découvrir card's « Ajouter » adds where the reader works. With a space selected, it posts to
- * that space in one click and turns into « Ajouté ». In « Tous les espaces » no space is the
- * context: the same card opens « Accès », those where the package already runs ticked,
- * and ticking one and saving names THAT space in the one access write, never the hidden working
- * one.
+ * A Découvrir card's « Ajouter » is a split button: it adds to the space the catalogue acts in —
+ * the last single space the reader worked in, since the catalogue's address names no space — and
+ * its picker sends the package to another space. Each click posts to THE space the button names,
+ * then the card says « Ajouté ».
  */
 
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
+import { menuItem } from "../../helpers/menu.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
 
 /** A Découvrir card, by its title: the innermost block holding the title and the add slot. */
 function catalogueCard(page: Page, displayName: string): Locator {
   return page
     .locator("div")
-    .filter({ has: page.getByRole("button", { name: displayName, exact: true }) })
+    .filter({ has: page.getByRole("link", { name: displayName, exact: true }) })
     .filter({ hasText: /Ajout|Gérer l'accès…/ })
     .last();
 }
 
-test("« Ajouter » adds to the working space, and in « Tous les espaces » to the space ticked", async ({
+test("« Ajouter » adds where its picker names, else to the last space worked in", async ({
   browser,
   browserCtx,
   apiClient,
   orgOnlyClient,
 }) => {
-  const orgId = browserCtx.org.orgId;
+  const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const name = `cat-${Date.now().toString(36)}`;
   const displayName = `Test Agent ${name}`;
@@ -43,70 +43,50 @@ test("« Ajouter » adds to the working space, and in « Tous les espaces » to 
         /\/api\/spaces\/[^/]+\/packages$/.test(response.url()),
     );
 
-  // ── In Beta: one click, posted to Beta, then « Ajouté » ──
-  const inBeta = await (
-    await createAuthedContext(browser, browserCtx.auth, orgId, beta.id)
-  ).newPage();
+  const context = await createAuthedContext(browser, browserCtx.auth);
+  const page = await context.newPage();
   try {
-    await inBeta.goto("/catalogue/agent");
-    const card = catalogueCard(inBeta, displayName);
-    const add = card.getByRole("button", { name: "Ajouter", exact: true });
+    // ── Beta is the last space worked in: the card adds there unless its picker names another ──
+    await page.goto(at.studio("dashboard", beta.id));
+    await expect(page.getByTestId("org-switcher-button")).toHaveAttribute(
+      "aria-label",
+      new RegExp(beta.name),
+    );
+    await page.goto(at.catalogue("agent"));
+    const card = catalogueCard(page, displayName);
+    await expect(
+      card.getByRole("button", { name: `Ajouter à ${beta.name}`, exact: true }),
+    ).toBeVisible();
+
+    // The picker names Default: the one click posts to Default, then « Ajouté ».
+    await card.getByTestId("page-space-picker").click();
+    await menuItem(page, "Default", { exact: true }).click();
+    const toDefault = card.getByRole("button", { name: "Ajouter à Default", exact: true });
+    await expect(toDefault).toBeVisible();
+    const postedDefault = addedTo(page);
+    await toDefault.click();
+    const defaultResponse = await postedDefault;
+    expect(new URL(defaultResponse.url()).pathname).toBe(
+      `/api/spaces/${browserCtx.org.defaultSpaceId}/packages`,
+    );
+    expect(defaultResponse.request().postDataJSON()).toEqual({ packageId: `${scope}/${name}` });
+    expect(defaultResponse.status()).toBe(201);
+    await expect(card.getByText("Ajouté", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Ajouter/ })).toHaveCount(0);
+
+    // ── A new visit forgets the pick: the card acts in Beta again, one click, posted to Beta ──
+    await page.goto(at.catalogue("agent"));
+    const again = catalogueCard(page, displayName);
+    const add = again.getByRole("button", { name: `Ajouter à ${beta.name}`, exact: true });
     await expect(add).toBeVisible();
-    await expect(card.getByRole("button", { name: /^Ajouter/ })).toHaveCount(1);
-    const posted = addedTo(inBeta);
+    await expect(again.getByRole("button", { name: /^Ajouter/ })).toHaveCount(1);
+    const posted = addedTo(page);
     await add.click();
     const response = await posted;
     expect(new URL(response.url()).pathname).toBe(`/api/spaces/${beta.id}/packages`);
     expect(response.request().postDataJSON()).toEqual({ packageId: `${scope}/${name}` });
     expect(response.status()).toBe(201);
-    await expect(card.getByText("Ajouté", { exact: true })).toBeVisible();
-    await expect(card.getByRole("button", { name: /^Ajouter/ })).toHaveCount(0);
-  } finally {
-    await inBeta.context().close();
-  }
-
-  // ── In « Tous les espaces » over Default: « Accès », the tick is where it lands ──
-  const context = await createOverviewContext(
-    browser,
-    browserCtx.auth,
-    orgId,
-    browserCtx.org.defaultSpaceId,
-  );
-  const page = await context.newPage();
-  try {
-    await page.goto("/catalogue/agent");
-    const card = catalogueCard(page, displayName);
-    // Running in Alpha and Beta: « Gérer l'accès… » is checked, with no count.
-    const trigger = card.getByRole("button", { name: /^Gérer l'accès…/ });
-    await expect(trigger).toHaveAccessibleName("Gérer l'accès… Activé dans au moins un espace");
-    await trigger.click();
-    const dialog = page.getByRole("dialog", { name: /Accès à|Access to/ });
-    await expect(dialog).toBeVisible();
-    const box = (spaceId: string) => page.getByTestId(`audience-space-${spaceId}`);
-    // Where it runs: ticked.
-    for (const running of [alpha.id, beta.id]) await expect(box(running)).toBeChecked();
-    // Where it may be added: offered, unticked.
-    await expect(box(browserCtx.org.defaultSpaceId)).not.toBeChecked();
-
-    await box(browserCtx.org.defaultSpaceId).click();
-    const written = page.waitForResponse(
-      (response) => response.request().method() === "PUT" && response.url().endsWith("/access"),
-    );
-    await page.getByTestId("audience-submit").click();
-    const response = await written;
-    expect(decodeURIComponent(new URL(response.url()).pathname)).toBe(
-      `/api/packages/${scope}/${name}/access`,
-    );
-    // Beta, where « Ajouter » placed it, stays chosen; Default joins it.
-    const body = response.request().postDataJSON() as { space_ids: string[] };
-    expect({ ...body, space_ids: [...body.space_ids].sort() }).toEqual({
-      all_team_spaces: false,
-      space_ids: [beta.id, browserCtx.org.defaultSpaceId].sort(),
-    });
-    expect(response.status()).toBe(200);
-    await expect(dialog).toHaveCount(0);
-    // One more space changes nothing on the button: still checked.
-    await expect(trigger).toHaveAccessibleName("Gérer l'accès… Activé dans au moins un espace");
+    await expect(again.getByText("Ajouté", { exact: true })).toBeVisible();
   } finally {
     await context.close();
   }
@@ -177,17 +157,16 @@ test("Ajouter previews the published dependencies and reports what the chosen sp
   );
   expect(saved.status(), await saved.text()).toBe(200);
   const target = await createSpace(orgOnlyClient, "Reports");
-  const context = await createAuthedContext(
-    browser,
-    browserCtx.auth,
-    browserCtx.org.orgId,
-    target.id,
-  );
+  const at = addressesOf(browserCtx.org);
+  const context = await createAuthedContext(browser, browserCtx.auth);
   try {
     const page = await context.newPage();
-    await page.goto("/catalogue/agent");
+    // Reports is the last space worked in: the catalogue's « Ajouter » acts there.
+    await page.goto(at.studio("dashboard", target.id));
+    await expect(page.getByTestId("org-switcher-button")).toHaveAttribute("aria-label", /Reports/);
+    await page.goto(at.catalogue("agent"));
     await catalogueCard(page, "Calendar report")
-      .getByRole("button", { name: "Ajouter", exact: true })
+      .getByRole("button", { name: "Ajouter à Reports", exact: true })
       .click();
     const dialog = page.getByRole("dialog", { name: /Calendar report/ });
     await expect(dialog.getByText("Calendar", { exact: true })).toBeVisible();
