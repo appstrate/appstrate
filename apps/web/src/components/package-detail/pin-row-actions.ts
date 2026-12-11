@@ -5,12 +5,20 @@ import type { MenuAction } from "../../lib/menu-action";
 import type { SettingLevel } from "../../lib/setting-level";
 import type { EditorPin } from "../integration-detail/pin-editor";
 
+/**
+ * « Retirer » on an own pin: offered, disabled while what it falls back to is unread, or replaced
+ * by the organization's pin's « Rétablir » (`OrganizationPinNote`), the same deletion.
+ */
+export type PinRemoval = "offered" | "waiting" | "replaced";
+
 interface PinActionsEditor {
   level: SettingLevel;
   edit: ((pin: EditorPin) => void) | undefined;
   add: ((agentId?: string) => void) | undefined;
   override?: ((pin: EditorPin) => void) | undefined;
   remove: (pin: EditorPin) => void;
+  /** Offered when absent (the organization's level falls back on no other pin). */
+  removal?: (pin: EditorPin) => PinRemoval;
 }
 
 /** A pin the editor's level inherits (the organization's, read in a space), not its own. */
@@ -38,7 +46,8 @@ export function openPin(
  * « Définir des connexions spécifiques » when the agent has no pin at the editor's level (none, or
  * one it inherits), else « Modifier » and « Retirer » its own: the same three names at both levels.
  * No « Définir » for an agent not active in the space (`agentActive: false`), which the server
- * refuses to pin; removing only opens the confirmation. Test ids end with `testKey`.
+ * refuses to pin; removing only opens the confirmation, and goes where the organization's pin
+ * takes over (`removal`). Test ids end with `testKey`.
  */
 export function pinRowActions({
   t,
@@ -73,6 +82,7 @@ export function pinRowActions({
     ];
   }
   const edit = openPin(pin, editor, agentActive);
+  const removal = editor.removal?.(pin) ?? "offered";
   return [
     {
       id: "edit-pin",
@@ -86,7 +96,9 @@ export function pinRowActions({
       id: "remove-pin",
       label: t("agents:detail.connectionsTable.removePin"),
       icon: PinOff,
-      onSelect: () => editor.remove(pin),
+      onSelect: removal === "offered" ? () => editor.remove(pin) : undefined,
+      disabled: removal === "waiting",
+      hidden: removal === "replaced",
       destructive: true,
       testId: `pin-remove-${testKey}`,
     },

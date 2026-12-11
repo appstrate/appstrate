@@ -12,11 +12,13 @@ import type { IntegrationPin } from "@appstrate/shared-types";
 import { PinConnectionNames } from "./pin-connection-names";
 import { InheritedBadge } from "./inherited-badge";
 import { isInherited, pinRowActions } from "../package-detail/pin-row-actions";
+import { OrganizationPinNote } from "../package-detail/organization-pin";
 import type { PinEditor } from "./use-pin-editor";
 
 /**
  * The pins table: read-only cells, every change through the row's « … » menu (`pinRowActions`, the
- * agent's Connexions rows' too). A pin inherited from the organization is marked so.
+ * agent's Connexions rows' too). A pin inherited from the organization is marked so; a team
+ * space's own says the organization's under the agent, with « Rétablir ».
  */
 export function usePinColumns(
   editor: Pick<
@@ -31,6 +33,9 @@ export function usePinColumns(
     | "add"
     | "override"
     | "remove"
+    | "removal"
+    | "organizationPinOf"
+    | "reset"
   >,
 ): DataColumn<IntegrationPin>[] {
   const { t } = useTranslation("settings");
@@ -44,12 +49,19 @@ export function usePinColumns(
       width: 120,
       elastic: true,
       cell: (pin) => (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <CellText strong title={agentName(pin)}>
-            {agentName(pin)}
-          </CellText>
-          {isInherited(pin, editor.level) && (
-            <InheritedBadge testId={`pin-inherited-${pin.agent_package_id}`} />
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <CellText strong title={agentName(pin)}>
+              {agentName(pin)}
+            </CellText>
+            {isInherited(pin, editor.level) && (
+              <InheritedBadge testId={`pin-inherited-${pin.agent_package_id}`} />
+            )}
+          </span>
+          {editor.organizationPinOf(pin).kind !== "none" && (
+            <span className="text-muted-foreground text-xs">
+              <OrganizationPinNote editor={editor} pin={pin} />
+            </span>
           )}
         </span>
       ),

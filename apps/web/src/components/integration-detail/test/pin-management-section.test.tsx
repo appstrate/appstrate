@@ -18,6 +18,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { DataColumn } from "../../data-table.tsx";
 import type { MenuAction } from "../../../lib/menu-action.ts";
+import type { OrganizationPinState } from "../use-pin-editor.tsx";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
@@ -168,7 +169,7 @@ describe("a read the section's action needs fails", () => {
 });
 
 /** The pins table's columns, with the pins its « … » hands back. */
-function pinColumns(opts: { loaded?: boolean } = {}) {
+function pinColumns(opts: { loaded?: boolean; organization?: OrganizationPinState } = {}) {
   const connections = opts.loaded === false ? undefined : [WEB_CONNECTION as never];
   const edited: IntegrationPin[] = [];
   const deleted: IntegrationPin[] = [];
@@ -185,6 +186,9 @@ function pinColumns(opts: { loaded?: boolean } = {}) {
       add: connections ? () => {} : undefined,
       override: connections ? () => {} : undefined,
       remove: (p) => deleted.push(p as IntegrationPin),
+      removal: () => "offered",
+      organizationPinOf: () => opts.organization ?? { kind: "none" },
+      reset: () => {},
     });
     return null;
   }
@@ -238,6 +242,20 @@ describe("the pins table", () => {
     // « Retirer » only names the pin to confirm: the caller opens the confirmation.
     actions[1]!.onSelect!();
     expect(deleted).toEqual([pin()]);
+  });
+
+  it("says, under a team space's own pin, the organization's it replaces, with « Rétablir »", () => {
+    const organization: OrganizationPinState = {
+      kind: "organization",
+      pin: { connection_ids: [DB], allow_additional_connections: false },
+      connections: [DB_CONNECTION],
+    };
+    const agentCell = (state?: OrganizationPinState) =>
+      render(<>{pinColumns({ organization: state }).columns[0]!.cell(pin())}</>);
+    const html = agentCell(organization);
+    expect(html).toContain('data-testid="organization-value-note"');
+    expect(html).toContain("Organisation : Base");
+    expect(agentCell()).not.toContain("organization-value-note");
   });
 
   it("marks a pin inherited from the organization", () => {
@@ -603,7 +621,7 @@ describe("deleting a pin", () => {
       open: true,
       title: "Retirer les connexions spécifiques",
       description:
-        "Ops reviendra aux connexions de l’organisation si elle en impose dans cet espace, sinon à la règle générale de l’intégration : ses connexions spécifiques seront retirées.",
+        "Ops reviendra à la règle générale de l’intégration : ses connexions spécifiques seront retirées.",
       confirmLabel: "Retirer",
     });
     expect(props.variant).toBeUndefined();

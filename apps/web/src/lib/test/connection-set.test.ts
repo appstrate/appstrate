@@ -402,22 +402,20 @@ describe("defaultResetConsequence — a team space's own default deleted, back t
 
   it("states the full removal where the organization sets no default", () => {
     for (const own of [SOFT, ENFORCED]) {
-      expect(defaultResetConsequence(null, own)).toBe(
-        "integration.admin.orgDefault.resetConsequence",
-      );
+      expect(defaultResetConsequence(null, own)).toBe("integration.admin.default.resetConsequence");
     }
   });
 
   it("clears every member choice from soft to enforced", () => {
     expect(defaultResetConsequence(ENFORCED, SOFT)).toBe(
-      "integration.admin.orgDefault.resetClearsChoices",
+      "integration.admin.default.resetClearsChoices",
     );
   });
 
   it("only disables the schedules narrowing the enforced set, from enforced to soft", () => {
     // No member choice survives under an enforced default: none is left to clear.
     expect(defaultResetConsequence(SOFT, ENFORCED)).toBe(
-      "integration.admin.orgDefault.resetDisablesSchedules",
+      "integration.admin.default.resetDisablesSchedules",
     );
   });
 

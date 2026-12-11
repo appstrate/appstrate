@@ -23,6 +23,7 @@ import type { StoredDefault } from "../../../lib/connection-set.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { IntegrationDefaultSection } = await import("../integration-default-section.tsx");
+const { defaultResetConsequence } = await import("../../../lib/connection-set.ts");
 const { AccessRulesSection } = await import("../access-rules-section.tsx");
 const { findElement } = await import("../../../test/testid-walker.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
@@ -244,16 +245,17 @@ function edited(storedIds: string[], fixture: Fixture, act: (tree: ReactNode) =>
 /** Picks `mode` in the usage select. */
 const pickMode = (mode: string) => (tree: ReactNode) =>
   (
-    propsWhere(tree, (p) => p["aria-labelledby"] === "org-default-usage-label")!.onValueChange as (
-      value: string,
-    ) => void
+    propsWhere(tree, (p) => p["aria-labelledby"] === "integration-default-usage-label")!
+      .onValueChange as (value: string) => void
   )(mode);
 
 /** Ticks exactly `ids` in the default's connections. */
 const tick = (ids: string[]) => (tree: ReactNode) =>
-  (propsWhere(tree, (p) => p.idPrefix === "org-default-pick")!.onChange as (ids: string[]) => void)(
-    ids,
-  );
+  (
+    propsWhere(tree, (p) => p.idPrefix === "integration-default-pick")!.onChange as (
+      ids: string[],
+    ) => void
+  )(ids);
 
 /** Resolves once `done` holds, failing after a bounded number of turns. */
 async function waitFor(done: () => boolean): Promise<void> {
@@ -306,17 +308,17 @@ describe("the space default's usage mode", () => {
 
   it("asks for shared connections before a mode change when every stored one is unshared", () => {
     const html = section([GONE]);
-    expect(html).toContain('data-testid="org-default-mode-locked"');
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.pickBeforeMode"]);
+    expect(html).toContain('data-testid="integration-default-mode-locked"');
+    expect(html).toContain(settingsFr["integration.admin.default.pickBeforeMode"]);
   });
 
   it("lets the mode change while a stored connection is still shared", () => {
-    expect(section([SHARED, GONE])).not.toContain('data-testid="org-default-mode-locked"');
+    expect(section([SHARED, GONE])).not.toContain('data-testid="integration-default-mode-locked"');
   });
 });
 
 describe("the enforced mode beside admin pins in « plus » mode", () => {
-  const locked = 'data-testid="org-default-forced-locked"';
+  const locked = 'data-testid="integration-default-forced-locked"';
 
   it("is refused, naming every agent whose pin is « plus »", () => {
     const html = section(
@@ -380,16 +382,16 @@ describe("the enforced mode beside admin pins in « plus » mode", () => {
 });
 
 describe("the space default's effect on members' own choices", () => {
-  const note = 'data-testid="org-default-clears-choices"';
+  const note = 'data-testid="integration-default-clears-choices"';
 
   it("is said beside an enforced default", () => {
     const html = section([SHARED], [], { enforce: true });
     expect(html).toContain(note);
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+    expect(html).toContain(settingsFr["integration.admin.default.clearsMemberChoices"]);
   });
 
   it("says every member's choices go, and schedules only when the default stops being enforced", () => {
-    const key = "integration.admin.orgDefault.clearsMemberChoices";
+    const key = "integration.admin.default.clearsMemberChoices";
     expect(settingsFr[key]).toMatch(/tous les membres/);
     expect(settingsFr[key]).not.toMatch(/sans épinglage/);
     expect(settingsFr[key]).toMatch(/ne sont désactivées que si .* pas quand son ensemble change/);
@@ -405,7 +407,7 @@ describe("the space default's effect on members' own choices", () => {
 });
 
 describe("the space default's connections", () => {
-  const box = (id: string) => `data-testid="org-default-pick-${id}"`;
+  const box = (id: string) => `data-testid="integration-default-pick-${id}"`;
 
   it("are the shared connections as boxes, the stored ones ticked", () => {
     const html = section([SHARED]);
@@ -420,15 +422,26 @@ describe("the space default's connections", () => {
   });
 });
 
+/** The organization's value under the space's own default: what « Rétablir » states and does. */
+function noteOf(storedIds: string[], organization: OrgIntegrationDefaultView) {
+  let props: Record<string, unknown> | undefined;
+  edited(storedIds, { organization }, (tree) => {
+    props = propsWhere(tree, (p) => typeof p.text === "string" && "onReset" in p);
+  });
+  return props as { consequence: string | null; onReset: (done: () => void) => void };
+}
+
 describe("the organization's default, inside a team space", () => {
-  const INHERITED = 'data-testid="org-default-inherited"';
+  const INHERITED = 'data-testid="integration-default-inherited"';
   const NOTE = 'data-testid="organization-value-note"';
 
   it("reads « Hérité de l’organisation » with its value, and offers no « choice » to leave it", () => {
     const html = section([ORG_CONNECTION], [], { level: "organization" });
     expect(html).toContain(INHERITED);
     expect(html).toMatch(
-      new RegExp(`aria-checked="true"[^>]*data-testid="org-default-pick-${ORG_CONNECTION}"`),
+      new RegExp(
+        `aria-checked="true"[^>]*data-testid="integration-default-pick-${ORG_CONNECTION}"`,
+      ),
     );
     expect(form([ORG_CONNECTION], { level: "organization" })?.offersChoice).toBe(false);
   });
@@ -449,14 +462,20 @@ describe("the organization's default, inside a team space", () => {
     expect(html).toContain('data-testid="organization-value-reset"');
     expect(html).not.toContain(INHERITED);
     expect(form([SHARED], { organization })!.offersChoice).toBe(false);
-    let onReset: (() => void) | undefined;
-    edited([SHARED], { organization }, (tree) => {
-      const note = propsWhere(tree, (p) => typeof p.text === "string" && "onReset" in p);
-      onReset = note!.onReset as () => void;
-    });
-    expect(await sent("DELETE", onReset!)).toEqual([
+    const { onReset } = noteOf([SHARED], organization);
+    let done = false;
+    expect(await sent("DELETE", () => onReset(() => (done = true)))).toEqual([
       [SPACE_DOOR, { params: { path: { packageId: INTEGRATION } } }],
     ]);
+    expect(done).toBe(true);
+  });
+
+  it("asks first when the reset does more than restore the organization's, as its pill does", () => {
+    // Soft here, enforced there: the members' own choices go.
+    expect(noteOf([SHARED], orgView({ enforce: true })).consequence).toBe(
+      settingsFr["integration.admin.default.resetClearsChoices"],
+    );
+    expect(noteOf([SHARED], orgView({ enforce: false })).consequence).toBeNull();
   });
 
   it("CONTROL: a space's own with no organization's default has no note, and offers « choice »", () => {
@@ -476,19 +495,19 @@ describe("the organization's default, inside a team space", () => {
   it("is spoken of as the organization's, not the space's", () => {
     const html = section([GONE, ORG_CONNECTION], [], { level: "organization", enforce: true });
     expect(html).toContain(
-      settingsFr["integration.admin.orgDefault.organization.unavailableWarning_one"],
+      settingsFr["integration.admin.default.organization.unavailableWarning_one"],
     );
-    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
+    expect(html).not.toContain(settingsFr["integration.admin.default.unavailableWarning_one"]);
     expect(html).toContain(
-      settingsFr["integration.admin.orgDefault.organization.clearsMemberChoices"],
+      settingsFr["integration.admin.default.organization.clearsMemberChoices"],
     );
-    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+    expect(html).not.toContain(settingsFr["integration.admin.default.clearsMemberChoices"]);
   });
 
   it("CONTROL: the space's own is spoken of as the space's", () => {
     const html = section([GONE, SHARED], [], { enforce: true });
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.unavailableWarning_one"]);
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+    expect(html).toContain(settingsFr["integration.admin.default.unavailableWarning_one"]);
+    expect(html).toContain(settingsFr["integration.admin.default.clearsMemberChoices"]);
   });
 });
 
@@ -498,19 +517,21 @@ describe("the organization's default, in « Tous les espaces »", () => {
   it("reads the organization's: its connections as boxes, not the working space's", () => {
     const html = section([SHARED], [], { ...AT_ORG, organization: orgView({ enforce: true }) });
     expect(html).toMatch(
-      new RegExp(`aria-checked="true"[^>]*data-testid="org-default-pick-${ORG_CONNECTION}"`),
+      new RegExp(
+        `aria-checked="true"[^>]*data-testid="integration-default-pick-${ORG_CONNECTION}"`,
+      ),
     );
-    expect(html).not.toContain(`org-default-pick-${SHARED}`);
-    expect(html).toContain(settingsFr["integration.admin.orgDefault.connection.forced"]);
+    expect(html).not.toContain(`integration-default-pick-${SHARED}`);
+    expect(html).toContain(settingsFr["integration.admin.default.connection.forced"]);
     expect(html).toContain(
-      settingsFr["integration.admin.orgDefault.organization.clearsMemberChoices"],
+      settingsFr["integration.admin.default.organization.clearsMemberChoices"],
     );
-    expect(html).not.toContain(settingsFr["integration.admin.orgDefault.clearsMemberChoices"]);
+    expect(html).not.toContain(settingsFr["integration.admin.default.clearsMemberChoices"]);
   });
 
   it("says the integration is read in no team space on a 404", () => {
     const html = section([SHARED], [], { ...AT_ORG, organization: null });
-    expect(html).toContain('data-testid="org-default-unreadable"');
+    expect(html).toContain('data-testid="integration-default-unreadable"');
     expect(html).not.toContain('data-testid="integration-default-section"');
   });
 
@@ -538,21 +559,13 @@ describe("the organization's default, in « Tous les espaces »", () => {
       organization: orgView({ connection_ids: null, overrides: [VENTES] }),
     })!.note as {
       props: {
-        organization: { label: string };
+        none: string;
         consequence: (organization: StoredDefault | null, own: StoredDefault) => string | null;
       };
     };
-    expect(note.props.organization.label).toBe(settingsFr["integration.admin.usage.choice"]);
+    expect(note.props.none).toBe(settingsFr["integration.admin.usage.choice"]);
     // A space's reset is announced by the default's own rule, from both values.
-    const soft = { connection_ids: [SHARED], enforce: false };
-    const enforced = { ...soft, enforce: true };
-    expect(note.props.consequence(null, soft)).toBe(
-      settingsFr["integration.admin.orgDefault.resetConsequence"],
-    );
-    expect(note.props.consequence(soft, enforced)).toBe(
-      settingsFr["integration.admin.orgDefault.resetDisablesSchedules"],
-    );
-    expect(note.props.consequence(soft, soft)).toBeNull();
+    expect(note.props.consequence).toBe(defaultResetConsequence);
   });
 });
 
@@ -584,24 +597,24 @@ describe("an unread read the default depends on", () => {
 });
 
 describe("an empty selection", () => {
-  const PICK_BEFORE = settingsFr["integration.admin.orgDefault.pickBeforeMode"];
+  const PICK_BEFORE = settingsFr["integration.admin.default.pickBeforeMode"];
 
   it("at the organization's level with no default, picking « imposée » says nothing was unshared", () => {
     const fixture = { overview: true, organization: orgView({ connection_ids: null }) };
     const html = edited([], fixture, pickMode("forced"));
-    expect(html).toContain(`data-testid="org-default-pick-${ORG_CONNECTION}"`);
+    expect(html).toContain(`data-testid="integration-default-pick-${ORG_CONNECTION}"`);
     expect(html).not.toContain(PICK_BEFORE);
   });
 
   it("in a space with no default, picking « imposée » says nothing was unshared", () => {
     const html = edited([], { level: null }, pickMode("forced"));
-    expect(html).toContain(`data-testid="org-default-pick-${SHARED}"`);
+    expect(html).toContain(`data-testid="integration-default-pick-${SHARED}"`);
     expect(html).not.toContain(PICK_BEFORE);
   });
 
   it("unticking every shared member of a stored default says nothing was unshared", () => {
     const html = edited([SHARED], {}, tick([]));
-    expect(html).not.toContain('data-testid="org-default-mode-locked"');
+    expect(html).not.toContain('data-testid="integration-default-mode-locked"');
     expect(html).not.toContain(PICK_BEFORE);
   });
 });
@@ -636,16 +649,16 @@ describe("a reader of the organization's default", () => {
     const html = at(NONE_SHARED, READER);
     expect(html).toContain('data-testid="integration-default-section"');
     expect(html).not.toContain('role="combobox"');
-    expect(html).not.toContain(settingsFr["integration.admin.orgPin.noPinnableConnections"]);
-    expect(html).not.toContain('data-testid="org-default-drop-unavailable"');
-    expect(at(ALL_GONE, READER)).not.toContain('data-testid="org-default-mode-locked"');
+    expect(html).not.toContain(settingsFr["integration.admin.organization.noPinnableConnections"]);
+    expect(html).not.toContain('data-testid="integration-default-drop-unavailable"');
+    expect(at(ALL_GONE, READER)).not.toContain('data-testid="integration-default-mode-locked"');
   });
 
   it("CONTROL: a writer is told how to fix it", () => {
     const html = at(NONE_SHARED);
     expect(html).toContain('role="combobox"');
-    expect(html).toContain(settingsFr["integration.admin.orgPin.noPinnableConnections"]);
-    expect(at(ALL_GONE)).toContain('data-testid="org-default-mode-locked"');
+    expect(html).toContain(settingsFr["integration.admin.organization.noPinnableConnections"]);
+    expect(at(ALL_GONE)).toContain('data-testid="integration-default-mode-locked"');
   });
 });
 

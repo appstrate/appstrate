@@ -124,12 +124,12 @@ export function defaultResetConsequence(
   organization: StoredDefault | null,
   own: StoredDefault,
 ): string | null {
-  if (organization === null) return "integration.admin.orgDefault.resetConsequence";
+  if (organization === null) return "integration.admin.default.resetConsequence";
   // No member choice survives an enforced default; enforced to soft disables narrowing schedules.
   if (own.enforce === organization.enforce) return null;
   return own.enforce
-    ? "integration.admin.orgDefault.resetDisablesSchedules"
-    : "integration.admin.orgDefault.resetClearsChoices";
+    ? "integration.admin.default.resetDisablesSchedules"
+    : "integration.admin.default.resetClearsChoices";
 }
 
 /** The default a draft writes (the PUT body), `null` for none: « choice », or no connection ticked. */

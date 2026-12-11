@@ -14,6 +14,7 @@ import {
   pinDraftVerdict,
   pinMode,
   pinResetConsequence,
+  samePin,
 } from "../admin-pin-payload";
 
 const WEB = "11111111-1111-4111-8111-111111111111";
@@ -23,6 +24,20 @@ describe("pinMode", () => {
   it("reads « exact » off a closed pin, the default, and « plus » off an open one", () => {
     expect(pinMode({ allow_additional_connections: false })).toBe("exact");
     expect(pinMode({ allow_additional_connections: true })).toBe("plus");
+  });
+});
+
+describe("samePin", () => {
+  const exact = { connection_ids: [WEB, DB], allow_additional_connections: false };
+
+  it("holds for the same set in any order, in the same mode", () => {
+    expect(samePin(exact, { ...exact, connection_ids: [DB, WEB] })).toBe(true);
+  });
+
+  it("fails on another mode, another set, or no pin", () => {
+    expect(samePin(exact, { ...exact, allow_additional_connections: true })).toBe(false);
+    expect(samePin(exact, { ...exact, connection_ids: [WEB] })).toBe(false);
+    expect(samePin(exact, null)).toBe(false);
   });
 });
 

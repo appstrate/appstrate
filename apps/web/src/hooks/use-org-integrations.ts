@@ -14,6 +14,19 @@ import { spacesResetBody, type OverridesReset } from "../lib/setting-level";
 import { ORG_DEFAULT, ORG_PIN, settleGovernanceWrite } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 
+type OrgHeader = ReturnType<typeof useOrgOnlyScope>["header"];
+
+/** The read of {@link useOrgIntegrationPin}, for a caller reading several agents' at once. */
+export function orgPinQuery(integrationId: string, agentPackageId: string, header: OrgHeader) {
+  const init = orgPinRead(integrationId, agentPackageId, header);
+  return {
+    // The generated key (the answer is `null` on a 404), so the pins' path invalidation reaches it.
+    queryKey: [...$api.queryOptions("get", ORG_PIN, init).queryKey],
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<OrgIntegrationPinView | null> =>
+      nullOn404(async () => (await client.GET(ORG_PIN, { ...init, signal })).data),
+  };
+}
+
 /**
  * The organization's admin pin of an agent for an integration (`connection_ids: null`: none), the
  * team spaces setting their own, and the connections it may name. `null` (404) when the reader
@@ -21,13 +34,9 @@ import { useOrgOnlyScope } from "./use-org-scope";
  */
 export function useOrgIntegrationPin(integrationId: string, agentPackageId: string) {
   const scope = useOrgOnlyScope();
-  const init = orgPinRead(integrationId, agentPackageId, scope.header);
   return useQuery({
-    // The generated key (the answer is `null` on a 404), so the pins' path invalidation reaches it.
-    queryKey: [...$api.queryOptions("get", ORG_PIN, init).queryKey],
+    ...orgPinQuery(integrationId, agentPackageId, scope.header),
     enabled: scope.enabled,
-    queryFn: ({ signal }): Promise<OrgIntegrationPinView | null> =>
-      nullOn404(async () => (await client.GET(ORG_PIN, { ...init, signal })).data),
   });
 }
 

@@ -49,7 +49,7 @@ const LEVEL_KEYS = {
     deleteConfirm: "integration.admin.orgPin.deleteConfirm",
     deleteOpen: "integration.admin.orgPin.deleteOpenClearsChoices",
     deleteClosed: "integration.admin.orgPin.deleteClosedDisablesSchedules",
-    noPinnable: "integration.admin.orgPin.noPinnableConnections",
+    noPinnable: "integration.admin.organization.noPinnableConnections",
     enforcedDefault: "integration.admin.orgPin.additionsEnforcedDefault",
     consequence: {
       clears_choices: "integration.admin.orgPin.clearsMemberChoices",

@@ -26,6 +26,11 @@ export function pinMode(pin: { allow_additional_connections: boolean }): PinMode
   return pin.allow_additional_connections ? "plus" : "exact";
 }
 
+/** Two pins binding the same: the same set (any order), in the same mode. */
+export function samePin(a: AdminPinValue, b: AdminPinValue | null): boolean {
+  return b !== null && pinMode(a) === pinMode(b) && sameSet(a.connection_ids, b.connection_ids);
+}
+
 /** The `settings` label of each mode, and the sentence saying what it lets a run do. */
 export const PIN_MODE_KEYS = {
   exact: "integration.admin.pinManagement.modeExact",

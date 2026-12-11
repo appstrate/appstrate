@@ -31,7 +31,11 @@ import { TableRowActions } from "../table-row-actions";
 import { useOrgPinEditor, useSpacePinEditor } from "../integration-detail/use-pin-editor";
 import { InheritedBadge } from "../integration-detail/inherited-badge";
 import { isInherited, pinRowActions } from "./pin-row-actions";
-import { OrganizationPinSummary } from "./organization-pin";
+import {
+  OrganizationPinNote,
+  OrganizationPinSkeleton,
+  OrganizationPinSummary,
+} from "./organization-pin";
 import { usePackageList } from "../../hooks/use-packages";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
 import {
@@ -159,47 +163,56 @@ function SpaceIntegrationRows({
       <ItemList
         items={rows}
         itemKey={(row) => row.entry.id}
-        renderItem={(row) => (
-          <IntegrationCard
-            packageId={row.entry.id}
-            identity={
-              <IntegrationIdentity
-                packageId={row.entry.id}
-                displayName={displayNameOf(row)}
-                required={row.entry.required === true}
+        renderItem={(row) => {
+          const card = (pin?: PinParts) => (
+            <IntegrationCard
+              packageId={row.entry.id}
+              identity={
+                <IntegrationIdentity
+                  packageId={row.entry.id}
+                  displayName={displayNameOf(row)}
+                  required={row.entry.required === true}
+                  state={row.state}
+                />
+              }
+              actions={
+                <>
+                  {!scheduleOverrides && (
+                    <IntegrationStatusCell
+                      packageId={row.entry.id}
+                      // Optimistic while the detail loads so the status does not flash inactive.
+                      spaceActive={
+                        row.state.detail ? row.state.detail.active : !row.state.notPlaced
+                      }
+                      agentPackageId={agentPackageId}
+                    />
+                  )}
+                  {pin?.actions}
+                </>
+              }
+              note={pin?.note}
+              label={t("detail.connectionsTable.account")}
+            >
+              <IntegrationConnectionCell
+                entry={row.entry}
                 state={row.state}
+                agentPackageId={agentPackageId}
+                scheduleOverrides={scheduleOverrides}
               />
-            }
-            actions={
-              <>
-                {!scheduleOverrides && (
-                  <IntegrationStatusCell
-                    packageId={row.entry.id}
-                    // Optimistic while the detail loads so the status does not flash inactive.
-                    spaceActive={row.state.detail ? row.state.detail.active : !row.state.notPlaced}
-                    agentPackageId={agentPackageId}
-                  />
-                )}
-                {/* A pin binds an integration placed in the space: none to write for an inactive one. */}
-                {canPin && row.state.detail?.active === true && (
-                  <IntegrationPinActions
-                    integrationId={row.entry.id}
-                    integrationName={displayNameOf(row)}
-                    agentPackageId={agentPackageId}
-                  />
-                )}
-              </>
-            }
-            label={t("detail.connectionsTable.account")}
-          >
-            <IntegrationConnectionCell
-              entry={row.entry}
-              state={row.state}
+            </IntegrationCard>
+          );
+          // A pin binds an integration placed in the space: none to write for an inactive one.
+          return canPin && row.state.detail?.active === true ? (
+            <IntegrationPinParts
+              integrationId={row.entry.id}
+              integrationName={displayNameOf(row)}
               agentPackageId={agentPackageId}
-              scheduleOverrides={scheduleOverrides}
+              render={card}
             />
-          </IntegrationCard>
-        )}
+          ) : (
+            card()
+          );
+        }}
       />
     </section>
   );
@@ -236,10 +249,10 @@ function OrganizationIntegrationRows({
                     <Skeleton className="h-3 w-56 max-w-full" />
                   </div>
                 }
-                actions={organization.canWrite && <Skeleton className="size-7 rounded-md" />}
+                actions={organization.canWrite && ACTIONS_SKELETON}
                 label={t("detail.connectionsTable.organizationConnections")}
               >
-                <Skeleton className="h-4 w-48 max-w-full" />
+                <OrganizationPinSkeleton />
               </IntegrationCard>
             )}
           />
@@ -290,17 +303,25 @@ function OrganizationIntegrationRows({
   );
 }
 
-/** One integration's block: its identity and actions, then its connections under `label`. */
+/** The row's « … » while what it offers is read: the menu trigger's size. */
+const ACTIONS_SKELETON = <Skeleton className="size-7 rounded-md" />;
+
+/**
+ * One integration's block: its identity and actions, a `note` under them (the organization's pin
+ * a space's own replaces), then its connections under `label`.
+ */
 function IntegrationCard({
   packageId,
   identity,
   actions,
+  note,
   label,
   children,
 }: {
   packageId: string;
   identity: ReactNode;
   actions: ReactNode;
+  note?: ReactNode;
   label: string;
   children: ReactNode;
 }) {
@@ -310,6 +331,7 @@ function IntegrationCard({
         {identity}
         <div className="flex shrink-0 items-center gap-1">{actions}</div>
       </div>
+      {note && <div className="text-muted-foreground mt-1.5 min-w-0 text-xs">{note}</div>}
       <div className="mt-3 min-w-0">
         <p className="text-muted-foreground mb-1 text-xs">{label}</p>
         {children}
@@ -318,47 +340,64 @@ function IntegrationCard({
   );
 }
 
+/** What the space's admin pin adds to a row: the « … » (and its dialogs), and the note under it. */
+interface PinParts {
+  actions: ReactNode;
+  note: ReactNode;
+}
+
 /**
  * The space's admin pin of one integration for this agent, in the row's « … », through the
- * integration page's own form and confirmation, marked when inherited from the organization.
- * Nothing until the pins and the agents using the integration are read.
+ * integration page's own form and confirmation, marked when inherited from the organization; a
+ * space's own says the organization's under the row. Nothing until the pins and the agents
+ * using the integration are read.
  */
-function IntegrationPinActions({
+function IntegrationPinParts({
   integrationId,
   integrationName,
   agentPackageId,
+  render,
 }: {
   integrationId: string;
   integrationName: string;
   agentPackageId: string;
+  render: (pin: PinParts) => ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const editor = useSpacePinEditor(integrationId);
-  if (!editor.pins || !editor.consumingAgents) return null;
+  if (!editor.pins || !editor.consumingAgents) return render({ actions: null, note: null });
   const pin = editor.pins.find((p) => p.agent_package_id === agentPackageId);
-  return (
-    <>
-      {pin && isInherited(pin, editor.level) && (
-        <InheritedBadge testId={`pin-inherited-${integrationId}`} />
-      )}
-      <TableRowActions
-        menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
-        isPending={pin ? editor.isDeleting(pin) : false}
-        actions={pinRowActions({
-          t,
-          testKey: integrationId,
-          agentPackageId,
-          pin,
-          agentActive: editor.consumingAgents.some((a) => a.agent_package_id === agentPackageId),
-          editor,
-        })}
-      />
-      {editor.dialogs}
-    </>
-  );
+  return render({
+    actions: (
+      <>
+        {pin && isInherited(pin, editor.level) && (
+          <InheritedBadge testId={`pin-inherited-${integrationId}`} />
+        )}
+        <TableRowActions
+          menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
+          isPending={pin ? editor.isDeleting(pin) : false}
+          actions={pinRowActions({
+            t,
+            testKey: integrationId,
+            agentPackageId,
+            pin,
+            agentActive: editor.consumingAgents.some((a) => a.agent_package_id === agentPackageId),
+            editor,
+          })}
+        />
+        {editor.dialogs}
+      </>
+    ),
+    note: pin && editor.organizationPinOf(pin).kind !== "none" && (
+      <OrganizationPinNote editor={editor} pin={pin} />
+    ),
+  });
 }
 
-/** The organization's pin of one integration for this agent, in the row's « … ». Nothing until read. */
+/**
+ * The organization's pin of one integration for this agent, in the row's « … »: the menu's place
+ * while it is read, nothing when unreadable.
+ */
 function OrganizationPinActions({
   integrationId,
   integrationName,
@@ -370,6 +409,7 @@ function OrganizationPinActions({
 }) {
   const { t } = useTranslation("agents");
   const editor = useOrgPinEditor(integrationId, agent);
+  if (editor.read === undefined) return editor.loading ? ACTIONS_SKELETON : null;
   if (!editor.read) return null;
   return (
     <>

@@ -268,7 +268,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
   "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
-  "integration.admin.orgDefault.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
+  "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
   "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)
   "integration.auth.type.", // components/integration-connect/connection-picker-modal.tsx
   "integration.connect.fields.", // components/integration-connect/credential-fields.tsx

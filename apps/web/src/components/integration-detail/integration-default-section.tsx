@@ -36,11 +36,11 @@ import {
 import { organizationValueNote, type SettingLevel } from "../../lib/setting-level";
 import { ManualSave } from "../settings/manual-save";
 import { OrganizationValueNote } from "../settings/organization-value-note";
-import { OverridesPill } from "../settings/overrides-pill";
 import { ErrorState } from "../page-states";
 import { SelectOrText } from "../settings/select-or-text";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
 import { InheritedBadge } from "./inherited-badge";
+import { IntegrationOverridesPill } from "./integration-overrides-pill";
 
 /**
  * An integration's default connections — the baseline every consuming agent uses unless a pin
@@ -115,6 +115,8 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
           same: sameDefault,
         })
       : null;
+  // The same server transition as the organization's pill resetting this space: asked alike.
+  const consequence = stored && defaultResetConsequence(organizationValue, stored);
 
   return (
     <DefaultForm
@@ -130,8 +132,12 @@ function SpaceDefault({ packageId, existingOnly }: { packageId: string; existing
       connections={connections?.filter((c) => c.shared_here)}
       offersChoice={!organizationValue}
       openPinAgents={openPinAgents}
-      note={inherited && <InheritedBadge testId="org-default-inherited" />}
-      organizationNote={organizationText}
+      note={inherited && <InheritedBadge testId="integration-default-inherited" />}
+      organizationNote={
+        organizationText
+          ? { text: organizationText, consequence: consequence && t(consequence) }
+          : null
+      }
       pending={write.isPending}
       save={write.mutateAsync}
     />
@@ -154,16 +160,14 @@ function OrganizationDefault({
   const reset = useResetOrgDefaultSpaces(packageId);
   if (read.data === null) {
     return (
-      <p className="text-muted-foreground text-sm" data-testid="org-default-unreadable">
-        {t("integration.admin.orgPin.noTeamSpace")}
+      <p className="text-muted-foreground text-sm" data-testid="integration-default-unreadable">
+        {t("integration.admin.organization.noTeamSpace")}
       </p>
     );
   }
   const stored = orgDefaultOf(read.data);
   const connections = read.data?.connections ?? [];
   const overrides = read.data?.overrides ?? [];
-  const describe = (value: StoredDefault, missing: string) =>
-    describeDefault(t, value, connections, missing);
   return (
     <DefaultForm
       level="organization"
@@ -178,24 +182,15 @@ function OrganizationDefault({
       openPinAgents={[]}
       note={
         overrides.length > 0 && (
-          <OverridesPill
-            type="integration"
+          <IntegrationOverridesPill
             overrides={overrides}
-            organization={{
-              value: stored,
-              // Without the organization's default, a space following it leaves the choice to members.
-              label: stored
-                ? describe(stored, t("integration.admin.unavailableConnection"))
-                : t("integration.admin.usage.choice"),
-            }}
-            // A space's own default may name a connection shared with that space alone.
-            format={(value) => describe(value, t("integration.admin.orgPin.spaceConnection"))}
+            value={stored}
+            // Without the organization's default, a space following it leaves the choice to members.
+            none={t("integration.admin.usage.choice")}
+            describe={(value, missing) => describeDefault(t, value, connections, missing)}
             same={sameDefault}
             reset={reset}
-            consequence={(organization, own) => {
-              const key = defaultResetConsequence(organization, own);
-              return key && t(key);
-            }}
+            consequence={defaultResetConsequence}
           />
         )
       }
@@ -215,7 +210,7 @@ function describeDefault(
   const names = pinConnectionsText(
     pinConnectionEntries(value.connection_ids, connections, missing),
   );
-  const mode = t(`integration.admin.orgDefault.connection.${value.enforce ? "forced" : "default"}`);
+  const mode = t(`integration.admin.default.connection.${value.enforce ? "forced" : "default"}`);
   return `${names} · ${mode}`;
 }
 
@@ -225,14 +220,14 @@ function describeDefault(
  */
 const WORDING = {
   space: {
-    unavailable: "integration.admin.orgDefault.unavailableWarning",
-    clears: "integration.admin.orgDefault.clearsMemberChoices",
-    noConnection: "integration.admin.orgDefault.noPinnableConnections",
+    unavailable: "integration.admin.default.unavailableWarning",
+    clears: "integration.admin.default.clearsMemberChoices",
+    noConnection: "integration.admin.default.noPinnableConnections",
   },
   organization: {
-    unavailable: "integration.admin.orgDefault.organization.unavailableWarning",
-    clears: "integration.admin.orgDefault.organization.clearsMemberChoices",
-    noConnection: "integration.admin.orgPin.noPinnableConnections",
+    unavailable: "integration.admin.default.organization.unavailableWarning",
+    clears: "integration.admin.default.organization.clearsMemberChoices",
+    noConnection: "integration.admin.organization.noPinnableConnections",
   },
 } as const;
 
@@ -269,8 +264,11 @@ function DefaultForm({
   offersChoice: boolean;
   openPinAgents: readonly string[];
   note: ReactNode;
-  /** In a space setting its own: the organization's value, with « Rétablir » removing the space's own. */
-  organizationNote?: string | null;
+  /**
+   * In a space setting its own: the organization's value, with « Rétablir » removing the space's
+   * own, asking first when that does more (`consequence`).
+   */
+  organizationNote?: { text: string; consequence: string | null } | null;
   pending: boolean;
   save: (value: StoredDefault | null) => Promise<unknown>;
 }) {
@@ -304,9 +302,15 @@ function DefaultForm({
   const clears = WORDING[draft.dirty ? level : origin].clears;
   const noteShown = organizationNote ? (
     <OrganizationValueNote
-      text={organizationNote}
+      text={organizationNote.text}
+      consequence={organizationNote.consequence}
       // The draft goes with the space's own: saved, it would write it back.
-      onReset={() => void restoreDefault(save, draft.reset)}
+      onReset={(done) =>
+        void restoreDefault(save, () => {
+          draft.reset();
+          done();
+        })
+      }
       disabled={pending}
     />
   ) : (
@@ -329,7 +333,7 @@ function DefaultForm({
       {unavailableIds.length > 0 && (
         <Alert
           variant="warning"
-          data-testid="org-default-unavailable-warning"
+          data-testid="integration-default-unavailable-warning"
           action={
             canWrite && (
               <Button
@@ -337,9 +341,9 @@ function DefaultForm({
                 variant="outline"
                 disabled={pending}
                 onClick={() => edit(connectionIds, mode)}
-                data-testid="org-default-drop-unavailable"
+                data-testid="integration-default-drop-unavailable"
               >
-                {t("integration.admin.orgDefault.dropUnavailable", {
+                {t("integration.admin.default.dropUnavailable", {
                   count: unavailableIds.length,
                 })}
               </Button>
@@ -377,7 +381,7 @@ function DefaultForm({
       ) : (
         <div className="grid items-start gap-6 md:grid-cols-2">
           <div className="min-w-0">
-            <p id="org-default-usage-label" className="mb-3 text-sm font-medium">
+            <p id="integration-default-usage-label" className="mb-3 text-sm font-medium">
               {t("integration.admin.usage.title")}
             </p>
             <SelectOrText
@@ -388,7 +392,7 @@ function DefaultForm({
                 const next = value as typeof mode;
                 edit(next === "choice" ? [] : connectionIds, next);
               }}
-              aria-labelledby="org-default-usage-label"
+              aria-labelledby="integration-default-usage-label"
               options={(["choice", "default", "forced"] as const)
                 .filter((value) => value !== "choice" || offersChoice)
                 .map((value) => ({
@@ -407,7 +411,7 @@ function DefaultForm({
             {(mode === "forced" || stored?.enforce === true) && (
               <p
                 className="text-muted-foreground mt-1 text-sm"
-                data-testid="org-default-clears-choices"
+                data-testid="integration-default-clears-choices"
               >
                 {t(clears)}
               </p>
@@ -418,13 +422,19 @@ function DefaultForm({
                   {t(WORDING[level].noConnection)}
                 </p>
               ) : modeLocked ? (
-                <p className="text-muted-foreground text-xs" data-testid="org-default-mode-locked">
-                  {t("integration.admin.orgDefault.pickBeforeMode")}
+                <p
+                  className="text-muted-foreground text-xs"
+                  data-testid="integration-default-mode-locked"
+                >
+                  {t("integration.admin.default.pickBeforeMode")}
                 </p>
               ) : null)}
             {canWrite && shared.length > 0 && forcedLocked && (
-              <p className="text-muted-foreground text-xs" data-testid="org-default-forced-locked">
-                {t("integration.admin.orgDefault.forcedNeedsClosedPins", {
+              <p
+                className="text-muted-foreground text-xs"
+                data-testid="integration-default-forced-locked"
+              >
+                {t("integration.admin.default.forcedNeedsClosedPins", {
                   agents: openPinAgents.join(", "),
                 })}
               </p>
@@ -432,12 +442,12 @@ function DefaultForm({
           </div>
           {shared.length > 0 && mode !== "choice" ? (
             <div className="min-w-0">
-              <p id="org-default-connections-label" className="mb-3 text-sm font-medium">
-                {t(`integration.admin.orgDefault.connection.${mode}`)}
+              <p id="integration-default-connections-label" className="mb-3 text-sm font-medium">
+                {t(`integration.admin.default.connection.${mode}`)}
               </p>
               <ConnectionCheckboxList
-                idPrefix="org-default-pick"
-                aria-labelledby="org-default-connections-label"
+                idPrefix="integration-default-pick"
+                aria-labelledby="integration-default-connections-label"
                 connections={shared}
                 value={connectionIds}
                 onChange={(next) => edit(next, mode)}

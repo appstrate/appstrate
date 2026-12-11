@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { IntegrationPin } from "@appstrate/shared-types";
 import type { components } from "../../api/schema";
@@ -23,9 +23,13 @@ const { AgentIntegrationsBlock } = await import("../package-detail/agent-integra
 const { bindsConnection } = await import("../package-detail/binds-connection.ts");
 const { pinRowActions } = await import("../package-detail/pin-row-actions.ts");
 const { PinFormFields, PinFormModal } = await import("../integration-detail/pin-editor.tsx");
-const { OrganizationPinSummary } = await import("../package-detail/organization-pin.tsx");
-const { OverridesPill } = await import("../settings/overrides-pill.tsx");
-const { useOrgPinEditor } = await import("../integration-detail/use-pin-editor.tsx");
+const { OrganizationPinNote, OrganizationPinSummary } =
+  await import("../package-detail/organization-pin.tsx");
+const { IntegrationOverridesPill } =
+  await import("../integration-detail/integration-overrides-pill.tsx");
+const { pinResetConsequence } = await import("../../lib/admin-pin-payload.ts");
+const { useOrgPinEditor, useSpacePinEditor } =
+  await import("../integration-detail/use-pin-editor.tsx");
 const { orgStore } = await import("../../stores/org-store.ts");
 const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api, client } = await import("../../api/client.ts");
@@ -465,6 +469,11 @@ function renderAs(
     };
     /** The working space's own detail of Gmail. */
     detail?: Record<string, unknown>;
+    /** Inside a space: the organization's pin read (`orgView()` by default). */
+    orgRead?: Seeded;
+    personal?: boolean;
+    /** Rendered instead of the block, on the same reads. */
+    element?: ReactElement;
   } = {},
 ): string {
   const qc = new QueryClient();
@@ -486,7 +495,7 @@ function renderAs(
         settings: {},
         visibility: "open",
         default_role: "viewer",
-        personal: false,
+        personal: opts.personal ?? false,
         access: "member",
         role: null,
         permissions,
@@ -524,12 +533,13 @@ function renderAs(
       );
     } else qc.setQueryData(queryKey, value);
   };
+  const orgRead = opts.organization ? opts.organization.read : opts.orgRead;
   seed(
     key("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
       path: { scope: "@acme", name: "gmail", agentPackageId: AGENT },
       header: { "X-Org-Id": ORG },
     }),
-    opts.organization?.read === undefined ? orgView() : opts.organization.read,
+    orgRead === undefined ? orgView() : orgRead,
   );
   seed(
     packageKeys.list("integrations", ORG, ACROSS_SPACES),
@@ -550,15 +560,17 @@ function renderAs(
   });
   try {
     return render(
-      <AgentIntegrationsBlock
-        entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
-        agentPackageId={AGENT}
-        {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
-        {...(opts.organization && {
-          organization: { canWrite: opts.organization.canWrite, agentName: "Mailer" },
-        })}
-        empty={EMPTY}
-      />,
+      opts.element ?? (
+        <AgentIntegrationsBlock
+          entries={[{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }]}
+          agentPackageId={AGENT}
+          {...(opts.schedule && { scheduleOverrides: { value: {}, onChange: () => {} } })}
+          {...(opts.organization && {
+            organization: { canWrite: opts.organization.canWrite, agentName: "Mailer" },
+          })}
+          empty={EMPTY}
+        />
+      ),
       { queryClient: qc },
     );
   } finally {
@@ -749,16 +761,25 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
     return opened!;
   }
 
+  const NO_DEFAULT = { connection_ids: null, enforce: false, overrides: [], connections: [] };
+
   it("defines the organization's pin of an agent it sets none for, on the form fixed to it", () => {
-    const { read, actions, form } = orgEditorOpened({ pin: orgView() });
+    const { read, actions, form } = orgEditorOpened({ pin: orgView(), orgDefault: NO_DEFAULT });
     expect(read).toBeDefined();
     expect(actions.map((a) => [a.id, a.hidden === true])).toEqual([["impose", false]]);
     expect(form).toMatchObject({ level: "organization", pin: null, agentId: AGENT });
   });
 
+  it("opens no form while the organization's default, which may refuse « plus », is unread", () => {
+    const { actions, form } = orgEditorOpened({ pin: orgView() });
+    expect(actions[0]).toMatchObject({ disabled: true, onSelect: undefined });
+    expect(form).toBeUndefined();
+  });
+
   it("locks « plus » in the organization's form while the organization's default is enforced", () => {
     const enforcedDefault = (orgDefault: { connection_ids: string[] | null; enforce: boolean }) =>
       orgEditorOpened({
+        pin: orgView(),
         orgDefault: { ...orgDefault, overrides: [], connections: [ORG_CONNECTION] },
       }).form?.enforcedDefault;
     const ids = [ORG_CONNECTION.id];
@@ -904,13 +925,12 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
       ...orgStore.getInitialState(),
       id: ORG,
     });
-    type Consequence = (organization: typeof own | null, space: typeof own) => string | null;
-    let consequence: Consequence | undefined;
+    let consequence: unknown;
     function Probe(): null {
       const tree = OrganizationPinSummary({ integrationId: GMAIL, agentPackageId: AGENT });
-      consequence = findElement<{ consequence: Consequence }>(
+      consequence = findElement<{ consequence: unknown }>(
         tree,
-        (el) => el.type === OverridesPill,
+        (el) => el.type === IntegrationOverridesPill,
       )?.props.consequence;
       return null;
     }
@@ -919,12 +939,24 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
     } finally {
       org.mockRestore();
     }
-    const plus = { ...own, allow_additional_connections: true };
-    expect(consequence?.(null, own)).toBe(settings("integration.admin.orgPin.resetConsequence"));
-    expect(consequence?.(own, plus)).toBe(
-      settings("integration.admin.orgPin.resetClearsChoicesAndSchedules"),
-    );
-    expect(consequence?.(own, own)).toBeNull();
+    expect(consequence).toBe(pinResetConsequence);
+  });
+});
+
+/** The pin summary's mode line, as its skeleton draws it. */
+const SUMMARY_SKELETON = "h-3 w-32";
+
+describe("AgentIntegrationsBlock — the organization's pin being read", () => {
+  it("keeps the menu's place and the summary's two lines", () => {
+    const html = atOrganization("loading");
+    expect(html).toContain("size-7 rounded-md");
+    expect(html).toContain(SUMMARY_SKELETON);
+  });
+
+  it("CONTROL: an unreadable pin leaves neither", () => {
+    const html = atOrganization(null);
+    expect(html).not.toContain("size-7 rounded-md");
+    expect(html).not.toContain(SUMMARY_SKELETON);
   });
 });
 
@@ -983,6 +1015,8 @@ describe("AgentIntegrationsBlock — the rows of « Tous les espaces » ignore t
     expect(html).toContain(i18n.t("agents:detail.connectionsTable.organizationConnections"));
     expect(html).not.toContain(`title="${GMAIL}"`);
     expect(html).not.toContain("h-10 w-full max-w-md");
+    // The pin summary's own wait, so its read landing moves nothing.
+    expect(html).toContain(SUMMARY_SKELETON);
   });
 
   it("names a failed index read, no row under a raw id", () => {
@@ -1007,6 +1041,84 @@ describe("the admin pin inherited from the organization, inside a space", () => 
     const html = renderAs(ADMIN, { pins: [adminPin({ level: "organization" })] });
     expect(html).toContain(`data-testid="pin-inherited-${GMAIL}"`);
     expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain(`pin-inherited-${GMAIL}`);
+  });
+});
+
+describe("a team space's own admin pin, beside the organization's", () => {
+  const imposed = orgView({ connection_ids: [ORG_CONNECTION.id] });
+  const NOTE = 'data-testid="organization-value-note"';
+
+  it("says the organization's pin under the row, with « Rétablir »", () => {
+    const html = renderAs(ADMIN, { pins: [adminPin()], orgRead: imposed });
+    expect(html).toContain(NOTE);
+    expect(html).toContain("Organisation : Équipe — Bob");
+    expect(html).toContain('data-testid="organization-value-reset"');
+  });
+
+  it("CONTROL: says nothing when the organization sets none, over an inherited pin, or in a personal space", () => {
+    expect(renderAs(ADMIN, { pins: [adminPin()] })).not.toContain(NOTE);
+    const inherited = adminPin({ level: "organization" });
+    expect(renderAs(ADMIN, { pins: [inherited], orgRead: imposed })).not.toContain(NOTE);
+    expect(renderAs(ADMIN, { pins: [adminPin()], orgRead: imposed, personal: true })).not.toContain(
+      NOTE,
+    );
+  });
+
+  /** The space's pin editor on these reads: the row's menu, and what the note's « Rétablir » does. */
+  function ownPin(own: IntegrationPin, orgRead: Seeded) {
+    let actions: ReturnType<typeof pinRowActions> = [];
+    let note: { consequence: string | null; onReset: (done: () => void) => void } | undefined;
+    function Probe(): null {
+      const editor = useSpacePinEditor(GMAIL);
+      actions = pinRowActions({
+        t: (key) => i18n.t(key),
+        testKey: GMAIL,
+        agentPackageId: AGENT,
+        pin: own,
+        editor,
+      });
+      note = findElement<NonNullable<typeof note>>(
+        OrganizationPinNote({ editor, pin: own }),
+        (el) => "onReset" in el.props,
+      )?.props;
+      return null;
+    }
+    renderAs(ADMIN, { pins: [own], orgRead, element: <Probe /> });
+    return { removal: actions.find((a) => a.id === "remove-pin"), note };
+  }
+
+  it("leaves « Retirer » to the note's « Rétablir » while the organization's pin takes over", () => {
+    expect(ownPin(adminPin(), imposed).removal).toMatchObject({ hidden: true });
+    expect(ownPin(adminPin(), orgView()).removal).toMatchObject({ hidden: false, disabled: false });
+    expect(ownPin(adminPin(), "loading").removal).toMatchObject({ disabled: true });
+  });
+
+  it("asks first only when restoring the organization's pin does more, as its pill does", () => {
+    expect(ownPin(adminPin(), imposed).note?.consequence).toBeNull();
+    const open = adminPin({ allow_additional_connections: true });
+    expect(ownPin(open, imposed).note?.consequence).toBe(
+      i18n.t("settings:integration.admin.orgPin.resetClearsChoicesAndSchedules"),
+    );
+  });
+
+  it("deletes the space's own pin on its door when « Rétablir » goes ahead", async () => {
+    const del = spyOn(client, "DELETE").mockResolvedValue({
+      data: { schedules_disabled_count: 0 },
+    });
+    try {
+      let done = false;
+      ownPin(adminPin(), imposed).note!.onReset(() => (done = true));
+      for (let turn = 0; turn < 100 && !done; turn++) await Bun.sleep(1);
+      expect(del.mock.calls).toEqual([
+        [
+          "/api/integrations/{packageId}/pins/{agentPackageId}",
+          { params: { path: { packageId: GMAIL, agentPackageId: AGENT } } },
+        ],
+      ] as never);
+      expect(done).toBe(true);
+    } finally {
+      del.mockRestore();
+    }
   });
 });
 

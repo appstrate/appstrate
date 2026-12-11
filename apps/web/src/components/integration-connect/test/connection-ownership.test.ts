@@ -46,7 +46,7 @@ describe("connectionLockHintKey", () => {
   it("names the lock that refuses an unshare or delete, and what unlocks it", () => {
     expect(connectionLockHintKey("admin_pin", true)).toBe("integration.connection.lock.adminPin");
     expect(connectionLockHintKey("org_default", true)).toBe(
-      "integration.connection.lock.orgDefault",
+      "integration.connection.lock.spaceDefault",
     );
   });
 
@@ -55,7 +55,7 @@ describe("connectionLockHintKey", () => {
       "integration.connection.lock.adminPinAsk",
     );
     expect(connectionLockHintKey("org_default", false)).toBe(
-      "integration.connection.lock.orgDefaultAsk",
+      "integration.connection.lock.spaceDefaultAsk",
     );
   });
 

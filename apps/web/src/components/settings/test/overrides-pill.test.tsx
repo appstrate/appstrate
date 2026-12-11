@@ -16,6 +16,7 @@ import { overrideRows } from "../../../lib/setting-level.ts";
 import { OverridesPill, OverridesPopoverBody } from "../overrides-pill.tsx";
 import { OrganizationValueNote } from "../organization-value-note.tsx";
 import { ConfirmModal } from "../../confirm-modal.tsx";
+import { IntegrationOverridesPill } from "../../integration-detail/integration-overrides-pill.tsx";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -207,5 +208,89 @@ describe("the organization's value under a space's own", () => {
     const readOnly = render(<OrganizationValueNote text="Organisation : Lyon" />);
     expect(readOnly).toContain("Organisation : Lyon");
     expect(readOnly).not.toContain(RESET);
+  });
+
+  /** The note after a click on its « Rétablir »: the resets it ran, and its confirmation's props. */
+  function noteAfterClick(consequence?: string) {
+    const resets: string[] = [];
+    let tree: ReactNode = null;
+    let clicked = false;
+    function Probe(): null {
+      tree = OrganizationValueNote({
+        text: "Organisation : Lyon",
+        onReset: (done) => {
+          resets.push("reset");
+          done();
+        },
+        consequence,
+      });
+      if (!clicked) {
+        clicked = true;
+        const reset = findElement(
+          tree,
+          (el) => el.props["data-testid"] === "organization-value-reset",
+        );
+        (reset!.props.onClick as () => void)();
+      }
+      return null;
+    }
+    render(<Probe />);
+    const confirm = findElement<Parameters<typeof ConfirmModal>[0]>(
+      tree,
+      (el) => el.type === ConfirmModal,
+    )?.props;
+    return { resets, confirm };
+  }
+
+  it("resets at once when the reset does nothing beyond the value", () => {
+    const { resets, confirm } = noteAfterClick();
+    expect(resets).toEqual(["reset"]);
+    expect(confirm).toBeUndefined();
+  });
+
+  it("asks first, stating what else the reset does, and resets from the confirmation alone", () => {
+    const { resets, confirm } = noteAfterClick("Les choix seront supprimés.");
+    expect(resets).toEqual([]);
+    expect(confirm).toMatchObject({
+      title: "Rétablir la valeur de l’organisation dans cet espace ?",
+      description: "Les choix seront supprimés.",
+      confirmLabel: "Rétablir",
+    });
+    confirm!.onConfirm();
+    expect(resets).toEqual(["reset"]);
+  });
+});
+
+describe("an integration's governance pill (its default, an agent's pin)", () => {
+  type Pill = Parameters<typeof OverridesPill<string>>[0];
+  function pillProps(value: string | null): Pill {
+    let props: Pill | undefined;
+    function Probe(): null {
+      const tree = IntegrationOverridesPill<string>({
+        overrides: [VENTES],
+        value,
+        none: "Aucune",
+        describe: (own, missing) => `${own} (${missing})`,
+        same: (a, b) => a === b,
+        reset: { pendingIds: null, reset: () => {} },
+        consequence: (organization) => (organization ? null : "levelOverrides.reset"),
+      });
+      props = findElement<Pill>(tree, (el) => el.type === OverridesPill)?.props;
+      return null;
+    }
+    render(<Probe />);
+    return props!;
+  }
+
+  it("names the organization's value, or what a space following none gets", () => {
+    expect(pillProps("prx_eu").organization.label).toBe("prx_eu (Connexion indisponible)");
+    expect(pillProps(null).organization.label).toBe("Aucune");
+  });
+
+  it("names a space's own connection the organization's cannot, and states a consequence by its key", () => {
+    const pill = pillProps(null);
+    expect(pill.format("prx_us")).toBe("prx_us (Connexion de l’espace)");
+    expect(pill.consequence?.(null, "prx_us")).toBe("Rétablir");
+    expect(pillProps("prx_eu").consequence?.("prx_eu", "prx_us")).toBeNull();
   });
 });

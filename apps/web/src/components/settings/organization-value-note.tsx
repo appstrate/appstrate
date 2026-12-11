@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { PackageKind } from "../../hooks/use-org-package-settings";
@@ -11,6 +11,7 @@ import {
   type SettingLevel,
   type SpaceOverride,
 } from "../../lib/setting-level";
+import { ConfirmModal } from "../confirm-modal";
 import { SettingOverridesPill } from "./overrides-pill";
 
 /**
@@ -72,18 +73,23 @@ export function levelNote(
 
 /**
  * Under a setting a space sets itself: the organization's value, then « Rétablir », which does
- * what picking the inherit option does.
+ * what picking the inherit option does (`onReset`, handed what closes its confirmation). With a
+ * `consequence` (what the reset does beyond the value) « Rétablir » asks first.
  */
 export function OrganizationValueNote({
   text,
   onReset,
   disabled,
+  consequence,
 }: {
   text: string;
-  onReset?: () => void;
+  onReset?: (done: () => void) => void;
   disabled?: boolean;
+  consequence?: string | null;
 }) {
   const { t } = useTranslation("settings");
+  const [confirming, setConfirming] = useState(false);
+  const close = () => setConfirming(false);
   return (
     <span data-testid="organization-value-note">
       {text}
@@ -94,11 +100,22 @@ export function OrganizationValueNote({
             type="button"
             className="text-foreground focus-visible:ring-ring desktop-pointer:h-auto inline-flex h-11 items-center rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
             disabled={disabled}
-            onClick={onReset}
+            onClick={() => (consequence ? setConfirming(true) : onReset(() => {}))}
             data-testid="organization-value-reset"
           >
             {t("levelOverrides.reset")}
           </button>
+          {consequence && confirming && (
+            <ConfirmModal
+              open
+              onClose={close}
+              onConfirm={() => onReset(close)}
+              title={t("levelOverrides.resetHereTitle")}
+              description={consequence}
+              confirmLabel={t("levelOverrides.reset")}
+              isPending={disabled}
+            />
+          )}
         </>
       )}
     </span>

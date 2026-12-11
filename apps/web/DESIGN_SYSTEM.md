@@ -440,7 +440,8 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     pill, reset through `…/default/reset`; in a team space the organization's reads « Hérité de
     l’organisation » until edited (no « choisie par l’utilisateur »: the space cannot leave it but
     by its own), and the space's own says « Organisation : X · Rétablir »; a personal space has its
-    own alone.
+    own alone. « Rétablir » (`OrganizationValueNote`) asks first, in a `ConfirmModal`, when the
+    reset does more than restore the organization's value: the same sentence as the pill's.
     The **specific connections per agent** (`PinManagementSection`) are a read-only `DataTable`
     (Agent, Connexions, Mode in words) whose « … » holds the agent's Connexions rows' actions
     (`pinRowActions`, below), a click on the row opening what its menu opens (`openPin`: nothing
@@ -450,7 +451,9 @@ Top to bottom, every detail page (agent, run, schedule, integration, skill):
     « Exactement ces connexions » by default, « Ces connexions, plus celles de l’utilisateur »
     disabled with its reason under the field), then the one sentence saying whom saving affects.
     « Retirer » only opens its `ConfirmModal`, which says what the members and the schedules
-    lose. **The same connections are edited from the agent's Connexions**: for a caller holding
+    lose. In a team space, a space's own pin replacing one of the organization's says it under
+    the agent (« Organisation : X · Rétablir », the default's note), and « Rétablir » takes the
+    place of « Retirer ». **The same connections are edited from the agent's Connexions**: for a caller holding
     `integrations:configure`, the « … » of a row whose integration is active in the space holds
     « Définir des connexions spécifiques » (none yet, and only for an agent active in the space) or
     « Modifier les connexions spécifiques » and « Retirer les connexions spécifiques », which open
