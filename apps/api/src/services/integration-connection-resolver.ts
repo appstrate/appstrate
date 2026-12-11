@@ -30,7 +30,7 @@
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
 
-import { and, eq, or, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import { db } from "@appstrate/db/client";
 import { integrationPins } from "@appstrate/db/schema";
@@ -92,6 +92,7 @@ import {
   type OrgDefaultPick,
 } from "./integration-org-defaults-service.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
+import { adminPinsInForce } from "./admin-pins-in-force.ts";
 
 // ─────────────────────────────────── Types ────────────────────────────────────
 
@@ -149,12 +150,18 @@ export function proxyRequirement(
   };
 }
 
+/** A pin as the cascade reads it: an admin pin in force (`userId` null) or a member's. */
+type ResolverPin = Pick<
+  PinRow,
+  "integrationId" | "userId" | "connectionIds" | "allowAdditionalConnections"
+>;
+
 interface ResolveConnectionsInput {
   requirements: IntegrationRequirement[];
   /** Oldest first, as readiness lists them: the order candidates of equal standing keep. */
   accessibleConnections: ConnectionRow[];
-  /** Admin pins (`userId` null) and the actor's member pins for (space, agent). */
-  pins: PinRow[];
+  /** The admin pins in force (`userId` null) and the actor's member pins for (space, agent). */
+  pins: ResolverPin[];
   launchOverrides?: LaunchOverrides | null;
   /** Per integration; `enforce` makes it the floor (absent an admin pin), else the soft default. */
   orgDefaults?: Record<string, OrgDefaultPick> | null;
@@ -1257,30 +1264,30 @@ export function requirementOf(
   };
 }
 
+/** The admin pin in force for each integration ({@link adminPinsInForce}) and the actor's member pins. */
 async function loadPins(
   spaceId: string,
   packageId: string,
   integrationIds: string[],
   actorUserId: string | null,
-): Promise<PinRow[]> {
+): Promise<ResolverPin[]> {
   if (integrationIds.length === 0) return [];
-  // Load admin pins (userId IS NULL) plus this actor's own member pins.
-  // Other members' pins are filtered out at the SQL layer so the pure
-  // resolver never sees them — pin choices are private per actor.
-  const scopeFilter =
-    actorUserId !== null
-      ? or(isNull(integrationPins.userId), eq(integrationPins.userId, actorUserId))!
-      : isNull(integrationPins.userId);
-  const rows = await db
-    .select()
-    .from(integrationPins)
-    .where(
-      and(
-        eq(integrationPins.spaceId, spaceId),
-        eq(integrationPins.packageId, packageId),
-        inArray(integrationPins.integrationId, integrationIds),
-        scopeFilter,
-      ),
-    );
-  return rows;
+  // Other members' pins are filtered out at the SQL layer: pin choices are private per actor.
+  const [adminPins, memberPins] = await Promise.all([
+    adminPinsInForce(db, spaceId, { packageIds: [packageId], integrationIds }),
+    actorUserId === null
+      ? []
+      : db
+          .select()
+          .from(integrationPins)
+          .where(
+            and(
+              eq(integrationPins.spaceId, spaceId),
+              eq(integrationPins.packageId, packageId),
+              inArray(integrationPins.integrationId, integrationIds),
+              eq(integrationPins.userId, actorUserId),
+            ),
+          ),
+  ]);
+  return [...adminPins.map((pin) => ({ ...pin, userId: null })), ...memberPins];
 }

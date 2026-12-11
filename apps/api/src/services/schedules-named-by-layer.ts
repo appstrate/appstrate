@@ -36,6 +36,7 @@ import { db } from "@appstrate/db/client";
 import {
   integrationOrgDefaults,
   integrationPins,
+  orgIntegrationPins,
   schedules,
   type ScheduleDisabledReason,
 } from "@appstrate/db/schema";
@@ -50,6 +51,7 @@ import { seedPinnedIntegrationManifests } from "./run-pipeline.ts";
 import { disableSchedules } from "./schedules-naming-connection.ts";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { fetchIntegrationManifest } from "./integration-service.ts";
+import { orgPinCovers } from "./admin-pins-in-force.ts";
 
 /** A layer naming `integrationId`'s set in a space: its org default, or a pin on one agent. */
 export type NamingLayer = { spaceId: string; integrationId: string } & (
@@ -116,10 +118,26 @@ function leftUnnamedBesides(layer: NamingLayer): SQL {
   return namedByNoLayer(layer.integrationId, besides(pinOf(layer)), besides(orgDefaultOf(layer)));
 }
 
+/** No org pin of the schedule's agent for `integrationId` covers its space (a team space). */
+function noOrgPinCovering(integrationId: string | SQLWrapper): SQL {
+  return notExists(
+    db
+      .select({ one: sql`1` })
+      .from(orgIntegrationPins)
+      .where(
+        and(
+          eq(orgIntegrationPins.packageId, schedules.packageId),
+          sql`${orgIntegrationPins.integrationId} = ${integrationId}`,
+          orgPinCovers(schedules.spaceId),
+        ),
+      ),
+  );
+}
+
 /**
  * The enabled schedule names no set for `integrationId` (a value, or a column of an outer query):
- * no key of its own, no pin of its agent (the admin's or its member's), no org default; a pin or
- * default matching `besidesPin` / `besidesOrgDefault` aside.
+ * no key of its own, no pin of its agent (the admin's or its member's, the organization's in a team
+ * space), no org default; a pin or default matching `besidesPin` / `besidesOrgDefault` aside.
  */
 function namedByNoLayer(
   integrationId: string | SQLWrapper,
@@ -143,6 +161,7 @@ function namedByNoLayer(
           ),
         ),
     ),
+    noOrgPinCovering(integrationId),
     notExists(
       db
         .select({ one: sql`1` })
@@ -332,7 +351,7 @@ export function withinFloor(selection: readonly string[], floor: readonly string
   return chosen.size < imposed.size && [...chosen].every((id) => imposed.has(id));
 }
 
-/** No admin pin on the schedule's agent and no enforced org default governs `integrationId`. */
+/** No admin pin in force on the schedule's agent and no enforced org default governs `integrationId`. */
 function leftUngoverned(integrationId: string): SQL {
   return and(
     notExists(
@@ -348,6 +367,7 @@ function leftUngoverned(integrationId: string): SQL {
           ),
         ),
     ),
+    noOrgPinCovering(integrationId),
     notExists(
       db
         .select({ one: sql`1` })
@@ -413,11 +433,36 @@ export async function removeNamingLayer<
   return db.transaction(async (tx) => {
     const removed = await remove(tx);
     if (removed.previous === null) return { ...removed, disabledScheduleIds: [] };
-    const mayName = await schedulesLayerMayName(layer, tx);
-    const unnamed = await disableSchedulesLeftUnnamed(tx, layer, mayName, "connection_set_unnamed");
-    const selectingWithin = removed.removedFloor
-      ? await disableSchedulesSelectingWithin(tx, layer, removed.removedFloor)
-      : [];
-    return { ...removed, disabledScheduleIds: [...unnamed, ...selectingWithin] };
+    const disabledScheduleIds = await disableSchedulesOfRemovedLayers(tx, [
+      { layer, removedFloor: removed.removedFloor },
+    ]);
+    return { ...removed, disabledScheduleIds };
   });
+}
+
+/**
+ * The disable of {@link removeNamingLayer} for layers already gone from `tx`: the schedules each
+ * leaves unnamed, and those selecting within the floor it imposed, if any. Returns them, whose jobs
+ * the caller removes once committed.
+ */
+export async function disableSchedulesOfRemovedLayers(
+  tx: Tx,
+  removed: readonly { layer: NamingLayer; removedFloor?: readonly string[] | null }[],
+): Promise<string[]> {
+  const mayName = await schedulesLayersMayName(
+    removed.map(({ layer }) => layer),
+    tx,
+  );
+  const unnamed = await disableSchedulesLeftUnnamedByLayers(
+    tx,
+    removed.map(({ layer }, i) => ({ layer, scheduleIds: mayName[i]! })),
+    "connection_set_unnamed",
+  );
+  const selectingWithin: string[] = [];
+  for (const { layer, removedFloor } of removed) {
+    if (removedFloor) {
+      selectingWithin.push(...(await disableSchedulesSelectingWithin(tx, layer, removedFloor)));
+    }
+  }
+  return [...unnamed, ...selectingWithin];
 }

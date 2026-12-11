@@ -774,6 +774,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Block tools of the integration in every space of the organization",
   },
   {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}",
+    jsonSchema: toJsonSchema(setPinSchema),
+    description: "Upsert the organization's admin pin of an agent",
+  },
+  {
     method: "POST",
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets",
     jsonSchema: toJsonSchema(scopeSetCreateSchema),

@@ -151,6 +151,11 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "IntegrationPin",
   },
   {
+    specSchemaName: "OrgIntegrationPin",
+    sharedTypeName: "OrgIntegrationPin",
+    description: "OrgIntegrationPin",
+  },
+  {
     specSchemaName: "ReachAccess",
     sharedTypeName: "ReachAccessWire",
     description: "ReachAccess ↔ ReachAccessWire (package, OAuth client and connection access)",

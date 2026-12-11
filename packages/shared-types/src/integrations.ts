@@ -283,8 +283,39 @@ export interface IntegrationPin {
   allow_additional_connections: boolean;
   /** Whether the pin's agent is active in the space; a pin of an inactive agent still stands. */
   agent_active: boolean;
+  /** Where the pin is stored: the space's own row, or the organization's a team space inherits. */
+  level: "space" | "organization";
   createdAt: string;
   updatedAt: string;
+}
+
+/** A space whose own admin pin replaces the organization's for an agent. */
+export interface OrgIntegrationPinOverride {
+  id: string;
+  name: string;
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+  /** The caller may delete the space's pin, returning the space to the organization's. */
+  can_reset: boolean;
+}
+
+/** The organization's admin pin of an agent for an integration (`org_integration_pins`). */
+export interface OrgIntegrationPin {
+  agent_package_id: string;
+  integration_package_id: string;
+  connection_ids: string[];
+  allow_additional_connections: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A connection an organization pin may name: of the organization, shared with every team space. */
+export interface OrgPinnableConnection {
+  id: string;
+  label: string;
+  auth_key: string;
+  owner_name: string | null;
+  needs_reconnection: boolean;
 }
 
 /**

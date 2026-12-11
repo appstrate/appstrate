@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's view of the OAuth clients (every client, its default) and the
- * organization's tool policy, holding in every space; handlers shared with `routes/integrations.ts`.
+ * The organization's view of the OAuth clients (every client, its default), the organization's
+ * tool policy and its admin pins, holding in every (team) space; handlers shared with
+ * `routes/integrations.ts`.
  */
 
 import { Hono, type Context } from "hono";
@@ -13,11 +14,20 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
-import { requirePermission } from "../middleware/require-permission.ts";
+import { requireAnyCeiling, requirePermission } from "../middleware/require-permission.ts";
+import { notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
 import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
+import { removeScheduleJobs } from "../services/scheduler.ts";
+import { pinAuditResourceId } from "../services/integration-pins-service.ts";
+import {
+  deleteOrgIntegrationPin,
+  listOrgIntegrationPins,
+  upsertOrgIntegrationPin,
+} from "../services/org-integration-pins-service.ts";
+import { loadConfigurable } from "./org-packages.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -29,6 +39,7 @@ import {
   clientCaller,
   oauthClientListHandlers,
   setOrgDefaultClientSchema,
+  setPinSchema,
   toolPolicyHandlers,
   toolPolicyWriteGuards,
 } from "./integrations.ts";
@@ -167,5 +178,83 @@ export function createOrgIntegrationsRouter() {
   router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, toolPolicy.revoke);
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
+
+  const pinsPath = "/:scope{@[^/]+}/:name/pins";
+  const pinPath = `${pinsPath}/:agentPackageId{@[^/]+/[^/]+}`;
+  // Read as `GET /api/org-packages/…/settings` reads: the spaces named are those the caller sees.
+  router.get(pinsPath, requireAnyCeiling(["integrations:read"]), async (c) => {
+    const { orgId } = getOrgScope(c);
+    const integration = await loadConfigurable(c, packageIdOf(c));
+    if (integration.type !== "integration") {
+      throw notFound(`Integration '${integration.id}' not found`);
+    }
+    const agentPackageId = c.req.query("agent_package_id");
+    return c.json(
+      await listOrgIntegrationPins(
+        orgId,
+        integration.id,
+        integration.visibleSpaces,
+        agentPackageId || undefined,
+      ),
+    );
+  });
+  router.put(pinPath, configure, orgWide, async (c) => {
+    const { orgId } = getOrgScope(c);
+    const integrationId = packageIdOf(c);
+    const agentPackageId = c.req.param("agentPackageId")!;
+    await loadManifestOrThrow({ orgId }, integrationId);
+    const body = await readJsonBody(c, setPinSchema);
+    const { previous, pin, memberPinsCleared } = await upsertOrgIntegrationPin(
+      orgId,
+      agentPackageId,
+      integrationId,
+      {
+        connectionIds: body.connection_ids,
+        allowAdditionalConnections: body.allow_additional_connections,
+      },
+    );
+    await recordAuditFromContext(c, {
+      action: "integration.pin.upserted",
+      resourceType: "integration_pin",
+      resourceId: pinAuditResourceId(agentPackageId, integrationId),
+      before: previous,
+      after: {
+        level: "organization",
+        connectionIds: pin.connection_ids,
+        allowAdditionalConnections: pin.allow_additional_connections,
+        memberPinsCleared,
+      },
+    });
+    return c.json({ ...pin, member_pins_cleared: memberPinsCleared.length });
+  });
+  router.delete(pinPath, configure, orgWide, async (c) => {
+    const { orgId } = getOrgScope(c);
+    const integrationId = packageIdOf(c);
+    const agentPackageId = c.req.param("agentPackageId")!;
+    await loadManifestOrThrow({ orgId }, integrationId);
+    const { previous, memberPinsCleared, disabledScheduleIds } = await deleteOrgIntegrationPin(
+      orgId,
+      agentPackageId,
+      integrationId,
+    );
+    await removeScheduleJobs(disabledScheduleIds);
+    if (previous) {
+      await recordAuditFromContext(c, {
+        action: "integration.pin.deleted",
+        resourceType: "integration_pin",
+        resourceId: pinAuditResourceId(agentPackageId, integrationId),
+        before: previous,
+        after: {
+          level: "organization",
+          memberPinsCleared,
+          ...(disabledScheduleIds.length > 0 ? { disabledScheduleIds } : {}),
+        },
+      });
+    }
+    return c.json({
+      member_pins_cleared: memberPinsCleared.length,
+      schedules_disabled_count: disabledScheduleIds.length,
+    });
+  });
   return router;
 }

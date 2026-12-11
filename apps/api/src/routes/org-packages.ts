@@ -143,7 +143,7 @@ async function wire(
  * to exist. `visibleSpaces`: the spaces where the caller holds that read, the only ones an answer
  * may name, each with whether the caller configures the type there (`canReset`).
  */
-async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
+export async function loadConfigurable(c: Context<AppEnv>, packageId: string) {
   const [home, accessible] = await Promise.all([
     resolvePackageHome(c, packageId),
     packageAccessSpaces(c),

@@ -6,9 +6,17 @@ import {
 } from "@appstrate/core/sidecar-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import {
+  agentPackageIdParam,
   approveTools409,
   approveToolsRequestBody,
   authKeyParam,
+  connectionIdSetJsonSchema,
+  connectionSetRefusals,
+  floorRemovalEffect,
+  memberPinPurgeRule,
+  namingLayerRemovalEffect,
+  schedulesDisabledCountSchema,
+  setPinRequestBody,
   blockTools409,
   blockToolsRequestBody,
   integrationClientsListSchema,
@@ -52,6 +60,24 @@ const scopeSetConflict = {
     "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
   },
 } as const;
+
+const problem = (description: string) => ({
+  description,
+  headers: STD_RESPONSE_HEADERS,
+  content: {
+    "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
+  },
+});
+
+const memberPinsClearedSchema = {
+  type: "integer",
+  minimum: 0,
+  description:
+    "How many member pins the write deleted across the spaces where the pin is or was in force; the audit names each (`memberPinsCleared`, with its `spaceId`).",
+} as const;
+
+const ORG_PIN_SCOPE =
+  "The organization's pin is in force in every team space holding no admin pin of its own for the agent and integration, and never in a personal space; a space returns to it by deleting its own pin (`DELETE /api/integrations/{packageId}/pins/{agentPackageId}`).";
 
 const jsonBody = (schema: object) => ({
   required: true,
@@ -340,6 +366,170 @@ export const orgIntegrationsPaths = {
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
         "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/pins": {
+    get: {
+      operationId: "listOrgIntegrationPins",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "List the organization's admin pins of an integration",
+      description:
+        `${ORG_PIN_SCOPE} Each pin lists in \`overrides\` the team spaces the caller sees (with \`integrations:read\`) whose own admin pin replaces it, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections a pin may name: of the organization, of this integration, shared with every team space (\`all_team_spaces\`). ` +
+        "Readable with `integrations:read` in a space where the integration is readable, as the organization's settings of a package are.",
+      parameters: [
+        ...packageParams,
+        {
+          name: "agent_package_id",
+          in: "query",
+          required: false,
+          description: "Only the pin of this agent.",
+          schema: { type: "string" },
+        },
+      ],
+      responses: {
+        "200": {
+          description: "The organization's pins and the connections they may name",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["pins", "connections"],
+                properties: {
+                  pins: {
+                    type: "array",
+                    items: {
+                      allOf: [
+                        { $ref: "#/components/schemas/OrgIntegrationPin" },
+                        {
+                          type: "object",
+                          required: ["overrides"],
+                          properties: {
+                            overrides: {
+                              type: "array",
+                              items: {
+                                type: "object",
+                                required: [
+                                  "id",
+                                  "name",
+                                  "connection_ids",
+                                  "allow_additional_connections",
+                                  "can_reset",
+                                ],
+                                properties: {
+                                  id: { type: "string" },
+                                  name: { type: "string" },
+                                  connection_ids: connectionIdSetJsonSchema,
+                                  allow_additional_connections: { type: "boolean" },
+                                  can_reset: { type: "boolean" },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  connections: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["id", "label", "auth_key", "owner_name", "needs_reconnection"],
+                      properties: {
+                        id: { type: "string", format: "uuid" },
+                        label: { type: "string" },
+                        auth_key: { type: "string" },
+                        owner_name: { type: ["string", "null"] },
+                        needs_reconnection: { type: "boolean" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}": {
+    put: {
+      operationId: "upsertOrgIntegrationPin",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Pin a set of connections to an agent for every team space",
+      description:
+        `${ORG_PIN_SCOPE} Each connection must be of the organization, of this integration, shared with every team space (\`all_team_spaces\`), and serve each team space where the pin comes in force and the agent is active. ` +
+        `In each space where it is in force, the write has the effect of the space's own pin write there: ${memberPinPurgeRule} ` +
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams, agentPackageIdParam],
+      requestBody: setPinRequestBody,
+      responses: {
+        "200": {
+          description: "Pinned",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                allOf: [
+                  { $ref: "#/components/schemas/OrgIntegrationPin" },
+                  {
+                    type: "object",
+                    required: ["member_pins_cleared"],
+                    properties: { member_pins_cleared: memberPinsClearedSchema },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        "400": {
+          $ref: "#/components/responses/ValidationError",
+          description: `Refused: ${connectionSetRefusals}, or \`allow_additional_connections: true\` with \`connection_ids: []\`.`,
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": {
+          $ref: "#/components/responses/NotFound",
+          description:
+            "The integration or the agent is not of the organization, or a connection id is unknown, of another integration, not shared with every team space, or does not serve a team space where the pin comes in force — one answer for all.",
+        },
+        "409": problem(
+          "`connection_additions_conflict`: `allow_additional_connections: true` while a team space where the pin comes in force, and where the agent is active, enforces a default connection set for this integration.",
+        ),
+      },
+    },
+    delete: {
+      operationId: "deleteOrgIntegrationPin",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Remove the organization's admin pin of an agent",
+      description:
+        `In each team space where it was in force, the removal has the effect of removing the space's own admin pin there: the member pins it masked are deleted by the rule stated on \`upsertIntegrationPin\`, and ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
+      parameters: [...packageParams, agentPackageIdParam],
+      responses: {
+        "200": {
+          description: "Pin removed, or there was none",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["member_pins_cleared", "schedules_disabled_count"],
+                properties: {
+                  member_pins_cleared: memberPinsClearedSchema,
+                  schedules_disabled_count: schedulesDisabledCountSchema,
+                },
+              },
+            },
+          },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

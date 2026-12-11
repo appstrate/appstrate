@@ -26,7 +26,6 @@ import {
   integrationPins,
   packages,
 } from "@appstrate/db/schema";
-import type { IntegrationPinRow as PinRow } from "@appstrate/db/schema";
 import type {
   AccessibleIntegrationConnection,
   ConsumingAgentSummary,
@@ -79,6 +78,7 @@ import type {
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
 import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
+import { adminPinInForce, adminPinsInForce, type AdminPinInForce } from "./admin-pins-in-force.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
@@ -157,47 +157,55 @@ export function adminPinAudit(pin: PinSummary): PinState {
   };
 }
 
-function toPinSummary(pin: PinRow, agentActive: boolean): PinSummary {
+function toPinSummary(pin: AdminPinInForce, agentActive: boolean): PinSummary {
   return {
     agent_package_id: pin.packageId,
     integration_package_id: pin.integrationId,
     connection_ids: pin.connectionIds,
     allow_additional_connections: pin.allowAdditionalConnections,
     agent_active: agentActive,
+    level: pin.level,
     createdAt: pin.createdAt.toISOString(),
     updatedAt: pin.updatedAt.toISOString(),
   };
 }
 
+/** Of `agentPackageIds`, those active in the scope's space ({@link activePackagesFilter}). */
+async function agentsActiveHere(
+  executor: DbOrTx,
+  scope: SpaceScope,
+  agentPackageIds: readonly string[],
+): Promise<Set<string>> {
+  if (agentPackageIds.length === 0) return new Set();
+  const rows = await executor
+    .select({ id: packages.id })
+    .from(packages)
+    .where(
+      and(
+        inArray(packages.id, [...agentPackageIds]),
+        activePackagesFilter(scope, "agent", scope.spaceId),
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
+}
+
 /**
- * List every admin pin governing a (space, integration), each with whether its agent is ACTIVE
- * here ({@link activePackagesFilter}, as {@link listOpenAdminPinAgents} asks it): a pin of an agent
- * that runs nowhere still stands, and still names its connections. Used by the admin UI to render
- * the per-agent pin section + by the runtime resolver via the dedicated `loadPins` helper (private
- * to the resolver, see integration-connection-resolver.ts).
+ * List every admin pin in force for a (space, integration) ({@link adminPinsInForce}), the space's
+ * own and those it inherits from the organization (`level`), each with whether its agent is ACTIVE
+ * here, as {@link listOpenAdminPinAgents} asks it: a pin of an agent that runs nowhere still stands,
+ * and still names its connections.
  */
 export async function listIntegrationPins(
   scope: SpaceScope,
   integrationId: string,
 ): Promise<PinSummary[]> {
-  const agentActive = activePackagesFilter(scope, "agent", scope.spaceId);
-  const rows = await db
-    .select({
-      pin: integrationPins,
-      // No package row (left join): every conjunct is NULL, so not active.
-      agentActive: sql<boolean>`coalesce((${agentActive}), false)`.mapWith(Boolean),
-    })
-    .from(integrationPins)
-    .leftJoin(packages, eq(packages.id, integrationPins.packageId))
-    .where(
-      and(
-        eq(integrationPins.spaceId, scope.spaceId),
-        eq(integrationPins.integrationId, integrationId),
-        isNull(integrationPins.userId),
-      ),
-    )
-    .orderBy(integrationPins.packageId);
-  return rows.map((row) => toPinSummary(row.pin, row.agentActive));
+  const pins = await adminPinsInForce(db, scope.spaceId, { integrationIds: [integrationId] });
+  const active = await agentsActiveHere(
+    db,
+    scope,
+    pins.map((pin) => pin.packageId),
+  );
+  return pins.map((pin) => toPinSummary(pin, active.has(pin.packageId)));
 }
 
 /**
@@ -351,7 +359,7 @@ export async function purgeMemberPins(
 }
 
 /**
- * The agents, active in the space, whose admin pin of `integrationId` is open to additions — the
+ * The agents, active in the space, whose admin pin in force of `integrationId` is open to additions — the
  * pins an enforced default would contradict. An inactive agent runs nowhere (the resolver closes
  * its additions under an enforced default anyway), so it is no conflict. On `tx`: the caller holds
  * {@link lockIntegrationGovernance}.
@@ -361,21 +369,15 @@ export async function listOpenAdminPinAgents(
   scope: SpaceScope,
   integrationId: string,
 ): Promise<string[]> {
-  const rows = await tx
-    .select({ agentPackageId: integrationPins.packageId })
-    .from(integrationPins)
-    .innerJoin(packages, eq(packages.id, integrationPins.packageId))
-    .where(
-      and(
-        eq(integrationPins.spaceId, scope.spaceId),
-        eq(integrationPins.integrationId, integrationId),
-        isNull(integrationPins.userId),
-        eq(integrationPins.allowAdditionalConnections, true),
-        activePackagesFilter(scope, "agent", scope.spaceId),
-      ),
-    )
-    .orderBy(integrationPins.packageId);
-  return rows.map((row) => row.agentPackageId);
+  const open = (
+    await adminPinsInForce(tx, scope.spaceId, { integrationIds: [integrationId] })
+  ).filter((pin) => pin.allowAdditionalConnections);
+  const active = await agentsActiveHere(
+    tx,
+    scope,
+    open.map((pin) => pin.packageId),
+  );
+  return open.map((pin) => pin.packageId).filter((id) => active.has(id));
 }
 
 /**
@@ -498,6 +500,7 @@ async function upsertPin(args: {
         ) as boolean,
         // A write requires the agent active here (`assertAgentActiveHere`).
         agent_active: true,
+        level: "space",
         createdAt: (
           integrationPins.createdAt.mapFromDriverValue(row!.created_at) as Date
         ).toISOString(),
@@ -531,7 +534,7 @@ async function assertNoEnforcedDefault(
  * A member pin is written only where it binds: 409 `connection_additions_blocked` under a governance
  * that admits no addition (an admin pin closed to additions, an enforced org default, or an open pin
  * under one — `!additionsOpen`), where it would only be masked; 409 `connection_set_too_large` under
- * an open admin pin when the floor plus the selection exceeds {@link MAX_CONNECTIONS_PER_INTEGRATION}.
+ * an open admin pin in force (the space's or the organization's) when the floor plus the selection exceeds {@link MAX_CONNECTIONS_PER_INTEGRATION}.
  * Ungoverned, anything goes. Read on `tx`, behind {@link lockIntegrationGovernance}.
  */
 async function assertMemberPinBinds(
@@ -541,14 +544,7 @@ async function assertMemberPinBinds(
   integrationId: string,
   connectionIds: readonly string[],
 ): Promise<void> {
-  const [adminPin] = await tx
-    .select({
-      connectionIds: integrationPins.connectionIds,
-      allowAdditionalConnections: integrationPins.allowAdditionalConnections,
-    })
-    .from(integrationPins)
-    .where(pinKey(scope, agentPackageId, integrationId, null))
-    .limit(1);
+  const adminPin = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
   const enforced = await isDefaultEnforced(tx, scope, integrationId);
   if (!adminPin && !enforced) return;
   if (!additionsOpen(adminPin?.allowAdditionalConnections ?? false, enforced)) {
@@ -573,9 +569,22 @@ async function assertMemberPinBinds(
 }
 
 /**
+ * 409 `connection_additions_conflict`: the organization's open pin would come in force in a space
+ * enforcing a default, which is always closed.
+ */
+function inheritedPinConflict(agentPackageId: string, integrationId: string) {
+  return conflict(
+    "connection_additions_conflict",
+    `The organization's pin of '${agentPackageId}' lets members add connections to '${integrationId}', and this space enforces a default connection set for it: an enforced default is always closed. Stop enforcing the default first.`,
+  );
+}
+
+/**
  * Delete one pin row — the admin pin for `userId: null`, else that member's — and disable the
  * schedules that leaves unnamed ({@link removeNamingLayer}); `previous` is the state it held, `null`
- * when there was none. Either takes {@link lockIntegrationGovernance} first: a schedule write
+ * when there was none. In a team space where the organization pins the agent, deleting the admin pin
+ * returns the space to the organization's: its member pins are purged as a write replacing the floor
+ * purges them ({@link purgeMemberPins}), and the schedules it names stay named. Either takes {@link lockIntegrationGovernance} first: a schedule write
  * relying on the pin re-checks it behind the same lock. An admin pin delete purges the member pins
  * it masked ({@link purgeMemberPins}) before the schedules are judged — a schedule that relied on
  * one is disabled as unnamed with the rest — and removes its floor, so the schedules of the agent
@@ -604,9 +613,24 @@ export async function deletePin(
           allowAdditionalConnections: integrationPins.allowAdditionalConnections,
         });
       if (!row || userId !== null) return { previous: row ?? null, memberPinsCleared: [] };
+      const enforced = await isDefaultEnforced(tx, scope, integrationId);
+      const inherited = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
+      if (inherited) {
+        // The organization's pin takes over: a replacement of the floor, purged as a write is.
+        if (inherited.allowAdditionalConnections && enforced) {
+          throw inheritedPinConflict(agentPackageId, integrationId);
+        }
+        const closedBeforeOrAfter =
+          !row.allowAdditionalConnections || !inherited.allowAdditionalConnections;
+        return {
+          previous: row,
+          memberPinsCleared: closedBeforeOrAfter
+            ? await purgeMemberPins(tx, scope, integrationId, agentPackageId)
+            : [],
+        };
+      }
       // Open and ungoverned after: only those strictly narrowing the floor go.
-      const keepsAdditions =
-        row.allowAdditionalConnections && !(await isDefaultEnforced(tx, scope, integrationId));
+      const keepsAdditions = row.allowAdditionalConnections && !enforced;
       return {
         previous: row,
         memberPinsCleared: await purgeMemberPins(

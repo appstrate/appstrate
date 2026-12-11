@@ -245,7 +245,7 @@ const orgDefaultConnectionIdSetJsonSchema = {
 } as const;
 
 /** How many schedules a governance write or removal disabled. */
-const schedulesDisabledCountSchema = {
+export const schedulesDisabledCountSchema = {
   type: "integer",
   minimum: 0,
   description:
@@ -264,11 +264,42 @@ export const namingLayerRemovalEffect =
   "The removal's transaction disables (`disabled_reason: connection_set_unnamed`) every enabled schedule it could name a set for — of its space; for a pin, on its agent; for a member pin, of that member — whose fired version uses this integration (declared, not inert) and whose set nothing names afterwards: no `connection_overrides` key, admin pin, pin of its actor or org default, however many connections its actor holds. Their jobs are removed once it commits.";
 
 /** The schedules removing an imposed floor disables, beyond {@link namingLayerRemovalEffect}. */
-const floorRemovalEffect =
+export const floorRemovalEffect =
   "Removing a floor (an admin pin, an enforced default, or that enforcement) also disables (`disabled_reason: connection_set_unnamed`), in the same transaction, every enabled schedule it governed — for a pin, on its agent; for an enforced default, on every agent of the space no admin pin governs for this integration — that nothing governs afterwards and whose `connection_overrides` set for this integration strictly narrows the removed floor — names only connections of it, and fewer than it holds (`[]` included; ids compared case-insensitively, repeats counted once): under the floor it added nothing, ungoverned it would bind fewer connections, or none. A set naming the whole floor (in any order) binds the same either way; it, a set naming another connection, and a schedule with no key for this integration keep their meaning and are left alone.";
 
+/** The body of an admin pin write, the space's or the organization's. */
+export const setPinRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["connection_ids"],
+        properties: {
+          connection_ids: {
+            ...connectionIdSetJsonSchema,
+            description:
+              "The WHOLE pinned set, in the order the run binds it — this write replaces it; `[]` pins none (see the set schema). Each connection must belong to this integration and be shared, by the member who owns it, wherever the pin binds (see the operation).",
+          },
+          allow_additional_connections: {
+            type: "boolean",
+            default: false,
+            description:
+              "Whether the run's selection may add to the pinned set. The write replaces it too: absent is `false`, whatever was stored. Refused over `[]` (an empty floor imposes nothing to add to), and while a space where the pin binds enforces a default for this integration (an enforced default is always closed).",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** What deleting a team space's own admin pin does where the organization pins the agent. */
+const inheritedPinReturn =
+  "In a team space where the organization pins the agent for this integration, the space returns to that pin instead: it is a replacement of the floor, so the member pins are deleted when either pin is closed and kept when both are open, and the schedules it names stay enabled; refused with 409 when the organization's pin is open and the space enforces a default.";
+
 /** The member pins a governance write or removal deletes — stated in full on `upsertIntegrationPin` only. */
-const memberPinPurgeRule =
+export const memberPinPurgeRule =
   "A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
 
 /** The pointer the other governance operations carry to {@link memberPinPurgeRule}. */
@@ -3252,6 +3283,8 @@ export const integrationsPaths = {
       operationId: "listIntegrationPins",
       tags: ["Integrations"],
       summary: "List admin pins for this integration in this space",
+      description:
+        "The admin pin in force for each agent: the space's own (`level: space`), else, in a team space, the organization's it inherits (`level: organization`, set on `PUT /api/org-integrations/{scope}/{name}/pins/{agentPackageId}`). A personal space inherits none.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3345,31 +3378,7 @@ export const integrationsPaths = {
         packageIdParam,
         agentPackageIdParam,
       ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              required: ["connection_ids"],
-              properties: {
-                connection_ids: {
-                  ...connectionIdSetJsonSchema,
-                  description:
-                    "The WHOLE pinned set, in the order the run binds it — this write replaces it; `[]` pins none (see the set schema). Each connection must belong to this integration, reach this space and be shared into it by the member who owns it.",
-                },
-                allow_additional_connections: {
-                  type: "boolean",
-                  default: false,
-                  description:
-                    "Whether the run's selection may add to the pinned set. The write replaces it too: absent is `false`, whatever was stored. Refused over `[]` (an empty floor imposes nothing to add to), and while the space enforces a default for this integration (an enforced default is always closed).",
-                },
-              },
-              additionalProperties: false,
-            },
-          },
-        },
-      },
+      requestBody: setPinRequestBody,
       responses: {
         "200": {
           description: "Pinned",
@@ -3404,7 +3413,7 @@ export const integrationsPaths = {
       operationId: "deleteIntegrationPin",
       tags: ["Integrations"],
       summary: "Remove an admin pin (admin)",
-      description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect}`,
+      description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedPinReturn}`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -3418,6 +3427,16 @@ export const integrationsPaths = {
           content: { "application/json": { schema: namingLayerRemovalSchema } },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
+        "409": {
+          description:
+            "`connection_additions_conflict`: the organization's pin that would come in force is open while the space enforces a default connection set for this integration.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/problem+json": {
+              schema: { $ref: "#/components/schemas/ProblemDetail" },
+            },
+          },
+        },
       },
     },
   },
