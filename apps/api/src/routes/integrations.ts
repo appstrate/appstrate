@@ -630,7 +630,6 @@ async function reconnectReach(
     (await reconnectClientNeeds(db, scope, target!.id)) ?? {
       spaceIds: [scope.spaceId],
       orgLevel: null,
-      currentClientRef: null,
     }
   );
 }

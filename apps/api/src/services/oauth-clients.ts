@@ -2158,7 +2158,7 @@ export async function listIntegrationClients(
   const all = await loadScopeClients(scope, packageId, authKey, "all", db);
   const listed = reconnect
     ? (await clientsReachingEvery(all, reconnect.spaceIds)).filter((c) =>
-        meetsReconnectTeamAxis(reconnect, { id: c.id, allTeamSpaces: c.access.allTeamSpaces }),
+        meetsReconnectTeamAxis(reconnect, c.access),
       )
     : all;
   const manual = all.filter((c) => !c.autoProvisioned);

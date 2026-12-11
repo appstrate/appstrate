@@ -979,7 +979,7 @@
   "detail.draftReadOnly": "No published version: you are reading the author's work in progress. It cannot be run until a version is published.",
   "error.draftNotWritable": "The draft is the author's working copy: only someone who can edit this package may run it. Run the latest published version instead.",
   "error.connectionLabelTaken": "Another connection of this integration already has this name: the agent addresses each connection by name, pick another one.",
-  "error.connectionPinned": "A connection involved is named by an admin pin or the space default: remove it from there first.",
+  "error.connectionPinned": "A connection involved is named by an admin pin or a default, of the space or the organization: remove it from there first.",
   "error.connectionOwnerWithoutAccess": "This connection's owner no longer has access to the space, so it cannot be shared.",
   "error.endUserConnectionNotShareable": "An end user's connection cannot be shared with the space.",
   "error.pinnedConnectionUnavailable": "A pinned or default connection is no longer reachable (deleted or unshared): pick another one, or ask an admin to fix the pin or the space default.",

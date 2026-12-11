@@ -315,13 +315,20 @@ function assertDelegatedReconnect(
   }
 }
 
-/** The client minting or carrying the connection does not reach a space it would be minted, shared or used in. */
-function clientReachTooNarrow(clientRef: string, spaceIds: readonly string[]): ApiError {
+/**
+ * The client minting or carrying the connection does not reach a space it would be minted, shared
+ * or used in (`spaceIds`), or, with none, every team space to come that `unreached` names.
+ */
+function clientReachTooNarrow(
+  clientRef: string,
+  spaceIds: readonly string[],
+  unreached = "every space named (space_ids)",
+): ApiError {
   return new ApiError({
     status: 409,
     code: "client_reach_too_narrow",
     title: "OAuth Client Reach Too Narrow",
-    detail: `OAuth client '${clientRef}' does not reach every space named (space_ids): widen the client's access first, or use another client.`,
+    detail: `OAuth client '${clientRef}' does not reach ${unreached}: widen the client's access first, or use another client.`,
     extensions: { space_ids: [...spaceIds] },
   });
 }
@@ -1237,10 +1244,20 @@ export async function assertClientReaches(
   clientRef: string | null | undefined,
   spaceIds: readonly string[],
 ): Promise<void> {
-  if (!ownClientRef(clientRef) || spaceIds.length === 0) return;
-  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
-  const outside = [...new Set(spaceIds)].filter((id) => !reached.includes(id));
+  if (!ownClientRef(clientRef)) return;
+  const outside = await spacesOutsideReach(executor, clientRef, spaceIds);
   if (outside.length > 0) throw clientReachTooNarrow(clientRef, outside);
+}
+
+/** The spaces of `spaceIds` the org's client `clientRef` does not reach. */
+async function spacesOutsideReach(
+  executor: DbOrTx,
+  clientRef: string,
+  spaceIds: readonly string[],
+): Promise<string[]> {
+  if (spaceIds.length === 0) return [];
+  const reached = (await spacesClientsReach(executor, [clientRef], spaceIds)).get(clientRef) ?? [];
+  return [...new Set(spaceIds)].filter((id) => !reached.includes(id));
 }
 
 /** A connection a reconnect re-stamps, as {@link assertReconnectClient} judges it. */
@@ -1281,8 +1298,6 @@ export interface ReconnectClientNeeds {
   spaceIds: string[];
   /** The organization layer naming the connection, which then needs a client on the team axis. */
   orgLevel: ConnectionLock | null;
-  /** The connection's current client, which the team axis rule lets through unchanged. */
-  currentClientRef: string | null;
 }
 
 async function needsOf(
@@ -1293,7 +1308,6 @@ async function needsOf(
   return {
     spaceIds: [spaceId, ...(await spacesConnectionIsUsedIn(executor, row))],
     orgLevel: await orgLevelNaming(executor, row),
-    currentClientRef: row.clientRef,
   };
 }
 
@@ -1310,43 +1324,60 @@ export async function reconnectClientNeeds(
 /**
  * The team axis rule of {@link ReconnectClientNeeds} for a client of the org: while the
  * organization level names the connection, it must stay shared into every team space
- * (`sharedIntoEveryTeamSpace`, `connection-reach.ts`), so a new client needs `all_team_spaces`.
+ * (`sharedIntoEveryTeamSpace`, `connection-reach.ts`), future ones included, so its client needs
+ * `all_team_spaces`.
  */
 export function meetsReconnectTeamAxis(
   needs: ReconnectClientNeeds,
-  client: { id: string; allTeamSpaces: boolean },
+  client: { allTeamSpaces: boolean },
 ): boolean {
-  return !needs.orgLevel || client.allTeamSpaces || client.id === needs.currentClientRef;
+  return !needs.orgLevel || client.allTeamSpaces;
 }
 
 /**
- * Refuse a reconnect of `row` from `spaceId` through `clientRef` failing its
- * {@link ReconnectClientNeeds}: 409 `client_reach_too_narrow`, or 409 `connection_pinned` for the
- * team axis rule. A ref naming none of the org's own clients is bounded by neither.
+ * The 409 `client_reach_too_narrow` a reconnect through `clientRef` failing `needs` answers: the
+ * spaces it does not reach, or, for the team axis rule, none; `null` when it meets them. A ref
+ * naming none of the org's own clients is bounded by neither.
  */
+async function reconnectRefusal(
+  executor: DbOrTx,
+  orgId: string,
+  needs: ReconnectClientNeeds,
+  clientRef: string | null | undefined,
+): Promise<ApiError | null> {
+  if (!ownClientRef(clientRef)) return null;
+  const outside = await spacesOutsideReach(executor, clientRef, needs.spaceIds);
+  if (outside.length > 0) return clientReachTooNarrow(clientRef, outside);
+  if (!needs.orgLevel) return null;
+  const [client] = await executor
+    .select({ allTeamSpaces: integrationOauthClients.allTeamSpaces })
+    .from(integrationOauthClients)
+    .where(clientInOrg(orgId, clientRef))
+    .limit(1);
+  if (!client || meetsReconnectTeamAxis(needs, client)) return null;
+  const naming =
+    needs.orgLevel === "admin_pin" ? "an organization pin" : "the organization's default";
+  return clientReachTooNarrow(
+    clientRef,
+    [],
+    `every team space, future ones included, which ${naming} naming the connection requires`,
+  );
+}
+
+/** Refuse a reconnect of `row` from `spaceId` through `clientRef` with its {@link reconnectRefusal}. */
 async function assertReconnectClient(
   executor: DbOrTx,
   row: ReconnectedConnection,
   spaceId: string,
   clientRef: string | null | undefined,
 ): Promise<void> {
-  const needs = await needsOf(executor, spaceId, row);
-  await assertClientReaches(executor, clientRef, needs.spaceIds);
-  if (!needs.orgLevel || !ownClientRef(clientRef)) return;
-  const [client] = await executor
-    .select({
-      id: integrationOauthClients.id,
-      allTeamSpaces: integrationOauthClients.allTeamSpaces,
-    })
-    .from(integrationOauthClients)
-    .where(clientInOrg(row.orgId, clientRef))
-    .limit(1);
-  if (client && !meetsReconnectTeamAxis(needs, client)) {
-    throw connectionPinned(
-      `Connection cannot be reconnected through OAuth client '${clientRef}', which is not shared with every team space,`,
-      needs.orgLevel,
-    );
-  }
+  const refusal = await reconnectRefusal(
+    executor,
+    row.orgId,
+    await needsOf(executor, spaceId, row),
+    clientRef,
+  );
+  if (refusal) throw refusal;
 }
 
 /**
@@ -1360,6 +1391,24 @@ export async function assertReconnectClientReach(
 ): Promise<void> {
   const row = await loadReconnectedConnection(db, scope, connectionId);
   if (row) await assertReconnectClient(db, row, scope.spaceId, clientRef);
+}
+
+/**
+ * For a reconnect of `connectionId` without a client choice, whose default client is `defaultRef`:
+ * the connection's current client of the org when the default would be refused
+ * ({@link reconnectRefusal}) and the current one would not, so a caller who may not choose a client
+ * keeps one; `null` otherwise.
+ */
+export async function reconnectKeepsCurrentClient(
+  scope: SpaceScope,
+  connectionId: string,
+  defaultRef: string | null,
+): Promise<string | null> {
+  const row = await loadReconnectedConnection(db, scope, connectionId);
+  if (!row || !ownClientRef(row.clientRef) || row.clientRef === defaultRef) return null;
+  const needs = await needsOf(db, scope.spaceId, row);
+  if (!(await reconnectRefusal(db, row.orgId, needs, defaultRef))) return null;
+  return (await reconnectRefusal(db, row.orgId, needs, row.clientRef)) ? null : row.clientRef;
 }
 
 /** A connection row as {@link spacesConnectionsAreUsedIn} reads it. */
@@ -2638,7 +2687,7 @@ export async function assertUnpinnedWhereLeaving(
 ): Promise<void> {
   if (leaving.length === 0) return;
   /** The first space of `leaving` where an organization row of `table` names the leaving connection. */
-  const orgLevelNaming = async (
+  const orgLevelLeavingSpace = async (
     table: typeof orgIntegrationPins | typeof orgIntegrationDefaults,
   ) => {
     const [row] = await tx
@@ -2657,7 +2706,7 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(asc(integrationPins.spaceId))
     .limit(1);
   if (pin) throw connectionPinned(refused(pin.spaceId), "admin_pin");
-  const orgPinSpace = await orgLevelNaming(orgIntegrationPins);
+  const orgPinSpace = await orgLevelLeavingSpace(orgIntegrationPins);
   if (orgPinSpace) throw connectionPinned(refused(orgPinSpace), "admin_pin");
   const [spaceDefault] = await tx
     .select({ spaceId: integrationOrgDefaults.spaceId })
@@ -2666,7 +2715,7 @@ export async function assertUnpinnedWhereLeaving(
     .orderBy(asc(integrationOrgDefaults.spaceId))
     .limit(1);
   if (spaceDefault) throw connectionPinned(refused(spaceDefault.spaceId), "org_default");
-  const orgDefaultSpace = await orgLevelNaming(orgIntegrationDefaults);
+  const orgDefaultSpace = await orgLevelLeavingSpace(orgIntegrationDefaults);
   if (orgDefaultSpace) throw connectionPinned(refused(orgDefaultSpace), "org_default");
 }
 

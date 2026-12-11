@@ -540,15 +540,23 @@ describe("an org-scoped row reconnects through an org client", () => {
     const orgRow = await seedRow("google", null, adoptionId);
     await seedShares(orgRow.id, [other.id]);
     const spaceClient = await seedSpaceDefaultClient();
-    for (const clientRef of [undefined, spaceClient]) {
-      const res = await kickoffReconnect(orgRow.id, clientRef);
-      expect(res.status).toBe(409);
-      const body = (await res.json()) as { code: string; space_ids: string[] };
-      expect(body.code).toBe("client_reach_too_narrow");
-      expect(body.space_ids).toEqual([other.id]);
-    }
+    const res = await kickoffReconnect(orgRow.id, spaceClient);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { code: string; space_ids: string[] };
+    expect(body.code).toBe("client_reach_too_narrow");
+    expect(body.space_ids).toEqual([other.id]);
     // The whole-org client reaches every space the row is used in.
     expect((await kickoffReconnect(orgRow.id, adoptionId)).status).toBe(200);
+  });
+
+  it("keeps the row's current client when no client is chosen and the space's default does not reach where the row is used", async () => {
+    const adoptionId = await seedOrgAdoption();
+    const other = await seedSpace({ orgId: ctx.orgId, name: "Autre", visibility: "private" });
+    const orgRow = await seedRow("google", null, adoptionId);
+    await seedShares(orgRow.id, [other.id]);
+    await seedSpaceDefaultClient();
+    await reconnectFromOrigin(orgRow.id);
+    expect(await clientRefOf(orgRow.id)).toBe(adoptionId);
   });
 
   it("reaches a row used in a space only through a client that reaches it, whether the client is chosen or owner-picked", async () => {
@@ -707,16 +715,24 @@ describe("an org-scoped row reconnects through an org client", () => {
         // Reaches every current team space (the home is the only one), none created later.
         const spaceClient = await seedSpaceDefaultClient();
 
-        await expectProblem(await kickoffReconnect(row.id, spaceClient), 409, {
-          code: "connection_pinned",
+        const refused = await expectProblem(await kickoffReconnect(row.id, spaceClient), 409, {
+          code: "client_reach_too_narrow",
         });
+        expect(refused).toMatchObject({ space_ids: [] });
         await expect(persistReconnect(row.id, spaceClient)).rejects.toMatchObject({
           status: 409,
-          code: "connection_pinned",
+          code: "client_reach_too_narrow",
         });
         expect(await clientRefOf(row.id)).toBe(row.adoptionId);
       });
     }
+
+    it("keeps the row's current client when no client is chosen and the space's default is off the team axis", async () => {
+      const row = await orgLevelRow("pin");
+      await seedSpaceDefaultClient();
+      await reconnectFromOrigin(row.id);
+      expect(await clientRefOf(row.id)).toBe(row.adoptionId);
+    });
 
     it("lists for the reconnect only the clients it accepts: off the team axis only when nothing at the organization level names the row", async () => {
       const refsFor = async (connectionId: string) => {
