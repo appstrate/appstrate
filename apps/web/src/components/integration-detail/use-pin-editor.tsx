@@ -73,6 +73,15 @@ export function usePinEditor(packageId: string): PinEditor {
       ? (agentId) =>
           setForm({ pin: null, agents: agentId ? [agentOf(agentId)] : unpinnedAgents, agentId })
       : undefined,
+    override: loaded
+      ? (pin) =>
+          setForm({
+            pin: null,
+            prefill: pin,
+            agents: [agentOf(pin.agent_package_id)],
+            agentId: pin.agent_package_id,
+          })
+      : undefined,
     remove: setToDelete,
     isDeleting: (pin) => deletePin.isPending && toDelete?.agent_package_id === pin.agent_package_id,
     dialogs: (
@@ -81,6 +90,7 @@ export function usePinEditor(packageId: string): PinEditor {
           <PinFormModal
             packageId={packageId}
             pin={form.pin}
+            prefill={form.prefill}
             agents={form.agents}
             agentId={form.agentId}
             connections={pinnable}
@@ -134,7 +144,12 @@ export interface PinEditor {
    * without one. Undefined until the connections load.
    */
   add: ((agentId?: string) => void) | undefined;
-  /** Asks to delete: only the confirmation's button deletes. */
+  /**
+   * Opens the form for the space's own pin of an agent inheriting the organization's
+   * (`level: "organization"`), prefilled with it. Undefined until the connections load.
+   */
+  override: ((pin: IntegrationPin) => void) | undefined;
+  /** Asks to delete the space's own pin: only the confirmation's button deletes. */
   remove: (pin: IntegrationPin) => void;
   /** Only the pin being deleted shows the spinner. */
   isDeleting: (pin: IntegrationPin) => boolean;

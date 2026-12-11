@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Pin, Trash2 } from "lucide-react";
+import { Badge } from "@appstrate/ui/components/badge";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { DataColumn } from "../data-table";
 import { rowActionsColumn } from "../row-actions-column";
@@ -11,7 +12,10 @@ import type { IntegrationConnection, IntegrationPin } from "@appstrate/shared-ty
 import { connectionOptionLabel } from "../../lib/connection-set";
 import { PIN_MODE_KEYS, pinMode } from "../../lib/admin-pin-payload";
 
-/** The pins table: read-only cells, every change through the row's « … » menu. */
+/**
+ * The pins table: read-only cells, every change through the row's « … » menu. A pin inherited from
+ * the organization is marked so, and only replaced by the space's own (`onOverride`).
+ */
 export function usePinColumns({
   agentName,
   pinnable,
@@ -19,6 +23,7 @@ export function usePinColumns({
   connectionsLoading,
   isDeleting,
   onEdit,
+  onOverride,
   onDelete,
 }: {
   agentName: (pin: IntegrationPin) => string;
@@ -32,10 +37,12 @@ export function usePinColumns({
   isDeleting: (pin: IntegrationPin) => boolean;
   /** Undefined while the connections load: the form needs them to tell an unavailable one. */
   onEdit: ((pin: IntegrationPin) => void) | undefined;
+  /** Opens the space's own pin over an inherited one; undefined while the connections load. */
+  onOverride: ((pin: IntegrationPin) => void) | undefined;
   /** Asks to delete: the caller confirms first. */
   onDelete: (pin: IntegrationPin) => void;
 }): DataColumn<IntegrationPin>[] {
-  const { t } = useTranslation(["settings", "common"]);
+  const { t } = useTranslation(["settings", "common", "agents"]);
 
   return [
     {
@@ -44,9 +51,20 @@ export function usePinColumns({
       width: 120,
       elastic: true,
       cell: (pin) => (
-        <CellText strong title={agentName(pin)}>
-          {agentName(pin)}
-        </CellText>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <CellText strong title={agentName(pin)}>
+            {agentName(pin)}
+          </CellText>
+          {pin.level === "organization" && (
+            <Badge
+              variant="secondary"
+              className="shrink-0"
+              data-testid={`pin-inherited-${pin.agent_package_id}`}
+            >
+              {t("integration.admin.pinManagement.inherited")}
+            </Badge>
+          )}
+        </span>
       ),
     },
     {
@@ -91,24 +109,37 @@ export function usePinColumns({
       <TableRowActions
         menuLabel={t("integration.admin.pinManagement.rowActions", { agent: agentName(pin) })}
         isPending={isDeleting(pin)}
-        actions={[
-          {
-            id: "edit",
-            label: t("btn.edit", { ns: "common" }),
-            icon: Pencil,
-            onSelect: onEdit ? () => onEdit(pin) : undefined,
-            disabled: onEdit === undefined,
-            testId: `pin-edit-${pin.agent_package_id}`,
-          },
-          {
-            id: "delete",
-            label: t("btn.remove", { ns: "common" }),
-            icon: Trash2,
-            onSelect: () => onDelete(pin),
-            destructive: true,
-            testId: `pin-delete-${pin.agent_package_id}`,
-          },
-        ]}
+        actions={
+          pin.level === "organization"
+            ? [
+                {
+                  id: "override",
+                  label: t("detail.connectionsTable.imposeConnections", { ns: "agents" }),
+                  icon: Pin,
+                  onSelect: onOverride ? () => onOverride(pin) : undefined,
+                  disabled: onOverride === undefined,
+                  testId: `pin-override-${pin.agent_package_id}`,
+                },
+              ]
+            : [
+                {
+                  id: "edit",
+                  label: t("btn.edit", { ns: "common" }),
+                  icon: Pencil,
+                  onSelect: onEdit ? () => onEdit(pin) : undefined,
+                  disabled: onEdit === undefined,
+                  testId: `pin-edit-${pin.agent_package_id}`,
+                },
+                {
+                  id: "delete",
+                  label: t("btn.remove", { ns: "common" }),
+                  icon: Trash2,
+                  onSelect: () => onDelete(pin),
+                  destructive: true,
+                  testId: `pin-delete-${pin.agent_package_id}`,
+                },
+              ]
+        }
       />
     )),
   ];

@@ -27,6 +27,7 @@ import { ItemList } from "../item-list";
 import { TableRowActions } from "../table-row-actions";
 import { usePinEditor } from "../integration-detail/use-pin-editor";
 import { pinRowActions } from "./pin-row-actions";
+import { OrganizationPinActions, OrganizationPinSummary } from "./organization-pin";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
 import {
   describeResolution,
@@ -46,6 +47,11 @@ interface AgentIntegrationsBlockProps {
   agentPackageId: string;
   /** The rows for a schedule: "Compte utilisé" picks the connections frozen on it (`connection_overrides`) instead of the member's pin, and the readiness column and the admin's menu go. */
   scheduleOverrides?: ScheduleOverrides;
+  /**
+   * The rows of « Tous les espaces »: each shows the organization's pin of the agent instead of a
+   * space's readiness and picker, its actions only where the reader may write it (`canWrite`).
+   */
+  organization?: { canWrite: boolean; agentName: string };
 }
 
 interface ScheduleOverrides {
@@ -89,6 +95,7 @@ export function AgentIntegrationsBlock({
   entries,
   agentPackageId,
   scheduleOverrides,
+  organization,
   empty,
 }: AgentIntegrationsBlockProps) {
   const { t } = useTranslation(["agents", "settings"]);
@@ -145,7 +152,15 @@ export function AgentIntegrationsBlock({
                 state={row.state}
               />
               <div className="flex shrink-0 items-center gap-1">
-                {!scheduleOverrides && (
+                {organization?.canWrite && (
+                  <OrganizationPinActions
+                    integrationId={row.entry.id}
+                    integrationName={displayNameOf(row)}
+                    agentPackageId={agentPackageId}
+                    agentName={organization.agentName}
+                  />
+                )}
+                {!scheduleOverrides && !organization && (
                   <IntegrationStatusCell
                     packageId={row.entry.id}
                     // Optimistic while the detail loads so the status does not flash inactive.
@@ -154,7 +169,7 @@ export function AgentIntegrationsBlock({
                   />
                 )}
                 {/* A pin binds an integration placed in the space: none to write for an inactive one. */}
-                {canPin && row.state.detail?.active === true && (
+                {canPin && !organization && row.state.detail?.active === true && (
                   <IntegrationPinActions
                     integrationId={row.entry.id}
                     integrationName={displayNameOf(row)}
@@ -165,14 +180,25 @@ export function AgentIntegrationsBlock({
             </div>
             <div className="mt-3 min-w-0">
               <p className="text-muted-foreground mb-1 text-xs">
-                {t("detail.connectionsTable.account")}
+                {t(
+                  organization
+                    ? "detail.connectionsTable.organizationConnections"
+                    : "detail.connectionsTable.account",
+                )}
               </p>
-              <IntegrationConnectionCell
-                entry={row.entry}
-                state={row.state}
-                agentPackageId={agentPackageId}
-                scheduleOverrides={scheduleOverrides}
-              />
+              {organization ? (
+                <OrganizationPinSummary
+                  integrationId={row.entry.id}
+                  agentPackageId={agentPackageId}
+                />
+              ) : (
+                <IntegrationConnectionCell
+                  entry={row.entry}
+                  state={row.state}
+                  agentPackageId={agentPackageId}
+                  scheduleOverrides={scheduleOverrides}
+                />
+              )}
             </div>
           </div>
         )}
@@ -195,12 +221,17 @@ function IntegrationPinActions({
   integrationName: string;
   agentPackageId: string;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "settings"]);
   const editor = usePinEditor(integrationId);
   if (!editor.pins || !editor.consumingAgents) return null;
   const pin = editor.pins.find((p) => p.agent_package_id === agentPackageId);
   return (
     <>
+      {pin?.level === "organization" && (
+        <Badge variant="secondary" data-testid={`pin-inherited-${integrationId}`}>
+          {t("integration.admin.pinManagement.inherited", { ns: "settings" })}
+        </Badge>
+      )}
       <TableRowActions
         menuLabel={t("detail.connectionsTable.rowActions", { integration: integrationName })}
         isPending={pin ? editor.isDeleting(pin) : false}

@@ -26,6 +26,9 @@ import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
 import type { ReachAccess } from "../lib/reach-axes";
+import { orgPinRequest } from "../lib/org-pin-requests";
+import type { SettingLevel } from "../lib/setting-level";
+import type { AdminPinBody } from "../lib/admin-pin-payload";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -83,6 +86,8 @@ export function invalidateIntegrationQueries(qc: QueryClient): Promise<void> {
       if (query.queryKey[0] === "packages" && path === "integrations") return true;
       return (
         path.startsWith("/api/integrations") ||
+        // The organization's pins list the spaces whose own pin replaces them.
+        path === "/api/org-integrations/{scope}/{name}/pins" ||
         path.startsWith("/api/me/connections") ||
         // A request's state is derived from its recipients' connections.
         path.startsWith("/api/connection-requests") ||
@@ -814,17 +819,35 @@ export function useUpdateIntegrationSettings() {
   });
 }
 
-export function useUpsertIntegrationPin() {
+/** Writes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
+export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
   // The body is the WHOLE pin, its set and its additions flag (built by `pinDraftVerdict`): this write
   // replaces both, an absent flag closing the pin.
-  return $api.useMutation("put", "/api/integrations/{packageId}/pins/{agentPackageId}", {
+  return useMutation({
     // The pin form shows a refusal under its fields.
     meta: { errorHandledByCaller: true },
-    onSuccess: () => {
-      // Admin pins top the resolver cascade: every readiness verdict moves with them.
-      void invalidateIntegrationQueries(qc);
+    mutationFn: async ({
+      agentPackageId,
+      body,
+    }: {
+      agentPackageId: string;
+      body: AdminPinBody;
+    }) => {
+      if (level === "organization") {
+        await client.PUT("/api/org-integrations/{scope}/{name}/pins/{agentPackageId}", {
+          ...orgPinRequest(packageId, agentPackageId),
+          body,
+        });
+      } else {
+        await client.PUT("/api/integrations/{packageId}/pins/{agentPackageId}", {
+          params: { path: { packageId, agentPackageId } },
+          body,
+        });
+      }
     },
+    // Admin pins top the resolver cascade: every readiness verdict moves with them.
+    onSuccess: () => invalidateIntegrationQueries(qc),
   });
 }
 

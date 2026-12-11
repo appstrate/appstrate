@@ -3,7 +3,8 @@
 import type { paths } from "../api/schema";
 import { sameSet } from "./strings";
 
-type AdminPinBody =
+/** An admin pin write's body, the space's or the organization's. */
+export type AdminPinBody =
   paths["/api/integrations/{packageId}/pins/{agentPackageId}"]["put"]["requestBody"]["content"]["application/json"];
 
 /** An admin pin as the pins table holds it: the set it imposes, and whether runs may add to it. */

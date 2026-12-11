@@ -15,7 +15,8 @@ import { usePinEditor } from "./use-pin-editor";
  * org default in place, these are per-agent EXCEPTIONS. An empty set pins "no connection"; whether
  * that blocks a run is the running version's `required` to say. The table only reads: a pin is
  * added and edited in one form modal, and deleted only through its confirmation, the same two the
- * agent's Connexions rows open (`usePinEditor`).
+ * agent's Connexions rows open (`usePinEditor`). A pin inherited from the organization opens as
+ * the space's own, prefilled with it.
  */
 export function PinManagementSection({
   packageId,
@@ -34,6 +35,7 @@ export function PinManagementSection({
     connectionsLoading: editor.connectionsLoading,
     isDeleting: editor.isDeleting,
     onEdit: editor.edit,
+    onOverride: editor.override,
     onDelete: editor.remove,
   });
 
@@ -54,7 +56,11 @@ export function PinManagementSection({
           columns={columns}
           rows={editor.pins ?? []}
           rowKey={(pin) => pin.agent_package_id}
-          rowAction={editor.edit}
+          rowAction={
+            editor.edit &&
+            editor.override &&
+            ((pin) => (pin.level === "organization" ? editor.override : editor.edit)?.(pin))
+          }
           isLoading={editor.pinsLoading || editor.agentsLoading}
           failure={editor.pinsError}
           empty={

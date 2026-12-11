@@ -6,9 +6,10 @@ import type { MenuAction } from "../../lib/menu-action";
 import type { PinEditor } from "../integration-detail/use-pin-editor";
 
 /**
- * Imposing a set when the agent has no pin, else editing or removing it. No « Imposer » for an
- * agent not active in the space, which the server refuses to pin; editing waits for the
- * connections; removing only opens the confirmation.
+ * Imposing a set when the agent has no pin, or inherits the organization's (the space's own, from
+ * the organization's set), else editing or removing the space's own. No « Imposer » for an agent
+ * not active in the space, which the server refuses to pin; editing waits for the connections;
+ * removing only opens the confirmation.
  */
 export function pinRowActions({
   t,
@@ -16,7 +17,7 @@ export function pinRowActions({
   agentPackageId,
   pin,
   agentActive,
-  editor: { edit, add, remove },
+  editor: { edit, add, override, remove },
 }: {
   t: (key: string) => string;
   integrationId: string;
@@ -25,16 +26,17 @@ export function pinRowActions({
   pin: IntegrationPin | undefined;
   /** Whether the agent is among the integration's consuming agents (active in the space). */
   agentActive: boolean;
-  editor: Pick<PinEditor, "edit" | "add" | "remove">;
+  editor: Pick<PinEditor, "edit" | "add" | "override" | "remove">;
 }): MenuAction[] {
-  if (!pin) {
+  if (!pin || pin.level === "organization") {
+    const open = pin ? override && (() => override(pin)) : add && (() => add(agentPackageId));
     return [
       {
         id: "impose",
         label: t("detail.connectionsTable.imposeConnections"),
         icon: Pin,
-        onSelect: add ? () => add(agentPackageId) : undefined,
-        disabled: !add,
+        onSelect: open,
+        disabled: !open,
         hidden: !agentActive,
         testId: `pin-impose-${integrationId}`,
       },

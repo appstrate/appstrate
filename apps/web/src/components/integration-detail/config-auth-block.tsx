@@ -80,9 +80,7 @@ export function ConfigAuthBlock({
   const { can } = usePermissions();
   const isOAuth = status.type === "oauth2";
   const clientsPerSpace =
-    isOAuth &&
-    overview &&
-    setInEachSpace("integration", "authentication", can("org-integrations:configure"));
+    isOAuth && overview && setInEachSpace("authentication", can("org-integrations:configure"));
   const authorizedUris = authDecl.authorized_uris ?? [];
 
   return (

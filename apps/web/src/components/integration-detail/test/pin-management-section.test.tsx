@@ -75,6 +75,7 @@ function pin(over: Partial<IntegrationPin> = {}): IntegrationPin {
     connection_ids: [WEB],
     allow_additional_connections: false,
     agent_active: true,
+    level: "space",
     createdAt: "2026-10-17T10:00:00Z",
     updatedAt: "2026-10-17T10:00:00Z",
     ...over,
@@ -158,6 +159,7 @@ describe("a read the section's action needs fails", () => {
 function pinColumns(opts: { loaded?: boolean } = {}) {
   const connections = opts.loaded === false ? undefined : [WEB_CONNECTION as never];
   const edited: IntegrationPin[] = [];
+  const overridden: IntegrationPin[] = [];
   const deleted: IntegrationPin[] = [];
   let columns: DataColumn<IntegrationPin>[] = [];
   function Probe(): ReactElement | null {
@@ -168,12 +170,13 @@ function pinColumns(opts: { loaded?: boolean } = {}) {
       connectionsLoading: opts.loaded === false,
       isDeleting: () => false,
       onEdit: connections ? (p) => edited.push(p) : undefined,
+      onOverride: connections ? (p) => overridden.push(p) : undefined,
       onDelete: (p) => deleted.push(p),
     });
     return null;
   }
   render(<Probe />);
-  return { columns, edited, deleted };
+  return { columns, edited, overridden, deleted };
 }
 
 /** The props of the first element carrying `testId`, found in an element tree. */
@@ -230,6 +233,28 @@ describe("the pins table", () => {
     // « Supprimer » only names the pin to confirm: the caller opens the confirmation.
     actions[1]!.onSelect!();
     expect(deleted).toEqual([pin()]);
+  });
+
+  it("marks a pin inherited from the organization, and offers only the space's own in its menu", () => {
+    const inherited = pin({ level: "organization" });
+    const html = renderSection({ pins: [inherited], connections: [WEB_CONNECTION] });
+    expect(html).toContain('data-testid="pin-inherited-@acme/ops"');
+    expect(html).toContain(fr("inherited"));
+    const { columns, edited, overridden, deleted } = pinColumns();
+    const actions = (
+      columns[columns.length - 1]!.cell(inherited) as ReactElement<{ actions: MenuAction[] }>
+    ).props.actions;
+    expect(actions.map((a) => [a.id, a.label])).toEqual([
+      ["override", "Définir des connexions spécifiques"],
+    ]);
+    actions[0]!.onSelect!();
+    expect(overridden).toEqual([inherited]);
+    expect(edited).toEqual([]);
+    expect(deleted).toEqual([]);
+    // The space's own pin carries no mark.
+    expect(renderSection({ pins: [pin()], connections: [WEB_CONNECTION] })).not.toContain(
+      fr("inherited"),
+    );
   });
 
   it("offers no edit until the connections load", () => {
@@ -514,7 +539,7 @@ describe("deleting a pin", () => {
       open: true,
       title: "Retirer les connexions spécifiques",
       description:
-        "Ops reviendra à la règle générale de l’intégration : ses connexions spécifiques seront retirées.",
+        "Ops reviendra aux connexions de l’organisation si elle en impose dans cet espace, sinon à la règle générale de l’intégration : ses connexions spécifiques seront retirées.",
       confirmLabel: "Retirer",
     });
     expect(props.variant).toBeUndefined();

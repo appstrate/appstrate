@@ -4,15 +4,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormItem } from "@/components/app-ui/form-item";
 import { OptionSelect } from "@/components/app-ui/option-select";
-import type {
-  ConsumingAgentSummary,
-  IntegrationConnection,
-  IntegrationPin,
-} from "@appstrate/shared-types";
+import type { ConsumingAgentSummary, IntegrationPin } from "@appstrate/shared-types";
 import { ConfirmModal } from "../confirm-modal";
 import { FormModal } from "../form-modal";
-import { ConnectionCheckboxList } from "./connection-checkbox-list";
-import { useUpsertIntegrationPin } from "../../hooks/use-integrations";
+import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
+import { useUpsertAdminPin } from "../../hooks/use-integrations";
+import type { SettingLevel } from "../../lib/setting-level";
 import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
 import { errorMessage } from "../../lib/mutation-error";
 import { unavailableConnectionIds } from "../../lib/connection-set";
@@ -28,9 +25,36 @@ import {
   type PinMode,
 } from "../../lib/admin-pin-payload";
 
+/** A stored admin pin, the space's (with its agent's activity there) or the organization's. */
+type StoredPin = Pick<
+  IntegrationPin,
+  "agent_package_id" | "connection_ids" | "allow_additional_connections"
+> &
+  Partial<Pick<IntegrationPin, "agent_active">>;
+
+/** What changes with the level a pin is written at. */
+const LEVEL_KEYS = {
+  space: {
+    addTitle: "integration.admin.pinManagement.addTitle",
+    editTitle: "integration.admin.pinManagement.editTitle",
+    deleteTitle: "integration.admin.pinManagement.delete",
+    deleteConfirm: "integration.admin.pinManagement.deleteConfirm",
+    noPinnable: "integration.admin.pinManagement.noPinnableConnections",
+  },
+  organization: {
+    addTitle: "agents:detail.connectionsTable.setOrganization",
+    editTitle: "integration.admin.orgPin.editTitle",
+    deleteTitle: "agents:detail.connectionsTable.removeOrganization",
+    deleteConfirm: "integration.admin.orgPin.deleteConfirm",
+    noPinnable: "integration.admin.orgPin.noPinnableConnections",
+  },
+} as const;
+
 export interface PinForm {
   /** The pin edited, `null` for a new one. */
-  pin: IntegrationPin | null;
+  pin: StoredPin | null;
+  /** A new pin's starting set: the organization's a space replaces with its own. */
+  prefill?: StoredPin;
   /** The agent of the pin edited, the one a new pin is for, or the agents without a pin. */
   agents: ConsumingAgentSummary[];
   /** A new pin's agent, fixed by the screen that opened the form (the agent's own page). */
@@ -46,12 +70,14 @@ export interface PinForm {
 export function PinDeleteConfirm({
   pin,
   agent,
+  level = "space",
   isPending,
   onClose,
   onConfirm,
 }: {
-  pin: IntegrationPin;
+  pin: StoredPin;
   agent: string;
+  level?: SettingLevel;
   isPending: boolean;
   onClose: () => void;
   onConfirm: () => void;
@@ -62,8 +88,8 @@ export function PinDeleteConfirm({
       open
       onClose={onClose}
       onConfirm={onConfirm}
-      title={t("integration.admin.pinManagement.delete")}
-      description={t("integration.admin.pinManagement.deleteConfirm", { agent })}
+      title={t(LEVEL_KEYS[level].deleteTitle)}
+      description={t(LEVEL_KEYS[level].deleteConfirm, { agent })}
       confirmLabel={t("btn.remove", { ns: "common" })}
       isPending={isPending}
     >
@@ -80,8 +106,10 @@ export function PinDeleteConfirm({
 
 interface PinFormProps extends PinForm {
   packageId: string;
-  /** The connections shared into the space. */
-  connections: IntegrationConnection[];
+  /** Where the pin is written: the working space (default), or the organization. */
+  level?: SettingLevel;
+  /** The connections the pin may name: shared into the space, or with every team space. */
+  connections: PinnableConnection[];
   enforcedDefault: boolean;
   onClose: () => void;
 }
@@ -89,7 +117,9 @@ interface PinFormProps extends PinForm {
 /** Adds or edits one pin: its agent, its set, its mode; one PUT on submit. */
 export function PinFormModal({
   packageId,
+  level = "space",
   pin,
+  prefill,
   agents,
   agentId,
   connections,
@@ -97,14 +127,15 @@ export function PinFormModal({
   onClose,
 }: PinFormProps) {
   const { t } = useTranslation("settings");
-  const upsertPin = useUpsertIntegrationPin();
+  const upsertPin = useUpsertAdminPin(packageId, level);
+  const start = pin ?? prefill ?? null;
   const [draft, setDraft] = useState(() => ({
-    ...initialPinDraft(pin),
+    ...initialPinDraft(start),
     ...(agentId !== undefined && { agent: agentId }),
   }));
-  const unavailableIds = pin
+  const unavailableIds = start
     ? unavailableConnectionIds(
-        pin.connection_ids,
+        start.connection_ids,
         connections.map((c) => c.id),
       )
     : [];
@@ -115,24 +146,24 @@ export function PinFormModal({
     enforcedDefault,
     unavailableIds,
     // The agents offered for a new pin are the active ones.
-    agentInactive: pin ? !pin.agent_active : false,
+    agentInactive: pin?.agent_active === false,
   });
   const canSubmit = draft.agent !== "" && verdict.savable;
   return (
     <FormModal
       title={
         pin
-          ? t("integration.admin.pinManagement.editTitle", {
+          ? t(LEVEL_KEYS[level].editTitle, {
               agent: agents[0]?.display_name ?? pin.agent_package_id,
             })
-          : t("integration.admin.pinManagement.addTitle")
+          : t(LEVEL_KEYS[level].addTitle)
       }
       onClose={onClose}
       onSubmit={(event) => {
         event.preventDefault();
         if (!canSubmit) return;
         upsertPin.mutate(
-          { params: { path: { packageId, agentPackageId: draft.agent } }, body: verdict.body },
+          { agentPackageId: draft.agent, body: verdict.body },
           { onSuccess: onClose },
         );
       }}
@@ -143,6 +174,7 @@ export function PinFormModal({
       submitTestId="pin-form-submit"
     >
       <PinFormFields
+        level={level}
         agentFixed={pin !== null || agentId !== undefined}
         agents={agents}
         connections={connections}
@@ -157,6 +189,7 @@ export function PinFormModal({
 
 /** The fields, without the dialog chrome (a dialog renders nothing without a DOM). */
 export function PinFormFields({
+  level = "space",
   agentFixed,
   agents,
   connections,
@@ -165,10 +198,11 @@ export function PinFormFields({
   verdict,
   onChange,
 }: {
+  level?: SettingLevel;
   /** An edited pin keeps its agent (another agent is another pin), and the agent's page pins that agent. */
   agentFixed: boolean;
   agents: PinForm["agents"];
-  connections: IntegrationConnection[];
+  connections: PinnableConnection[];
   /** Stored members no longer shared: listed, ticked until unticked. */
   unavailableIds: string[];
   draft: PinDraft;
@@ -195,9 +229,7 @@ export function PinFormFields({
           {t("integration.admin.pinManagement.colConnections")}
         </legend>
         {connections.length === 0 && unavailableIds.length === 0 && (
-          <p className="text-muted-foreground text-xs italic">
-            {t("integration.admin.pinManagement.noPinnableConnections")}
-          </p>
+          <p className="text-muted-foreground text-xs italic">{t(LEVEL_KEYS[level].noPinnable)}</p>
         )}
         <ConnectionCheckboxList
           idPrefix="pin-form-connection"

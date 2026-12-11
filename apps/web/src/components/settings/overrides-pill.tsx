@@ -22,24 +22,35 @@ import {
   type SpaceOverride,
 } from "../../lib/setting-level";
 
-/**
- * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
- * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
- * value, or all at once after a confirmation. Placed through `levelNote`.
- */
-export function OverridesPill({
+/** How the pill returns spaces to the organization's value. */
+interface OverridesReset {
+  /** The spaces of the reset in flight, null while idle. */
+  pendingIds: readonly string[] | null;
+  isPending: boolean;
+  reset: (spaceIds: readonly string[], onSuccess?: () => void) => void;
+}
+
+/** {@link OverridesPill} of one organization setting of `packageId`, reset by `POST …/settings/reset`. */
+export function SettingOverridesPill({
   packageId,
-  type,
   target,
-  overrides,
-  organization,
-  format,
-  same,
-  summaryKey = "levelOverrides.overriddenIn",
-}: {
-  packageId: string;
+  ...pill
+}: Omit<OverridesPillProps, "reset"> & { packageId: string; target: ResetTarget }) {
+  const reset = useResetOrgPackageSettings(packageId, pill.type);
+  return (
+    <OverridesPill
+      {...pill}
+      reset={{
+        pendingIds: reset.pendingIds,
+        isPending: reset.isPending,
+        reset: (spaceIds, onSuccess) => reset.reset(target, spaceIds, onSuccess),
+      }}
+    />
+  );
+}
+
+interface OverridesPillProps {
   type: PackageKind;
-  target: ResetTarget;
   overrides: readonly SpaceOverride[];
   /** What a space following the organization gets: its value, and that value's name. */
   organization: { value: unknown; label: string };
@@ -47,11 +58,26 @@ export function OverridesPill({
   format: (value: unknown) => string;
   same?: (a: unknown, b: unknown) => boolean;
   summaryKey?: string;
-}) {
+  reset: OverridesReset;
+}
+
+/**
+ * Under a setting of « Tous les espaces », the spaces setting their own value: a pill (their tiles,
+ * « Réécrit dans N espaces ») opening a popover where each can be returned to the organization's
+ * value, or all at once after a confirmation.
+ */
+export function OverridesPill({
+  type,
+  overrides,
+  organization,
+  format,
+  same,
+  summaryKey = "levelOverrides.overriddenIn",
+  reset,
+}: OverridesPillProps) {
   const { t, i18n } = useTranslation("settings");
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const reset = useResetOrgPackageSettings(packageId, type);
   const spaces = useSpacesOf(overrides.map((space) => space.id));
   const rows = overrideRows(overrides, organization.value, format, same);
   const all = resetAll(t, i18n.language, rows, organization.label);
@@ -78,7 +104,7 @@ export function OverridesPill({
             organization={organization.label}
             rows={rows}
             pending={reset.pendingIds}
-            onReset={(spaceId) => reset.reset(target, [spaceId])}
+            onReset={(spaceId) => reset.reset([spaceId])}
             onResetAll={() => {
               setOpen(false);
               setConfirming(true);
@@ -90,7 +116,7 @@ export function OverridesPill({
         <ConfirmModal
           open
           onClose={() => setConfirming(false)}
-          onConfirm={() => reset.reset(target, all.ids, () => setConfirming(false))}
+          onConfirm={() => reset.reset(all.ids, () => setConfirming(false))}
           title={t("levelOverrides.resetAllTitle", { count: all.ids.length })}
           description={all.description}
           confirmLabel={t("levelOverrides.reset")}

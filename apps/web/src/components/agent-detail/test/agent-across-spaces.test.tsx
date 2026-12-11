@@ -36,6 +36,7 @@ const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { packageDetailQueryOptions } = await import("../../../hooks/use-packages.ts");
+const { $api } = await import("../../../api/client.ts");
 const { ACROSS_SPACES, persistenceKeys, scheduleKeys } = await import("../../../lib/query-keys.ts");
 const { formatDateField } = await import("../../../lib/format-date.ts");
 const { AgentSchedulesTab, AgentMemoryTab } = await import("../../package-detail/agent-tabs.tsx");
@@ -244,14 +245,76 @@ describe("the overview's figures", () => {
 describe("the configuration view", () => {
   const t = (key: string) => i18n.t(key, { ns: "agents" });
 
-  it("says in the mode that the connections are chosen in each space, with nothing to pick", () => {
-    const html = renderIn(
-      true,
-      <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="connections" />,
+  const GMAIL = "@acme/gmail";
+  const withGmail = reporter({
+    active: true,
+    dependencies: {
+      skills: [],
+      integrations: [{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }],
+    },
+  });
+  /** The configuration's Connexions in the mode, the organization's pins of Gmail read. */
+  function connectionsIn(spaces: readonly unknown[], pins: unknown[]) {
+    const qc = memberSpaceClient(spaces);
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/pins", {
+        params: {
+          path: { scope: "@acme", name: "gmail" },
+          query: { agent_package_id: PACKAGE_ID },
+          header: { "X-Org-Id": "org_1" },
+        },
+      }).queryKey,
+      {
+        pins,
+        connections: [
+          {
+            id: "c_1",
+            label: "Équipe",
+            auth_key: "oauth",
+            owner_name: null,
+            needs_reconnection: false,
+          },
+        ],
+      },
     );
-    expect(html).toContain(t("detail.configuration.connectionsPerSpace"));
+    return renderInSpace(
+      <AgentConfigurationView packageId={PACKAGE_ID} detail={withGmail} section="connections" />,
+      { overview: true, queryClient: qc },
+    );
+  }
+  const PIN = {
+    agent_package_id: PACKAGE_ID,
+    integration_package_id: GMAIL,
+    connection_ids: ["c_1"],
+    allow_additional_connections: false,
+    createdAt: "2026-12-11T00:00:00Z",
+    updatedAt: "2026-12-11T00:00:00Z",
+    overrides: [],
+  };
+  const MENU = `aria-label="${t("detail.connectionsTable.rowActions").replace("{{integration}}", GMAIL)}"`;
+
+  it("edits the organization's connections in the mode, saying where they apply", () => {
+    const html = connectionsIn(
+      [
+        testSpace("spc_a", [...READS, "integrations:read", "org-integrations:configure"]),
+        ...SPACES.slice(1),
+      ],
+      [PIN],
+    );
+    expect(html).toContain(t("detail.configuration.connectionsOrganization"));
     expect(html).not.toContain(t("detail.configuration.connectionsDescription"));
-    expect(html).not.toContain("<button");
+    expect(html).toContain('data-testid="organization-pin"');
+    expect(html).toContain(">Équipe<");
+    expect(html).toContain(MENU);
+  });
+
+  it("reads them as text without org-integrations:configure", () => {
+    const html = connectionsIn(
+      [testSpace("spc_a", [...READS, "integrations:read"]), ...SPACES.slice(1)],
+      [PIN],
+    );
+    expect(html).toContain(">Équipe<");
+    expect(html).not.toContain(MENU);
   });
 
   it("CONTROL: shows the working space's connections out of the mode", () => {
@@ -260,7 +323,7 @@ describe("the configuration view", () => {
       <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="connections" />,
     );
     expect(html).toContain(t("detail.configuration.connectionsDescription"));
-    expect(html).not.toContain(t("detail.configuration.connectionsPerSpace"));
+    expect(html).not.toContain(t("detail.configuration.connectionsOrganization"));
   });
 });
 

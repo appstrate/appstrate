@@ -142,6 +142,8 @@ export function placeCreatedConnection(input: {
 }
 
 /** Admin pickers list org-wide shared connections whose labels can collide across members, so the owner is part of the identity. */
-export function connectionOptionLabel(c: IntegrationConnection): string {
+export function connectionOptionLabel(
+  c: Pick<IntegrationConnection, "label" | "owner_name">,
+): string {
   return c.owner_name ? `${c.label} — ${c.owner_name}` : c.label;
 }

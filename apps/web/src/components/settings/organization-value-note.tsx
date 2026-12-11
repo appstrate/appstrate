@@ -11,7 +11,7 @@ import {
   type SettingLevel,
   type SpaceOverride,
 } from "../../lib/setting-level";
-import { OverridesPill } from "./overrides-pill";
+import { SettingOverridesPill } from "./overrides-pill";
 
 /**
  * A setting's note against the other level. At the organization's: the overrides pill, null
@@ -47,7 +47,7 @@ export function levelNote(
     if (note.overrides.length === 0) return null;
     const organization = note.value ?? note.inherited;
     return (
-      <OverridesPill
+      <SettingOverridesPill
         packageId={note.packageId}
         type={note.type}
         target={note.target}
