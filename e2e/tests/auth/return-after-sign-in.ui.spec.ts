@@ -8,7 +8,7 @@
  */
 
 import type { Page } from "@playwright/test";
-import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, atPath, underPath } from "../../helpers/addresses.ts";
 
 /** The password `registerUser` gives every seeded user. */
@@ -60,15 +60,23 @@ test("a reader who signs out on purpose lands on the bare login page, and the ne
   browserCtx,
 }) => {
   const at = addressesOf(browserCtx.org);
-  const context = await createAuthedContext(browser, browserCtx.auth);
+  // Signed in through the form, not with an injected cookie: the sign-out must clear the session
+  // the sign-in set (a cookie planted by the fixture is not one the server's sign-out can expire).
+  const context = await browser.newContext();
   try {
     const page = await context.newPage();
     const left = at.studio("runs");
+    // A cold deep link returns to its address…
     await page.goto(left);
+    await signIn(page, browserCtx.auth.email);
+    await expect(page).toHaveURL(atPath(left), { timeout: 15_000 });
     await page.getByRole("button", { name: "Menu utilisateur" }).click();
     await page.getByRole("menuitem", { name: "Déconnexion" }).click();
-    // The address signed out from is not one to come back to: the next sign-in may be another
-    // account's.
+    // Under OIDC the sign-out passes through `/login` on its way to the hosted page: wait for the
+    // page it settles on before filling it.
+    await page.waitForURL((url) => url.pathname === "/login" || url.pathname.startsWith("/api/"));
+    await page.waitForLoadState("networkidle");
+    // …the address signed out from is not one: the next sign-in may be another account's.
     await signIn(page, browserCtx.auth.email);
     await expect(page).toHaveURL(underPath(at.home()), { timeout: 15_000 });
     await expect(page).not.toHaveURL(atPath(left));

@@ -67,22 +67,29 @@ export class Sidebar {
   }
 
   /** The product switch (« Chat », « Studio »): links, the current product's with `aria-current`. */
-  private product(name: RegExp) {
-    return this.page
-      .getByRole("navigation", { name: "Changer de produit" })
-      .getByRole("link", { name });
+  private get productSwitch() {
+    return this.page.getByRole("navigation", { name: "Changer de produit" });
+  }
+
+  /**
+   * Open the product `name` names, unless it is the current one. The switch is read once it marks
+   * a current product: right after a navigation, the previous page's mark can still be drawn.
+   */
+  private async openProduct(name: RegExp) {
+    const link = this.productSwitch.getByRole("link", { name });
+    await expect(this.productSwitch.locator('a[aria-current="page"]')).toHaveCount(1);
+    if ((await link.getAttribute("aria-current")) !== "page") await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
   }
 
   /** The product switch's « Studio », in the scope the address names. */
   async openStudio() {
-    const studio = this.product(/^Studio$/);
-    if ((await studio.getAttribute("aria-current")) !== "page") await studio.click();
+    await this.openProduct(/^Studio$/);
   }
 
   /** The product switch's « Chat » (its name may carry an unread count), in the same scope. */
   async openChat() {
-    const chat = this.product(/^Chat/);
-    if ((await chat.getAttribute("aria-current")) !== "page") await chat.click();
+    await this.openProduct(/^Chat/);
   }
 
   /**

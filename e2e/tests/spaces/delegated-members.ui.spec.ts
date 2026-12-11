@@ -331,9 +331,9 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
 
     // The detail is the SUMMARY read: it launches and opens on the runner's own
     // runs, where a full reader opens on the overview. The overview says the role does not
-    // open what the agent is made of. The package's sheet asks for `spaces:read`, which the preset
-    // withholds: the page draws no link to it (names in plain text, no « Voir le package », no
-    // « Voir dans le catalogue ») and says what the role refuses where the link would be.
+    // open what the agent is made of, where a full reader sees its definition. The package's sheet
+    // asks for `spaces:read`, which the preset withholds: the page draws no link to it (no « Voir le
+    // package », no « Voir dans le catalogue » beside the id).
     const detailPath = at.studio(packageRest("agent", `${scope}/${agentName}`));
     await page.goto(detailPath);
     await expect(page.getByRole("button", { name: /^(Lancer|Run)$/ }).first()).toBeVisible();
@@ -345,11 +345,6 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
     await expect(
       page.getByRole("note").filter({
         hasText: /pas de voir son contenu|not see what it is made of/,
-      }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("note").filter({
-        hasText: /ne donne pas accès à cette section|does not give access to this section/,
       }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Voir le package" })).toHaveCount(0);

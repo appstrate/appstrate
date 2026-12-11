@@ -130,7 +130,25 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   manifest.input.property_order = ["raw", "saved", "second", "third"];
   const files = new PackageEditorPage(page, at, scope, name);
   await files.goto();
-  await files.editFile("manifest.json", JSON.stringify(manifest, null, 2));
+  await files.fileAction("manifest.json", "Modifier");
+  const jsonDialog = page.getByRole("dialog", { name: "Modifier manifest.json", exact: true });
+  const lines = jsonDialog.locator(".monaco-editor .view-lines");
+  await expect(lines).toBeVisible();
+  // Pasted whole: typed, Monaco's auto-indent and auto-closing would rewrite the JSON.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(
+    (text) => navigator.clipboard.writeText(text),
+    JSON.stringify(manifest, null, 2),
+  );
+  await expect(async () => {
+    await lines.click();
+    await expect(jsonDialog.locator(".monaco-editor.focused")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(lines).toContainText('"raw"', { timeout: 1000 });
+  }).toPass();
+  await jsonDialog.getByRole("button", { name: "Appliquer", exact: true }).click();
+  await expect(jsonDialog).toHaveCount(0);
   await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
   await expect

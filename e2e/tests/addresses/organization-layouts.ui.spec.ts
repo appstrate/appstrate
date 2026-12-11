@@ -9,7 +9,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { accountPath, addressesOf } from "../../helpers/addresses.ts";
+import { accountPath, addressesOf, atPath } from "../../helpers/addresses.ts";
 
 const group = (page: Page, name: string) => page.getByRole("navigation", { name, exact: true });
 
@@ -53,6 +53,16 @@ test("the Account frame's rail opens on the same header, its name the reader's",
   await page.goto(accountPath("general"));
   await expect(page.getByRole("link", { name: "Retour", exact: true }).first()).toBeVisible();
   await expect(page.getByText(browserCtx.auth.name, { exact: true }).first()).toBeVisible();
+  // The person's own entries, « Mes connexions » among them (across their organizations).
+  await expect(group(page, "Compte").getByRole("link")).toHaveText([
+    "Général",
+    "Apparence",
+    "Sécurité",
+    "Mes connexions",
+    "Applications",
+  ]);
+  await group(page, "Compte").getByRole("link", { name: "Mes connexions" }).click();
+  await expect(page).toHaveURL(atPath(accountPath("connections")));
 });
 
 test("« Applications » in « Moi ici » is one page, leading to the account's applications", async ({
@@ -68,5 +78,5 @@ test("« Applications » in « Moi ici » is one page, leading to the account's 
   await expect(page.getByRole("heading", { name: "Applications", exact: true })).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Voir toutes vos applications", exact: true }),
-  ).toHaveAttribute("href", new RegExp(`^${accountPath()}/`));
+  ).toHaveAttribute("href", accountPath("devices"));
 });

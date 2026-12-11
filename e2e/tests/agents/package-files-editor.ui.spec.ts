@@ -111,8 +111,11 @@ test("rename, delete and discard leave server files unchanged until Save", async
   await editor.renameFile("run.py", "main.py");
   await editor.deleteFile("main.py");
   expect((await listFiles(apiClient, id)).map((entry) => entry.path)).toContain("run.py");
-  // Leaving the sheet with staged changes (the catalogue's « Skills »): the guard asks first.
-  await page.getByRole("link", { name: /^Skills/ }).click();
+  // Leaving the sheet with staged changes (the catalogue rail's « Skills »): the guard asks first.
+  await page
+    .getByRole("navigation", { name: "Catalogue", exact: true })
+    .getByRole("link", { name: /^Skills/ })
+    .click();
   await expect(editor.confirmDialog).toContainText("Modifications non enregistrées");
   await editor.confirmDialog.getByRole("button", { name: "Quitter sans enregistrer" }).click();
   await expect(page).toHaveURL(atPath(addressesOf(browserCtx.org).catalogue("skill")));
@@ -223,8 +226,11 @@ test("Save draft in the navigation guard uses the same save", async ({
   await editor.goto();
   await editor.createFile("notes.txt");
   await editor.editFile("notes.txt", "Saved via guard");
-  // Leaving the sheet with staged changes (the catalogue's « Skills »): the guard asks first.
-  await page.getByRole("link", { name: /^Skills/ }).click();
+  // Leaving the sheet with staged changes (the catalogue rail's « Skills »): the guard asks first.
+  await page
+    .getByRole("navigation", { name: "Catalogue", exact: true })
+    .getByRole("link", { name: /^Skills/ })
+    .click();
   await editor.confirmDialog.getByRole("button", { name: "Enregistrer le brouillon" }).click();
   await expect(page).toHaveURL(atPath(addressesOf(browserCtx.org).catalogue("skill")));
   expect((await listFiles(apiClient, id)).find((entry) => entry.path === "notes.txt")?.inline).toBe(

@@ -57,7 +57,8 @@ test("a catalogue card and a Studio skills row open the package's sheet, titled 
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
   // The trail leads back to the list the sheet is a row of; the package itself is not a link.
   const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
-  await expect(trail.getByRole("link")).toHaveCount(1);
+  // The current page is drawn as a disabled link (`aria-disabled`, no `href`): one real link.
+  await expect(trail.locator("a[href]")).toHaveCount(1);
   await expect(trail).toContainText(`Test Skill ${skill}`);
   await trail.getByRole("link", { name: "Skills", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.catalogue("skill")));
@@ -207,7 +208,10 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   await page.getByRole("tab", { name: "Connexions", exact: true }).click();
   await expect(page.getByText("Comptes connectés", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Ajouter une connexion", exact: true }),
+    page
+      .getByTestId("integration-connections-table")
+      .getByRole("button", { name: "Ajouter une connexion", exact: true })
+      .first(),
   ).toBeVisible();
 });
 
