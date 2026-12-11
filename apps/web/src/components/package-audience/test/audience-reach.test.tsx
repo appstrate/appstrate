@@ -84,12 +84,16 @@ describe("AudienceReach", () => {
     expect(toggles).toEqual([["spc_live", true]]);
   });
 
-  it("notes what a tick cannot say, once each, and marks the working space once", () => {
+  it("tags what a tick cannot say on the row's line, once each, and marks the working space once", () => {
     const all = html();
-    expect(count(all, settingsFr["audience.space.awaitingMembers"])).toBe(1);
-    expect(count(all, settingsFr["audience.space.removedOnSave"])).toBe(1);
-    expect(count(all, commonFr["library.cannotShareHere"])).toBe(1);
-    expect(count(all, `>${commonFr["library.runtimeBound"]}<`)).toBe(1);
+    const titled = (text: string) => `title="${text}"`;
+    expect(count(all, `>${settingsFr["audience.space.awaitingMembers"]}<`)).toBe(1);
+    expect(count(all, `>${settingsFr["audience.space.removedOnSave"]}<`)).toBe(1);
+    // A refusal is « Non modifiable », its sentence on hover.
+    expect(count(all, `>${settingsFr["reach.locked"]}<`)).toBe(2);
+    expect(count(all, titled(commonFr["library.cannotShareHere"]))).toBe(1);
+    expect(count(all, titled(commonFr["library.runtimeBound"]))).toBe(1);
+    expect(all).not.toContain(`>${commonFr["library.cannotShareHere"]}<`);
     expect(count(all, ">hint<")).toBe(2);
     expect(html({ type: "integration" })).toContain(
       settingsFr["audience.space.removedOnSave_integration"],
@@ -213,7 +217,7 @@ describe("AudienceReach owner row", () => {
 
   it("tags the home row « Propriétaire » once, on its line: who edits it is the owner block's", () => {
     const out = render(<AudienceReach {...withHome()} />);
-    expect(count(out, OWNER)).toBe(1);
+    expect(count(out, `>${OWNER}<`)).toBe(1);
     expect(out).not.toContain(settingsFr["packages.homeTeam"]);
     expect(out).not.toContain('href="/workspace-settings/members"');
   });
@@ -238,7 +242,7 @@ describe("AudienceReach owner row", () => {
     expect(out.indexOf("audience-space-spc_home")).toBeLessThan(
       out.indexOf("audience-space-spc_other"),
     );
-    expect(count(out, OWNER)).toBe(1);
+    expect(count(out, `>${OWNER}<`)).toBe(1);
   });
 
   it("draws a personal home as the first row of the team list, ticked, locked, tagged", () => {

@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 
-/** A short word after a space's name (« Ici », « Propriétaire »): what the space is to the subject. */
+/**
+ * A short word after a space's name (« Ici », « Propriétaire », « Retiré à l'enregistrement »): what
+ * the space is to the subject. When the line runs out it truncates, its whole text on hover
+ * (`title`, the text itself by default).
+ */
 export function SpaceTag({
   children,
   primary = false,
+  title,
 }: {
-  children: ReactNode;
+  children: string;
   primary?: boolean;
+  title?: string;
 }) {
   return (
     <span
+      title={title ?? children}
       className={cn(
-        "shrink-0 rounded px-1 text-[10px] leading-4 font-medium",
+        "min-w-0 truncate rounded px-1 text-[10px] leading-4 font-medium",
         primary ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground",
       )}
     >

@@ -24,7 +24,7 @@ const ROWS: Props["team"]["rows"] = [
     space: { id: "spc_far", name: "Ailleurs" },
     checked: false,
     disabled: true,
-    description: "Pas d'accès",
+    marker: "Pas d'accès",
     action: <button data-testid="row-action">Retirer</button>,
   },
 ];
@@ -209,7 +209,7 @@ const OWNER = {
   checked: true,
   disabled: true,
   owner: true,
-  description: "Qui modifie",
+  marker: "Qui modifie",
 };
 
 /** The controls once `query` is typed in the search field (a render-phase update). */
@@ -240,7 +240,7 @@ describe("ReachEditor owner row", () => {
     })),
   ];
 
-  it("says « Espace propriétaire » under the name, before the caller's line, and keeps the row's own state", () => {
+  it("tags it « Propriétaire » on its line, before the caller's markers, and keeps the row's own state", () => {
     const out = html(withTeam({ rows: [OWNER, ...ROWS] }));
     expect(out).toContain(t("reach.owner"));
     expect(out.indexOf(t("reach.owner"))).toBeLessThan(out.indexOf("Qui modifie"));

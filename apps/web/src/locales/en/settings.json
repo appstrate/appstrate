@@ -1799,6 +1799,7 @@
   "integration.clients.accessDialog.defaultDrops": "This is the organization's default client: once it no longer serves in every space, it stops being the default.",
   "integration.clientChoice.boundedByClient": "The connection will serve only in the spaces this client reaches.",
   "reach.here": "Here",
+  "reach.locked": "Locked",
   "reach.owner": "Owner",
   "reach.narrowing.title": "Narrow access?",
   "reach.narrowing.confirm": "Narrow access",

@@ -2,8 +2,8 @@
 
 // « Accès » on the shared reach editor: the team spaces in three modes (its owner alone, the whole
 // organization, the chosen ones), each space with two controls: its checkbox is its access, its
-// switch whether the package runs there. A tag after the name says what the space is to it (owner,
-// former owner, here); a note under it what the controls cannot (waiting for members, removed on
+// switch whether the package runs there. Tags after the name, on its line, say what the space is
+// to it (owner, former owner, here), then what the controls cannot (waiting for members, removed on
 // save, locked, what an agent misses). The reader's personal space, which takes no access, leads
 // with its switch alone when the package is there.
 
@@ -59,16 +59,19 @@ export function AudienceReach({
   onSwitch: (spaceId: string, active: boolean) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const refusalText = (refusal: ActivationRefusal | null) =>
-    refusal ? t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" }) : null;
+  // A note is a tag on the row's line: a refusal shows « Non modifiable », its sentence on hover.
+  const note = (text: string, title?: string) => <SpaceTag title={title}>{text}</SpaceTag>;
+  const refusalNote = (refusal: ActivationRefusal | null) =>
+    refusal ? note(t("reach.locked"), t(ACTIVATION_REFUSAL_KEY[refusal], { ns: "common" })) : null;
   const noteOf = (row: AudienceSpaceRow) => {
-    if (row.after === "awaitingMembers") return t("audience.space.awaitingMembers");
-    if (row.write === "remove") return t("audience.space.removedOnSave", { context: type });
-    if (row.previous && !row.checked) return t("audience.space.removedOnSave", { context: type });
+    if (row.after === "awaitingMembers") return note(t("audience.space.awaitingMembers"));
+    if (row.write === "remove" || (row.previous && !row.checked))
+      return note(t("audience.space.removedOnSave", { context: type }));
+    const missing = runs(row.after) ? hint?.(row.id) : null;
     return (
-      refusalText(row.refusal) ??
-      (row.checked ? refusalText(row.switchRefusal) : null) ??
-      (runs(row.after) ? (hint?.(row.id) ?? null) : null)
+      refusalNote(row.refusal) ??
+      (row.checked ? refusalNote(row.switchRefusal) : null) ??
+      (missing ? note(missing) : null)
     );
   };
   const switchOf = (space: { id: string }, name: string, active: boolean, verb: string | null) => (
@@ -83,7 +86,6 @@ export function AudienceReach({
   // A space the reader may not untick keeps the package beyond its owner.
   const stuck = !plan.chosen.all_team_spaces && homeOnlyBlocked(plan.rows);
   const own = plan.personal;
-  const ownRefusal = own && refusalText(own.switchRefusal);
   const ownRow = own &&
     personalSpace && {
       space: personalSpace,
@@ -91,7 +93,7 @@ export function AudienceReach({
       disabled: true,
       pinned: true,
       owner: own.home,
-      description: ownRefusal,
+      marker: refusalNote(own.switchRefusal),
       action: switchOf(own, spaceLabel(personalSpace, t), own.active, own.switchVerb),
     };
   return (
@@ -130,18 +132,19 @@ export function AudienceReach({
               ? [{ space: home, checked: true, disabled: true, owner: true }]
               : []),
           ...plan.rows.map((row) => {
+            const after = noteOf(row);
             return {
               space: row,
               checked: row.checked,
               disabled: !row.verb,
               owner: row.home,
-              marker: (row.previous || row.here) && (
+              marker: (row.previous || row.here || after) && (
                 <>
                   {row.previous && <SpaceTag>{t("audience.space.previousOwner")}</SpaceTag>}
                   {row.here && <HereBadge />}
+                  {after}
                 </>
               ),
-              description: noteOf(row),
               action: plan.byAccess
                 ? switchOf(row, spaceLabel(row, t), row.active, row.switchVerb)
                 : undefined,

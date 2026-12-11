@@ -6,9 +6,8 @@
  * uniquement »), « Toute l'organisation » (the team axis) or « Espaces choisis ». The list shows
  * under « Espaces choisis », and under « Toute l'organisation » too, where the caller ticks and
  * locks what the axis covers; under its own reach only the rows always listed (the owner). A row
- * is one line: its checkbox, the space with its tags (« Propriétaire », the caller's markers), a
- * note under it only when the caller has one, and a control at its end (a switch), under a column
- * header the caller names. A package's
+ * is one line: its checkbox, the space with its tags (« Propriétaire », then the caller's markers
+ * and notes), and a control at its end (a switch), under a column header the caller names. A package's
  * audience, an OAuth client's access and a connection's sharing each hand it their own data,
  * permissions and sentences; it reports and owns no state of theirs.
  */
@@ -43,10 +42,11 @@ interface ReachRow {
   owner?: boolean;
   /** Listed in every mode and kept by the search, like the owner (the reader's personal space). */
   pinned?: boolean;
-  /** Follows the name and its owner tag (« Ici », « Ancien propriétaire »). */
+  /**
+   * Follows the name and its owner tag, on the same line: what the space is to the subject (« Ici »,
+   * « Ancien propriétaire ») and what the controls cannot say (« Retiré à l'enregistrement »).
+   */
   marker?: ReactNode;
-  /** Under the name, each child one line: what the controls cannot say. */
-  description?: ReactNode;
   /** A control at the end of the row. */
   action?: ReactNode;
 }
@@ -120,18 +120,16 @@ function ReachRowItem({
         onCheckedChange={(checked) => onToggle?.(checked === true)}
         data-testid={testId}
         label={
-          isListedSpace(row.space) ? (
-            <SpaceName space={row.space} size="md">
-              {tags}
-            </SpaceName>
-          ) : (
-            <span className="flex min-w-0 items-center gap-2">
+          // The name takes its whole width first, the tags what is left: they truncate, not it.
+          <span className="grid min-w-0 grid-cols-[minmax(3rem,max-content)_minmax(0,1fr)] items-center gap-2">
+            {isListedSpace(row.space) ? (
+              <SpaceName space={row.space} size="md" />
+            ) : (
               <span className="truncate">{row.space.name}</span>
-              {tags}
-            </span>
-          )
+            )}
+            {tags && <span className="flex min-w-0 items-center gap-1.5">{tags}</span>}
+          </span>
         }
-        description={row.description || undefined}
       />
       {row.action}
     </li>

@@ -226,7 +226,7 @@ describe("ClientAccessForm", () => {
     for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(html).toContain(ROW(id));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(OWNER));
-    expect(html.split(OWNER).length - 1).toBe(1);
+    expect(html.split(`>${OWNER}<`).length - 1).toBe(1);
     expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
   });
 
