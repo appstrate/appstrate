@@ -10,7 +10,7 @@ import { FormModal } from "../form-modal";
 import { ConnectionCheckboxList, type PinnableConnection } from "./connection-checkbox-list";
 import { useUpsertAdminPin, type ListedIntegrationPin } from "../../hooks/use-integrations";
 import type { SettingLevel } from "../../lib/setting-level";
-import { useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { errorMessage } from "../../lib/mutation-error";
 import { unavailableConnectionIds } from "../../lib/connection-set";
 import {

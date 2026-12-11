@@ -5,7 +5,7 @@ import type { CollectionState } from "./collection";
 import { DataTable, type DataColumn } from "./data-table";
 import type { CardItem } from "../lib/package-card-item";
 import { useSpaceLink } from "../hooks/use-current-space";
-import { usePackagePagePath } from "../hooks/use-scope";
+import { usePackagePagePath } from "../hooks/use-sheet-opens";
 
 export function PackagesTable({
   tableId,
@@ -46,7 +46,11 @@ export function PackagesTable({
         rowHref ??
         (rowAction
           ? undefined
-          : (item) => linkInSpace(packagePage(item.type, item.id), item.spaceIds))
+          : (item) => {
+              // A row whose page does not open for the reader leads nowhere.
+              const page = packagePage(item.type, item.id);
+              return page ? linkInSpace(page, item.spaceIds) : undefined;
+            })
       }
       rowAction={rowAction}
       rowLabel={(item) => item.displayName}

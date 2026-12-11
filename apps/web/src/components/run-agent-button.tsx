@@ -83,7 +83,7 @@ export function RunAgentButton({
   const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const pageSpaces = usePageSpace().spaces;
   // Its own space: the spaces running the agent, the reader's personal one first.
-  const own = asksSpace && runAction.on;
+  const own = asksSpace && runAction.spanning;
   const ownSpaces = own
     ? [...runAction.targets].sort(
         (a, b) => Number(isOwnPersonalSpace(b)) - Number(isOwnPersonalSpace(a)),
@@ -208,7 +208,7 @@ export function RunAgentButton({
       : undefined;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
-  const split = picker && runAction.on && pageSpaces.length > 0;
+  const split = picker && runAction.spanning && pageSpaces.length > 0;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).

@@ -34,7 +34,7 @@ const { useRowSpaceGrants } = await import("../use-permissions.ts");
 
 const PACKAGE_ID = "@acme/reporter";
 
-/** Atelier is the working space, hidden in the mode; Studio and Coffre run the agent. */
+/** Atelier is the working space, hidden across spaces; Studio and Coffre run the agent. */
 const SPACES = [
   testSpace("spc_a", ["agents:read"]),
   testSpace("spc_b", [
@@ -132,7 +132,7 @@ describe("entering a space to act there", () => {
     expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 
-  it("offers nothing in the mode for an agent active in none of the reader's spaces", () => {
+  it("offers nothing across spaces for an agent active in none of the reader's spaces", () => {
     const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", []));
     renderInMode(<action.Probe />);
     expect(action.current!.offered).toBe(false);

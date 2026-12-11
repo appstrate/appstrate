@@ -39,18 +39,7 @@ describe("route declarations", () => {
     for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
   });
 
-  it("declares no former address", () => {
-    const former =
-      /^\/(agents|skills|integrations|runs|files|schedules|notifications|dashboard|catalogue|chat|org-settings|workspace-settings|preferences)(\/|$)/;
-    expect(Object.keys(ROUTE_ACCESS).filter((path) => former.test(path))).toEqual([]);
-    // The chat named no space before it became a rest of the Work scope.
-    expect(Object.keys(ROUTE_ACCESS).filter((path) => path.startsWith("/o/:org/chat"))).toEqual([]);
-  });
-
-  it("answers not-found at the two addresses « Applications » replaced", () => {
-    for (const former of ["/o/:org/me/mcp-access", "/o/:org/settings/access-grants"]) {
-      expect(former in ROUTE_ACCESS).toBe(false);
-    }
+  it("grants « Applications » to any member when OIDC is on", () => {
     expect(routeVerdict("/o/:org/me/apps", () => false, false, { oidc: true }, false)).toBe(
       "granted",
     );

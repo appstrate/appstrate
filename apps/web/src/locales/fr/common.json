@@ -1,7 +1,7 @@
 {
   "userMenu.ariaLabel": "Menu utilisateur",
   "userMenu.logout": "Déconnexion",
-  "userMenu.preferences": "Préférences",
+  "userMenu.account": "Compte",
   "userMenu.apiDocs": "Documentation API",
   "userMenu.theme": "Thème",
   "userMenu.themeLight": "Clair",

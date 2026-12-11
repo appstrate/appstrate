@@ -16,7 +16,7 @@ import { EmptyState, ErrorState } from "./page-states";
 import { useUnreadCount, useMarkAllRead, useNotifications } from "../hooks/use-notifications";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useAgents } from "../hooks/use-packages";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useSpaces } from "../hooks/use-spaces";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
@@ -180,7 +180,7 @@ export function NotificationContent({
 export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
   // « Tous les espaces »: every space the caller holds a role in, as the org routes read them.
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const currentSpaceId = useCurrentSpaceId();
   const { data: spaces } = useSpaces();
   const [open, setOpen] = useState(false);

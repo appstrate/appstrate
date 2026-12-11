@@ -14,7 +14,7 @@
  * The line under the title opens with the package a page is about (`packageId`), then « dans »
  * and its spaces, then the page's other meta. In « Tous les espaces » a row's page (`isListRow`:
  * a run, an agent, a schedule, a file…) acts in one space, entered when the row was opened, which
- * the switcher does not name: the line names it. Out of the mode, or on a page of no space,
+ * the switcher does not name: the line names it. In one space, or on a page of no space,
  * nothing is added. A page naming the spaces of its resource (`spaces`) names them instead, in
  * both modes.
  */
@@ -36,7 +36,7 @@ import {
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
 import { useSheetOpens } from "@/hooks/use-sheet-opens";
 import { useSheetPath } from "@/hooks/use-scope";
-import { useOverviewMode } from "@/hooks/use-overview-mode";
+import { useSpansSpaces } from "@/hooks/use-spans-spaces";
 import { routeOf } from "@/lib/route-match";
 import { isListRow } from "@/lib/space-lists";
 import { WorkingSpaceName } from "@/components/space-name";
@@ -46,10 +46,10 @@ import { WorkingSpaceName } from "@/components/space-name";
  * page acts in while « Tous les espaces » is on; nothing otherwise.
  */
 function useLineSpace(spaces: ReactNode): ReactNode {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { pathname } = useLocation();
   if (spaces) return spaces;
-  if (on && isListRow(routeOf(pathname)))
+  if (spanning && isListRow(routeOf(pathname)))
     return <WorkingSpaceName size="sm" className="shrink-0" />;
   return null;
 }
@@ -103,7 +103,7 @@ export function DetailBarId({ id }: { id: string }) {
           to={to}
           aria-label={t("detail.viewInCatalogueOf", { id })}
           title={t("detail.viewInCatalogue")}
-          className="bg-muted text-foreground hover:bg-accent focus-visible:ring-ring desktop-pointer:h-5 inline-flex h-11 min-w-0 items-center gap-1 rounded-full border px-2 transition-colors focus-visible:ring-2 focus-visible:outline-none [&_svg]:size-3 [&_svg]:shrink-0"
+          className="bg-muted text-foreground hover:bg-accent focus-visible:ring-ring desktop-pointer:h-6 inline-flex h-11 min-w-0 items-center gap-1 rounded-full border px-2 transition-colors focus-visible:ring-2 focus-visible:outline-none [&_svg]:size-3 [&_svg]:shrink-0"
         >
           <BookOpen aria-hidden />
           <code className="min-w-0 truncate font-mono">{id}</code>
@@ -210,7 +210,7 @@ export function DetailBarSkeleton({
   split?: boolean;
 }) {
   usePageBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
 
   return (
     <>
@@ -228,7 +228,7 @@ export function DetailBarSkeleton({
             <DetailBarLine
               id={
                 packageId && (
-                  <Skeleton className="desktop-pointer:h-5 h-11 w-36 shrink-0 rounded-full" />
+                  <Skeleton className="desktop-pointer:h-6 h-11 w-36 shrink-0 rounded-full" />
                 )
               }
               spaces={spaces && <SkeletonLine className="w-24 text-xs leading-5" />}
@@ -239,7 +239,7 @@ export function DetailBarSkeleton({
       </ShellHeaderLead>
       {actions && (
         <ShellHeaderActions>
-          <DeedSkeleton className="w-20" split={on && split} />
+          <DeedSkeleton className="w-20" split={spanning && split} />
         </ShellHeaderActions>
       )}
       {tabCount > 0 && (

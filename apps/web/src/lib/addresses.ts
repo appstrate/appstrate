@@ -47,11 +47,21 @@ export interface StudioScope {
 export type AccountSection = "general" | "appearance" | "security" | "connections" | "devices";
 
 /**
- * Named only as an arm of `OrgRest`, which callers build by inference (`knip.config.ts` on `@typeContract`).
- * @typeContract
+ * The organization's settings pages; the server's own builder (`@appstrate/core/dashboard-addresses`)
+ * names the same (`lib/test/dashboard-addresses-parity.test.ts`).
  */
-export type OrgSettingsSection =
-  "general" | "members" | "roles" | "spaces" | "models" | "proxies" | "oauth" | "billing";
+export const ORG_SETTINGS_SECTIONS = [
+  "general",
+  "members",
+  "roles",
+  "spaces",
+  "models",
+  "proxies",
+  "oauth",
+  "billing",
+] as const;
+
+export type OrgSettingsSection = (typeof ORG_SETTINGS_SECTIONS)[number];
 
 /**
  * « Moi ici »: what concerns the reader in one organization.
@@ -205,9 +215,13 @@ export function chatConversationOf(address: Address): string | null {
 }
 
 /**
- * The frame and scope a pathname names. `/o/<org>` alone is the Organization frame's home
- * (`rest` empty); a Studio address whose space segment the grammar refuses is `other`, which the
- * router answers with the not-found screen.
+ * The scope a pathname names, for what reads it (the request scope, the switcher, the links): the
+ * grammar says which scope, the router which layout draws it. A Work address needs a space
+ * segment the grammar accepts; one it refuses names no space, so it reads as the organization's
+ * address (`rest` from `s/` on) and its requests carry no space. The router matches
+ * `/o/:org/s/:space` whatever the segment, so that address renders in the Work frame, where
+ * `SpaceScopeGate` answers not-found. `/o/<org>` alone reads as the organization's (`rest` empty)
+ * and opens its home from the Work frame.
  */
 export function readAddress(pathname: string): Address {
   const segments = pathname.split("/").filter(Boolean);
@@ -217,8 +231,6 @@ export function readAddress(pathname: string): Address {
   if (segments[2] === "s") {
     const space = parseStudioSpace(segments[3]);
     if (space) return { frame: "studio", org, space, rest: segments.slice(4).join("/") };
-    // A space segment the grammar refuses names no Studio: the organization's address answers it.
-    return { frame: "organization", org, rest: segments.slice(2).join("/") };
   }
   return { frame: "organization", org, rest: segments.slice(2).join("/") };
 }

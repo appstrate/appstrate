@@ -18,7 +18,7 @@ import { useAppConfig } from "../../hooks/use-app-config";
 import { useOrg } from "../../hooks/use-org";
 import { usePermissions } from "../../hooks/use-permissions";
 
-export function PreferencesAppsPage() {
+export function MeAppsPage() {
   const { t } = useTranslation("settings");
   const { currentOrg } = useOrg();
   const { can } = usePermissions();

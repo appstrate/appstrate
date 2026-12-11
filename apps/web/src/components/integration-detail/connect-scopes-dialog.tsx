@@ -21,6 +21,7 @@ import {
   CONNECTION_REQUEST_PARAM,
 } from "../../lib/connect-request-params";
 import { isQueryInFlight } from "../../lib/query-state";
+import { spaceHeader } from "../../lib/scoping-headers";
 import {
   connectPopupInput,
   initialSelection,
@@ -112,10 +113,8 @@ export function ConnectScopesModal({
               onClick={() =>
                 decline.mutate(
                   {
-                    params: {
-                      path: { id: request.id },
-                      header: { "X-Space-Id": spaceId ?? undefined },
-                    },
+                    params: { path: { id: request.id } },
+                    ...spaceHeader(spaceId),
                   },
                   { onSuccess: close },
                 )

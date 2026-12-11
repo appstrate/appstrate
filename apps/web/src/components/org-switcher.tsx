@@ -30,7 +30,7 @@ import {
   usePendingInvitations,
 } from "../hooks/use-invitations";
 import { useViewer } from "../hooks/use-viewer";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useContextNames } from "../hooks/use-context-names";
 import { ALL_SPACES, isSpaceId, orgPath, studioPath } from "../lib/addresses";
 import { useOrgPath } from "../hooks/use-scope";
@@ -269,7 +269,7 @@ export function OrgSwitcher() {
   const orgAddress = useOrgPath();
   const { isMobile, setOpenMobile } = useSidebar();
   const canCreateOrg = useCanCreateOrg();
-  const overview = useOverviewMode();
+  const spanning = useSpansSpaces();
   const invitationCount = usePendingInvitationCount();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -349,7 +349,7 @@ export function OrgSwitcher() {
   const offersOverview =
     (orgSpaces.isPending || overviewOffered(orgSpaces.data)) &&
     matchesSearch(query, [overviewLabel]);
-  const overviewCurrent = overview.on;
+  const overviewCurrent = spanning;
 
   const spaceName: ReactNode = currentContextLabel ? (
     <span className="truncate" title={currentContextLabel}>
@@ -514,7 +514,7 @@ export function OrgSwitcher() {
                   )}
                   {orgSpaces.isPending && <SpaceRowsSkeleton />}
                   {shownSpaces.map((space) => {
-                    const isCurrent = space.id === currentSpaceId && !overview.on;
+                    const isCurrent = space.id === currentSpaceId && !spanning;
                     const enterable = isSpaceEnterable(space);
                     return (
                       // Narrows to this workspace and closes the panel. A closed space is listed

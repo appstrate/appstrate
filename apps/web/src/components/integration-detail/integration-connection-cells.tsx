@@ -50,7 +50,7 @@ import { spaceHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageRest } from "../../lib/addresses";
 import { NO_ACCESS } from "../../lib/reach-axes";
@@ -189,7 +189,7 @@ export function SharingCell({
   const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
   const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
@@ -234,7 +234,7 @@ export function SharingCell({
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        spaceNameOf={on ? labelOf : undefined}
+        spaceNameOf={spanning ? labelOf : undefined}
         audienceDoor={{ packageId, orgId, spaceId }}
       />
     </div>

@@ -5,20 +5,20 @@ import { useAgents } from "../hooks/use-packages";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { usePermissions } from "../hooks/use-permissions";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { ErrorState } from "../components/page-states";
 import { DashboardBodySkeleton } from "../components/loading-skeletons";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { DashboardContent, DashboardHeader } from "./dashboard-content";
 
 /**
- * `/`: the working space's dashboard, or in « Tous les espaces » the mode's home, drawn from every
+ * `/o/:org/s/:space/dashboard`: the working space's dashboard, or in « Tous les espaces » the organization's home, drawn from every
  * space the reader reaches (the org routes of its three lists).
  */
 export function DashboardPage() {
   // Every query gates itself on its guard; `DashboardContent` draws a section only when its read is open and non-empty.
   const { ready } = usePermissions();
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const {
     data: runsData,
     isLoading: runsLoading,

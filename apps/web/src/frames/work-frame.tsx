@@ -7,12 +7,13 @@
  */
 
 import { useEffect, type CSSProperties } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { KEYBOARD_VIEWPORT_CLASS, useKeyboardViewport } from "@appstrate/ui/use-keyboard-viewport";
 import { AppSidebar, ShellHeader } from "../components/app-shell";
 import { ErrorBoundary } from "../components/error-boundary";
+import { OrgPagesOutlet } from "../components/route-gate";
 import { ShellFrameProvider } from "../components/shell-header-slots";
 import { ViewAsBanner } from "../components/view-as-banner";
 import { useHome, useStudioReach } from "../hooks/use-can-reach";
@@ -88,7 +89,7 @@ export function WorkFrame() {
             }
           >
             <ErrorBoundary resetKey={pathname}>
-              <Outlet />
+              <OrgPagesOutlet />
             </ErrorBoundary>
           </div>
         </SidebarInset>

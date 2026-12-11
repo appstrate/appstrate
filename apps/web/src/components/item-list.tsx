@@ -12,6 +12,21 @@ import { CollectionStates } from "./collection-states";
 
 const SKELETON_ITEMS = 3;
 
+/** The list while it loads; also drawn by a route skeleton standing for a page built on one. */
+export function ItemListSkeleton({ placeholder }: { placeholder?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {Array.from({ length: SKELETON_ITEMS }, (_, i) =>
+        placeholder ? (
+          <div key={i}>{placeholder}</div>
+        ) : (
+          <Skeleton key={i} className="h-14 rounded-lg" />
+        ),
+      )}
+    </div>
+  );
+}
+
 export function ItemList<T>({
   items,
   renderItem,
@@ -32,17 +47,7 @@ export function ItemList<T>({
       <CollectionStates
         verdict={verdict}
         state={state}
-        skeleton={
-          <div className="flex flex-col gap-2">
-            {Array.from({ length: SKELETON_ITEMS }, (_, i) =>
-              placeholder ? (
-                <div key={i}>{placeholder}</div>
-              ) : (
-                <Skeleton key={i} className="h-14 rounded-lg" />
-              ),
-            )}
-          </div>
-        }
+        skeleton={<ItemListSkeleton placeholder={placeholder} />}
       />
     );
   }

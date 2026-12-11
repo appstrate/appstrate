@@ -29,7 +29,7 @@ function EmailVerificationBadge() {
     return (
       <div className="text-success flex items-center gap-1.5 text-xs">
         <CheckCircle2 size={14} />
-        <span>{t("preferences.emailVerified")}</span>
+        <span>{t("account.emailVerified")}</span>
       </div>
     );
   }
@@ -49,7 +49,7 @@ function EmailVerificationBadge() {
     <div className="flex items-center gap-2">
       <div className="text-warning flex items-center gap-1.5 text-xs">
         <AlertCircle size={14} />
-        <span>{t("preferences.emailNotVerified")}</span>
+        <span>{t("account.emailNotVerified")}</span>
       </div>
       <button
         type="button"
@@ -60,8 +60,8 @@ function EmailVerificationBadge() {
         {resendState === "sending"
           ? t("verifyEmail.resending")
           : resendState === "sent"
-            ? t("preferences.verificationResent")
-            : t("preferences.resendVerification")}
+            ? t("account.verificationResent")
+            : t("account.resendVerification")}
       </button>
     </div>
   );
@@ -110,7 +110,7 @@ export function EmailChangeField({
           onChange={(e) => onDraftChange(e.target.value)}
         />
         <Button type="submit" disabled={!dirty || invalid || pending}>
-          {t("preferences.changeEmail")}
+          {t("account.changeEmail")}
         </Button>
       </form>
       {invalid && <FieldError>{t("common:validation.emailFormat")}</FieldError>}
@@ -138,7 +138,7 @@ function EmailRow() {
         toast.success(
           <Trans
             ns="settings"
-            i18nKey="preferences.emailChangeConfirmationSent"
+            i18nKey="account.emailChangeConfirmationSent"
             values={{ email: next }}
             components={{ strong: <strong /> }}
           />,
@@ -148,7 +148,7 @@ function EmailRow() {
       setDraft(null);
     } catch (err) {
       if (err instanceof EmailChangeError) {
-        toast.error(t("preferences.emailConflict"));
+        toast.error(t("account.emailConflict"));
       } else {
         toastError(err);
       }
@@ -166,7 +166,7 @@ function EmailRow() {
           <EmailVerificationBadge />
           {landing === "failed" && (
             <span className="text-destructive block text-xs">
-              {t("preferences.verificationLinkExpired")}
+              {t("account.verificationLinkExpired")}
             </span>
           )}
           {landing === "refused" && (
@@ -176,7 +176,7 @@ function EmailRow() {
           )}
           {landing === "accepted" && (
             <span className="text-muted-foreground block text-xs">
-              {t("preferences.emailChangeLinkAccepted")}
+              {t("account.emailChangeLinkAccepted")}
             </span>
           )}
         </>
@@ -204,22 +204,22 @@ function DisplayNameRow() {
   const updateDisplayName = useUpdateDisplayName();
 
   return (
-    <SettingRow variant="field" label={t("preferences.displayName")}>
+    <SettingRow variant="field" label={t("account.displayName")}>
       <InlineTextSetting
         value={profile?.displayName ?? ""}
         maxLength={100}
-        aria-label={t("preferences.displayName")}
+        aria-label={t("account.displayName")}
         onCommit={(displayName) => updateDisplayName.mutateAsync({ body: { displayName } })}
       />
     </SettingRow>
   );
 }
 
-export function PreferencesGeneralPage() {
+export function AccountGeneralPage() {
   const { t } = useTranslation(["settings", "common"]);
 
   return (
-    <SettingsGroup title={t("preferences.sectionAccount")}>
+    <SettingsGroup title={t("account.sectionAccount")}>
       <DisplayNameRow />
       <EmailRow />
     </SettingsGroup>

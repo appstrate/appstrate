@@ -7,8 +7,8 @@ import { Link } from "react-router-dom";
 import { Boxes, Unplug, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SkeletonLine } from "../../components/skeleton-line";
+import { SourceGroupCardSkeleton } from "../../components/loading-skeletons";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
 import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
@@ -77,7 +77,7 @@ function ConnectionRow({
   // Identity (account email / profile name)
   if (conn.identity) {
     rows.push({
-      label: t("preferences.sectionAccount"),
+      label: t("account.sectionAccount"),
       value: conn.identity,
     });
   }
@@ -318,32 +318,11 @@ function SourceGroupCard({
   );
 }
 
-/** `SourceGroupCard`, folded, while the connections load. */
-function SourceGroupCardSkeleton() {
-  return (
-    <Card className="p-5">
-      <div className="flex items-center gap-3">
-        <Skeleton className="size-7 shrink-0 rounded-md" />
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
-            <SkeletonLine className="w-32 text-[0.95rem] font-semibold" />
-            <span className="bg-muted w-20 animate-pulse rounded-full border border-transparent px-2 py-px text-[0.65rem] text-transparent uppercase">
-              {"\u00a0"}
-            </span>
-          </div>
-          {/* An inline span on the card's own line, as the count is. */}
-          <SkeletonLine className="w-28" inline="text-sm" />
-        </div>
-      </div>
-    </Card>
-  );
-}
-
 // ─────────────────────────────────────────────
 // Page
 // ─────────────────────────────────────────────
 
-export function PreferencesConnectionsPage() {
+export function AccountConnectionsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { data: groups, isLoading, error } = useMyConnections();
   // The address names no organization: the Studio is reached in the one the home opens.

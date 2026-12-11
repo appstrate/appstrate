@@ -25,9 +25,9 @@ import { useTranslation } from "react-i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
-import { useHereSpaceId } from "../hooks/use-overview-mode";
+import { useHereSpaceId } from "../hooks/use-spans-spaces";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
-import { catalogueBulkTarget } from "../lib/catalogue-space";
+import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
 import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
@@ -117,12 +117,17 @@ export function OrgCatalogue({
   // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
   // row opening « Accès »). No toggle.
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Every change of the ticked rows goes through here: an emptied selection drops the bulk pick.
+  const select = (next: Set<string>) => {
+    setSelected(next);
+    into.pick(catalogueBulkPick(next, into.picked));
+  };
   // A tick belongs to one list: another view or kind starts with none.
   const listKey = `${view}/${active}`;
   const [selectedIn, setSelectedIn] = useState(listKey);
   if (selectedIn !== listKey) {
     setSelectedIn(listKey);
-    setSelected(new Set());
+    select(new Set());
   }
 
   const discovering = view === "discover";
@@ -361,14 +366,13 @@ export function OrgCatalogue({
     selected,
     allSelected,
     selectable: canActivate,
-    onToggle: (id) =>
-      setSelected((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      }),
-    onToggleAll: () => setSelected(allSelected ? new Set() : new Set(activatable)),
+    onToggle: (id) => {
+      const next = new Set(selected);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      select(next);
+    },
+    onToggleAll: () => select(allSelected ? new Set() : new Set(activatable)),
   });
   const ownerOf = usePackageOwnerOf();
   // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
@@ -420,7 +424,7 @@ export function OrgCatalogue({
   const activatePicked = () => {
     if (!bulkTargetId) return;
     for (const item of bulkRows) void onSetActive(item, bulkTargetId, true);
-    setSelected(new Set());
+    select(new Set());
   };
 
   const spaceColumns = useCatalogueSpaceColumns({

@@ -11,7 +11,7 @@ import { useForkPackage } from "../hooks/use-packages";
 import { useSpaceLink } from "../hooks/use-current-space";
 import { useOrg } from "../hooks/use-org";
 import { errorMessage } from "../lib/mutation-error";
-import { usePackagePagePath } from "../hooks/use-scope";
+import { usePackageAddress } from "../hooks/use-scope";
 
 interface Props {
   onClose: () => void;
@@ -27,7 +27,7 @@ export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, typ
   const { currentOrg } = useOrg();
   const navigate = useNavigate();
   const linkInSpace = useSpaceLink();
-  const packagePage = usePackagePagePath();
+  const packagePage = usePackageAddress();
   const forkMutation = useForkPackage();
 
   const [name, setName] = useState(defaultName.toLowerCase());

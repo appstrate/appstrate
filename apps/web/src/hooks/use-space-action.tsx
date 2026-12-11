@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Acting from « Tous les espaces »: a row's action runs in the row's space; an action naming no
- * space acts in the page's space (`usePageSpace`) and enters it before continuing. Out of the mode
- * it is the working space's action, unchanged.
+ * Acting from « Tous les espaces » or a package sheet: a row's action runs in the row's space; an
+ * action naming no space acts in the page's space (`usePageSpace`), entered first — named as the
+ * write target while the action runs, the address unchanged (`actInSpace`). In one space it is
+ * that space's action, unchanged.
  */
 
 import { useCallback, useEffect, useRef } from "react";
@@ -15,7 +16,7 @@ import { useCanReach } from "./use-can-reach";
 import { useCurrentSpaceId, useSpaceSwitcher } from "./use-current-space";
 import { requestScopeChange } from "./use-unsaved-changes";
 import { currentRequestScope } from "../lib/request-scope";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { usePageSpace } from "./use-page-space";
 import { usePermissions } from "./use-permissions";
 import { usePageSpaceReason } from "./use-role-refusal";
@@ -99,11 +100,11 @@ export function useActingHold(open: boolean): {
 
 /**
  * Where an action naming no space may act: `targets`, the spaces granting `need` (among `among`
- * when given) in the mode, else the working space when it grants it; `offered` when there is one;
+ * when given) across spaces, else the working space when it grants it; `offered` when there is one;
  * `anyOf`, the one to read from when any of them answers the same (the working space first).
  */
 export function useSpacesFor(need: SpaceNeed, among?: readonly string[]) {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const canReach = useCanReach();
   const { features } = useAppConfig();
@@ -118,16 +119,16 @@ export function useSpacesFor(need: SpaceNeed, among?: readonly string[]) {
     ("permission" in need
       ? gate(need.permission)
       : routeVerdict(need.route, gate, space.shows_studio, features, space.personal) === "granted");
-  const eligible = on ? spacesWhere(spaces, admits) : [];
-  const offered = on
+  const eligible = spanning ? spacesWhere(spaces, admits) : [];
+  const offered = spanning
     ? eligible.length > 0
     : "permission" in need
       ? can(need.permission)
       : canReach(need.route);
   const anyOf = (eligible.find((space) => space.id === workingSpaceId) ?? eligible[0])?.id;
   const working = spaces?.find((space) => space.id === workingSpaceId);
-  const targets = on ? eligible : offered && working ? [working] : [];
-  return { on, offered, anyOf, targets };
+  const targets = spanning ? eligible : offered && working ? [working] : [];
+  return { spanning, offered, anyOf, targets };
 }
 
 /** How {@link useSpaceAction} enters a space. */
@@ -152,11 +153,11 @@ export function useSpaceAction(
   among?: readonly string[],
   { prepare }: SpaceActionOptions = {},
 ) {
-  const { on, targets, offered } = useSpacesFor(need, among);
+  const { spanning, targets, offered } = useSpacesFor(need, among);
   const page = usePageSpace();
   const actInSpace = useActInSpace();
-  const target = on ? targets.find((space) => space.id === page.spaceId) : undefined;
-  const reason = usePageSpaceReason(page, on && !target, need, among);
+  const target = spanning ? targets.find((space) => space.id === page.spaceId) : undefined;
+  const reason = usePageSpaceReason(page, spanning && !target, need, among);
 
   const actIn = (spaceId: string, act: SpaceAct) => {
     if (!prepare || spaceId === currentRequestScope("write").spaceId)
@@ -168,7 +169,7 @@ export function useSpaceAction(
   };
 
   const run = (act: SpaceAct) => {
-    if (!on) return act(NOTHING_HELD);
+    if (!spanning) return act(NOTHING_HELD);
     if (target) actIn(target.id, act);
   };
 
@@ -177,10 +178,10 @@ export function useSpaceAction(
   };
 
   return {
-    on,
+    spanning,
     offered,
     targets,
-    ready: !on || !!target,
+    ready: !spanning || !!target,
     reason,
     run,
     runIn,

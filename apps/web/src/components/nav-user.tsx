@@ -105,7 +105,7 @@ export function NavUser({ variant }: NavUserProps) {
         {!minimal && (
           <DropdownMenuLinkItem render={<Link to={accountPath()} />}>
             <Settings />
-            {t("userMenu.preferences")}
+            {t("userMenu.account")}
           </DropdownMenuLinkItem>
         )}
         <DropdownMenuSub>

@@ -22,7 +22,7 @@ import { HeaderActionButton } from "../components/header-action-button";
 import { EmptyState } from "../components/page-states";
 import { FILE_READER_FRAME, FileReaderSkeleton } from "../components/loading-skeletons";
 import { SpaceNameOf } from "../components/space-name";
-import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
+import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { useOrgSlug, useStudioPath } from "../hooks/use-scope";
@@ -40,7 +40,7 @@ function FileReader({ fileId }: { fileId: string }) {
   const navigate = useNavigate();
   const org = useOrgSlug();
   const orgId = useCurrentOrgId();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const hereSpaceId = useHereSpaceId();
   const studio = useStudioPath();
   const { data: file, error } = useFile(fileId);
@@ -58,7 +58,7 @@ function FileReader({ fileId }: { fileId: string }) {
   };
   // The content is read in the file's own space where the address names none.
   const context: FileContext | undefined =
-    overview && orgId ? { orgId, spaceId: file.spaceId } : undefined;
+    spanning && orgId ? { orgId, spaceId: file.spaceId } : undefined;
 
   return (
     <div className="flex flex-col gap-4">

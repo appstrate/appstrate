@@ -71,14 +71,8 @@ const OrgSettingsMyAccessPage = lazyPage(
   () => import("../pages/org-settings/my-access"),
   "OrgSettingsMyAccessPage",
 );
-const PreferencesAppsPage = lazyPage(
-  () => import("../pages/preferences/apps"),
-  "PreferencesAppsPage",
-);
-const PreferencesModelsPage = lazyPage(
-  () => import("../pages/preferences/models"),
-  "PreferencesModelsPage",
-);
+const MeAppsPage = lazyPage(() => import("../pages/me/apps"), "MeAppsPage");
+const MeModelsPage = lazyPage(() => import("../pages/me/models"), "MeModelsPage");
 
 type Entry = { page: ReactNode; skeleton: ReactNode };
 type SettingsPath = Extract<keyof typeof ORGANIZATION_ROUTES, `/o/:org/settings/${string}`>;
@@ -108,9 +102,9 @@ const SETTINGS: Record<SettingsPath, Entry> = {
 
 const ME: Record<MePath, Entry> = {
   "/o/:org/me/access": { page: <OrgSettingsMyAccessPage />, skeleton: <MyAccessSkeleton /> },
-  "/o/:org/me/apps": { page: <PreferencesAppsPage />, skeleton: <AppsPageSkeleton /> },
+  "/o/:org/me/apps": { page: <MeAppsPage />, skeleton: <AppsPageSkeleton /> },
   "/o/:org/me/models": {
-    page: <PreferencesModelsPage />,
+    page: <MeModelsPage />,
     skeleton: <ModelsPageSkeleton withDefault={false} />,
   },
 };

@@ -236,7 +236,7 @@
   "conversation.loading": "Loading…",
   "threads.empty": "No conversations yet",
   "threads.emptyReadOnly": "You have no conversation to reread.",
-  "turn.error.needsReconnectionOwn": "The subscription serving the selected model expired or was revoked. If it is yours, reconnect it in your preferences, then try again; otherwise, ask an organization administrator to reconnect it.",
+  "turn.error.needsReconnectionOwn": "The subscription serving the selected model expired or was revoked. If it is yours, reconnect it under Settings › Here › My model keys, then try again; otherwise, ask an organization administrator to reconnect it.",
   "turn.error.needsReconnectionMember": "The subscription serving the selected model expired or was revoked. Ask an organization administrator to reconnect it.",
   "threads.error": "Conversations could not be loaded.",
   "threads.rename": "Rename",

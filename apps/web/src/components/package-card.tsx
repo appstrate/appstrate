@@ -21,7 +21,7 @@ import {
   IntegrationLogoStack,
   IntegrationLogoStackSkeleton,
 } from "@appstrate/ui/components/integration-logo-stack";
-import { usePackagePagePath } from "../hooks/use-scope";
+import { usePackagePagePath } from "../hooks/use-sheet-opens";
 
 /**
  * A package as a card, the same on every surface (the dashboard, the index
@@ -83,6 +83,8 @@ export function PackageCard({
   const sharedFrom = useSharedFromText(homeSpaceId, source === "system");
   const linkInSpace = useSpaceLink();
   const packagePage = usePackagePagePath();
+  const page = packagePage(type, id);
+  const to = href ?? (page ? linkInSpace(page, spaceIds) : undefined);
   // The focus ring is drawn on the stretched overlay, i.e. around the whole
   // card: on the title itself `truncate` would clip it.
   const titleClass =
@@ -113,13 +115,13 @@ export function PackageCard({
                   <button type="button" className={titleClass} onClick={onOpen}>
                     {displayName}
                   </button>
-                ) : (
-                  <Link
-                    to={href ?? linkInSpace(packagePage(type, id), spaceIds)}
-                    className={titleClass}
-                  >
+                ) : to ? (
+                  <Link to={to} className={titleClass}>
                     {displayName}
                   </Link>
+                ) : (
+                  // A page that does not open for the reader: the title alone, no link.
+                  <span className="truncate">{displayName}</span>
                 )}
               </Heading>
             </div>

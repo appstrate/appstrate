@@ -17,7 +17,7 @@ installFakeStorage();
 const { authStore } = await import("../../../stores/auth-store.ts");
 const { scopeMemoryStore, rememberedScopeKey } =
   await import("../../../stores/scope-memory-store.ts");
-const { PreferencesConnectionsPage } = await import("../connections.tsx");
+const { AccountConnectionsPage } = await import("../connections.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -49,7 +49,7 @@ function renderPage(spacesOfOrg2: ReturnType<typeof space>[]): string {
       .queryKey,
     { object: "list", data: spacesOfOrg2, hasMore: false },
   );
-  return render(<PreferencesConnectionsPage />, {
+  return render(<AccountConnectionsPage />, {
     queryClient,
     initialEntries: ["/account/connections"],
   });

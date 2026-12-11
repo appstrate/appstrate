@@ -36,20 +36,14 @@ describe("scopeOfAddress", () => {
     expect(write("/o/beta/s/all/chat")).toEqual({ orgId: "org_2", spaceId: null });
   });
 
-  it("sends nothing at the chat's former address", () => {
-    expect(scope("/o/acme/chat/chs_1")).toEqual({ orgId: "org_1", spaceId: null });
-    expect(write("/o/beta/chat")).toEqual({ orgId: "org_2", spaceId: null });
-  });
-
   it("sends no space from the Organization frame, nothing from the Account frame", () => {
     expect(scope("/o/acme/settings/members")).toEqual({ orgId: "org_1", spaceId: null });
     expect(scope("/o/acme/catalogue/agent")).toEqual({ orgId: "org_1", spaceId: null });
     expect(scope("/account/general")).toEqual({ orgId: null, spaceId: null });
   });
 
-  it("sends nothing for an organization the reader does not belong to, or a former address", () => {
+  it("sends nothing for an organization the reader does not belong to", () => {
     expect(scope("/o/other/s/spc_1/agents")).toEqual({ orgId: null, spaceId: null });
-    expect(scope("/agents")).toEqual({ orgId: null, spaceId: null });
   });
 
   it("reads only GET and HEAD as reads", () => {

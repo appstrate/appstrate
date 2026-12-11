@@ -12,7 +12,7 @@ import { useAuth, useCanCreateOrg } from "./hooks/use-auth";
 import { orgLessEntry } from "./lib/onboarding-entry";
 import { useAppConfig } from "./hooks/use-app-config";
 import { useOrg } from "./hooks/use-org";
-import { NotFoundPage, OrgScopeGate } from "./components/route-gate";
+import { NotFoundPage, OrgPagesOutlet, OrgScopeGate } from "./components/route-gate";
 import { HostedConnectPage } from "./pages/hosted-connect";
 import { AppToaster } from "./components/app-toaster";
 import { WorkFrame } from "./frames/work-frame";
@@ -141,7 +141,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <AppToaster />
-      {/* Outside OrgGate/MainLayout so an in-flight OAuth pairing completes on any route. */}
+      {/* Outside OrgGate and the frames so an in-flight OAuth pairing completes on any route. */}
       <PendingPairingsWatcher />
       <OrgGate>
         <Routes>
@@ -149,7 +149,8 @@ export function App() {
           <Route path="/" element={<RootRedirect />} />
           {accountRoutes}
           <Route path="/o/:org" element={<OrgScopeGate pending={<HomeSkeleton />} />}>
-            {onboardingOrgRoutes}
+            {/* Frameless: the onboarding's pages wait for the cache here, as a frame's do. */}
+            <Route element={<OrgPagesOutlet />}>{onboardingOrgRoutes}</Route>
             {organizationRoutes}
             <Route element={<WorkFrame />}>{workRoutes}</Route>
           </Route>

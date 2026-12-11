@@ -54,7 +54,7 @@ function renderIn(
 }
 
 describe("the sidebar's Runs entry", () => {
-  it("counts unread and running runs across the spaces in the mode, the runs page's own query", () => {
+  it("counts unread and running runs of every space, spanning spaces, the runs page's own query", () => {
     const keys = renderIn(true, <NavOrg />, undefined, false).asked("paginated-runs");
     expect(keys.length).toBe(2);
     expect(keys.every((key) => key[1] === "org_1" && key[2] === "across-spaces")).toBe(true);
@@ -73,7 +73,7 @@ describe("the sidebar's Runs entry", () => {
     ]);
   });
 
-  it("counts the working space's out of the mode", () => {
+  it("counts the working space's in one space", () => {
     const keys = renderIn(false, <NavOrg />, undefined, false).asked("paginated-runs");
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.every((key) => key[2] === "spc_a")).toBe(true);
@@ -131,7 +131,7 @@ describe("an integration header's « Activer »", () => {
     expect(button(false, eligible)).toContain('data-testid="detail-activate-btn"');
   });
 
-  it("switches the working space on out of the mode, and is gone once it is on", () => {
+  it("switches the working space on in one space, and is gone once it is on", () => {
     const library = row([{ spaceId: "spc_a", activate: "allowed" }]);
     const off = button(false, library);
     expect(off).toContain('data-testid="detail-activate-btn"');

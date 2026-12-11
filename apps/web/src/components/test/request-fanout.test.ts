@@ -98,7 +98,7 @@ describe("dashboard reuses its own runs", () => {
   });
 
   it("requests only the recent feed and the independent running count", () => {
-    // The rendered overview-mode test checks the scope, status and limit of both keys.
+    // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of both keys.
     expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(2);
   });
 

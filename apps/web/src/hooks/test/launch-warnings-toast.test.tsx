@@ -147,7 +147,8 @@ describe("launch warnings, wired", () => {
     await update.mutateAsync({ ...first, etag: '"2"' });
     for (const [index, etag] of ['"1"', '"2"'].entries()) {
       expect(patch).toHaveBeenNthCalledWith(index + 1, "/api/schedules/{id}", {
-        params: { path: { id: "sch_1" }, header: { "If-Match": etag, "X-Space-Id": "spc_1" } },
+        params: { path: { id: "sch_1" }, header: { "If-Match": etag } },
+        headers: { "X-Space-Id": "spc_1" },
         body: { enabled: false },
       });
     }

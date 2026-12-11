@@ -16,7 +16,7 @@ import type { OrgModelInfo } from "../hooks/use-models";
 import { pickerCredentials } from "../lib/model-picker";
 import { authStore } from "../stores/auth-store";
 import { getModelIcon } from "./icons";
-import { PreferencesModelsLink } from "./preferences-models-link";
+import { MeModelsLink } from "./me-models-link";
 
 /**
  * The one model picker of the dashboard (an agent's Modèle section, a schedule's Exécution, a
@@ -71,7 +71,7 @@ export function ModelSelect({
         const Icon = full && getModelIcon(full, registry ?? []);
         return Icon ? <Icon className="size-3.5 shrink-0" /> : null;
       }}
-      fixLink={(label) => <PreferencesModelsLink>{label}</PreferencesModelsLink>}
+      fixLink={(label) => <MeModelsLink>{label}</MeModelsLink>}
     />
   );
 }

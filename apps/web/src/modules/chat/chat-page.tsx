@@ -30,13 +30,8 @@ import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import {
-  useChatPath,
-  useOrgPath,
-  usePackagePagePath,
-  useStudioPath,
-  useStudioSpace,
-} from "../../hooks/use-scope";
+import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { ALL_SPACES, runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
@@ -225,8 +220,10 @@ export function ChatModulePage() {
   );
   const packagePage = usePackagePagePath();
   const packageHref = useCallback(
-    (type: PackageType, packageId: string, spaceId: string | undefined) =>
-      reachableLink(packagePage(type, packageId), spaceId),
+    (type: PackageType, packageId: string, spaceId: string | undefined) => {
+      const page = packagePage(type, packageId);
+      return page ? reachableLink(page, spaceId) : undefined;
+    },
     [reachableLink, packagePage],
   );
   // The very same uploader every SchemaForm file field uses — including its

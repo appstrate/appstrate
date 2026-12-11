@@ -13,7 +13,7 @@ import {
 } from "../../hooks/use-paginated-runs";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useActingHold, useSpacesFor } from "../../hooks/use-space-action";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
@@ -49,7 +49,7 @@ const CLEAR_MEMORIES = ["persistence:delete"] as const;
  */
 export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const spaceLabelOf = useSpaceLabelOf();
   const { data: detail } = usePackageDetail("agent", packageId);
@@ -72,19 +72,19 @@ export function useAgentActions(packageId: string) {
   const schedule = useScheduleCreation(packageId, detail);
 
   // « Supprimer les runs » deletes every run of the agent in one space, which the route asks of
-  // `runs:delete` and `runs:read-all` there. In the mode: among its readable placements, once
+  // `runs:delete` and `runs:read-all` there. Across spaces: among its readable placements, once
   // it ran somewhere (a space with none answers `deleted_count: 0`); a space with a run in flight
   // is not offered.
   const deleters = useSpacesFor({ permission: "runs:delete" }, detail?.read_space_ids ?? NO_SPACES);
   const grants = useRowSpaceGrants();
-  const latestAcross = useAgentLatestRunAcross(packageId, { enabled: overview });
-  const inFlightAcross = useAgentRunsInFlightAcross(packageId, { enabled: overview });
-  const ran = overview ? (latestAcross.data?.data.length ?? 0) > 0 : !!detail?.last_run;
+  const latestAcross = useAgentLatestRunAcross(packageId, { enabled: spanning });
+  const inFlightAcross = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
+  const ran = spanning ? (latestAcross.data?.data.length ?? 0) > 0 : !!detail?.last_run;
   const runSpaces = ran
     ? deleters.targets.filter((space) => grants(space.id, "runs:read-all"))
     : [];
   const busy = (spaceId: string) =>
-    overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
+    spanning ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
   // A page's space reading the agent's runs and lacking either permission is refused by the role;
@@ -101,12 +101,12 @@ export function useAgentActions(packageId: string) {
   };
 
   // « Supprimer les mémoires » deletes the archived memories of one space: among those that grant
-  // it and hold some, each row naming its space in the mode. Only a page's space holding some is
+  // it and hold some, each row naming its space across spaces. Only a page's space holding some is
   // refused by the role.
-  const { data: memories } = useAgentMemories(packageId, { spanning: overview });
+  const { data: memories } = useAgentMemories(packageId, { spanning });
   const memoryDeleters = useSpacesFor({ permission: "persistence:delete" });
   const memorySpaces = memoryDeleters.targets.filter((space) =>
-    (memories ?? []).some((memory) => !overview || memory.spaceId === space.id),
+    (memories ?? []).some((memory) => !spanning || memory.spaceId === space.id),
   );
   const clearMemories = usePageSpaceDeed(
     memorySpaces,
@@ -118,7 +118,7 @@ export function useAgentActions(packageId: string) {
   if (!detail) return { sections: undefined, deeds: undefined, dialogs: null };
 
   // Not the full run verdict: the options modal picks the model and the version.
-  const refusal = agentLaunchRefusal(detail, { spanning: overview });
+  const refusal = agentLaunchRefusal(detail, { spanning });
   const runBlockedReason = refusal ? t(refusal) : undefined;
   const canRunWithOptions = can("agents:run") && !runBlockedReason;
 

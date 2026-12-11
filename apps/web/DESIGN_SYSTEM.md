@@ -60,7 +60,8 @@ they start with `packages/` or `e2e/`.
   Collections draw their own rows. Nothing is drawn from a default while its
   read is on its way: no `0`, no « Aucun… », no switch or field holding a value
   the server has not given (a click on it would write that default). A route waits on its chunk and its
-  permissions under the skeleton its page draws (`skeletonOf`, `app.tsx`), so
+  permissions under the skeleton its page draws (`pageRoute(path, page, skeleton)`,
+  the route tables of `routes/{work,organization,account}.tsx`), so
   nothing jumps. `Spinner` (`@appstrate/ui/components/spinner`) is work in flight on a
   control (a button, a row being saved), never content on its way; no centred
   spinner, no « Chargement… » sentence. `BootScreen` is the one exception: before
@@ -70,8 +71,8 @@ they start with `packages/` or `e2e/`.
   cards, row heights, a surface turning integrated) updates, in that same change,
   every skeleton that stands for it — the page skeletons of
   `loading-skeletons.tsx`, the per-component `*Skeleton`s, the `placeholder`
-  props of `DataColumn`/`CardGrid`/`ItemList`, the `skeletonOf` fallbacks and
-  tables of `app.tsx` — so the skeleton and the loaded page keep one shape.
+  props of `DataColumn`/`CardGrid`/`ItemList`, the route skeletons of the
+  tables in `routes/{work,organization,account}.tsx` and the frames' fallbacks — so the skeleton and the loaded page keep one shape.
   Review checks both; a skeleton that keeps an old frame, shadow, tint, radius
   or line is a defect of the change that left it. A detail page's skeleton draws the
   tab the address opens on (`#runs`, `#settings`…), not always the first one.
@@ -207,7 +208,8 @@ they start with `packages/` or `e2e/`.
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
   Aperçu shows the definition read-only with « Voir le package »), and nothing of a space is
   editable from the sheet, except « Lancer dans… » and « Ajouter à… ». Links go through
-  `useSheetPath` / `usePackagePagePath` (`hooks/use-scope.ts`), never a hand-built path. The sheet
+  `useSheetPath` (`hooks/use-scope.ts`) / `usePackagePagePath` (`hooks/use-sheet-opens.ts`: no
+  address, so no link, to a sheet that does not open for the reader), never a hand-built path. The sheet
   reads the package in the space derived from it (`usePackageReadSpace`: home, else the reader's
   personal space, else the first holding it, a placement switched off included) and writes in that
   space unless a deed names another.
@@ -289,7 +291,7 @@ package sheet follows the same order in its page column (`components/package-she
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
    when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
-   a space selected, « X dans {space} » when the mode leaves one space, « X dans… » when it asks
+   a space selected, « X dans {space} » when « Tous les espaces » leaves one space, « X dans… » when it asks
    (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
@@ -317,10 +319,10 @@ package sheet follows the same order in its page column (`components/package-she
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
    with a space selected, the space's own. An integration's OAuth clients, for a reader without
-   `org-integrations:configure`, are one plain sentence in the mode, saying they are set in each
+   `org-integrations:configure`, are one plain sentence in « Tous les espaces », saying they are set in each
    space: no picker, no button. An integration's default connection and an agent's specific
    connections have both levels (the latter in the agent's Connexions section). An integration's
-   tool review in the mode is the organization's own policy, not a space's decisions.
+   tool review in « Tous les espaces » is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
    blocks and asks for an act** only: a model missing, an agent switched off
@@ -709,7 +711,7 @@ surface that picks a model uses this component.
   **Système** (the instance's own models).
   - **One row per configuration**, collapsed to its state (`ConfigStateBadge`) and the repair it
     needs, open to its connections and models. The organization's default model sits above the
-    list, not in a row. A narrow row (`row-layout.ts`, shared with Preferences and the skeleton)
+    list, not in a row. A narrow row (`row-layout.ts`, shared with « Mes clés de modèles » and the skeleton)
     moves badge, repair and menus under the label.
   - **« Ajouter une configuration » is one dialog, in three steps** (`AddConfigFlow`, driven by
     `nextAddConfigStep`): the service, its connection, its models. The title names the step and
@@ -723,7 +725,7 @@ surface that picks a model uses this component.
     for the key (`modelConfigs.payer.*`), and offers only the configuration's side. « Qui fournit
     la connexion » is two choice cards, each saying what it entails; the server's refusal stays
     inline under them (`provided-by-options.tsx`).
-  - **Preferences** shows each configuration in one of three states (`personalServing`): provided
+  - **« Mes clés de modèles »** (Moi ici, `pages/me/models.tsx`) shows each configuration in one of three states (`personalServing`): provided
     by the organization, the member's own connection, or « À connecter ». A personal connection
     left on an organization-provided configuration is « Inutilisée », deletable from the row.
   - **The model list speaks of ACCESS, never of deleting a model** (`model-choice-dialog.tsx`).
@@ -1067,7 +1069,7 @@ import from `apps/web`. What the assistant does between two texts is ONE line (`
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
-activity (Préférences › Apparence › Chat, the Account frame, per user, off by default), and folds once a text follows
+activity (Compte › Apparence › Chat, the Account frame, per user, off by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded

@@ -26,7 +26,7 @@ import { SettingsSkeleton } from "../loading-skeletons";
 import { SkeletonLine } from "../skeleton-line";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { SettingsGroup } from "../settings/setting-row";
@@ -409,7 +409,7 @@ export function ClientsTable({
 }) {
   const { t } = useTranslation("settings");
   // A space's own setting is set from inside that space, never from « Tous les espaces ».
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const workingSpaceId = useCurrentSpaceId();
   const inPersonal = useInOwnPersonalSpace();
@@ -425,7 +425,7 @@ export function ClientsTable({
   // An auto-provisioned auth has no client an admin chooses for the organization.
   const readsOrg = !autoProvisioned && configuresOrg;
   // « Tous les espaces » lists the organization's clients to whoever may read them all.
-  const listsOrg = overview && readsOrg;
+  const listsOrg = spanning && readsOrg;
   const spaceClients = useIntegrationClients("space", listsOrg ? undefined : packageId, authKey);
   const orgClients = useIntegrationClients("org", readsOrg ? packageId : undefined, authKey);
   // Read from the same query key the page already holds, rather than threading
@@ -483,7 +483,7 @@ export function ClientsTable({
   const canRegister = !autoProvisioned || (showManual && !hasAutoClient);
   const registerTargets: RegisterTarget[] = [
     // Whoever governs the integration registers for its home, from inside it.
-    ...(!overview &&
+    ...(!spanning &&
     integrationHome !== null &&
     integrationHome === workingSpaceId &&
     grants(integrationHome, "integrations:configure")
@@ -492,7 +492,7 @@ export function ClientsTable({
     ...(configuresOrg && !autoProvisioned ? (["org"] as const) : []),
   ];
   // The caller's own personal space is the table's subject only when it lists that space's clients.
-  const personalEmpty = inPersonal && !overview && !autoProvisioned;
+  const personalEmpty = inPersonal && !spanning && !autoProvisioned;
   // A parameter typed in the URL opens only what the table itself would offer.
   const editClient = useUrlModalTarget(
     EDIT_OAUTH_CLIENT_PARAM,
@@ -566,9 +566,9 @@ export function ClientsTable({
       </div>
 
       {/* The two defaults, above the table they are chosen from; each field waits in its place. */}
-      {loading && !autoProvisioned && (!overview || readsOrg) && (
+      {loading && !autoProvisioned && (!spanning || readsOrg) && (
         <div data-testid={`oauth-client-defaults-loading-${authKey}`}>
-          {!overview && <SettingsSkeleton rows={1} className="mb-4" />}
+          {!spanning && <SettingsSkeleton rows={1} className="mb-4" />}
           {readsOrg && (
             <div className="mb-4">
               <SkeletonLine className="mb-4 w-32 text-base font-semibold" />
@@ -577,7 +577,7 @@ export function ClientsTable({
           )}
         </div>
       )}
-      {!loading && !overview && !autoProvisioned && !runsNowhereHere && spaceChoices.length > 0 && (
+      {!loading && !spanning && !autoProvisioned && !runsNowhereHere && spaceChoices.length > 0 && (
         <div className="mb-4" data-testid={`oauth-client-space-default-${authKey}`}>
           <DefaultClientField
             label={t("integration.clients.spaceDefault.label")}
@@ -617,7 +617,7 @@ export function ClientsTable({
         </SettingsGroup>
       )}
       {/* The space's default mints nothing: said beside its field, so only where the field is. */}
-      {!overview && inUse && !inUse.available && (
+      {!spanning && inUse && !inUse.available && (
         <p
           className="text-destructive mb-3 text-sm"
           data-testid={`oauth-client-in-use-unavailable-${authKey}`}

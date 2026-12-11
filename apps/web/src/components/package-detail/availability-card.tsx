@@ -9,6 +9,7 @@ import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
 import { usePackageSheet, useSheetPath } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
@@ -37,11 +38,13 @@ export function AvailabilityCard({
   const sheet = useSheetPath();
   const onSheet = usePackageSheet();
   const deedsOf = useCatalogueDeeds();
+  const { opens } = useSheetOpens();
   const { key, params } = availabilityLabel(availability, type);
   // Decided from the org-wide library row: the availability lacks the facts « Accès » reads.
   const library = useCatalogueLibrary();
   const entry = libraryRow(library.data, packageId);
-  const manages = !onSheet && !!entry && Object.values(deedsOf(entry)).some(Boolean);
+  const manages =
+    !onSheet && opens(packageId) && !!entry && Object.values(deedsOf(entry)).some(Boolean);
   const audienceSpaces = useAudienceSpaceIds();
   const row = entry && audienceLineShown(entry, audienceSpaces) ? entry : undefined;
   // The skeleton stands only where the availability already proves the line will: one shape,

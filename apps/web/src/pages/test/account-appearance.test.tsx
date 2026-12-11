@@ -12,7 +12,7 @@ import { installThemeEnv } from "../../test/theme-env.ts";
 // auth client (`location`).
 installThemeEnv({ location: { origin: "http://localhost" } });
 
-const { PreferencesAppearancePage } = await import("../preferences/appearance.tsx");
+const { AccountAppearancePage } = await import("../account/appearance.tsx");
 const { setActivityAutoOpenEnabled } = await import("@appstrate/module-chat/preferences");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -22,7 +22,7 @@ await i18nModule.default.changeLanguage("fr");
 
 function page(chat: boolean): string {
   window.__APP_CONFIG__ = { features: chat ? { chat: true } : {}, trustedOrigins: [] } as never;
-  return render(<PreferencesAppearancePage />);
+  return render(<AccountAppearancePage />);
 }
 
 /** The switch's opening tag. */
@@ -34,7 +34,7 @@ function switchTag(html: string): string {
 
 afterEach(() => setActivityAutoOpenEnabled(false));
 
-describe("PreferencesAppearancePage", () => {
+describe("AccountAppearancePage", () => {
   it("offers to follow the turn's activity in the chat, off by default", () => {
     const html = page(true);
     expect(html).toContain("Déplier l'activité pendant le tour");

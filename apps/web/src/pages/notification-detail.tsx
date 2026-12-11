@@ -21,7 +21,7 @@ import { notificationRow } from "../lib/notification-row";
 import { useMarkRead, useNotification } from "../hooks/use-notifications";
 import { useAgents } from "../hooks/use-packages";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCurrentOrgId, useStudioScope } from "../hooks/use-scope";
 import { scopeHeader } from "../lib/scoping-headers";
 import { isQueryInFlight } from "../lib/query-state";
@@ -46,7 +46,7 @@ function NotificationDetailBody({ id }: { id: string }) {
   const navigate = useNavigate();
   const canReach = useCanReachInSpace();
   const scope = useStudioScope();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const query = useNotification(id);
   const { data: notification, error } = query;
   const { data: agents, isLoading: agentsLoading } = useAgents();
@@ -103,7 +103,7 @@ function NotificationDetailBody({ id }: { id: string }) {
         trail={[{ label: t("notifications.ariaLabel") }]}
         // In « Tous les espaces » the switcher does not name the space the page entered.
         spaces={
-          overview ? (
+          spanning ? (
             <SpaceNameOf spaceId={notification.spaceId} size="sm" className="shrink-0" />
           ) : undefined
         }

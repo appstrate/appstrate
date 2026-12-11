@@ -3,6 +3,7 @@
 import { matchPath } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
 import { isOwnPersonalSpace } from "./own-personal-space";
+import { isSpaceEnterable } from "./space-lists";
 import type { RoutePath } from "./route-access";
 
 const PACKAGE_PAGES = [
@@ -26,16 +27,21 @@ export function packageOfPage(
   return undefined;
 }
 
-/** The id of the space the page acts in, among its `eligible` spaces; `null` when none applies. */
+/**
+ * The one choice of a page's space among its `eligible` spaces: the space `picked` on the page,
+ * else `preferred`, else the reader's own personal space; `null` when none is eligible. The read
+ * space (`packageReadSpaceId`: `preferred` is the package's home) and the acting space
+ * (`usePageSpace`: `preferred` is that read space) both make it.
+ */
 export function pageSpaceId(
   eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],
   picked: string | null,
-  homeSpaceId: string | null | undefined,
+  preferred: string | null | undefined,
 ): string | null {
   const has = (id: string | null | undefined): id is string =>
     !!id && eligible.some((space) => space.id === id);
   if (has(picked)) return picked;
-  if (has(homeSpaceId)) return homeSpaceId;
+  if (has(preferred)) return preferred;
   return eligible.find(isOwnPersonalSpace)?.id ?? null;
 }
 
@@ -43,7 +49,8 @@ export function pageSpaceId(
  * The space a package's page reads it in under « Tous les espaces » and on its sheet (spec §5.3),
  * derived from the package alone: the space picked on the page, else its home, else the reader's
  * own personal space, else the first space holding it (`holdingIds`), among the spaces of the
- * reader's listing that hold it. `null` when the reader reads it nowhere.
+ * reader's listing that hold it and that the reader enters (a listed `access: "none"` space 403s
+ * every read). `null` when the reader reads it nowhere.
  */
 export function packageReadSpaceId(
   holdingIds: readonly string[],
@@ -51,7 +58,9 @@ export function packageReadSpaceId(
   picked: string | null,
   homeSpaceId: string | null | undefined,
 ): string | null {
-  const holding = listed.filter((space) => holdingIds.includes(space.id));
+  const holding = listed.filter(
+    (space) => isSpaceEnterable(space) && holdingIds.includes(space.id),
+  );
   return (
     pageSpaceId(holding, picked, homeSpaceId) ??
     holdingIds.find((id) => holding.some((s) => s.id === id)) ??

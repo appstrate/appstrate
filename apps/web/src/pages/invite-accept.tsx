@@ -255,9 +255,7 @@ export function InviteAcceptPage() {
     <AuthLayout>
       <div className="flex flex-col gap-6">
         {inviteBanner}
-        {verificationLinkFailed && (
-          <FieldError>{t("preferences.verificationLinkExpired")}</FieldError>
-        )}
+        {verificationLinkFailed && <FieldError>{t("account.verificationLinkExpired")}</FieldError>}
         <FieldError>{serverError}</FieldError>
         {mode === "register" ? (
           <RegisterForm

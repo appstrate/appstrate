@@ -48,7 +48,7 @@ await i18n.changeLanguage("fr");
 const PACKAGE_ID = "@acme/reporter";
 const DEEDS = ["agents:read", "agents:write", "agents:run", "runs:delete", "runs:read-all"];
 
-/** The working space (Atelier, hidden in the mode) and two others. */
+/** The working space (Atelier, hidden across spaces) and two others. */
 const SPACES = [
   testSpace("spc_a", ["agents:read", "agents:run"]),
   testSpace("spc_b", [...DEEDS, "schedules:write", "persistence:read", "persistence:delete"]),
@@ -96,7 +96,16 @@ function renderIn(
   overview: boolean,
   node: React.ReactElement,
   seed: (qc: QueryClient) => void = () => {},
-  { picked, rest }: { picked?: string; rest?: StudioRest } = {},
+  {
+    picked,
+    rest,
+    readSpace,
+  }: {
+    picked?: string;
+    rest?: StudioRest;
+    /** The space the page reads in (`ReadSpaceProvider`); `spc_a` by default. */
+    readSpace?: string;
+  } = {},
 ) {
   // Without an address of its own the page is the dashboard: Studio is the page's space unless
   // another is picked.
@@ -109,7 +118,7 @@ function renderIn(
     LIBRARY,
   );
   seed(qc);
-  return renderInSpace(node, { overview, queryClient: qc, rest, pageSpace });
+  return renderInSpace(node, { overview, queryClient: qc, rest, pageSpace, spaceId: readSpace });
 }
 
 type AgentDeed = "runWithOptions" | "addSchedule" | "clearRuns" | "clearMemories";
@@ -195,7 +204,7 @@ const probe = (
     { picked },
   );
 
-describe("the agent's deeds in the mode", () => {
+describe("the agent's deeds across spaces", () => {
   it("act in the page's space, greyed where it does not grant them", () => {
     expect(probe(true, "runWithOptions")).toContain("<p>true|||</p>");
     // Studio alone grants writing schedules.
@@ -203,7 +212,7 @@ describe("the agent's deeds in the mode", () => {
     expect(probe(true, "addSchedule", undefined, "spc_c")).toContain("<p>true|||disabled</p>");
   });
 
-  it("CONTROL: act in the working space under their own label out of the mode", () => {
+  it("CONTROL: act in the working space under their own label in one space", () => {
     expect(probe(false, "runWithOptions")).toContain("<p>true|||</p>");
     expect(probe(false, "addSchedule")).toContain("<p>false|||</p>");
   });
@@ -249,7 +258,7 @@ describe("the agent's deeds in the mode", () => {
   });
 });
 
-describe("« Lancer » in the mode", () => {
+describe("« Lancer » across spaces", () => {
   const seedDetail = (qc: QueryClient) =>
     qc.setQueryData(
       packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_a" }, PACKAGE_ID).queryKey,
@@ -282,12 +291,13 @@ describe("« Lancer » in the mode", () => {
     renderIn(
       true,
       <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} picker />,
+      // The page reads the agent in its home, Studio (`usePackageReadSpace`).
       (qc) =>
         qc.setQueryData(
-          detailKey("spc_a"),
+          detailKey("spc_b"),
           reporter({ space_ids: spaceIds, read_space_ids: spaceIds }),
         ),
-      { rest: "agents/@acme/reporter", picked },
+      { rest: "agents/@acme/reporter", picked, readSpace: "spc_b" },
     );
 
   it("reads plain « Lancer », its space picked in the split button's right half", () => {
@@ -314,7 +324,7 @@ describe("« Lancer » in the mode", () => {
     expect(label(html)).toBe(i18n.t("detail.run", { ns: "agents" }));
   });
 
-  it("CONTROL: is held back out of the mode, the working space being named", () => {
+  it("CONTROL: is held back in one space, the working space being named", () => {
     const html = renderIn(
       false,
       <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,

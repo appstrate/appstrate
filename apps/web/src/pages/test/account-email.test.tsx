@@ -13,7 +13,7 @@ installFakeStorage({
   location: { origin: "http://localhost" },
 });
 
-const { EmailChangeField } = await import("../preferences/general.tsx");
+const { EmailChangeField } = await import("../account/general.tsx");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
 

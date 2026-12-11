@@ -203,7 +203,7 @@ describe("an integration's tool review", () => {
   });
 
   it("decides nothing in « Tous les espaces » without the organization's right", () => {
-    // The working space would review it: the mode does not read the space's decisions.
+    // The working space would review it: a page spanning spaces does not read the space's decisions.
     const html = tools(true, ["integrations:configure"]);
     expect(html).toContain(POLICY);
     expect(html).not.toContain(REVIEW);

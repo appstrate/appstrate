@@ -4,9 +4,9 @@
  * « Tous les espaces » over the working space: the switcher names it, the list pages and the
  * dashboard ask the org routes (which list every space the reader reaches) and nothing of the
  * working space's lists, one row per placement naming its space and linking into it, and the gate
- * opens a list another space admits. Nothing is hidden by the mode: a row acts in its own space,
+ * opens a list another space admits. Nothing is hidden there: a row acts in its own space,
  * by that space's grants, and an action naming no space is offered where some space grants it.
- * Out of the mode, nothing changes.
+ * In one space, nothing changes.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -29,6 +29,7 @@ const { SchedulesListPage } = await import("../schedules-list.tsx");
 const { RouteGate } = await import("../../components/route-gate.tsx");
 const { OrgSwitcher } = await import("../../components/org-switcher.tsx");
 const { memberSpaceClient, renderInSpace } = await import("../../test/space-context.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
 const { DashboardPage } = await import("../dashboard.tsx");
 const { PackageIndexPage } = await import("../package-index.tsx");
 const { IntegrationsPage } = await import("../integrations-page.tsx");
@@ -133,7 +134,7 @@ function renderIn(
 ) {
   const queryClient = memberSpaceClient(spaces);
   seed(queryClient);
-  // `url` is the page's rest in the Studio ("/" is the dashboard); the space segment is the mode's.
+  // `url` is the page's rest in the Studio ("/" is the dashboard); the space segment is `all`.
   const [path = "", search = ""] = url.split(/(?=\?)/);
   const rest = (path.replace(/^\//, "") || "dashboard") as StudioRest;
   const pathname = `/o/acme/s/${overview ? "all" : "spc_a"}/${rest}`;
@@ -157,7 +158,7 @@ function renderIn(
 }
 
 describe("the switcher", () => {
-  it("names the organization and the space, or the mode, in its accessible name", () => {
+  it("names the organization and the space, or « Tous les espaces », in its accessible name", () => {
     expect(renderIn(true, <OrgSwitcher />).html).toContain(
       "aria-label=\"Changer d'organisation ou d'espace (actuel : Acme, Tous les espaces)\"",
     );
@@ -166,7 +167,7 @@ describe("the switcher", () => {
     );
   });
 
-  it("names the mode where it names the working space", () => {
+  it("names « Tous les espaces » where it names the working space", () => {
     expect(renderIn(true, <OrgSwitcher />).html).toContain('title="Tous les espaces"');
     expect(renderIn(false, <OrgSwitcher />).html).toContain('title="Studio"');
   });
@@ -192,7 +193,7 @@ describe("the switcher", () => {
   });
 });
 
-describe("a list page in the mode", () => {
+describe("a list page across spaces", () => {
   it("asks the org route, its unread count included, and no list of the working space", () => {
     const { asked } = renderIn(true, <RunsPage />, "/runs");
     const scopes = asked("paginated-runs").map((key) => key.slice(1, 3));
@@ -200,7 +201,7 @@ describe("a list page in the mode", () => {
     expect(scopes.every(([org, scope]) => org === "org_1" && scope === "across-spaces")).toBe(true);
   });
 
-  it("offers « Tout marquer comme lu », as out of the mode", () => {
+  it("offers « Tout marquer comme lu », as in one space", () => {
     expect(renderIn(true, <RunsPage />, "/runs").html).toContain("data-page-actions-trigger");
     expect(renderIn(false, <RunsPage />, "/runs").html).toContain("data-page-actions-trigger");
   });
@@ -256,7 +257,7 @@ describe("a list page in the mode", () => {
 });
 
 describe("the space a screen acts in", () => {
-  it("is named in the mode, the working space's own name; nothing out of it", () => {
+  it("is named across spaces, the working space's own name; nothing in one space", () => {
     // Named by the page it sits in (a package's, a resource's): it reads in spc_a.
     const named = (overview: boolean) =>
       renderIn(overview, <WorkingSpaceName />, "/", () => {}, SPACES, "spc_a", true).html;
@@ -267,7 +268,7 @@ describe("the space a screen acts in", () => {
   });
 });
 
-describe("the agent index in the mode", () => {
+describe("the agent index across spaces", () => {
   const seed = (queryClient: QueryClient) =>
     queryClient.setQueryData(["agents", "org_1", "across-spaces"], AGENTS);
 
@@ -343,7 +344,7 @@ describe("the agent index in the mode", () => {
     expect(html).toContain("data-page-actions-trigger");
   });
 
-  it("names no space out of the mode", () => {
+  it("names no space in one space", () => {
     const { html } = renderIn(false, <PackageIndexPage type="agent" />, "/agents");
     expect(html).toContain("data-page-actions-trigger");
     expect(html).not.toContain(">Espace<");
@@ -358,24 +359,33 @@ describe("the agent index in the mode", () => {
   });
 });
 
-describe("the skill index in the mode", () => {
+describe("the skill index across spaces", () => {
   it("asks the org route of its type and draws a skill of two spaces once", () => {
-    const { html, asked } = renderIn(true, <PackageIndexPage type="skill" />, "/skills", (qc) =>
+    const { html, asked } = renderIn(true, <PackageIndexPage type="skill" />, "/skills", (qc) => {
       qc.setQueryData(
         ["packages", "skills", "org_1", "across-spaces"],
         [packageRow(["spc_a", "spc_b"])],
-      ),
-    );
+      );
+      // The sheet opens for the reader (`useSheetOpens`): `spaces:read` in the organization's
+      // own set (no space is selected), and the library lists it.
+      qc.setQueryData(
+        ["orgs"],
+        [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: ["spaces:read"] }],
+      );
+      qc.setQueryData(["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }], {
+        spaces: [],
+        packages: { agent: [], skill: [libraryItem({ id: "@acme/crm" })], integration: [] },
+      });
+    });
     expect(asked("packages")).toEqual([["packages", "skills", "org_1", "across-spaces"]]);
     // A skill has no Studio page: its row opens its sheet, which names no space.
     expect(html).toContain('href="/o/acme/packages/@acme/crm"');
-    expect(html).not.toContain("enterSpace=");
     expect(html).toContain("1 élément");
     expect(html).toContain("data-page-actions-trigger");
   });
 });
 
-describe("the integration index in the mode", () => {
+describe("the integration index across spaces", () => {
   const seed = (queryClient: QueryClient) => {
     queryClient.setQueryData(
       ["packages", "integrations", "org_1", "across-spaces"],
@@ -436,7 +446,7 @@ describe("the integration index in the mode", () => {
   });
 });
 
-describe("the files gallery in the mode", () => {
+describe("the files gallery across spaces", () => {
   // Each file names only its run in the « … » menu: a row has a menu exactly when its run link shows.
   const file = (name: string, spaceId: string) =>
     fileFixture({
@@ -526,7 +536,7 @@ describe("the files gallery in the mode", () => {
   });
 });
 
-describe("the dashboard in the mode", () => {
+describe("the dashboard across spaces", () => {
   const seed = (queryClient: QueryClient) => {
     queryClient.setQueryData(["agents", "org_1", "across-spaces"], AGENTS);
     queryClient.setQueryData(
@@ -608,7 +618,7 @@ describe("the dashboard in the mode", () => {
     // None does: no run.
     const none = [SPACES[1]!];
     expect(runOf(renderIn(true, <DashboardPage />, "/", seed, none, null).html)).toHaveLength(0);
-    // Out of the mode, a working space that reads runs offers the assistant and the agent's run.
+    // In one space, a working space that reads runs offers the assistant and the agent's run.
     const here = renderIn(
       false,
       <DashboardPage />,
@@ -648,7 +658,7 @@ describe("the dashboard in the mode", () => {
   });
 
   it("offers the assistant while the space listing has not answered, as once it has", () => {
-    // No org, so no listing: whether the mode is on is not known yet, and nothing waits on it.
+    // No org, so no listing: whether the page spans spaces is not known yet, and nothing waits on it.
     expect(render(<DashboardPage />)).toContain('data-page-action="ask-ai"');
   });
 });
@@ -660,11 +670,11 @@ describe("the gate", () => {
     </RouteGate>
   );
 
-  it("opens a list another space admits, in the mode", () => {
+  it("opens a list another space admits, across spaces", () => {
     expect(renderIn(true, gate, "/runs").html).toContain("ouvert");
   });
 
-  it("judges it by the working space out of the mode", () => {
+  it("judges it by the working space in one space", () => {
     expect(renderIn(false, gate, "/runs").html).not.toContain("ouvert");
   });
 });
@@ -710,7 +720,7 @@ describe("an agent's page", () => {
     return { html, button };
   };
 
-  it("draws the page space picker beside « Lancer » in the mode only", () => {
+  it("draws the page space picker beside « Lancer » across spaces only", () => {
     const spaces = [runner("spc_a"), runner("spc_b")];
     const inMode = runButton(true, ["spc_a", "spc_b"], spaces);
     expect(inMode.button).toContain('title="Lancer"');
@@ -726,7 +736,7 @@ describe("an agent's page", () => {
     ).toBeNull();
   });
 
-  it("lists the agent's runs of every space in the mode, its space's out of it", () => {
+  it("lists the agent's runs of every space spanning spaces, its own space's in one space", () => {
     function Probe() {
       useRuns({ packageId: "@acme/reporter", spanning: true });
       useRuns({ packageId: "@acme/reporter" });

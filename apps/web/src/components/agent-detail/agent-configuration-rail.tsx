@@ -5,7 +5,7 @@ import { BrainCircuit, CalendarClock, Gauge, Globe, Plug, SlidersHorizontal } fr
 import type { AgentDetail } from "@appstrate/shared-types";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useAdmittingSpaces, useOverviewMode } from "../../hooks/use-overview-mode";
+import { useAdmittingSpaces, useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { usePageSpace } from "../../hooks/use-page-space";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
@@ -52,9 +52,9 @@ export function AgentConfigurationRail({
   // In « Tous les espaces » a section opens where some space of the agent's grants it: a setting
   // among its active spaces, or for whoever sets the organization's level; the schedules, which
   // span spaces, where some space admits their list. With a space selected, each is that space's.
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const scheduleSpaces = useAdmittingSpaces("schedules");
-  const readsSchedules = overview ? scheduleSpaces.length > 0 : can("schedules:read");
+  const readsSchedules = spanning ? scheduleSpaces.length > 0 : can("schedules:read");
   const configures = useConfiguresPackage("agent", detail.space_ids);
   const readsIntegrations = useSpacesFor(
     { permission: "integrations:read" },
@@ -105,7 +105,7 @@ export function AgentConfigurationRail({
               refusal={{
                 refusal: "agents:detail.roleLimit.section",
                 needs: permission ? [permission] : SCHEDULES_READ,
-                spaceId: pageSpace.on ? pageSpace.spaceId : undefined,
+                spaceId: pageSpace.spanning ? pageSpace.spaceId : undefined,
               }}
             />
           </div>

@@ -7,7 +7,8 @@ import { useSpaces } from "./use-spaces";
 
 /**
  * The spaces the catalogue's bulk activation may install a package of `type` into, and the
- * reader's pick among them, in memory and per kind: none until they choose (`catalogueBulkTarget`).
+ * reader's pick among them, in memory and per kind: none until they choose (`catalogueBulkTarget`),
+ * and again once the selection empties (`catalogueBulkPick`).
  */
 export function useCatalogueSpace(type: PackageType) {
   const { data: listed } = useSpaces();
@@ -15,6 +16,6 @@ export function useCatalogueSpace(type: PackageType) {
   return {
     spaces: catalogueSpaces(listed, type),
     picked: picked?.type === type ? picked.spaceId : null,
-    pick: (id: string) => setPicked({ type, spaceId: id }),
+    pick: (id: string | null) => setPicked(id ? { type, spaceId: id } : null),
   };
 }

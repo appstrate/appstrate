@@ -5,7 +5,7 @@ import { useParams } from "react-router-dom";
 import { ReadSpaceProvider } from "../hooks/read-space";
 import { useReadSpaceRunSync } from "../hooks/use-global-run-sync";
 import { usePackageReadSpace } from "../hooks/use-package-read-space";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { NotFoundPage } from "./route-gate";
 import { ResourceErrorState } from "./page-states";
 
@@ -23,11 +23,11 @@ export function PackageReadSpace({
   children: ReactNode;
 }) {
   const { scope, name } = useParams<{ scope: string; name: string }>();
-  const { on: all } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const read = usePackageReadSpace(scope && name ? `${scope}/${name}` : undefined);
   // Called here, above the provider: `useCurrentSpaceId` must still see the address, not the read space.
-  useReadSpaceRunSync(all ? read.spaceId : null);
-  if (!all) return <>{children}</>;
+  useReadSpaceRunSync(spanning ? read.spaceId : null);
+  if (!spanning) return <>{children}</>;
   if (read.error) return <ResourceErrorState error={read.error} />;
   if (read.pending) return <>{pending}</>;
   if (!read.spaceId) return <NotFoundPage />;

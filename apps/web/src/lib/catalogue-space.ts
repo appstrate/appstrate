@@ -38,3 +38,8 @@ export function catalogueBulkTarget(
   if (picked && candidates.some((space) => space.id === picked)) return picked;
   return candidates.length === 1 ? (candidates[0]?.id ?? null) : null;
 }
+
+/** The pick kept once the ticked rows become `selection`: none once it empties, so the next one starts over. */
+export function catalogueBulkPick(selection: ReadonlySet<string>, picked: string | null) {
+  return selection.size === 0 ? null : picked;
+}

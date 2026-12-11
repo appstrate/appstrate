@@ -18,6 +18,7 @@ installFakeStorage({
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { PackageIndexPage } = await import("../package-index.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -91,8 +92,20 @@ describe("the skill index", () => {
     ["« Tous les espaces »", true, ["packages", "skills", "org_1", "across-spaces"]],
     ["one space", false, ["packages", "skills", "org_1", "spc_a"]],
   ])("links a row to the skill's sheet in %s", (_scope, overview, key) => {
-    const queryClient = memberSpaceClient(SPACES);
+    // The sheet opens for the reader (`useSheetOpens`): `spaces:read`, and the library lists it.
+    const queryClient = memberSpaceClient(
+      SPACES.map((space) => ({ ...space, permissions: [...space.permissions, "spaces:read"] })),
+    );
     queryClient.setQueryData(key, [skill]);
+    // Under « Tous les espaces » no space is selected: the organization's own set decides.
+    queryClient.setQueryData(
+      ["orgs"],
+      [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: ["spaces:read"] }],
+    );
+    queryClient.setQueryData(
+      ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
+      { spaces: [], packages: { agent: [], skill: [libraryItem()], integration: [] } },
+    );
     const html = renderInSpace(
       <SidebarProvider>
         <PackageIndexPage type="skill" />

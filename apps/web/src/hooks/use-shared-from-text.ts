@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useHereSpaceId } from "./use-overview-mode";
+import { useHereSpaceId } from "./use-spans-spaces";
 import { useSpaceLabelOf } from "./use-spaces";
 
 /**

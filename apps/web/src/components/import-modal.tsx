@@ -15,7 +15,7 @@ import {
 import type { PackageType } from "../hooks/use-packages";
 import { ApiError } from "../api/errors";
 import { errorMessage, onMutationError } from "../lib/mutation-error";
-import { usePackagePagePath } from "../hooks/use-scope";
+import { usePackageAddress } from "../hooks/use-scope";
 
 interface ImportModalProps {
   onClose: () => void;
@@ -57,7 +57,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
   const [confirmIntegrity, setConfirmIntegrity] = useState<{ version: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
-  const packagePage = usePackagePagePath();
+  const packagePage = usePackageAddress();
   const importPackage = useImportPackage({ errorHandledByCaller: true });
   const importGithub = useImportFromGithub();
 

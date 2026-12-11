@@ -130,11 +130,13 @@ export function useSheetPath(): (
 }
 
 /**
- * Where a link to a package leads: an agent's or an integration's Studio page in this page's
- * Studio scope (what it does there), a skill's sheet (a skill has no Studio page). Total over any
- * string (a notification's jsonb payload type): an unknown type reads as an agent.
+ * A package's page: an agent's or an integration's Studio page in this page's Studio scope (what
+ * it does there), a skill's sheet (a skill has no Studio page). Total over any string (a
+ * notification's jsonb payload type): an unknown type reads as an agent. Asks no reach: only
+ * navigation to a package the reader has just created uses it, which the library the sheet's
+ * verdict reads lists once it refetches. A link asks `usePackagePagePath` (`use-sheet-opens.ts`).
  */
-export function usePackagePagePath(): (type: string, packageId: string) => string {
+export function usePackageAddress(): (type: string, packageId: string) => string {
   const studio = useStudioPath();
   const sheet = useSheetPath();
   return useCallback(

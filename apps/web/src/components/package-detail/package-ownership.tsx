@@ -6,21 +6,7 @@ import { GitFork } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
-import { usePackagePagePath, useSheetPath } from "../../hooks/use-scope";
-import { useSheetOpens } from "../../hooks/use-sheet-opens";
-
-/** A skill's page is its sheet: named by a link only to a reader it opens for. */
-function SkillOrigin({ packageId }: { packageId: string }) {
-  const sheet = useSheetPath();
-  const { opens } = useSheetOpens();
-  return opens(packageId) ? (
-    <Link to={sheet(packageId)} className="text-primary hover:underline">
-      {packageId}
-    </Link>
-  ) : (
-    <>{packageId}</>
-  );
-}
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 
 /** Whose package this is: system (read-only), a fork's origin, or someone else's draft. An agent never says read-only; its header marks system agents. */
 export function PackageOwnershipNotice({
@@ -40,15 +26,16 @@ export function PackageOwnershipNotice({
 }) {
   const { t } = useTranslation("agents");
   const packagePage = usePackagePagePath();
+  const originPage = forkedFrom && packagePage(type, forkedFrom);
   const origin = forkedFrom && (
     <span className="text-muted-foreground">
       {t("ownership.forkedFrom")}
-      {type === "skill" ? (
-        <SkillOrigin packageId={forkedFrom} />
-      ) : (
-        <Link to={packagePage(type, forkedFrom)} className="text-primary hover:underline">
+      {originPage ? (
+        <Link to={originPage} className="text-primary hover:underline">
           {forkedFrom}
         </Link>
+      ) : (
+        forkedFrom
       )}
     </span>
   );

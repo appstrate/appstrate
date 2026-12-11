@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 import { sheetOpens } from "../lib/sheet-reach";
 import { useCanReach } from "./use-can-reach";
 import { useCatalogueLibrary } from "./use-library";
-import { useSheetPath } from "./use-scope";
+import { usePackageAddress, useSheetPath } from "./use-scope";
 
 /**
  * What every link to a package's sheet asks (`sheetOpens`): whether the sheet opens for the reader.
@@ -27,4 +27,18 @@ export function useSheetOpens(): { opens: (packageId: string) => boolean; settle
     [canReach, sheet, listed],
   );
   return { opens, settled: isSuccess };
+}
+
+/**
+ * Where a link to a package leads (`usePackageAddress`), or `null` when it would lead to a sheet
+ * that does not open for the reader (`useSheetOpens`, `null` too while the library loads): the
+ * caller then draws no link.
+ */
+export function usePackagePagePath(): (type: string, packageId: string) => string | null {
+  const address = usePackageAddress();
+  const { opens } = useSheetOpens();
+  return useCallback(
+    (type, packageId) => (type === "skill" && !opens(packageId) ? null : address(type, packageId)),
+    [address, opens],
+  );
 }

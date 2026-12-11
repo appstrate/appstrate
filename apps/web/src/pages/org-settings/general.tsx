@@ -216,7 +216,7 @@ export function OrgSettingsGeneralPage() {
       {/* The restrict-package-copy setting, in this app's own grammar: a
           labelled switch in a SettingsGroup, not a card with an
           Activer/Désactiver button. Collaborator SSO lives on its own page
-          (`oauth.tsx`) and the MCP endpoint under Préférences; repeating them
+          (`oauth.tsx`) and the MCP endpoint under Moi ici › Applications; repeating them
           here would be a second place to change one setting. */}
       {canSettings && (
         <>

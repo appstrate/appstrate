@@ -49,7 +49,7 @@ describe("the products toggle", () => {
 
   it("draws the Chat tab in the page's scope, where it opens and the chat may act", () => {
     const OTHER_ACTING = ["runs:read", "chat:read", "chat:write", "mcp:read"];
-    // Two spaces reading runs offer the mode; the other one is where the chat acts.
+    // Two spaces reading runs offer « Tous les espaces »; the other one is where the chat acts.
     const tabs = (
       overview: boolean,
       workingPermissions: string[],

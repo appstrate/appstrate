@@ -12,7 +12,7 @@ import {
   type IntegrationManifestAuth,
 } from "../../hooks/use-integrations";
 import { defaultClient } from "../../lib/integration-clients";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
 import { ClientsTable } from "./clients-table";
 
@@ -75,10 +75,10 @@ export function ConfigAuthBlock({
   authDecl: IntegrationManifestAuth;
 }) {
   const { t } = useTranslation("settings");
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const isOAuth = status.type === "oauth2";
-  const clientsPerSpace = isOAuth && overview && !can("org-integrations:configure");
+  const clientsPerSpace = isOAuth && spanning && !can("org-integrations:configure");
   const authorizedUris = authDecl.authorized_uris ?? [];
 
   return (
@@ -127,7 +127,7 @@ export function ConfigAuthBlock({
         <AuthTechnicalSettings
           packageId={packageId}
           authKey={status.auth_key}
-          overview={overview}
+          overview={spanning}
         />
       )}
     </section>

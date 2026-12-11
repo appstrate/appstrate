@@ -18,7 +18,7 @@ import {
   type AccessGrant,
 } from "../../lib/access-grants";
 
-export function PreferencesDevicesPage() {
+export function AccountDevicesPage() {
   const { t } = useTranslation(["settings", "common"]);
   const queryClient = useQueryClient();
 

@@ -14,10 +14,11 @@
 import { ViewAsBanner } from "../../components/view-as-banner";
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AppVersion } from "../../components/app-version";
+import { OrgPagesOutlet } from "../../components/route-gate";
 import { SettingsHeading } from "../../components/settings/settings-heading";
 import { SettingsPageActionTargetProvider } from "../../components/settings/settings-page-actions";
 import { RailLink } from "../../components/settings/rail-link";
@@ -290,7 +291,7 @@ function SettingsPane({
       )}
       <div key={contentKey} data-settings-content-scope={scope}>
         <SettingsPageActionTargetProvider target={actionTarget} badgeTarget={badgeTarget}>
-          <Outlet />
+          <OrgPagesOutlet />
         </SettingsPageActionTargetProvider>
       </div>
     </div>

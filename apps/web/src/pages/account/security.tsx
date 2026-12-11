@@ -45,7 +45,7 @@ function LinkedAccountsSection({
   const { features } = useAppConfig();
   const { linkSocial, unlinkAccount } = useAuth();
   const location = useLocation();
-  const socialRefusal = useSocialAuthError("preferences.socialFailed");
+  const socialRefusal = useSocialAuthError("account.socialFailed");
   const [unlinking, setUnlinking] = useState<string | false>(false);
   const [linking, setLinking] = useState<string | false>(false);
   // Account row id (`LinkedAccount["id"]`) awaiting a step-up re-login, not a
@@ -86,11 +86,9 @@ function LinkedAccountsSection({
   return (
     <div className="mb-6">
       <div className="text-muted-foreground mb-4 text-sm font-medium">
-        {t("preferences.linkedAccounts")}
+        {t("account.linkedAccounts")}
       </div>
-      <p className="text-muted-foreground mb-4 text-sm">
-        {t("preferences.linkedAccountsDescription")}
-      </p>
+      <p className="text-muted-foreground mb-4 text-sm">{t("account.linkedAccountsDescription")}</p>
       {/* A refused link, or a refused social re-login of the step-up modal, comes back here. */}
       <SocialAuthErrorAlert refusal={socialRefusal} className="mb-4" />
       {accounts === undefined ? (
@@ -103,10 +101,10 @@ function LinkedAccountsSection({
                 <div className="bg-muted flex size-8 items-center justify-center rounded-full">
                   <Mail size={16} />
                 </div>
-                <span className="text-sm font-medium">{t("preferences.emailPassword")}</span>
+                <span className="text-sm font-medium">{t("account.emailPassword")}</span>
               </div>
               <span className="text-muted-foreground text-xs">
-                {t("preferences.linkedVia", { provider: "Email" })}
+                {t("account.linkedVia", { provider: "Email" })}
               </span>
             </Card>
           )}
@@ -128,7 +126,7 @@ function LinkedAccountsSection({
                   size="sm"
                   pending={unlinking === provider.id}
                   disabled={!canUnlink}
-                  title={!canUnlink ? t("preferences.cannotUnlinkLast") : undefined}
+                  title={!canUnlink ? t("account.cannotUnlinkLast") : undefined}
                   onClick={() =>
                     setConfirmUnlink({
                       accountId: account.id,
@@ -137,7 +135,7 @@ function LinkedAccountsSection({
                     })
                   }
                 >
-                  {t("preferences.unlink")}
+                  {t("account.unlink")}
                 </PendingButton>
               </Card>
             ) : (
@@ -172,9 +170,9 @@ function LinkedAccountsSection({
       <ConfirmModal
         open={confirmUnlink !== null}
         onClose={() => setConfirmUnlink(null)}
-        title={t("preferences.unlinkConfirmTitle", { provider: confirmUnlink?.name ?? "" })}
-        description={t("preferences.unlinkConfirm", { provider: confirmUnlink?.name ?? "" })}
-        confirmLabel={t("preferences.unlink")}
+        title={t("account.unlinkConfirmTitle", { provider: confirmUnlink?.name ?? "" })}
+        description={t("account.unlinkConfirm", { provider: confirmUnlink?.name ?? "" })}
+        confirmLabel={t("account.unlink")}
         isPending={unlinking !== false}
         onConfirm={() => {
           if (!confirmUnlink) return;
@@ -229,7 +227,7 @@ function PasswordChangeForm() {
     setSuccess("");
     try {
       await updatePassword(data.currentPassword, data.newPassword);
-      setSuccess(t("preferences.passwordChanged"));
+      setSuccess(t("account.passwordChanged"));
       reset();
     } catch (err: unknown) {
       // The new password is written: the form's "current password" no longer is.
@@ -245,7 +243,7 @@ function PasswordChangeForm() {
       <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4 py-1">
         <FormItem
           id="current-password"
-          label={t("preferences.currentPassword")}
+          label={t("account.currentPassword")}
           error={showError("currentPassword") ? errors.currentPassword?.message : undefined}
         >
           <Input
@@ -260,7 +258,7 @@ function PasswordChangeForm() {
         {errors.root && <FieldError>{errors.root.message}</FieldError>}
         {success && <div className="text-success text-sm">{success}</div>}
         <PendingButton type="submit" className="self-start" pending={isSubmitting}>
-          {t("preferences.changePassword")}
+          {t("account.changePassword")}
         </PendingButton>
       </form>
     </Card>
@@ -299,7 +297,7 @@ function PasswordSetForm({ onPasswordSet }: { onPasswordSet: () => Promise<unkno
       });
       // Toast, not inline state: the refetch below swaps this form for
       // PasswordChangeForm, so any inline message would unmount with it.
-      toast.success(t("preferences.passwordSet"));
+      toast.success(t("account.passwordSet"));
       reset();
       await onPasswordSet();
     } catch (err: unknown) {
@@ -322,20 +320,18 @@ function PasswordSetForm({ onPasswordSet }: { onPasswordSet: () => Promise<unkno
 
   return (
     <Card className="mb-4 p-5">
-      <p className="text-muted-foreground mb-4 text-sm">
-        {t("preferences.setPasswordDescription")}
-      </p>
+      <p className="text-muted-foreground mb-4 text-sm">{t("account.setPasswordDescription")}</p>
       <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4 py-1">
         <NewPasswordFields form={form} />
         {errors.root && <FieldError>{errors.root.message}</FieldError>}
         <PendingButton type="submit" className="self-start" pending={isSubmitting}>
-          {t("preferences.setPassword")}
+          {t("account.setPassword")}
         </PendingButton>
       </form>
       {features.smtp && (
         <div className="border-border mt-4 border-t pt-4">
           {resetEmailState === "sent" ? (
-            <div className="text-success text-sm">{t("preferences.resetEmailSent")}</div>
+            <div className="text-success text-sm">{t("account.resetEmailSent")}</div>
           ) : (
             <PendingButton
               type="button"
@@ -344,7 +340,7 @@ function PasswordSetForm({ onPasswordSet }: { onPasswordSet: () => Promise<unkno
               pending={resetEmailState === "sending"}
               onClick={sendResetEmail}
             >
-              {t("preferences.sendResetEmail")}
+              {t("account.sendResetEmail")}
             </PendingButton>
           )}
         </div>
@@ -353,7 +349,7 @@ function PasswordSetForm({ onPasswordSet }: { onPasswordSet: () => Promise<unkno
   );
 }
 
-export function PreferencesSecurityPage() {
+export function AccountSecurityPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { listLinkedAccounts } = useAuth();
 
@@ -383,7 +379,7 @@ export function PreferencesSecurityPage() {
       ) : (
         <>
           <div className="text-muted-foreground mb-4 text-sm font-medium">
-            {t(hasCredential ? "preferences.changePassword" : "preferences.setPassword")}
+            {t(hasCredential ? "account.changePassword" : "account.setPassword")}
           </div>
           {hasCredential ? <PasswordChangeForm /> : <PasswordSetForm onPasswordSet={refetch} />}
         </>

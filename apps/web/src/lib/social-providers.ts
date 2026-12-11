@@ -15,7 +15,7 @@ export const SOCIAL_PROVIDERS = [
     name: "Google",
     feature: "googleAuth",
     continueKey: "login.continueGoogle",
-    linkKey: "preferences.linkGoogle",
+    linkKey: "account.linkGoogle",
   },
   {
     id: "github",
@@ -23,7 +23,7 @@ export const SOCIAL_PROVIDERS = [
     name: "GitHub",
     feature: "githubAuth",
     continueKey: "login.continueGithub",
-    linkKey: "preferences.linkGithub",
+    linkKey: "account.linkGithub",
   },
   {
     id: "microsoft",
@@ -31,7 +31,7 @@ export const SOCIAL_PROVIDERS = [
     name: "Microsoft",
     feature: "microsoftAuth",
     continueKey: "login.continueMicrosoft",
-    linkKey: "preferences.linkMicrosoft",
+    linkKey: "account.linkMicrosoft",
   },
 ] as const;
 

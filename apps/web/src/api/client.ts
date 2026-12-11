@@ -9,7 +9,8 @@
  *   wrappers around the same client, with automatic query keys.
  *
  * Middleware injects platform context and normalizes errors:
- * - `X-Org-Id` / `X-Space-Id` headers injected from the org/space stores
+ * - `X-Org-Id` / `X-Space-Id` headers a request does not set itself, read from the
+ *   address (`lib/request-scope.ts`, via `lib/scoping-headers.ts`)
  * - a non-2xx answer to a request that carried a role preview ends the preview
  *   when the persona itself was refused (`lib/view-as-refusal.ts`)
  * - a 401 resyncs the session and a 403/404 re-reads the caller's permissions

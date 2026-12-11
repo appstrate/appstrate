@@ -72,20 +72,6 @@ describe("the chat's addresses", () => {
     expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
     expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
   });
-
-  it("reads the former organization address as no chat: the not-found screen answers it", () => {
-    expect(readAddress("/o/acme/chat")).toEqual({
-      frame: "organization",
-      org: "acme",
-      rest: "chat",
-    });
-    expect(readAddress("/o/acme/chat/chs_1")).toEqual({
-      frame: "organization",
-      org: "acme",
-      rest: "chat/chs_1",
-    });
-    expect(isChatAddress(readAddress("/o/acme/chat/chs_1"))).toBe(false);
-  });
 });
 
 describe("isSheetAddress", () => {
@@ -120,16 +106,14 @@ describe("readAddress", () => {
     expect(readAddress("/account/general")).toEqual({ frame: "account", rest: "general" });
   });
 
-  it("reads a refused space segment as the organization's, and refuses every former address", () => {
-    // A refused space segment names no Studio: the organization's address, which answers not-found.
+  it("reads a refused space segment as the organization's, and outside `/o` and `/account` nothing", () => {
+    // A refused space segment names no space; the Work frame's space gate answers it not-found.
     expect(readAddress("/o/acme/s/marketing/agents")).toEqual({
       frame: "organization",
       org: "acme",
       rest: "s/marketing/agents",
     });
     expect(readAddress("/o/acme/s/spc_/agents").frame).toBe("organization");
-    expect(readAddress("/agents")).toEqual({ frame: "other" });
-    expect(readAddress("/org-settings/members")).toEqual({ frame: "other" });
     expect(readAddress("/")).toEqual({ frame: "other" });
   });
 

@@ -62,7 +62,7 @@ import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-inte
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useStudioPath } from "../hooks/use-scope";
@@ -106,10 +106,10 @@ export function IntegrationConfiguration({
 }) {
   const { t } = useTranslation(["settings", "agents"]);
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // In « Tous les espaces » the Configuration is the organization's level: it draws whether or not
   // the integration is on in the hidden space.
-  const configurationShown = overview || detail.active;
+  const configurationShown = spanning || detail.active;
   const { value: clientTarget, close: closeClient } = useUrlModal(EDIT_OAUTH_CLIENT_PARAM);
   const hasClientTable =
     configurationShown &&
@@ -138,7 +138,7 @@ export function IntegrationConfiguration({
     snapshot && canConfigure
       ? {
           packageId,
-          review: !overview && detail.active && can("integrations:configure"),
+          review: !spanning && detail.active && can("integrations:configure"),
           organization: can("org-integrations:configure"),
         }
       : undefined;
@@ -307,7 +307,7 @@ export function IntegrationDetailPage() {
     "integration",
     packageId || undefined,
   );
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   // The package's own detail response is the authority on its home — both the
   // id (withheld unless this caller reaches that space) and the write verdict.
@@ -319,9 +319,9 @@ export function IntegrationDetailPage() {
   const canConfigure = can("integrations:configure");
   const configures = useConfiguresPackage("integration", spaceIds);
   // In « Tous les espaces », the integration as each space it is active in reads it.
-  const across = useIntegrationDetailsIn(packageId || undefined, overview ? spaceIds : []);
+  const across = useIntegrationDetailsIn(packageId || undefined, spanning ? spaceIds : []);
   const workingSpaceId = useCurrentSpaceId();
-  const connectionsFromWorkingSpace = shownFromWorkingSpace(overview, workingSpaceId, spaceIds);
+  const connectionsFromWorkingSpace = shownFromWorkingSpace(spanning, workingSpaceId, spaceIds);
   // Hash-driven like the agent page, so the tab can be LINKED to. Needed
   // because "an administrator must register an OAuth client" is only useful if
   // it can point at the screen where that happens.
@@ -371,7 +371,7 @@ export function IntegrationDetailPage() {
       >
         {canBrowseIntegrations && (
           <Button variant="outline" render={<Link to={studio("integrations")} />}>
-            {overview ? t("integration.notInSpace.backAcross") : t("integration.notInSpace.back")}
+            {spanning ? t("integration.notInSpace.backAcross") : t("integration.notInSpace.back")}
           </Button>
         )}
       </UnreadableDetail>
@@ -379,7 +379,7 @@ export function IntegrationDetailPage() {
   }
 
   const active = detail.active;
-  const connectionSources = overview
+  const connectionSources = spanning
     ? across.sources
     : active && workingSpaceId
       ? [{ spaceId: workingSpaceId, detail }]
@@ -418,7 +418,7 @@ export function IntegrationDetailPage() {
         tabs={tabs}
         status={
           // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
-          !overview && <AvailabilityBadge type="integration" availability={detail.availability} />
+          !spanning && <AvailabilityBadge type="integration" availability={detail.availability} />
         }
         actions={
           <>
@@ -475,7 +475,7 @@ export function IntegrationDetailPage() {
         {addsConnections && <ConnectionRequestInvites packageId={packageId} />}
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
-        {overview && (pkgLoading || across.isLoading) ? (
+        {spanning && (pkgLoading || across.isLoading) ? (
           <ListTabSkeleton sectionHeader />
         ) : across.error ? (
           <ErrorState error={across.error} />
@@ -487,14 +487,14 @@ export function IntegrationDetailPage() {
           <ConnectionsTable
             packageId={packageId}
             sources={connectionSources}
-            spanning={overview}
+            spanning={spanning}
             headerAction={<AddConnectionAction flow={addConnection.flow} appearance="section" />}
             emptyAction={<AddConnectionAction flow={addConnection.flow} appearance="empty" />}
           />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
             exceptions are set in Configuration › Règles de connexion. */}
-        {!overview && active && detail.auths.length > 0 && (
+        {!spanning && active && detail.auths.length > 0 && (
           <DefaultConnectionLine
             detail={detail}
             editHref={
@@ -503,7 +503,7 @@ export function IntegrationDetailPage() {
           />
         )}
         {/* Asking members to connect is the working space's act: not offered across spaces. */}
-        {!overview && active && detail.auths.length > 0 && (
+        {!spanning && active && detail.auths.length > 0 && (
           <ConnectionRequestsSection packageId={packageId} detail={detail} />
         )}
       </DetailTabPanel>

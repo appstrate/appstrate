@@ -27,6 +27,7 @@ import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { isPublishedFileLogEvent } from "../lib/files";
 import { searchOf } from "../lib/url-search";
+import { spaceHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import {
@@ -115,7 +116,7 @@ function RunDetailBody() {
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
-  // `useGlobalRunSync` (mounted in MainLayout) patches `run.status` directly
+  // `useGlobalRunSync` (mounted in the Work frame) patches `run.status` directly
   // into the React Query cache from the LISTEN/NOTIFY stream, so reading
   // `run?.status` is sufficient — no local mirror needed.
   const status = run?.status;
@@ -143,7 +144,8 @@ function RunDetailBody() {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal) {
       markRead.mutate({
-        params: { path: { id: runId }, header: { "X-Space-Id": run.spaceId } },
+        params: { path: { id: runId } },
+        ...spaceHeader(run.spaceId),
       });
       void invalidateRunLogs(qc, orgId, spaceId, runId);
     }
@@ -184,7 +186,7 @@ function RunDetailBody() {
   const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for log inserts + live metric updates. Status patches
-  // come from `useGlobalRunSync` (mounted in MainLayout), which writes
+  // come from `useGlobalRunSync` (mounted in the Work frame), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
   // cache key. Terminal-status refetch is also already triggered
   // globally via `invalidateRunAndNotificationQueries`.

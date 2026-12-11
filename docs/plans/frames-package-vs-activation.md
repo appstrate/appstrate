@@ -25,7 +25,7 @@ Status: **implemented** (issue #2652). Read on `main` at `d26c0e6f1`.
   - three patches already carry the space through the address, each its own way: `?space=` (list
     filter, `lib/space-filter.ts`), `?enterSpace=` (a row of another space, `lib/across-spaces.ts`)
     and `?org=…&space=…` (file reader, `lib/file-link.ts`);
-  - a runtime rule switches the mode off on arrival at a single-space page (`useOverviewRules`,
+  - a runtime rule switches « Tous les espaces » off on arrival at a single-space page (`useOverviewRules`,
     `holdsOverview`).
 
 ## 2. The principle
@@ -159,11 +159,14 @@ whole organization, and it blocks deletion whatever the space.
     `/notifications/{id}`, `routes/cross-space-reads.ts`).
   - Added by this change: the same read for a schedule and for a file.
 - **Under `all`, a package page shows the organization**: runs of every space, organization-level
-  settings. The space chosen on its split buttons (« Lancer dans… », `usePageSpace`) is the target
-  of an action, not content: it stays out of the address.
+  settings. The space picked on its split buttons (« Lancer dans… », `usePageSpace`) stays out of
+  the address: it is the target of the page's actions and, where it holds the package, the space
+  the page reads it in (§5.3).
 - `all` is a reserved word. No collision: a space id starts with `spc_`.
-- Gone: `?enterSpace=`, the file reader's `?org=…&space=…`, the rule that switches the mode off,
-  `overviewStore`, `pageSpaceStore` as a source of what is shown.
+- Gone: `?enterSpace=`, the file reader's `?org=…&space=…`, the rule that switches « Tous les espaces » off,
+  `overviewStore`, a remembered space as a source of what is shown. `pageSpaceStore` keeps only
+  the pick made on the open page (in memory, tied to its address, lost on reload), which §5.3
+  reads.
 - `/o/:org/s/:space` mirrors the MCP API (`/api/mcp/o/:org/s/:space`).
 
 ### 5.2 Identifiers
@@ -194,7 +197,11 @@ name one names it explicitly, and **what a page shows never depends on a remembe
 - a single resource (run, schedule, file, notification) is found by the API, then addressed in its
   own space;
 - a package page reads the package in a space derived from the package itself: the one picked on
-  the page, else its home, else the reader's personal space, else the first that holds it;
+  the page (`pageSpaceStore`, that page's pick only), else its home, else the reader's personal
+  space, else the first that holds it, among the spaces holding it that the reader enters
+  (`usePackageReadSpace`). Its split buttons act in the same pick, else that read space, else the
+  personal space, among the spaces where the reader may act (`usePageSpace`): one pick, so the
+  page acts where it reads whenever the reader may act there;
 - an action runs in the space its button names (`actInSpace`), which the split buttons default to
   the last single space; a new conversation takes the space of its address as its origin.
 

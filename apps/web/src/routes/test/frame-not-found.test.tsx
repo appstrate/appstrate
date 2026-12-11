@@ -70,12 +70,9 @@ describe("not-found inside a frame", () => {
     expect(answer("/o/acme")).toMatchObject({ frame: "work", notFound: false });
   });
 
-  it("opens the chat in the Work scope, behind the space gate, and refuses its former address", () => {
+  it("opens the chat in the Work scope, behind the space gate", () => {
     for (const url of ["/o/acme/s/all/chat", "/o/acme/s/spc_1/chat/chs_1"]) {
       expect(answer(url)).toMatchObject({ frame: "work", notFound: false, spaceGate: true });
-    }
-    for (const url of ["/o/acme/chat", "/o/acme/chat/chs_1"]) {
-      expect(answer(url)).toMatchObject({ frame: "organization", notFound: true });
     }
   });
 

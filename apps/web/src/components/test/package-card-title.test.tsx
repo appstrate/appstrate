@@ -11,12 +11,33 @@ installFakeStorage({
 
 const { PackageCard } = await import("../package-card.tsx");
 const { render } = await import("../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { libraryItem } = await import("../../test/library-item.ts");
+
+/** A skill card for a reader holding `spaces:read`, the library listing the skill or not. */
+function skillCard(listed: boolean) {
+  const queryClient = memberSpaceClient([testSpace("spc_a", ["skills:read", "spaces:read"])]);
+  queryClient.setQueryData(
+    ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
+    {
+      spaces: [],
+      packages: {
+        agent: [],
+        skill: listed ? [libraryItem({ id: "@acme/notes", type: "skill" })] : [],
+        integration: [],
+      },
+    },
+  );
+  return renderInSpace(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
+    overview: false,
+    queryClient,
+    rest: "skills",
+  });
+}
 
 describe("a package card's title", () => {
   it("links to the package's page: a skill's sheet, an integration's Studio page", () => {
-    const skill = render(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
-      initialEntries: ["/o/acme/s/spc_a/skills"],
-    });
+    const skill = skillCard(true);
     expect(skill).toMatch(/<a\b[^>]*href="\/o\/acme\/packages\/@acme\/notes"[^>]*>Notes<\/a>/);
     expect(skill).not.toContain("<button");
     const integration = render(
@@ -26,6 +47,12 @@ describe("a package card's title", () => {
     expect(integration).toMatch(
       /<a\b[^>]*href="\/o\/acme\/s\/spc_a\/integrations\/@acme\/crm"[^>]*>CRM<\/a>/,
     );
+  });
+
+  it("is plain text, and no link, for a skill whose sheet does not open for the reader", () => {
+    const html = skillCard(false);
+    expect(html).not.toContain("<a ");
+    expect(html).toMatch(/<span class="truncate">Notes<\/span>/);
   });
 
   it("is a button, and no link, when the card opens in place", () => {

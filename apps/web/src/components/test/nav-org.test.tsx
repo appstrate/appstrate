@@ -107,14 +107,14 @@ describe("the navigation in « Tous les espaces »", () => {
     expect(html).not.toContain("<span>Intégrations</span>");
   });
 
-  it("leaves the navigation of the working space as it was out of the mode", () => {
+  it("leaves the navigation of the working space as it was in one space", () => {
     const html = navFor(working, spaces, false);
     expect(html).toContain("<span>Agents</span>");
     expect(html).toContain("<span>Dashboard</span>");
     expect(html).not.toContain("<span>Runs</span>");
   });
 
-  it("marks the entry a run's detail sits under, as out of the mode", () => {
+  it("marks the entry a run's detail sits under, as in one space", () => {
     const html = navFor(working, spaces, true, "agents/@acme/reporter/runs/run_1");
     const active = [...html.matchAll(/<a[^>]*data-active="true"[^>]*>/g)].map((m) => m[0]);
     expect(active).toHaveLength(1);
@@ -122,7 +122,7 @@ describe("the navigation in « Tous les espaces »", () => {
   });
 
   it("asks one definition of a run in flight in both modes: the runs queued or running", () => {
-    // Out of the mode the working space must read runs for the Runs entry to show at all.
+    // In one space the working space must read runs for the Runs entry to show at all.
     const asked = (overview: boolean) => {
       let queryClient: QueryClient | undefined;
       const listed = overview

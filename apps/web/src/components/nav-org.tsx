@@ -24,7 +24,7 @@ import { Spinner } from "@appstrate/ui/components/spinner";
 import { useUnreadRunCount } from "../hooks/use-run-reads";
 import { CountBadge } from "./count-badge";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCanReach, useReachReady } from "../hooks/use-can-reach";
 import {
   SidebarGroup,
@@ -43,7 +43,7 @@ const IN_FLIGHT = ["pending", "running"] as const;
 /**
  * Whether a run is in flight where the reader stands: the working space, or in « Tous les
  * espaces » any space reached. One definition in both modes: the first page of the runs in flight,
- * which the realtime stream refreshes (`broadRunKeys`) and the mode polls.
+ * which the realtime stream refreshes (`broadRunKeys`) and a page spanning spaces polls.
  */
 function useRunning(overview: boolean): boolean {
   const { data } = useFirstRunsPage({ status: [...IN_FLIGHT], spanning: overview, limit: 1 });
@@ -101,15 +101,15 @@ export function NavOrg() {
   const entryActive = (rest: StudioRest) => isUnder(location, rest);
   // The badge and the running spinner count the working space's runs, or in « Tous les espaces »
   // every reached space's: the runs page's own unread count, one query shared with it.
-  const { on: overview } = useOverviewMode();
-  const unread = useUnreadRunCount({ spanning: overview });
-  const hasRunning = useRunning(overview);
+  const spanning = useSpansSpaces();
+  const unread = useUnreadRunCount({ spanning });
+  const hasRunning = useRunning(spanning);
   const canReach = useCanReach();
   const ready = useReachReady();
   const { pathname } = useLocation();
   // The space's settings join the Studio only where a space is open: « Tous les espaces » has none
   // (the page of a package acts across spaces too), and the chat draws its own navigation.
-  const inSpace = address.frame === "studio" && address.space !== ALL_SPACES && !overview;
+  const inSpace = address.frame === "studio" && address.space !== ALL_SPACES && !spanning;
   const settingsSections = useSettingsSections(SPACE_SETTINGS_SCOPES);
   const settingsSection = inSpace ? settingsSections[0] : undefined;
   const activeSettings = settingsSection && activeSettingsItem(settingsSections, pathname);

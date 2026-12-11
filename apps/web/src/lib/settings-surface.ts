@@ -15,7 +15,7 @@ export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
   organization: "unifiedSettings.orgSettings",
   me: "unifiedSettings.hereGroup",
   workspace: "workspaceSettings.sectionGeneral",
-  account: "preferences.sectionAccount",
+  account: "account.sectionAccount",
 };
 
 /** The title of each catalogue kind: its row in the Organization frame's rail, its page's heading. */

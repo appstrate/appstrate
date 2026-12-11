@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Calendar, Plus } from "lucide-react";
 import { useAllSchedules } from "../hooks/use-schedules";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
@@ -37,7 +37,7 @@ export function SchedulesListPage() {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // The space the new schedule is created in, once the create action chose it.
   const [newSchedule, setNewSchedule] = useState<{ spaceId: string | null } | null>(null);
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: schedules, isLoading, isError, error } = useAllSchedules({ spanning });
   const placeholder = useSearchPlaceholder(t("common:nav.schedules"));
   // A schedule is created in one space: in « Tous les espaces », the page's.

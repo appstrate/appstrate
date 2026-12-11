@@ -24,7 +24,7 @@ import { useCanReach } from "../hooks/use-can-reach";
 import { useMyConnections } from "../hooks/use-me-connections";
 import { useCurrentOrgId, useOrgDetail } from "../hooks/use-org";
 import { useSpaceReadScope } from "../hooks/use-org-scope";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgents } from "../hooks/use-packages";
 import { usePermissions } from "../hooks/use-permissions";
 import { useAllSchedules } from "../hooks/use-schedules";
@@ -92,15 +92,15 @@ const TIP_COPY: Record<
 function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
   const canReach = useCanReach();
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const orgId = useCurrentOrgId();
   const open = (id: SidebarTipId, allowed: boolean) => allowed && !dismissed.includes(id);
 
   const canConnect =
-    !overview && canReach("/o/:org/s/:space/integrations") && can("integrations:connect");
+    !spanning && canReach("/o/:org/s/:space/integrations") && can("integrations:connect");
   // Both act in the working space: « Tous les espaces » has none.
-  const canCreateWithChat = !overview && canReach("/o/:org/s/:space/chat") && can("agents:write");
-  const canSchedule = !overview && canReach("/o/:org/s/:space/schedules") && can("schedules:write");
+  const canCreateWithChat = !spanning && canReach("/o/:org/s/:space/chat") && can("agents:write");
+  const canSchedule = !spanning && canReach("/o/:org/s/:space/schedules") && can("schedules:write");
   const canInvite = can("members:invite");
 
   const connections = useMyConnections(open("connect", canConnect));

@@ -52,7 +52,7 @@ await i18n.changeLanguage("fr");
 const PACKAGE_ID = "@acme/reporter";
 const READS = ["agents:read", "schedules:read", "persistence:read", "runs:read-all"];
 
-/** The working space (Atelier, hidden in the mode), and Studio and Coffre where the agent runs. */
+/** The working space (Atelier, hidden across spaces), and Studio and Coffre where the agent runs. */
 const SPACES = [
   testSpace("spc_a", READS),
   testSpace("spc_b", [
@@ -122,16 +122,21 @@ const pinned = (id: number, spaceId: string): AgentPinnedSlotItem => ({
   spaceId,
 });
 
-/** Renders `node` in Atelier, the mode on or off, with both the lists spanning spaces and Atelier's seeded. */
+/** Renders `node` in Atelier, spanning spaces or not, with both the lists spanning spaces and Atelier's seeded. */
 function renderIn(
   overview: boolean,
   node: React.ReactElement,
-  at?: { rest: StudioRest; search?: string },
+  /** `spaceId`: the space the page reads the agent in (`ReadSpaceProvider`), `spc_a` by default. */
+  at?: { rest: StudioRest; search?: string; spaceId?: string },
   spaces: readonly unknown[] = SPACES,
 ) {
   const qc = memberSpaceClient(spaces);
   qc.setQueryData(
-    packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_a" }, PACKAGE_ID).queryKey,
+    packageDetailQueryOptions(
+      "agent",
+      { orgId: "org_1", spaceId: at?.spaceId ?? "spc_a" },
+      PACKAGE_ID,
+    ).queryKey,
     DETAIL,
   );
   // Across spaces: one schedule and one memory of each kind in Studio and Coffre.
@@ -172,7 +177,7 @@ function figure(html: string, label: string): string | null {
 }
 
 describe("the schedules sub-list", () => {
-  it("lists every space's schedules in the mode, each naming its space and opening there", () => {
+  it("lists every space's schedules spanning spaces, each naming its space and opening there", () => {
     const html = renderIn(true, <AgentSchedulesTab packageId={PACKAGE_ID} />);
     expect(html).toContain("Tournée Studio");
     expect(html).toContain("Tournée Coffre");
@@ -183,17 +188,16 @@ describe("the schedules sub-list", () => {
     expect(html).toContain('href="/o/acme/s/all/schedules/sched_c"');
   });
 
-  it("CONTROL: lists the working space's schedules out of the mode, no space named", () => {
+  it("CONTROL: lists the working space's schedules in one space, no space named", () => {
     const html = renderIn(false, <AgentSchedulesTab packageId={PACKAGE_ID} />);
     expect(html).toContain("Tournée Atelier");
     expect(html).not.toContain("Tournée Studio");
     expect(html).not.toContain(SPACE_HEADER);
-    expect(html).not.toContain("enterSpace=");
   });
 });
 
 describe("the memory tab", () => {
-  it("lists every space's memory in the mode, each row naming its space", () => {
+  it("lists every space's memory spanning spaces, each row naming its space", () => {
     const html = renderIn(true, <AgentMemoryTab packageId={PACKAGE_ID} />);
     expect(html).toContain("Note de Studio");
     expect(html).toContain("Note de Coffre");
@@ -203,7 +207,7 @@ describe("the memory tab", () => {
     expect(html).toContain(">Coffre<");
   });
 
-  it("CONTROL: lists the working space's memory out of the mode, no space named", () => {
+  it("CONTROL: lists the working space's memory in one space, no space named", () => {
     const html = renderIn(false, <AgentMemoryTab packageId={PACKAGE_ID} />);
     expect(html).toContain("Note d'Atelier");
     expect(html).not.toContain("Note de Studio");
@@ -214,7 +218,7 @@ describe("the memory tab", () => {
 describe("the overview's figures", () => {
   const t = (key: string) => i18n.t(key, { ns: "agents" });
 
-  it("count the schedules and the memory of every space in the mode", () => {
+  it("count the schedules and the memory of every space spanning spaces", () => {
     const html = renderIn(true, <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />);
     expect(figure(html, t("detail.overview.activeSchedules"))).toBe("2");
     expect(figure(html, t("detail.overview.archivedItems"))).toBe("2");
@@ -228,7 +232,7 @@ describe("the overview's figures", () => {
     expect(nextRun).not.toEndWith(formatDateField("2026-12-02T09:00:00Z", "datetime", "UTC"));
   });
 
-  it("CONTROL: count the working space's out of the mode", () => {
+  it("CONTROL: count the working space's in one space", () => {
     const html = renderIn(false, <AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />);
     expect(figure(html, t("detail.overview.activeSchedules"))).toBe("1");
     expect(figure(html, t("schedule.paramNextRun"))).toEndWith(
@@ -250,7 +254,7 @@ describe("the configuration view", () => {
       integrations: [{ id: GMAIL, version: "1.0.0", tools: undefined, scopes: undefined }],
     },
   });
-  /** The configuration's Connexions in the mode, the organization's index and pin of Gmail read. */
+  /** The configuration's Connexions across spaces, the organization's index and pin of Gmail read. */
   function connectionsIn(spaces: readonly unknown[]) {
     const qc = memberSpaceClient(spaces);
     qc.setQueryData(packageKeys.list("integrations", "org_1", ACROSS_SPACES), [
@@ -277,7 +281,7 @@ describe("the configuration view", () => {
   }
   const MENU = `aria-label="${t("detail.connectionsTable.rowActions").replace("{{integration}}", "Gmail")}"`;
 
-  it("edits the organization's connections in the mode, saying where they apply", () => {
+  it("edits the organization's connections across spaces, saying where they apply", () => {
     const html = connectionsIn([
       testSpace("spc_a", [...READS, "integrations:read", "org-integrations:configure"]),
       ...SPACES.slice(1),
@@ -298,7 +302,7 @@ describe("the configuration view", () => {
     expect(html).not.toContain(MENU);
   });
 
-  it("CONTROL: shows the working space's connections out of the mode", () => {
+  it("CONTROL: shows the working space's connections in one space", () => {
     const html = renderIn(
       false,
       <AgentConfigurationView packageId={PACKAGE_ID} detail={DETAIL} section="connections" />,
@@ -326,11 +330,16 @@ describe("the Configuration rail in « Tous les espaces »", () => {
     section = "model",
     spaces: readonly unknown[] = ROLED,
     detail = placedHere,
+    readSpace?: string,
   ) =>
     renderIn(
       overview,
       <AgentConfigurationRail packageId={PACKAGE_ID} detail={detail} />,
-      { rest: "agents/@acme/reporter", search: `?section=${section}#configuration` },
+      {
+        rest: "agents/@acme/reporter",
+        search: `?section=${section}#configuration`,
+        spaceId: readSpace,
+      },
       spaces,
     );
   const t = (key: string) => i18n.t(key, { ns: "agents" });
@@ -360,6 +369,8 @@ describe("the Configuration rail in « Tous les espaces »", () => {
       "model",
       [ROLED[0], withRole(testSpace("spc_b", [...READS, "agents:configure"]), BUILDER), ROLED[2]],
       { ...placedHere, space_ids: ["spc_c"], read_space_ids: ["spc_b", "spc_c"] },
+      // The page reads the agent in its home, Studio (`usePackageReadSpace`).
+      "spc_b",
     );
     expect(html).not.toContain("Votre rôle");
     expect(html).toContain("Indisponible dans Studio.");
@@ -371,7 +382,7 @@ describe("the Configuration rail in « Tous les espaces »", () => {
     expect(html).toContain("Indisponible dans Atelier.");
   });
 
-  it("CONTROL: is a role limit out of the mode, the working space's verdict, unnamed", () => {
+  it("CONTROL: is a role limit in one space, the working space's verdict, unnamed", () => {
     const html = settings(false);
     expect(html).toContain(
       "Votre rôle (Lecteur) ne donne pas accès à cette section. Demandez à un administrateur de l'espace.",

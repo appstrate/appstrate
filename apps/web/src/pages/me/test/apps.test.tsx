@@ -8,7 +8,7 @@ import { orgSlugStore } from "../../../lib/request-scope.ts";
 import { render } from "../../../test/render.tsx";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
-import { PreferencesAppsPage } from "../apps.tsx";
+import { MeAppsPage } from "../apps.tsx";
 
 // The connection snippets are built on the page's own origin.
 installFakeStorage({
@@ -48,7 +48,7 @@ function renderPage(org: Org): string {
     ids: { [org.slug]: org.id },
   });
   try {
-    return render(<PreferencesAppsPage />, {
+    return render(<MeAppsPage />, {
       queryClient,
       initialEntries: [`/o/${org.slug}/me/apps`],
     });

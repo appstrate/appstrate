@@ -17,6 +17,7 @@ import {
   useInitiateIntegrationConnect,
 } from "../../hooks/use-integrations";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { spaceHeader } from "../../lib/scoping-headers";
 
 const CONNECT_POPUP_TIMEOUT_MS = 5 * 60_000;
 const POPUP_POLL_INTERVAL_MS = 500;
@@ -59,9 +60,7 @@ export function useHostedConnectPopup() {
             params: { path: { packageId: input.packageId, authKey: input.authKey } },
             ...(input.space
               ? { headers: { "X-Org-Id": input.space.orgId, "X-Space-Id": input.space.spaceId } }
-              : pageSpaceId
-                ? { headers: { "X-Space-Id": pageSpaceId } }
-                : {}),
+              : spaceHeader(pageSpaceId)),
             body: connectSessionBody(input),
           });
           popup.location.href = session.connect_url;

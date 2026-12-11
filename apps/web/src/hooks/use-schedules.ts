@@ -148,7 +148,8 @@ export function useUpdateSchedule() {
       ...body
     }: ScheduleUpdateBody & { id: string; etag: string; spaceId: string }) => {
       const { data: updated } = await client.PATCH("/api/schedules/{id}", {
-        params: { path: { id }, header: { "If-Match": etag, "X-Space-Id": spaceId } },
+        params: { path: { id }, header: { "If-Match": etag } },
+        ...spaceHeader(spaceId),
         body,
       });
       return updated!;

@@ -83,7 +83,7 @@ function catalogueShown(html: string): boolean {
 }
 
 describe("the sidebar in « Tous les espaces »", () => {
-  it("offers the Catalogue where its route opens, in the mode as out of it", () => {
+  it("offers the Catalogue where its route opens, across spaces as in one space", () => {
     for (const overview of [true, false]) {
       expect({ overview, shown: catalogueShown(sidebar(overview, true)) }).toEqual({
         overview,
@@ -96,7 +96,7 @@ describe("the sidebar in « Tous les espaces »", () => {
     }
   });
 
-  it("judges it in the mode by the organization's grants, as the catalogue's own gate does", () => {
+  it("judges it across spaces by the organization's grants, as the catalogue's own gate does", () => {
     // The working space reads it, the organization does not: no page space under `all`.
     expect(catalogueShown(sidebar(true, true, false))).toBe(false);
     expect(catalogueShown(sidebar(false, true, false))).toBe(true);

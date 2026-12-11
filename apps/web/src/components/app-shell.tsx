@@ -21,7 +21,7 @@ import { useUnreadCount } from "@/hooks/use-notifications";
 import { usePendingInvitationCount } from "@/hooks/use-invitations";
 import { useAddress, useOrgPath } from "@/hooks/use-scope";
 import { useCanReach, useReachReady } from "@/hooks/use-can-reach";
-import { useOverviewMode } from "@/hooks/use-overview-mode";
+import { useSpansSpaces } from "@/hooks/use-spans-spaces";
 import { isUnder } from "@/lib/route-access";
 import { keepsDrawerOpen } from "@/lib/drawer-navigation";
 import { KEYBOARD_VIEWPORT_CLASS } from "@appstrate/ui/use-keyboard-viewport";
@@ -245,10 +245,10 @@ function SidebarOpener({ className }: { className?: string }) {
   const { toggleSidebar, isMobile, openMobile, state } = useSidebar();
   const { names } = useContextNames();
   // The Runs entry's own count (`NavOrg`): the working space's, or every reached space's.
-  const { on: overview } = useOverviewMode();
-  const unreadRuns = useUnreadRunCount({ spanning: overview });
+  const spanning = useSpansSpaces();
+  const unreadRuns = useUnreadRunCount({ spanning });
   // The bell's own count (`NotificationBell`), only where the drawer holds the bell.
-  const { data: notificationCount } = useUnreadCount({ spanning: overview });
+  const { data: notificationCount } = useUnreadCount({ spanning });
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
   // The switcher's own count (`OrgSwitcher`), the sidebar's head.
   const pendingInvitations = usePendingInvitationCount();

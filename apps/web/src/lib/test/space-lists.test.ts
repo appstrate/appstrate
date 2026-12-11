@@ -39,7 +39,7 @@ describe("overviewOffered", () => {
     expect(overviewOffered(TWO)).toBe(true);
   });
 
-  it("is offered to a role without the Studio, whose chat holds the mode", () => {
+  it("is offered to a role without the Studio, whose chat holds « Tous les espaces »", () => {
     const withoutStudio = TWO.map((s) => ({
       ...s,
       shows_studio: false,
@@ -320,7 +320,7 @@ const connectionRow = (spaceId: string | null) => ({
   space: spaceId ? { id: spaceId, name: spaceId } : null,
 });
 
-describe("connectionRowConfigures (Préférences › Mes connexions)", () => {
+describe("connectionRowConfigures (Compte › Mes connexions)", () => {
   it("follows the row's own space in its organization's listing", () => {
     expect(connectionRowConfigures(connectionRow("spc_b"), CONNECTION_SPACES)).toBe(true);
     expect(connectionRowConfigures(connectionRow("spc_a"), CONNECTION_SPACES)).toBe(false);

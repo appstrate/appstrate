@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useStore } from "zustand";
 import { usePermissions, useRowSpaceGrants } from "./use-permissions";
 import { useAppConfig } from "./use-app-config";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { useSpaces, useSpacesByOrg } from "./use-spaces";
 import { useOrg } from "./use-org";
 import { useViewer } from "./use-viewer";
@@ -32,15 +32,15 @@ import {
 export function useRouteVerdict() {
   const { can, showsStudio, inPersonalSpace } = usePermissions();
   const { features } = useAppConfig();
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: spaces } = useSpaces();
   return useCallback(
     /** `across`: judged as « Tous les espaces » whatever the page's scope (a link to `/s/all`). */
-    (path: RoutePath, across = on) => {
+    (path: RoutePath, across = spanning) => {
       const own = routeVerdict(path, can, showsStudio, features, inPersonalSpace);
       return (own !== "absent" && spanningRouteVerdict(path, spaces, across)) || own;
     },
-    [on, spaces, can, showsStudio, features, inPersonalSpace],
+    [spanning, spaces, can, showsStudio, features, inPersonalSpace],
   );
 }
 
@@ -115,9 +115,9 @@ export function useReachableSpaceLink(): (
  */
 export function useStudioReach(): boolean {
   const { showsStudio } = usePermissions();
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const address = useAddress();
-  const across = on || address.frame === "organization";
+  const across = spanning || address.frame === "organization";
   const { data: spaces } = useSpaces();
   return (
     showsStudio || (across && spacesWhere(spaces, (_can, space) => space.shows_studio).length > 0)

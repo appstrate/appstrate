@@ -6,7 +6,7 @@ import { AgentConfigurationTab } from "../package-detail/agent-configuration-tab
 import { AgentConnectionsSection } from "../package-detail/agent-connections-section";
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import type { ConfigurationSection } from "../../lib/settings-section-href";
 
 /** Each section's heading; `organizationDescriptionKey`: its description in « Tous les espaces ». */
@@ -52,7 +52,7 @@ export function AgentConfigurationView({
   section: ConfigurationSection;
 }) {
   const { t } = useTranslation("agents");
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
 
   const sectionBody = (() => {
     if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
@@ -66,7 +66,7 @@ export function AgentConfigurationView({
   })();
 
   const text = CONFIGURATION_SECTION_TEXT[section];
-  const description = t((overview && text.organizationDescriptionKey) || text.descriptionKey);
+  const description = t((spanning && text.organizationDescriptionKey) || text.descriptionKey);
 
   return (
     <section className="min-w-0 p-6">

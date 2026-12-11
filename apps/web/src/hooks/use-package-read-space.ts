@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { libraryReadSpaceId } from "../lib/page-space";
 import { pageSpaceStore } from "../stores/page-space-store";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "./use-library";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { useStudioSpace } from "./use-scope";
 import { useSpaces } from "./use-spaces";
 
@@ -15,7 +15,9 @@ import { useSpaces } from "./use-spaces";
  * package itself (`libraryReadSpaceId`), from the organization library and the reader's space
  * listing — never a remembered space, so a fresh load in a new tab renders the same page. `pending`
  * while those load; `spaceId: null` once known when the reader reads the package in no space.
- * `row` is the package's library entry, `null` when the library does not list it.
+ * `row` is the package's library entry, `null` when the library does not list it. The page's split
+ * buttons act in this space whenever the reader may act there (`usePageSpace` prefers it after the
+ * same pick), so a page never reads in one space while defaulting its actions to another.
  */
 export function usePackageReadSpace(packageId: string | undefined): {
   spaceId: string | null;
@@ -24,12 +26,12 @@ export function usePackageReadSpace(packageId: string | undefined): {
   row: LibraryPackageItem | null | undefined;
 } {
   const space = useStudioSpace();
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { pathname } = useLocation();
   const picked = useStore(pageSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
-  const library = useCatalogueLibrary({ enabled: on && !!packageId });
+  const library = useCatalogueLibrary({ enabled: spanning && !!packageId });
   const { data: listed, isError } = useSpaces();
-  if (!on) return { spaceId: space, pending: false, error: null, row: undefined };
+  if (!spanning) return { spaceId: space, pending: false, error: null, row: undefined };
   if (library.error) return { spaceId: null, pending: false, error: library.error, row: null };
   if (!library.data || (!listed && !isError))
     return { spaceId: null, pending: true, error: null, row: undefined };

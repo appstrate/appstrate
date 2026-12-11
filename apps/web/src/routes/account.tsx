@@ -9,6 +9,7 @@ import { ACCOUNT_ROUTES } from "./access/account";
 import { layoutRoute, pageRoute } from "./page-route";
 import {
   AccountFrameSkeleton,
+  ConnectionsPageSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
 } from "../components/loading-skeletons";
@@ -18,39 +19,33 @@ const SettingsIndexRedirect = lazyPage(
   () => import("../pages/settings/layout"),
   "SettingsIndexRedirect",
 );
-const PreferencesGeneralPage = lazyPage(
-  () => import("../pages/preferences/general"),
-  "PreferencesGeneralPage",
+const AccountGeneralPage = lazyPage(() => import("../pages/account/general"), "AccountGeneralPage");
+const AccountAppearancePage = lazyPage(
+  () => import("../pages/account/appearance"),
+  "AccountAppearancePage",
 );
-const PreferencesAppearancePage = lazyPage(
-  () => import("../pages/preferences/appearance"),
-  "PreferencesAppearancePage",
+const AccountSecurityPage = lazyPage(
+  () => import("../pages/account/security"),
+  "AccountSecurityPage",
 );
-const PreferencesSecurityPage = lazyPage(
-  () => import("../pages/preferences/security"),
-  "PreferencesSecurityPage",
+const AccountConnectionsPage = lazyPage(
+  () => import("../pages/account/connections"),
+  "AccountConnectionsPage",
 );
-const PreferencesConnectionsPage = lazyPage(
-  () => import("../pages/preferences/connections"),
-  "PreferencesConnectionsPage",
-);
-const PreferencesDevicesPage = lazyPage(
-  () => import("../pages/preferences/devices"),
-  "PreferencesDevicesPage",
-);
+const AccountDevicesPage = lazyPage(() => import("../pages/account/devices"), "AccountDevicesPage");
 
 type AccountPath = Exclude<keyof typeof ACCOUNT_ROUTES, "/account">;
 
 const PAGES: Record<AccountPath, { page: ReactNode; skeleton: ReactNode }> = {
-  "/account/general": { page: <PreferencesGeneralPage />, skeleton: <SettingsSkeleton /> },
-  "/account/appearance": { page: <PreferencesAppearancePage />, skeleton: <SettingsSkeleton /> },
-  "/account/security": { page: <PreferencesSecurityPage />, skeleton: <SettingsSkeleton /> },
+  "/account/general": { page: <AccountGeneralPage />, skeleton: <SettingsSkeleton /> },
+  "/account/appearance": { page: <AccountAppearancePage />, skeleton: <SettingsSkeleton /> },
+  "/account/security": { page: <AccountSecurityPage />, skeleton: <SettingsSkeleton /> },
   "/account/connections": {
-    page: <PreferencesConnectionsPage />,
-    skeleton: <SettingsSkeleton />,
+    page: <AccountConnectionsPage />,
+    skeleton: <ConnectionsPageSkeleton />,
   },
   "/account/devices": {
-    page: <PreferencesDevicesPage />,
+    page: <AccountDevicesPage />,
     skeleton: <SettingsTableSkeleton intro="hint" groups={2} />,
   },
 };

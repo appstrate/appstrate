@@ -10,7 +10,7 @@ import {
   useAgentLatestRunAcross,
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
 import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
@@ -151,7 +151,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const location = useLocation();
   // The detail counts the space it was read in. In « Tous les espaces » the figures follow the
   // tabs instead: the agent's runs, schedules and memory in every space the reader reaches.
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const studio = useStudioPath();
   const latest = useAgentLatestRunAcross(packageId, { enabled: spanning });
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
@@ -369,7 +369,7 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
  */
 export function AgentOverviewSkeleton() {
   const { t } = useTranslation(["agents", "common"]);
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <div className="flex flex-col gap-8">
       <DetailSectionCard

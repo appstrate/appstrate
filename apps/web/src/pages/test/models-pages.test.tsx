@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Settings › Models and Preferences › Models, rendered for the role that opens them. React Query
+ * Settings › Models and Moi ici › Mes clés de modèles, rendered for the role that opens them. React Query
  * fires a query when ANY observer is enabled, so the credentials observers are recorded through
  * `QueryCache.build`: a member who may only read models must not fetch them. Menus and the open
  * row's panel are portalled or folded, so a row is read collapsed: its label, summary, state and
@@ -27,7 +27,7 @@ installFakeStorage({
 });
 
 const { OrgSettingsModelsPage } = await import("../org-settings/models.tsx");
-const { PreferencesModelsPage } = await import("../preferences/models.tsx");
+const { MeModelsPage } = await import("../me/models.tsx");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { render } = await import("../../test/render.tsx");
@@ -106,7 +106,7 @@ function observerEnabledFlags(cache: QueryCache, path: string): unknown[] {
 }
 
 function renderPage(
-  page: "settings" | "preferences",
+  page: "settings" | "me",
   permissions: string[],
   data: {
     configs?: ModelConfigInfo[];
@@ -149,7 +149,7 @@ function renderPage(
     user: { id: ME, email: "me@example.com", emailVerified: true },
   });
   try {
-    const Page = page === "settings" ? OrgSettingsModelsPage : PreferencesModelsPage;
+    const Page = page === "settings" ? OrgSettingsModelsPage : MeModelsPage;
     return {
       html: render(<Page />, { queryClient, initialEntries: ["/o/acme/settings/models"] }),
       credentialFlags,
@@ -305,7 +305,7 @@ describe("Settings › Models, for an administrator", () => {
   });
 });
 
-describe("Preferences › Models", () => {
+describe("Moi ici › Mes clés de modèles", () => {
   const configs = [SERVED, BY_MEMBERS];
   const mine = connectionFixture({
     id: "cred_me",
@@ -318,9 +318,9 @@ describe("Preferences › Models", () => {
   const connect = `>${settingsFr["modelConfigs.connect.action"]}<`;
 
   it("lists every configuration, one the organization provides with nothing to do", () => {
-    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [] });
+    const { html } = renderPage("me", ADMIN, { configs, credentials: [] });
     const row = rowOf(html, "Anthropic");
-    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
+    expect(row).toContain(settingsFr["modelConfigs.me.servedByOrg"]);
     expect(row).not.toContain(settingsFr["modelConfigs.state.connect"]);
     expect(row).not.toContain(connect);
     expect(row).not.toContain("Actions de la connexion");
@@ -334,32 +334,32 @@ describe("Preferences › Models", () => {
       label: "Morte",
       org_connection: "needs_reconnection" as const,
     };
-    const { html } = renderPage("preferences", ADMIN, {
+    const { html } = renderPage("me", ADMIN, {
       configs: [missing, dead],
       credentials: [],
     });
     const row = rowOf(html, "Anthropic");
-    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrgMissing"]);
+    expect(row).toContain(settingsFr["modelConfigs.me.servedByOrgMissing"]);
     expect(row).toContain(settingsFr["modelConfigs.state.connect"]);
     expect(row).not.toContain(connect);
     const deadRow = rowOf(html, "Morte");
-    expect(deadRow).toContain(settingsFr["modelConfigs.preferences.servedByOrgDead"]);
+    expect(deadRow).toContain(settingsFr["modelConfigs.me.servedByOrgDead"]);
     expect(deadRow).toContain(settingsFr["modelConfigs.state.reconnect"]);
   });
 
   it("asks to connect one's own on a configuration each member provides", () => {
-    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [] });
+    const { html } = renderPage("me", ADMIN, { configs, credentials: [] });
     const row = rowOf(html, "OpenAI");
-    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByNone"]);
+    expect(row).toContain(settingsFr["modelConfigs.me.servedByNone"]);
     expect(row).toContain(settingsFr["modelConfigs.state.connect"]);
     expect(row).toContain(connect);
   });
 
   it("names the caller's own connection once they have one, with its menu", () => {
-    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [mine] });
+    const { html } = renderPage("me", ADMIN, { configs, credentials: [mine] });
     const row = rowOf(html, "OpenAI");
     expect(row).toContain(
-      settingsFr["modelConfigs.preferences.servedByMine"].replace("{{account}}", "Ma clé"),
+      settingsFr["modelConfigs.me.servedByMine"].replace("{{account}}", "Ma clé"),
     );
     expect(row).toContain("Actions de la connexion « Ma clé »");
     expect(row).not.toContain(connect);
@@ -367,16 +367,16 @@ describe("Preferences › Models", () => {
 
   it("names a subscription by the account it is paired with", () => {
     const subscription = { ...mine, authMode: "oauth2" as const, oauth_email: "moi@example.com" };
-    const { html } = renderPage("preferences", ADMIN, { configs, credentials: [subscription] });
+    const { html } = renderPage("me", ADMIN, { configs, credentials: [subscription] });
     expect(rowOf(html, "OpenAI")).toContain("Ma connexion · moi@example.com");
   });
 
   it("tells a member who may not connect why, with no way to connect", () => {
-    const { html } = renderPage("preferences", MEMBER, { configs, credentials: [] });
+    const { html } = renderPage("me", MEMBER, { configs, credentials: [] });
     const row = rowOf(html, "OpenAI");
     expect(row).not.toContain(connect);
-    expect(row).not.toContain(settingsFr["modelConfigs.preferences.servedByNone"]);
-    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByNoneAskAdmin"]);
+    expect(row).not.toContain(settingsFr["modelConfigs.me.servedByNone"]);
+    expect(row).toContain(settingsFr["modelConfigs.me.servedByNoneAskAdmin"]);
   });
 
   it("flags every personal connection left on a configuration the organization provides as unused", () => {
@@ -389,15 +389,15 @@ describe("Preferences › Models", () => {
         owner_name: "Moi",
         allowed_actions: ["delete"],
       });
-    const { html } = renderPage("preferences", ADMIN, {
+    const { html } = renderPage("me", ADMIN, {
       configs,
       credentials: [leftover("cred_left", "Ma vieille clé"), leftover("cred_left_2", "Mon compte")],
     });
     const row = rowOf(html, "Anthropic");
-    expect(row).toContain(settingsFr["modelConfigs.preferences.servedByOrg"]);
+    expect(row).toContain(settingsFr["modelConfigs.me.servedByOrg"]);
     expect(row).toContain(settingsFr["modelConfigs.connections.unused"]);
     expect(row).toContain(
-      settingsFr["modelConfigs.preferences.unused_other"].replace(
+      settingsFr["modelConfigs.me.unused_other"].replace(
         "{{labels}}",
         "Ma vieille clé, Mon compte",
       ),

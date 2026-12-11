@@ -83,7 +83,7 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
   me: [
     ["/o/:org/me/access", IdCard, "myAccess.tabTitle"],
     ["/o/:org/me/apps", Blocks, "orgSettings.tabApps"],
-    ["/o/:org/me/models", KeyRound, "preferences.tabModels"],
+    ["/o/:org/me/models", KeyRound, "me.tabModels"],
   ],
   workspace: [
     ["/o/:org/s/:space/settings/general", Settings, "orgSettings.tabGeneral"],
@@ -96,10 +96,10 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
   ],
   account: [
     ["/account/general", User, "orgSettings.tabGeneral"],
-    ["/account/appearance", Palette, "preferences.tabAppearance"],
-    ["/account/security", Shield, "preferences.tabSecurity"],
+    ["/account/appearance", Palette, "account.tabAppearance"],
+    ["/account/security", Shield, "account.tabSecurity"],
     ["/account/connections", Plug, "connections.myConnections"],
-    ["/account/devices", Laptop, "preferences.tabDevices"],
+    ["/account/devices", Laptop, "account.tabDevices"],
   ],
 };
 

@@ -28,7 +28,7 @@ import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail
 import { AgentRunButton } from "../components/package-detail/agent-run-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
-import { useAdmittingSpaces, useOverviewMode } from "../hooks/use-overview-mode";
+import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
@@ -65,23 +65,23 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   // Each tab below is fed by a read of its own, none implied by this route. In « Tous les
   // espaces » a tab listing rows across spaces opens where some space admits its list (runs) or
   // grants its read (memory); the agent's own content where a readable placement grants full access.
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const runSpaces = useAdmittingSpaces("runs");
   const memoryReach = useSpacesFor({ permission: "persistence:read" });
   const agentReach = useSpacesFor({ permission: "agents:read" }, detail?.read_space_ids);
-  const readsRuns = overview ? runSpaces.length > 0 : canReadRuns(can);
+  const readsRuns = spanning ? runSpaces.length > 0 : canReadRuns(can);
   // Without `agents:read` a runner launches the agent and follows its own runs, but does not see
   // what it is made of.
   const fullRead = agentReach.offered;
   // A refused tab speaks of the page's space in « Tous les espaces », of the working one out of
   // it; its notice blames that space's role only where the role lacks the tab's read.
   const pageSpace = usePageSpace();
-  const refusalSpaceId = pageSpace.on ? pageSpace.spaceId : undefined;
+  const refusalSpaceId = pageSpace.spanning ? pageSpace.spaceId : undefined;
   const { data: versionInfo } = useVersionInfo("agent", packageId);
   // The model verdict alone: it holds whatever else blocks the run first. Read here, beside the
   // detail, so the alert does not wait for the loading gate. In « Tous les espaces » the run's
   // space is chosen at launch: no one space's pin is read.
-  const modelBlocker = useAgentModelBlocker(packageId, { spanning: overview });
+  const modelBlocker = useAgentModelBlocker(packageId, { spanning });
 
   // The header names the draft against the latest published version, as the sheet does.
   const hasTimestampChanges = detail?.source !== "system" && !!detail?.has_unarchived_changes;
@@ -121,7 +121,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
   // The working space's: in « Tous les espaces » the spaces it is active in say it. Absent from a
   // summary read (`agents:run` without `agents:read`), which the library does not answer.
-  const availabilityBadge = !overview && detail.availability && (
+  const availabilityBadge = !spanning && detail.availability && (
     <AvailabilityBadge type="agent" availability={detail.availability} />
   );
 

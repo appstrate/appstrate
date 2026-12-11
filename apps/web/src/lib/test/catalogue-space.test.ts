@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { spacePackagePermission } from "@appstrate/core/permissions";
-import { catalogueBulkTarget, catalogueSpaces } from "../catalogue-space.ts";
+import { catalogueBulkPick, catalogueBulkTarget, catalogueSpaces } from "../catalogue-space.ts";
 
 const AGENT_ACTIVATE = spacePackagePermission("agent", "activate");
 const SKILL_ACTIVATE = spacePackagePermission("skill", "activate");
@@ -55,5 +55,19 @@ describe("catalogueBulkTarget", () => {
   it("is the only candidate when there is no choice, and none without one", () => {
     expect(catalogueBulkTarget([TEAM], null)).toBe("spc_team");
     expect(catalogueBulkTarget([], "spc_team")).toBeNull();
+  });
+});
+
+describe("catalogueBulkPick", () => {
+  it("keeps the pick while rows stay ticked", () => {
+    expect(catalogueBulkPick(new Set(["a"]), "spc_other")).toBe("spc_other");
+  });
+
+  it("drops it once the selection empties, so the next selection starts over", () => {
+    const pick = catalogueBulkPick(new Set(), "spc_other");
+    expect(pick).toBeNull();
+    // A new selection with a choice waits for a pick; one with a single candidate takes it.
+    expect(catalogueBulkTarget([TEAM, OTHER], pick)).toBeNull();
+    expect(catalogueBulkTarget([TEAM], pick)).toBe("spc_team");
   });
 });

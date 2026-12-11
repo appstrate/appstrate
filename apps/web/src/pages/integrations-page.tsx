@@ -40,7 +40,7 @@ import { useConnectionCounts } from "../hooks/use-me-connections";
 import { usePackageList } from "../hooks/use-packages";
 import { useOrg } from "../hooks/use-org";
 import { useColumnVisibility } from "../stores/column-visibility-store";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
@@ -54,7 +54,7 @@ import { useStudioPath } from "../hooks/use-scope";
 export function IntegrationsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const orgName = useOrg().currentOrg?.name ?? "";
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // The server answers the active set of this space (or of each, spanning): the
   // index route every type page asks, not the management listing.
   const { data: active = [], isLoading, error } = usePackageList("integration", spanning);

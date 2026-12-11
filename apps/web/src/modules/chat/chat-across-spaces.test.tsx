@@ -54,14 +54,14 @@ const RUNS_PROPS = {
   onSelectFile: () => {},
 };
 
-/** `node` with the overview mode chosen and, when `spaces` is given, the space listing answered. */
+/** `node` with « Tous les espaces » chosen and, when `spaces` is given, the space listing answered. */
 function renderOverview(
   node: React.ReactElement,
   spaces?: ReturnType<typeof space>[],
   chosen = true,
 ): { html: string; queryClient: QueryClient } {
   const queryClient = memberSpaceClient(spaces ?? []);
-  // No listing yet: the mode is not known.
+  // No listing yet: whether it spans spaces is not known.
   if (!spaces) queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
     queryClient,

@@ -6,15 +6,16 @@ import { useSpaceLabelOf, useSpaces } from "./use-spaces";
 import { useAllSpaces, useCurrentSpaceId, usePackageSheet } from "./use-scope";
 
 /**
- * « Tous les espaces »: the Studio's address names `all` (`/o/<org>/s/all/…`), and a package
- * sheet, which belongs to no space, acts the same way. A surface passes `on` to its data hooks as
- * `spanning`; a data hook never reads it itself. A row's detail page acts in the one space it was
- * opened in, and reads it to name that space, list across spaces, or ask where to act.
+ * Whether the page spans the organization's spaces: « Tous les espaces » (`useAllSpaces()`, the
+ * Studio's address naming `all`, `/o/<org>/s/all/…`) or a package sheet, which belongs to no space
+ * and reads the same way. A surface passes it to its data hooks as `spanning`; a data hook never
+ * reads it itself. A row's detail page acts in the one space it was opened in, and reads it to name
+ * that space, list across spaces, or ask where to act.
  */
-export function useOverviewMode() {
+export function useSpansSpaces(): boolean {
   const all = useAllSpaces();
   const sheet = usePackageSheet();
-  return { on: all || sheet };
+  return all || sheet;
 }
 
 /**
@@ -24,10 +25,10 @@ export function useOverviewMode() {
  */
 export function useWorkingSpaceWording(ns: string) {
   const { t } = useTranslation(ns);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const space = useSpaceLabelOf()(useCurrentSpaceId());
   return (plain: string, named: string, options: Record<string, unknown> = {}): string =>
-    !on ? t(plain, options) : space ? t(named, { ...options, space }) : "";
+    !spanning ? t(plain, options) : space ? t(named, { ...options, space }) : "";
 }
 
 /**
@@ -44,7 +45,7 @@ export function useAdmittingSpaces(list: SpaceList, surface: ListSurface = "stud
  * les espaces » and in the Organization frame (the catalogue) nothing is « here ».
  */
 export function useHereSpaceId(): string | null {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const working = useCurrentSpaceId();
-  return on ? null : working;
+  return spanning ? null : working;
 }

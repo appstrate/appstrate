@@ -14,7 +14,7 @@ import { spaceLabel } from "../lib/space-label";
 import { useAppConfig } from "./use-app-config";
 import { useCurrentSpaceId } from "./use-current-space";
 import { useOrg } from "./use-org";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import type { usePageSpace } from "./use-page-space";
 import {
   catalogRoleLabel,
@@ -45,7 +45,7 @@ export function useRoleRefusal(
   const { currentOrg } = useOrg();
   const { data: spaces } = useSpaces();
   const workingSpaceId = useCurrentSpaceId();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const space = spaceId ? spaces?.find((row) => row.id === spaceId) : undefined;
   const spaceRole = space?.role;
   const role = spaceRoleLabel(spaceRole, t);
@@ -67,7 +67,7 @@ export function useRoleRefusal(
     personal: space?.personal ?? false,
     space: space ? spaceLabel(space, t) : null,
     spaceId: space?.id ?? null,
-    elsewhere: overview || spaceId !== workingSpaceId,
+    elsewhere: spanning || spaceId !== workingSpaceId,
     held,
   };
 }

@@ -30,7 +30,7 @@ export function AccountFrame() {
         name: viewer?.name ?? "",
         round: true,
       }}
-      listTitle={t("userMenu.preferences")}
+      listTitle={t("userMenu.account")}
       returnTo={returnTo}
       wide={false}
     />

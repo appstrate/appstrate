@@ -15,7 +15,7 @@ import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useHereSpaceId } from "../../hooks/use-overview-mode";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { mayOffer } from "../../lib/catalogue-gates";
 import { mayMoveHome, writableDestinations } from "../../lib/package-home";

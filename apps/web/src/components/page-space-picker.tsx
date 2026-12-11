@@ -85,14 +85,14 @@ export function SpacePicker({
 /** The page's space picker, in « Tous les espaces ». */
 export function PageSpacePicker() {
   const page = usePageSpace();
-  if (!page.on) return null;
+  if (!page.spanning) return null;
   return <SpacePicker spaces={page.spaces} space={page.space} onPick={page.pick} />;
 }
 
-/** The first entries of an Actions menu in the mode: the page's space, and the way to change it. */
+/** The first entries of an Actions menu across spaces: the page's space, and the way to change it. */
 export function PageSpaceMenuHead() {
   const { page, t, choice, name } = usePageSpaceChoice();
-  if (!page.on || page.spaces.length === 0) return null;
+  if (!page.spanning || page.spaces.length === 0) return null;
   const text = name ? t("pageSpace.inSpace", { space: name }) : t("pageSpace.choose");
   const body = (
     <>

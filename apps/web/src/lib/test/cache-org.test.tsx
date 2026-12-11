@@ -3,11 +3,12 @@
 /**
  * The cache follows the organization the address resolves, however the address changed (the
  * switcher, Back, a link, a typed URL): the first one adopts the cache, another drops every answer
- * the previous one gave — keys carrying no organization included — before its pages read it.
+ * the previous one gave — keys carrying no organization included — before its pages read it. The
+ * frame around the pages stays mounted (the switcher's open panel with it); only the pages wait.
  */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -19,7 +20,7 @@ installFakeStorage({
 const { cacheOrgStore, settleCacheOrg } = await import("../cache-org.ts");
 const { orgKeys, PENDING_INVITATIONS_PATH } = await import("../query-keys.ts");
 const { learnOrgSlugs, orgSlugStore } = await import("../request-scope.ts");
-const { OrgScopeGate } = await import("../../components/route-gate.tsx");
+const { OrgPagesOutlet, OrgScopeGate } = await import("../../components/route-gate.tsx");
 const { render } = await import("../../test/render.tsx");
 const { orgSessionsQueryKey } = await import("@appstrate/module-chat/unread");
 
@@ -75,20 +76,38 @@ describe("settleCacheOrg", () => {
   });
 });
 
-describe("OrgScopeGate", () => {
-  /** Zustand reads its initial snapshot during server rendering: the stores are spied, then restored. */
-  function gate(url: string, cachedOrg: string | null) {
+describe("OrgScopeGate and OrgPagesOutlet", () => {
+  /** A page reading a key that carries no organization: whatever the cache holds there, it prints. */
+  function Page() {
+    const { data } = useQuery({ queryKey: ["linked-accounts"], queryFn: () => [], enabled: false });
+    return <p>page:{JSON.stringify(data ?? null)}</p>;
+  }
+
+  /**
+   * `/o/:org` as `app.tsx` mounts it: the gate, a frame whose chrome sits beside its page outlet,
+   * a page. Zustand reads its initial snapshot during server rendering: the stores are spied, then
+   * restored.
+   */
+  function gate(url: string, queryClient = new QueryClient()) {
     const spies = [
-      spyOn(cacheOrgStore, "getInitialState").mockReturnValue({ orgId: cachedOrg }),
+      spyOn(cacheOrgStore, "getInitialState").mockReturnValue(cacheOrgStore.getState()),
       spyOn(orgSlugStore, "getInitialState").mockReturnValue(orgSlugStore.getState()),
     ];
-    const queryClient = new QueryClient();
     queryClient.setQueryData(orgKeys.all, ORGS);
     try {
       return render(
         <Routes>
           <Route path="/o/:org" element={<OrgScopeGate pending={<p>pending</p>} />}>
-            <Route path="chat" element={<p>page</p>} />
+            <Route
+              element={
+                <>
+                  <nav>chrome</nav>
+                  <OrgPagesOutlet />
+                </>
+              }
+            >
+              <Route path="chat" element={<Page />} />
+            </Route>
           </Route>
         </Routes>,
         { queryClient, initialEntries: [url] },
@@ -99,15 +118,36 @@ describe("OrgScopeGate", () => {
   }
 
   it("mounts the pages on the first organization the tab resolves", () => {
-    expect(gate("/o/acme/chat", null)).toBe("<p>page</p>");
+    expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav><p>page:null</p>");
   });
 
   // Back from B to A: the address changed organization, no control was used.
-  it("holds the pages while the cache still holds another organization's answers", () => {
-    expect(gate("/o/acme/chat", "org_b")).toBe("<p>pending</p>");
+  it("keeps the frame and holds only its pages while the cache holds another organization", () => {
+    cacheOrgStore.setState({ orgId: "org_b" });
+    expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav>");
   });
 
-  it("mounts them once the cache is the address's organization's", () => {
-    expect(gate("/o/acme/chat", "org_a")).toBe("<p>page</p>");
+  it("mounts them once the cache is the address's organization's, on none of the other's rows", () => {
+    const qc = new QueryClient();
+    settleCacheOrg(qc, "org_b");
+    qc.setQueryData(["linked-accounts"], ["row of org_b"]);
+    // Held while the cache is B's…
+    expect(gate("/o/acme/chat", qc)).toBe("<nav>chrome</nav>");
+    // …until the gate's layout effect settles it for A, in the same commit.
+    settleCacheOrg(qc, "org_a");
+    expect(gate("/o/acme/chat", qc)).toBe("<nav>chrome</nav><p>page:null</p>");
+  });
+
+  it("is the plain outlet outside an organization's address (the Account frame)", () => {
+    cacheOrgStore.setState({ orgId: "org_b" });
+    const html = render(
+      <Routes>
+        <Route element={<OrgPagesOutlet />}>
+          <Route path="/account" element={<p>account</p>} />
+        </Route>
+      </Routes>,
+      { initialEntries: ["/account"] },
+    );
+    expect(html).toBe("<p>account</p>");
   });
 });

@@ -99,6 +99,14 @@ describe("packageReadSpaceId", () => {
     );
   });
 
+  it("never reads in a listed space the reader does not enter", () => {
+    const closedHome = space("spc_home", false, "none");
+    expect(packageReadSpaceId(["spc_home", "spc_team"], [closedHome, TEAM], null, "spc_home")).toBe(
+      "spc_team",
+    );
+    expect(packageReadSpaceId(["spc_home"], [closedHome, TEAM], "spc_home", "spc_home")).toBeNull();
+  });
+
   it("names no space the reader's listing lacks, nor any when none holds it", () => {
     expect(packageReadSpaceId(["spc_gone"], [TEAM], null, "spc_gone")).toBeNull();
     expect(packageReadSpaceId([], [TEAM, ME], null, null)).toBeNull();

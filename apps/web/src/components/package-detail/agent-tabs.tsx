@@ -5,7 +5,7 @@ import { usePackageDetail } from "../../hooks/use-packages";
 import { MemoryPanel } from "../persistence/memory-panel";
 import { useSchedules } from "../../hooks/use-schedules";
 import { schemaHasFileFields } from "@appstrate/core/form";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { ScopedRunList } from "../scoped-run-list";
 import { SchedulesTable } from "../schedules-table";
 import { useScheduleColumns } from "../schedule-columns";
@@ -43,7 +43,7 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
 export function AgentSchedulesTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   const { data: detail } = usePackageDetail("agent", packageId);
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const schedulesQuery = useSchedules(packageId, { spanning });
   const schedules = schedulesQuery.data;
   const list = usePanelListParams({ state: "agentScheduleState", q: "agentScheduleSearch" });
@@ -121,6 +121,6 @@ export function AgentMemoryTab({ packageId }: { packageId: string }) {
     scope: "agentMemoryScope",
     q: "agentMemorySearch",
   });
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return <MemoryPanel packageId={packageId} list={list} spanning={spanning} />;
 }

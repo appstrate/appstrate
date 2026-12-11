@@ -29,15 +29,15 @@ function ChatActivitySetting() {
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
   const enabled = useActivityAutoOpenEnabled();
   return (
-    <SettingsGroup title={t("preferences.chat")}>
+    <SettingsGroup title={t("account.chat")}>
       <SettingRow
         variant="toggle"
         label={
           <Label htmlFor={id} className="cursor-pointer">
-            {t("preferences.activityAutoOpen")}
+            {t("account.activityAutoOpen")}
           </Label>
         }
-        description={t("preferences.activityAutoOpenDescription")}
+        description={t("account.activityAutoOpenDescription")}
       >
         <Switch id={id} checked={enabled} onCheckedChange={setActivityAutoOpenEnabled} />
       </SettingRow>
@@ -45,7 +45,7 @@ function ChatActivitySetting() {
   );
 }
 
-export function PreferencesAppearancePage() {
+export function AccountAppearancePage() {
   const { t, i18n } = useTranslation(["settings", "common"]);
   const { theme, setTheme } = useTheme();
   const updateLanguage = useUpdateLanguage();
@@ -53,7 +53,7 @@ export function PreferencesAppearancePage() {
 
   return (
     <>
-      <SettingsGroup title={t("preferences.interface")}>
+      <SettingsGroup title={t("account.interface")}>
         <SettingRow variant="field" label={t("common:userMenu.theme")}>
           {(labelId) => (
             <OptionSelect
@@ -71,7 +71,7 @@ export function PreferencesAppearancePage() {
 
         <SettingRow
           variant="field"
-          label={t("preferences.language")}
+          label={t("account.language")}
           status={
             <SaveFeedback
               pending={updateLanguage.isPending}
@@ -89,8 +89,8 @@ export function PreferencesAppearancePage() {
               disabled={updateLanguage.isPending}
               aria-labelledby={labelId}
               options={[
-                { value: "fr", label: t("preferences.langFr") },
-                { value: "en", label: t("preferences.langEn") },
+                { value: "fr", label: t("account.langFr") },
+                { value: "en", label: t("account.langEn") },
               ]}
             />
           )}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { $api } from "../../api/client";
 import { encodeIconDataUri } from "../../lib/icon-image";
+import { spaceHeader } from "../../lib/scoping-headers";
 import {
   INTEGRATION_DOC,
   connectionChoiceBody,
@@ -90,7 +91,8 @@ export function ServerIdentityFill({
   const spaceId = useCurrentSpaceId();
   const run = (connectionId?: string) =>
     read.mutate({
-      params: { path: { packageId }, header: { "X-Space-Id": spaceId ?? undefined } },
+      params: { path: { packageId } },
+      ...spaceHeader(spaceId),
       body: connectionChoiceBody(connectionId),
     });
   const labels: Record<FilledKey, string> = {

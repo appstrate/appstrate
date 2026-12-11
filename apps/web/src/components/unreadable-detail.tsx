@@ -2,7 +2,7 @@
 
 /**
  * A detail page whose resource the working space cannot read. Out of « Tous les espaces » it says
- * so (`ResourceErrorState`). In the mode the working space is hidden: the page looks the resource
+ * so (`ResourceErrorState`). Across spaces the working space is hidden: the page looks the resource
  * up once across the reader's spaces and reopens in the space holding it, its query and hash kept,
  * and only says it is unavailable when no reached space does — without naming « cet espace ». The
  * look-up is a one-off read: once it has answered, nothing polls.
@@ -19,7 +19,7 @@ import { useOrgScope } from "../hooks/use-org-scope";
 import { fetchSchedules } from "../hooks/use-schedules";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaces } from "../hooks/use-spaces";
 import { useRowSpaceGrants } from "../hooks/use-permissions";
 import { ACROSS_SPACES, scheduleKeys } from "../lib/query-keys";
@@ -42,14 +42,14 @@ interface UnreadableDetailProps {
   version?: boolean;
   /** Drawn while the read across spaces answers: the page's own skeleton. */
   pending: ReactNode;
-  /** The hint out of the mode (the page's own wording); in it, the hint naming no space. */
+  /** The hint in one space (the page's own wording); in it, the hint naming no space. */
   hint?: ReactNode;
   children?: ReactNode;
 }
 
 export function UnreadableDetail(props: UnreadableDetailProps) {
-  const { on } = useOverviewMode();
-  if (!on || !isUnreadableHere(props.error)) {
+  const spanning = useSpansSpaces();
+  if (!spanning || !isUnreadableHere(props.error)) {
     return (
       <ResourceErrorState error={props.error} hint={props.hint}>
         {props.children}

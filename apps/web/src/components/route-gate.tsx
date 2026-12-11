@@ -90,20 +90,32 @@ export function NotFoundPage() {
  * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
  *
  * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
- * address changed. While it still holds another organization's answers, the pages are unmounted
- * (the pending render); the layout effect then drops those answers before paint, and the pages
- * mount again on an empty cache, so none reads the previous organization's rows.
+ * address changed: the layout effect drops another organization's answers before paint. The
+ * frames stay mounted across the change (their chrome reads keys carrying the organization); only
+ * their pages wait for the cache (`OrgPagesOutlet`).
  */
 export function OrgScopeGate({ pending }: { pending: ReactNode }) {
   const { loading } = useOrg();
   const orgId = useCurrentOrgId();
   const queryClient = useQueryClient();
-  const cachedOrg = useStore(cacheOrgStore, (s) => s.orgId);
   useLayoutEffect(() => {
     if (orgId) settleCacheOrg(queryClient, orgId);
   }, [orgId, queryClient]);
-  if (orgId) return cacheHoldsOtherOrg(cachedOrg, orgId) ? <>{pending}</> : <Outlet />;
+  if (orgId) return <Outlet />;
   return loading ? <>{pending}</> : <NotFoundPage />;
+}
+
+/**
+ * A frame's page outlet. Under an organization's address, while the cache still holds another
+ * organization's answers, the pages are not mounted, so none reads the previous organization's
+ * rows; `OrgScopeGate` settles the cache in the same commit, before paint. The frame around it,
+ * the switcher's open panel included, is not remounted. Outside an organization (the Account
+ * frame) it is the outlet.
+ */
+export function OrgPagesOutlet() {
+  const orgId = useCurrentOrgId();
+  const cachedOrg = useStore(cacheOrgStore, (s) => s.orgId);
+  return orgId && cacheHoldsOtherOrg(cachedOrg, orgId) ? null : <Outlet />;
 }
 
 /**

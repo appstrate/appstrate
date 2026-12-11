@@ -6,7 +6,8 @@
  * wait is grey blocks laid out as the content will be. A spinner is a control
  * at work, never content on its way.
  *
- * A route's fallback (`skeletonOf` in `app.tsx`) is the same skeleton its page
+ * A route's fallback (the `skeleton` of `pageRoute`, declared in the route tables
+ * of `routes/{work,organization,account}.tsx`) is the same skeleton its page
  * draws while loading, so the chunk and the data wait under one shape.
  */
 
@@ -44,7 +45,7 @@ import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
@@ -52,6 +53,7 @@ import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
+import { ItemListSkeleton } from "./item-list";
 import { useAddress, useStudioPath, useAllSpaces } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, packageRest, readAddress } from "../lib/addresses";
 
@@ -113,18 +115,18 @@ function HeaderBlocks({
   description?: boolean;
 }) {
   usePageBreadcrumb(breadcrumbs);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
         <Skeleton className="h-7 w-44" />
         {deeds > 0 && (
           <div className="flex shrink-0 gap-2">
-            {on && picker && <Skeleton className="h-8 w-13.5" />}
+            {spanning && picker && <Skeleton className="h-8 w-13.5" />}
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
             {Array.from({ length: deeds }, (_, i) => {
               // Split, « Actions » leaves its chevron to the picker beside it.
-              const split = on && inSpace && i === deeds - 1;
+              const split = spanning && inSpace && i === deeds - 1;
               return (
                 <DeedSkeleton
                   key={i}
@@ -353,7 +355,7 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
   const listCrumb = usePackageListCrumb(type);
   const title = useCachedPackageName(type, packageId);
   const tab = useOpenTab();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <DetailPageSkeleton
       title={title}
@@ -374,7 +376,7 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" ? (
           <ListTabBlocks
-            footerLine={type === "integration" && tab === "connections" && !overview}
+            footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}
           />
         ) : type === "agent" ? (
@@ -428,12 +430,12 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
 export function NotificationDetailSkeleton() {
   const { t } = useTranslation("common");
   // The page names its notification's space in « Tous les espaces ».
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <DetailPageSkeleton
       trail={[{ label: t("notifications.ariaLabel") }]}
       tabCount={0}
-      spaces={on}
+      spaces={spanning}
       panel={
         <div className="bg-muted/40 flex min-w-0 flex-col overflow-hidden rounded-lg border">
           <div className="flex min-h-5 items-center gap-2 px-4 py-3">
@@ -543,7 +545,7 @@ export function ListPageSkeleton({
 function ViewedCollectionBlocks({ list, views }: { list: string; views: boolean }) {
   const [view] = useListView(list);
   // « Tous les espaces » names each card's space.
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <CollectionBlocks
       cards={view === "cards"}
@@ -552,7 +554,7 @@ function ViewedCollectionBlocks({ list, views }: { list: string; views: boolean 
       // An integration's card line also says its source.
       cardMeta={list === "integrations" ? "both" : "version"}
       views={views}
-      spaceName={on}
+      spaceName={spanning}
     />
   );
 }
@@ -690,7 +692,7 @@ export function SettingsSkeleton({ rows = 3, className }: { rows?: number; class
 
 /**
  * Settings › Models (the default model, the heading, collapsed rows with their badges, menu and
- * chevron) and Preferences › Models (`withDefault={false}`: intro, then label over description,
+ * chevron) and Moi ici › Mes clés de modèles (`withDefault={false}`: intro, then label over description,
  * the state most rows are in). Rows share `row-layout.ts` with the pages.
  */
 export function ModelsPageSkeleton({ withDefault = true }: { withDefault?: boolean }) {
@@ -789,10 +791,20 @@ export function SettingsTableSkeleton({
   );
 }
 
-/** Moi ici › Applications: how to connect a client, then the table of the reader's apps here. */
+/**
+ * Moi ici › Applications: how to connect a client, the table of the reader's apps here, then, for a
+ * holder of `access-grants:read`, every member's.
+ */
 export function AppsPageSkeleton() {
-  // The page's two blocks, each drawn by its own module (`PreferencesAppsPage`).
+  // The page's blocks, under the same gates (`MeAppsPage`).
   const { features } = useAppConfig();
+  const { can } = usePermissions();
+  const grantTable = (
+    <div className="mb-8">
+      <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
+      <TableBlocks framed={false} />
+    </div>
+  );
   return (
     <Waiting>
       {features.mcp && (
@@ -802,12 +814,45 @@ export function AppsPageSkeleton() {
           <Skeleton className="h-40 w-full max-w-2xl" />
         </div>
       )}
-      {features.oidc && (
-        <div className="mb-8">
-          <SkeletonLine className="mb-4 w-48 text-base font-semibold" />
-          <TableBlocks framed={false} />
+      {features.oidc && grantTable}
+      {features.oidc && can("access-grants:read") && grantTable}
+    </Waiting>
+  );
+}
+
+/** A connection source group of `AccountConnectionsPage`, folded, while the connections load. */
+export function SourceGroupCardSkeleton() {
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3">
+        <Skeleton className="size-7 shrink-0 rounded-md" />
+        <div className="flex-1">
+          <div className="flex items-center gap-2">
+            <SkeletonLine className="w-32 text-[0.95rem] font-semibold" />
+            <span className="bg-muted w-20 animate-pulse rounded-full border border-transparent px-2 py-px text-[0.65rem] text-transparent uppercase">
+              {" "}
+            </span>
+          </div>
+          {/* An inline span on the card's own line, as the count is. */}
+          <SkeletonLine className="w-28" inline="text-sm" />
         </div>
-      )}
+      </div>
+    </Card>
+  );
+}
+
+/** Compte › Connexions: the heading line and its count, the intro card, then the source groups. */
+export function ConnectionsPageSkeleton() {
+  return (
+    <Waiting>
+      <div className="mb-4 flex items-center justify-between">
+        <SkeletonLine className="w-32 text-sm font-medium" />
+        <SkeletonLine className="w-20 text-xs" />
+      </div>
+      <Card className="mb-4 p-5">
+        <SkeletonLine className="w-full max-w-2xl text-sm" />
+      </Card>
+      <ItemListSkeleton placeholder={<SourceGroupCardSkeleton />} />
     </Waiting>
   );
 }
@@ -944,7 +989,7 @@ function ScheduleRowSkeleton({ spanning }: { spanning: boolean }) {
  * In « Tous les espaces » the agent cards and the rows name their space.
  */
 export function DashboardBodySkeleton() {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   return (
     <Waiting className="flex flex-col gap-8">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -957,7 +1002,7 @@ export function DashboardBodySkeleton() {
         <div className="flex gap-3 overflow-hidden pb-1">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="w-[19rem] shrink-0">
-              <PackageCardSkeleton runnable integrations spaceName={on} />
+              <PackageCardSkeleton runnable integrations spaceName={spanning} />
             </div>
           ))}
         </div>
@@ -967,7 +1012,7 @@ export function DashboardBodySkeleton() {
           <DashboardSectionHeadingSkeleton />
           <CardList>
             {Array.from({ length: 7 }, (_, i) => (
-              <RunRowSkeleton key={i} spanning={on} />
+              <RunRowSkeleton key={i} spanning={spanning} />
             ))}
           </CardList>
         </div>
@@ -975,7 +1020,7 @@ export function DashboardBodySkeleton() {
           <DashboardSectionHeadingSkeleton />
           <CardList>
             {Array.from({ length: 2 }, (_, i) => (
-              <ScheduleRowSkeleton key={i} spanning={on} />
+              <ScheduleRowSkeleton key={i} spanning={spanning} />
             ))}
           </CardList>
         </div>

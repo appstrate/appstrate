@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Preferences › Models: the organization's configurations, one row each, in one of the three
+ * Moi ici › Mes clés de modèles: the organization's configurations, one row each, in one of the three
  * states of `personalServing`. A personal connection left on a configuration the organization
  * provides is « Inutilisée », and its row offers to delete it.
  */
@@ -57,7 +57,7 @@ import { ownPersonalCredentials } from "../../lib/personal-model-credentials";
 import { getProviderById } from "../../lib/provider-registry-helpers";
 import { authStore } from "../../stores/auth-store";
 
-export function PreferencesModelsPage() {
+export function MeModelsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const { can } = usePermissions();
   const userId = useStore(authStore, (s) => s.user?.id);
@@ -83,7 +83,7 @@ export function PreferencesModelsPage() {
     <>
       {/* The skeleton carries the intro line itself: the page and its fallback stay one shape. */}
       {(!loading || error) && (
-        <p className="text-muted-foreground mb-4 text-sm">{t("modelConfigs.preferences.intro")}</p>
+        <p className="text-muted-foreground mb-4 text-sm">{t("modelConfigs.me.intro")}</p>
       )}
 
       {error ? (
@@ -91,7 +91,7 @@ export function PreferencesModelsPage() {
       ) : !configs || loading ? (
         <ModelsPageSkeleton withDefault={false} />
       ) : configs.length === 0 ? (
-        <EmptyState icon={KeyRound} message={t("modelConfigs.preferences.empty")} />
+        <EmptyState icon={KeyRound} message={t("modelConfigs.me.empty")} />
       ) : (
         <div className="flex flex-col gap-2">
           {configs.map((config) => {
@@ -181,7 +181,7 @@ function PersonalConfigRow({
     : unused.map((credential) => ({
         id: `delete-${credential.id}`,
         icon: Trash2,
-        label: t("modelConfigs.preferences.deleteUnused", { label: credential.label }),
+        label: t("modelConfigs.me.deleteUnused", { label: credential.label }),
         onSelect: () => onDelete(credential),
         destructive: true,
         hidden: !credential.allowed_actions.includes("delete"),
@@ -189,16 +189,12 @@ function PersonalConfigRow({
 
   const description =
     serving.by === "mine"
-      ? t("modelConfigs.preferences.servedByMine", {
+      ? t("modelConfigs.me.servedByMine", {
           account: serving.connection.oauth_email ?? serving.connection.label,
         })
       : serving.by === "org"
         ? t(ORG_SERVING[serving.state])
-        : t(
-            canConnect
-              ? "modelConfigs.preferences.servedByNone"
-              : "modelConfigs.preferences.servedByNoneAskAdmin",
-          );
+        : t(canConnect ? "modelConfigs.me.servedByNone" : "modelConfigs.me.servedByNoneAskAdmin");
 
   return (
     <div className="@container/row" data-row>
@@ -224,7 +220,7 @@ function PersonalConfigRow({
           )}
           {unused.length > 0 && (
             <ItemDescription>
-              {t("modelConfigs.preferences.unused", {
+              {t("modelConfigs.me.unused", {
                 count: unused.length,
                 labels: unused.map((c) => c.label).join(", "),
               })}
@@ -260,8 +256,8 @@ function PersonalConfigRow({
 
 /** What a configuration the organization provides says, by the state of its connection. */
 const ORG_SERVING: Record<ConfigState, string> = {
-  active: "modelConfigs.preferences.servedByOrg",
-  connect: "modelConfigs.preferences.servedByOrgMissing",
-  reconnect: "modelConfigs.preferences.servedByOrgDead",
-  suspended: "modelConfigs.preferences.servedByOrgSuspended",
+  active: "modelConfigs.me.servedByOrg",
+  connect: "modelConfigs.me.servedByOrgMissing",
+  reconnect: "modelConfigs.me.servedByOrgDead",
+  suspended: "modelConfigs.me.servedByOrgSuspended",
 };
