@@ -15,7 +15,7 @@
  *
  * The reusable HTTP core lives in {@link makeApiCallTool} / {@link ApiCallFn}
  * (body streaming, `authorized_uris` matching, response serialisation), and
- * the outbound half is `fetchApiCall` (`./api-call-engine.ts`). This module is
+ * the call itself is `runApiCall` (`./api-call-sequence.ts`). This module is
  * credential-source-specific:
  *
  *   - {@link LocalIntegrationResolver} reads a JSON creds file keyed by
@@ -53,13 +53,15 @@ import {
   normaliseMcpToolNamespace,
 } from "@appstrate/afps-shared/mcp-naming";
 import type { HostResolver } from "@appstrate/afps-shared/ssrf-dns";
-import { classifyApiCallFailure, fetchApiCall, forwardableHeaders } from "./api-call-engine.ts";
-import { URL_POLICY_REFUSAL_CODE, type ApiCallFailureCode } from "./api-call-failure-codes.ts";
+import { forwardableHeaders } from "./api-call-engine.ts";
+import type { ApiCallFailureCode } from "./api-call-failure-codes.ts";
+import { runApiCall } from "./api-call-sequence.ts";
 import { ApiCallFailureError, ResolverError } from "../errors.ts";
 import {
   planHttpDeliveryInjection,
   resolveHttpDelivery,
   type HttpDeliveryConfig,
+  type HttpDeliveryInjectionDecision,
   type HttpDeliveryPlan,
 } from "./http-delivery.ts";
 import {
@@ -68,14 +70,8 @@ import {
   projectHttpDeliveryConfig,
   type AfpsHttpDelivery,
 } from "@appstrate/afps-shared/delivery-http";
-import { substituteVars, templateHost } from "./template-vars.ts";
-import { prepareApiCallRequest } from "./api-call-request.ts";
-import {
-  credentialUrlPolicy,
-  redactionFields,
-  credentialUnusableMessage,
-  urlPolicyRefusalMessage,
-} from "./credential-guard.ts";
+import { substituteVars } from "./template-vars.ts";
+import { credentialUnusableMessage } from "./credential-guard.ts";
 import { resolvePackageRef } from "./bundle-adapter.ts";
 
 // ─────────────────────────────────────────────
@@ -475,109 +471,98 @@ export class LocalIntegrationResolver implements IntegrationApiCallResolver {
         }
         callerHeaders[key] = value;
       }
-      // A string body is the only one substituted (never multipart), on the caller's opt-in.
-      const prepared = prepareApiCallRequest({
+      const outcome = await runApiCall({
+        integrationId: meta.name,
         target: req.target,
         headers: callerHeaders,
+        // A string body is the only one substituted (never multipart), on the caller's opt-in.
         body: typeof req.body === "string" && req.substituteBody ? req.body : null,
-        fields,
-      });
-      if (!prepared.ok) {
-        const { kind, message } = prepared.refusal;
-        if (kind === "invalid_header") throw headerInvalid(meta.name, message);
-        if (kind === "credential_unusable") {
-          throw apiCallFailure(
-            kind,
-            credentialUnusableMessage(meta.name, message),
-            meta,
-            req.target,
-            { redirect: false },
-          );
-        }
-        throw new ResolverError("RESOLVER_BODY_INVALID", `Integration ${meta.name}: ${message}`, {
-          integration: meta.name,
-        });
-      }
-      const { url: target, headers, credentialHeaders, templates } = prepared.request;
-      // Inject the credential header locally and capture its name so the
-      // shared engine's redirect-follower knows which header to strip on
-      // an out-of-boundary cross-origin hop.
-      const injectedCredentialHeader = deliveryPlan
-        ? applyDeliveryPlan(headers, deliveryPlan)
-        : null;
-
-      const policy = credentialUrlPolicy({
-        target,
-        templates,
-        fields,
-        allowAllUris: meta.allowAllUris,
         declaredUris: meta.authorizedUris,
-        authorizedUris,
-        injectsCredential: injectedCredentialHeader !== null,
+        credentials: { credentials: fields, authorizedUris, allowAllUris: meta.allowAllUris },
+        injectsCredential: (request) =>
+          deliveryPlan !== null &&
+          planHttpDeliveryInjection(deliveryPlan, Object.keys(request.headers)).kind !== "none",
+        attempt: async (request) => {
+          const { headers } = request;
+          // Injected locally; its header is named so a hop leaving the allowlist strips it.
+          const injection = deliveryPlan
+            ? applyDeliveryPlan(headers, deliveryPlan)
+            : ({ kind: "none" } as const);
+          const resolvedBody = await resolveBodyForFetch(request.body ?? req.body, {
+            allowFromFile: true,
+            workspace: ctx.workspace,
+          });
+          if (resolvedBody.kind === "bytes" && resolvedBody.contentType) {
+            // A caller's spelling of the header would survive beside ours: the boundary must be ours.
+            for (const key of Object.keys(headers)) {
+              if (key.toLowerCase() === "content-type") delete headers[key];
+            }
+            headers["Content-Type"] = resolvedBody.contentType;
+          }
+          const init: RequestInit & Record<string, unknown> = {
+            method: req.method,
+            headers,
+            body: resolvedBody.kind === "bytes" ? resolvedBody.bytes : resolvedBody.stream,
+            signal: ctx.signal,
+          };
+          if (resolvedBody.kind === "stream") init.duplex = "half";
+          const credentialHeader =
+            injection.kind === "inject"
+              ? injection.header.name
+              : injection.kind === "caller_override"
+                ? injection.headerName
+                : undefined;
+          return {
+            init,
+            ...(credentialHeader ? { credentialHeader } : {}),
+            injection: injection.kind,
+          };
+        },
+        // The caller's own machine and network: a host the manifest names literally is theirs.
+        internalHost: () => true,
+        ...(this.fetchImpl ? { fetchFn: this.fetchImpl } : {}),
+        ...(this.resolveHost ? { resolveHost: this.resolveHost } : {}),
       });
-      if (policy.refuse) {
-        throw apiCallFailure(
-          URL_POLICY_REFUSAL_CODE[policy.refuse],
-          urlPolicyRefusalMessage(policy.refuse, meta.name, templateHost(req.target)),
-          meta,
-          req.target,
-        );
-      }
-      const redactFields = redactionFields(policy, fields);
 
-      const resolvedBody = await resolveBodyForFetch(prepared.request.body ?? req.body, {
-        allowFromFile: true,
-        workspace: ctx.workspace,
-      });
-
-      if (resolvedBody.kind === "bytes" && resolvedBody.contentType) {
-        // A caller's spelling of the header would survive beside ours: the boundary must be ours.
-        for (const key of Object.keys(headers)) {
-          if (key.toLowerCase() === "content-type") delete headers[key];
+      if (!outcome.ok) {
+        switch (outcome.stage) {
+          case "prepare": {
+            const { kind, message } = outcome.refusal;
+            if (kind === "invalid_header") throw headerInvalid(meta.name, message);
+            if (kind === "credential_unusable") {
+              throw apiCallFailure(
+                kind,
+                credentialUnusableMessage(meta.name, message),
+                meta,
+                req.target,
+                { redirect: false },
+              );
+            }
+            throw new ResolverError(
+              "RESOLVER_BODY_INVALID",
+              `Integration ${meta.name}: ${message}`,
+              {
+                integration: meta.name,
+              },
+            );
+          }
+          case "policy":
+            throw apiCallFailure(outcome.code, outcome.message, meta, req.target);
+          case "inject":
+          case "send": {
+            // The caller cancelled: its own abort, not an outcome of the call.
+            if (ctx.signal?.aborted) throw outcome.error;
+            // No `cause`: Bun's error keeps the full URL (a redirect's `?token=…`) on `.path`.
+            const { code, message, redirect, systemCode } = outcome.failure;
+            throw apiCallFailure(code, `Integration ${meta.name}: ${message}`, meta, req.target, {
+              redirect,
+              ...(systemCode ? { systemCode } : {}),
+            });
+          }
         }
-        headers["Content-Type"] = resolvedBody.contentType;
       }
 
-      const init: RequestInit & Record<string, unknown> = {
-        method: req.method,
-        headers,
-        body: resolvedBody.kind === "bytes" ? resolvedBody.bytes : resolvedBody.stream,
-        signal: ctx.signal,
-      };
-      if (resolvedBody.kind === "stream") init.duplex = "half";
-
-      let res: Response;
-      try {
-        const result = await fetchApiCall({
-          url: target,
-          init,
-          authorizedUris,
-          declaredUris: meta.authorizedUris,
-          allowAllUris: policy.allowAllUris,
-          credentialHeaders: injectedCredentialHeader
-            ? [...credentialHeaders, injectedCredentialHeader]
-            : credentialHeaders,
-          // The caller's own machine and network: a host the manifest names literally is theirs.
-          internalHost: () => true,
-          integrationId: meta.name,
-          ...(this.fetchImpl ? { fetchFn: this.fetchImpl } : {}),
-          ...(this.resolveHost ? { resolveHost: this.resolveHost } : {}),
-          targetHost: templateHost(req.target),
-          credentialFields: redactFields,
-        });
-        res = result.response;
-      } catch (err) {
-        // The caller cancelled: its own abort, not an outcome of the call.
-        if (ctx.signal?.aborted) throw err;
-        // No `cause`: Bun's error keeps the full URL (a redirect's `?token=…`) on `.path`.
-        const { code, message, redirect, systemCode } = classifyApiCallFailure(err);
-        throw apiCallFailure(code, `Integration ${meta.name}: ${message}`, meta, req.target, {
-          redirect,
-          ...(systemCode ? { systemCode } : {}),
-        });
-      }
-
-      return serializeFetchResponse(res, {
+      return serializeFetchResponse(outcome.exchange.response, {
         workspace: ctx.workspace,
         toolCallId: ctx.toolCallId,
         ...(req.responseMode ? { responseMode: req.responseMode } : {}),
@@ -648,16 +633,17 @@ function resolveLocalDeliveryPlan(
   return resolveHttpDelivery(meta.authType, fields, meta.http, entry.variables);
 }
 
-function applyDeliveryPlan(headers: Record<string, string>, plan: HttpDeliveryPlan): string | null {
+function applyDeliveryPlan(
+  headers: Record<string, string>,
+  plan: HttpDeliveryPlan,
+): HttpDeliveryInjectionDecision {
   const decision = planHttpDeliveryInjection(plan, Object.keys(headers));
-  if (decision.kind === "none") return null;
-  if (decision.kind === "caller_override") return decision.headerName;
-
+  if (decision.kind !== "inject") return decision;
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === decision.header.name.toLowerCase()) delete headers[key];
   }
   headers[decision.header.name] = decision.header.value;
-  return decision.header.name;
+  return decision;
 }
 
 // ─────────────────────────────────────────────

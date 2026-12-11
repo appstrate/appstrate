@@ -17,7 +17,7 @@ import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 // By path, as `view-as.test.ts` does: the minting secret is process-local to
 // that file, and this is the module instance the chat module registered its
 // auth strategy from.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
 
 const app = getTestApp();

@@ -38,7 +38,7 @@ import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildCallerContextBlock } from "../src/prompt.ts";
 import { turnCapabilities } from "../src/capabilities.ts";
 import { turnPermissions } from "../src/turn-permissions.ts";
-import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { createHash } from "node:crypto";
 import { unzipArtifact } from "@appstrate/core/zip";
 import { reachableSpace } from "./reachable-space.ts";

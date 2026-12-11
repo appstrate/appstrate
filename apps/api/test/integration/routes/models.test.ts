@@ -35,7 +35,7 @@ import {
   TEST_OAUTH_MODEL_ID,
   TEST_OAUTH_PROVIDER_ID,
 } from "../../helpers/test-oauth-provider.ts";
-import { mintLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 

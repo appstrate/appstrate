@@ -40,7 +40,7 @@ import {
 import { MCP_ACCEPT, type JsonRpcEnvelope } from "../../../apps/api/test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { orgPermissions, presetPermissions } from "../../../apps/api/src/lib/permissions.ts";
-import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { limitedConversationPermissions, turnPermissions } from "../src/turn-permissions.ts";
 

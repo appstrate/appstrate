@@ -67,7 +67,7 @@ export {
 } from "./request-template.ts";
 
 // The caller half of an `api_call` (target, headers, body templates), one preparation for every path.
-export { prepareApiCallRequest, type PreparedApiCallRequest } from "./api-call-request.ts";
+export type { PreparedApiCallRequest } from "./api-call-request.ts";
 
 // The pre-send URL policy shared by the three `api_call` paths.
 export {
@@ -75,10 +75,6 @@ export {
   credentialStaysWithinBound,
   credentialUrlPolicy,
   credentialUnusableMessage,
-  redactionFields,
-  urlPolicyRefusalMessage,
-  type CredentialUrlPolicy,
-  type UrlPolicyRefusal,
 } from "./credential-guard.ts";
 
 // Reusable credential-injecting HTTP-call core — tool factory + helpers.
@@ -117,10 +113,21 @@ export {
   HOP_BY_HOP_HEADERS,
   mayHaveReachedUpstream,
   redactCredentialHost,
+  type ApiCallFailureClass,
 } from "./api-call-engine.ts";
 
+// The one `api_call` sequence of every path, the credential source and the attempt injected.
+export {
+  runApiCall,
+  type ApiCallAttempt,
+  type ApiCallCredentialSet,
+  type ApiCallExchange,
+  type ApiCallOutcome,
+  type ApiCallSequence,
+} from "./api-call-sequence.ts";
+
 // The failure codes every `api_call` path reports, and what maps onto them.
-export { URL_POLICY_REFUSAL_CODE, type ApiCallFailureCode } from "./api-call-failure-codes.ts";
+export type { ApiCallFailureCode } from "./api-call-failure-codes.ts";
 
 // Sticky-cookie jar shared by both credential proxies and the redirect follower.
 export { cookieScope, type CookieJar, type CookieScope } from "./cookie-jar.ts";

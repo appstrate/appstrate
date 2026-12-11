@@ -29,7 +29,6 @@
 
 import {
   loadPiCodingAgentSdk,
-  type ModelRuntime,
   type ExtensionFactory,
   type Api,
   type KnownApi,
@@ -46,12 +45,11 @@ import {
   type HarnessToolEvent,
 } from "./harness-tools.ts";
 import { piSkillsDir } from "./bundle-extensions.ts";
-import { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
+import { createPiSession } from "./pi-session.ts";
 import { integrationOf } from "./tool-integration.ts";
 import type { ToolIntegration } from "@appstrate/core/integration";
 import { addRequestUsage } from "./pi-model.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "@appstrate/core/token-budget";
-import { ALIAS_PI_PROVIDER_KEY, PI_SDK_VERSION, PI_SDK_VERSION_HEADER } from "./provider-map.ts";
 import type { ModelCost } from "@appstrate/core/module";
 import type { ModelApiShape } from "@appstrate/core/sidecar-types";
 import {
@@ -196,38 +194,10 @@ export function prepareRequestedThinkingLevel(
   };
 }
 
-/**
- * Install an ephemeral, process-local credential on Pi's ModelRuntime.
- *
- * Always a provider overlay (`registerProvider`), never `setRuntimeApiKey`:
- * - an overlaid provider streams each model with the serializer of its OWN
- *   `api`, while an untouched builtin streams every model with the builtin's
- *   single api. A gateway model (no Pi provider) takes the api shape's
- *   fallback key, and `openai` streams Responses only — an
- *   `openai-completions` model POSTed `/responses`;
- * - `setRuntimeApiKey` refuses OAuth-only builtins (`openai-codex`) and drops
- *   a key Pi knows no vendor for ({@link ALIAS_PI_PROVIDER_KEY}).
- * The chat engine registers its proxy credential the same way.
- */
-export async function setPiRuntimeCredential(
-  modelRuntime: ModelRuntime,
-  provider: string,
-  apiKey: string,
-): Promise<void> {
-  modelRuntime.registerProvider(
-    provider,
-    provider === ALIAS_PI_PROVIDER_KEY
-      ? // Provider-config headers are the only ones `pi-messages` puts on the wire.
-        // Alias-only: this header must never reach a vendor provider.
-        { apiKey, headers: { [PI_SDK_VERSION_HEADER]: PI_SDK_VERSION } }
-      : { apiKey },
-  );
-}
-
 export interface PiRunnerOptions {
   /** LLM model configuration passed to the Pi SDK. Required. */
   model: PiModelConfig;
-  /** LLM API key. Registered on the runner's {@link ModelRuntime} under `model.provider`. */
+  /** LLM API key. Registered on the session's model runtime under `model.provider`. */
   apiKey?: string;
   /**
    * No per-token rates for {@link model}; its zero rates are a placeholder the
@@ -666,25 +636,9 @@ export class PiRunner {
     // pre-session boot path. ESM caches the module, so when the container
     // entrypoint has already warmed it during provisioning this await resolves
     // instantly.
-    const {
-      createAgentSession,
-      DefaultResourceLoader,
-      ModelRuntime,
-      SessionManager,
-      SettingsManager,
-    } = await loadPiCodingAgentSdk();
+    const sdk = await loadPiCodingAgentSdk();
 
-    const modelRuntime = await ModelRuntime.create({
-      authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json",
-      modelsPath: null,
-      allowModelNetwork: false,
-    });
-    markSetup("modelRuntimeMs");
-    if (apiKey) {
-      // `model.provider` is the Pi SDK's credential key the SDK resolves
-      // credentials against; register the key under the same value.
-      await setPiRuntimeCredential(modelRuntime, model.provider, apiKey);
-    } else {
+    if (!apiKey) {
       // No runtime key — the SDK will call the provider unauthenticated and
       // 401/retry silently (the platform's kickoff fail-fast should prevent
       // this, so reaching here means a run bypassed that guard). Surface a
@@ -726,53 +680,36 @@ export class PiRunner {
       ...(outputRequired ? [buildOutputExtension(outputSchema, emitHarnessEvent)] : []),
       ...(fileUploader ? [buildPublishFileExtension(fileUploader, emitHarnessEvent)] : []),
     ];
-    const temperatureExtension: ExtensionFactory[] =
-      this.opts.temperature === undefined
-        ? []
-        : [
-            (pi) => {
-              pi.on("before_provider_request", (event) => {
-                if (!event.payload || typeof event.payload !== "object") return undefined;
-                return { ...event.payload, temperature: this.opts.temperature };
-              });
-            },
-          ];
-    const resourceLoader = await createIsolatedResourceLoader({
-      DefaultResourceLoader,
-      SettingsManager,
-      cwd,
-      agentDir,
-      systemPrompt,
-      extensionFactories: [
-        ...(this.opts.extensionFactories ?? []),
-        ...harnessExtensions,
-        ...temperatureExtension,
-      ],
-      skillPaths: [piSkillsDir(cwd)],
-    });
-    markSetup("resourceLoaderMs");
-
-    const { session } = await createAgentSession({
+    const session = await createPiSession({
+      sdk,
       cwd,
       agentDir,
       model: sessionModel,
       thinkingLevel,
-      modelRuntime,
-      resourceLoader,
-      sessionManager: SessionManager.inMemory(),
-      settingsManager: SettingsManager.inMemory({
-        compaction: budget.compaction,
-        thinkingBudgets,
-        transport: this.opts.transport ?? "auto",
-        // Pi SDK's built-in retry (Retry-After honoring + jitter) covers
-        // transient 429/5xx upstream — including OpenAI's mid-stream 5xx
-        // `server_error`, which the Codex/Responses adapter surfaces as a
-        // failed turn. 4 attempts (was 2) rides out the short upstream
-        // blips that 2 retries occasionally exhausted, before the agent
-        // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
-        retry:
-          this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
-      }),
+      thinkingBudgets,
+      systemPrompt,
+      credentials: { authPath: this.opts.authStoragePath ?? "/tmp/pi-auth/auth.json" },
+      ...(apiKey ? { apiKey } : {}),
+      extensionFactories: [...(this.opts.extensionFactories ?? []), ...harnessExtensions],
+      ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
+      skillPaths: [piSkillsDir(cwd)],
+      sessionManager: sdk.SessionManager.inMemory(),
+      compaction: budget.compaction,
+      transport: this.opts.transport ?? "auto",
+      // Pi SDK's built-in retry (Retry-After honoring + jitter) covers
+      // transient 429/5xx upstream — including OpenAI's mid-stream 5xx
+      // `server_error`, which the Codex/Responses adapter surfaces as a
+      // failed turn. 4 attempts (was 2) rides out the short upstream
+      // blips that 2 retries occasionally exhausted, before the agent
+      // loop has to self-recover. Opt-out: {@link PiRunnerOptions.modelRetry}.
+      retry: this.opts.modelRetry === false ? { enabled: false } : { enabled: true, maxRetries: 4 },
+      builtinTools: true,
+      step: async (step, work) => {
+        const done = await work;
+        if (step === "modelRuntime") markSetup("modelRuntimeMs");
+        if (step === "resourceLoader") markSetup("resourceLoaderMs");
+        return done;
+      },
     });
 
     // Widen the tool set BEFORE the first prompt — see {@link enableSearchTools}

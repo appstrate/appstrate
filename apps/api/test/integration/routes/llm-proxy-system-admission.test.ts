@@ -44,7 +44,7 @@ import {
 import { seedTestModelProviders } from "../../helpers/model-providers.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
-import { mintLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 
 const app = getTestApp();
 const SYSTEM_PRESET = "system-proxy-test";

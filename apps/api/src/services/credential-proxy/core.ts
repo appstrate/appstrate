@@ -16,7 +16,7 @@
  * surface) via {@link resolveIntegrationProxyCredentials}.
  *
  * The sidecar and the CLI resolver source their credentials elsewhere; all three
- * send the call through `fetchApiCall` (`@appstrate/afps-runtime`).
+ * run the call through `runApiCall` (`@appstrate/afps-runtime`).
  *
  * The module deliberately does NOT implement rate-limiting, authz, or
  * audit logging — those are the caller's responsibility. This function
@@ -33,19 +33,12 @@ import {
   classifyApiCallFailure,
   cookieScope,
   credentialUnusableMessage,
-  credentialUrlPolicy,
-  fetchApiCall,
   mayHaveReachedUpstream,
-  prepareApiCallRequest,
-  type PreparedApiCallRequest,
-  redactionFields,
+  runApiCall,
   templateHost,
   templateTarget,
-  URL_POLICY_REFUSAL_CODE,
-  urlPolicyRefusalMessage,
   type CookieJar,
 } from "@appstrate/afps-runtime/resolvers";
-import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
 import type { HostResolver } from "@appstrate/core/ssrf";
 import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
@@ -279,141 +272,18 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     throw err;
   }
 
-  const fields = resolved.credentials;
   const literal = input.literalHeaders === true;
-  const prepareFor = (credentials: Record<string, string>) =>
-    prepareApiCallRequest({
-      target: input.target,
-      headers: literal ? {} : (input.headers ?? {}),
-      body: typeof input.body === "string" && input.substituteBody ? input.body : null,
-      fields: credentials,
-    });
-  const prepared = prepareFor(fields);
-  if (!prepared.ok) {
-    const { kind, message } = prepared.refusal;
-    if (kind === "credential_unusable") throw unusableCredential(message, input.integrationId);
-    throw new ProxyCallError(kind === "unresolved_placeholder" ? kind : "invalid_request", message);
-  }
-  const { url: target, templates } = prepared.request;
-  if (remoteMcp !== null && targetsMcpEndpoint(target, remoteMcp)) {
-    throw remoteMcpEndpointNotProxied(input.integrationId);
-  }
-
-  const authorizedUris = resolved.authorizedUris ?? [];
-  const policy = credentialUrlPolicy({
-    target,
-    templates,
-    fields,
-    allowAllUris: resolved.allowAllUris,
-    declaredUris,
-    authorizedUris,
-    injectsCredential: buildInjectedCredentialHeader(resolved) !== undefined,
-  });
-  if (policy.refuse) {
-    throw new ProxyCallError(
-      URL_POLICY_REFUSAL_CODE[policy.refuse],
-      urlPolicyRefusalMessage(policy.refuse, input.integrationId, templateHost(input.target)),
-    );
-  }
-  // `target` carries decrypted values and goes on the wire only; messages name `redactedHost`.
-  let redactFields = redactionFields(policy, fields);
-  const redactedHost = templateHost(input.target);
-
-  // Every header carrying a decrypted credential: a redirect leaving the allowlist strips them.
-  const sensitiveHeaderNames = new Set<string>();
-  const outbound = (request: PreparedApiCallRequest, payload: typeof resolved) => {
-    const headers = new Headers(literal ? input.headers : request.headers);
-    const injection = applyInjectedCredentialHeaderToHeaders(headers, payload);
-    const carrier = credentialCarryingHeader(injection);
-    for (const name of request.credentialHeaders) sensitiveHeaderNames.add(name);
-    if (carrier) sensitiveHeaderNames.add(carrier);
-    return { headers, injection, body: request.body ?? input.body ?? undefined };
-  };
-  let first;
-  try {
-    first = outbound(prepared.request, resolved);
-  } catch (err) {
-    throw err instanceof InvalidHeaderValueError
-      ? unusableCredential(err.message, input.integrationId)
-      : err;
-  }
-  let credentialInjection = first.injection;
   const isStreamBody = input.body instanceof ReadableStream;
-
   const jarStore = input.cookieJar;
   const jarSessionId = input.jarSessionId;
   const jarTtl = input.cookieJarTtlSeconds;
-  // Siblings share cookies only across hosts the manifest names literally, never a rendered one.
-  const literalAllowlist = policy.allowAllUris ? null : declaredUris;
+  // The hosts the jar shares cookies across, as the sequence derived them from the URL policy.
+  let literalAllowlist: readonly string[] | null = null;
   // guardedFetch composes every hop's Cookie from this snapshot and captures every hop's
   // Set-Cookie into it; `captured` is replayed over a fresh read at the end, at its receipt time.
   const captured: Array<[string, string[], number]> = [];
-  const scope =
-    jarStore && jarSessionId
-      ? cookieScope(
-          await jarStore.get(jarSessionId, connectionId),
-          input.integrationId,
-          literalAllowlist,
-        )
-      : null;
-  const cookies = scope && {
-    header: (url: string, base: string | null) => scope.header(url, base),
-    capture: (url: string, setCookies: string[]) => {
-      const now = Date.now();
-      scope.capture(url, setCookies, now);
-      if (setCookies.length) captured.push([url, setCookies, now]);
-    },
-  };
-
-  const fetchInit: RequestInit & { duplex?: string } = {
-    method: input.method,
-    headers: first.headers,
-    body: first.body,
-    ...(input.signal ? { signal: input.signal } : {}),
-  };
-  // fetch spec: streaming body requires `duplex: "half"`.
-  if (isStreamBody) {
-    fetchInit.duplex = "half";
-  }
-
-  // False once the last exchange's redirect hops stripped the credential: its answer judges nothing.
-  let credentialForwarded = true;
-  const performFetch = async (fetchArgs: RequestInit): Promise<Response> => {
-    try {
-      const sent = await fetchApiCall({
-        url: target,
-        init: fetchArgs,
-        bodyLength: input.bodyLength,
-        authorizedUris,
-        declaredUris,
-        allowAllUris: policy.allowAllUris,
-        credentialHeaders: [...sensitiveHeaderNames],
-        // The platform's network is not the manifest author's to declare: a literal
-        // `authorized_uris` host skips the SSRF gate only when `EGRESS_ALLOW_INTERNAL_HOSTS` lists it.
-        internalHost: isAllowedInternalIdpHost,
-        // The MCP endpoint is refused on every hop, not only the first target: a redirect from an
-        // allowlisted URL onto it would otherwise reach the server without the tool policy.
-        ...(remoteMcp !== null
-          ? {
-              refusedTarget: {
-                matches: (url: URL) => targetsMcpEndpoint(url, remoteMcp),
-                message: remoteMcpEndpointNotProxied(input.integrationId).message,
-              },
-            }
-          : {}),
-        ...(cookies ? { cookies } : {}),
-        integrationId: input.integrationId,
-        ...(input.fetch ? { fetchFn: input.fetch } : {}),
-        ...(input.resolveHost ? { resolveHost: input.resolveHost } : {}),
-        targetHost: redactedHost,
-        credentialFields: redactFields,
-      });
-      credentialForwarded = sent.credentialsForwarded;
-      return sent.response;
-    } catch (err) {
-      throw toProxyCallError(err, input.integrationId, input.target, connectionId);
-    }
-  };
+  // The forced refresh of a 401, if one ran: its verdict, when it has one, annotates that 401.
+  let forced: ForcedRefreshResult = null;
 
   // Re-read first: narrows (not closes) a concurrent lost update to one get/set round trip.
   const persistJar = async () => {
@@ -434,60 +304,137 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
 
   // The jar is saved on both ways out: hops received before a throw (off-allowlist redirect,
   // SSRF, timeout) keep their Set-Cookie, as in the sidecar.
-  let res: Response;
-  // The forced refresh of a 401, if one ran: its verdict, when it has one, annotates that 401.
-  let forced: ForcedRefreshResult = null;
+  let outcome;
   try {
-    res = await performFetch(fetchInit as RequestInit);
-
-    // Reactive 401: a buffered body is replayable, so refresh and retry once. A streaming
-    // body falls through to the `authRefreshed` signal below.
-    if (
-      res.status === 401 &&
-      !isStreamBody &&
-      credentialInjection.kind === "inject" &&
-      credentialForwarded
-    ) {
-      try {
-        forced = await forceRefreshIntegrationProxyCredentials(
-          refreshSelection,
-          credentialRevision,
+    outcome = await runApiCall({
+      integrationId: input.integrationId,
+      target: input.target,
+      headers: literal ? {} : (input.headers ?? {}),
+      body: typeof input.body === "string" && input.substituteBody ? input.body : null,
+      declaredUris,
+      credentials: resolved,
+      injectsCredential: (_request, set) => buildInjectedCredentialHeader(set) !== undefined,
+      attempt: (request, set) => {
+        const headers = new Headers(literal ? input.headers : request.headers);
+        const injection = applyInjectedCredentialHeaderToHeaders(headers, set);
+        const carrier = credentialCarryingHeader(injection);
+        const init: RequestInit & { duplex?: string } = {
+          method: input.method,
+          headers,
+          body: request.body ?? input.body ?? undefined,
+          ...(input.signal ? { signal: input.signal } : {}),
+        };
+        // fetch spec: streaming body requires `duplex: "half"`.
+        if (isStreamBody) init.duplex = "half";
+        return {
+          init,
+          ...(carrier ? { credentialHeader: carrier } : {}),
+          injection: injection.kind,
+        };
+      },
+      cookies: async (allowlist) => {
+        literalAllowlist = allowlist;
+        if (!jarStore || !jarSessionId) return undefined;
+        const scope = cookieScope(
+          await jarStore.get(jarSessionId, connectionId),
+          input.integrationId,
+          allowlist,
         );
-        const refreshed = forced?.kind === "replay" ? forced.payload : null;
-        // A refreshed set that no longer fills the call is not replayed: the 401 stands.
-        const again = refreshed ? prepareFor(refreshed.credentials) : null;
-        if (again && !again.ok) {
-          logger.warn("credential-proxy: refreshed credential does not fit the call, 401 relayed", {
-            integrationId: input.integrationId,
-            connectionId,
-            reason: again.refusal.message,
-          });
-        }
-        if (refreshed && again?.ok) {
-          const next = outbound(again.request, refreshed);
-          credentialInjection = next.injection;
-          redactFields = redactionFields(policy, refreshed.credentials);
-          res = await performFetch({
-            ...fetchInit,
-            headers: next.headers,
-            body: next.body,
-          } as RequestInit);
-        }
-      } catch (err) {
-        // A refreshed credential no header can carry is the connection's fault, not transient.
-        if (err instanceof InvalidHeaderValueError) {
-          throw unusableCredential(err.message, input.integrationId, connectionId);
-        }
-        rethrowKeyUnavailable(err, connectionId);
-        // Every verdict on the connection is a `null`, not a throw: what lands here is a fault
-        // of the refresh or of the replay, and the caller still gets the original 401.
-        logRefreshFault(err, input.integrationId, connectionId);
-      }
-    }
+        return {
+          header: (url: string, base: string | null) => scope.header(url, base),
+          capture: (url: string, setCookies: string[]) => {
+            const now = Date.now();
+            scope.capture(url, setCookies, now);
+            if (setCookies.length) captured.push([url, setCookies, now]);
+          },
+        };
+      },
+      // A buffered body is replayable: a 401 is refreshed and retried once. A streaming body
+      // falls through to the `authRefreshed` signal below.
+      ...(isStreamBody
+        ? {}
+        : {
+            refresh: async () => {
+              try {
+                forced = await forceRefreshIntegrationProxyCredentials(
+                  refreshSelection,
+                  credentialRevision,
+                );
+              } catch (err) {
+                rethrowKeyUnavailable(err, connectionId);
+                // Every verdict on the connection is a `null`, not a throw: what lands here is a
+                // fault of the refresh, and the caller still gets the original 401.
+                logRefreshFault(err, input.integrationId, connectionId);
+                return null;
+              }
+              return forced?.kind === "replay" ? forced.payload : null;
+            },
+          }),
+      // The MCP endpoint is refused on the target before the URL policy, and on every hop: a
+      // redirect from an allowlisted URL onto it would otherwise reach the server without the
+      // tool policy.
+      ...(remoteMcp !== null
+        ? {
+            checkTarget: (url: string) => {
+              if (targetsMcpEndpoint(url, remoteMcp)) {
+                throw remoteMcpEndpointNotProxied(input.integrationId);
+              }
+            },
+            refusedTarget: {
+              matches: (url: URL) => targetsMcpEndpoint(url, remoteMcp),
+              message: remoteMcpEndpointNotProxied(input.integrationId).message,
+            },
+          }
+        : {}),
+      // The platform's network is not the manifest author's to declare: a literal
+      // `authorized_uris` host skips the SSRF gate only when `EGRESS_ALLOW_INTERNAL_HOSTS` lists it.
+      internalHost: isAllowedInternalIdpHost,
+      ...(input.bodyLength !== undefined ? { bodyLength: input.bodyLength } : {}),
+      ...(input.fetch ? { fetchFn: input.fetch } : {}),
+      ...(input.resolveHost ? { resolveHost: input.resolveHost } : {}),
+    });
   } catch (err) {
     // The call's own error stays the one thrown; a store fault beside it is logged.
     await persistJar().catch(logJarFault);
     throw err;
+  }
+
+  // `target` carries decrypted values and goes on the wire only; messages name `redactedHost`.
+  const redactedHost = templateHost(input.target);
+  let answer;
+  if (outcome.ok) {
+    answer = outcome.exchange;
+    if (outcome.unfitRefresh !== undefined) {
+      logger.warn("credential-proxy: refreshed credential does not fit the call, 401 relayed", {
+        integrationId: input.integrationId,
+        connectionId,
+        reason: outcome.unfitRefresh,
+      });
+    }
+  } else if (outcome.stage === "prepare") {
+    const { kind, message } = outcome.refusal;
+    if (kind === "credential_unusable") throw unusableCredential(message, input.integrationId);
+    throw new ProxyCallError(kind === "unresolved_placeholder" ? kind : "invalid_request", message);
+  } else if (outcome.stage === "policy") {
+    throw new ProxyCallError(outcome.code, outcome.message);
+  } else if (outcome.replayOf && outcome.stage === "send") {
+    // A fault of the replay: the caller still gets the original 401.
+    logRefreshFault(
+      toProxyCallError(outcome.error, input.integrationId, input.target, connectionId),
+      input.integrationId,
+      connectionId,
+    );
+    answer = outcome.replayOf;
+  } else {
+    await persistJar().catch(logJarFault);
+    // A refreshed credential no header can carry is the connection's fault, not transient.
+    throw outcome.stage === "inject"
+      ? unusableCredential(
+          getErrorMessage(outcome.error),
+          input.integrationId,
+          outcome.replayOf ? connectionId : undefined,
+        )
+      : toProxyCallError(outcome.error, input.integrationId, input.target, connectionId);
   }
   try {
     await persistJar();
@@ -501,12 +448,11 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
     );
   }
 
-  if (
-    res.ok &&
-    credentialInjection.kind === "inject" &&
-    credentialForwarded &&
-    rejectionStreak > 0
-  ) {
+  const res = answer.response;
+  const credentialInjection = answer.attempt.injection;
+  const credentialForwarded = answer.credentialsForwarded;
+
+  if (res.ok && credentialInjection === "inject" && credentialForwarded && rejectionStreak > 0) {
     clearUpstreamRejections(connectionId, input.integrationId, selection).catch((err: unknown) =>
       logger.warn("credential-proxy: could not clear the connection's rejection streak", {
         connectionId,
@@ -516,7 +462,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   }
 
   // A 403 `insufficient_scope` naming scopes: the connection's demand, offered to its owner.
-  if (res.status === 403 && credentialInjection.kind === "inject" && credentialForwarded) {
+  if (res.status === 403 && credentialInjection === "inject" && credentialForwarded) {
     const asked = requiredScopesFromChallenge(res.status, res.headers.get("www-authenticate"));
     if (asked) {
       recordRequestedScopes(
@@ -540,7 +486,7 @@ export async function proxyCall(input: ProxyCallInput): Promise<ProxyCallResult>
   // can signal the client to retry itself with a fresh body stream. Only
   // when the refresh served a credential to retry with: on a verdict it
   // alone is relayed, a retry would meet the same 401.
-  if (res.status === 401 && isStreamBody && credentialInjection.kind === "inject") {
+  if (res.status === 401 && isStreamBody && credentialInjection === "inject") {
     try {
       forced = await forceRefreshIntegrationProxyCredentials(refreshSelection, credentialRevision);
     } catch (err) {

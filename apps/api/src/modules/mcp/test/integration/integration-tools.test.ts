@@ -78,7 +78,7 @@ import mcpModule from "../../index.ts";
 import { MAX_DESCRIBE_IDS } from "../../tools.ts";
 // By path, as `test/integration/modules/mcp-read-skill.test.ts` does: the minting secret is
 // process-local to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "../../../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { orgPermissions, presetPermissions } from "../../../../lib/permissions.ts";
 
 const app = getTestApp();

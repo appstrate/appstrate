@@ -20,7 +20,7 @@
 // `unsafeSchema` (pi-schema's `unsafe`, an identity function that only brands
 // the type) is used synchronously at tool-registration time to wrap parameter
 // JSON Schemas, so it stays a static export. `InMemoryCredentialStore` backs the
-// chat's per-turn ModelRuntime.
+// in-memory credential store of an in-process loop (`model-binding.ts`).
 export { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 // The chat tells a refused file from a context overflow or a transient failure with Pi's own
 // verdicts.

@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared credential-proxy core.
+ * The sidecar's credential source and journal around the shared `api_call` sequence.
  *
- * The single code path for all credential-injecting outbound traffic
- * inside the sidecar. {@link executeApiCall} owns the full
- * sequence:
+ * {@link executeApiCall} fetches the connection's credentials from the platform (per-run Bearer
+ * token), runs the call through `runApiCall` (`@appstrate/afps-runtime`), which prepares it,
+ * applies the URL policy, sends it through `fetchApiCall` and replays a 401 once with credentials
+ * refreshed through the platform, and journals the outcome. A persistent auth failure is logged
+ * once per connection per run.
  *
- *   1. Fetch credentials from the platform (per-run Bearer token).
- *   2. Substitute `{{vars}}` into URL / headers / body.
- *   3. Refuse a credential the allowlist does not bound (`credentialUrlPolicy`).
- *   4. Inject the credential header server-side.
- *   5. Send it through `fetchApiCall`, the outbound engine shared with the platform and CLI.
- *   6. Retry once on 401 with a refreshed token.
- *   7. Log persistent auth failures locally (once per connection per run).
- *
- * The MCP `api_call` tool handler in `runtime-pi/sidecar/mcp.ts`
- * takes typed JSON-RPC arguments and calls this helper directly, then
- * hands the resulting upstream `Response` to `responseToToolResult` for
- * blob spillover / truncation.
- *
- * What this module deliberately does NOT do:
- *   - Truncate response bodies. The MCP handler spills oversized or
- *     binary responses to the BlobStore as `resource_link` blocks.
- *   - Cache credentials. Each call fetches fresh from the platform —
- *     the platform owns the TTL.
+ * The MCP `api_call` tool handler in `runtime-pi/sidecar/mcp.ts` takes typed JSON-RPC arguments,
+ * calls this helper directly, then hands the upstream `Response` to `responseToToolResult` for
+ * blob spillover / truncation. Nothing here truncates a body or caches a credential: the
+ * platform owns the TTL.
  */
 
 import {
@@ -37,19 +25,15 @@ import {
 } from "./helpers.ts";
 import { isOperatorTrustedEgressHost } from "./ssrf.ts";
 import {
-  classifyApiCallFailure,
   cookieScope,
   credentialUnusableMessage,
-  credentialUrlPolicy,
-  fetchApiCall,
-  mayHaveReachedUpstream,
-  prepareApiCallRequest,
-  redactionFields,
   redactCredentialHost,
+  runApiCall,
   templateHost,
-  URL_POLICY_REFUSAL_CODE,
-  urlPolicyRefusalMessage,
+  type ApiCallExchange,
+  type ApiCallFailureClass,
   type ApiCallFailureCode,
+  type ApiCallOutcome,
   type CookieJar,
   type PreparedApiCallRequest,
 } from "@appstrate/afps-runtime/resolvers";
@@ -131,8 +115,8 @@ interface ApiCallFailure {
 }
 
 type PreparationRefusal = Extract<
-  ReturnType<typeof prepareApiCallRequest>,
-  { ok: false }
+  ApiCallOutcome<CredentialsResponse>,
+  { stage: "prepare" }
 >["refusal"];
 
 type ApiCallResult = ApiCallSuccess | ApiCallFailure;
@@ -247,25 +231,22 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 }
 
 /**
- * Execute an integration call end-to-end: fetch credentials, validate
- * the URL, substitute placeholders, inject the credential header
- * server-side, send the request, retry once on 401, capture cookies,
- * log persistent auth failures. Returns the raw upstream `Response`
- * (body unread) on success, or a structured `{code?, error}` failure.
+ * Execute an integration call end-to-end through {@link runApiCall}, with the credentials fetched
+ * from the platform and refreshed through it on a 401. Journals the call, logs a persistent auth
+ * failure once per connection per run. Returns the raw upstream `Response` (body unread) on
+ * success, or a structured `{code?, error}` failure.
  */
 export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Promise<ApiCallResult> {
   const { config, cookieJar, fetchFn, fetchCredentials, refreshCredentials, reportedAuthFailures } =
     deps;
-  const { integrationId, targetUrl, method, body, substituteBody } = args;
+  const { integrationId, targetUrl, method, body, substituteBody, signal } = args;
   const scope = credentialScope(integrationId, args.connectionId);
 
-  // 1. Validate integrationId format (defence in depth — callers should
-  //    have already done this, but cheap to repeat).
+  // Defence in depth: callers have already validated it.
   if (!INTEGRATION_ID_RE.test(integrationId)) {
     return { ok: false, error: "Invalid integration id" };
   }
 
-  // 2. Fetch credentials.
   let creds: CredentialsResponse;
   try {
     creds = await fetchCredentials(integrationId);
@@ -273,57 +254,6 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     return { ok: false, error: `Credential fetch failed: ${getErrorMessage(err)}` };
   }
 
-  // 3. Substitute {{vars}} in the target, the caller's headers and a text body.
-  const prepareFor = (fields: Record<string, string>) =>
-    prepareApiCallRequest({
-      target: targetUrl,
-      headers: args.callerHeaders,
-      body: substituteBody && body.kind === "buffered" ? (body.text ?? null) : null,
-      bodyParts: substituteBody ? [...structuredBodyStrings(body)] : [],
-      fields,
-    });
-  const prepared = prepareFor(creds.credentials);
-  if (!prepared.ok) {
-    const { kind, message } = prepared.refusal;
-    return {
-      ok: false,
-      code: kind,
-      error:
-        kind === "credential_unusable"
-          ? credentialUnusableMessage(integrationId, message)
-          : message,
-    };
-  }
-  const resolvedUrl = prepared.request.url;
-  // Checked by `fetchApiCall` on every hop, the initial target included, before it is sent.
-  const { mcpEndpoint } = deps;
-  const refusedTarget = mcpEndpoint
-    ? {
-        matches: (url: URL) => targetsMcpEndpoint(url, mcpEndpoint),
-        message: "its MCP endpoint is reached through its tools, not api_call",
-      }
-    : undefined;
-
-  // 4. URL policy (docs/architecture/SIDECAR.md); the per-hop gate runs inside `fetchApiCall`.
-  const authorizedUris = creds.authorizedUris ?? [];
-  const policy = credentialUrlPolicy({
-    target: resolvedUrl,
-    templates: prepared.request.templates,
-    fields: creds.credentials,
-    allowAllUris: creds.allowAllUris,
-    declaredUris: deps.declaredUris,
-    authorizedUris,
-    injectsCredential: buildInjectedCredentialHeader(creds) !== undefined,
-  });
-  if (policy.refuse) {
-    return {
-      ok: false,
-      code: URL_POLICY_REFUSAL_CODE[policy.refuse],
-      error: urlPolicyRefusalMessage(policy.refuse, integrationId, templateHost(targetUrl)),
-    };
-  }
-  // Reassigned when a 401 retry runs with refreshed credentials.
-  let redactFields = redactionFields(policy, creds.credentials);
   const targetHost = templateHost(targetUrl);
   // Journaled on the template's host: a `{{field}}` stays as written, never its value.
   const journalStarted = performance.now();
@@ -342,18 +272,6 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
       credential: answeredBy ? { revision: answeredBy.credentialRevision } : null,
       challenge,
     });
-  // `undispatched` runs when the failed request sent nothing: a replay's refusal then leaves the
-  // first attempt, which did reach the upstream, as the call's record.
-  const failedCall = (err: unknown, undispatched?: () => void): ApiCallFailure => {
-    const { failure, dispatched } = wrapRequestError(err, integrationId, targetHost);
-    if (dispatched) journalCall(failure.code, null);
-    else undispatched?.();
-    return failure;
-  };
-
-  // 4b. This call's view of the run-wide jar (docs/architecture/SIDECAR.md), keyed by the
-  //     connection's credential scope. Siblings are gated per URL, whatever gated the initial target.
-  const cookies = cookieScope(cookieJar, scope, policy.allowAllUris ? null : deps.declaredUris);
 
   const buildBody = (
     caller: Pick<PreparedApiCallRequest, "body" | "renderPart">,
@@ -373,181 +291,130 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     }
   };
 
-  /**
-   * One outbound attempt, from the call as prepared for `activeCreds`. Returns
-   * the upstream `Response` and the logical URL of the terminal hop.
-   */
-  const doUpstreamRequest = async (
-    activeCreds: CredentialsResponse,
-    caller: PreparedApiCallRequest,
-  ): Promise<{
-    response: Response;
-    finalUrl: string;
-    hops: number;
-    credentialsForwarded: boolean;
-    /**
-     * Names (never values) of the headers sent on the wire after
-     * credential injection — surfaced for the debug diagnostic envelope
-     * so an operator can see *which* headers were injected without ever
-     * logging the secret itself.
-     */
-    requestHeaderNames: string[];
-    /** Whether this attempt used the platform credential or an allowed caller override. */
-    credentialInjection: "inject" | "caller_override" | "none";
-  }> => {
-    const { headers: resolvedHeaders, credentialHeaders } = caller;
-    // Server-side credential injection (Authorization, X-Api-Key, …).
-    const credentialInjection = applyInjectedCredentialHeader(resolvedHeaders, activeCreds);
-    const carrier = credentialCarryingHeader(credentialInjection);
-    if (carrier) credentialHeaders.push(carrier);
-    // ONE Cookie header (injected credential + caller cookies): the jar's base.
-    const cookieKeys = Object.keys(resolvedHeaders).filter((k) => k.toLowerCase() === "cookie");
-    const baseCookie = cookieKeys.map((k) => resolvedHeaders[k]).join("; ");
-    for (const k of cookieKeys) delete resolvedHeaders[k];
-    if (baseCookie) resolvedHeaders[cookieKeys[0]!] = baseCookie;
-
-    // For the FormData body shape, drop a caller-supplied *multipart*
-    // Content-Type (matched case-insensitively on the header NAME) so Bun's
-    // fetch generates the `multipart/form-data; boundary=…` header itself —
-    // a stale `boundary=old` token would desync from the bytes fetch
-    // serialises and produce a wire-broken request upstream. The strip is
-    // deliberately scoped to `multipart/*` VALUES only: a non-multipart
-    // Content-Type (e.g. `application/json`) passes through untouched —
-    // fetch's Request construction overrides it for the FormData body
-    // anyway, and stripping it here would silently rewrite headers the
-    // caller explicitly set (contract pinned by multipart.test.ts).
-    if (body.kind === "formData") {
-      for (const key of Object.keys(resolvedHeaders)) {
-        if (
-          key.toLowerCase() === "content-type" &&
-          /^multipart\//i.test(resolvedHeaders[key] ?? "")
-        ) {
-          delete resolvedHeaders[key];
+  const { mcpEndpoint } = deps;
+  const requestStartedAt = performance.now();
+  const outcome = await runApiCall({
+    integrationId,
+    target: targetUrl,
+    headers: args.callerHeaders,
+    body: substituteBody && body.kind === "buffered" ? (body.text ?? null) : null,
+    bodyParts: substituteBody ? [...structuredBodyStrings(body)] : [],
+    declaredUris: deps.declaredUris,
+    credentials: creds,
+    injectsCredential: (_request, set) => buildInjectedCredentialHeader(set) !== undefined,
+    attempt: (request, set) => {
+      const headers = request.headers;
+      // Server-side credential injection (Authorization, X-Api-Key, …).
+      const injection = applyInjectedCredentialHeader(headers, set);
+      // ONE Cookie header (injected credential + caller cookies): the jar's base.
+      const cookieKeys = Object.keys(headers).filter((k) => k.toLowerCase() === "cookie");
+      const baseCookie = cookieKeys.map((k) => headers[k]).join("; ");
+      for (const k of cookieKeys) delete headers[k];
+      if (baseCookie) headers[cookieKeys[0]!] = baseCookie;
+      // A caller's multipart Content-Type goes: fetch writes the boundary of the bytes it
+      // serialises. Any other Content-Type passes (contract pinned by multipart.test.ts).
+      if (body.kind === "formData") {
+        for (const key of Object.keys(headers)) {
+          if (key.toLowerCase() === "content-type" && /^multipart\//i.test(headers[key] ?? "")) {
+            delete headers[key];
+          }
         }
       }
-    }
+      const carrier = credentialCarryingHeader(injection);
+      const init: RequestInit & Record<string, unknown> = {
+        method,
+        headers,
+        body: buildBody(request),
+        signal,
+        proxy: args.proxyUrl || undefined,
+      };
+      return {
+        init,
+        ...(carrier ? { credentialHeader: carrier } : {}),
+        injection: injection.kind,
+      };
+    },
+    // This call's view of the run-wide jar (docs/architecture/SIDECAR.md), keyed by the
+    // connection's credential scope.
+    cookies: (literalAllowlist) => cookieScope(cookieJar, scope, literalAllowlist),
+    // On a terminal failure the platform `/refresh` flags the connection and answers null: no replay.
+    ...(refreshCredentials && config.platformApiUrl && config.runToken
+      ? {
+          refresh: async (rejected: CredentialsResponse) =>
+            reportedAuthFailures.has(scope)
+              ? null
+              : refreshCredentials(integrationId, rejected).catch(() => null),
+        }
+      : {}),
+    ...(mcpEndpoint
+      ? {
+          refusedTarget: {
+            matches: (url: URL) => targetsMcpEndpoint(url, mcpEndpoint),
+            message: "its MCP endpoint is reached through its tools, not api_call",
+          },
+        }
+      : {}),
+    // An abort once a request may have left journals the answer standing for the call.
+    ...(signal
+      ? {
+          cancel: {
+            signal,
+            onCancelled: (answer: ApiCallExchange<CredentialsResponse> | null) => {
+              if (answer) journalCall(String(answer.response.status), answer.answered);
+            },
+          },
+        }
+      : {}),
+    // The sidecar's network is not the manifest author's to declare: a literal `authorized_uris`
+    // host skips the SSRF gate only when `EGRESS_ALLOW_INTERNAL_HOSTS` lists it.
+    internalHost: isOperatorTrustedEgressHost,
+    ...(fetchFn ? { fetchFn } : {}),
+    ...(deps.resolveHost ? { resolveHost: deps.resolveHost } : {}),
+    logger,
+  });
 
-    const init: RequestInit & Record<string, unknown> = {
-      method,
-      headers: resolvedHeaders,
-      body: buildBody(caller),
-      signal: args.signal,
-      proxy: args.proxyUrl || undefined,
-    };
-    const sent = await fetchApiCall({
-      url: resolvedUrl,
-      init,
-      authorizedUris,
-      declaredUris: deps.declaredUris,
-      // The 4 policy, not the raw flag: a templated credential must not leave the allowlist.
-      allowAllUris: policy.allowAllUris,
-      credentialHeaders,
-      // The sidecar's network is not the manifest author's to declare: a literal `authorized_uris`
-      // host skips the SSRF gate only when `EGRESS_ALLOW_INTERNAL_HOSTS` lists it.
-      internalHost: isOperatorTrustedEgressHost,
-      ...(refusedTarget ? { refusedTarget } : {}),
-      cookies,
-      integrationId,
-      ...(fetchFn ? { fetchFn } : {}),
-      ...(deps.resolveHost ? { resolveHost: deps.resolveHost } : {}),
-      logger,
-      targetHost,
-      credentialFields: redactionFields(policy, activeCreds.credentials),
-    });
-    return {
-      ...sent,
-      requestHeaderNames: Object.keys(resolvedHeaders),
-      credentialInjection: credentialInjection.kind,
-    };
-  };
-
-  // 5. First outbound request. Network/timeout errors surface as a
-  //    structured failure rather than a raw exception.
-  const requestStartedAt = performance.now();
-  let upstream: Response;
-  // No initializers: the try below assigns every one and the catch returns,
-  // so any value here is unreadable. `upstreamFinalUrl` is the terminal hop of
-  // the chain `fetchApiCall` follows, read only by the debug envelope (redacted:
-  // a redirect URL routinely carries credentials); a 401 replay re-issues
-  // against the resolved target and overwrites it.
-  let upstreamFinalUrl: string;
-  let upstreamHops: number;
-  let requestHeaderNames: string[];
-  let credentialInjection: "inject" | "caller_override" | "none";
-  // The credentials the terminal response answered; null when no hop carried them to it.
-  let answered: CredentialsResponse | null;
-  // An abort from here on may follow a dispatched request: the call is journaled before the abort
-  // is rethrown. Before this point nothing was sent, and nothing is journaled.
-  args.signal?.throwIfAborted();
-  try {
-    const r = await doUpstreamRequest(creds, prepared.request);
-    upstream = r.response;
-    upstreamFinalUrl = r.finalUrl;
-    upstreamHops = r.hops;
-    requestHeaderNames = r.requestHeaderNames;
-    credentialInjection = r.credentialInjection;
-    answered = r.credentialInjection === "inject" && r.credentialsForwarded ? creds : null;
-  } catch (err) {
-    const failure = failedCall(err);
-    args.signal?.throwIfAborted();
-    return failure;
-  }
-
-  // 5b. Retry on 401 — force a refresh and re-issue the call. The platform
-  //     `/refresh` flags the connection needsReconnection when the credential
-  //     is terminally dead (revoked / unrefreshable / a non-oauth2 auth that
-  //     401'd), so a `null` result means "do not retry". A non-null result is
-  //     a genuine token rotation; replay once.
-  if (args.signal?.aborted) {
-    journalCall(String(upstream.status), answered);
-    args.signal.throwIfAborted();
-  }
-  if (
-    upstream.status === 401 &&
-    refreshCredentials &&
-    config.platformApiUrl &&
-    config.runToken &&
-    answered &&
-    !reportedAuthFailures.has(scope)
-  ) {
-    const fresh = await refreshCredentials(integrationId, answered).catch(() => null);
-    // Headers and body are substituted again from the refreshed set; the target keeps its first
-    // rendering. A set that no longer fills the call is not replayed: the 401 stands.
-    const again = fresh ? prepareFor(fresh.credentials) : null;
-    if (again && !again.ok) {
-      logger.warn("Refreshed credential does not fit the call, 401 relayed", {
-        integrationId,
-        connectionId: args.connectionId,
-        reason: again.refusal.message,
-      });
-    }
-    if (fresh && again?.ok) {
-      redactFields = redactionFields(policy, fresh.credentials);
-      // Aborted during the refresh: the 401 is the call's answer.
-      if (args.signal?.aborted) {
-        journalCall(String(upstream.status), answered);
-        args.signal.throwIfAborted();
+  if (!outcome.ok) {
+    switch (outcome.stage) {
+      case "prepare": {
+        const { kind, message } = outcome.refusal;
+        return {
+          ok: false,
+          code: kind,
+          error:
+            kind === "credential_unusable"
+              ? credentialUnusableMessage(integrationId, message)
+              : message,
+        };
       }
-      try {
-        const r = await doUpstreamRequest(fresh, again.request);
-        upstream = r.response;
-        upstreamFinalUrl = r.finalUrl;
-        upstreamHops = r.hops;
-        requestHeaderNames = r.requestHeaderNames;
-        credentialInjection = r.credentialInjection;
-        answered = r.credentialInjection === "inject" && r.credentialsForwarded ? fresh : null;
-      } catch (err) {
-        const failure = failedCall(err, () => journalCall(String(upstream.status), answered));
-        args.signal?.throwIfAborted();
+      case "policy":
+        return { ok: false, code: outcome.code, error: outcome.message };
+      case "inject":
+      case "send": {
+        const failure = requestFailure(outcome.failure, integrationId, targetHost);
+        // A failed replay that sent nothing leaves the first attempt, which did, as the record.
+        if (outcome.dispatched) journalCall(failure.code, null);
+        else if (outcome.replayOf) {
+          journalCall(String(outcome.replayOf.response.status), outcome.replayOf.answered);
+        }
+        signal?.throwIfAborted();
         return failure;
       }
     }
   }
+  const { exchange, policy } = outcome;
+  const upstream = exchange.response;
+  const { answered } = exchange;
+  const credentialInjection = exchange.attempt.injection;
+  if (outcome.unfitRefresh !== undefined) {
+    logger.warn("Refreshed credential does not fit the call, 401 relayed", {
+      integrationId,
+      connectionId: args.connectionId,
+      reason: outcome.unfitRefresh,
+    });
+  }
 
-  // 6. Log a persistent auth failure once per connection per run. The flag is
-  //    set platform-side by the `/refresh` call above (which returns null on a
-  //    terminal credential); here we only gate the one-refresh-attempt-per-run
-  //    behaviour and surface a log line.
+  // A persistent auth failure, logged once per connection per run. The platform `/refresh` above
+  // flags the connection; here only the one refresh attempt per run is gated.
   if (upstream.status === 401 && answered && !reportedAuthFailures.has(scope)) {
     reportedAuthFailures.add(scope);
     logger.warn("Upstream returned 401 after refresh attempt", {
@@ -558,20 +425,16 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
 
   journalCall(String(upstream.status), answered, upstream.headers.get("www-authenticate"));
 
-  // 7. Success-path diagnostic envelope. One structured line per
-  //    completed call — resolved auth mode, hop count, status, duration,
-  //    and the request/response header *names* (values redacted). Only
-  //    emitted at LOG_LEVEL=debug, so it is silent in default production
-  //    output yet available when an operator is debugging a provider call
-  //    (401/403/redirect loop) without leaking the injected secret.
+  // One line per completed call at LOG_LEVEL=debug: header names only, never the injected secret.
   logger.debug("integration api_call completed", {
     integrationId,
     method,
-    host: redactCredentialHost(upstreamFinalUrl, redactFields),
+    // The terminal hop, redacted: a redirect URL routinely carries credentials.
+    host: redactCredentialHost(exchange.finalUrl, exchange.credentialFields),
     status: upstream.status,
     durationMs: Math.round(performance.now() - requestStartedAt),
-    hops: upstreamHops,
-    redirected: upstreamHops > 0,
+    hops: exchange.hops,
+    redirected: exchange.hops > 0,
     // How the credential was applied: a server-injected header (named, never
     // valued) or no injection at all (URL/query-embedded or anonymous).
     authMode: credentialInjection === "inject" ? "header" : credentialInjection,
@@ -579,7 +442,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
       credentialInjection === "inject" ? (creds.credentialHeaderName?.toLowerCase() ?? null) : null,
     // Which URL-trust policy gated the call.
     urlPolicy: policy.allowAllUris ? "allow_all" : "allowlist",
-    requestHeaderNames,
+    requestHeaderNames: Object.keys(exchange.attempt.init.headers as Record<string, string>),
     // Drops Set-Cookie / WWW-Authenticate / Authorization etc.; keeps
     // operator-useful headers like Location for redirect-loop diagnosis.
     responseHeaders: filterSensitiveHeaders(upstream.headers),
@@ -591,15 +454,12 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
 /**
  * Outbound refusals and faults as structured failures, under the engine's shared code. Hosts
  * only, as the target template names them: a redirect target may encode capabilities.
- * `dispatched`: the exchange failed after a request may have reached the upstream.
  */
-function wrapRequestError(
-  err: unknown,
+function requestFailure(
+  failure: ApiCallFailureClass,
   integrationId: string,
   host: string,
-): { failure: ApiCallFailure & { code: ApiCallFailureCode }; dispatched: boolean } {
-  const failure = classifyApiCallFailure(err);
-  const dispatched = mayHaveReachedUpstream(failure);
+): ApiCallFailure & { code: ApiCallFailureCode } {
   let error: string;
   switch (failure.code) {
     case "unauthorized_target":
@@ -621,5 +481,5 @@ function wrapRequestError(
       error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""} (${host})`;
       break;
   }
-  return { failure: { ok: false, code: failure.code, error }, dispatched };
+  return { ok: false, code: failure.code, error };
 }

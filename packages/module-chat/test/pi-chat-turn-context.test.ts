@@ -13,7 +13,7 @@ import { describe, it, expect } from "bun:test";
 import type { UIMessage } from "ai";
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import type { ReadAttachment } from "../src/pi-chat/attachment-inputs.ts";
-import { createPiOAuthModelBinding } from "../src/pi-chat/model-binding.ts";
+import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";

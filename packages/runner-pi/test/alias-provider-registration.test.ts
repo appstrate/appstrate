@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setPiRuntimeCredential } from "../src/pi-runner.ts";
+import { setPiRuntimeCredential } from "../src/pi-session.ts";
 import {
   ALIAS_PI_PROVIDER_KEY,
   PI_SDK_VERSION,

@@ -45,7 +45,12 @@ import {
   isRelayedResult,
   type AppstrateMcpClient,
 } from "@appstrate/mcp-transport";
-import { unsafeSchema, type ExtensionAPI, type ExtensionFactory } from "@appstrate/runner-pi";
+import {
+  mcpContentToPi,
+  unsafeSchema,
+  type ExtensionAPI,
+  type ExtensionFactory,
+} from "@appstrate/runner-pi";
 import type { UIMessageChunk } from "ai";
 import { fileTypeFromBuffer } from "file-type";
 import { dispatchSpace, stripMcpToolPrefix } from "./ui-stream-mapper.ts";
@@ -138,30 +143,21 @@ export function mcpResultToPi(
   // One list per text block, merged below — a result may split a readiness
   // error across blocks, and each block's connect links must all reach the UI.
   const blockOffers: ConnectOffer[][] = [];
-  const content = result.content.map((c) => {
+  // Pi tool results the LLM reads are text/image; the chat renders every other
+  // block as text so the model still sees it.
+  const content = mcpContentToPi(result.content as RemoteToolResult["content"], {
+    images: "pointer",
+    resources: "payload",
     // MODEL-visible channel — scrub connect links from JSON text (valid JSON is
     // redacted and re-stringified only when something changed; non-JSON text
     // passes through byte-identical). The scrubbed URLs are captured as the
     // typed offers instead.
-    if (c.type === "text") {
-      const split = splitJsonText(String(c.text ?? ""), scope);
+    text: (text) => {
+      const split = splitJsonText(String(text ?? ""), scope);
       blockOffers.push(split.offers);
-      return { type: "text" as const, text: split.text };
-    }
-    // Pi tool results the LLM reads are text/image; render anything else as a
-    // text pointer so the model still sees it (parity with the runtime forwarder).
-    if (c.type === "image") {
-      return { type: "text" as const, text: `[image ${String(c.mimeType ?? "")}]` };
-    }
-    if (
-      c.type === "resource" &&
-      c.resource &&
-      typeof c.resource === "object" &&
-      "blob" in c.resource
-    ) {
-      return { type: "text" as const, text: "[binary resource omitted]" };
-    }
-    return { type: "text" as const, text: JSON.stringify(scope(c).redacted) };
+      return split.text;
+    },
+    serialize: (block) => JSON.stringify(scope(block).redacted),
   });
   let offers = mergeConnectOffers(blockOffers);
   // `details` is Pi's in-memory UI channel (never serialized to the model,

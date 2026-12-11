@@ -8,7 +8,7 @@
  * auth, and everything else. Without a ceiling a burst of concurrent chats would
  * spin up an unbounded number of Pi sessions (each holding an upstream inference
  * connection + MCP client) and exhaust memory/CPU for the whole instance. This
- * is a simple counting gate (one counter per instance); when saturated
+ * is the shared counting gate (`createConcurrencyGate`) in its refusing mode; when saturated
  * `acquirePiChatSlot()` returns `null` so the engine can 429
  * (see {@link chatCapacityError}) and the client backs off instead of piling
  * on more sessions.
@@ -18,6 +18,7 @@
  */
 
 import { ApiError } from "@appstrate/core/api-errors";
+import { createConcurrencyGate, type ConcurrencySlot } from "@appstrate/runner-pi";
 import { getChatEnv } from "../env.ts";
 import { logger } from "../logger.ts";
 
@@ -25,67 +26,28 @@ const DEFAULT_MAX_CONCURRENCY = 6;
 const CHAT_CAPACITY_RETRY_AFTER_SECONDS = 5;
 
 /** A reserved session slot. `release()` is idempotent (safe to call twice). */
-export interface PiChatSlot {
-  release(): void;
-}
-
-let active = 0;
-let highWaterMark = 0;
-let rejected = 0;
+export type PiChatSlot = ConcurrencySlot;
 
 export const piChatMaxConcurrency = (): number =>
   getChatEnv().piMaxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
 
-/**
- * Saturation snapshot for capacity sizing.
- *
- * The cap alone tells an operator nothing: a process that never exceeded 2
- * concurrent turns and one that sits pinned at the ceiling look identical from
- * outside, and only the second needs a bigger cap. `highWaterMark` is the most
- * concurrent turns this process ever held; `rejected` counts the 429s it
- * answered. Both are process-local and reset on restart — they are a sizing
- * signal, not a ledger.
- */
-export const piChatConcurrencyStats = (): {
-  active: number;
-  highWaterMark: number;
-  rejected: number;
-  max: number;
-} => ({ active, highWaterMark, rejected, max: piChatMaxConcurrency() });
+const gate = createConcurrencyGate({
+  mode: "refuse",
+  max: piChatMaxConcurrency,
+  onPeak: (peak) => logger.info("chat concurrency peak", peak),
+});
+
+/** Saturation snapshot for capacity sizing: the cap, what is held, the peak and the 429s. */
+export const piChatConcurrencyStats = () => gate.stats();
 
 /** Test seam — production has no reason to forget the high-water mark. */
-export const resetPiChatConcurrencyStats = (): void => {
-  highWaterMark = 0;
-  rejected = 0;
-};
+export const resetPiChatConcurrencyStats = (): void => gate.resetStats();
 
 /**
  * Try to reserve a session slot. Returns the slot when below the cap, or `null`
  * when the engine is already at capacity (caller should 429).
  */
-export const acquirePiChatSlot = (): PiChatSlot | null => {
-  if (active >= piChatMaxConcurrency()) {
-    rejected += 1;
-    return null;
-  }
-  active += 1;
-  if (active > highWaterMark) {
-    highWaterMark = active;
-    // Reported when the peak is REACHED, not only when a turn is refused: an
-    // operator sizing the cap needs to see 5-of-6 long before anyone gets a
-    // 429, and by the time a refusal logs the saturation is already known.
-    // Bounded by construction — at most `max` lines per process lifetime.
-    logger.info("chat concurrency peak", { highWaterMark, max: piChatMaxConcurrency() });
-  }
-  let released = false;
-  return {
-    release() {
-      if (released) return;
-      released = true;
-      active -= 1;
-    },
-  };
-};
+export const acquirePiChatSlot = (): PiChatSlot | null => gate.tryAcquire();
 
 /**
  * Wrap a stream so `onClose` runs exactly once when it terminates — used to

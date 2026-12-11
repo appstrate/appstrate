@@ -34,7 +34,7 @@ import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import {
   createPiOAuthModelBinding,
   createPiProxyModelBinding,
-} from "../src/pi-chat/model-binding.ts";
+} from "@appstrate/runner-pi/model-binding";
 import { acquirePiChatSlot } from "../src/pi-chat/concurrency.ts";
 import { runPiChat, type PiChatInput } from "../src/pi-chat/engine.ts";
 import { buildPlatformMcpTools } from "../src/pi-chat/mcp-tools.ts";

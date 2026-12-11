@@ -15,7 +15,7 @@ import {
   createPiProxyModelBinding,
   piChatModelRuntimeOptions,
   resolvePiChatModelBinding,
-} from "../src/pi-chat/model-binding.ts";
+} from "@appstrate/runner-pi/model-binding";
 
 const ORIGIN = "http://127.0.0.1:3400";
 

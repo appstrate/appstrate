@@ -24,7 +24,7 @@ import { ensurePersonalSpaceFor } from "../../../apps/api/src/services/spaces.ts
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { db } from "@appstrate/db/client";
 import { chatSessions, files } from "@appstrate/db/schema";
-import { mintMcpLoopbackToken } from "../src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { fileSpaceId, touchedSpaceIds, touchSessionSpaces } from "../src/persistence.ts";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";

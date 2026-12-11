@@ -21,11 +21,77 @@ import type { RuntimeEventEmitter } from "./runtime-event.ts";
 import { registerIntegrationTool } from "./tool-integration.ts";
 
 /**
- * Adapt an MCP `CallToolResult` into Pi's `AgentToolResult` shape. Pi
- * accepts only `text` and `image` content blocks; MCP can also return
- * `resource_link` and inline `resource` blocks, which we render as
- * text pointers (`[resource <uri>]`) so the LLM still sees the URI and
- * can fetch the resource via `resources/read` if it cares.
+ * How {@link mcpContentToPi} renders the blocks Pi has no slot for. Pi tool
+ * results carry only `text` and `image` blocks; MCP also returns `resource_link`
+ * and inline `resource` blocks.
+ */
+interface McpContentPolicy {
+  /** `inline`: an image block reaches the model as an image. `pointer`: as `[image <mime>]` text. */
+  images: "inline" | "pointer";
+  /**
+   * `pointer`: a resource becomes `[resource <uri>…]` text, so the model still sees the URI and
+   * can read it through `resources/read`; an unknown block type is named. `payload`: any block
+   * other than text or an inline image is the block itself through `serialize`, except a binary
+   * resource, which is omitted.
+   */
+  resources: "pointer" | "payload";
+  /** A text block's text, as the model sees it. Default: verbatim. */
+  text?: (text: string) => string;
+  /** The text of a block rendered as `payload`. Default: `JSON.stringify`. */
+  serialize?: (block: McpContentBlock) => string;
+}
+
+type McpContentBlock = CallToolResult["content"][number];
+
+/** Adapt MCP content blocks to Pi's text and image blocks, per `policy`. */
+export function mcpContentToPi(
+  content: readonly McpContentBlock[],
+  policy: McpContentPolicy & { images: "pointer" },
+): Extract<PiToolContent, { type: "text" }>[];
+export function mcpContentToPi(
+  content: readonly McpContentBlock[],
+  policy: McpContentPolicy,
+): PiToolContent[];
+export function mcpContentToPi(
+  content: readonly McpContentBlock[],
+  policy: McpContentPolicy,
+): PiToolContent[] {
+  const serialize = policy.serialize ?? ((block) => JSON.stringify(block));
+  return content.map((c): PiToolContent => {
+    if (c.type === "text")
+      return { type: "text", text: policy.text ? policy.text(c.text) : c.text };
+    if (c.type === "image") {
+      return policy.images === "inline"
+        ? { type: "image", data: c.data, mimeType: c.mimeType }
+        : { type: "text", text: `[image ${c.mimeType ?? ""}]` };
+    }
+    if (policy.resources === "payload") {
+      const inner: unknown = c.type === "resource" ? c.resource : undefined;
+      return {
+        type: "text",
+        text:
+          inner && typeof inner === "object" && "blob" in inner
+            ? "[binary resource omitted]"
+            : serialize(c),
+      };
+    }
+    if (c.type === "resource_link") {
+      return { type: "text", text: `[resource ${c.uri}${c.name ? ` (${c.name})` : ""}]` };
+    }
+    if (c.type === "resource") {
+      const inner = c.resource;
+      return {
+        type: "text",
+        text: `[resource ${inner.uri}${"text" in inner && inner.text ? `\n${inner.text}` : ""}]`,
+      };
+    }
+    return { type: "text", text: `[unknown content type: ${(c as { type: string }).type}]` };
+  });
+}
+
+/**
+ * Adapt an MCP `CallToolResult` into Pi's `AgentToolResult` shape: images
+ * inline, resources as text pointers ({@link mcpContentToPi}).
  *
  * Structured data: the MCP `structuredContent` is forwarded as Pi's
  * `details`. Be aware of what that does and does not buy — per the Pi
@@ -41,29 +107,8 @@ import { registerIntegrationTool } from "./tool-integration.ts";
  * {@link piToolResultOrThrow}, so Pi flags the call as failed.
  */
 export function callToolResultToPi(result: CallToolResult): PiToolResult {
-  const content: PiToolContent[] = result.content.map((c) => {
-    if (c.type === "text") return { type: "text", text: c.text };
-    if (c.type === "image") return { type: "image", data: c.data, mimeType: c.mimeType };
-    if (c.type === "resource_link") {
-      return {
-        type: "text",
-        text: `[resource ${c.uri}${c.name ? ` (${c.name})` : ""}]`,
-      };
-    }
-    if (c.type === "resource") {
-      const inner = c.resource;
-      return {
-        type: "text",
-        text: `[resource ${inner.uri}${"text" in inner && inner.text ? `\n${inner.text}` : ""}]`,
-      };
-    }
-    return {
-      type: "text",
-      text: `[unknown content type: ${(c as { type: string }).type}]`,
-    };
-  });
   return piToolResultOrThrow({
-    content,
+    content: mcpContentToPi(result.content, { images: "inline", resources: "pointer" }),
     details: result.structuredContent,
     isError: result.isError === true,
   });

@@ -16,7 +16,6 @@ export {
   PiRunner,
   derivePiCompactionSettings,
   prepareRequestedThinkingLevel,
-  setPiRuntimeCredential,
   type PiRunnerOptions,
   type PiModelConfig,
 } from "./pi-runner.ts";
@@ -53,7 +52,6 @@ export {
 // in-package use: no consumer imports them from this barrel. A line belongs
 // here only when something outside the package imports it.
 export {
-  InMemoryCredentialStore,
   isContextOverflow,
   isRetryableAssistantError,
   unsafeSchema,
@@ -69,7 +67,7 @@ export { bundleMemberDir, prepareBundleForPi } from "./bundle-extensions.ts";
 
 export { INLINE_IMAGE_BUDGET_BYTES } from "./inline-image-budget.ts";
 
-export { createIsolatedResourceLoader } from "./isolated-resource-loader.ts";
+export { createPiSession } from "./pi-session.ts";
 
 export { buildApiCallExtensionFactory } from "./api-call-bridge.ts";
 
@@ -87,10 +85,17 @@ export { startSinkHeartbeat, type SinkHeartbeatHandle } from "./sink-heartbeat.t
 
 export { piToolResultOrThrow } from "./pi-tool-result.ts";
 
-export { callToolResultToPi, mcpToolForwardFactory, type McpToolCallPlan } from "./mcp-forward.ts";
+export {
+  callToolResultToPi,
+  mcpContentToPi,
+  mcpToolForwardFactory,
+  type McpToolCallPlan,
+} from "./mcp-forward.ts";
 
 export { integrationOf, registerIntegrationTool } from "./tool-integration.ts";
 
 export type { RuntimeEventEmitter } from "./runtime-event.ts";
 
 export { spillResourcesToWorkspace } from "./resource-spill.ts";
+
+export { createConcurrencyGate, type ConcurrencySlot } from "./concurrency-gate.ts";

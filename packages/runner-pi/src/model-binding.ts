@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The single model-binding seam for the in-process Pi chat engine.
+ * The model-binding seam of an in-process Pi loop.
  *
  * API-key models keep their provider secret behind llm-proxy. Pi sees the
  * Appstrate preset id, a proxy URL and the inert runtime key `proxy`; the
  * transport mints a fresh process-local bearer immediately before every model
  * request. OAuth subscriptions use Pi's native provider request shape with the
- * freshly resolved access token held only in the turn's in-memory credential
+ * freshly resolved access token held only in the loop's in-memory credential
  * store.
  */
 
@@ -16,28 +16,40 @@ import type {
   SubscriptionChatModel,
   ChatModelResolution,
 } from "@appstrate/core/chat-contract";
-import {
-  InMemoryCredentialStore,
-  llmProxyBaseUrl,
-  type Api,
-  type ExtensionFactory,
-  type Model,
-} from "@appstrate/runner-pi";
-import type { ModelInputModality } from "@appstrate/core/module";
+import type { ModelGenerationCapabilities } from "@appstrate/core/model-generation";
+import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
+import type { PiModelDialect } from "@appstrate/core/sidecar-types";
 import type { TokenUsage } from "@appstrate/core/token-usage";
+import { llmProxyBaseUrl } from "./llm-proxy-routes.ts";
+import { UNKNOWN_INPUT_MODALITIES } from "./model-input.ts";
 import {
   addRequestUsage,
   buildPiModel,
   piTokenCounts,
   resolvePiContextWindow,
   type PiTokenCounts,
-} from "@appstrate/runner-pi/pi-model";
-import type { OrgModel } from "../llm.ts";
-import { UNKNOWN_INPUT_MODALITIES } from "../file-input.ts";
+} from "./pi-model.ts";
+import { InMemoryCredentialStore, type Api, type ExtensionFactory, type Model } from "./pi-sdk.ts";
+
+/** The fields of a `/api/models` row a binding reads. */
+interface ListedModel {
+  id: string;
+  apiShape: string;
+  /** Pi registry provider the request is shaped for; `null` for a gateway. */
+  pi_provider: string | null;
+  /** The Pi dialect of the registry's record; `null` when it keeps none. */
+  pi_dialect: PiModelDialect | null;
+  generation?: ModelGenerationCapabilities | null;
+  input?: ModelInputModality[] | null;
+  contextWindow?: number | null;
+  maxTokens?: number | null;
+  reasoning?: boolean | null;
+  cost?: ModelCost | null;
+}
 
 /**
- * Unknown modalities are not a refusal (`fileDelivery`): Pi drops every image of a text-only
- * model, so the chat hands it text and image instead of `buildPiModel`'s text default.
+ * Unknown modalities are not a refusal: Pi drops every image of a text-only
+ * model, so the loop hands it text and image instead of `buildPiModel`'s text default.
  */
 function chatInputModalities(
   input: readonly ModelInputModality[] | null | undefined,
@@ -70,9 +82,9 @@ export interface PiProxyModelBinding extends PiChatModelBindingBase {
 
 export interface PiOAuthModelBinding extends PiChatModelBindingBase {
   authMode: "oauth2";
-  /** Fresh OAuth access token, held in memory for this turn only. */
+  /** Fresh OAuth access token, held in memory for this loop only. */
   runtimeApiKey: string;
-  /** The in-process engine records usage because this call bypasses llm-proxy. */
+  /** The in-process loop records usage because this call bypasses llm-proxy. */
   metering: { kind: "inline"; cost: ChatUsageRecord["cost"] };
 }
 
@@ -117,13 +129,13 @@ export function inlineUsageRecord(
 }
 
 /**
- * Chat already resolves one concrete model before entering Pi. The targeted
+ * The loop already resolves one concrete model before entering Pi. The targeted
  * credential setup refreshes that provider afterwards, so a full catalog and
  * availability refresh during every runtime construction is redundant.
  *
- * The credential store is in memory and fresh per turn. Pi's default is the
+ * The credential store is in memory and fresh per loop. Pi's default is the
  * host's `~/.pi/agent/auth.json`, and a stored credential outranks the key the
- * turn registers: a Pi CLI login on the host would answer for the org's own
+ * loop registers: a Pi CLI login on the host would answer for the org's own
  * credential. Nothing is persisted and no store is shared between orgs.
  */
 export function piChatModelRuntimeOptions() {
@@ -150,7 +162,7 @@ export function createPiProxyAuthExtension(mintBearer: () => string): ExtensionF
 }
 
 export function createPiProxyModelBinding(args: {
-  model: OrgModel;
+  model: ListedModel;
   origin: string;
   mintBearer: () => string;
 }): PiProxyModelBinding | null {
@@ -191,7 +203,7 @@ export function createPiProxyModelBinding(args: {
 
 export function createPiOAuthModelBinding(
   model: SubscriptionChatModel,
-  listed: Pick<OrgModel, "pi_provider" | "pi_dialect">,
+  listed: Pick<ListedModel, "pi_provider" | "pi_dialect">,
 ): PiOAuthModelBinding {
   const piModel = buildPiModel({
     id: model.modelId,
@@ -219,7 +231,7 @@ export function createPiOAuthModelBinding(
 
 /** Resolve authentication and model shape before the engine-routing branch. */
 export function resolvePiChatModelBinding(args: {
-  model: OrgModel;
+  model: ListedModel;
   subscription: ChatModelResolution;
   origin: string;
   mintBearer: () => string;

@@ -37,7 +37,7 @@ import { describe, expect, it } from "bun:test";
 import { PROVIDER_BY_API } from "@appstrate/runner-pi";
 import { CHAT_USABLE_FAMILIES } from "../src/chat-families.ts";
 import { pickModel, type OrgModel } from "../src/llm.ts";
-import { resolvePiChatModelBinding } from "../src/pi-chat/model-binding.ts";
+import { resolvePiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 
 const ORIGIN = "http://127.0.0.1:3000";
 

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { UIMessage } from "ai";
-import { createPiOAuthModelBinding } from "../src/pi-chat/model-binding.ts";
+import { createPiOAuthModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runPiChat } from "../src/pi-chat/engine.ts";
 import type { PiChatSession } from "../src/pi-chat/turn-control.ts";
 import { stubPlatformMcp } from "./pi-turn.ts";

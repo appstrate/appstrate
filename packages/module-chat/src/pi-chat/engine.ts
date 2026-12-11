@@ -30,11 +30,10 @@ import {
   type UIMessageChunk,
 } from "ai";
 import {
-  createIsolatedResourceLoader,
+  createPiSession,
   loadPiCodingAgentSdk,
   derivePiCompactionSettings,
   prepareRequestedThinkingLevel,
-  setPiRuntimeCredential,
   type PiCodingAgentSdk,
 } from "@appstrate/runner-pi";
 import { CHAT_TOOL_STEP_BUDGET, CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
@@ -60,9 +59,8 @@ import {
 } from "./pi-turn-closure.ts";
 import {
   inlineUsageRecord,
-  piChatModelRuntimeOptions,
   type ResolvedPiChatModelBinding,
-} from "./model-binding.ts";
+} from "@appstrate/runner-pi/model-binding";
 import { loadAttachmentImages, readPromptPdfs, type ReadAttachment } from "./attachment-inputs.ts";
 import { createFileRefusal } from "./file-refusal.ts";
 import { fileDelivery } from "../file-input.ts";
@@ -434,14 +432,7 @@ export function runPiChat(input: PiChatInput): Response {
         const tools = toolsResult.value;
         mapper.describeLookupTools(tools.lookupTools);
 
-        const {
-          createAgentSession,
-          DefaultResourceLoader,
-          estimateTokens,
-          ModelRuntime,
-          SessionManager,
-          SettingsManager,
-        } = sdk;
+        const { estimateTokens, SessionManager } = sdk;
 
         // The session is rebuilt from the stored conversation, which holds no
         // system message, so Pi diffs the prompt against an empty baseline. On a
@@ -579,88 +570,66 @@ export function runPiChat(input: PiChatInput): Response {
         // on an abort here; what `untilAborted` adds is that the abort is
         // OBSERVED — none of these calls takes a signal of its own.
         const runtimeStartedAt = Date.now();
-        const modelRuntime = await untilAborted(ModelRuntime.create(piChatModelRuntimeOptions()));
-        if (modelBinding.metering.kind === "inline") {
-          // This runtime belongs to the turn. Observe the normalized provider result before Pi
-          // merges split-summary calls or discards a truncated summary. The stream has one consumer.
-          const streamSimple = modelRuntime.streamSimple.bind(modelRuntime);
-          modelRuntime.streamSimple = (...args) => {
-            const stream = streamSimple(...args);
-            providerCalls.push(stream.result().then((message) => message.usage));
-            return stream;
-          };
-        }
-        await untilAborted(
-          setPiRuntimeCredential(modelRuntime, modelBinding.provider, modelBinding.runtimeApiKey),
-        );
-        timings.runtimeMs = Date.now() - runtimeStartedAt;
+        const session = await createPiSession({
+          sdk,
+          cwd: PI_CHAT_CWD,
+          agentDir: PI_CHAT_AGENT_DIR,
+          model: sessionModel,
+          thinkingLevel,
+          thinkingBudgets,
+          systemPrompt: system,
+          credentials: "memory",
+          apiKey: modelBinding.runtimeApiKey,
+          extensionFactories: [
+            ...tools.extensionFactories,
+            ...(modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : []),
+          ],
+          // `resolveModelGenerationSettings` turns a stored `null` into an absent temperature.
+          ...(input.generation.temperature != null
+            ? { temperature: input.generation.temperature }
+            : {}),
+          wireExtensionFactories: [
+            pdfInput.extension,
+            // Last: it judges and edits the payload exactly as it goes on the wire.
+            fileRefusal.extension,
+          ],
+          skillPaths: [],
+          sessionManager,
+          compaction: sizing.compaction,
+          // ONE retry: chat is interactive — a user watches blank "thinking"
+          // dots for the whole retry window. One retry absorbs transient
+          // blips; anything sturdier (quota 429s, auth failures) fails the
+          // same way on every attempt and should surface fast. Runs keep
+          // their own (more patient) retry policy.
+          retry: { enabled: true, maxRetries: 1 },
+          // The chat only passes bounded, supported rasters. Do not decode them in the API.
+          autoResizeImages: false,
+          // Chat must NOT get the built-in host tools (read/bash/edit/write) —
+          // only the platform MCP meta-tools (extension tools stay enabled).
+          builtinTools: false,
+          onModelRuntime: (modelRuntime) => {
+            if (modelBinding.metering.kind !== "inline") return;
+            // This runtime belongs to the turn. Observe the normalized provider result before Pi
+            // merges split-summary calls or discards a truncated summary. The stream has one consumer.
+            const streamSimple = modelRuntime.streamSimple.bind(modelRuntime);
+            modelRuntime.streamSimple = (...args) => {
+              const stream = streamSimple(...args);
+              providerCalls.push(stream.result().then((message) => message.usage));
+              return stream;
+            };
+          },
+          step: async (step, work) => {
+            const stepStartedAt = Date.now();
+            const done = await untilAborted(
+              step === "resourceLoader" ? timed(work, (ms) => (timings.loaderMs = ms)) : work,
+            );
+            if (step === "credential") timings.runtimeMs = Date.now() - runtimeStartedAt;
+            if (step === "session") timings.sessionMs = Date.now() - stepStartedAt;
+            return done;
+          },
+          createAgentSession: input.createSession,
+        });
 
-        const generationExtensions =
-          input.generation.temperature === undefined
-            ? []
-            : [
-                (pi: import("@appstrate/runner-pi").ExtensionAPI) => {
-                  pi.on("before_provider_request", (event) => {
-                    if (!event.payload || typeof event.payload !== "object") return undefined;
-                    return { ...event.payload, temperature: input.generation.temperature };
-                  });
-                },
-              ];
-        const authExtensions =
-          modelBinding.authMode === "proxy" ? [modelBinding.authExtension] : [];
-        const resourceLoader = await untilAborted(
-          timed(
-            createIsolatedResourceLoader({
-              DefaultResourceLoader,
-              SettingsManager,
-              cwd: PI_CHAT_CWD,
-              agentDir: PI_CHAT_AGENT_DIR,
-              skillPaths: [],
-              extensionFactories: [
-                ...tools.extensionFactories,
-                ...authExtensions,
-                ...generationExtensions,
-                pdfInput.extension,
-                // Last: it judges and edits the payload exactly as it goes on the wire.
-                fileRefusal.extension,
-              ],
-              systemPrompt: system,
-            }),
-            (ms) => (timings.loaderMs = ms),
-          ),
-        );
-
-        const buildSession: NonNullable<PiChatInput["createSession"]> =
-          input.createSession ?? createAgentSession;
-        const sessionStartedAt = Date.now();
-        const { session } = await untilAborted(
-          buildSession({
-            cwd: PI_CHAT_CWD,
-            agentDir: PI_CHAT_AGENT_DIR,
-            model: sessionModel,
-            thinkingLevel,
-            modelRuntime,
-            resourceLoader,
-            sessionManager,
-            settingsManager: SettingsManager.inMemory({
-              compaction: sizing.compaction,
-              thinkingBudgets,
-              // The chat only passes bounded, supported rasters. Do not decode them in the API.
-              images: { autoResize: false },
-              // ONE retry: chat is interactive — a user watches blank "thinking"
-              // dots for the whole retry window. One retry absorbs transient
-              // blips; anything sturdier (quota 429s, auth failures) fails the
-              // same way on every attempt and should surface fast. Runs keep
-              // their own (more patient) retry policy.
-              retry: { enabled: true, maxRetries: 1 },
-            }),
-            // Chat must NOT get the built-in host tools (read/bash/edit/write) —
-            // only the platform MCP meta-tools (extension tools stay enabled).
-            noTools: "builtin",
-          }),
-        );
-
-        timings.sessionMs = Date.now() - sessionStartedAt;
         const typedSession = session as unknown as PiChatSession;
 
         // Reserve the last model call for a tool-free answer.

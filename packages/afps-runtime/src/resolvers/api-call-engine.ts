@@ -5,7 +5,7 @@
  * The outbound half of every `api_call` path (platform proxy, sidecar, CLI):
  * allowlist + SSRF gate on every hop with the connection pinned, credentials
  * kept only across allowlisted origins, per-hop cookie capture, one deadline.
- * Credential sourcing, injection, the 401 retry and serving stay per path.
+ * The sequence around it, 401 replay included, is `runApiCall` (`./api-call-sequence.ts`).
  */
 
 import {

@@ -5,7 +5,7 @@
  * satellite (routes/chat.ts) with two changes:
  *
  *   1. Identity: the satellite carried two audience-bound OAuth tokens; the
- *      module's loopback calls carry a short-lived bearer it mints (loopback-auth.ts).
+ *      module's loopback calls carry a short-lived bearer it mints (@appstrate/runner-pi/loopback-token).
  *   2. Persistence: server-authoritative. This route writes the user turn
  *      before inference and the assistant turn when the stream finalizes
  *      (see persistence.ts). Generation runs through a resumable producer
@@ -37,14 +37,14 @@ import { platformMcpSurfaceKey } from "./pi-chat/mcp-surface-cache.ts";
 import { selfOrigin } from "./self.ts";
 import type { ChatUsageRecord } from "@appstrate/core/chat-contract";
 import type { ChatSkillStatusEntry } from "@appstrate/db/schema";
-import { mintLoopbackToken, mintMcpLoopbackToken } from "./loopback-auth.ts";
+import { mintLoopbackToken, mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import {
   materializeUserAttachments,
   uploadResolutionsChunk,
   withStoredHistoryFiles,
 } from "./attachments.ts";
 import { runPiChat, type PiChatInput } from "./pi-chat/engine.ts";
-import { resolvePiChatModelBinding } from "./pi-chat/model-binding.ts";
+import { resolvePiChatModelBinding } from "@appstrate/runner-pi/model-binding";
 import { acquirePiChatSlot, chatCapacityError } from "./pi-chat/concurrency.ts";
 import { callerGrants, turnPermissions, turnUsesDrafts } from "./turn-permissions.ts";
 import { buildSystemPrompt, buildCallerContextBlock, type ChatEnv } from "./prompt.ts";

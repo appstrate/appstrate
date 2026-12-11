@@ -46,7 +46,7 @@ import {
 } from "../../../src/services/package-storage-keys.ts";
 // By path, as `chat-skill-discovery-ceiling.test.ts` does: the minting secret is
 // process-local to the module instance whose auth strategy the app registered.
-import { mintMcpLoopbackToken } from "../../../../../packages/module-chat/src/loopback-auth.ts";
+import { mintMcpLoopbackToken } from "@appstrate/runner-pi/loopback-token";
 import { turnPermissions } from "../../../../../packages/module-chat/src/turn-permissions.ts";
 import type { Context } from "hono";
 import { eq } from "drizzle-orm";
