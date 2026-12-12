@@ -22,7 +22,7 @@ function row(spanning: boolean): string {
       agentName="Reporter"
       spanning={spanning}
     />,
-    { overview: false, queryClient },
+    { spanning: false, queryClient },
   );
 }
 
@@ -40,7 +40,7 @@ describe("RunRow — degraded badge", () => {
   function rowWith(metadata: unknown): string {
     return renderInSpace(
       <RunRow run={makeRun({ packageId: "@acme/reporter", metadata })} agentName="Reporter" />,
-      { overview: false, queryClient: memberSpaceClient([]) },
+      { spanning: false, queryClient: memberSpaceClient([]) },
     );
   }
 

@@ -89,7 +89,7 @@ describe("launch warnings, wired", () => {
       }),
     );
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned).toHaveBeenCalledTimes(1);
@@ -103,7 +103,7 @@ describe("launch warnings, wired", () => {
       }),
     );
     const launcher = capture(() => useRunLauncher(AGENT), new QueryClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned.mock.calls[0]![0]).toBe("Ce run s'exécute sans l'intégration @acme/gmail");
@@ -112,7 +112,7 @@ describe("launch warnings, wired", () => {
   it("a launch with nothing missing toasts nothing", async () => {
     stubs.push(spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } }));
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned).not.toHaveBeenCalled();
@@ -203,9 +203,9 @@ describe("the Connecter action", () => {
       captured.push(useRunLauncher(AGENT));
       return null;
     }
-    renderInSpace(<Probe />, { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: "spc_a" });
+    renderInSpace(<Probe />, { queryClient: qc, spanning: false, orgId: ORG_ID, spaceId: "spc_a" });
     const launcher = captured[0]!;
-    launcher.launch({});
+    launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
     return (warned.mock.calls[0]![1] as { action?: unknown }).action;

@@ -563,7 +563,7 @@ function renderAs(
         empty={EMPTY}
       />
     ),
-    { queryClient: qc, overview: false, orgId: ORG, spaceId: SPACE, rest: "agents" },
+    { queryClient: qc, spanning: false, orgId: ORG, spaceId: SPACE, rest: "agents" },
   );
 }
 
@@ -738,7 +738,7 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       return null;
     }
     // The organization's level: « Tous les espaces », no space.
-    renderInSpace(<Probe />, { queryClient: qc, overview: true, orgId: ORG, spaceId: null });
+    renderInSpace(<Probe />, { queryClient: qc, spanning: true, orgId: ORG, spaceId: null });
     return opened!;
   }
 
@@ -912,7 +912,7 @@ describe("AgentIntegrationsBlock — the organization's connections in « Tous l
       return null;
     }
     // The organization's level: « Tous les espaces », no space.
-    renderInSpace(<Probe />, { queryClient: qc, overview: true, orgId: ORG, spaceId: null });
+    renderInSpace(<Probe />, { queryClient: qc, spanning: true, orgId: ORG, spaceId: null });
     expect(consequence).toBe(pinResetConsequence);
   });
 });
@@ -1086,7 +1086,10 @@ describe("a team space's own admin pin, beside the organization's", () => {
       expect(del.mock.calls).toEqual([
         [
           "/api/integrations/{packageId}/pins/{agentPackageId}",
-          { params: { path: { packageId: GMAIL, agentPackageId: AGENT } } },
+          {
+            params: { path: { packageId: GMAIL, agentPackageId: AGENT } },
+            headers: { "X-Space-Id": "spc_a" },
+          },
         ],
       ] as never);
       expect(done).toBe(true);

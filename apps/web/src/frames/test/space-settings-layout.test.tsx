@@ -19,7 +19,7 @@ const GRANTS = ["space-settings:write", "space-members:read", "end-users:read", 
 
 const draw = (rest: StudioRest) =>
   renderInSpace(<SpaceSettingsLayout />, {
-    overview: false,
+    spanning: false,
     rest,
     queryClient: memberSpaceClient([testSpace("spc_a", GRANTS)]),
   });

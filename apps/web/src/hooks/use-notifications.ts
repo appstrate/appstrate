@@ -8,8 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
-import { useCurrentSpaceId } from "./use-current-space";
-import { useAllSpaces, useCurrentOrgId } from "./use-scope";
+import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useListScope, useOrgScope } from "./use-org-scope";
 import { markAllReadIn } from "../lib/mark-all-read";
 

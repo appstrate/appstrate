@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { useOrg } from "./use-org";
 import { useSpaces } from "./use-spaces";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { useSpansSpaces } from "./use-spans-spaces";
 import { spaceLabel } from "../lib/space-label";
 

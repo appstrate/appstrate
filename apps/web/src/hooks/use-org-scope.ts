@@ -2,7 +2,7 @@
 
 import { useCurrentOrgId } from "./use-org";
 import { useRowSpaceGrants } from "./use-permissions";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
 import { ACROSS_SPACES } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";

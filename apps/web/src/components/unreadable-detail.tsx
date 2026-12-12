@@ -18,7 +18,7 @@ import { splitPackageRef } from "../lib/package-paths";
 import { useOrgScope } from "../hooks/use-org-scope";
 import { fetchSchedules } from "../hooks/use-schedules";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaces } from "../hooks/use-spaces";
 import { useRowSpaceGrants } from "../hooks/use-permissions";

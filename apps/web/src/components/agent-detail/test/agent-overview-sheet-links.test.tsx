@@ -65,7 +65,7 @@ function render(permissions: string[], listed: ReturnType<typeof libraryItem>[] 
     );
   }
   return renderInSpace(<AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />, {
-    overview: false,
+    spanning: false,
     queryClient,
   });
 }

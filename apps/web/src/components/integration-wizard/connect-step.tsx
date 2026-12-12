@@ -9,14 +9,13 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { MyAccessLink, RoleLimitNotice } from "../role-limit-notice";
 import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
 import { packageRest } from "../../lib/addresses";
 import { integrationConfigurationHref } from "../../lib/settings-section-href";
 import { WizardSection } from "./wizard-section";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 const BLOCKER_KEY: Record<Exclude<ConnectBlocker, "none">, string> = {
   reconnect: "agents:integrationWizard.connect.blocker.reconnect",

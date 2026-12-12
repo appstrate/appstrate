@@ -319,7 +319,7 @@ describe("the tools step, resumed", () => {
         version="1.1.0"
         published
       />,
-      { overview: false, queryClient: memberSpaceClient([home]) },
+      { spanning: false, queryClient: memberSpaceClient([home]) },
     );
     expect(html).toContain(
       "Votre rôle (Opérateur) ne permet pas de publier cette intégration. Demandez à un administrateur de l'espace.",
@@ -354,7 +354,7 @@ describe("the inactive step, when the integration cannot be switched on", () => 
           ...flow,
         }}
       />,
-      { overview: false, queryClient: memberSpaceClient([OPERATOR_HERE]) },
+      { spanning: false, queryClient: memberSpaceClient([OPERATOR_HERE]) },
     );
 
   it("blames the role when the server's verdict is the activation grant", () => {
@@ -390,7 +390,7 @@ describe("the connect step, when the role refuses", () => {
     }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
   const connect = (status: string, space: object = OPERATOR_HERE) =>
     renderInSpace(<ConnectStep packageId="@org/acme" detail={detail(status)} />, {
-      overview: false,
+      spanning: false,
       queryClient: memberSpaceClient([space]),
     });
 

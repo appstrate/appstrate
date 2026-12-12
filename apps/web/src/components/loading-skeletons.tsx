@@ -49,12 +49,11 @@ import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
 import { ShellHeaderActions } from "./shell-header-slots";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
 import { ItemListSkeleton } from "./item-list";
-import { useAddress, useStudioPath, useAllSpaces } from "../hooks/use-scope";
+import { useAddress, useStudioPath, useAllSpaces, useCurrentSpaceId } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, packageRest, readAddress } from "../lib/addresses";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */

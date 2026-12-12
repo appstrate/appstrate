@@ -46,7 +46,7 @@ function InPage() {
   return <p>{`page:${useCurrentSpaceId()}`}</p>;
 }
 
-/** A fresh tab at the agent's page under `all`: no acting space, nothing remembered. */
+/** A fresh tab at the agent's page under `all`: nothing remembered. */
 function freshLoad(node: React.ReactElement, rows?: unknown[]) {
   const queryClient = memberSpaceClient(SPACES);
   if (rows)
@@ -58,7 +58,7 @@ function freshLoad(node: React.ReactElement, rows?: unknown[]) {
     <Routes>
       <Route path="/o/:org/s/:space/agents/:scope/:name" element={node} />
     </Routes>,
-    { queryClient, overview: true, spaceId: null, readSpace: false, rest: "agents/@acme/reporter" },
+    { queryClient, spanning: true, spaceId: null, readSpace: false, rest: "agents/@acme/reporter" },
   );
 }
 

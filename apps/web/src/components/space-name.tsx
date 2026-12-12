@@ -6,7 +6,7 @@ import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { cn } from "@appstrate/ui/cn";
 import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { spaceTile } from "../lib/identity-tile-props";
 import { spaceLabel, spaceLabels } from "../lib/space-label";

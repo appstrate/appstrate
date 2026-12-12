@@ -24,7 +24,6 @@ import { RunCostReadout } from "../run-cost-readout";
 import { Modal } from "../modal";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
@@ -51,7 +50,7 @@ import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
   run,

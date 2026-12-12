@@ -1522,6 +1522,7 @@
   "catalogue.closureNoRight": "You may not activate it here",
   "catalogue.closureCredentials": "An integration runs with the space's own credentials: this space will have to connect it.",
   "catalogue.homeSpace": "Owner",
+  "catalogue.sheet.type.agent": "Agent",
   "catalogue.sheet.type.skill": "Skill",
   "catalogue.sheet.updated": "Updated",
   "catalogue.sheet.sharedBy": "Shared by {{name}}",

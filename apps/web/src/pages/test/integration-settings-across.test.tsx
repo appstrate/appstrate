@@ -95,7 +95,7 @@ function settings(
     testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
   ]);
   return renderInSpace(<Settings spaceIds={spaceIds} active={active} />, {
-    overview,
+    spanning: overview,
     queryClient,
     rest: "integrations/@acme/crm",
     search: "?section=authentication#configuration",
@@ -184,7 +184,7 @@ describe("an integration's tool review", () => {
       blocks: [],
     });
     return renderInSpace(<Settings spaceIds={spaceIds} active={active} remote />, {
-      overview,
+      spanning: overview,
       queryClient,
       rest: "integrations/@acme/crm",
       search: "?section=tools#configuration",

@@ -18,7 +18,7 @@ import { CheckIcon, EyeIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { cn } from "@appstrate/ui/cn";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
 import { spaceRoleLabel } from "../../hooks/use-roles";

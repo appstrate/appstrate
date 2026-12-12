@@ -10,6 +10,8 @@ import { $api, type components } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { useSpaceReadScope } from "./use-org-scope";
 import { invalidateNotificationQueries } from "./use-notifications";
+import { useCurrentSpaceId } from "./use-scope";
+import { mutationInSpace } from "../lib/scoping-headers";
 
 export type ConnectionRequest = components["schemas"]["ConnectionRequest"];
 export type ConnectionRequestRecipient = ConnectionRequest["recipients"][number];
@@ -79,21 +81,24 @@ function useInvalidateRequests({ notices }: { notices: boolean }) {
 }
 
 export function useCreateConnectionRequest() {
-  return $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
+  const mutation = $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
     // The form shows a recipient the server refuses under the field.
     meta: { errorHandledByCaller: true },
     onSuccess: useInvalidateRequests({ notices: false }),
   });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useCancelConnectionRequest() {
-  return $api.useMutation("delete", "/api/connection-requests/{id}", {
+  const mutation = $api.useMutation("delete", "/api/connection-requests/{id}", {
     onSuccess: useInvalidateRequests({ notices: true }),
   });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useDeclineConnectionRequest() {
-  return $api.useMutation("post", "/api/connection-requests/{id}/decline", {
+  const mutation = $api.useMutation("post", "/api/connection-requests/{id}/decline", {
     onSuccess: useInvalidateRequests({ notices: true }),
   });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }

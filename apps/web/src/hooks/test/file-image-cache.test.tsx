@@ -91,7 +91,7 @@ describe("image preview cache", () => {
       return null;
     }
     // No permission set is seeded: the current space grants nothing.
-    renderInSpace(<Elsewhere />, { queryClient: qc, overview: false, spaceId: "spc_1" });
+    renderInSpace(<Elsewhere />, { queryClient: qc, spanning: false, spaceId: "spc_1" });
     const query = qc
       .getQueryCache()
       .findAll()

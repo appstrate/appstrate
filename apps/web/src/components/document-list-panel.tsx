@@ -25,8 +25,7 @@ import { DocumentRowActions } from "./document-row-actions";
 import { ConfirmModal } from "./confirm-modal";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useStudioScope } from "../hooks/use-scope";
+import { useStudioScope, useCurrentSpaceId } from "../hooks/use-scope";
 import { fileContextHeader, fileReaderPath, otherSpaceFileContext } from "../lib/file-link";
 
 export function DocumentListPanel({

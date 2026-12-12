@@ -57,7 +57,7 @@ describe("the agent index under « Tous les espaces »", () => {
       <SidebarProvider>
         <PackageIndexPage type="agent" />
       </SidebarProvider>,
-      { overview: true, readSpace: false, queryClient, rest: "agents" },
+      { spanning: true, readSpace: false, queryClient, rest: "agents" },
     );
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter"');
     expect(html).not.toMatch(/href="\/o\/acme\/s\/spc_[^"]*\/agents\/@acme\/reporter"/);
@@ -110,7 +110,7 @@ describe("the skill index", () => {
       <SidebarProvider>
         <PackageIndexPage type="skill" />
       </SidebarProvider>,
-      { overview, readSpace: false, queryClient, rest: "skills" },
+      { spanning: overview, readSpace: false, queryClient, rest: "skills" },
     );
     expect(html).toContain('href="/o/acme/packages/@acme/notes"');
     expect(html).not.toContain("/skills/@acme/notes");

@@ -13,11 +13,14 @@ import type { components } from "../api/schema";
 import { queryClient } from "../lib/query-client";
 import { orgKeys, removeOrgScopedQueries } from "../lib/query-keys";
 import { LOCAL_STORAGE_KEYS, createLocalStore, jsonCodec } from "@appstrate/ui/local-storage";
-import { currentRequestScope } from "../lib/request-scope";
+import { currentRequestScope, learnOrgSlugs } from "../lib/request-scope";
 import { useCurrentOrgId } from "../hooks/use-scope";
 
-/** Banner labels are captured on entry: resolving them later needs reads the preview may forbid. */
-const personaSchema = z.object({
+/**
+ * Banner labels are captured on entry: resolving them later needs reads the preview may forbid.
+ * Strict: a stored entry of another shape (a field since removed) is forgotten, never read.
+ */
+const personaSchema = z.strictObject({
   orgId: z.string().min(1),
   /** Previewing `owner`/`admin` is refused server-side: a preview only removes. */
   orgRole: z.enum(VIEW_AS_ORG_ROLES),
@@ -38,45 +41,35 @@ type Organization = components["schemas"]["Organization"];
 
 interface ViewAsState {
   persona: ViewAsPersona | null;
-  returnSpaceId: string | null;
   /** Set when the preview can no longer be restored or applied. State, not a toast: it lands before `<Toaster/>` subscribes. */
   stoppedReason: string | null;
-  commit: (
-    persona: ViewAsPersona | null,
-    stoppedReason: string | null,
-    returnSpaceId: string | null,
-  ) => void;
+  commit: (persona: ViewAsPersona | null, stoppedReason: string | null) => void;
 }
 
-const storedPreviewSchema = personaSchema.extend({ returnSpaceId: z.string().min(1).nullable() });
+/** The stored preview: a persona exactly, an entry of any other shape is forgotten. */
 const persistedPreview = createLocalStore(
   LOCAL_STORAGE_KEYS.viewAs,
   jsonCodec(
-    (value) => (value === null ? null : storedPreviewSchema.safeParse(value).data),
+    (value) => (value === null ? null : personaSchema.safeParse(value).data),
     () => undefined,
   ),
 );
 
-export function readStoredPreview(): Pick<
-  ViewAsState,
-  "persona" | "returnSpaceId" | "stoppedReason"
-> {
+export function readStoredPreview(): Pick<ViewAsState, "persona" | "stoppedReason"> {
   const value = persistedPreview.read();
-  const empty = { persona: null, returnSpaceId: null, stoppedReason: null };
-  if (value === null) return empty;
+  if (value === null) return { persona: null, stoppedReason: null };
   if (value === undefined) {
     persistedPreview.write(null);
-    return { ...empty, stoppedReason: "invalid_view_as" };
+    return { persona: null, stoppedReason: "invalid_view_as" };
   }
-  const { returnSpaceId, ...persona } = value;
-  return { persona, returnSpaceId, stoppedReason: null };
+  return { persona: value, stoppedReason: null };
 }
 
 export const viewAsStore = createStore<ViewAsState>()((set) => ({
   ...readStoredPreview(),
-  commit: (persona, stoppedReason, returnSpaceId) => {
-    set({ persona, stoppedReason, returnSpaceId });
-    persistedPreview.write(persona && { ...persona, returnSpaceId });
+  commit: (persona, stoppedReason) => {
+    set({ persona, stoppedReason });
+    persistedPreview.write(persona);
   },
 }));
 
@@ -135,34 +128,26 @@ export function toViewAsPersona(
  * `can()` reads it, so persona and listing must land in the same tick, and a
  * failed load must start no preview.
  */
-export function enterViewAs(
-  persona: ViewAsPersona,
-  orgs: Organization[],
-  returnSpaceId: string | null = null,
-): void {
-  const previous = viewAsStore.getState();
-  previous.commit(
-    persona,
-    null,
-    previous.persona?.orgId === persona.orgId ? previous.returnSpaceId : returnSpaceId,
-  );
+export function enterViewAs(persona: ViewAsPersona, orgs: Organization[]): void {
+  viewAsStore.getState().commit(persona, null);
   // Cancel first: an `/api/orgs` in flight under the PREVIOUS authority would
   // overwrite the seeded persona permissions (`exitViewAs` gets this from `invalidateQueries`).
   void queryClient.cancelQueries({ queryKey: orgKeys.all });
   queryClient.setQueryData(orgKeys.all, orgs);
+  // Seeded, not fetched: the listing's slugs are learnt here, as its query would.
+  learnOrgSlugs(orgs);
   removeOrgScopedQueries(queryClient);
 }
 
-/** The ONE exit path ("Quitter", org switch, sign-out, refused persona); returns the space to go back to. */
-export function exitViewAs(reason?: string): string | null {
-  const { persona, returnSpaceId, commit } = viewAsStore.getState();
-  if (!persona) return null;
-  commit(null, reason ?? null, null);
+/** The ONE exit path ("Quitter", org switch, sign-out, refused persona). */
+export function exitViewAs(reason?: string): void {
+  const { persona, commit } = viewAsStore.getState();
+  if (!persona) return;
+  commit(null, reason ?? null);
   removeOrgScopedQueries(queryClient);
   // Invalidated, not refetched: a failed refetch would leave the persona's
   // reduced row serving the caller for good. Exit must need no network.
   void queryClient.invalidateQueries({ queryKey: orgKeys.all });
-  return returnSpaceId;
 }
 
 /** The `X-View-As` grammar the server parses; `; ` separated `key=value` pairs. */
@@ -189,9 +174,15 @@ function personaHeader(
   return serializeViewAs(persona);
 }
 
-/** The persona header of a request naming `orgId`, from the page this tab shows. */
-export function viewAsHeaderFor(orgId: string | null): string | null {
-  return personaHeader(viewAsStore.getState().persona, orgId, currentRequestScope().orgId);
+/**
+ * The persona header of a request naming `orgId`, from the page this tab shows (`addressOrgId`,
+ * the organization its address names, read now when omitted).
+ */
+export function viewAsHeaderFor(
+  orgId: string | null,
+  addressOrgId: string | null = currentRequestScope().orgId,
+): string | null {
+  return personaHeader(viewAsStore.getState().persona, orgId, addressOrgId);
 }
 
 /** Header for the selected organization only — a persona says nothing about another org. */

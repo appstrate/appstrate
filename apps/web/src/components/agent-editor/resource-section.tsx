@@ -43,7 +43,8 @@ import {
   TableRow,
 } from "@appstrate/ui/components/table";
 import { rowSpace } from "../../lib/across-spaces";
-import { useCurrentSpaceId, useSpaceLink } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSpaceLink } from "../../hooks/use-current-space";
 import { deedEntry, usePageSpaceDeed } from "../space-deed";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";

@@ -48,7 +48,7 @@ const file = fileFixture({
 function inSpace1(node: React.ReactElement, overview = false): string {
   return renderInSpace(node, {
     queryClient: new QueryClient(),
-    overview,
+    spanning: overview,
     // The Files page reads in no page space.
     readSpace: false,
     spaceId: "spc_1",

@@ -104,7 +104,7 @@ function renderSection(section: string, detail: Versioned<AgentDetail> = DECLARI
   });
   return renderInSpace(<AgentConfigurationRail packageId={detail.id} detail={detail} />, {
     queryClient,
-    overview: false,
+    spanning: false,
     orgId: ORG.id,
     rest: "agents/@acme/worker",
     search: `?section=${section}#configuration`,

@@ -69,7 +69,7 @@ function renderPicker(
     />
   );
   return options.inSpace
-    ? renderInSpace(node, { queryClient: options.queryClient ?? memberClient(), overview: false })
+    ? renderInSpace(node, { queryClient: options.queryClient ?? memberClient(), spanning: false })
     : render(node, { queryClient: options.queryClient });
 }
 

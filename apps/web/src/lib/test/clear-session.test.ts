@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What ends with a session: the signed-in user, every cached answer, the
- * organization and acting space the next requests would carry, and the pairings in flight
- * with their commands. What does not: the scope and space each account last chose, which
+ * What ends with a session: the signed-in user, every cached answer, the organization the next
+ * requests would carry, the organization the cache answers for, and the pairings in flight with
+ * their commands. What does not: the scope and space each account last chose, which
  * are keyed by user and only ever a candidate.
  */
 
@@ -16,7 +16,8 @@ const { clearSession } = await import("../clear-session.ts");
 const { queryClient } = await import("../query-client.ts");
 const { learnOrgSlugs, orgSlugStore } = await import("../request-scope.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
-const { scopeMemoryStore, rememberOrg, rememberStudioScope, setActingSpace, rememberWorkAddress } =
+const { cacheOrgStore } = await import("../cache-org.ts");
+const { scopeMemoryStore, rememberOrg, rememberStudioScope, rememberWorkAddress } =
   await import("../../stores/scope-memory-store.ts");
 const { pairingStore, addPendingPairing, readPersistedPairings, resumablePairing } =
   await import("../../stores/pairing-store.ts");
@@ -41,7 +42,7 @@ describe("clearSession", () => {
     rememberOrg("org_a");
     learnOrgSlugs([{ id: "org_a", slug: "acme" }]);
     rememberStudioScope("usr_a", "org_a", "spc_studio");
-    setActingSpace("org_a", "spc_studio");
+    cacheOrgStore.setState({ orgId: "org_a" });
     rememberWorkAddress("org_a", "/o/acme/s/spc_studio/agents");
     const { lastScope, lastSpace } = scopeMemoryStore.getState();
     expect(lastScope["usr_a:org_a"]).toBe("spc_studio");
@@ -57,12 +58,13 @@ describe("clearSession", () => {
     expect(authStore.getState().profile).toBeNull();
     const after = scopeMemoryStore.getState();
     expect(after.lastOrgId).toBeNull();
-    expect(after.acting).toEqual({});
     expect(after.workReturn).toEqual({});
     expect(after.lastScope).toEqual(lastScope);
     expect(after.lastSpace).toEqual(lastSpace);
     // The previous account's organizations no longer resolve from an address.
     expect(orgSlugStore.getState().ids).toEqual({});
+    // The emptied cache answers for no organization: the next one adopts it, nothing to wipe.
+    expect(cacheOrgStore.getState().orgId).toBeNull();
   });
 
   it("forgets a pairing in flight, so the next session is never handed its command", () => {

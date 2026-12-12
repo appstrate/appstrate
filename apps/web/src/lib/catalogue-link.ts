@@ -37,7 +37,7 @@ export function catalogueKindAt(
 
 /** Spelled out so the locale test sees every key. */
 export const CATALOGUE_TYPE_LABEL_KEY: Record<PackageType, string> = {
-  agent: "integration.admin.pinManagement.colAgent",
+  agent: "catalogue.sheet.type.agent",
   skill: "catalogue.sheet.type.skill",
   integration: "connections.kindIntegration",
 };

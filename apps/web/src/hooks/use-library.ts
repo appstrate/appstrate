@@ -8,7 +8,7 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";

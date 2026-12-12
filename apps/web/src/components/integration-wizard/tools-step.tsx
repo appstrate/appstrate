@@ -31,7 +31,6 @@ import { RoleLimitNotice } from "../role-limit-notice";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { getAllowUndeclaredTools } from "../integration-editor/utils";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";
@@ -40,7 +39,7 @@ import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { spaceHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */

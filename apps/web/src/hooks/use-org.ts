@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
@@ -158,10 +158,15 @@ export async function readPastRefusedPreview<T>(read: () => Promise<T>): Promise
   }
 }
 
-/** The caller's org list, boot prime and mounted query alike. */
-function fetchOrgs() {
+/**
+ * The caller's org list, boot prime and mounted query alike; the slugs the address resolves are
+ * learnt with it (`lib/request-scope.ts`), once per answer.
+ */
+async function fetchOrgs() {
   // Read at each try: a refused preview is ended by the first one.
-  return readPastRefusedPreview(() => requestOrgs(viewAsStore.getState().persona));
+  const orgs = await readPastRefusedPreview(() => requestOrgs(viewAsStore.getState().persona));
+  learnOrgSlugs(orgs);
+  return orgs;
 }
 
 type OrgList = Awaited<ReturnType<typeof requestOrgs>>;
@@ -193,13 +198,11 @@ export function primeOrgList(): Promise<OrgList> {
   return request;
 }
 
-/** The slugs the address resolves are learned with the list (`lib/request-scope.ts`). */
-async function orgListQueryFn() {
+/** The `["orgs"]` query: the boot prime's answer when one is in flight, else a fresh read. */
+function orgListQueryFn() {
   const primed = primedOrgs;
   primedOrgs = null;
-  const orgs = await (primed ?? fetchOrgs());
-  learnOrgSlugs(orgs);
-  return orgs;
+  return primed ?? fetchOrgs();
 }
 
 export function useOrg() {
@@ -211,15 +214,6 @@ export function useOrg() {
     queryKey: orgKeys.all,
     queryFn: orgListQueryFn,
   });
-
-  // A list seeded without the query function (a test, `setQueryData`) still resolves its slugs.
-  useEffect(() => {
-    if (orgs.length > 0) learnOrgSlugs(orgs);
-  }, [orgs]);
-
-  useEffect(() => {
-    if (currentOrgId) rememberOrg(currentOrgId);
-  }, [currentOrgId]);
 
   /**
    * Leaves for another organization's home: the address is the selection, and the cache follows

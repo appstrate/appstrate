@@ -14,7 +14,9 @@ import {
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
-import { useActingHold, useSpacesFor } from "../../hooks/use-space-action";
+import { useSpacesFor } from "../../hooks/use-space-action";
+import { ReadSpaceProvider } from "../../hooks/read-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
 import { ConfirmModal } from "../confirm-modal";
@@ -44,8 +46,8 @@ const CLEAR_MEMORIES = ["persistence:delete"] as const;
  * The agent Studio page's Actions menu and the dialogs its deeds open: what the agent does in a
  * space (run with options, schedule, clear its runs or memory). What it IS — its versions, export,
  * fork, deletion — is acted on from its sheet. With a space selected every deed acts there; in
- * « Tous les espaces » in the page's space: run and schedule dialogs enter it. The menu is
- * available once the agent detail has loaded.
+ * « Tous les espaces » in the page's space: run and schedule dialogs read and write there. The menu
+ * is available once the agent detail has loaded.
  */
 export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
@@ -63,10 +65,9 @@ export function useAgentActions(packageId: string) {
     spaceId: string;
   } | null>(null);
   const [runOptionsOpen, setRunOptionsOpen] = useState(false);
-  // « Lancer avec options » writes in the space it entered until its dialog, launch and recovery end.
-  const runOptionsActing = useActingHold(
-    runOptionsOpen || launcher.isPending || launcher.refusal !== null,
-  );
+  // The space « Lancer avec options » acts in: its dialog reads there and its launch names it.
+  const workingSpaceId = useCurrentSpaceId();
+  const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
 
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
@@ -133,9 +134,9 @@ export function useAgentActions(packageId: string) {
     : "";
 
   const deeds = {
-    // Opened once in the space: the modal reads the agent of the space entered.
-    runWithOptions: deedOfAction(runSpace, (lease) => {
-      runOptionsActing.hold(lease);
+    // Opened in the space it acts in: the modal reads the agent there.
+    runWithOptions: deedOfAction(runSpace, (spaceId) => {
+      setRunOptionsSpace(spaceId);
       setRunOptionsOpen(true);
     }),
     addSchedule: schedule.deed,
@@ -179,13 +180,15 @@ export function useAgentActions(packageId: string) {
 
   const dialogs = (
     <>
-      <RunWithOptionsModal
-        open={runOptionsOpen && canRunWithOptions}
-        onClose={() => setRunOptionsOpen(false)}
-        agent={detail}
-        isPending={launcher.isPending}
-        onSubmit={(submit) => launcher.launch(launchFromOptions(submit))}
-      />
+      <ReadSpaceProvider spaceId={runOptionsSpace ?? workingSpaceId}>
+        <RunWithOptionsModal
+          open={runOptionsOpen && canRunWithOptions}
+          onClose={() => setRunOptionsOpen(false)}
+          agent={detail}
+          isPending={launcher.isPending}
+          onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
+        />
+      </ReadSpaceProvider>
       {schedule.dialog}
       <RunLaunchRecovery
         launcher={launcher}

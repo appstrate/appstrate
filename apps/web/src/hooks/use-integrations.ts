@@ -24,7 +24,7 @@ import type {
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
-import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
+import { mutationInSpace, scopeHeader, spaceHeader } from "../lib/scoping-headers";
 import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
@@ -363,6 +363,8 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
     ]);
   const org = level === "organization";
+  // A space's policy is written in the page's space.
+  const inSpace = spaceHeader(useCurrentSpaceId());
   const space = { packageId };
   const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
   const approve = useMutation({
@@ -376,6 +378,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       } else {
         await client.POST("/api/integrations/{packageId}/tool-policy/approvals", {
           params: { path: space },
+          ...inSpace,
           body,
         });
       }
@@ -392,6 +395,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       } else {
         await client.DELETE("/api/integrations/{packageId}/tool-policy/approvals/{toolName}", {
           params: { path: { ...space, toolName } },
+          ...inSpace,
         });
       }
     },
@@ -408,6 +412,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       } else {
         await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
           params: { path: space },
+          ...inSpace,
           body,
         });
       }
@@ -423,6 +428,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       } else {
         await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
           params: { path: { ...space, toolName } },
+          ...inSpace,
         });
       }
     },
@@ -777,11 +783,12 @@ export function useSetIntegrationOAuthClientAccess() {
 /** Choose the space's default OAuth client for new connections, or `null` to inherit the organization's; existing connections keep the client that minted them. */
 export function useSetSpaceDefaultIntegrationClient() {
   const onSuccess = useClientMutationSuccess();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (vars: { params: AuthPath; body: SetSpaceDefaultClientBody }) => {
       const { data } = await client.PUT(
         "/api/integrations/{packageId}/auths/{authKey}/default-client",
-        vars,
+        { ...vars, ...spaceHeader(spaceId) },
       );
       return data;
     },
@@ -857,20 +864,23 @@ export function useAgentsConsumingIntegration(packageId: string | undefined, spa
   );
 }
 
+/** Writes the page's space's settings of an integration. */
 export function useUpdateIntegrationSettings() {
   const qc = useQueryClient();
-  return $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
+  const mutation = $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/integrations/{packageId}"]);
       void invalidateOrgPackageSettings(qc);
     },
   });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 /** Writes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
 export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
   const { header } = useOrgOnlyScope();
+  const spaceId = useCurrentSpaceId();
   // The body is the WHOLE pin, its set and its additions flag (built by `pinDraftVerdict`): this write
   // replaces both, an absent flag closing the pin.
   return useMutation({
@@ -887,6 +897,7 @@ export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
       if (level === "space") {
         await client.PUT("/api/integrations/{packageId}/pins/{agentPackageId}", {
           params: { path: { packageId, agentPackageId } },
+          ...spaceHeader(spaceId),
           body,
         });
         return invalidateIntegrationQueries(qc);
@@ -909,11 +920,13 @@ export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
 export function useDeleteAdminPin(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
   const { header } = useOrgOnlyScope();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (agentPackageId: string) => {
       if (level === "space") {
         const answer = await client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", {
           params: { path: { packageId, agentPackageId } },
+          ...spaceHeader(spaceId),
         });
         return settleGovernanceWrite(qc, answer.data!);
       }
@@ -954,13 +967,14 @@ export function useSpaceIntegrationDefault(packageId: string | undefined) {
 export function useSaveIntegrationDefault(packageId: string, level: SettingLevel) {
   const qc = useQueryClient();
   const { header } = useOrgOnlyScope();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     // An enforced default turned soft, or removed, disables the schedules that only narrowed it;
     // agent-page picker verdicts depend on the default.
     mutationFn: async (body: StoredDefault | null) => {
       if (level === "space") {
         const path = "/api/integrations/{packageId}/default";
-        const init = { params: { path: { packageId } } };
+        const init = { params: { path: { packageId } }, ...spaceHeader(spaceId) };
         const answer = await (body
           ? client.PUT(path, { ...init, body })
           : client.DELETE(path, init));
@@ -990,7 +1004,7 @@ export function useRenameIntegrationConnection() {
 
 /**
  * Share a connection into a space (idempotent) or withdraw it, through a space's door
- * (`packageId` set: `doorSpaceId`, the working space when omitted) or the account's. The mutation
+ * (`packageId` set: `doorSpaceId`, the page's space when omitted) or the account's. The mutation
  * stays pending until the refetched sharing lands, so the share editor never re-enables on stale
  * state. Withdrawing disables other actors' schedules naming the connection.
  */
@@ -1000,13 +1014,15 @@ export function useConnectionShare(
   doorSpaceId?: string,
 ) {
   const qc = useQueryClient();
+  const pageSpaceId = useCurrentSpaceId();
+  const door = doorSpaceId ?? pageSpaceId;
   return useMutation({
     mutationFn: async ({ connectionId, spaceId }: { connectionId: string; spaceId: string }) => {
       if (packageId) {
         const path = "/api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}";
         const init = {
           params: { path: { packageId, connectionId, spaceId } },
-          ...spaceHeader(doorSpaceId),
+          ...spaceHeader(door),
         };
         await (op === "share" ? client.PUT(path, init) : client.DELETE(path, init));
       } else {
@@ -1051,9 +1067,14 @@ export function useConnectionAudience(
   return door.packageId ? viaSpace : viaAccount;
 }
 
-/** Replaces a connection's whole access through a space's door (`packageId` set) or the account's. */
+/**
+ * Replaces a connection's whole access through a space's door (`packageId` set: `doorSpaceId`, the
+ * page's space when omitted) or the account's.
+ */
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
+  const pageSpaceId = useCurrentSpaceId();
+  const door = doorSpaceId ?? pageSpaceId;
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async ({ connectionId, body }: { connectionId: string; body: ReachAccess }) => {
@@ -1061,7 +1082,7 @@ export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string)
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
           params: { path: { packageId, connectionId } },
           body,
-          ...spaceHeader(doorSpaceId),
+          ...spaceHeader(door),
         });
       } else {
         await client.PUT("/api/me/connections/{connectionId}/access", {

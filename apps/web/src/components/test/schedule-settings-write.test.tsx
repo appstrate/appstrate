@@ -141,12 +141,12 @@ function menuAs(viewerId: string, permissions: string[]): string {
       },
     ],
   );
-  // « Tous les espaces », no acting space: the organization's grants decide.
+  // « Tous les espaces », no read space: the organization's grants decide.
   return renderInSpace(
     <ScheduleActionsMenu schedule={SCHEDULE} onDelete={() => {}} deletePending={false} />,
     {
       queryClient: qc,
-      overview: true,
+      spanning: true,
       spaceId: null,
       userId: viewerId,
       rest: "schedules",

@@ -28,7 +28,7 @@ function render(props: Partial<ComponentProps<typeof PackageOverview>> = {}) {
       onOpenUsage={noop}
       {...props}
     />,
-    { overview: true, queryClient },
+    { spanning: true, queryClient },
   );
 }
 

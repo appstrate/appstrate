@@ -135,7 +135,7 @@ function agentPageRunQueries({ overview, lastRun }: { overview: boolean; lastRun
     useAgentActions(PACKAGE_ID);
     return null;
   }
-  renderInSpace(createElement(Probe), { overview, queryClient: qc });
+  renderInSpace(createElement(Probe), { spanning: overview, queryClient: qc });
   return qc
     .getQueryCache()
     .findAll({ queryKey: ["paginated-runs"] })

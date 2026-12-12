@@ -64,7 +64,7 @@ function renderAlert(verdict: Verdict, overview = false): string {
     },
   );
   return renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive />, {
-    overview,
+    spanning: overview,
     queryClient,
     spaceId: SPACE_ID,
   });
@@ -99,7 +99,7 @@ describe("the banner of an agent that runs", () => {
   it("draws nothing, keeping its mount for the question « Activer » opened", () => {
     const queryClient = memberSpaceClient([testSpace(SPACE_ID, ["agents:read"])]);
     const html = renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive={false} />, {
-      overview: false,
+      spanning: false,
       queryClient,
       spaceId: SPACE_ID,
     });

@@ -30,8 +30,8 @@ export function packageOfPage(
 /**
  * The one choice of a page's space among its `eligible` spaces: the space `picked` on the page,
  * else `preferred`, else the reader's own personal space; `null` when none is eligible. The read
- * space (`packageReadSpaceId`: `preferred` is the package's home) and the acting space
- * (`usePageSpace`: `preferred` is that read space) both make it.
+ * space (`packageReadSpaceId`: `preferred` is the package's home) and the space a page's actions
+ * act in (`usePageSpace`: `preferred` is that read space) both make it.
  */
 export function pageSpaceId(
   eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],

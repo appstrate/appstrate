@@ -33,6 +33,7 @@ import {
   launchFlight,
   launchRefusal,
   retryLaunch,
+  runAgentRequest,
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
@@ -42,13 +43,18 @@ import { useCurrentSpaceId, useStudioPath } from "./use-scope";
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
 
-/** Persists the editor layer of input resolution; both members are FULL replacements (an omitted key is cleared), so always send the pair. */
+/**
+ * Persists the editor layer of input resolution, in the page's space; both members are FULL
+ * replacements (an omitted key is cleared), so always send the pair.
+ */
 export function useSaveInputSettings(packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (settings: { values: Record<string, unknown>; locked_fields: string[] }) => {
       const { data } = await client.PUT("/api/agents/{scope}/{name}/input-settings", {
         params: { path: splitPackageRef(packageId) },
+        ...spaceHeader(spaceId),
         body: settings,
       });
       return data!;
@@ -60,45 +66,16 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
-/** Launches `packageId` in `spaceId`; without one, in the space the request scope names. */
-function useRunAgent(packageId: string, spaceId?: string | null) {
+/** Launches `packageId` in the space each launch names (`runAgentRequest`). */
+function useRunAgent(packageId: string) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
-    mutationFn: async (launch: RunLaunch) => {
-      const {
-        input,
-        rerun_from,
-        version,
-        connectionOverrides,
-        modelId,
-        proxyId,
-        generation,
-        dependencyOverrides,
-      } = launch;
-      const { data } = await client.POST("/api/agents/{scope}/{name}/run", {
-        params: {
-          path: splitPackageRef(packageId),
-          // Pass-through, NO default: omitted `version` means the server's default (`published`);
-          // "run the working copy" is `version: "draft"` at the call site, never inferred here.
-          query: { version },
-        },
-        ...spaceHeader(spaceId),
-        body: {
-          // The spec types free-form input as `Record<string, never>`; the server validates it.
-          ...(input !== undefined ? { input: input as Record<string, never> } : {}),
-          ...(rerun_from !== undefined ? { rerun_from } : {}),
-          ...(connectionOverrides !== undefined
-            ? { connection_overrides: connectionOverrides }
-            : {}),
-          ...(modelId !== undefined ? { modelId } : {}),
-          ...(generation !== undefined ? { generation } : {}),
-          ...(proxyId !== undefined ? { proxyId } : {}),
-          ...(dependencyOverrides !== undefined
-            ? { dependency_overrides: dependencyOverrides }
-            : {}),
-        },
-      });
+    mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
+      const { data } = await client.POST(
+        "/api/agents/{scope}/{name}/run",
+        runAgentRequest(packageId, launch, spaceId),
+      );
       return data!;
     },
     onSuccess: (data) => {
@@ -110,37 +87,54 @@ function useRunAgent(packageId: string, spaceId?: string | null) {
 }
 
 /**
- * The one way the SPA launches a run. A `409 missing_integration_connection` is a question: the
- * launcher keeps the refused launch and errors for `RunLaunchRecovery`, and `retry` replays it
- * without its own connection pick for the refused integrations (`retryLaunch`).
+ * The one way the SPA launches a run, each launch in the space it names (`spaceId`: the run's,
+ * the one an action acts in). A `409 missing_integration_connection` is a question: the launcher
+ * keeps the refused launch, its space and errors for `RunLaunchRecovery`, and `retry` replays it
+ * there without its own connection pick for the refused integrations (`retryLaunch`).
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-export function useRunLauncher(packageId: string, spaceId?: string | null) {
-  const runAgent = useRunAgent(packageId, spaceId);
+export function useRunLauncher(packageId: string) {
+  const runAgent = useRunAgent(packageId);
   const studio = useStudioPath();
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
-    (LaunchRefusal & { attempt: number; beforeLaunch: boolean; resumes: boolean }) | null
+    | (LaunchRefusal & {
+        attempt: number;
+        beforeLaunch: boolean;
+        resumes: boolean;
+        /** The space the refused launch was sent to, where its recovery connects. */
+        spaceId: string | null;
+      })
+    | null
   >(null);
-  const replay = useRef<RunLaunch>({});
+  const replay = useRef<{ launch: RunLaunch; spaceId: string | null }>({
+    launch: {},
+    spaceId: null,
+  });
   const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
 
-  const raise = (refused: LaunchRefusal, beforeLaunch: boolean, resumes = false) =>
+  const raise = (
+    refused: LaunchRefusal,
+    spaceId: string | null,
+    beforeLaunch: boolean,
+    resumes = false,
+  ) =>
     setRefusal((previous) => ({
       ...refused,
+      spaceId,
       beforeLaunch,
       resumes,
       attempt: (previous?.attempt ?? 0) + 1,
     }));
 
-  const send = (launch: RunLaunch) => {
+  const send = (launch: RunLaunch, spaceId: string | null) => {
     flight.run(
       () =>
-        runAgent.mutateAsync(launch).then((run) => {
+        runAgent.mutateAsync({ launch, spaceId }).then((run) => {
           navigate(studio(runRest(packageId, run.id)));
         }),
       {
@@ -149,8 +143,8 @@ export function useRunLauncher(packageId: string, spaceId?: string | null) {
         onError: (err) => {
           const refused = launchRefusal(err);
           if (!refused) return;
-          raise(refused, false);
-          replay.current = retryLaunch(launch, refused.errors);
+          raise(refused, spaceId, false);
+          replay.current = { launch: retryLaunch(launch, refused.errors), spaceId };
         },
       },
     );
@@ -162,19 +156,19 @@ export function useRunLauncher(packageId: string, spaceId?: string | null) {
     /** The answer to the pending question is a step before the launch (the input form), not the launch. */
     resumes: refusal?.resumes ?? false,
     launch: send,
-    ask: (known: LaunchRefusal, next: RunLaunch | (() => void)) => {
+    ask: (known: LaunchRefusal, next: RunLaunch | (() => void), spaceId: string | null) => {
       if (typeof next === "function") {
         resume.current = next;
       } else {
         resume.current = null;
-        replay.current = retryLaunch(next, known.errors);
+        replay.current = { launch: retryLaunch(next, known.errors), spaceId };
       }
-      raise(known, true, typeof next === "function");
+      raise(known, spaceId, true, typeof next === "function");
     },
     retry: () => {
       const next = resume.current;
       if (!next) {
-        send(replay.current);
+        send(replay.current.launch, replay.current.spaceId);
         return;
       }
       resume.current = null;
@@ -219,9 +213,13 @@ export function refreshPackageLists(qc: QueryClient, type?: string) {
   void invalidateLibraries(qc);
 }
 
-/** `meta`: the import modal answers a refusal itself (overwrite and integrity prompts). */
+/**
+ * `meta`: the import modal answers a refusal itself (overwrite and integrity prompts). Into the
+ * space each import names, else the page's.
+ */
 export function useImportPackage(meta?: MutationMeta) {
   const qc = useQueryClient();
+  const pageSpaceId = useCurrentSpaceId();
   return useMutation({
     meta,
     mutationFn: async ({
@@ -244,7 +242,7 @@ export function useImportPackage(meta?: MutationMeta) {
       if (file.name.toLowerCase().endsWith(".afps-bundle")) {
         const { data } = await client.POST("/api/packages/import-bundle", {
           params: { query: { type } },
-          ...spaceHeader(spaceId),
+          ...spaceHeader(spaceId ?? pageSpaceId),
           // Multipart gap: the generated body types the binary part as `string`; FormData passes through the serializer.
           body: { file },
           bodySerializer: () => fd,
@@ -258,7 +256,7 @@ export function useImportPackage(meta?: MutationMeta) {
       }
       const { data } = await client.POST("/api/packages/import", {
         params: { query: { force: force || undefined, type } },
-        ...spaceHeader(spaceId),
+        ...spaceHeader(spaceId ?? pageSpaceId),
         // Multipart gap — see above.
         body: { file },
         bodySerializer: () => fd,
@@ -269,8 +267,10 @@ export function useImportPackage(meta?: MutationMeta) {
   });
 }
 
+/** Into the space each import names, else the page's. */
 export function useImportFromGithub() {
   const qc = useQueryClient();
+  const pageSpaceId = useCurrentSpaceId();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async ({
@@ -284,7 +284,7 @@ export function useImportFromGithub() {
     }) => {
       const { data } = await client.POST("/api/packages/import-github", {
         params: { query: { type } },
-        ...spaceHeader(spaceId),
+        ...spaceHeader(spaceId ?? pageSpaceId),
         body: { url },
       });
       return data!;
@@ -343,8 +343,10 @@ type CreatePackageBody<T extends PackageType> = T extends "integration"
   ? { manifest: Record<string, unknown>; content?: string; publish?: false }
   : { manifest: Record<string, unknown>; content: string };
 
+/** Creates a package of `type` in the page's space (the one its dialog was opened in). */
 export function useCreatePackage<T extends PackageType>(type: T) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async (
@@ -354,6 +356,7 @@ export function useCreatePackage<T extends PackageType>(type: T) {
         case "agent": {
           const agentBody = body as CreatePackageBody<"agent">;
           const { data } = await client.POST("/api/packages/agents", {
+            ...spaceHeader(spaceId),
             // Assert only the manifest across the dynamic-object → strict `AgentManifest` boundary; the server validates it.
             body: {
               ...agentBody,
@@ -364,12 +367,16 @@ export function useCreatePackage<T extends PackageType>(type: T) {
         }
         case "skill": {
           const { data } = await client.POST("/api/packages/skills", {
+            ...spaceHeader(spaceId),
             body: body as CreatePackageBody<"skill">,
           });
           return data!;
         }
         case "integration": {
-          const { data } = await client.POST("/api/packages/integrations", { body });
+          const { data } = await client.POST("/api/packages/integrations", {
+            ...spaceHeader(spaceId),
+            body,
+          });
           return data!;
         }
       }

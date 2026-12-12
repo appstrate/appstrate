@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-que
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client, type components } from "../api/client";
 import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
 import { spaceHeader } from "../lib/scoping-headers";

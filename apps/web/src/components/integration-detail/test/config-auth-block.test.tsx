@@ -102,7 +102,7 @@ describe("an OAuth auth's clients in « Tous les espaces »", () => {
         status={{ auth_key: "primary", type: "oauth2" } as IntegrationAuthStatus}
         authDecl={{ type: "oauth2" } as IntegrationManifestAuth}
       />,
-      { overview, queryClient },
+      { spanning: overview, queryClient },
     );
     const reads = queryClient
       .getQueryCache()

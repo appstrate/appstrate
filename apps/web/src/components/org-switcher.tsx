@@ -21,7 +21,7 @@ import { spaceRoleLabel } from "../hooks/use-roles";
 import { spaceLabel } from "../lib/space-label";
 import { orgTile, spaceTile } from "../lib/identity-tile-props";
 import { matchesSearch } from "../lib/strings";
-import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space";
+import { useSpaceSwitcher } from "../hooks/use-current-space";
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { useCanCreateOrg } from "../hooks/use-auth";
 import {
@@ -33,7 +33,7 @@ import { useViewer } from "../hooks/use-viewer";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useContextNames } from "../hooks/use-context-names";
 import { ALL_SPACES, isSpaceId, orgPath, studioPath } from "../lib/addresses";
-import { useOrgPath } from "../hooks/use-scope";
+import { useOrgPath, useCurrentSpaceId } from "../hooks/use-scope";
 import { isSpaceEnterable, overviewOffered } from "../lib/space-lists";
 import { Command, CommandInput } from "@appstrate/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";

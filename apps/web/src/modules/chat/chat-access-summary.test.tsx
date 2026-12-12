@@ -126,7 +126,7 @@ function summary(options: {
     <ChatAccessSummary conversation={"conversation" in options ? options.conversation : null} />,
     {
       queryClient: qc,
-      overview: options.overview ?? false,
+      spanning: options.overview ?? false,
       orgId: ORG_ID,
       spaceId: SPACE_ID,
       userId: "u_chat",

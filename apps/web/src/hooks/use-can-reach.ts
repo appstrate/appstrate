@@ -8,8 +8,14 @@ import { useSpansSpaces } from "./use-spans-spaces";
 import { useSpaces, useSpacesByOrg } from "./use-spaces";
 import { useOrg } from "./use-org";
 import { useViewer } from "./use-viewer";
-import { useCurrentSpaceId, useSpaceLink } from "./use-current-space";
-import { useAddress, useChatPath, useStudioPath, useStudioScope } from "./use-scope";
+import { useSpaceLink } from "./use-current-space";
+import {
+  useAddress,
+  useChatPath,
+  useStudioPath,
+  useStudioScope,
+  useCurrentSpaceId,
+} from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
 import { ALL_SPACES, isSpaceId, readAddress, studioPath, type StudioRest } from "../lib/addresses";

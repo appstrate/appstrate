@@ -21,7 +21,7 @@ import { usePackageFork } from "./use-package-fork";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction } from "../space-deed";
 import { useStudioPath } from "../../hooks/use-scope";
-import { packageListRest } from "../../lib/addresses";
+import { isSpaceId, packageListRest } from "../../lib/addresses";
 
 /**
  * What the menu reads off the detail response: the home verdicts gating each act, and the facts
@@ -97,7 +97,7 @@ export function usePackageActions({
   const canExport = readers.offered && !!downloadVersion && !!onDownload;
   const bundleReaders = useSpacesFor({ permission: "agents:read" }, detail?.space_ids);
   // A run resolves an integration's published version in a space where it is active: the agent
-  // using it is created in one of those that grants writing agents.
+  // using it is created in one of those that grants writing agents, its index opened there.
   const useInAgent = useSpaceAction({ permission: "agents:write" }, detail?.space_ids);
   // An agent with runs in flight in any space is not deleted.
   const inFlight = useAgentRunsInFlightAcross(packageId, { enabled: type === "agent" });
@@ -107,8 +107,13 @@ export function usePackageActions({
   const usedBy = row?.used_by_agents ?? 0;
 
   const useInAgentEntry = deedEntry(
-    deedOfAction(useInAgent, () =>
-      navigate(agentCreationWithIntegrationPath(studio(packageListRest("agent")), packageId)),
+    deedOfAction(useInAgent, (spaceId) =>
+      navigate(
+        agentCreationWithIntegrationPath(
+          studio(packageListRest("agent"), isSpaceId(spaceId) ? spaceId : undefined),
+          packageId,
+        ),
+      ),
     ),
   );
   const forkEntry = deedEntry(fork.deed);

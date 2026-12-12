@@ -24,7 +24,7 @@ import createFetchClient, { type Middleware } from "openapi-fetch";
 import createReactQueryClient from "openapi-react-query";
 import type { components, paths } from "./schema";
 import { ApiError } from "./errors";
-import { addressScopingHeaders, applyScopingHeaders } from "../lib/scoping-headers";
+import { applyScopingHeaders, buildScopingHeaders } from "../lib/scoping-headers";
 import { noteViewAsRefusal } from "../lib/view-as-refusal";
 import { noteStaleAuthority } from "../lib/stale-authority";
 
@@ -80,7 +80,7 @@ function encodeSegment(segment: string): string {
 
 const orgContext: Middleware = {
   onRequest({ request }) {
-    applyScopingHeaders(request.headers, addressScopingHeaders(request.method));
+    applyScopingHeaders(request.headers, buildScopingHeaders());
     return request;
   },
 };
@@ -145,7 +145,7 @@ const problemDetailErrors: Middleware = {
  */
 export async function fetchOrThrow(path: string, init?: RequestInit): Promise<Response> {
   const request = new Request(path, { credentials: "include", ...init });
-  applyScopingHeaders(request.headers, addressScopingHeaders(request.method));
+  applyScopingHeaders(request.headers, buildScopingHeaders());
   return rejectProblem(request, await fetch(request));
 }
 

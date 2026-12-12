@@ -17,11 +17,10 @@ import { useUnreadCount, useMarkAllRead, useNotifications } from "../hooks/use-n
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useAgents } from "../hooks/use-packages";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useSpaces } from "../hooks/use-spaces";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
 import { ALL_SPACES, isSpaceId, type StudioScope } from "../lib/addresses";
-import { useOrgSlug } from "../hooks/use-scope";
+import { useOrgSlug, useCurrentSpaceId } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { SpaceNameOf } from "./space-name";
 

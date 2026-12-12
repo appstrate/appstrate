@@ -64,8 +64,7 @@ import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useStudioPath } from "../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
 import { isSpaceId } from "../lib/addresses";
 import {
   CONFIGURATION_TAB,
@@ -337,7 +336,7 @@ export function IntegrationDetailPage() {
     void navigate({ search: params.toString(), hash: "connections" });
   };
   const canReach = useCanReach();
-  // The wizard creates in one space: the acting one under « Tous les espaces ».
+  // The wizard creates in one space: the page's under « Tous les espaces ».
   const studio = useStudioPath();
   const wizardAddress = studio(
     "integrations/new/mcp",

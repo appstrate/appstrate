@@ -124,7 +124,7 @@ function seededReads(opts: SectionReads): QueryClient {
 function renderInSpace(node: ReactElement, opts: SectionReads): string {
   return renderAtSpace(node, {
     queryClient: seededReads(opts),
-    overview: false,
+    spanning: false,
     spaceId: SPACE,
     rest: "integrations",
   });

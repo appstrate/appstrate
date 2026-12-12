@@ -17,11 +17,11 @@ import { RunLaunchRecovery } from "./run-launch-recovery";
 import { useRunLauncher } from "../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packages";
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
-import { useActingHold, useSpacesFor, type ActingLease } from "../hooks/use-space-action";
+import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { currentRequestScope } from "../lib/request-scope";
+import { ReadSpaceProvider } from "../hooks/read-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -100,13 +100,8 @@ export function RunAgentButton({
   const elsewhere = spaceIds.length > 0 && !spaceIds.includes(workingSpaceId ?? "");
   const launcher = useRunLauncher(packageId);
   const [inputOpen, setInputOpen] = useState(false);
-  // Reading the target's detail before the launch: part of the action's flow.
-  const [starting, setStarting] = useState(false);
-  // The space the action entered stays the write target until its flow ends: the input form, the
-  // launch, its recovery (a connection made there is made in that space).
-  const acting = useActingHold(
-    starting || inputOpen || launcher.isPending || launcher.refusal !== null,
-  );
+  // The space the last click acts in: its input form and its launch name it.
+  const [target, setTarget] = useState<string | null>(null);
 
   // Skip the fetch when the parent already provided the detail (detail page
   // case). Otherwise a click fetches on demand in `handleClick`: list pages
@@ -124,14 +119,17 @@ export function RunAgentButton({
   // else — see `defaultRunVersion`.
   const runVersion = version ?? defaultRunVersion(detail?.home_writable);
 
-  /** Start the run: the input modal when the agent declares input, else fire directly. */
-  const startRun = (agentDetail: AgentDetail, refused: LaunchRefusal | null = null) => {
+  /** Start the run in `spaceId`: the input modal when the agent declares input, else fire directly. */
+  const startRun = (
+    agentDetail: AgentDetail,
+    spaceId: string,
+    refused: LaunchRefusal | null = null,
+  ) => {
     // The deferred-fetch path reaches here with a detail the disabled state
     // never saw (list pages render this button without one). Same verdict,
     // said the same way, rather than a 404 toast that names no cause.
     if (isNeverPublishedForReader(agentDetail)) {
       toast.error(t("detail.titleNeverPublished"));
-      acting.release();
       return;
     }
     const plain = !agentHasInput(agentDetail);
@@ -139,11 +137,11 @@ export function RunAgentButton({
     // The held verdict is raised only where the dialog can act on it. Otherwise the launch goes
     // out, so the server answers with a fresh verdict and its 409 opens the same dialog.
     if (refused && recoverableInDialog(refused.errors)) {
-      launcher.ask(refused, plain ? launch : () => setInputOpen(true));
+      launcher.ask(refused, plain ? launch : () => setInputOpen(true), spaceId);
       return;
     }
     if (plain) {
-      launcher.launch(launch);
+      launcher.launch(launch, spaceId);
       return;
     }
     setInputOpen(true);
@@ -153,29 +151,28 @@ export function RunAgentButton({
     e.preventDefault();
     e.stopPropagation();
 
-    // Runs in the space the action entered: the requests `start` sends read it when they leave.
+    // Runs in the space the action acts in: every request `start` sends names it.
     if (!own) runAction.run(start);
     else if (ownSpaces.length === 1) runAction.runIn(ownSpaces[0]!.id, start);
   };
 
-  const start = (lease: ActingLease) => {
-    acting.hold(lease);
-    const target = currentRequestScope("write").spaceId;
-    const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId: target }, packageId);
-    // The target's own: the one held when it is the working space, else the one read on entering it.
+  const start = (spaceId: string) => {
+    setTarget(spaceId);
+    const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId }, packageId);
+    // The target's own: the one held when it is the working space, else the one read for it.
     const known =
-      target === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
+      spaceId === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
     if (known) {
-      // The known verdict was read in the working space: a click entering another asks the launch.
-      startRun(known, target === workingSpaceId ? knownRefusal : null);
+      // The known verdict was read in the working space: a click acting in another asks the launch.
+      startRun(known, spaceId, spaceId === workingSpaceId ? knownRefusal : null);
       return;
     }
     // Deferred fetch, on the key the detail query reads in the target space — `isFetching`
     // drives the pending spinner meanwhile.
-    setStarting(true);
-    qc.fetchQuery(inTarget)
-      .then(startRun, () => toast.error(t("error.generic", { ns: "common" })))
-      .finally(() => setStarting(false));
+    qc.fetchQuery(inTarget).then(
+      (fetched) => startRun(fetched, spaceId),
+      () => toast.error(t("error.generic", { ns: "common" })),
+    );
   };
 
   const runLabel = t("detail.run");
@@ -259,13 +256,15 @@ export function RunAgentButton({
       )}
 
       {detail && (
-        <RunModal
-          open={inputShown}
-          onClose={() => setInputOpen(false)}
-          agent={detail}
-          onSubmit={(input) => launcher.launch({ input, version: runVersion })}
-          isPending={launcher.isPending}
-        />
+        <ReadSpaceProvider spaceId={target ?? workingSpaceId}>
+          <RunModal
+            open={inputShown}
+            onClose={() => setInputOpen(false)}
+            agent={detail}
+            onSubmit={(input) => launcher.launch({ input, version: runVersion }, target)}
+            isPending={launcher.isPending}
+          />
+        </ReadSpaceProvider>
       )}
 
       <RunLaunchRecovery

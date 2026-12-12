@@ -263,13 +263,9 @@ describe("the sheet's home addressing", () => {
     expect(html).toContain("space:spc_b");
   });
 
-  it("sends no space on a read, and the space acted in on a write", () => {
+  it("names no space from its address: a request carries the one its call names", () => {
     const path = `/o/acme/packages/${AGENT_ID}`;
-    const resolve = () => "org_1";
-    expect(scopeOfAddress(path, "read", resolve, () => "spc_a").spaceId).toBeNull();
-    expect(scopeOfAddress(path, "write", resolve, () => "spc_a").spaceId).toBe("spc_a");
-    // Before the sheet sets its read space as the acting one, a write names none.
-    expect(scopeOfAddress(path, "write", resolve, () => null).spaceId).toBeNull();
+    expect(scopeOfAddress(path, () => "org_1")).toEqual({ orgId: "org_1", spaceId: null });
   });
 });
 

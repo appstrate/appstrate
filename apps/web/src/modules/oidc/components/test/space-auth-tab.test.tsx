@@ -96,7 +96,7 @@ function renderSections(rows: {
   }
   const [lead, ...sections] = renderInSpace(<SpaceAuthTab />, {
     queryClient,
-    overview: false,
+    spanning: false,
     orgId: ORG_ID,
     spaceId: SPACE_ID,
     rest: "settings/end-users/sign-in-methods",

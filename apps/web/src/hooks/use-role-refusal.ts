@@ -12,7 +12,7 @@ import {
 } from "../lib/role-refusal";
 import { spaceLabel } from "../lib/space-label";
 import { useAppConfig } from "./use-app-config";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { useOrg } from "./use-org";
 import { useSpansSpaces } from "./use-spans-spaces";
 import type { usePageSpace } from "./use-page-space";

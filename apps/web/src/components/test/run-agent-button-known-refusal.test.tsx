@@ -54,7 +54,7 @@ function clickHandler(knownRefusal?: LaunchRefusal | null): () => void {
   }
   renderInSpace(<Probe />, {
     queryClient: memberSpaceClient([testSpace("spc_a", ["agents:run"])]),
-    overview: false,
+    spanning: false,
   });
   expect(onClick).toBeDefined();
   return () => onClick!({ preventDefault() {}, stopPropagation() {} });

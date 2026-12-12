@@ -55,7 +55,15 @@ afterEach(() => {
   for (const s of stubs) s.mockRestore();
 });
 
-type Sent = Array<[string, { body: { input?: unknown; connection_overrides?: unknown } }]>;
+type Sent = Array<
+  [
+    string,
+    {
+      body: { input?: unknown; connection_overrides?: unknown };
+      headers?: Record<string, string>;
+    },
+  ]
+>;
 
 /** The body of each launch request, in order. */
 const sentBodies = () => (post.mock.calls as unknown as Sent).map(([, init]) => init.body);
@@ -71,7 +79,7 @@ describe("useRunLauncher — replaying a refused launch", () => {
     const launch = launcher();
 
     const picks = { [CRM]: ["c_out"], [MAIL]: ["c_m"], [DRIVE]: ["c_d"] };
-    launch.launch({ input: { prompt: "bonjour" }, connectionOverrides: picks });
+    launch.launch({ input: { prompt: "bonjour" }, connectionOverrides: picks }, "spc_b");
     await settled();
     launch.retry();
     await settled();
@@ -88,6 +96,9 @@ describe("useRunLauncher — replaying a refused launch", () => {
     // The input typed in the run modal rides every replay.
     const input = { prompt: "bonjour" };
     expect(sentBodies().map((body) => body.input)).toEqual([input, input, input]);
+    // Every replay names the space the launch was made in.
+    const spaces = (post.mock.calls as unknown as Sent).map(([, init]) => init.headers);
+    expect(spaces).toEqual(Array(3).fill({ "X-Space-Id": "spc_b" }));
   });
 
   it("drops every pick a refusal names, sending no empty map", async () => {
@@ -95,7 +106,7 @@ describe("useRunLauncher — replaying a refused launch", () => {
       .mockRejectedValueOnce(refusal(CRM, "override_connection_unavailable"))
       .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
     const launch = launcher();
-    launch.launch({ connectionOverrides: { [CRM]: ["c_gone"] } });
+    launch.launch({ connectionOverrides: { [CRM]: ["c_gone"] } }, "spc_b");
     await settled();
     launch.retry();
     await settled();
@@ -112,7 +123,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
   it("posts nothing until the question is answered, then sends the launch once", async () => {
     post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
     const launch = launcher();
-    launch.ask(known, { version: "draft" });
+    launch.ask(known, { version: "draft" }, "spc_b");
     await settled();
     expect(post).not.toHaveBeenCalled();
 
@@ -126,7 +137,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
       .mockRejectedValueOnce(refusal(CRM, "override_outranked"))
       .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
     const launch = launcher();
-    launch.ask(known, { connectionOverrides: { [CRM]: ["c_out"], [MAIL]: ["c_m"] } });
+    launch.ask(known, { connectionOverrides: { [CRM]: ["c_out"], [MAIL]: ["c_m"] } }, "spc_b");
     launch.retry();
     await settled();
     launch.retry();
@@ -138,7 +149,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
   it("carries on with the step before the launch (the input form) instead of posting", async () => {
     const launch = launcher();
     let resumed = 0;
-    launch.ask(known, () => resumed++);
+    launch.ask(known, () => resumed++, "spc_b");
     launch.retry();
     await settled();
     expect(resumed).toBe(1);
@@ -154,7 +165,7 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     post.mockResolvedValue({ data: { id: "run_1", warnings: [] } });
     const launch = launcher();
     let resumed = 0;
-    launch.ask(known, () => resumed++);
+    launch.ask(known, () => resumed++, "spc_b");
     launch.dismiss();
     launch.retry();
     await settled();

@@ -9,7 +9,8 @@ import { accountPath } from "./addresses";
  * SECURITY: accept only same-origin relative paths (open-redirect guard for a `returnTo`
  * that may come from an attacker-controlled email). Rejects protocol-relative and
  * absolute-scheme values, including the backslash bypass (`/\evil.com`) that browsers
- * normalize to `//evil.com`; mirrors the OIDC redirect sanitizer. Malformed falls through to `/`.
+ * normalize to `//evil.com`. The one guard of the SPA's post-sign-in redirects: the built-in
+ * screens' and the OIDC callback's (`decodeStateRedirect`). Malformed falls through to `/`.
  */
 export function sanitizeReturnTo(raw: string | null | undefined): string | undefined {
   if (!raw || !raw.startsWith("/")) return undefined;

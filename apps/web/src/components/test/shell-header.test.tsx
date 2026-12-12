@@ -78,7 +78,7 @@ function render({
         <ShellHeader />
       </ShellFrameProvider>
     </SidebarProvider>,
-    { queryClient, overview: false },
+    { queryClient, spanning: false },
   );
 }
 

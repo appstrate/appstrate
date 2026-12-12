@@ -71,7 +71,7 @@ const sidebar = (overview: boolean, workingReads = false, orgReads = workingRead
     <SidebarProvider>
       <AppSidebar product="studio" />
     </SidebarProvider>,
-    { overview, readSpace: false, queryClient },
+    { spanning: overview, readSpace: false, queryClient },
   );
 };
 
@@ -114,7 +114,7 @@ describe("the sidebar of a role without the Studio", () => {
         <AppSidebar product="chat" />
       </SidebarProvider>,
       {
-        overview: false,
+        spanning: false,
         queryClient: memberSpaceClient([
           testSpace("spc_a", ["chat:read", "spaces:read"], "Atelier", { studio: false }),
         ]),
@@ -130,7 +130,7 @@ describe("the drawer's head", () => {
       <SidebarProvider>
         <AppSidebar product={product} />
       </SidebarProvider>,
-      { overview: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
+      { spanning: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
     );
 
   it("closes from its own corner in every product, the drawer being the whole screen on a phone", () => {
@@ -169,7 +169,7 @@ describe("the drawer's footer", () => {
       <SidebarProvider>
         <AppSidebar product={product} />
       </SidebarProvider>,
-      { overview: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
+      { spanning: false, queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read"])]) },
     );
 
   it("carries the same Settings entry in the chat as in Studio, on every format", () => {
@@ -189,7 +189,7 @@ describe("the space's settings group", () => {
         <AppSidebar product={product} />
       </SidebarProvider>,
       {
-        overview: false,
+        spanning: false,
         queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read", "space-settings:write"])]),
       },
     );

@@ -34,7 +34,7 @@ function renderTable(headerAction?: React.ReactNode) {
       headerAction={headerAction}
     />,
     {
-      overview: false,
+      spanning: false,
       queryClient: memberSpaceClient([testSpace("spc_a", ["integrations:read"])]),
     },
   );

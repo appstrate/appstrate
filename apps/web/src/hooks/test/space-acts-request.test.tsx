@@ -2,8 +2,9 @@
 
 /**
  * An act from « Tous les espaces » runs in the space it names. Entering a space reads the agent
- * FROM that space before the switch (its `X-Space-Id`), never from the hidden working one; the
- * deletions carry the chosen or the row's space; the spanning reads ask the organization's doors.
+ * FROM that space before acting (its `X-Space-Id`), never from the hidden working one, and hands
+ * the act that space; the deletions carry the chosen or the row's space; the spanning reads ask the
+ * organization's doors. No write leans on a space held anywhere but its own request.
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
@@ -18,7 +19,6 @@ installSpaStorage({ location: { pathname: PAGE } });
 const { client } = await import("../../api/client.ts");
 const { packageRest, runRest, studioPath } = await import("../../lib/addresses.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { actingSpaceOf, setActingSpace } = await import("../../stores/scope-memory-store.ts");
 const { learnOrgSlugs } = await import("../../lib/request-scope.ts");
 const { useAgentSpaceAction } = await import("../use-agent-run-space.ts");
 const { packageDetailQueryOptions, useDeletePackage, useForkPackage, usePackageVersions } =
@@ -31,6 +31,12 @@ const { useIntegrationDetail } = await import("../use-integrations.ts");
 const { useImportPackage, useImportFromGithub } = await import("../use-mutations.ts");
 const { fetchSchedules } = await import("../use-schedules.ts");
 const { useRowSpaceGrants } = await import("../use-permissions.ts");
+const { useSetAgentProxy } = await import("../use-proxies.ts");
+const { useSetAgentRunSize } = await import("../use-run-size.ts");
+const { useSetAgentModel } = await import("../use-models.ts");
+const { useCreateApiKey } = await import("../use-api-keys.ts");
+const { useUpsertMemberIntegrationPin } = await import("../use-member-integration-pins.ts");
+const { useUpdateWebhook } = await import("../../modules/webhooks/hooks/use-webhooks.ts");
 
 const PACKAGE_ID = "@acme/reporter";
 
@@ -53,16 +59,14 @@ let stubs: { mockRestore: () => void }[] = [];
 afterEach(() => {
   for (const stub of stubs) stub.mockRestore();
   stubs = [];
-  setActingSpace("org_1", "spc_a");
 });
 
 /** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded and `picked` the page's space. */
 function renderInMode(node: React.ReactElement, picked = "spc_b"): QueryClient {
   learnOrgSlugs([{ id: "org_1", slug: "acme" }]);
-  setActingSpace("org_1", "spc_a");
   const qc = memberSpaceClient(SPACES);
   renderInSpace(node, {
-    overview: true,
+    spanning: true,
     queryClient: qc,
     pageSpace: { pathname: PAGE, spaceId: picked },
   });
@@ -102,8 +106,8 @@ describe("entering a space to act there", () => {
     let actedIn: string | null = null;
     expect(action.current!.ready).toBe(true);
 
-    action.current!.run(() => {
-      actedIn = actingSpaceOf("org_1");
+    action.current!.run((spaceId) => {
+      actedIn = spaceId;
       entered = qc.getQueryData(
         packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_c" }, PACKAGE_ID)
           .queryKey,
@@ -116,8 +120,6 @@ describe("entering a space to act there", () => {
     expect(path).toBe("/api/packages/agents/{scope}/{name}");
     expect(init.headers?.["X-Space-Id"]).toBe("spc_c");
     expect(actedIn as string | null).toBe("spc_c");
-    // An act that keeps nothing settles when it returns: the target it ran in is not kept.
-    expect(actingSpaceOf("org_1")).toBe("spc_a");
     expect((entered as { id?: string } | undefined)?.id).toBe(PACKAGE_ID);
   });
 
@@ -129,7 +131,6 @@ describe("entering a space to act there", () => {
     action.current!.run(() => (ran = true));
     await Bun.sleep(5);
     expect(ran).toBe(false);
-    expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 
   it("offers nothing across spaces for an agent active in none of the reader's spaces", () => {
@@ -263,7 +264,6 @@ describe("resources opened from a spanning list", () => {
       expect(query?.queryKey[2]).toMatchObject({ params: { header: { "X-Space-Id": "spc_b" } } });
       expect(query?.options).toMatchObject({ enabled: true });
     }
-    expect(actingSpaceOf("org_1")).toBe("spc_a");
   });
 
   it("refreshes a previously opened catalogue after making and deleting a copy", async () => {
@@ -317,6 +317,46 @@ describe("resources opened from a spanning list", () => {
     for (const [, init] of calls) {
       expect(init).toMatchObject({ headers: { "X-Space-Id": "spc_b" } });
     }
-    expect(actingSpaceOf("org_1")).toBe("spc_a");
+  });
+});
+
+describe("the writes of a page reading one space name it", () => {
+  const sent: { method: string; path: string; space: string | undefined }[] = [];
+  beforeEach(() => {
+    sent.length = 0;
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"] as const) {
+      stubs.push(
+        spyOn(client, method).mockImplementation((async (path: string, init?: unknown) => {
+          const headers = (init as { headers?: Record<string, string> } | undefined)?.headers;
+          sent.push({ method, path, space: headers?.["X-Space-Id"] });
+          return { data: { schedules_disabled_count: 0 } };
+        }) as never),
+      );
+    }
+  });
+
+  it("sends the page's space with every write, the address naming none", async () => {
+    const hooks = capture(() => ({
+      proxy: useSetAgentProxy(PACKAGE_ID),
+      runSize: useSetAgentRunSize(PACKAGE_ID),
+      model: useSetAgentModel(PACKAGE_ID),
+      apiKey: useCreateApiKey(),
+      pin: useUpsertMemberIntegrationPin(),
+      webhook: useUpdateWebhook(),
+    }));
+    // « Tous les espaces », on the page of a resource read in Atelier.
+    renderInMode(<hooks.Probe />);
+    const h = hooks.current!;
+    await h.proxy.mutateAsync(null);
+    await h.runSize.mutateAsync(null);
+    await h.model.mutateAsync(null);
+    await h.apiKey.mutateAsync({ body: { name: "k", scopes: [] } });
+    await h.pin.mutateAsync({
+      agentPackageId: PACKAGE_ID,
+      integrationId: "@acme/i",
+      connectionIds: [],
+    });
+    await h.webhook.mutateAsync({ params: { path: { id: "wh_1" } }, body: {} });
+    expect(sent.map((call) => call.space)).toEqual(Array(6).fill("spc_a"));
   });
 });

@@ -6,9 +6,8 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { buildScopingHeaders } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useStudioSpace } from "../../hooks/use-scope";
+import { useStudioSpace, useCurrentSpaceId } from "../../hooks/use-scope";
 import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
 import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
@@ -24,7 +23,10 @@ function useChatGetHeaders() {
   const viewAs = useViewAsHeader();
   const spaceId = useCurrentSpaceId();
   return useCallback(
-    () => ({ ...buildScopingHeaders(viewAs, spaceId), "X-Chat-Locale": i18n.language }),
+    () => ({
+      ...buildScopingHeaders(viewAs !== null, spaceId),
+      "X-Chat-Locale": i18n.language,
+    }),
     [i18n, viewAs, spaceId],
   );
 }
@@ -51,9 +53,14 @@ function useTransportOver(getHeaders: () => Record<string, string>) {
   );
 }
 
+/** The address's scoping headers, read when a request leaves. */
+function shellHeaders(): Record<string, string> {
+  return buildScopingHeaders();
+}
+
 /** The shell's own transport (nav badge, outside a chat page): scoping headers only, no chat locale. */
 export function useShellChatTransport() {
-  return useTransportOver(buildScopingHeaders);
+  return useTransportOver(shellHeaders);
 }
 
 /** {@link chatTransport} over the page's headers (scoping and chat locale). */

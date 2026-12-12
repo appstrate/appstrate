@@ -4,7 +4,7 @@ import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
 import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId, useLastSpaceId } from "./use-current-space";
+import { useLastSpaceId } from "./use-current-space";
 import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
 import { isSpaceId } from "../lib/addresses";
@@ -34,7 +34,7 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
-import { useAllSpaces, useChatPath } from "./use-scope";
+import { useAllSpaces, useChatPath, useCurrentSpaceId } from "./use-scope";
 
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,

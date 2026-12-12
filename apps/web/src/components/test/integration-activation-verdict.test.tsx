@@ -89,7 +89,7 @@ function cardFor(verdict: "allowed" | "not_shareable" | "forbidden" | null): str
       agentPackageId="@acme/agent"
       empty={null}
     />,
-    { queryClient: qc, overview: false, spaceId: SPACE_ID, rest: "agents" },
+    { queryClient: qc, spanning: false, spaceId: SPACE_ID, rest: "agents" },
   );
 }
 

@@ -17,7 +17,7 @@ import {
   useViewAsStopped,
 } from "../stores/view-as-store";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { roleI18nKey } from "../hooks/use-permissions";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -63,7 +63,7 @@ export function ViewAsBanner() {
   const noSpace = !inPersonaSpace && !!spaces && !spaces.some(isSpaceEnterable);
 
   // The reader stays on the address they are on: leaving clears the persona, nothing else.
-  const exit = () => requestScopeChange(() => void exitViewAs());
+  const exit = () => requestScopeChange(() => exitViewAs());
 
   return (
     <Alert

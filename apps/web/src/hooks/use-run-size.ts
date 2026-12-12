@@ -6,6 +6,8 @@ import { splitPackageRef } from "../lib/package-paths";
 import { useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
+import { useCurrentSpaceId } from "./use-scope";
+import { spaceHeader } from "../lib/scoping-headers";
 
 type RunSizeResponse =
   paths["/api/agents/{scope}/{name}/run-size"]["get"]["responses"][200]["content"]["application/json"];
@@ -25,12 +27,15 @@ export function useAgentRunSize(packageId: string | undefined) {
   );
 }
 
+/** Writes the agent's setting in the page's space. */
 export function useSetAgentRunSize(packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (runSize: RunSize | null) => {
       const { data } = await client.PUT("/api/agents/{scope}/{name}/run-size", {
         params: { path: splitPackageRef(packageId) },
+        ...spaceHeader(spaceId),
         body: { run_size: runSize },
       });
       return data;

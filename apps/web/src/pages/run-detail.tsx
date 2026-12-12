@@ -11,7 +11,6 @@ import { useRun, useRunLogs } from "../hooks/use-runs";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
 import { useRunRealtime, type RunMetricEvent, type RunLogEvent } from "../hooks/use-realtime";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { usePermissions } from "../hooks/use-permissions";
 import { buildLogEntries, buildTurnRows } from "../components/log-utils";
 import { RunModal } from "../components/run-modal";
@@ -52,7 +51,7 @@ import type { JournalOverviewFilter } from "../components/log-viewer";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
-import { useStudioPath } from "../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
 import { packageRest } from "../lib/addresses";
 
 /** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
@@ -152,7 +151,7 @@ function RunDetailBody() {
   }, [status, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A re-run runs where the run ran: its own space (the page's read space under all).
-  const launcher = useRunLauncher(packageId, spaceId);
+  const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const { historicalLogs, structuredOutput, turnRows } = useMemo(() => {
@@ -349,10 +348,13 @@ function RunDetailBody() {
               // The API conceals resolved input from runners: replay that
               // snapshot server-side, keeping its parameters.
               else
-                launcher.launch({
-                  rerun_from: run.id,
-                  version: replayVersion(run.version_ref, agent?.home_writable),
-                });
+                launcher.launch(
+                  {
+                    rerun_from: run.id,
+                    version: replayVersion(run.version_ref, agent?.home_writable),
+                  },
+                  spaceId,
+                );
             }}
             onCancel={() => cancelRun.mutate({ id: runId!, spaceId: run.spaceId })}
           />
@@ -368,10 +370,10 @@ function RunDetailBody() {
             // Re-run the SAME definition the original run executed, as far as
             // this caller may: `version_ref` is "draft" or a concrete semver,
             // and only an author replays a draft (see `replayVersion`).
-            launcher.launch({
-              input,
-              version: replayVersion(run.version_ref, agent.home_writable),
-            });
+            launcher.launch(
+              { input, version: replayVersion(run.version_ref, agent.home_writable) },
+              spaceId,
+            );
           }}
           isPending={launcher.isPending}
           initialInput={(run.input as Record<string, unknown>) ?? undefined}

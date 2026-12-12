@@ -139,7 +139,7 @@ function renderIn(
   const rest = (path.replace(/^\//, "") || "dashboard") as StudioRest;
   const pathname = `/o/acme/s/${overview ? "all" : "spc_a"}/${rest}`;
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
-    overview,
+    spanning: overview,
     // Lists, the dashboard and the shell read in no page space.
     readSpace,
     queryClient,
@@ -183,7 +183,7 @@ describe("the switcher", () => {
         <SidebarProvider>
           <OrgSwitcher />
         </SidebarProvider>,
-        { overview, queryClient, readSpace: false },
+        { spanning: overview, queryClient, readSpace: false },
       );
     };
     expect(pending(true)).toContain('title="Tous les espaces"');

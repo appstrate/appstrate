@@ -218,7 +218,7 @@ function renderSection(
     }),
   );
   return renderInSpace(<AgentConfigurationTab packageId={PACKAGE_ID} section={section} />, {
-    overview,
+    spanning: overview,
     queryClient: qc,
   });
 }

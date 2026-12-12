@@ -22,7 +22,7 @@ const RUN_HREF = `/o/acme/s/spc_a/agents/${PACKAGE_ID}/runs/run_1`;
 const renderList = (queryClient: QueryClient) =>
   renderInSpace(<RunList packageId={PACKAGE_ID} />, {
     queryClient,
-    overview: false,
+    spanning: false,
     rest: `agents/${PACKAGE_ID}`,
   });
 

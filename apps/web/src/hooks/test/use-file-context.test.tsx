@@ -29,7 +29,7 @@ function mountedQuery(
     useFile("file_1", context);
     return null;
   }
-  renderInSpace(<Probe />, { queryClient, overview });
+  renderInSpace(<Probe />, { queryClient, spanning: overview });
   return queryClient.getQueryCache().find({ queryKey: ["get", path], exact: false })!;
 }
 

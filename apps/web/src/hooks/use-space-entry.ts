@@ -27,10 +27,9 @@ export function spaceRead<T, E, K extends QueryKey>(
 
 /**
  * `useSpaceAction` among `spaceIds` where `permission` holds, in the page's space.
- * Entering another space makes `readsIn(spaceId)` from that space first and puts them back once
- * entered (the switch drops the space's caches), so the screen redrawn there, and what the act
- * opens, hold that space's data without waiting. A failed read reports itself and enters nothing.
- * `entering` while it reads.
+ * Acting in a space other than the working one makes `readsIn(spaceId)` from that space first and
+ * puts them on their keys before the act, so what the act opens there holds that space's data
+ * without waiting. A failed read reports itself and acts nothing. `entering` while it reads.
  */
 export function useSpaceEntry(
   permission: string,
@@ -45,9 +44,9 @@ export function useSpaceEntry(
       setEntering(true);
       try {
         const seeds = await Promise.all(readsIn(spaceId).map((read) => read(qc)));
-        return (lease) => {
+        return (target) => {
           for (const seed of seeds) seed();
-          act(lease);
+          act(target);
         };
       } catch (error) {
         toast.error(t("error.generic"));

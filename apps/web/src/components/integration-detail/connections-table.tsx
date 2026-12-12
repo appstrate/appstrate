@@ -11,7 +11,7 @@ import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaces } from "../../hooks/use-spaces";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { connectionOptionLabel } from "../../lib/connection-set";

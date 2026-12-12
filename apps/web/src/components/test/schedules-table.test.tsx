@@ -28,7 +28,7 @@ describe("the schedules table", () => {
         schedules={[schedule("sch_1", "spc_1"), schedule("sch_2", "spc_2")]}
         columns={nameOnly}
       />,
-      { queryClient: new QueryClient(), overview: false, spaceId: "spc_1", rest: "schedules" },
+      { queryClient: new QueryClient(), spanning: false, spaceId: "spc_1", rest: "schedules" },
     );
     expect(html).toContain('href="/o/acme/s/spc_1/schedules/sch_1"');
     expect(html).toContain('href="/o/acme/s/spc_2/schedules/sch_2"');

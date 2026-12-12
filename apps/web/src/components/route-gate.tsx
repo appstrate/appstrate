@@ -12,7 +12,7 @@ import { useRouteVerdict } from "../hooks/use-can-reach";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
 import { useStudioScopeVerdict } from "../hooks/use-current-space";
-import { cacheHoldsOtherOrg, cacheOrgStore, settleCacheOrg } from "../lib/cache-org";
+import { cacheHoldsOtherOrg, cacheOrgStore, enterOrg } from "../lib/cache-org";
 import { acceptsScope, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
 import { EmptyState } from "./page-states";
@@ -90,7 +90,8 @@ export function NotFoundPage() {
  * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
  *
  * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
- * address changed: the layout effect drops another organization's answers before paint. The
+ * address changed: the layout effect (`enterOrg`) drops another organization's answers before
+ * paint, and remembers the organization as the last one opened, where `/` returns. The
  * frames stay mounted across the change (their chrome reads keys carrying the organization); only
  * their pages wait for the cache (`OrgPagesOutlet`).
  */
@@ -99,7 +100,7 @@ export function OrgScopeGate({ pending }: { pending: ReactNode }) {
   const orgId = useCurrentOrgId();
   const queryClient = useQueryClient();
   useLayoutEffect(() => {
-    if (orgId) settleCacheOrg(queryClient, orgId);
+    if (orgId) enterOrg(queryClient, orgId);
   }, [orgId, queryClient]);
   if (orgId) return <Outlet />;
   return loading ? <>{pending}</> : <NotFoundPage />;

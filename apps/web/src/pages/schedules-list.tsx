@@ -8,7 +8,7 @@ import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
-import { useActingHold, useSpaceAction, type ActingLease } from "../hooks/use-space-action";
+import { useSpaceAction } from "../hooks/use-space-action";
 import { PageHeader } from "../components/page-header";
 import {
   EmptyState,
@@ -28,7 +28,6 @@ import { PageActionsMenu } from "../components/page-actions-menu";
 import type { MenuAction } from "../lib/menu-action";
 import { NewScheduleModal } from "../components/new-schedule-modal";
 import { ReadSpaceProvider } from "../hooks/read-space";
-import { currentRequestScope } from "../lib/request-scope";
 
 /** The values the state dimension accepts — a URL is user input. */
 const STATES = ["enabled", "disabled"] as const;
@@ -36,21 +35,16 @@ const STATES = ["enabled", "disabled"] as const;
 export function SchedulesListPage() {
   const { t } = useTranslation(["settings", "agents", "common"]);
   // The space the new schedule is created in, once the create action chose it.
-  const [newSchedule, setNewSchedule] = useState<{ spaceId: string | null } | null>(null);
+  const [newSchedule, setNewSchedule] = useState<{ spaceId: string } | null>(null);
   const spanning = useSpansSpaces();
   const { data: schedules, isLoading, isError, error } = useAllSchedules({ spanning });
   const placeholder = useSearchPlaceholder(t("common:nav.schedules"));
   // A schedule is created in one space: in « Tous les espaces », the page's.
   const create = useSpaceAction({ permission: "schedules:write" });
 
-  // The form reads the agents and their settings in that space: under « Tous les espaces » the
-  // address names none, the action's target does (`create.run`).
-  // The form writes in that space while it is open, and no longer.
-  const acting = useActingHold(newSchedule !== null);
-  const openNew = (lease: ActingLease) => {
-    acting.hold(lease);
-    setNewSchedule({ spaceId: currentRequestScope("write").spaceId });
-  };
+  // The form reads the agents and their settings, and creates, in the space the action acts in:
+  // under « Tous les espaces » the address names none, the action does (`create.run`).
+  const openNew = (spaceId: string) => setNewSchedule({ spaceId });
   const createAction: MenuAction = {
     id: "create",
     label: t("schedules.create"),

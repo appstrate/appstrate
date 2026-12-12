@@ -158,7 +158,7 @@ const ORG_KEY = $api.queryOptions("get", ORG_DOOR, {
 const SPACE_KEY = scoped(SPACE_DOOR);
 
 const inSpace = (fixture: Fixture) => ({
-  overview: fixture.overview ?? false,
+  spanning: fixture.overview ?? false,
   orgId: ORG_ID,
   spaceId: SPACE_ID,
 });
@@ -450,7 +450,14 @@ describe("the organization's default, inside a team space", () => {
     const save = form([ORG_CONNECTION], { level: "organization" })!.save;
     const body = { connection_ids: [SHARED], enforce: false };
     expect(await sent("PUT", () => save(body))).toEqual([
-      [SPACE_DOOR, { params: { path: { packageId: INTEGRATION } }, body }],
+      [
+        SPACE_DOOR,
+        {
+          params: { path: { packageId: INTEGRATION } },
+          headers: { "X-Space-Id": "spc_a" },
+          body,
+        },
+      ],
     ]);
   });
 
@@ -465,7 +472,10 @@ describe("the organization's default, inside a team space", () => {
     const { onReset } = noteOf([SHARED], organization);
     let done = false;
     expect(await sent("DELETE", () => onReset(() => (done = true)))).toEqual([
-      [SPACE_DOOR, { params: { path: { packageId: INTEGRATION } } }],
+      [
+        SPACE_DOOR,
+        { params: { path: { packageId: INTEGRATION } }, headers: { "X-Space-Id": "spc_a" } },
+      ],
     ]);
     expect(done).toBe(true);
   });

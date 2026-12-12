@@ -21,6 +21,8 @@ import {
 } from "../lib/query-keys";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { useCurrentSpaceId } from "./use-scope";
+import { spaceHeader } from "../lib/scoping-headers";
 
 /** Wire shape from the OpenAPI spec (components.schemas.OrgModel). */
 export type OrgModelInfo = components["schemas"]["OrgModel"];
@@ -118,8 +120,10 @@ export function useAgentModel(packageId: string | undefined) {
   );
 }
 
+/** Writes the agent's setting in the page's space. */
 export function useSetAgentModel(packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (
       input:
@@ -128,6 +132,7 @@ export function useSetAgentModel(packageId: string) {
       const body = typeof input === "object" && input !== null ? input : { modelId: input };
       const { data } = await client.PATCH("/api/agents/{scope}/{name}/model", {
         params: { path: splitPackageRef(packageId) },
+        ...spaceHeader(spaceId),
         body,
       });
       return data;

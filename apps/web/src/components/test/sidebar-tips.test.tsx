@@ -34,7 +34,7 @@ function tips(
   const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   queryClient.setQueryData(["get", "/api/me/connections", {}], { object: "list", data: [] });
   return renderInSpace(<SidebarTips />, {
-    overview: false,
+    spanning: false,
     queryClient,
     userId,
     rest,

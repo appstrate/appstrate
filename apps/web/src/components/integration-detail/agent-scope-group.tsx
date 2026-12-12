@@ -7,7 +7,7 @@ import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { useAgentsConsumingIntegration } from "../../hooks/use-integrations";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { usePermissions } from "../../hooks/use-permissions";
 import { errorMessage } from "../../lib/mutation-error";
 import {

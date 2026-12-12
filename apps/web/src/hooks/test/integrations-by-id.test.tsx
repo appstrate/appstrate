@@ -19,7 +19,7 @@ function Integrations({ ids }: { ids: string[] }) {
 }
 
 function optionsFor(qc: QueryClient, ids: string[], orgId = "org_a", spaceId = "spc_a") {
-  renderInSpace(<Integrations ids={ids} />, { queryClient: qc, overview: false, orgId, spaceId });
+  renderInSpace(<Integrations ids={ids} />, { queryClient: qc, spanning: false, orgId, spaceId });
   const queries = qc
     .getQueryCache()
     .findAll()

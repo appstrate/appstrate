@@ -37,7 +37,7 @@ function forkOfSkill(listed: boolean) {
   );
   return renderInSpace(
     <PackageOwnershipNotice type="skill" isOwned forkedFrom="@acme/notes" draftReadOnly={false} />,
-    { overview: false, queryClient, rest: "skills" },
+    { spanning: false, queryClient, rest: "skills" },
   );
 }
 

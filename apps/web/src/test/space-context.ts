@@ -9,23 +9,21 @@ import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { authStore } from "../stores/auth-store.ts";
 import { pageSpaceStore } from "../stores/page-space-store.ts";
-import { scopeMemoryStore } from "../stores/scope-memory-store.ts";
 
 /** The organization every fixture belongs to (`memberSpaceClient`). */
 export const TEST_ORG = { id: "org_1", slug: "acme" } as const;
 
 /**
  * Renders `node` at a Studio address of the test organization: `/o/acme/s/<space>/<rest>`, the
- * space being `all` when `overview`, else `spaceId`. Under `all`, `spaceId` is the space the
- * enclosing page reads in (`ReadSpaceProvider`, as a package's or a resource's page names it) unless
- * `readSpace: false` (a list or a shell widget, which reads in none), and the acting space (an
- * action's transient target).
+ * space being `all` when `spanning` (« Tous les espaces »), else `spaceId`. Under `all`, `spaceId`
+ * is the space the enclosing page reads in (`ReadSpaceProvider`, as a package's or a resource's page
+ * names it) unless `readSpace: false` (a list or a shell widget, which reads in none).
  * Zustand reads its initial snapshots during server rendering; the spies are restored after use.
  */
 export function renderInSpace(
   node: ReactElement,
   {
-    overview,
+    spanning,
     queryClient,
     rest = "dashboard",
     search = "",
@@ -41,7 +39,8 @@ export function renderInSpace(
     search?: string;
     /** The space picked on the page at `pathname` (`usePageSpace`); none by default. */
     pageSpace?: { pathname: string; spaceId: string };
-    overview: boolean;
+    /** At `/s/all` rather than at the space's own address. */
+    spanning: boolean;
     orgId?: string;
     spaceId?: string | null;
     userId?: string;
@@ -49,13 +48,9 @@ export function renderInSpace(
     readSpace?: boolean;
   },
 ) {
-  const space = overview || !spaceId ? ALL_SPACES : (spaceId as `spc_${string}`);
+  const space = spanning || !spaceId ? ALL_SPACES : (spaceId as `spc_${string}`);
   const mocks = [
     spyOn(orgSlugStore, "getInitialState").mockReturnValue({ ids: { [TEST_ORG.slug]: orgId } }),
-    spyOn(scopeMemoryStore, "getInitialState").mockReturnValue({
-      ...scopeMemoryStore.getInitialState(),
-      acting: spaceId ? { [orgId]: spaceId } : {},
-    }),
     spyOn(authStore, "getInitialState").mockReturnValue({
       ...authStore.getInitialState(),
       user: { id: userId, email: "u@example.test", emailVerified: true },
@@ -67,7 +62,7 @@ export function renderInSpace(
   ];
   try {
     const tree =
-      overview && readSpace && spaceId
+      spanning && readSpace && spaceId
         ? createElement(ReadSpaceProvider, { spaceId, children: node })
         : node;
     return render(tree, {

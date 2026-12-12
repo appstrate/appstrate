@@ -128,6 +128,16 @@ whole organization, and it blocks deletion whatever the space.
 - **The space is mandatory in every Studio address**; `all` stands for « Tous les espaces ».
   « Tous les espaces » is no longer a mode kept in memory: it is the value `all` of the segment.
   Switching space replaces that segment, the rest of the address does not move.
+- **Studio addresses are built absolute**, never relative to the current route: `studioPath(scope,
+rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's own scope. This
+  issue first said relative. Three facts decided against it: many links to a Studio page are drawn
+  outside the Studio's routes (the Organization frame, a package sheet, the chat, the bell, a
+  toast), where no Studio route is there to resolve against; a link often names another space than
+  the page's (a row of « Tous les espaces » opened in its own space, « Lancer dans… »), which is the
+  space segment replaced, not a path below the current one; and the routes are nested `<Routes>`
+  under splat layouts, where a relative path resolves against whichever layout matched, so the same
+  link would change meaning with the page it sits on. `StudioRest` types the part after the space,
+  so a misspelt page fails to compile.
 - **The frame reads in the address**: `/s/<space>/chat` = Chat, the rest of `/s/` = Studio, the
   rest of `/o/<org>/` = Organization.
 - **Route files follow the frame**: one route table per frame (instance, account, organization,
@@ -202,8 +212,9 @@ name one names it explicitly, and **what a page shows never depends on a remembe
   (`usePackageReadSpace`). Its split buttons act in the same pick, else that read space, else the
   personal space, among the spaces where the reader may act (`usePageSpace`): one pick, so the
   page acts where it reads whenever the reader may act there;
-- an action runs in the space its button names (`actInSpace`), which the split buttons default to
-  the last single space; a new conversation takes the space of its address as its origin.
+- an action runs in the space its button names: the action is handed that space and every request
+  it sends names it (`X-Space-Id`), the address staying where it is; nothing holds it for the
+  requests that follow. The split buttons default to the last single space; a new conversation takes the space of its address as its origin.
 
 ### 5.4 Old addresses
 

@@ -17,7 +17,7 @@ installFakeStorage({
 const { client } = await import("../../api/client.ts");
 const { queryClient } = await import("../../lib/query-client.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
-const { addressScopingHeaders } = await import("../../lib/scoping-headers.ts");
+const { buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
 const { viewAsStore } = await import("../../stores/view-as-store.ts");
 const { primeOrgList } = await import("../use-org.ts");
 const { primeSpaceList } = await import("../use-spaces.ts");
@@ -48,7 +48,7 @@ describe("the boot reads under a stored preview", () => {
     let sent = null as Record<string, string> | null;
     const prefetch = spyOn(queryClient, "prefetchQuery").mockImplementation(async () => {
       // What the scoping middleware adds to the request at this moment.
-      sent = addressScopingHeaders("GET");
+      sent = buildScopingHeaders();
     });
     try {
       primeSpaceList(Promise.resolve([{ id: "org_a", slug: "acme" }]));

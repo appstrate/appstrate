@@ -7,7 +7,7 @@
  * space's Studio page, linked from the Aperçu.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { TriangleAlert } from "lucide-react";
@@ -35,7 +35,7 @@ import { SheetPackageProvider } from "../hooks/sheet-package";
 import { useDocumentTitle } from "../hooks/use-document-title";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
-import { useCurrentOrgId, useOrg } from "../hooks/use-org";
+import { useOrg } from "../hooks/use-org";
 import {
   useAgentBundleExport,
   useAgentsAmong,
@@ -44,13 +44,12 @@ import {
   useVersionDetail,
   type Versioned,
 } from "../hooks/use-packages";
-import { useCurrentSpaceId, useSheetPath } from "../hooks/use-scope";
+import { useSheetPath } from "../hooks/use-scope";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { isQueryInFlight } from "../lib/query-state";
 import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import type { SheetTab } from "../lib/addresses";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
-import { setActingSpace } from "../stores/scope-memory-store";
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" && value ? value : fallback;
@@ -98,15 +97,7 @@ function PackageSheetBody({
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
   const { scope, name } = useParams<{ scope: string; name: string }>();
-  const { pathname, search } = useLocation();
-  const orgId = useCurrentOrgId();
-  const readSpace = useCurrentSpaceId();
-  // A write that names no space (the draft's editors, a definition's helpers) acts in the space the
-  // sheet reads in, its home whenever the reader lists it. A space picked to act in (« Lancer
-  // dans… ») is that action's only, and this one comes back when it settles (`actInSpace`).
-  useEffect(() => {
-    if (orgId) setActingSpace(orgId, readSpace);
-  }, [orgId, pathname, readSpace]);
+  const { search } = useLocation();
   const sheet = useSheetPath();
   const { currentOrg } = useOrg();
   const isVersionView = !!versionParam;

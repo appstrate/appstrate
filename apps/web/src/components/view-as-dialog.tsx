@@ -124,7 +124,7 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
       requestScopeChange(() => {
         enterViewAs(persona, orgs);
         close();
-        // A persona is previewed in one space: open it (`switchSpace` is no navigation under `all`).
+        // A persona is previewed in one space: open it.
         const to = viewAsEntryPath(orgSlug, persona, fromChat);
         if (to) navigate(to, { replace: true });
       });

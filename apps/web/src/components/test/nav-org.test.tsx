@@ -46,7 +46,7 @@ function navFor(
       <NavOrg />
     </SidebarProvider>,
     {
-      overview,
+      spanning: overview,
       // The sidebar sits in no page space.
       readSpace: false,
       spaceId: spaces[0]?.id ?? null,

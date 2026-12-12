@@ -55,7 +55,7 @@ function detail(options: {
       pending={<span>{PENDING}</span>}
     />,
     {
-      overview: options.overview,
+      spanning: options.overview,
       spaceId: "spc_hidden",
       queryClient,
       rest: "agents/@acme/a/runs/run_1",

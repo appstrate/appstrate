@@ -35,7 +35,7 @@ function pagePath(permissions: string[], { listed = true }: { listed?: boolean }
       },
     },
   );
-  renderInSpace(<Probe />, { overview: false, queryClient });
+  renderInSpace(<Probe />, { spanning: false, queryClient });
   return box.current!;
 }
 

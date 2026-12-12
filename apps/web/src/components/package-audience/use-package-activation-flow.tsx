@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { usePackageActivation } from "../../hooks/use-library";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { PackageAudienceDialog } from "./audience-dialog";
 
 type Activation = ReturnType<typeof usePackageActivation>;

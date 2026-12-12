@@ -22,9 +22,8 @@ import {
 import { ApiError } from "../../api/client";
 import { useInviteMember, useOrg, useOrgDetail } from "../../hooks/use-org";
 import { useCanPreviewRole, usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { useOrgPath } from "../../hooks/use-scope";
+import { useOrgPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import {
   DEFAULT_SPACE_ROLE_VALUE,
   catalogRoleValue,

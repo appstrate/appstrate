@@ -120,5 +120,3 @@ export function OrganizationFrame() {
     />
   );
 }
-
-export { OrganizationFrameSkeleton } from "../components/loading-skeletons";

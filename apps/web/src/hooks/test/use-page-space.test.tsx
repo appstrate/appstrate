@@ -71,7 +71,7 @@ function pageSpace(
     );
   }
   renderInSpace(<probe.Probe />, {
-    overview: true,
+    spanning: true,
     queryClient: qc,
     rest,
     spaceId: readSpace,
@@ -132,7 +132,7 @@ describe("usePageSpace", () => {
   it("acts in no space in one space", () => {
     const probe = capture(() => usePageSpace());
     renderInSpace(<probe.Probe />, {
-      overview: false,
+      spanning: false,
       queryClient: memberSpaceClient(SPACES),
       rest: "agents",
     });
@@ -193,7 +193,7 @@ function inPageSpace<T>(
     );
   }
   renderInSpace(<probe.Probe />, {
-    overview: true,
+    spanning: true,
     queryClient: qc,
     rest: "agents",
     pageSpace: { pathname: urlOf("agents"), spaceId: picked },

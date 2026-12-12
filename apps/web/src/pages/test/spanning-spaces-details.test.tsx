@@ -40,7 +40,7 @@ function renderIn(
   const queryClient = memberSpaceClient(SPACES);
   seed(queryClient);
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
-    overview,
+    spanning: overview,
     queryClient,
     readSpace,
   });

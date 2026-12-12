@@ -164,7 +164,7 @@ function renderIn(
     persistenceKeys.list("org_1", "spc_a", "agent-pinned", PACKAGE_ID, { kind: "pinned" }),
     [],
   );
-  return renderInSpace(node, { overview, queryClient: qc, ...at });
+  return renderInSpace(node, { spanning: overview, queryClient: qc, ...at });
 }
 
 const SPACE_HEADER = i18n.t("table.column.space", { ns: "common" });
@@ -276,7 +276,7 @@ describe("the configuration view", () => {
     );
     return renderInSpace(
       <AgentConfigurationView packageId={PACKAGE_ID} detail={withGmail} section="connections" />,
-      { overview: true, queryClient: qc },
+      { spanning: true, queryClient: qc },
     );
   }
   const MENU = `aria-label="${t("detail.connectionsTable.rowActions").replace("{{integration}}", "Gmail")}"`;

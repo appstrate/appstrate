@@ -42,7 +42,7 @@ const trigger = (
     </SidebarProvider>,
     {
       queryClient: memberSpaceClient(spaces),
-      overview,
+      spanning: overview,
       readSpace: false,
       pageSpace: pageSpace
         ? {

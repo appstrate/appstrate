@@ -11,7 +11,7 @@ import {
   type EndUserInfo,
 } from "../hooks/use-end-users";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { ErrorState, EmptyState, EmptyStateAction, NoMatchState } from "../components/page-states";
 import { SettingsSkeleton } from "../components/loading-skeletons";
 import { useUrlModal } from "../hooks/use-url-modal";

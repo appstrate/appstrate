@@ -8,7 +8,7 @@ import { ApiError } from "../api/errors";
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId } from "./use-scope";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { packageSightPermissions } from "@appstrate/core/permissions";
@@ -115,14 +115,17 @@ export function warnSchedulesDisabled(qc: ReturnType<typeof useQueryClient>, cou
   invalidateSchedules(qc);
 }
 
+/** Creates a schedule of `packageId` in the page's space (the one its dialog was opened in). */
 export function useCreateSchedule(packageId: string) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (body: ScheduleCreateBody) => {
       const { scope, name } = splitPackageRef(packageId);
       const { data: created } = await client.POST("/api/agents/{scope}/{name}/schedules", {
         params: { path: { scope, name } },
+        ...spaceHeader(spaceId),
         body,
       });
       return created!;

@@ -118,7 +118,13 @@ function renderIn(
     LIBRARY,
   );
   seed(qc);
-  return renderInSpace(node, { overview, queryClient: qc, rest, pageSpace, spaceId: readSpace });
+  return renderInSpace(node, {
+    spanning: overview,
+    queryClient: qc,
+    rest,
+    pageSpace,
+    spaceId: readSpace,
+  });
 }
 
 type AgentDeed = "runWithOptions" | "addSchedule" | "clearRuns" | "clearMemories";

@@ -36,5 +36,3 @@ export function AccountFrame() {
     />
   );
 }
-
-export { AccountFrameSkeleton } from "../components/loading-skeletons";

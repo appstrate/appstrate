@@ -71,7 +71,7 @@ function table({
       autoProvisioned={autoProvisioned}
       systemClients={[]}
     />,
-    { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: SPACE_ID, rest: "integrations" },
+    { queryClient: qc, spanning: false, orgId: ORG_ID, spaceId: SPACE_ID, rest: "integrations" },
   );
 }
 

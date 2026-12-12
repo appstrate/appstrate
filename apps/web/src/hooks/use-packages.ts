@@ -16,7 +16,6 @@ import { spaceHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
 import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
 import { usePermissions } from "./use-permissions";
 import { invalidateLibraries } from "./use-library";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
@@ -41,7 +40,7 @@ import type {
   VersionListItem,
   VersionDetailResponse,
 } from "@appstrate/shared-types";
-import { useOrgPath } from "./use-scope";
+import { useOrgPath, useCurrentSpaceId } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the mutations reach them by name. The version reads are typed.

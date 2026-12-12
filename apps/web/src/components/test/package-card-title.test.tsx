@@ -29,7 +29,7 @@ function skillCard(listed: boolean) {
     },
   );
   return renderInSpace(<PackageCard id="@acme/notes" displayName="Notes" type="skill" />, {
-    overview: false,
+    spanning: false,
     queryClient,
     rest: "skills",
   });

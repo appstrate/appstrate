@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A notification's page: under « Tous les espaces » it reads in the acting space, never in one it
- * was not asked in, and with a space in the address it reads there. The route is open under both.
+ * A notification's page: under « Tous les espaces » it reads through the organization, never in a
+ * space it was not asked in, and with a space in the address it reads there. The route is open under both.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -39,7 +39,7 @@ const NOTIFICATION = {
 
 const ROUTE = "/o/:org/s/:space/notifications/:id";
 
-/** The page at `space` (`all` or a space), the hidden acting space being `actingSpaceId`. */
+/** The page at `space` (`all` or a space), `actingSpaceId` the space a spanning render is given. */
 function renderAt(space: "all" | string, actingSpaceId: string) {
   const queryClient = memberSpaceClient(SPACES);
   // The notification as its own space answers it, and as the organization does: it finds its space.
@@ -76,7 +76,7 @@ function renderAt(space: "all" | string, actingSpaceId: string) {
       />
     </Routes>,
     {
-      overview: space === "all",
+      spanning: space === "all",
       // The page names its read space itself, from the notification.
       readSpace: false,
       spaceId: space === "all" ? actingSpaceId : space,
@@ -92,7 +92,7 @@ describe("a notification's page", () => {
     expect(acceptsScope(ROUTE, "spc_b")).toBe(true);
   });
 
-  it("reads it through the organization under « Tous les espaces », whatever the acting space", () => {
+  it("reads it through the organization under « Tous les espaces », whatever space is given", () => {
     expect(renderAt("all", "spc_a")).toContain("Fini.");
     expect(renderAt("all", "spc_b")).toContain("Fini.");
   });

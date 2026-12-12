@@ -55,7 +55,7 @@ function warnings(owned: boolean, standing: string[] = ["mail.send", "mail.read"
       : [],
   });
   return renderInSpace(<RunWarnings run={run} modelFallback={null} />, {
-    overview: false,
+    spanning: false,
     queryClient,
   });
 }

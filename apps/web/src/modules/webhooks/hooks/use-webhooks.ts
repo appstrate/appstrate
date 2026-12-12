@@ -7,7 +7,8 @@ import { invalidatePaths } from "@/lib/query-keys";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgOnlyScope } from "@/hooks/use-org-scope";
-import { useCurrentSpaceId } from "@/hooks/use-current-space";
+import { useCurrentSpaceId } from "@/hooks/use-scope";
+import { mutationInSpace, spaceHeader } from "@/lib/scoping-headers";
 import { usePermissions } from "@/hooks/use-permissions";
 
 /** Wire shape from the OpenAPI spec (components.schemas.WebhookObject). */
@@ -94,7 +95,10 @@ export function useCreateWebhook() {
         level === "org"
           ? { level, ...data, events }
           : { level, spaceId: spaceId!, ...data, events };
-      const { data: created } = await client.POST("/api/webhooks", { body });
+      const { data: created } = await client.POST("/api/webhooks", {
+        ...spaceHeader(spaceId),
+        body,
+      });
       if (!created) throw new Error("empty response");
       return created;
     },
@@ -104,18 +108,20 @@ export function useCreateWebhook() {
 
 export function useUpdateWebhook() {
   const invalidate = useInvalidateWebhooks();
-  return $api.useMutation("patch", "/api/webhooks/{id}", { onSuccess: invalidate });
+  const mutation = $api.useMutation("patch", "/api/webhooks/{id}", { onSuccess: invalidate });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useDeleteWebhook() {
   const qc = useQueryClient();
-  return $api.useMutation("delete", "/api/webhooks/{id}", {
+  const mutation = $api.useMutation("delete", "/api/webhooks/{id}", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/webhooks"]);
       // The page still showing the deleted webhook would re-read it, a 404: stale only.
       void invalidatePaths(qc, ["/api/webhooks/{id}", "/api/webhooks/{id}/deliveries"], "none");
     },
   });
+  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useTestWebhook() {

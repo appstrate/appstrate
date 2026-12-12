@@ -42,7 +42,7 @@ function renderWith(
       },
     },
   );
-  return renderInSpace(<>{line}</>, { overview: false, queryClient });
+  return renderInSpace(<>{line}</>, { spanning: false, queryClient });
 }
 
 const READER = ["agents:read", "spaces:read"];

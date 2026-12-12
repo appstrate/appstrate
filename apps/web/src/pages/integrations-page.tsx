@@ -4,7 +4,7 @@
  * The integration index: what this space can use. Like every index it holds the ACTIVE set; one
  * placed here but switched off, or never switched on, is in the space library. In « Tous
  * les espaces » it lists every space the reader reaches, each integration once naming its spaces;
- * creating and importing act in the page's space (`useSpaceAction`).
+ * creating and importing act in the page's space (`useSpaceAction`), their dialogs rendered there.
  */
 
 import { useState } from "react";
@@ -46,7 +46,7 @@ import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 import { useSpaceLink } from "../hooks/use-current-space";
-import { currentRequestScope } from "../lib/request-scope";
+import { ReadSpaceProvider } from "../hooks/read-space";
 import { IntegrationSourceLabel } from "../components/integration-source-label";
 import { useIntegrationListColumns } from "./integration-list-columns";
 import { useStudioPath } from "../hooks/use-scope";
@@ -61,18 +61,23 @@ export function IntegrationsPage() {
   const connectionCount = useConnectionCounts();
   const linkInSpace = useSpaceLink();
   const studio = useStudioPath();
-  // The wizard creates in one space, and opens at its address: under « Tous les espaces », the
-  // target the create action just chose (`create.run`), read when it leaves.
-  const wizardAddress = () => {
-    const target = currentRequestScope("write").spaceId;
-    return studio("integrations/new/mcp", isSpaceId(target) ? target : undefined);
-  };
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
   const [creating, setCreating] = useState(false);
-  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions("integration", t("integrations.create"), creating);
+  const {
+    canCreate,
+    creation,
+    importing,
+    setImporting,
+    createAction,
+    actionsMenu,
+    space: actsIn,
+  } = usePackageIndexActions("integration", t("integrations.create"));
+  // The wizard creates in one space, and opens at its address: under « Tous les espaces », the
+  // one the create action chose (`create.run`).
+  const wizardAddress = () =>
+    studio("integrations/new/mcp", isSpaceId(actsIn) ? actsIn : undefined);
 
   const origins = list.values("origin", INTEGRATION_ORIGINS);
   const sources = list.values("source", INTEGRATION_SOURCES);
@@ -202,28 +207,31 @@ export function IntegrationsPage() {
         count={isLoading || error ? undefined : t("integrations.count", { count: shown.length })}
       />
 
-      {importing && canCreate && (
-        <ImportModal type="integration" onClose={() => setImporting(false)} />
-      )}
-      {creation.isOpen && (
-        <CreationHandoffModal
-          resource="integration"
-          onClose={creation.close}
-          onFromUrl={() => creation.leave(wizardAddress())}
-          onManual={() => {
-            creation.close();
-            setCreating(true);
-          }}
-          onImport={() => {
-            creation.close();
-            setImporting(true);
-          }}
-          onChat={creation.openChat}
-        />
-      )}
-      {creating && canCreate && (
-        <CreatePackageModal type="integration" onClose={() => setCreating(false)} />
-      )}
+      {/* The import, the creation and their chooser act in the space the action chose. */}
+      <ReadSpaceProvider spaceId={actsIn}>
+        {importing && canCreate && (
+          <ImportModal type="integration" onClose={() => setImporting(false)} />
+        )}
+        {creation.isOpen && (
+          <CreationHandoffModal
+            resource="integration"
+            onClose={creation.close}
+            onFromUrl={() => creation.leave(wizardAddress())}
+            onManual={() => {
+              creation.close();
+              setCreating(true);
+            }}
+            onImport={() => {
+              creation.close();
+              setImporting(true);
+            }}
+            onChat={creation.openChat}
+          />
+        )}
+        {creating && canCreate && (
+          <CreatePackageModal type="integration" onClose={() => setCreating(false)} />
+        )}
+      </ReadSpaceProvider>
     </div>
   );
 }

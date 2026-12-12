@@ -44,7 +44,7 @@ function renderList(
       onItemClick={() => {}}
       markAllRead={() => {}}
     />,
-    { queryClient: new QueryClient(), overview: false, spaceId: SPACE },
+    { queryClient: new QueryClient(), spanning: false, spaceId: SPACE },
   );
 }
 
@@ -333,7 +333,7 @@ describe("NotificationContent", () => {
           onItemClick={() => {}}
           markAllRead={() => {}}
         />,
-        { queryClient, overview: true, spaceId: SPACE, readSpace: false },
+        { queryClient, spanning: true, spaceId: SPACE, readSpace: false },
       );
     }
 

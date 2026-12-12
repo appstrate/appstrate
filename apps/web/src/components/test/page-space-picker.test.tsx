@@ -33,7 +33,7 @@ function renderPicker(
   node: React.ReactElement = <PageSpacePicker />,
 ) {
   return renderInSpace(node, {
-    overview,
+    spanning: overview,
     queryClient: memberSpaceClient(spaces),
     rest: "agents",
     pageSpace: picked

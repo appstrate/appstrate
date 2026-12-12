@@ -95,7 +95,7 @@ describe("RunRow", () => {
   const rowIn = (grants: string[]) =>
     renderInSpace(
       <RunRow run={makeRun({ spaceId: "spc_a" })} agentName={AGENT.name} agent={AGENT.identity} />,
-      { overview: false, queryClient: memberSpaceClient([testSpace("spc_a", grants)]) },
+      { spanning: false, queryClient: memberSpaceClient([testSpace("spc_a", grants)]) },
     );
 
   it("draws the same block, and leads to the run", () => {

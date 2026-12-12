@@ -36,7 +36,7 @@ let get: ReturnType<typeof spyOn> | undefined;
 afterEach(() => get?.mockRestore());
 
 describe("a read under « Tous les espaces » outside a page naming its space", () => {
-  it("names no space: the acting space never stands in for one", () => {
+  it("names no space: no space stands in for one", () => {
     let header: Record<string, string | undefined> = {};
     function Probe() {
       header = useOrgScope().header;
@@ -45,9 +45,8 @@ describe("a read under « Tous les espaces » outside a page naming its space", 
       return null;
     }
     const queryClient = memberSpaceClient(SPACES);
-    // The tab's acting space is spc_a: a read must not take it.
     renderInSpace(<Probe />, {
-      overview: true,
+      spanning: true,
       readSpace: false,
       spaceId: "spc_a",
       queryClient,
@@ -84,8 +83,8 @@ describe("a run's page under « Tous les espaces »", () => {
         <Route path={ROUTE} element={<RunDetailPage />} />
       </Routes>,
       {
-        overview: true,
-        // The page names its read space itself, from the run; the acting space is spc_a.
+        spanning: true,
+        // The page names its read space itself, from the run.
         readSpace: false,
         spaceId: "spc_a",
         queryClient,
@@ -115,7 +114,7 @@ describe("a run's page under « Tous les espaces »", () => {
       .find({ queryKey: runKeys.logs("org_1", "spc_b", "run_1") });
     expect(runQuery).toBeDefined();
     expect(logsQuery).toBeDefined();
-    // Nothing is keyed on the acting space.
+    // Nothing is keyed on another space.
     const inActing = queryClient
       .getQueryCache()
       .findAll()

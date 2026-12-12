@@ -28,7 +28,7 @@ const DENIED = "Vous n'avez pas accès à cette page.";
 /** `node` standing in spc_a, whose role grants `permissions`, the Studio only when `studio`. */
 const inSpace = (node: ReactElement, permissions: string[], studio: boolean) =>
   renderInSpace(node, {
-    overview: false,
+    spanning: false,
     queryClient: memberSpaceClient([testSpace("spc_a", permissions, "Atelier", { studio })]),
   });
 

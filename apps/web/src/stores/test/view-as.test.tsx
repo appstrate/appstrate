@@ -41,7 +41,7 @@ const { orgKeys } = await import("../../lib/query-keys.ts");
 const { learnOrgSlugs, orgSlugStore } = await import("../../lib/request-scope.ts");
 const { queryClient } = await import("../../lib/query-client.ts");
 const { $api } = await import("../../api/client.ts");
-const { addressScopingHeaders, buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
+const { buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
 const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
@@ -95,7 +95,7 @@ function showing(pathname: string) {
 
 beforeEach(() => {
   fakeStorage.clear();
-  viewAsStore.setState({ persona: null, stoppedReason: null, returnSpaceId: null });
+  viewAsStore.setState({ persona: null, stoppedReason: null });
   learnOrgSlugs([
     { id: "org_a", slug: "acme" },
     { id: "org_b", slug: "other" },
@@ -130,9 +130,9 @@ describe("view-as store", () => {
     const serialized = getViewAsHeader();
     showing("/account/connections");
     expect(getViewAsHeader()).toBeNull();
-    expect(addressScopingHeaders("GET")).toEqual({});
+    expect(buildScopingHeaders()).toEqual({});
     // A callback built on the page left (a stale reactive value) carries none either.
-    expect(buildScopingHeaders(serialized)).toEqual({});
+    expect(buildScopingHeaders(true)).toEqual({});
     // A read that names the previewed organization itself is still the reader's own there.
     expect(viewAsHeaderFor("org_a")).toBeNull();
     expect(viewAsStore.getState().persona).toEqual(PERSONA);
@@ -148,7 +148,7 @@ describe("view-as store", () => {
     expect(viewAsHeaderFor(null)).toBeNull();
     // On the other organization's page, a stale persona from the previewed one is not sent.
     showing("/o/other/s/spc_1/agents");
-    expect(buildScopingHeaders(serialized)["X-View-As"]).toBeUndefined();
+    expect(buildScopingHeaders(true)["X-View-As"]).toBeUndefined();
   });
 
   it("keys a read of the account's own list apart under a preview", () => {
@@ -172,56 +172,34 @@ describe("view-as store", () => {
 
   it("persists the persona and drops it on exit", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    expect(JSON.parse(fakeStorage.getItem(STORAGE_KEY)!)).toEqual({
-      ...PERSONA,
-      returnSpaceId: null,
-    });
+    expect(JSON.parse(fakeStorage.getItem(STORAGE_KEY)!)).toEqual(PERSONA);
     exitViewAs();
     expect(fakeStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(getViewAsHeader()).toBeNull();
   });
 });
 
-describe("way back", () => {
-  it("restores the paired persona and return space after reload", () => {
-    enterViewAs(PERSONA, ORGS_AS_PERSONA, "spc_home");
+describe("reload", () => {
+  it("restores the persona after reload", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
     viewAsStore.setState(readStoredPreview());
     expect(viewAsStore.getState().persona).toEqual(PERSONA);
-    expect(exitViewAs()).toBe("spc_home");
+    exitViewAs();
     expect(readStoredPreview().persona).toBeNull();
   });
 
-  it("ends an incomplete saved preview and reports it once on reload", () => {
-    fakeStorage.setItem(STORAGE_KEY, JSON.stringify(PERSONA));
+  it("forgets a stored entry carrying a field it no longer has, and reports it once", () => {
+    fakeStorage.setItem(STORAGE_KEY, JSON.stringify({ ...PERSONA, returnSpaceId: "spc_home" }));
     viewAsStore.setState(readStoredPreview());
     expect(getViewAsHeader()).toBeNull();
     expect(takeViewAsStopped()).toBe("invalid_view_as");
     expect(fakeStorage.getItem(STORAGE_KEY)).toBeNull();
-    expect(readStoredPreview().stoppedReason).toBeNull();
-  });
-
-  it("hands the space the preview moved the admin out of to the exit", () => {
-    enterViewAs(PERSONA, ORGS_AS_PERSONA, "spc_home");
-    expect(exitViewAs()).toBe("spc_home");
-    // Answered once: a second exit has nowhere to take anyone.
-    expect(exitViewAs()).toBeNull();
-  });
-
-  it("keeps the first preview's way back when another replaces it", () => {
-    enterViewAs(PERSONA, ORGS_AS_PERSONA, "spc_home");
-    enterViewAs({ orgId: "org_a", orgRole: "guest", space: null }, ORGS_AS_PERSONA, "spc_1");
-    expect(exitViewAs()).toBe("spc_home");
-  });
-
-  it("has none when the preview did not move the admin", () => {
-    enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    expect(exitViewAs()).toBeNull();
   });
 });
 
 describe("hydration", () => {
   it("reads a persisted persona back — this is what a reload resumes from", () => {
-    fakeStorage.setItem(STORAGE_KEY, JSON.stringify({ ...PERSONA, returnSpaceId: null }));
+    fakeStorage.setItem(STORAGE_KEY, JSON.stringify(PERSONA));
     expect(readStoredPreview().persona).toEqual(PERSONA);
   });
 

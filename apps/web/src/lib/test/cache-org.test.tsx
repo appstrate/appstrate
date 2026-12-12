@@ -17,7 +17,8 @@ installFakeStorage({
   location: { pathname: "/", origin: "http://localhost" },
 });
 
-const { cacheOrgStore, settleCacheOrg } = await import("../cache-org.ts");
+const { cacheOrgStore, enterOrg, settleCacheOrg } = await import("../cache-org.ts");
+const { scopeMemoryStore } = await import("../../stores/scope-memory-store.ts");
 const { orgKeys, PENDING_INVITATIONS_PATH } = await import("../query-keys.ts");
 const { learnOrgSlugs, orgSlugStore } = await import("../request-scope.ts");
 const { OrgPagesOutlet, OrgScopeGate } = await import("../../components/route-gate.tsx");
@@ -74,6 +75,33 @@ describe("settleCacheOrg", () => {
     expect(cachedKeys(qc)).toEqual([orgKeys.all, ["get", PENDING_INVITATIONS_PATH, {}]]);
     expect(cacheOrgStore.getState().orgId).toBe("org_b");
   });
+
+  it("keeps the queries the frame's chrome built for the new organization before it settled", () => {
+    const qc = new QueryClient();
+    settleCacheOrg(qc, "org_a");
+    seedOrgRows(qc, "org_a");
+    // Built in the render that resolved org_b, never asked yet: it holds nothing of org_a.
+    const chrome = ["get", "/api/runs", { params: { header: { "X-Org-Id": "org_b" } } }];
+    qc.getQueryCache().build(qc, { queryKey: chrome });
+    // Answered or asked under org_a: dropped, whatever key it carries.
+    qc.setQueryData(["get", "/api/spaces", { params: { header: { "X-Org-Id": "org_b" } } }], []);
+
+    settleCacheOrg(qc, "org_b");
+
+    expect(cachedKeys(qc)).toEqual([chrome]);
+  });
+});
+
+describe("enterOrg", () => {
+  it("settles the cache for the organization and remembers it as the last one opened", () => {
+    const qc = new QueryClient();
+    settleCacheOrg(qc, "org_a");
+    seedOrgRows(qc, "org_a");
+    enterOrg(qc, "org_b");
+    expect(cachedKeys(qc)).toEqual([]);
+    expect(cacheOrgStore.getState().orgId).toBe("org_b");
+    expect(scopeMemoryStore.getState().lastOrgId).toBe("org_b");
+  });
 });
 
 describe("OrgScopeGate and OrgPagesOutlet", () => {
@@ -127,13 +155,15 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
     expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav>");
   });
 
-  it("mounts them once the cache is the address's organization's, on none of the other's rows", () => {
+  // The gate's layout effect (`enterOrg`, tested above) does not run in a static render: the
+  // outlet is shown against the cache before and after it settles.
+  it("mounts the pages once the cache is settled for the address's organization, on none of the other's rows", () => {
     const qc = new QueryClient();
     settleCacheOrg(qc, "org_b");
     qc.setQueryData(["linked-accounts"], ["row of org_b"]);
     // Held while the cache is B's…
     expect(gate("/o/acme/chat", qc)).toBe("<nav>chrome</nav>");
-    // …until the gate's layout effect settles it for A, in the same commit.
+    // …until the cache is settled for A, as the gate does in the same commit.
     settleCacheOrg(qc, "org_a");
     expect(gate("/o/acme/chat", qc)).toBe("<nav>chrome</nav><p>page:null</p>");
   });

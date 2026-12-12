@@ -140,7 +140,7 @@ function renderOverview(
       onOpenConnections={() => {}}
     />,
     {
-      overview,
+      spanning: overview,
       orgId: ORG_ID,
       spaceId: SPACE_ID,
       queryClient,

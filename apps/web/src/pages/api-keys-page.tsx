@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink, KeyRound, Plus } from "lucide-react";
 import { usePermissions } from "../hooks/use-permissions";
 import { ConfirmModal } from "../components/confirm-modal";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import {
   useApiKeys,
   useAvailableScopes,

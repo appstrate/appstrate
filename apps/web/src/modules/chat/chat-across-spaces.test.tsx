@@ -65,7 +65,7 @@ function renderOverview(
   if (!spaces) queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
     queryClient,
-    overview: chosen,
+    spanning: chosen,
   });
   return { html, queryClient };
 }
@@ -148,7 +148,7 @@ function conversationPage(
           <Route path="/o/:org/s/:space/chat/:conversationId" element={<ChatModulePage />} />
         </Routes>
       </SidebarProvider>,
-      { queryClient, overview, rest: id ? `chat/${id}` : "chat", readSpace: false },
+      { queryClient, spanning: overview, rest: id ? `chat/${id}` : "chat", readSpace: false },
     );
     // The thread's history read: its entry exists once the thread mounted.
     const historyRead = id
@@ -263,7 +263,7 @@ describe("the conversation panel", () => {
     queryClient.setQueryData(query!.queryKey, { object: "list", hasMore: false, data: rows });
     return renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
       queryClient,
-      overview: true,
+      spanning: true,
     });
   }
 
@@ -366,7 +366,7 @@ describe("the grants the chat module reads", () => {
       );
     }
     expect(
-      renderInSpace(<Gates />, { queryClient: qc, overview: false, spaceId: "spc_a" }),
+      renderInSpace(<Gates />, { queryClient: qc, spanning: false, spaceId: "spc_a" }),
     ).toContain("<p>false|false</p>");
   });
 

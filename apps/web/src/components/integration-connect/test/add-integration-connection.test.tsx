@@ -79,7 +79,7 @@ function renderAdd(
 function renderIn(personal: boolean) {
   const space = { ...testSpace("spc_a", ["integrations:read"]), personal };
   return renderInSpace(<Add rights={{ canConfigure: false, canConnect: true }} />, {
-    overview: false,
+    spanning: false,
     queryClient: memberSpaceClient([space]),
   });
 }

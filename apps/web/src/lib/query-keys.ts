@@ -8,7 +8,7 @@
  * invalidates those.
  */
 
-import type { InvalidateQueryFilters, QueryClient } from "@tanstack/react-query";
+import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
 import type { SpaceKind } from "./space-filter";
 
@@ -185,12 +185,18 @@ export const PENDING_INVITATIONS_PATH = "/api/me/invitations";
 /**
  * Drops every row answered under the previous authority (org switch, role preview). `["orgs"]` is
  * spared because `OrgGate` blocks on it, the pending invitations because no organization answers
- * them: dropped, the switcher's dot would go out and come back on every switch.
+ * them: dropped, the switcher's dot would go out and come back on every switch. `among` narrows
+ * the rows dropped (every one by default).
  */
-export function removeOrgScopedQueries(qc: QueryClient) {
+export function removeOrgScopedQueries(
+  qc: QueryClient,
+  among: (query: Query) => boolean = () => true,
+) {
   qc.removeQueries({
-    predicate: ({ queryKey }) =>
-      queryKey[0] !== orgKeys.all[0] && queryKey[1] !== PENDING_INVITATIONS_PATH,
+    predicate: (query) =>
+      query.queryKey[0] !== orgKeys.all[0] &&
+      query.queryKey[1] !== PENDING_INVITATIONS_PATH &&
+      among(query),
   });
 }
 

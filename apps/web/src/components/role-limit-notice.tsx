@@ -13,8 +13,7 @@ import { Link } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useOrgSlug } from "../hooks/use-scope";
+import { useOrgSlug, useCurrentSpaceId } from "../hooks/use-scope";
 import { useRoleRefusal } from "../hooks/use-role-refusal";
 import { blamesRole, myAccessPath, roleRefusalText } from "../lib/role-refusal";
 

@@ -16,7 +16,7 @@ import { FileArtifact } from "../../components/file-artifact";
 import { TextSkeleton } from "../../components/loading-skeletons";
 import { useFile } from "../../hooks/use-files";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useConversationTabs } from "./use-conversation-tabs";
 import { otherSpaceFileContext } from "../../lib/file-link";
 import { localViewableFile } from "../../lib/files";

@@ -31,7 +31,7 @@ function answer(spaces?: Array<{ id: string; personal: boolean; access: "member"
       { object: "list", data: spaces, hasMore: false },
     );
   }
-  const html = renderInSpace(<Probe />, { queryClient, overview: false, orgId: ORG_ID });
+  const html = renderInSpace(<Probe />, { queryClient, spanning: false, orgId: ORG_ID });
   return JSON.parse(html.replace(/^<output>|<\/output>$/g, "")) as {
     spaceId: string | null;
     failed: boolean;

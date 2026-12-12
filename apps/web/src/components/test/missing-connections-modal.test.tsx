@@ -96,9 +96,9 @@ const UNBOUND = resolution({ warning: warning("not_connected") });
 const BLOCKED = resolution({ error_code: "must_choose_connection" });
 const label = (key: string) => i18n.t(`agents:${key}`);
 
-/** The row on the agent's page: in `space`, or in « Tous les espaces » with no acting space. */
+/** The row on the agent's page: in `space`, or in « Tous les espaces » with no read space. */
 const inRow = (node: ReactElement, queryClient: QueryClient, space?: string) =>
-  renderInSpace(node, { queryClient, overview: !space, spaceId: space ?? null, rest: "agents" });
+  renderInSpace(node, { queryClient, spanning: !space, spaceId: space ?? null, rest: "agents" });
 
 function renderRow(
   qc: QueryClient,

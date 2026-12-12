@@ -52,10 +52,10 @@ function gauge(permissions: string[]): string {
       .queryKey,
     account,
   );
-  // No acting space: the organization's grants decide.
+  // No space: the organization's grants decide.
   return renderInSpace(<SidebarCredits />, {
     queryClient,
-    overview: true,
+    spanning: true,
     readSpace: false,
     spaceId: null,
     orgId: ORG_ID,

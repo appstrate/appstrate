@@ -93,7 +93,7 @@ function hintFor(permissions: string[], type: "agent" | "integration" | "skill")
 
   return renderInSpace(<SpaceLibraryHint type={type} />, {
     queryClient: qc,
-    overview: false,
+    spanning: false,
     spaceId: SPACE_ID,
     rest: "agents",
   });

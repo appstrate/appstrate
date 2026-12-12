@@ -26,7 +26,7 @@ function warnings(reason: string, permissions: string[]): string {
     metadata: { unavailable_tools: [{ integration_id: INTEGRATION, name: "write", reason }] },
   });
   return renderInSpace(<RunWarnings run={run} modelFallback={null} />, {
-    overview: false,
+    spanning: false,
     queryClient: memberSpaceClient([testSpace("spc_a", permissions)]),
   });
 }
