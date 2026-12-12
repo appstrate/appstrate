@@ -9,7 +9,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
 import { useCurrentSpaceId } from "./use-scope";
-import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
+import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
@@ -108,15 +108,6 @@ function applyActivation(
   };
 }
 
-/** A placement change affects both libraries and the readable spaces used by direct links. */
-export function invalidateLibraries(qc: QueryClient) {
-  return invalidatePaths(qc, [
-    "/api/library",
-    "/api/spaces/{id}/library",
-    "/api/packages/{scope}/{name}/home",
-  ]);
-}
-
 /** Activation changes affect the library and every space's package/agent cache. */
 export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -127,7 +118,7 @@ export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   ]);
 }
 
-export function useInvalidatePackageActivation() {
+function useInvalidatePackageActivation() {
   const qc = useQueryClient();
   return () => void invalidatePackageActivation(qc);
 }
@@ -300,7 +291,7 @@ export function usePackageActivation(
  * library row reads it in, home first (`libraryReadSpaceId`). The Organization frame's address
  * names none, and this does not depend on the page the act starts from.
  */
-export function usePackageActSpaceOf(): (packageId: string) => string | null {
+function usePackageActSpaceOf(): (packageId: string) => string | null {
   const { data: library } = useCatalogueLibrary();
   const { data: listed } = useSpaces();
   return (packageId) => {

@@ -11,10 +11,11 @@ import { useTranslation } from "react-i18next";
 import { Boxes, Clock, Hash, House, TextCursorInput, Wrench } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
+import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
 import { useStudioPath } from "../../hooks/use-scope";
 import { useSpaces } from "../../hooks/use-spaces";
-import { packageRest } from "../../lib/addresses";
+import { isSpaceId, packageRest } from "../../lib/addresses";
 import { formatDateField } from "../../lib/format-date";
 import { availabilityLabel } from "../../lib/package-availability";
 import { packageOwnerName } from "../../lib/package-owner";
@@ -23,15 +24,48 @@ import { isSpaceEnterable } from "../../lib/space-lists";
 import { SettingsGroup } from "../settings/setting-row";
 import { ManifestOverview } from "../package-manifest/manifest-overview";
 import { PackageOverview } from "../package-detail/package-overview";
+import { getResourceEntries } from "../agent-editor/utils";
 import { PropertyRow } from "./property-row";
 
-/** The input fields an agent asks for, by the title a launch form shows. */
-function inputNames(detail: AgentDetail): string[] {
-  const schema = detail.input?.schema as
-    { properties?: Record<string, { title?: string }> } | undefined;
-  const properties = schema?.properties ?? {};
-  const order = detail.input?.property_order ?? Object.keys(properties);
+/** The input fields an input wrapper (`{ schema, property_order }`) asks for, by their form title. */
+function inputNames(input: unknown): string[] {
+  const wrapper = input as
+    | {
+        schema?: { properties?: Record<string, { title?: string }> };
+        property_order?: string[];
+      }
+    | null
+    | undefined;
+  const properties = wrapper?.schema?.properties ?? {};
+  const order = wrapper?.property_order ?? Object.keys(properties);
   return order.map((key) => properties[key]?.title ?? key);
+}
+
+/**
+ * What an agent asks for and uses: the live package's from its detail, a published version's
+ * from that version's manifest (`manifest`), never the live one under a version's address.
+ */
+function agentComposition(agent: AgentDetail, manifest: unknown, historical: boolean) {
+  if (!historical) {
+    return {
+      inputs: inputNames(agent.input),
+      skills: (agent.dependencies.skills ?? []).map((skill) => ({
+        id: skill.id,
+        name: skill.name,
+      })),
+      integrations: agent.dependencies.integrations.map((entry) => entry.id),
+    };
+  }
+  const record =
+    typeof manifest === "object" && manifest !== null ? (manifest as Record<string, unknown>) : {};
+  return {
+    inputs: inputNames(record.input),
+    skills: getResourceEntries(record, "skills").map((entry) => ({
+      id: entry.id,
+      name: undefined,
+    })),
+    integrations: parseManifestIntegrations(record).map((entry) => entry.id),
+  };
 }
 
 export function SheetOverview({
@@ -56,8 +90,8 @@ export function SheetOverview({
   /** A skill's SKILL.md, of the version read. */
   content?: string | null;
   historical: boolean;
-  /** The agents « Utilisé par » lists; `undefined` while read, `null` when unknown. */
-  usedByCount: number | null | undefined;
+  /** The agents of the organization that declare the package, over every space. */
+  usedByCount: number;
   onOpenTab: (tab: "files" | "used-by") => void;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
@@ -69,8 +103,10 @@ export function SheetOverview({
   const home = listed?.find((space) => space.id === row.home_space_id);
   // The package's own timestamp: it dates no version, so a version read shows none.
   const updatedAt = historical ? undefined : (agent?.updatedAt ?? other?.updatedAt);
-  const agentInputs = agent ? inputNames(agent) : [];
-  const agentSkills = agent?.dependencies.skills ?? [];
+  const composition = agent ? agentComposition(agent, manifest, historical) : undefined;
+  const agentInputs = composition?.inputs ?? [];
+  const agentSkills = composition?.skills ?? [];
+  const agentIntegrations = composition?.integrations ?? [];
   // Placed spaces the reader lists, in the library's order; one they cannot list is not named.
   const placements = row.placements.flatMap((placement) => {
     const space = listed?.find((entry) => entry.id === placement.space_id);
@@ -116,13 +152,11 @@ export function SheetOverview({
               icon={Boxes}
               label={t("common:nav.integrations")}
               hint={
-                agent.dependencies.integrations.length > 0
-                  ? t("catalogue.sheet.integrationsHint")
-                  : undefined
+                agentIntegrations.length > 0 ? t("catalogue.sheet.integrationsHint") : undefined
               }
             >
-              {agent.dependencies.integrations.length > 0
-                ? agent.dependencies.integrations.map((entry) => nameOf(entry.id)).join(", ")
+              {agentIntegrations.length > 0
+                ? agentIntegrations.map(nameOf).join(", ")
                 : t("catalogue.sheet.none")}
             </PropertyRow>
             {agentSkills.length > 0 && (
@@ -131,7 +165,7 @@ export function SheetOverview({
                 label={t("common:nav.skills")}
                 hint={t("catalogue.sheet.skillsHint")}
               >
-                {agentSkills.map((skill) => skill.name ?? skill.id).join(", ")}
+                {agentSkills.map((skill) => skill.name ?? nameOf(skill.id)).join(", ")}
               </PropertyRow>
             )}
           </dl>
@@ -156,9 +190,9 @@ export function SheetOverview({
                     {spaceLabel(space, t)}
                   </span>
                   <span className="text-muted-foreground shrink-0 text-xs">{t(key, params)}</span>
-                  {studioType && isSpaceEnterable(space) && (
+                  {studioType && isSpaceEnterable(space) && isSpaceId(space.id) && (
                     <Link
-                      to={studio(packageRest(studioType, row.id), space.id as `spc_${string}`)}
+                      to={studio(packageRest(studioType, row.id), space.id)}
                       // One link per space: its accessible name says which.
                       aria-label={t("agents:sheet.openInStudioOf", { space: spaceLabel(space, t) })}
                       className="text-primary shrink-0 text-xs hover:underline"

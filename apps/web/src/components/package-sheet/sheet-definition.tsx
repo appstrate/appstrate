@@ -2,12 +2,14 @@
 
 /**
  * A package sheet's Définition: what the package IS for every space, edited in place by whoever
- * writes its home (`home_writable`) on the draft, else said read-only (its files stay readable in
- * Fichiers). An agent's sections sit in a rail (`?section=`), a skill has one form, an integration
- * its own rail (`IntegrationDefinitionRail`), which reads the definition when it is not edited.
+ * writes its home (`home_writable`) on the draft, else read in the same sections: an agent's in a
+ * rail (`?section=`) and a skill's one form, disabled under the reason they are not editable, an
+ * integration's own rail (`IntegrationDefinitionRail`), which reads the definition when it is not
+ * edited. A published version's definition is not one of the draft's forms: it is said read-only,
+ * its files readable in Fichiers.
  */
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Boxes, Braces, IdCard, Sparkles } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -21,7 +23,7 @@ import {
   SECTION_PARAM,
   type AgentDefinitionSection,
 } from "../../lib/settings-section-href";
-import { EditorPanelSkeleton, SettingsSkeleton } from "../loading-skeletons";
+import { EditorPanelSkeleton } from "../loading-skeletons";
 import { ResourceErrorState } from "../page-states";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { SettingsRailView } from "../settings/settings-rail-view";
@@ -54,7 +56,14 @@ const resolveAgentSection = (requested: string | null): AgentDefinitionSection =
     ? (requested as AgentDefinitionSection)
     : "general";
 
-function AgentDefinitionRail({ detail }: { detail: Versioned<AgentDetail> }) {
+function AgentDefinitionRail({
+  detail,
+  readOnly,
+}: {
+  detail: Versioned<AgentDetail>;
+  /** Read, not edited: the notice above its disabled sections. */
+  readOnly?: ReactNode;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const label = t("detail.settings.definitionGroup");
   return (
@@ -77,42 +86,43 @@ function AgentDefinitionRail({ detail }: { detail: Versioned<AgentDetail> }) {
     >
       {({ active }) => (
         <Suspense fallback={<EditorPanelSkeleton />}>
-          <AgentDefinitionEditor detail={detail} section={active} />
+          <AgentDefinitionEditor detail={detail} section={active} readOnly={readOnly} />
         </Suspense>
       )}
     </SettingsRailView>
   );
 }
 
-/** The definition nobody edits here: a version read, a system package, a role that does not write the home. */
-function ReadOnlyDefinition({
+/**
+ * Why the definition is not edited here: the home's role when it is the cause, else that it is
+ * not editable here (a system package, one the organization does not own).
+ */
+function ReadOnlyNotice({
   type,
-  historical,
   system,
   homeSpaceId,
-  onOpenFiles,
 }: {
   type: PackageType;
-  historical: boolean;
   system: boolean;
   homeSpaceId: string | null | undefined;
-  onOpenFiles: () => void;
 }) {
   const { t } = useTranslation("agents");
-  // The home's role is blamed only where a role is the cause: not on a version or a system package.
-  const refusal =
-    historical || system
-      ? undefined
-      : {
-          refusal: "agents:sheet.roleLimit.editDefinition",
-          needs: [packagePermission(type, "write")],
-          spaceId: homeSpaceId ?? undefined,
-        };
+  const refusal = system
+    ? undefined
+    : {
+        refusal: "agents:sheet.roleLimit.editDefinition",
+        needs: [packagePermission(type, "write")],
+        spaceId: homeSpaceId ?? undefined,
+      };
+  return <RoleLimitNotice refusal={refusal}>{t("sheet.definitionReadOnly")}</RoleLimitNotice>;
+}
+
+/** A published version read: its definition is not the draft's forms; its files are in Fichiers. */
+function VersionDefinition({ onOpenFiles }: { onOpenFiles: () => void }) {
+  const { t } = useTranslation("agents");
   return (
     <div className="flex flex-col items-start gap-4 p-6" data-testid="sheet-definition-read-only">
-      <RoleLimitNotice refusal={refusal}>
-        {historical ? t("sheet.versionReadOnly") : t("sheet.definitionReadOnly")}
-      </RoleLimitNotice>
+      <RoleLimitNotice>{t("sheet.versionReadOnly")}</RoleLimitNotice>
       <Button variant="outline" size="sm" onClick={onOpenFiles}>
         {t("packageOverview.openFiles")}
       </Button>
@@ -133,7 +143,7 @@ function IntegrationDefinition({
 }) {
   const query = useIntegrationDetail(packageId);
   if (query.error) return <ResourceErrorState error={query.error} />;
-  if (!query.data) return <SettingsSkeleton className="p-6" />;
+  if (!query.data) return <EditorPanelSkeleton />;
   return (
     <IntegrationDefinitionRail
       packageId={packageId}
@@ -169,8 +179,12 @@ export function SheetDefinition({
   published: boolean;
   onOpenFiles: () => void;
 }) {
-  // An integration read live keeps its rail: it reads the definition a writer would edit.
-  if (type === "integration" && !historical) {
+  if (historical) return <VersionDefinition onOpenFiles={onOpenFiles} />;
+  // Not edited here: the same sections, read.
+  const readOnly = editable ? undefined : (
+    <ReadOnlyNotice type={type} system={system} homeSpaceId={(agent ?? other)?.home_space_id} />
+  );
+  if (type === "integration") {
     return (
       <IntegrationDefinition
         packageId={packageId}
@@ -180,21 +194,15 @@ export function SheetDefinition({
       />
     );
   }
-  if (editable && agent) return <AgentDefinitionRail detail={agent} />;
-  if (editable && other && type === "skill") {
-    return (
-      <Suspense fallback={<EditorPanelSkeleton />}>
-        <PackageDefinitionEditor detail={other} />
-      </Suspense>
-    );
+  if (agent) {
+    // A summary read (`agents:run` without `agents:read`) carries no manifest: no form to fill.
+    if (!agent.manifest) return <div className="p-6">{readOnly}</div>;
+    return <AgentDefinitionRail detail={agent} readOnly={readOnly} />;
   }
+  if (!other) return null;
   return (
-    <ReadOnlyDefinition
-      type={type}
-      historical={historical}
-      system={system}
-      homeSpaceId={(agent ?? other)?.home_space_id}
-      onOpenFiles={onOpenFiles}
-    />
+    <Suspense fallback={<EditorPanelSkeleton />}>
+      <PackageDefinitionEditor detail={other} readOnly={readOnly} />
+    </Suspense>
   );
 }

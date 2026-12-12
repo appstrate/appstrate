@@ -13,7 +13,7 @@
  *
  * The line under the title opens with the package a page is about (`packageId`), then « dans »
  * and its spaces, then the page's other meta. In « Tous les espaces » a row's page (`isListRow`:
- * a run, an agent, a schedule, a file…) acts in one space, entered when the row was opened, which
+ * a run, an agent, a schedule, a file…) reads in its resource's own space (its read space), which
  * the switcher does not name: the line names it. In one space, or on a page of no space,
  * nothing is added. A page naming the spaces of its resource (`spaces`) names them instead, in
  * both modes.

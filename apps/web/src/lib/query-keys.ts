@@ -153,11 +153,27 @@ export function invalidatePackageCaches(qc: QueryClient) {
   invalidatePackageFiles(qc);
 }
 
-/** A version appeared or vanished: the version caches, and a pinned Files tab or dist-tag read with them. */
+/**
+ * A placement change, or a write to what a library row shows (name, version, source): both
+ * libraries and the readable spaces used by direct links.
+ */
+export function invalidateLibraries(qc: QueryClient) {
+  return invalidatePaths(qc, [
+    "/api/library",
+    "/api/spaces/{id}/library",
+    "/api/packages/{scope}/{name}/home",
+  ]);
+}
+
+/**
+ * A version appeared or vanished: the version caches, a pinned Files tab or dist-tag read with
+ * them, and the libraries, whose rows carry the version (the sheet and the catalogue read it there).
+ */
 export function invalidateVersionCaches(qc: QueryClient) {
   const matches = pathMatching(VERSION_PATH);
   void qc.invalidateQueries({ predicate: (q) => matches(q.queryKey) });
   invalidatePackageCaches(qc);
+  void invalidateLibraries(qc);
 }
 
 /** Schedule caches. Patched by the run SSE stream when a run carries a scheduleId. */

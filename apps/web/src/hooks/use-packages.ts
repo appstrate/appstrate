@@ -17,13 +17,13 @@ import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
 import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId } from "./use-org";
 import { usePermissions } from "./use-permissions";
-import { invalidateLibraries } from "./use-library";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
   packageKeys,
   agentsKeys,
+  invalidateLibraries,
   invalidatePackageCaches,
   invalidatePackageFiles,
   invalidatePaths,
@@ -549,8 +549,10 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       };
     },
     onSuccess: () => {
-      // A restore overwrites the DRAFT artifact wholesale.
+      // A restore overwrites the DRAFT artifact wholesale, name and description included, which
+      // the library rows show.
       invalidatePackageCaches(qc);
+      void invalidateLibraries(qc);
     },
   });
 }

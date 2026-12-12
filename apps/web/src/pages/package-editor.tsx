@@ -50,6 +50,7 @@ function AgentEditorInner({
   homeSpaceId,
   effectiveTimeoutSeconds,
   tab,
+  readOnly,
 }: {
   initialState: EditorState;
   packageId: string;
@@ -63,6 +64,8 @@ function AgentEditorInner({
   effectiveTimeoutSeconds?: number;
   /** The section is the settings rail's, not the editor's. */
   tab: PackageEditorTab;
+  /** Read, not edited: `PackageEditorFrame`'s notice. */
+  readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
 
@@ -133,6 +136,7 @@ function AgentEditorInner({
   return (
     <PackageEditorFrame
       editor={editor}
+      readOnly={readOnly}
       tabs={[
         { id: "general", label: t("editor.tabGeneral") },
         { id: "schema", label: t("editor.tabSchema") },
@@ -252,13 +256,16 @@ function DraftEditorMount({
  * An agent's definition, edited where it is read: inside its settings, one
  * rail section at a time, over ONE draft — moving from Schémas to Skills keeps
  * what was typed. Remounted clean on a new draft ETag (`DraftEditorMount`).
+ * `readOnly`: the same sections for a reader who cannot change them, disabled under that notice.
  */
 export function AgentDefinitionEditor({
   detail,
   section,
+  readOnly,
 }: {
   detail: Versioned<AgentDetail>;
   section: AgentDefinitionSection;
+  readOnly?: ReactNode;
 }) {
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
@@ -272,6 +279,7 @@ export function AgentDefinitionEditor({
         homeSpaceId={detail.home_space_id}
         effectiveTimeoutSeconds={detail.effective_timeout_seconds}
         tab={section}
+        readOnly={readOnly}
       />
     </DraftEditorMount>
   );
@@ -282,15 +290,21 @@ export function AgentDefinitionEditor({
 function PackageEditorInner({
   initialState,
   packageId,
+  readOnly,
 }: {
   initialState: EditorState;
   packageId: string;
+  readOnly?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const editor = usePackageEditor({ type: "skill", initialState, packageId, tab: "general" });
 
   return (
-    <PackageEditorFrame editor={editor} tabs={[{ id: "general", label: t("editor.tabGeneral") }]}>
+    <PackageEditorFrame
+      editor={editor}
+      readOnly={readOnly}
+      tabs={[{ id: "general", label: t("editor.tabGeneral") }]}
+    >
       <MetadataSection value={editor.metadata} onChange={editor.onMetadataChange} />
     </PackageEditorFrame>
   );
@@ -453,13 +467,23 @@ export function IntegrationDefinitionEditor({
   );
 }
 
-/** A skill's definition, edited inside its settings. Identité is the one form: SKILL.md and references are files, changed in Explorer › Fichiers. */
-export function PackageDefinitionEditor({ detail }: { detail: Versioned<OrgPackageItemDetail> }) {
+/**
+ * A skill's definition, edited inside its settings. Identité is the one form: SKILL.md and
+ * references are files, changed in Explorer › Fichiers. `readOnly` as `AgentDefinitionEditor`.
+ */
+export function PackageDefinitionEditor({
+  detail,
+  readOnly,
+}: {
+  detail: Versioned<OrgPackageItemDetail>;
+  readOnly?: ReactNode;
+}) {
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
       <PackageEditorInner
         initialState={{ manifest: detail.manifest ?? {}, etag: detail.etag }}
         packageId={detail.id}
+        readOnly={readOnly}
       />
     </DraftEditorMount>
   );

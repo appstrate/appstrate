@@ -11,7 +11,7 @@ import { NotFoundPage } from "../components/route-gate";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ORGANIZATION_ROUTES } from "./access/organization";
 import { layoutRoute, pageRoute } from "./page-route";
-import { PackageSheetSkeleton } from "../components/package-sheet/sheet-header";
+import { PackageSheetAddressSkeleton } from "../components/package-sheet/sheet-header";
 import {
   ModelsPageSkeleton,
   AppsPageSkeleton,
@@ -110,8 +110,8 @@ const ME: Record<MePath, Entry> = {
 };
 
 const catalogueSkeleton = <OrganizationFrameSkeleton list />;
-// Drawn in the frame's pane, like the sheet: its type, and so its tab count, is not known yet.
-const sheetSkeleton = <PackageSheetSkeleton />;
+// Drawn in the frame's pane, like the sheet: its type (tabs, actions) once the library gives it.
+const sheetSkeleton = <PackageSheetAddressSkeleton />;
 
 const entries = <P extends SettingsPath | MePath>(table: Record<P, Entry>) =>
   (Object.keys(table) as P[]).map((path) =>

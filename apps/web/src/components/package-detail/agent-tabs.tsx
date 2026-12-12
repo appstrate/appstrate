@@ -29,7 +29,7 @@ export function AgentRunsTab({ packageId }: { packageId: string }) {
       list={list}
       emptyState={
         <EmptyState message={t("detail.emptyRuns")} icon={Play} compact>
-          <AgentRunButton packageId={packageId} versionLabel={undefined} />
+          <AgentRunButton packageId={packageId} />
         </EmptyState>
       }
     />

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ChartNoAxesCombined, Database, FileText, PlayCircle } from "lucide-react";
@@ -11,14 +12,15 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import { useSpacesFor } from "../../hooks/use-space-action";
 import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
-import { useSheetOpens } from "../../hooks/use-sheet-opens";
+import { usePackagePagePath, useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
 import { latestMemoryDate } from "../../lib/agent-overview";
-import { packageRest, runRest } from "../../lib/addresses";
+import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
@@ -71,7 +73,7 @@ export function AgentOverviewTab({
 function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
   const { t } = useTranslation(["agents", "common"]);
   const sheet = useSheetPath();
-  const studio = useStudioPath();
+  const packagePath = usePackagePagePath();
   const { opens, settled } = useSheetOpens();
   const skills = detail.dependencies.skills ?? [];
   const integrations = detail.dependencies.integrations;
@@ -90,12 +92,7 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
           <span className="flex flex-wrap gap-x-3 gap-y-1">
             {items.map((item) => {
               // A skill has no Studio page: its sheet, named only to a reader it opens for.
-              const to =
-                type === "skill"
-                  ? opens(item.id)
-                    ? sheet(item.id)
-                    : undefined
-                  : studio(packageRest("integration", item.id));
+              const to = packagePath(type, item.id);
               return to ? (
                 <Link key={item.id} to={to} className="text-primary hover:underline">
                   {item.name || item.id}
@@ -370,6 +367,10 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
 export function AgentOverviewSkeleton() {
   const { t } = useTranslation(["agents", "common"]);
   const spanning = useSpansSpaces();
+  // The page's own verdict before the detail gives the placements it is judged among: without
+  // `agents:read` the Aperçu is the role's notice, not the definition.
+  const fullRead = useSpacesFor({ permission: "agents:read" }).offered;
+  if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
   return (
     <div className="flex flex-col gap-8">
       <DetailSectionCard

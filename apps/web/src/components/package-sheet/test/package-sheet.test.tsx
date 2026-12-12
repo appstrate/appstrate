@@ -207,18 +207,14 @@ describe("the sheet's definition", () => {
   const definitionOf = (row: LibraryPackageItem, detail: OrgPackageItemDetail) =>
     renderSheet(`/o/acme/packages/${SKILL_ID}#definition`, seed(row, detail, "spc_a"));
 
-  it("is read-only for a reader whose home role does not write it", () => {
+  // A reader who does not write the home reads the same form, disabled (`PackageEditorFrame`'s
+  // `readOnly`, pinned in `package-editor-frame.test.tsx`): no notice standing in for it.
+  it("is the definition's form, not a notice, for a reader whose home role does not write it", () => {
     const html = definitionOf(
       skillRow({ home_writable: false }),
       skillDetail({ home_writable: false }),
     );
-    expect(html).toContain('data-testid="sheet-definition-read-only"');
-  });
-
-  it("CONTROL: is the editor for a reader who writes its home", () => {
-    expect(definitionOf(skillRow(), skillDetail())).not.toContain(
-      'data-testid="sheet-definition-read-only"',
-    );
+    expect(html).not.toContain('data-testid="sheet-definition-read-only"');
   });
 });
 

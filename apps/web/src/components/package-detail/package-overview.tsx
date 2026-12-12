@@ -5,7 +5,6 @@ import { FileCode, FolderOpen, Layers } from "lucide-react";
 import { DetailSectionCard } from "../detail-section-card";
 import { Markdown } from "../markdown";
 import { skillBody } from "../../lib/skill-frontmatter";
-import { SkeletonLine } from "../skeleton-line";
 
 /**
  * A skill's instructions, usage and files, on its sheet's Aperçu. What it is (description,
@@ -21,8 +20,12 @@ export function PackageOverview({
 }: {
   content?: string | null;
   historical: boolean;
-  /** The agents the « Utilisé par » tab lists; `undefined` while read, `null` when unknown. */
-  agentCount: number | null | undefined;
+  /**
+   * The agents of the organization that declare the package, over every space (the library row's
+   * `used_by_agents`, the count a deletion is refused on): « Utilisé par » lists those the reader
+   * can open and says how many it cannot.
+   */
+  agentCount: number;
   onOpenFiles: () => void;
   onOpenUsage: () => void;
 }) {
@@ -58,13 +61,9 @@ export function PackageOverview({
             agentCount ? { label: t("packageOverview.openUsage"), onClick: onOpenUsage } : undefined
           }
         >
-          <p className="text-2xl font-semibold tabular-nums">
-            {agentCount === undefined ? <SkeletonLine className="w-10" /> : (agentCount ?? "—")}
-          </p>
+          <p className="text-2xl font-semibold tabular-nums">{agentCount}</p>
           <p className="text-muted-foreground mt-1 text-sm">
-            {agentCount === null
-              ? t("detail.overview.unknown")
-              : t("packageOverview.agents", { count: agentCount ?? 0 })}
+            {t("packageOverview.agents", { count: agentCount })}
           </p>
           {historical && (
             <p className="text-muted-foreground mt-3 text-xs">{t("packageOverview.liveUsage")}</p>

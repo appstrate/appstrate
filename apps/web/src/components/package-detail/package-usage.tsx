@@ -15,15 +15,19 @@ import { EmptyState, NoMatchState } from "../page-states";
 /**
  * The agents depending on a package (`agentIds`, the organization's), as listed where the reader
  * stands: the working space's, or in « Tous les espaces » every reached space's, each naming its
- * space and opening there.
+ * space and opening there. `total` is how many agents of the organization declare it, over every
+ * space (what the sheet counts and a deletion is refused on): those the reader cannot open (an
+ * agent active in no space they reach) are not listed, and the list says how many.
  */
-export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
+export function PackageUsage({ agentIds, total }: { agentIds: readonly string[]; total: number }) {
   const { t } = useTranslation("agents");
   const spanning = useSpansSpaces();
   const { data: agents, isLoading, error } = useAgentsAmong(agentIds, spanning);
   const list = useLocalListParams();
   const columns = usePackageColumns("agent", spanning);
   const items: CardItem[] = (agents ?? []).map((agent) => agentCardItem(agent));
+  const unlisted = agents ? Math.max(0, total - agents.length) : 0;
+  const unlistedNote = t("packages.usageUnlisted", { count: unlisted });
   return (
     <>
       <ListToolbar
@@ -47,10 +51,19 @@ export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
           list.search ? (
             <NoMatchState message={t("list.noMatch")} onReset={list.reset} />
           ) : (
-            <EmptyState message={t("packages.noAgents")} icon={Layers} compact />
+            <EmptyState
+              message={unlisted > 0 ? unlistedNote : t("packages.noAgents")}
+              icon={Layers}
+              compact
+            />
           )
         }
       />
+      {unlisted > 0 && items.length > 0 && (
+        <p className="text-muted-foreground mt-3 text-sm" data-testid="package-usage-unlisted">
+          {unlistedNote}
+        </p>
+      )}
     </>
   );
 }

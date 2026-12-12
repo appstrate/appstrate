@@ -153,7 +153,6 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
             {/* The page's one launch verdict, shared with the empty runs list. */}
             <AgentRunButton
               packageId={packageId}
-              versionLabel={undefined}
               variant="outline"
               size="sm"
               className={TOOLBAR_ACTION}

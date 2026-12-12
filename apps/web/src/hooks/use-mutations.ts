@@ -13,7 +13,6 @@ import { client, type components } from "../api/client";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
-import { invalidateLibraries } from "./use-library";
 import { splitPackageRef } from "../lib/package-paths";
 import { runRest } from "../lib/addresses";
 import { spaceHeader } from "../lib/scoping-headers";
@@ -23,6 +22,7 @@ import {
   agentsKeys,
   runKeys,
   paginatedRunsKeys,
+  invalidateLibraries,
   invalidatePackageFiles,
   invalidatePackageCaches,
   invalidateVersionInfo,
@@ -436,6 +436,8 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
         void invalidateIntegrationQueries(qc);
       }
       void invalidateVersionInfo(qc);
+      // The library rows show the draft's name and description: the sheet and the catalogue.
+      void invalidateLibraries(qc);
     },
   });
 }

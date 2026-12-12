@@ -12,7 +12,7 @@
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { $api } from "../../api/client.ts";
-import { invalidateLibraries } from "../use-library.ts";
+import { invalidateLibraries } from "../../lib/query-keys.ts";
 
 const header = { "X-Org-Id": "org_a" };
 

@@ -17,6 +17,8 @@ const { libraryItem } = await import("../../test/library-item.ts");
 const { usePackageReadSpace } = await import("../use-package-read-space.ts");
 const { useCurrentSpaceId } = await import("../use-scope.ts");
 const { PackageReadSpace } = await import("../../components/package-read-space.tsx");
+const { ApiError } = await import("../../api/client.ts");
+const i18n = (await import("../../i18n.ts")).default;
 
 const PERSONAL = { ...testSpace("spc_me", ["agents:read"], "Moi"), personal: true };
 const SPACES = [testSpace("spc_b", ["agents:read"]), testSpace("spc_c", ["agents:read"]), PERSONAL];
@@ -47,8 +49,21 @@ function InPage() {
 }
 
 /** A fresh tab at the agent's page under `all`: nothing remembered. */
-function freshLoad(node: React.ReactElement, rows?: unknown[]) {
+function freshLoad(node: React.ReactElement, rows?: unknown[], spacesFailed = false) {
   const queryClient = memberSpaceClient(SPACES);
+  if (spacesFailed) {
+    // As the page sees it once the read failed again: no retry on the render.
+    queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
+    queryClient
+      .getQueryCache()
+      .find({ queryKey: ["get", "/api/spaces", { params: { header: { "X-Org-Id": "org_1" } } }] })!
+      .setState({
+        status: "error",
+        fetchStatus: "idle",
+        data: undefined,
+        error: new ApiError("internal", "boom", 500),
+      });
+  }
   if (rows)
     queryClient.setQueryData(
       ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
@@ -102,5 +117,20 @@ describe("a package page's read space on a fresh load of « Tous les espaces »"
     );
     expect(html).not.toContain("page:");
     expect(html).not.toContain("pending");
+  });
+
+  it("reports a failed space listing, instead of calling the page not found", () => {
+    const page = (failed: boolean) =>
+      freshLoad(
+        <PackageReadSpace pending={<p>pending</p>}>
+          <InPage />
+        </PackageReadSpace>,
+        [ROW],
+        failed,
+      );
+    expect(page(true)).toContain(i18n.t("error.generic", { ns: "common" }));
+    expect(page(true)).not.toContain("page:");
+    // CONTROL: the listing answered, the page reads in the package's home.
+    expect(page(false)).toContain("page:spc_c");
   });
 });

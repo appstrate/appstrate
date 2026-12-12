@@ -58,7 +58,6 @@ export function AgentConfigurationView({
     if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
       return <AgentConfigurationTab packageId={packageId} section={section} />;
     }
-    // Neither belongs to a version: both read the installation, whatever version is being read.
     if (section === "connections") {
       return <AgentConnectionsSection packageId={packageId} detail={detail} />;
     }

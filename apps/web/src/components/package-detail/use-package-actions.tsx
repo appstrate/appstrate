@@ -88,13 +88,16 @@ export function usePackageActions({
   const published = (detail?.version_count ?? 0) > 0;
   const fork = usePackageFork(packageId, type);
   // The export needs `<type>:read`, which a summary-only caller (an `agents:run` runner) lacks,
-  // in a readable placement. The file is the same from each of them.
+  // in a space where the package reads, an inactive placement included (`read_space_ids`): the
+  // archive is the package's own files, the same from each of them.
   const readers = useSpacesFor(
     { permission: packagePermission(type, "read") },
     detail?.read_space_ids,
   );
   const exportFrom = readers.anyOf;
   const canExport = readers.offered && !!downloadVersion && !!onDownload;
+  // The bundle is an execution door: its route requires the agent ACTIVE in the space it reads
+  // (`requireActiveAgent`), so it is read among `space_ids`, not every readable placement.
   const bundleReaders = useSpacesFor({ permission: "agents:read" }, detail?.space_ids);
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents, its index opened there.
@@ -176,7 +179,12 @@ export function usePackageActions({
       label: t("btn.delete"),
       destructive: true,
       disabled: runsHold || usedBy > 0,
-      reason: usedBy > 0 ? t("packages.deleteInUse", { ns: "settings", count: usedBy }) : undefined,
+      reason:
+        usedBy > 0
+          ? t("packages.deleteInUse", { ns: "settings", count: usedBy })
+          : runsHold
+            ? t("apiError.agent_in_use", { ns: "common" })
+            : undefined,
       hidden: !showDelete,
       onSelect: () => setConfirmOpen(true),
     },

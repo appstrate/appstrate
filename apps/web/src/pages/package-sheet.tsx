@@ -38,7 +38,6 @@ import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hoo
 import { useOrg } from "../hooks/use-org";
 import {
   useAgentBundleExport,
-  useAgentsAmong,
   usePackageDetail,
   usePackageDownload,
   useVersionDetail,
@@ -67,10 +66,10 @@ export function PackageSheetPage() {
   // invalidated.
   if (!row) return library.isFetching ? <PackageSheetSkeleton /> : <NotFoundPage />;
   const type = row.type;
-  const tabCount = sheetTabsOf(type, { system: row.source === "system" }).length;
+  const system = row.source === "system";
   return (
     <SheetPackageProvider value={{ type, id: packageId }}>
-      <PackageReadSpace pending={<PackageSheetSkeleton tabs={tabCount} />}>
+      <PackageReadSpace pending={<PackageSheetSkeleton type={type} system={system} />}>
         {/* One body per package and version: the modals it opens hold that package's state. */}
         <PackageSheetBody
           key={`${packageId}@${version ?? ""}`}
@@ -132,7 +131,6 @@ function PackageSheetBody({
       ));
 
   const usedByIds = type === "agent" ? undefined : other?.agents.map((entry) => entry.id);
-  const usedBy = useAgentsAmong(usedByIds, true);
   const download = usePackageDownload(scope, name);
   const downloadBundle = useAgentBundleExport(scope, name);
 
@@ -149,7 +147,7 @@ function PackageSheetBody({
   useDocumentTitle([{ label: displayName }]);
 
   if (isQueryInFlight(detailQuery) || (isVersionView && isQueryInFlight(versionQuery)))
-    return <PackageSheetSkeleton tabs={tabs.length} />;
+    return <PackageSheetSkeleton type={type} system={row.source === "system"} />;
   // Read in the package's own space, home first: no other space of the reader's would read it.
   if (error || !detail || !base)
     return (
@@ -218,7 +216,6 @@ function PackageSheetBody({
   const provenance = system
     ? t("catalogue.sourceSystem", { ns: "settings" })
     : t("catalogue.sourceOrg", { ns: "settings", name: currentOrg?.name ?? "" });
-  const usedByCount = !usedByIds || usedBy.isError ? null : usedBy.data?.length;
 
   const actions = (
     <>
@@ -290,7 +287,7 @@ function PackageSheetBody({
             manifest={isHistoricalVersion ? versionDetail?.manifest : base.manifest}
             content={isHistoricalVersion ? versionDetail?.content : other?.content}
             historical={isHistoricalVersion}
-            usedByCount={usedByCount}
+            usedByCount={row.used_by_agents}
             onOpenTab={setTab}
           />
         </DetailTabPanel>
@@ -337,7 +334,7 @@ function PackageSheetBody({
 
         {usedByIds && (
           <DetailTabPanel value="used-by">
-            <PackageUsage agentIds={usedByIds} />
+            <PackageUsage agentIds={usedByIds} total={row.used_by_agents} />
           </DetailTabPanel>
         )}
 

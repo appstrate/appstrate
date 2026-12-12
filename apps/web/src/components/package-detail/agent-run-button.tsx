@@ -18,7 +18,8 @@ export function AgentRunButton({
   ...look
 }: {
   packageId: string;
-  versionLabel: string | undefined;
+  /** The published version a launch runs, on a version's address; none, the agent's default. */
+  versionLabel?: string;
   /** Set while the page holds unsaved definition edits a run would not carry. */
   unsavedReason?: string;
   /** Beside the page's space picker (the header's button; the empty runs list has none). */

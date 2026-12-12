@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration detail: capabilities and usage, connected accounts, tools,
- * authentication/access settings, and the read-only artifact. Technical auth
- * identifiers never stand in for navigation or capability activation.
- * OAuth clients are listed in one table across tiers (the space's own, the
- * organization's, the system's); client and connection mutations retain their
- * ownership gates. The sections live in `components/integration-detail/`.
+ * An integration's Studio page (spec §6.4): what a space does with it, in three tabs — Aperçu,
+ * Connexions (the accounts connected here) and Configuration (authentication, access, the tool
+ * review). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
+ * listed in one table across tiers (the space's own, the organization's, the system's); client and
+ * connection mutations retain their ownership gates. The sections live in
+ * `components/integration-detail/`.
  */
 
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import { ShieldCheck, KeyRound, Plug, Wrench, LayoutGrid, SlidersHorizontal } from "lucide-react";
-import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -53,9 +52,7 @@ import { IntegrationActivateButton } from "../components/integration-detail/inte
 import { AddConnectionAction } from "../components/integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../components/integration-connect/use-integration-add-connection";
 import { usePermissions } from "../hooks/use-permissions";
-import { toolSnapshot } from "../lib/integration-tool-snapshot";
-import { readIntegrationSource } from "../lib/package-manifest";
-import { serverReadAvailability } from "../lib/integration-server-sync";
+import { manifestServerRead, toolSnapshot } from "../lib/integration-tool-snapshot";
 import { resolveIntegrationConfigurationSection } from "../lib/integration-settings-sections";
 import { usePackageDetail } from "../hooks/use-packages";
 import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
@@ -126,11 +123,7 @@ export function IntegrationConfiguration({
   // selected, the organization's (which hold in every space) for whoever sets them.
   const snapshot = toolSnapshot(
     detail,
-    serverReadAvailability(readIntegrationSource(detail.manifest.source), {
-      unauthenticated: isUnauthenticatedIntegration(detail.manifest),
-      mayProxy: can("credential-proxy:call-own"),
-      hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
-    }),
+    manifestServerRead(detail.manifest, detail, can("credential-proxy:call-own")),
     published,
   );
   const toolPolicy: ToolPolicyAccess | undefined =
@@ -273,11 +266,11 @@ export function IntegrationConfiguration({
  * espaces », only when the integration is active there (`spaceIds`); with a space selected, always.
  */
 function shownFromWorkingSpace(
-  overview: boolean,
+  spanning: boolean,
   workingSpaceId: string | null,
   spaceIds: readonly string[],
 ): boolean {
-  return !overview || (!!workingSpaceId && spaceIds.includes(workingSpaceId));
+  return !spanning || (!!workingSpaceId && spaceIds.includes(workingSpaceId));
 }
 
 /**

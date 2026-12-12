@@ -11,21 +11,18 @@ import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { IdCard, KeyRound, Plug, Server, Wrench } from "lucide-react";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
-import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { IntegrationDefinitionSection } from "../../pages/package-editor";
 import type { useIntegrationDetail } from "../../hooks/use-integrations";
 import type { Versioned } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
-import { toolSnapshot } from "../../lib/integration-tool-snapshot";
-import { readIntegrationSource } from "../../lib/package-manifest";
-import { serverReadAvailability } from "../../lib/integration-server-sync";
+import { manifestServerRead, toolSnapshot } from "../../lib/integration-tool-snapshot";
 import { resolveIntegrationDefinitionSection } from "../../lib/integration-settings-sections";
 import {
   INTEGRATION_DEFINITION_SECTIONS,
   SECTION_PARAM,
   type IntegrationDefinitionRailSection,
 } from "../../lib/settings-section-href";
-import { SettingsSkeleton } from "../loading-skeletons";
+import { EditorPanelSkeleton } from "../loading-skeletons";
 import { SettingsHeading } from "../settings/settings-heading";
 import type { SectionRailItem } from "../settings/section-rail";
 import { SettingsRailView, type SettingsRailGroup } from "../settings/settings-rail-view";
@@ -75,16 +72,13 @@ export function IntegrationDefinitionRail({
   // The identity read calls the server of the DRAFT, published or not: the copy this editor writes.
   // A reader without the draft reads the saved one. The tool listing is read from the latest
   // PUBLISHED version: its availability follows the published manifest.
-  const readAvailability = (
-    manifest: NonNullable<NonNullable<typeof definition>["manifest"] | typeof detail.manifest>,
-  ) =>
-    serverReadAvailability(readIntegrationSource(manifest.source), {
-      unauthenticated: isUnauthenticatedIntegration(manifest),
-      mayProxy: can("credential-proxy:call-own"),
-      hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
-    });
-  const serverRead = readAvailability(definition?.manifest ?? detail.manifest);
-  const snapshot = toolSnapshot(detail, readAvailability(detail.manifest), published);
+  const mayProxy = can("credential-proxy:call-own");
+  const serverRead = manifestServerRead(definition?.manifest ?? detail.manifest, detail, mayProxy);
+  const snapshot = toolSnapshot(
+    detail,
+    manifestServerRead(detail.manifest, detail, mayProxy),
+    published,
+  );
   // The author declares the listed tools here; reviewing them is a space's (its Configuration).
   const toolPolicy: ToolPolicyAccess | undefined =
     snapshot && definition ? { packageId, review: false, organization: false } : undefined;
@@ -129,7 +123,7 @@ export function IntegrationDefinitionRail({
           ? DEFINITION_RAIL.find(([id]) => id === active)?.[1]
           : undefined;
         return definition && editorSection ? (
-          <Suspense fallback={<SettingsSkeleton />}>
+          <Suspense fallback={<EditorPanelSkeleton />}>
             <IntegrationDefinitionEditor
               detail={definition}
               section={editorSection}
