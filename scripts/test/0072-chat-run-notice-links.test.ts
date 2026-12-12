@@ -17,7 +17,7 @@ import {
 } from "../migration/0072-chat-run-notice-links.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../apps/api/test/helpers/auth.ts";
-import { seedPackage, seedRun } from "../../apps/api/test/helpers/seed.ts";
+import { seedPackage, seedRun, seedSpace } from "../../apps/api/test/helpers/seed.ts";
 
 const TAIL =
   "après la fin du tour qui l'avait lancé. Voici ce qu'il a produit :\n\n" +
@@ -141,5 +141,95 @@ describe("0072 — chat run notices rewritten", () => {
     await run(true);
     expect(lines).toContain("left: 0");
     expect(JSON.stringify(await stored(kept!.seq))).toBe(after);
+  });
+
+  /** A session of `orgId` owned by `userId`; returns its id. */
+  async function session(orgId: string, userId: string) {
+    const id = `chs_${crypto.randomUUID()}`;
+    await db.insert(chatSessions).values({ id, orgId, userId });
+    return id;
+  }
+
+  /** The notice of `runId` stored in `sessionId`, its link being `href`; returns its seq. */
+  async function storeNotice(sessionId: string, runId: string, href: string) {
+    const [row] = await db
+      .insert(chatMessages)
+      .values({ sessionId, messageId: `run_notice_${runId}`, content: notice(runId, href) })
+      .returning({ seq: chatMessages.seq });
+    return row!.seq;
+  }
+
+  const storedText = async (seq: number) =>
+    textOf((await db.select().from(chatMessages).where(eq(chatMessages.seq, seq)))[0]!.content);
+
+  it("rewrites every notice across pages of 100, the keyset carrying past each page", async () => {
+    const sessionId = await session(ctx.orgId, ctx.user.id);
+    await seedPackage({ id: "@mig0072/triage", orgId: ctx.orgId });
+    const seqs: { seq: number; runId: string }[] = [];
+    for (let i = 0; i < 205; i++) {
+      const { id } = await seedRun({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        packageId: "@mig0072/triage",
+      });
+      seqs.push({
+        seq: await storeNotice(sessionId, id, `/agents/@mig0072/triage/runs/${id}`),
+        runId: id,
+      });
+    }
+
+    expect(await pendingChatRunNoticeLinks()).toEqual({
+      scanned: 205,
+      rewritten: 205,
+      orphaned: 0,
+    });
+    await run(true);
+    expect(lines).toContain("left: 0");
+    expect(lines).toContain(
+      "run notices scanned: 205, links rewritten: 205, left as is (run or organization gone): 0",
+    );
+    for (const { seq, runId } of [seqs[0]!, seqs[99]!, seqs[100]!, seqs[204]!]) {
+      expect(await storedText(seq)).toContain(
+        `](/o/mig0072/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${runId})`,
+      );
+    }
+    expect(await pendingChatRunNoticeLinks()).toEqual({ scanned: 0, rewritten: 0, orphaned: 0 });
+  });
+
+  it("leaves a notice naming a run of another organization as it is", async () => {
+    const other = await createTestContext({ orgSlug: "mig0072other" });
+    await seedPackage({ id: "@mig0072other/triage", orgId: other.orgId });
+    const foreign = await seedRun({
+      orgId: other.orgId,
+      spaceId: other.defaultSpaceId,
+      packageId: "@mig0072other/triage",
+    });
+    const href = `/agents/@mig0072other/triage/runs/${foreign.id}`;
+    const seq = await storeNotice(await session(ctx.orgId, ctx.user.id), foreign.id, href);
+
+    expect(await pendingChatRunNoticeLinks()).toEqual({ scanned: 1, rewritten: 0, orphaned: 1 });
+    await run(true);
+    expect(await storedText(seq)).toContain(`](${href})`);
+    expect(lines).toContain("0072: APPLIED — committed.");
+  });
+
+  it("opens the run in the space its link entered rather than the run's own", async () => {
+    await seedPackage({ id: "@mig0072/triage", orgId: ctx.orgId });
+    const entered = await seedSpace({ orgId: ctx.orgId, name: "Entered" });
+    const live = await seedRun({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      packageId: "@mig0072/triage",
+    });
+    const seq = await storeNotice(
+      await session(ctx.orgId, ctx.user.id),
+      live.id,
+      `/agents/@mig0072/triage/runs/${live.id}?enterSpace=${entered.id}`,
+    );
+
+    await run(true);
+    expect(await storedText(seq)).toContain(
+      `](/o/mig0072/s/${entered.id}/agents/@mig0072/triage/runs/${live.id})`,
+    );
   });
 });

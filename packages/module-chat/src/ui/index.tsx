@@ -282,9 +282,9 @@ export function ChatPage({
   // The model catalog is a React Query, not a per-mount fetch: leaving and
   // re-entering `/o/:org/s/:space/chat` within `staleTime` reuses the cached list instead of
   // re-hitting `/api/models` at exactly the moment the composer is trying to
-  // become usable. No org scope in the key — the shell wipes the whole cache
-  // on org switch (`queryClient.removeQueries`), the same contract the
-  // session list relies on. A failed GET rejects (see `fetchModels`), so an
+  // become usable. The key is the shell's own for `GET /api/models`, scoped by
+  // the organization (`modelsQueryKey`): one entry per organization, shared
+  // with the shell's reads of the catalog. A failed GET rejects (see `fetchModelsEnvelope`), so an
   // outage is an error state React Query retries — never an empty catalog
   // served as fresh for `staleTime`.
   const modelsQuery = useQuery({

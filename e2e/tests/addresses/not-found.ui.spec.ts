@@ -7,9 +7,11 @@
  * page.
  */
 
-import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
 import { addressesOf, atPath } from "../../helpers/addresses.ts";
+import { createSpace, registerUser } from "../../helpers/seed.ts";
+import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
 const NOT_FOUND = "Cette page n'existe pas ici.";
 
@@ -82,19 +84,43 @@ test("space settings under « Tous les espaces » are not found; the space's own
 });
 
 test("a space the reader cannot enter answers not-found, and the home does not reopen it", async ({
-  authedPage: page,
+  request,
+  browser,
   browserCtx,
+  orgOnlyClient,
 }) => {
-  const at = addressesOf(browserCtx.org);
-  // No such space in the organization: nothing the reader could enter.
-  const unknown = "spc_00000000-0000-4000-8000-000000000000";
-  await page.goto(at.studio("agents", unknown));
-  await expect(page.getByText(NOT_FOUND)).toBeVisible();
-  await expect(page).toHaveURL(atPath(at.studio("agents", unknown)));
+  // A real closed space of the organization, and a member assigned to the default space only: an
+  // owner or an administrator holds a role in every team space, a member only where assigned.
+  const closed = await createSpace(orgOnlyClient, `Closed ${Date.now()}`);
+  const configured = await orgOnlyClient.patch(`/spaces/${closed.id}`, { visibility: "closed" });
+  expect(configured.status()).toBe(200);
+  const member = await registerUser(request);
+  const invited = await orgOnlyClient.post(`/orgs/${browserCtx.org.orgId}/members`, {
+    email: member.email,
+    role: "member",
+    space_assignments: [{ spaceId: browserCtx.org.defaultSpaceId, preset_role: "builder" }],
+  });
+  expect(invited.status()).toBe(201);
+  const { token } = await invited.json();
+  const accepted = await request.post(`/invite/${token}/accept`, {
+    headers: { Cookie: member.cookie, Origin: E2E_BASE_URL },
+  });
+  expect(accepted.status()).toBe(200);
 
-  await page.goto(at.home());
-  await expect(page).not.toHaveURL(atPath(at.home()));
-  await expect(switcher(page)).toBeVisible();
-  await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
-  expect(page.url()).not.toContain(unknown);
+  const at = addressesOf(browserCtx.org);
+  const context = await createAuthedContext(browser, member);
+  const page = await context.newPage();
+  try {
+    await page.goto(at.studio("agents", closed.id));
+    await expect(page.getByText(NOT_FOUND)).toBeVisible();
+    await expect(page).toHaveURL(atPath(at.studio("agents", closed.id)));
+
+    await page.goto(at.home());
+    await expect(page).not.toHaveURL(atPath(at.home()));
+    await expect(switcher(page)).toBeVisible();
+    await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
+    expect(page.url()).not.toContain(closed.id);
+  } finally {
+    await context.close();
+  }
 });

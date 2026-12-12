@@ -101,8 +101,9 @@ export async function openBrowser(repoRoot: string): Promise<Browser> {
       );
       await context.addInitScript({ content: instrument });
       const page = await context.newPage();
-      // The address names the organization: the chat is `/o/<org slug>/chat`.
-      await page.goto(`${origin}/o/${user.orgSlug}/chat`);
+      // The address names the organization and the space: the chat is
+      // `/o/<org slug>/s/<space id>/chat`.
+      await page.goto(`${origin}/o/${user.orgSlug}/s/${user.spaceId}/chat`);
       const composer = page.getByPlaceholder(COMPOSER_PLACEHOLDER);
       await composer.waitFor();
       await composer.fill(prompt);

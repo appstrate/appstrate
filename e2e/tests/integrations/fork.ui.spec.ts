@@ -12,6 +12,8 @@
 
 import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { sheetAction } from "../../helpers/catalogue.ts";
+import { menuItem } from "../../helpers/menu.ts";
+import { createSpace } from "../../helpers/seed.ts";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 
 const SOURCE = "@appstrate/slack";
@@ -63,5 +65,44 @@ test("a system integration forks from its sheet into the org's scope", async ({
     source: "local",
     forked_from: SOURCE,
     home_space_id: destination,
+  });
+});
+
+test("the fork lands in the space picked on the sheet, among several the reader writes in", async ({
+  authedPage: page,
+  apiClient,
+  orgOnlyClient,
+  browserCtx,
+}) => {
+  const scope = `@${browserCtx.org.orgSlug}`;
+  const name = `slack-beta-${Date.now().toString(36)}`;
+  const at = addressesOf(browserCtx.org);
+  // A second team space: the owner writes integrations in both, so the destination is a choice.
+  const beta = await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
+
+  await page.goto(at.packageSheet(SOURCE));
+  await page.getByTestId("page-space-picker").click();
+  await menuItem(page, beta.name, { exact: true }).click();
+  await sheetAction(page, "Dupliquer");
+
+  const dialog = page.getByRole("dialog", { name: "Dupliquer le package" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Nom du package").fill(name);
+  const forked = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      decodeURIComponent(new URL(response.url()).pathname) === `/api/packages/${SOURCE}/fork`,
+  );
+  await dialog.getByRole("button", { name: "Dupliquer" }).click();
+  const response = await forked;
+  expect(response.status(), await response.text()).toBe(201);
+  expect(response.request().headers()["x-space-id"]).toBe(beta.id);
+
+  const res = await apiClient.withSpace(beta.id).get(`/packages/integrations/${scope}/${name}`);
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toMatchObject({
+    id: `${scope}/${name}`,
+    forked_from: SOURCE,
+    home_space_id: beta.id,
   });
 });

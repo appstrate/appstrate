@@ -821,17 +821,6 @@ export async function loadSchedule(id: string, scope: SpaceScope): Promise<Sched
   return rows[0] ? toSchedule(rows[0]) : null;
 }
 
-export async function getSchedule(
-  id: string,
-  scope: SpaceScope,
-  viewer: Actor | null,
-  visibility: SQL | undefined,
-): Promise<EnrichedSchedule | null> {
-  const schedule = await loadSchedule(id, scope);
-  if (!schedule) return null;
-  return enrichSchedule(schedule, viewer, visibility);
-}
-
 /** Per-schedule run counters served with the schedule itself (see {@link loadScheduleRunStats}). */
 interface ScheduleRunStats {
   runningRuns: number;
@@ -1052,7 +1041,7 @@ export async function createSchedule(
 
   await upsertScheduleJob(row);
 
-  // Same EnrichedSchedule serializer as getSchedule/listSchedules, so the
+  // Same EnrichedSchedule serializer as listSchedules, so the
   // create response matches the GET detail shape (actor_name/actor_type).
   // Neither a viewer nor a visibility predicate is needed here: the schedule
   // was just created, so it has no runs and every counter is zero for anyone.
@@ -1181,7 +1170,7 @@ export async function updateSchedule(
   if (row.enabled) await upsertScheduleJob(row);
   else await removeScheduleJob(row.id);
 
-  // Same EnrichedSchedule serializer as getSchedule/listSchedules, so the
+  // Same EnrichedSchedule serializer as listSchedules, so the
   // update response matches the GET detail shape (actor/run counters).
   return enrichSchedule(schedule, viewer, visibility);
 }

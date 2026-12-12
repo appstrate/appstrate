@@ -43,5 +43,9 @@ test("in a space the sidebar carries its settings; under « Tous les espaces » 
   ).toBeVisible();
   await expect(groupTitle(page)).toHaveCount(0);
   await page.goto(at.chat(ALL_SPACES));
+  // The chat has drawn before its absence is read: an absence holds as soon as nothing rendered.
+  await expect(
+    page.getByRole("textbox", { name: "Message Appstrate…", exact: true }),
+  ).toBeVisible();
   await expect(groupTitle(page)).toHaveCount(0);
 });

@@ -40,7 +40,6 @@ import {
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
-  getIntegrationSourceKind,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   readDefaultTools,
@@ -65,7 +64,7 @@ import {
   userConnectionsBlocked,
   type BlockLifts,
 } from "./package-settings.ts";
-import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
+import { sourceKindOrNone, type AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import {
   inactiveAmong,
   inactiveRequiredIntegrationIds,
@@ -1221,7 +1220,7 @@ export async function listUnconnectedIntegrations(
     return {
       integration_package_id: row.id,
       name: getPackageDisplayName(row),
-      source_kind: getIntegrationSourceKind(manifest) ?? "none",
+      source_kind: sourceKindOrNone(manifest),
       published: published.manifests.has(row.id),
       ...(typeof manifest.version === "string" ? { version: manifest.version } : {}),
       ...(defaultTools !== undefined ? { default_tools: defaultTools } : {}),

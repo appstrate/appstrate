@@ -26,6 +26,7 @@ import { scopedWhere } from "../../../src/lib/db-helpers.ts";
 import { notEphemeralFilter } from "../../../src/lib/package-helpers.ts";
 import { parseDraftManifest } from "../../../src/lib/manifest-utils.ts";
 import {
+  countDependencyEdges,
   listOrgItems,
   getOrgItem,
   deleteOrgItem,
@@ -117,6 +118,24 @@ describe("package-items dependency counts", () => {
       expect(byId.get("@depcount/shared-skill")).toBe(2);
       expect(byId.get("@depcount/solo-skill")).toBe(1);
       expect(byId.get("@depcount/unused-skill")).toBe(0);
+    });
+
+    it("counts one package's edges alone as the whole count does (a detail read)", async () => {
+      const all = await countDependencyEdges(ctx.orgId);
+      for (const id of [
+        "@depcount/shared-skill",
+        "@depcount/solo-skill",
+        "@depcount/unused-skill",
+      ]) {
+        const one = await countDependencyEdges(ctx.orgId, id);
+        expect(one.get(id) ?? 0).toBe(all.get(id) ?? 0);
+        expect([...one.keys()].filter((key) => key !== id)).toEqual([]);
+      }
+      expect(
+        (await countDependencyEdges(ctx.orgId, "@depcount/shared-skill")).get(
+          "@depcount/shared-skill",
+        ),
+      ).toBe(2);
     });
 
     it("ignores ephemeral shadow packages and other orgs' manifests", async () => {

@@ -34,11 +34,19 @@ export function initBillingEmail(deps: {
 /**
  * The absolute address of an org's billing page, for an email's call to action, or `null` when
  * the org no longer exists (or the transport is not initialized): no page to send anyone to.
+ * Every caller drops its email on `null`, so the drop is logged here, once for all of them.
  */
 export async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
-  if (!_getOrgSlug) return null;
+  if (!_getOrgSlug) {
+    logger.warn("Billing email dropped: the email transport is not initialized", { orgId });
+    return null;
+  }
   const slug = await _getOrgSlug(orgId);
-  return slug ? billingSettingsUrl(getAppUrl(), slug) : null;
+  if (!slug) {
+    logger.warn("Billing email dropped: the organization has no billing page", { orgId });
+    return null;
+  }
+  return billingSettingsUrl(getAppUrl(), slug);
 }
 
 /**

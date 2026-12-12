@@ -292,7 +292,8 @@ test("the owner moves and the access changes from the sheet, each write naming i
   await page.getByTestId("audience-submit").click();
   const accessResponse = await access;
   expect(accessResponse.status(), await accessResponse.text()).toBe(200);
-  expect(accessResponse.request().headers()["x-space-id"]).toBeTruthy();
+  // The package's home names the write: `Default`, where it was created.
+  expect(accessResponse.request().headers()["x-space-id"]).toBe(browserCtx.org.defaultSpaceId);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 
   await sheetAction(page, "Gérer l'accès…");
@@ -304,7 +305,8 @@ test("the owner moves and the access changes from the sheet, each write naming i
   await page.getByTestId("audience-submit").click();
   const movedResponse = await moved;
   expect(movedResponse.status(), await movedResponse.text()).toBe(200);
-  expect(movedResponse.request().headers()["x-space-id"]).toBeTruthy();
+  // The move is written from the home it leaves.
+  expect(movedResponse.request().headers()["x-space-id"]).toBe(browserCtx.org.defaultSpaceId);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   const detail = await apiClient.withSpace(betaId).get(`/packages/agents/${id}`);
   expect((await detail.json()).home_space_id).toBe(betaId);
@@ -326,7 +328,7 @@ test("every frame names the page in the tab's title", async ({
     [at.settings("members"), /^Utilisateurs · Appstrate$/],
     [at.me("access"), /^Mon accès · Appstrate$/],
     [at.spaceSettings("general"), /^Général · Appstrate$/],
-    [accountPath("general"), /^.+ · Appstrate$/],
+    [accountPath("general"), /^Général · Appstrate$/],
   ];
   for (const [path, title] of pages) {
     await page.goto(path);

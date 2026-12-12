@@ -17,6 +17,7 @@
  * React. Every in-app link is built here; a hand-written path is a link the grammar cannot check.
  */
 
+import { runRest as runRestOf, type OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { PackageType } from "@appstrate/core/validation";
 
 /** « Tous les espaces »: the reserved value of the Studio's space segment. */
@@ -45,23 +46,6 @@ export interface StudioScope {
 }
 
 export type AccountSection = "general" | "appearance" | "security" | "connections" | "devices";
-
-/**
- * The organization's settings pages; the server's own builder (`@appstrate/core/dashboard-addresses`)
- * names the same (`lib/test/dashboard-addresses-parity.test.ts`).
- */
-export const ORG_SETTINGS_SECTIONS = [
-  "general",
-  "members",
-  "roles",
-  "spaces",
-  "models",
-  "proxies",
-  "oauth",
-  "billing",
-] as const;
-
-export type OrgSettingsSection = (typeof ORG_SETTINGS_SECTIONS)[number];
 
 /**
  * « Moi ici »: what concerns the reader in one organization.
@@ -168,8 +152,9 @@ export function packageListRest(type: PackageType | string): StudioRest {
   return PACKAGE_SEGMENT[type as PackageType] ?? "agents";
 }
 
+/** A run's page rest: the builder the server writes its run links with (`@appstrate/core/dashboard-addresses`). */
 export const runRest = (packageId: string, runId: string): StudioRest =>
-  `agents/${packageId as PackageRef}/runs/${encodeURIComponent(runId)}`;
+  runRestOf(packageId as PackageRef, runId);
 
 export const scheduleRest = (scheduleId: string): StudioRest =>
   `schedules/${encodeURIComponent(scheduleId)}`;

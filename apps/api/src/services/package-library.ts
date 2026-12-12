@@ -15,11 +15,8 @@ import {
 } from "@appstrate/db/schema";
 import { orgOrSystemFilter, notEphemeralFilter, getPackageIcon } from "../lib/package-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
-import {
-  getIntegrationSourceKind,
-  type IntegrationManifest,
-  type IntegrationSourceKind,
-} from "@appstrate/core/integration";
+import type { IntegrationManifest, IntegrationSourceKind } from "@appstrate/core/integration";
+import { sourceKindOrNone } from "./integration-manifest-helpers.ts";
 import {
   packagePermission,
   spacePackagePermission,
@@ -248,9 +245,9 @@ async function readPackageLibrary(
 
   const [offered, usedBy] = await Promise.all([
     listOfferedPackageIds(orgId, packageIds),
-    // Organization-wide, as the deletion it announces is refused; the one-package
-    // projection (`packageAvailabilityIn`) does not serve it.
-    detail ? new Map<string, number>() : countDependencyEdges(orgId),
+    // Organization-wide in both reads, as the deletion it announces is refused; a detail read
+    // counts the edges to its one package only.
+    countDependencyEdges(orgId, detail?.packageId),
   ]);
   const reachSpaceIds = new Set<string>();
   for (const set of readableSpaceIds.values()) for (const id of set) reachSpaceIds.add(id);
@@ -391,10 +388,7 @@ async function readPackageLibrary(
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
       icon: row.type === "integration" ? getPackageIcon(row) : null,
-      source_kind:
-        row.type === "integration"
-          ? (getIntegrationSourceKind(m as IntegrationManifest) ?? "none")
-          : null,
+      source_kind: row.type === "integration" ? sourceKindOrNone(m as IntegrationManifest) : null,
       placements,
       activation,
     });

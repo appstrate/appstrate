@@ -13,11 +13,11 @@ import { asRecord } from "@appstrate/core/safe-json";
 import { ApiError } from "@appstrate/core/api-errors";
 import { isReservedScope, parseScopedName } from "@appstrate/core/naming";
 import {
-  getIntegrationSourceKind,
   getLocalServer,
   isUnauthenticatedIntegration,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
+import { sourceKindOrNone } from "../integration-manifest-helpers.ts";
 import {
   orgOrSystemFilter,
   getPackageDisplayName,
@@ -121,7 +121,11 @@ async function findDependentPackages(
  * `extractDependencies` throw and 500 the whole catalog read. Here such a key
  * is simply counted under an id no package can have, so it matches nothing.
  */
-export async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
+export async function countDependencyEdges(
+  orgId: string,
+  /** Count only the edges to this package (one package's detail read), skipping every other manifest. */
+  dependencyId?: string,
+): Promise<Map<string, number>> {
   const branches = DEPENDENCY_MAPS.map((map) =>
     db
       .select({
@@ -130,13 +134,22 @@ export async function countDependencyEdges(orgId: string): Promise<Map<string, n
       .from(packages)
       // Ephemeral shadow packages are transient and never referenced by other
       // packages, so filtering them out also skips their (empty) dependencies.
-      .where(and(scopedWhere(packages, { orgId }), notEphemeralFilter())),
+      .where(
+        and(
+          scopedWhere(packages, { orgId }),
+          notEphemeralFilter(),
+          dependencyId === undefined
+            ? undefined
+            : sql`jsonb_exists(${dependencyMapSql(map)}, ${dependencyId})`,
+        ),
+      ),
   );
 
   const rows = await unionAll(branches[0]!, branches[1]!, ...branches.slice(2));
 
   const countMap = new Map<string, number>();
   for (const row of rows) {
+    if (dependencyId !== undefined && row.depId !== dependencyId) continue;
     countMap.set(row.depId, (countMap.get(row.depId) ?? 0) + 1);
   }
   return countMap;
@@ -283,7 +296,7 @@ export async function updateOrgItem(
 function integrationIndexFields(manifest: IntegrationManifest) {
   const server = getLocalServer(manifest);
   return {
-    source_kind: getIntegrationSourceKind(manifest) ?? "none",
+    source_kind: sourceKindOrNone(manifest),
     server: server ? { type: server.type, entry_point: server.entry_point } : null,
     authenticated: !isUnauthenticatedIntegration(manifest),
   };

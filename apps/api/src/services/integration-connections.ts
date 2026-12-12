@@ -131,7 +131,6 @@ import {
   PLACEHOLDER_ACCOUNT_ID,
   displayAccountId,
   allowsUndeclaredTools,
-  getIntegrationSourceKind,
   isUnauthenticatedIntegration,
   partitionScopesByAuthCatalog,
   readDefaultTools,
@@ -171,7 +170,7 @@ import {
 } from "./integration-connection-resolver.ts";
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import { requireRunBoundMember } from "../lib/run-bound-connection.ts";
-import type { AfpsManifestAuth } from "./integration-manifest-helpers.ts";
+import { sourceKindOrNone, type AfpsManifestAuth } from "./integration-manifest-helpers.ts";
 import type { IntegrationAuthStatus } from "@appstrate/shared-types";
 import {
   readIntegrationManifestForConnect,
@@ -2360,7 +2359,7 @@ export async function listUsableIntegrationsForActor(
       integration_package_id: integrationId,
       name: nameMap.get(integrationId) ?? integrationId,
       source,
-      source_kind: (governing && getIntegrationSourceKind(governing)) ?? "none",
+      source_kind: sourceKindOrNone(governing),
       active: isActive,
       via,
       // What a run would bind: nothing of an inactive integration.

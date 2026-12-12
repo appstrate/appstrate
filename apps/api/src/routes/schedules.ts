@@ -16,7 +16,7 @@ import {
 } from "@appstrate/core/model-generation";
 import type { AppEnv } from "../types/index.ts";
 import {
-  getSchedule,
+  loadSchedule,
   listSchedules,
   listPackageSchedules,
   createSchedule,
@@ -271,13 +271,12 @@ async function scheduledDefinition(
  * Load a schedule in the caller's scope for the two write routes, or 404 with the
  * message every `/schedules/:id` route answers (the read is {@link respondSchedule}).
  *
- * The row is rendered for the CALLER: `unread_count` against their recipient
- * tuple, `running_runs` and `last_run_number` against the runs they may read.
- * The write routes use it as an existence check and discard those counters,
- * so the caller's scoping is the one rule here rather than a per-route choice.
+ * The bare row: a write diffs against the stored fields and never serves the
+ * per-caller run counters, so it does not compute them. Who may act on the row
+ * is the route's `assertMayGovern`, not this read.
  */
-async function loadScheduleOr404(c: Context<AppEnv>, id: string, scope: SpaceScope) {
-  const schedule = await getSchedule(id, scope, getActor(c), runVisibilityFilter(c));
+async function loadScheduleOr404(id: string, scope: SpaceScope) {
+  const schedule = await loadSchedule(id, scope);
   if (!schedule) {
     throw notFound(`Schedule '${id}' not found`);
   }
@@ -673,7 +672,7 @@ export function createSchedulesRouter() {
   router.patch("/schedules/:id", requirePermission("schedules", "write"), async (c) => {
     const id = c.req.param("id")!;
     const scope = getSpaceScope(c);
-    const existing = await loadScheduleOr404(c, id, scope);
+    const existing = await loadScheduleOr404(id, scope);
     assertMayGovern(c, actorFromIds(existing.userId, existing.endUserId), "write");
     // Optional: a client holding the row's ETag refuses to overwrite a write it has not seen.
     // The compare-and-set in `updateSchedule` still guards the window inside this request.
@@ -990,7 +989,7 @@ export function createSchedulesRouter() {
   router.delete("/schedules/:id", requirePermission("schedules", "delete"), async (c) => {
     const id = c.req.param("id")!;
     const scope = getSpaceScope(c);
-    const existing = await loadScheduleOr404(c, id, scope);
+    const existing = await loadScheduleOr404(id, scope);
     assertMayGovern(c, actorFromIds(existing.userId, existing.endUserId), "write");
     await deleteSchedule(scope, id);
     await recordAuditFromContext(c, {

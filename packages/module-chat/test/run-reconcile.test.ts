@@ -137,8 +137,10 @@ describe("orphaned chat run reconciliation", () => {
     await publishFile(run, "report.html");
     await reconcileChatRun({ runId: run, orgId: ctx.orgId });
     const [notice] = await messages(session);
+    // The whole link, from its `](`: a wrong or empty organization slug fails here.
+    expect(ctx.org.slug).toBe("reconcileorg");
     expect(JSON.stringify(notice!.content)).toContain(
-      `/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run}`,
+      `](/o/reconcileorg/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
     );
   });
 
