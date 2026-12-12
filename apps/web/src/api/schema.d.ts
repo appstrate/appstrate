@@ -4058,6 +4058,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orgs/{orgId}/files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a file's metadata in any space of the organization
+         * @description One file's metadata, in whichever space of the organization holds it — `GET /api/files/{id}` without `X-Space-Id`, with the same body (a freshly minted `preview_url` included), judged in the file's own space: it needs `files:read` there, and on top of it access is inherited from the file's container (the files of every run there where the caller holds `runs:read-all`, otherwise the files of the runs they launched, plus their own chat and container-less files). The file carries its `spaceId`; its content, deletion and keep go to `/api/files/{id}/…` in that space. 404, the same as for an unknown id, for a file in a space the caller does not reach or does not read files in. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["getOrgFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orgs/{orgId}/invitations/{invitationId}": {
         parameters: {
             query?: never;
@@ -4362,6 +4382,26 @@ export interface paths {
          * @description Read-only list of the schedules of every space of the organization where the caller holds `schedules:read`, oldest first. Each row carries its `spaceId`; map it to a name with `GET /api/spaces`. The run counters (`running_runs`, `last_run_number`, `unread_count`) follow the row's space: they span every run of the schedule where the caller holds `runs:read-all` there, the caller's own runs otherwise. A caller who reads schedules in no space gets an empty list. `packageId` narrows it to one agent's schedules; any other query parameter is rejected with `400`. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
          */
         get: operations["listOrgSchedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{orgId}/schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a schedule in any space of the organization
+         * @description One schedule, in whichever space of the organization holds it — `GET /api/schedules/{id}` without naming the space, with the same body and `ETag`, judged in the schedule's own space: it needs `schedules:read` there, and its run counters follow the caller's run-read grant there. The schedule carries its `spaceId`; every act on it (update, delete, its runs) goes to its single-space route in that space. 404, the same as for an unknown id, for a schedule in a space the caller does not reach or does not read schedules in. A space the caller holds no role in (a `closed` space not joined, a `private` space they are not a member of) contributes nothing, and a credential pinned to a space (a space API key, a space-bound MCP token) reaches that space only. No `X-Space-Id`: the organization is the path's. An end-user is refused with `403`.
+         */
+        get: operations["getOrgSchedule"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7581,6 +7621,13 @@ export interface components {
             name: string;
             /** @description Description from the package draft manifest; empty string when not provided. */
             description: string;
+            /** @description An integration's logo: its draft manifest `icon`, read as written (an Iconify id or an image URL, as the integration index rows carry it), `null` when it declares none. Always `null` for an agent or a skill: an agent's identity (icon and colour) is the agent index's, a skill is drawn by its type. */
+            icon: string | null;
+            /**
+             * @description An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.
+             * @enum {string|null}
+             */
+            source_kind: "local" | "remote" | "none" | null;
             /** @description Space (`spc_…`) whose `<type>:write` authorizes editing, publishing, renaming and deleting this package — emitted ONLY when the caller reaches that space. `null` means the home is not a space this caller can see: a colleague's personal space, for instance, which is readable through a placement but never nameable, or a system package, which the platform ships into every space instead of housing in one. Use `home_writable` rather than inferring authority from this field. Other spaces the package is placed in consume it and never gain write authority. */
             home_space_id: string | null;
             /** @description Whether THIS caller holds the package type's `write` in its home space — the exact predicate the write routes enforce (`PUT`, publish, restore, rename, move). `false` on a package the caller may read but not author, including one whose `home_space_id` is withheld. It does NOT answer for `DELETE`, which enforces `<type>:delete`: read `home_deletable` for that. */
@@ -7593,6 +7640,8 @@ export interface components {
             allowed_actions: ("set_axis" | "choose_spaces")[];
             /** @description Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off. */
             active_by_default: boolean;
+            /** @description How many dependency declarations of the organization's packages name this one, counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While another package declares it, its deletion is refused (`409 in_use`). */
+            used_by_agents: number;
             /** @description What the caller may do to this package in each space the listing names (`spaces`): switch it on (`activate`, `POST /api/spaces/{id}/packages`) or off (`deactivate`, `DELETE …/packages/{scope}/{name}`). `allowed`; `not_shareable` — it is not placed there and its home grants the caller no `<type>:share`, which the activation needs to create the placement; `forbidden` — the type's `activate`/`deactivate` permission is missing in that space (the owner of a personal space needs none); `runtime_bound` — `deactivate` only: a system integration serving the run's own tools stays active in every space, whatever the role. The routes stay the authority; this is their verdict served in advance. */
             activation: {
                 spaceId: string;
@@ -12362,7 +12411,7 @@ export interface operations {
             content: {
                 "application/json": {
                     plan_id: components["schemas"]["BillingCheckoutPlanId"];
-                    /** @description Path-relative redirect target (must start with `/`). Defaults to `/org-settings/billing`. */
+                    /** @description Path-relative redirect target (must start with `/`). Defaults to the organization's billing page, `/o/{org-slug}/settings/billing`. */
                     return_url?: string;
                 };
             };
@@ -18626,6 +18675,8 @@ export interface operations {
                      *             "source": "local",
                      *             "name": "Inbox Triage",
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
+                     *             "icon": null,
+                     *             "source_kind": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -18638,6 +18689,7 @@ export interface operations {
                      *               "choose_spaces"
                      *             ],
                      *             "active_by_default": false,
+                     *             "used_by_agents": 0,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -18677,6 +18729,8 @@ export interface operations {
                      *             "source": "system",
                      *             "name": "Gmail",
                      *             "description": "Google Mail OAuth integration.",
+                     *             "icon": "logos:google-gmail",
+                     *             "source_kind": "none",
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -18686,6 +18740,7 @@ export interface operations {
                      *             },
                      *             "allowed_actions": [],
                      *             "active_by_default": true,
+                     *             "used_by_agents": 1,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -26311,6 +26366,97 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    getOrgFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "file";
+                        /** @description Opaque file id (`file_…`). */
+                        id: string;
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                        uri: string;
+                        /** @enum {string} */
+                        purpose: "user_upload" | "agent_output";
+                        spaceId: string;
+                        /** @description Run container, or null. */
+                        runId: string | null;
+                        /** @description Chat-session container, or null. */
+                        chat_session_id: string | null;
+                        /** @description Producing agent package id, or null. */
+                        packageId: string | null;
+                        /** @description Display name. Degrades to the generic `"file"` when the caller lacks the `metadata` capability (a non-creator run reader of a `user_upload`) — the real filename is withheld. */
+                        name: string;
+                        /** @description MIME type. Degrades to `application/octet-stream` when the caller lacks the `metadata` capability. */
+                        mime: string;
+                        /** @description Size in bytes. */
+                        size: number;
+                        /** @description SHA-256 of the bytes (hex). OMITTED (absent) when the caller lacks the `metadata` capability, so a private upload's content hash is never disclosed to a non-creator. */
+                        sha256?: string;
+                        /** @description Whether `/content` will serve the bytes to the current caller: an agent output is downloadable by anyone who can read the container; a user upload only by its creator. Flat mirror of `capabilities.download`. */
+                        downloadable: boolean;
+                        /** @description The caller's full access-capability set for this file — the single source the UI drives its download/preview/keep/delete affordances from. */
+                        capabilities: {
+                            /** @description The caller can resolve this file at all (container ACL). */
+                            visible: boolean;
+                            /** @description The caller may see the real name, mime and sha256. When false the row serves an opaque reference (generic name + mime, no sha256). */
+                            metadata: boolean;
+                            /** @description The caller may fetch the bytes (`/content`). */
+                            download: boolean;
+                            /** @description The caller may render an in-browser preview (download + a previewable mime). */
+                            preview: boolean;
+                            /** @description The caller may pin/clear the retention deadline. */
+                            keep: boolean;
+                            /** @description The caller may delete the file. */
+                            delete: boolean;
+                        };
+                        /** @description Whether the caller can open an in-browser preview of this file (a readable file of a previewable kind — see `preview_kind`). Present on every row; the signed `preview_url` is minted only on the single-file GET (below). */
+                        previewable: boolean;
+                        /**
+                         * @description How this file previews, or null when not previewable: `html` (sandboxed iframe, active content), `image` (inline `<img>`), `pdf` (native-viewer iframe), `text` (plaintext). Present on every row.
+                         * @enum {string|null}
+                         */
+                        preview_kind: "html" | "image" | "pdf" | "text" | null;
+                        /**
+                         * Format: date-time
+                         * @description Retention deadline, or null when permanent.
+                         */
+                        expiresAt: string | null;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /**
+                         * Format: uri
+                         * @description Absolute URL of a hardened, cookie-less preview (short-lived signed token in the query). Minted ONLY on this single-file GET — the list rows and the `keep` response carry `previewable` instead. Non-null only for a previewable file. Load in a `sandbox="allow-scripts"` iframe: for an `html` file that iframe is the ONLY context in which the markup is served as active HTML, whether or not the instance configures a separate `USERCONTENT_URL` preview origin. Any other loading context — a top-level navigation to the same URL above all — is served as inert `text/plain` source, because a top-level agent document can navigate itself and so cannot be contained. Minted on the `USERCONTENT_URL` origin when the instance configures a separate preview domain, else same-origin.
+                         */
+                        preview_url?: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     cancelInvitation: {
         parameters: {
             query?: never;
@@ -27631,6 +27777,72 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getOrgSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                orgId: components["parameters"]["OrgIdPath"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedule details */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    /** @description The schedule's version (its `updatedAt` in milliseconds, quoted). Send it as `If-Match` on `PATCH /api/schedules/{id}` to refuse overwriting a write you have not seen. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sched_cm1abc456def789",
+                     *       "packageId": "@acme/email-sorter",
+                     *       "userId": "usr_r3t5w8y1z6",
+                     *       "endUserId": null,
+                     *       "orgId": "org_r3t5w8y1z6",
+                     *       "spaceId": "spc_9c1f4a2e-7b30-4d58-9a61-2e5c8f0b3d47",
+                     *       "name": "Weekday morning sort",
+                     *       "enabled": true,
+                     *       "disabled_reason": null,
+                     *       "cron_expression": "0 9 * * 1-5",
+                     *       "timezone": "Europe/Paris",
+                     *       "input": {
+                     *         "folder": "inbox",
+                     *         "maxEmails": 50
+                     *       },
+                     *       "generation_config_override": null,
+                     *       "model_id_override": null,
+                     *       "proxy_id_override": null,
+                     *       "version_override": "1.2.0",
+                     *       "connection_overrides": null,
+                     *       "dependency_overrides": null,
+                     *       "last_run_at": "2026-01-15T09:00:00Z",
+                     *       "next_run_at": "2026-01-16T09:00:00Z",
+                     *       "createdAt": "2026-01-14T14:00:00Z",
+                     *       "updatedAt": "2026-01-15T09:00:05Z",
+                     *       "agent_name": "Email Sorter",
+                     *       "actor_name": "Pierre",
+                     *       "actor_type": "user",
+                     *       "running_runs": 0,
+                     *       "unread_count": 2,
+                     *       "last_run_number": 12
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getOrgSettings: {
@@ -33349,6 +33561,8 @@ export interface operations {
                      *             "source": "local",
                      *             "name": "Inbox Triage",
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
+                     *             "icon": null,
+                     *             "source_kind": null,
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -33361,6 +33575,7 @@ export interface operations {
                      *               "choose_spaces"
                      *             ],
                      *             "active_by_default": false,
+                     *             "used_by_agents": 0,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -33400,6 +33615,8 @@ export interface operations {
                      *             "source": "system",
                      *             "name": "Gmail",
                      *             "description": "Google Mail OAuth integration.",
+                     *             "icon": "logos:google-gmail",
+                     *             "source_kind": "none",
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -33409,6 +33626,7 @@ export interface operations {
                      *             },
                      *             "allowed_actions": [],
                      *             "active_by_default": true,
+                     *             "used_by_agents": 1,
                      *             "placements": [
                      *               {
                      *                 "space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",

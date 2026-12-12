@@ -12,7 +12,6 @@ import { RunStatusBadge, MetaBadge } from "./status-badge";
 import { CountBadge } from "./count-badge";
 import { PackageIcon } from "./package-icon";
 import { RunAgentButton } from "./run-agent-button";
-import { packageDetailPath } from "../lib/package-paths";
 import type { CardItem } from "../lib/package-card-item";
 import { useSharedFromText } from "../hooks/use-shared-from-text";
 import { PackageSharedFrom } from "./package-shared-from";
@@ -22,13 +21,16 @@ import {
   IntegrationLogoStack,
   IntegrationLogoStackSkeleton,
 } from "@appstrate/ui/components/integration-logo-stack";
+import { usePackagePagePath } from "../hooks/use-sheet-opens";
 
 /**
  * A package as a card, the same on every surface (the dashboard, the index
  * pages, the catalogue): its tile, name and description, its badges top right,
- * its keywords and an optional footer. The card is ONE link, its title's,
+ * its keywords and an optional footer row. The card is ONE link, its title's,
  * stretched over the surface (`after:absolute after:inset-0`); what acts on
- * its own (run, the state control, the footer) is raised above it.
+ * its own (run, the footer) is raised above it. A deed wider than an icon (the
+ * catalogue's « Ajouter à … ») goes in the footer row, never beside the title:
+ * there it would take the width the name and the description need.
  */
 const KEYWORD_PILL = "bg-background text-muted-foreground shrink-0 px-2 text-[0.7rem] font-normal";
 
@@ -52,11 +54,11 @@ export function PackageCard({
   logo,
   integrations,
   inactiveIntegrations,
-  status,
   meta,
   showSpace = false,
   showRun = true,
   runAsksSpace = false,
+  href,
   onOpen,
   headingLevel = 2,
 }: CardItem & {
@@ -70,7 +72,9 @@ export function PackageCard({
   showRun?: boolean;
   /** The run names its own space (`RunAgentButton`'s `asksSpace`): the dashboard's cards. */
   runAsksSpace?: boolean;
-  /** Read it in place instead of navigating — what the catalogue's rows do. */
+  /** Where the card leads instead of its Studio page (the catalogue: the package's sheet). */
+  href?: string;
+  /** What the card does when it has no `href`, instead of navigating. */
   onOpen?: () => void;
   /** 3 where the cards sit under a section's `<h2>` (the dashboard). */
   headingLevel?: 2 | 3;
@@ -78,6 +82,10 @@ export function PackageCard({
   const { t } = useTranslation(["agents", "settings", "common"]);
   const sharedFrom = useSharedFromText(homeSpaceId, source === "system");
   const linkInSpace = useSpaceLink();
+  const packagePage = usePackagePagePath();
+  const page = packagePage(type, id);
+  const to = href ?? (page ? linkInSpace(page, spaceIds) : undefined);
+  const opens = Boolean(to || onOpen);
   // The focus ring is drawn on the stretched overlay, i.e. around the whole
   // card: on the title itself `truncate` would clip it.
   const titleClass =
@@ -87,7 +95,14 @@ export function PackageCard({
   return (
     // `--tile-ring`: the card's ground at rest and hovered, which its stacked tiles (spaces,
     // integration logos) ring themselves in.
-    <Card className="hover:border-foreground/20 hover:bg-muted/50 relative flex h-full w-full flex-col p-4 transition-colors [--tile-ring:var(--color-card)] hover:[--tile-ring:color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]">
+    // A card that leads nowhere does not react to the pointer.
+    <Card
+      className={cn(
+        "relative flex h-full w-full flex-col p-4 transition-colors [--tile-ring:var(--color-card)]",
+        opens &&
+          "hover:border-foreground/20 hover:bg-muted/50 hover:[--tile-ring:color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]",
+      )}
+    >
       {/* The icon tile sits LEFT of the title and its description, the way a
           store's card reads: what it is, then what it does. */}
       <div className="flex min-w-0 gap-3">
@@ -104,17 +119,17 @@ export function PackageCard({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Heading className="text-foreground truncate text-sm font-medium">
-                {onOpen ? (
+                {onOpen && !href ? (
                   <button type="button" className={titleClass} onClick={onOpen}>
                     {displayName}
                   </button>
-                ) : (
-                  <Link
-                    to={linkInSpace(packageDetailPath(type, id), spaceIds)}
-                    className={titleClass}
-                  >
+                ) : to ? (
+                  <Link to={to} className={titleClass}>
                     {displayName}
                   </Link>
+                ) : (
+                  // A page that does not open for the reader: the title alone, no link.
+                  <span className="truncate">{displayName}</span>
                 )}
               </Heading>
             </div>
@@ -177,9 +192,6 @@ export function PackageCard({
             </div>
           )}
         </div>
-        {/* Its own column, top-aligned with the title, the way a store's "+"
-            sits: the text wraps before it instead of running underneath. */}
-        {status && <div className="relative z-10 shrink-0 self-start">{status}</div>}
       </div>
       {keywords?.length || (type !== "agent" && (usedByAgents ?? 0) > 0) ? (
         <div className="no-scrollbar scroll-fade-x relative z-10 mt-2 flex w-full gap-1 overflow-x-auto">
@@ -212,7 +224,7 @@ export function PackageCard({
 /**
  * `PackageCard` while its collection loads, at its fullest: two lines of
  * description, a version, keywords — and, when `runnable`, the run button that
- * makes the title row `size-7` tall.
+ * makes the title row `size-7` tall; with `action`, the footer row and its button.
  */
 export function PackageCardSkeleton({
   runnable = false,
@@ -220,8 +232,11 @@ export function PackageCardSkeleton({
   spaceName = false,
   keywords = true,
   integrations = false,
+  action = false,
 }: {
   runnable?: boolean;
+  /** The footer row's button, at the card's end (the catalogue's « Gérer l'accès… »). */
+  action?: boolean;
   /** The stack of an agent's integration logos beside the version. */
   integrations?: boolean;
   /** The card names its space beside the version (a list spanning spaces). */
@@ -255,6 +270,14 @@ export function PackageCardSkeleton({
             <SkeletonBadge key={width} className={cn(KEYWORD_PILL, width)} />
           ))}
         </div>
+      )}
+      {action && (
+        <>
+          <div className="min-h-3" aria-hidden />
+          <div className="border-border mt-auto flex min-h-8 items-center justify-end border-t pt-3">
+            <Skeleton className="h-7 w-28 rounded-md" />
+          </div>
+        </>
       )}
     </Card>
   );

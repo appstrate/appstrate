@@ -43,6 +43,7 @@ import { UnsavedChangesModal } from "../unsaved-changes-modal";
 import { FileActionsMenu } from "./file-actions";
 import { FileTree } from "./file-tree";
 import { PackageFileSource } from "./package-file-source";
+import { ManifestFileEditor } from "./package-files-section";
 import { PackageFileTextEditor } from "./package-file-text-editor";
 import { SaveBar } from "../save-bar";
 import { usePackageFileIndex } from "./use-package-file-index";
@@ -59,19 +60,12 @@ export function PackageFilesView({
   type,
   packageId,
   initialVersion,
-  editHref,
   initialPath,
   editable = false,
 }: {
   type: PackageType;
   packageId: string;
   initialVersion?: string | undefined;
-  /**
-   * Where "Modifier" sends a file the definition can edit (the manifest): its
-   * Définition section, modal open. Undefined for a file nothing edits, or a
-   * reader who may not.
-   */
-  editHref?: (path: string) => string | undefined;
   /** A file to open on, when a link sent the reader to it; else the main file. */
   initialPath?: string;
   /** The reader may write this package: its draft's files can be changed here. */
@@ -158,7 +152,7 @@ export function PackageFilesView({
       ? {
           busy,
           onEdit:
-            activePath !== "manifest.json" && previewBlockReason(sourceEntryOf(activeFile)) === null
+            previewBlockReason(sourceEntryOf(activeFile)) === null
               ? () => setEditingPath(activePath)
               : undefined,
           onReplace:
@@ -171,7 +165,8 @@ export function PackageFilesView({
   return (
     <div className="bg-card overflow-hidden" data-package-files>
       <AgentDetailSplit
-        railClassName="flex min-h-[610px] flex-col text-left"
+        // As tall as the source beside it (`FILE_SOURCE_HEIGHT` and its band), with no file open too.
+        railClassName="flex min-h-[max(610px,calc(100svh_-_13rem))] flex-col text-left"
         rail={
           <>
             {/* The version comes first: only the draft is edited, so it decides
@@ -317,8 +312,6 @@ export function PackageFilesView({
                     packageId={packageId}
                     version={fileVersion}
                     downloadPath={sourceEntryOf(activeFile).path}
-                    // Only the draft is edited; a published version is read as it was.
-                    editHref={selectedVersion === "draft" ? editHref?.(activeFile.path) : undefined}
                     gestures={gestures}
                   />
                 </div>
@@ -344,7 +337,7 @@ export function PackageFilesView({
 
       {editing && dirty && (
         <SaveBar
-          message={edits.saveError ?? t("files.pendingCount", { count: edits.operations.length })}
+          message={edits.saveError ?? t("files.pendingCount", { count: edits.pendingCount })}
           pending={busy}
           onDiscard={edits.discard}
           onSave={() => void edits.save?.().catch(() => {})}
@@ -360,7 +353,21 @@ export function PackageFilesView({
           {/* The editor seeds Monaco once and owns its text afterwards, so it may
               only mount on the real entry: mounting on a placeholder would open
               an empty file that never fills in. */}
-          {editedFile ? (
+          {editingPath === "manifest.json" ? (
+            // The manifest is not a stored file: it is edited whole, and sent beside the operations.
+            edits.manifest ? (
+              <ManifestFileEditor
+                type={type}
+                value={edits.manifest}
+                onApply={(next) => {
+                  edits.stageManifest(next);
+                  setEditingPath(null);
+                }}
+              />
+            ) : (
+              <TextSkeleton lines={8} />
+            )
+          ) : editedFile ? (
             <PackageFileTextEditor
               packageId={packageId}
               entry={sourceEntryOf(editedFile)}

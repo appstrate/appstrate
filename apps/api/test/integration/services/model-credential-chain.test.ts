@@ -310,7 +310,7 @@ describe("model resolution — the configuration's connections", () => {
     expect(detail(organization, bob.user.id)).toBe(orgDetail);
     expect(detail(organization, null)).toBe(orgDetail);
     expect(detail(members, bob.user.id)).toBe(
-      `Model '${members.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`,
+      `Model '${members.label}' is provided by each member's own connection, and you have none: add yours under Settings › Here › My model keys.`,
     );
     expect(detail(members, null)).toBe(
       `Model '${members.label}' is provided by each member's own connection, and this call has no member to pay for it (a schedule, an API key, an end user or a delegated token): pick a model the organization provides.`,

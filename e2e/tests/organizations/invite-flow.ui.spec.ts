@@ -15,6 +15,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { registerUser } from "../../helpers/seed.ts";
+import { addressesOf, invitePath } from "../../helpers/addresses.ts";
 import type { Browser, Page } from "@playwright/test";
 
 function uid() {
@@ -25,8 +26,8 @@ const INVITE = /^(Inviter un membre|Invite a member)$/;
 const STANDARD_ROLE = /^(Membre|Member)\b/;
 
 /**
- * Settings › Users: the page's « Inviter un membre » button opens the
- * invitation modal over the settings overlay (a second dialog).
+ * « Paramètres › Paramètres de l'organisation › Utilisateurs » (`/o/<org>/settings/members`, a full page): the page's
+ * « Inviter un membre » button opens the invitation modal.
  */
 async function openInviteDialog(page: Page) {
   await page.getByRole("button", { name: INVITE }).click();
@@ -72,7 +73,7 @@ test.describe("Organization invitation flow", () => {
 
     const ctx = await contextWithCookie(browser, invitee.cookie);
     const page = await ctx.newPage();
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
 
     // Authenticated + email matches → the explicit "Rejoindre {org}" button.
     const joinButton = page.getByRole("button", { name: /Rejoindre/i });
@@ -80,10 +81,12 @@ test.describe("Organization invitation flow", () => {
     await joinButton.click();
 
     // Accept resolved → the page navigates off /invite.
-    await page.waitForURL((url) => !url.pathname.startsWith("/invite"), { timeout: 10_000 });
+    await page.waitForURL((url) => !url.pathname.startsWith(invitePath(token)), {
+      timeout: 10_000,
+    });
 
     // Acceptance persisted: re-opening the link now reports it consumed.
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
     await expect(page.getByText(/déjà été acceptée/i)).toBeVisible({ timeout: 10_000 });
 
     await ctx.close();
@@ -106,7 +109,7 @@ test.describe("Organization invitation flow", () => {
 
     const ctx = await contextWithCookie(browser, wrongUser.cookie);
     const page = await ctx.newPage();
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
 
     await expect(page.getByText(/cette invitation est destinée à/i)).toBeVisible({
       timeout: 10_000,
@@ -154,7 +157,7 @@ test.describe("Organization invitation flow", () => {
         body: "<!doctype html><title>logout</title>",
       }),
     );
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
 
     await page.getByRole("button", { name: /Se déconnecter et réessayer/i }).click();
     // Let the fulfilled same-origin logout navigation finish before reading storage.
@@ -164,7 +167,7 @@ test.describe("Organization invitation flow", () => {
     // so after re-login the user returns to the invitation (not onboarding).
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem("appstrate:auth:oidcRedirect")))
-      .toBe(`/invite/${token}`);
+      .toBe(invitePath(token));
 
     await ctx.close();
   });
@@ -184,7 +187,7 @@ test.describe("Organization invitation flow", () => {
 
     const ctx = await browser.newContext(); // anonymous
     const page = await ctx.newPage();
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
 
     // The inline form only exists in OSS mode; an OIDC instance redirects
     // unauthenticated visitors to its own server-rendered pages instead.
@@ -211,9 +214,11 @@ test.describe("Organization invitation flow", () => {
     await expect(joinButton).toBeVisible({ timeout: 15_000 });
     await joinButton.click();
 
-    await page.waitForURL((url) => !url.pathname.startsWith("/invite"), { timeout: 10_000 });
+    await page.waitForURL((url) => !url.pathname.startsWith(invitePath(token)), {
+      timeout: 10_000,
+    });
 
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
     await expect(page.getByText(/déjà été acceptée/i)).toBeVisible({ timeout: 10_000 });
 
     await ctx.close();
@@ -224,7 +229,7 @@ test("onboarding offers organization roles and submits a standard invitation", a
   authedPage: page,
   browserCtx,
 }) => {
-  await page.goto("/onboarding/members");
+  await page.goto(addressesOf(browserCtx.org).onboarding("members"));
   const email = `onboarding-member-${uid()}@test.com`;
   await page.getByRole("textbox", { name: /Adresse e-mail|Email address/ }).fill(email);
   await expect(page.getByRole("radio", { name: /Invité|Guest/ })).toHaveCount(0);
@@ -246,7 +251,7 @@ test("mobile organization invitations keep email usable and submit with Enter", 
   browserCtx,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/org-settings/members");
+  await page.goto(addressesOf(browserCtx.org).settings("members"));
   const dialog = await openInviteDialog(page);
   const email = dialog.getByRole("textbox", {
     name: /Adresse e-mail|Email address/,
@@ -272,6 +277,7 @@ test("mobile organization invitations keep email usable and submit with Enter", 
 
 test("invitation space catalogue failures are visible and recover through retry", async ({
   authedPage: page,
+  browserCtx,
 }) => {
   await page.route("**/api/roles", (route) =>
     route.fulfill({
@@ -284,7 +290,7 @@ test("invitation space catalogue failures are visible and recover through retry"
       }),
     }),
   );
-  await page.goto("/org-settings/members");
+  await page.goto(addressesOf(browserCtx.org).settings("members"));
   await openInviteDialog(page);
   const alert = page.getByRole("alert").filter({ hasText: "Role catalog unavailable" });
   await expect(alert).toBeVisible();
@@ -315,7 +321,7 @@ test("a pending standard invitation can become a guest invitation with a space a
   });
   expect(created.status()).toBe(201);
   const invitation = await created.json();
-  await page.goto("/org-settings/members");
+  await page.goto(addressesOf(browserCtx.org).settings("members"));
   // A click on the row opens its edit modal (`?invitation=<id>`); the row's
   // accessible name carries the address, so it is this invitation's.
   await page
@@ -358,7 +364,7 @@ test("admin invitations explain all-space access while preserving an optional as
   authedPage: page,
   browserCtx,
 }) => {
-  await page.goto("/org-settings/members");
+  await page.goto(addressesOf(browserCtx.org).settings("members"));
   const dialog = await openInviteDialog(page);
   const pickRole = (name: RegExp) => dialog.getByRole("radio", { name }).check();
   await dialog

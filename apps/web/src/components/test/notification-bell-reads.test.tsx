@@ -27,7 +27,7 @@ const SPACES = [
 /** The paths the bell's enabled queries read, the bell closed. */
 function readsOfClosedBell(overview: boolean): string[] {
   const queryClient = memberSpaceClient(SPACES);
-  renderInSpace(<NotificationBell />, { overview, queryClient });
+  renderInSpace(<NotificationBell />, { overview, queryClient, readSpace: false });
   return queryClient
     .getQueryCache()
     .findAll()
@@ -43,7 +43,7 @@ describe("the closed bell", () => {
     expect(readsOfClosedBell(true)).toEqual(["/api/orgs/{orgId}/notifications/unread-count"]);
   });
 
-  it("reads only the working space's count out of the mode", () => {
+  it("reads only the working space's count in one space", () => {
     expect(readsOfClosedBell(false)).toEqual(["/api/notifications/unread-count"]);
   });
 });

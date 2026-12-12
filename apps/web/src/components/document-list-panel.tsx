@@ -5,7 +5,7 @@
  * (table, cards, compact list), and the delete confirmation. Used by the
  * gallery page and the run page. Data fetching and pagination stay with the
  * caller; this component is fed an already-resolved list. A file opens on its
- * one page, the reader (`/files/:fileId`), from every list and every space:
+ * one page, the reader (`/o/:org/s/:space/files/:fileId`), from every list and every space:
  * download, keep and delete gating live here since they are identical on every
  * surface.
  */
@@ -26,6 +26,7 @@ import { ConfirmModal } from "./confirm-modal";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import { useCurrentOrgId } from "../hooks/use-org";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useStudioScope } from "../hooks/use-scope";
 import { fileContextHeader, fileReaderPath, otherSpaceFileContext } from "../lib/file-link";
 
 export function DocumentListPanel({
@@ -64,16 +65,16 @@ export function DocumentListPanel({
   const [pendingDelete, setPendingDelete] = useState<FileDto | null>(null);
   const orgId = useCurrentOrgId();
   const currentSpaceId = useCurrentSpaceId();
+  const scope = useStudioScope();
 
   // A file of another space is kept and deleted in its own, named on the request, without
   // switching. Its `capabilities` are already its space's: the server judges each row by the
   // grant of the row's space.
   const contextOf = (doc: FileDto) => otherSpaceFileContext(doc.spaceId, orgId, currentSpaceId);
-  // Every file opens on the reader, which names the file's own space whatever the current one.
+  // Every file opens on the reader, in the scope the list is read in (« Tous les espaces » finds
+  // the file's own space).
   const readerHref = (doc: FileDto) =>
-    orgId && doc.capabilities.preview
-      ? fileReaderPath(doc.id, { orgId, spaceId: doc.spaceId })
-      : undefined;
+    scope && doc.capabilities.preview ? fileReaderPath(scope, doc.id) : undefined;
 
   // Wire the delete/keep handlers unconditionally — per-document visibility is
   // driven by the server-computed `capabilities` (delete/keep) inside the tile,

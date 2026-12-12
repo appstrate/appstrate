@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An agent's Paramètres: every rail entry opens a panel of its own, and the
- * rail's definition group is exactly the sections the definition editor serves.
+ * An agent's Configuration: exactly the space-level sections, each opening a panel of its own. The
+ * definition, files and versions are its sheet's.
  */
 
-import { afterAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { AgentDetail } from "@appstrate/shared-types";
 import type { components } from "../../../api/client.ts";
@@ -30,11 +30,9 @@ afterAll(() => {
   Reflect.deleteProperty(globalThis, "document");
 });
 
-const { render } = await import("../../../test/render.tsx");
-const { AgentSettingsView } = await import("../agent-settings-view.tsx");
+const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
+const { AgentConfigurationRail } = await import("../agent-configuration-rail.tsx");
 const { orgKeys } = await import("../../../lib/query-keys.ts");
-const { orgStore } = await import("../../../stores/org-store.ts");
-const { AGENT_DEFINITION_SECTIONS } = await import("../../../lib/settings-section-href.ts");
 const agentsFr = (await import("../../../locales/fr/agents.json")).default;
 const i18nModule = await import("../../../i18n.ts");
 
@@ -84,33 +82,38 @@ const DETAIL: Versioned<AgentDetail> = {
   etag: null,
 };
 
-/** The page with `section` asked for, to a reader every section opens to. */
-function renderSection(section: string): string {
+/** An agent declaring an integration and an input, so every section has something to configure. */
+const DECLARING: Versioned<AgentDetail> = {
+  ...DETAIL,
+  dependencies: {
+    skills: [],
+    integrations: [{ id: "@acme/gmail" } as AgentDetail["dependencies"]["integrations"][number]],
+  },
+  input: { ...DETAIL.input, schema: { type: "object", properties: { city: { type: "string" } } } },
+};
+
+/** The page of `detail` with `section` asked for, to a reader every section opens to. */
+function renderSection(section: string, detail: Versioned<AgentDetail> = DECLARING): string {
   const queryClient = new QueryClient();
   queryClient.setQueryData(orgKeys.all, [ORG]);
-  // SSR reads Zustand's hydration snapshot, not its live state.
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG.id,
+  // The page sits in a space, whose role decides what opens.
+  queryClient.setQueryData(["get", "/api/spaces", { params: { header: { "X-Org-Id": ORG.id } } }], {
+    object: "list",
+    hasMore: false,
+    data: [testSpace("spc_a", ORG.permissions)],
   });
-  try {
-    return render(
-      <AgentSettingsView
-        packageId={DETAIL.id}
-        detail={DETAIL}
-        isHistorical={false}
-        versions={{ canRestore: false, canDelete: false }}
-      />,
-      { queryClient, initialEntries: [`/agents/@acme/worker?agentSettings=${section}#settings`] },
-    );
-  } finally {
-    orgSnapshot.mockRestore();
-  }
+  return renderInSpace(<AgentConfigurationRail packageId={detail.id} detail={detail} />, {
+    queryClient,
+    overview: false,
+    orgId: ORG.id,
+    rest: "agents/@acme/worker",
+    search: `?section=${section}#configuration`,
+  });
 }
 
 /** The section ids `html` links to, in order. */
 const railIds = (html: string) =>
-  [...html.matchAll(/href="[^"]*agentSettings=([a-z-]+)[^"]*"/g)].map((match) => match[1]!);
+  [...html.matchAll(/href="[^"]*section=([a-z-]+)[^"]*"/g)].map((match) => match[1]!);
 
 /** What the page shows beside the rail, past the phone menu. */
 function panel(html: string): string {
@@ -118,38 +121,19 @@ function panel(html: string): string {
   return content.slice(content.indexOf("</button></div>"));
 }
 
-// The definition editor is loaded lazily: a first render starts the load.
-renderSection("general");
-await import("../../../pages/package-editor");
-await Bun.sleep(0);
-
-describe("agent Paramètres", () => {
+describe("agent Configuration", () => {
   const page = renderSection("model");
   const rail = page.slice(0, page.indexOf("</aside>"));
-
-  it("groups exactly the definition editor's sections under the definition group", () => {
-    const title = agentsFr["detail.settings.definitionGroup"];
-    const group = rail.slice(rail.indexOf(`>${title}<`));
-    expect(railIds(group.slice(0, group.indexOf("</section>")))).toEqual([
-      ...AGENT_DEFINITION_SECTIONS,
-    ]);
-  });
 
   it("opens a panel of its own for every rail entry", () => {
     // A text only its own panel shows, per section.
     const ownText: Record<string, keyof typeof agentsFr> = {
-      files: "detail.files.version",
-      versions: "version.noVersions",
       model: "detail.configuration.modelIntro",
       proxy: "detail.configuration.proxyIntro",
       size: "detail.configuration.runSizeIntro",
       inputs: "detail.configuration.inputsDescription",
       connections: "detail.configuration.connectionsDescription",
       schedules: "detail.configuration.schedulesDescription",
-      general: "editor.description.general",
-      schema: "editor.description.schema",
-      skills: "editor.description.skills",
-      integrations: "editor.description.integrations",
     };
     const ids = railIds(rail);
     expect(ids).toEqual(Object.keys(ownText));
@@ -162,6 +146,24 @@ describe("agent Paramètres", () => {
           shown: other === id,
         });
       }
+    }
+  });
+
+  it("hides Connexions and Entrées par défaut for an agent declaring neither", () => {
+    const hidden = renderSection("model", DETAIL);
+    expect(railIds(hidden.slice(0, hidden.indexOf("</aside>")))).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "schedules",
+    ]);
+  });
+
+  it("opens the first section for a hidden one named in the address", () => {
+    for (const id of ["connections", "inputs"]) {
+      const html = panel(renderSection(id, DETAIL));
+      expect(html.includes(agentsFr["detail.configuration.modelIntro"])).toBe(true);
+      expect(html.includes(agentsFr["detail.configuration.connectionsDescription"])).toBe(false);
     }
   });
 });

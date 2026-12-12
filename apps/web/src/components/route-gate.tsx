@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLayoutEffect, type ReactNode } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
 import { Lock, SearchX } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { usePermissions } from "../hooks/use-permissions";
-import { useHome, useRouteVerdict } from "../hooks/use-can-reach";
-import { useEnterLinkedSpace } from "../hooks/use-current-space";
-import type { RoutePath } from "../lib/route-access";
+import { useRouteVerdict } from "../hooks/use-can-reach";
+import { useOrg } from "../hooks/use-org";
+import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
+import { useStudioScopeVerdict } from "../hooks/use-current-space";
+import { cacheHoldsOtherOrg, cacheOrgStore, settleCacheOrg } from "../lib/cache-org";
+import { acceptsScope, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
 import { EmptyState } from "./page-states";
-import { PanelMessage } from "./panel-layout";
 
 /**
  * Route-level gate, read off the route's declaration in `lib/route-access.ts`:
@@ -24,35 +28,28 @@ import { PanelMessage } from "./panel-layout";
 export function RouteGate({
   path,
   pending,
-  inPanel = false,
   children,
 }: {
   path: RoutePath;
   /** Drawn while the permissions load: the page's own skeleton. */
   pending: ReactNode;
-  /** The route is a panel overlay's: a refusal is said inside the panel's box, in the width of its panes. */
-  inPanel?: boolean;
   children: ReactNode;
 }) {
   const { ready } = usePermissions();
-  // A link naming another space (`?enterSpace=`) is judged once the resolver has entered it,
-  // never on the previous space's permissions.
-  const entering = useEnterLinkedSpace();
   const verdictOf = useRouteVerdict();
+  const { pathname } = useLocation();
+  const space = useStudioSpace();
   const verdict = verdictOf(path);
-  const landing = routeOf(useLocation().pathname) ?? path;
+  const landing = routeOf(pathname) ?? path;
   const absent = verdict === "absent" ? path : verdictOf(landing) === "absent" ? landing : null;
 
-  const said = (state: ReactNode) => (inPanel ? <PanelMessage>{state}</PanelMessage> : state);
-
-  if (entering) return <>{pending}</>;
-  if (absent) {
-    return said(<UnavailableState />);
-  }
+  // A scope the route does not take (space settings under `/s/all`) is an address that does not exist.
+  if (!acceptsScope(path, space) || !acceptsScope(landing, space)) return <NotFoundPage />;
+  if (absent) return <UnavailableState />;
   if (verdict === "granted") return <>{children}</>;
   // An unloaded permission set answers `false` for everything.
   if (!ready) return <>{pending}</>;
-  return said(<NoAccessState />);
+  return <NoAccessState />;
 }
 
 /**
@@ -76,15 +73,57 @@ export function UnavailableState({ children }: { children?: ReactNode }) {
   );
 }
 
-/** The address matches no route: said, with the way back to what `/` shows the reader. */
+/** The address matches no route, or names a scope the reader cannot open: said, with the way home. */
 export function NotFoundPage() {
   const { t } = useTranslation("common");
-  const chat = useHome() === "chat";
   return (
     <UnavailableState>
-      <Button variant="outline" size="sm" render={<Link to={chat ? "/chat" : "/dashboard"} />}>
-        {t(chat ? "products.chat" : "nav.dashboard")}
+      <Button variant="outline" size="sm" render={<Link to="/" />}>
+        {t("nav.home")}
       </Button>
     </UnavailableState>
   );
+}
+
+/**
+ * `/o/:org`: the organization the address names, resolved against the reader's list. An unknown
+ * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
+ *
+ * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
+ * address changed: the layout effect drops another organization's answers before paint. The
+ * frames stay mounted across the change (their chrome reads keys carrying the organization); only
+ * their pages wait for the cache (`OrgPagesOutlet`).
+ */
+export function OrgScopeGate({ pending }: { pending: ReactNode }) {
+  const { loading } = useOrg();
+  const orgId = useCurrentOrgId();
+  const queryClient = useQueryClient();
+  useLayoutEffect(() => {
+    if (orgId) settleCacheOrg(queryClient, orgId);
+  }, [orgId, queryClient]);
+  if (orgId) return <Outlet />;
+  return loading ? <>{pending}</> : <NotFoundPage />;
+}
+
+/**
+ * A frame's page outlet. Under an organization's address, while the cache still holds another
+ * organization's answers, the pages are not mounted, so none reads the previous organization's
+ * rows; `OrgScopeGate` settles the cache in the same commit, before paint. The frame around it,
+ * the switcher's open panel included, is not remounted. Outside an organization (the Account
+ * frame) it is the outlet.
+ */
+export function OrgPagesOutlet() {
+  const orgId = useCurrentOrgId();
+  const cachedOrg = useStore(cacheOrgStore, (s) => s.orgId);
+  return orgId && cacheHoldsOtherOrg(cachedOrg, orgId) ? null : <Outlet />;
+}
+
+/**
+ * `/o/:org/s/:space`: a space segment the grammar refuses, or a space the reader cannot enter, is
+ * the not-found screen; `all` always opens.
+ */
+export function SpaceScopeGate({ pending }: { pending: ReactNode }) {
+  const { verdict } = useStudioScopeVerdict();
+  if (verdict === "pending") return <>{pending}</>;
+  return verdict === "accepted" ? <Outlet /> : <NotFoundPage />;
 }

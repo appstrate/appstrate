@@ -9,21 +9,24 @@ describe("documentTitle", () => {
   });
 
   it("is the last crumb, the place the reader is in", () => {
-    expect(documentTitle([{ label: "Agents", href: "/agents" }, { label: "Mail triage" }])).toBe(
-      "Mail triage · Appstrate",
-    );
+    expect(
+      documentTitle([
+        { label: "Agents", href: "/o/acme/s/spc_a/agents" },
+        { label: "Mail triage" },
+      ]),
+    ).toBe("Mail triage · Appstrate");
   });
 
   it("skips a slot still loading, then names it once it carries its label", () => {
     expect(
       documentTitle([
-        { label: "Chat", href: "/chat" },
+        { label: "Chat", href: "/o/acme/s/all/chat" },
         { label: "", slot: true },
       ]),
     ).toBe("Chat · Appstrate");
     expect(
       documentTitle([
-        { label: "Chat", href: "/chat" },
+        { label: "Chat", href: "/o/acme/s/all/chat" },
         { label: "Bilan du trimestre", slot: true },
       ]),
     ).toBe("Bilan du trimestre · Appstrate");

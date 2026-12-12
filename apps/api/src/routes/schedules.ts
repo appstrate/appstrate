@@ -268,12 +268,12 @@ async function scheduledDefinition(
 }
 
 /**
- * Load a schedule in the caller's scope, or 404 with the message the three
- * `/schedules/:id` routes have always answered.
+ * Load a schedule in the caller's scope for the two write routes, or 404 with the
+ * message every `/schedules/:id` route answers (the read is {@link respondSchedule}).
  *
  * The row is rendered for the CALLER: `unread_count` against their recipient
  * tuple, `running_runs` and `last_run_number` against the runs they may read.
- * The two write routes use it as an existence check and discard those counters,
+ * The write routes use it as an existence check and discard those counters,
  * so the caller's scoping is the one rule here rather than a per-route choice.
  */
 async function loadScheduleOr404(c: Context<AppEnv>, id: string, scope: SpaceScope) {
@@ -480,6 +480,19 @@ export async function respondScheduleList(c: Context<AppEnv>, orgId: string, gra
   return c.json(listResponse(await listSchedules(orgId, grants, getActor(c), { packageId })));
 }
 
+/**
+ * One schedule of the spaces of `grants`: `GET /api/schedules/{id}` (one grant) and
+ * `GET /api/orgs/{orgId}/schedules/{id}` (one grant per space), its counters read under the grant
+ * of its own space.
+ */
+export async function respondSchedule(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
+  const id = c.req.param("id")!;
+  const [schedule] = await listSchedules(orgId, grants, getActor(c), { id });
+  if (!schedule) throw notFound(`Schedule '${id}' not found`);
+  setEtag(c, scheduleVersion(schedule));
+  return c.json(schedule);
+}
+
 export function createSchedulesRouter() {
   const router = new Hono<AppEnv>();
 
@@ -650,12 +663,9 @@ export function createSchedulesRouter() {
   );
 
   // GET /api/schedules/:id — get a single schedule
-  router.get("/schedules/:id", requirePermission("schedules", "read"), async (c) => {
-    const id = c.req.param("id")!;
-    const schedule = await loadScheduleOr404(c, id, getSpaceScope(c));
-    setEtag(c, scheduleVersion(schedule));
-    return c.json(schedule);
-  });
+  router.get("/schedules/:id", requirePermission("schedules", "read"), (c) =>
+    respondSchedule(c, getSpaceScope(c).orgId, [callerSpaceGrant(c)]),
+  );
 
   // PATCH /api/schedules/:id — merge-update a schedule (RFC 7396)
   // Same draft authority as the create route, asked of the package the stored

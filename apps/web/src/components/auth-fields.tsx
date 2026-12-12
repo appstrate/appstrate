@@ -177,7 +177,7 @@ export function NewPasswordFields({
       </FormItem>
       <FormItem
         id="confirm-password"
-        label={t("preferences.confirmPassword")}
+        label={t("account.confirmPassword")}
         error={showError("confirmPassword") ? errors.confirmPassword?.message : undefined}
       >
         <Input

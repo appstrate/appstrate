@@ -21,6 +21,8 @@ function integration(
     source: "local",
     name: id.split("/").pop() ?? id,
     description: "",
+    icon: null,
+    source_kind: "none",
     home_space_id: "spc_home",
     home_writable: true,
     home_deletable: true,
@@ -28,6 +30,7 @@ function integration(
     allowed_actions: ["choose_spaces"],
     active_by_default: false,
     activation: [],
+    used_by_agents: 0,
     placements: placements.map((p) => ({
       space_id: p.space_id,
       via: "home" as const,

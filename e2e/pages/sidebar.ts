@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, type Locator, type Page } from "@playwright/test";
+import { inStudioOf, orgPath, underPath } from "../helpers/addresses.ts";
 
 /**
  * Page Object for the organisation and workspace switcher (`OrgSwitcher`).
  *
  * The switcher is a two-column popover: organisations on the left, the
  * workspaces of the current organisation on the right. Clicking another
- * organisation switches to it at once, in « Tous les espaces », and keeps the
- * popover open; clicking a workspace narrows to it and closes the popover.
+ * organisation opens its address at once (`/o/<slug>`, which sends on to its
+ * home) and keeps the popover open; clicking a workspace rewrites the Work
+ * address's space segment (Studio or chat) and closes the popover.
  */
 export class Sidebar {
   constructor(private page: Page) {}
@@ -44,23 +46,58 @@ export class Sidebar {
       .toContain(`actuel : ${orgName}`);
   }
 
-  /** Switch to an organisation by name, then pick one of its workspaces (the seeded "Default" one unless named). */
-  async switchOrg(orgName: string, spaceName = "Default") {
-    await this.clickOrg(orgName);
+  /**
+   * Switch to an organisation by name, then pick one of its workspaces (the seeded "Default" one
+   * unless named), then open its Studio there. Clicking the organisation opens its home, which
+   * may be the chat; a workspace picked there rewrites the chat's address in that space, so the
+   * Studio is the product switch's « Studio », which keeps the scope.
+   */
+  async switchOrg(org: { orgName: string; orgSlug: string }, spaceName = "Default") {
+    await this.clickOrg(org.orgName);
     await this.dropdownMenu
       .getByTestId(/^space-item-/)
       .filter({ has: this.page.getByText(spaceName, { exact: true }) })
       .click();
     await expect(this.dropdownMenu).toHaveCount(0);
-    // An organization change from the Studio lands on its dashboard.
-    await expect(this.page).toHaveURL("/dashboard");
+    await expect
+      .poll(() => this.switcherButton.getAttribute("aria-label"))
+      .toContain(`actuel : ${org.orgName}, ${spaceName}`);
+    await this.openStudio();
+    await expect(this.page).toHaveURL(inStudioOf(org.orgSlug));
+  }
+
+  /** The product switch (« Chat », « Studio »): links, the current product's with `aria-current`. */
+  private get productSwitch() {
+    return this.page.getByRole("navigation", { name: "Changer de produit" });
+  }
+
+  /**
+   * Open the product `name` names, unless it is the current one. The switch is read once it marks
+   * a current product: right after a navigation, the previous page's mark can still be drawn.
+   */
+  private async openProduct(name: RegExp) {
+    const link = this.productSwitch.getByRole("link", { name });
+    await expect(this.productSwitch.locator('a[aria-current="page"]')).toHaveCount(1);
+    if ((await link.getAttribute("aria-current")) !== "page") await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+  }
+
+  /** The product switch's « Studio », in the scope the address names. */
+  async openStudio() {
+    await this.openProduct(/^Studio$/);
+  }
+
+  /** The product switch's « Chat » (its name may carry an unread count), in the same scope. */
+  async openChat() {
+    await this.openProduct(/^Chat/);
   }
 
   /**
    * Open another organisation's settings from the gear of its row. The gear shows on the
-   * row pointed at, and the switcher enters that organisation before opening them.
+   * row pointed at; it leads to that organisation's settings address.
    */
-  async openOrgSettings(orgName: string) {
+  async openOrgSettings(org: { orgName: string; orgSlug: string }) {
+    const orgName = org.orgName;
     await this.openSwitcher();
     await this.dropdownMenu
       .getByTestId(/^org-item-/)
@@ -70,7 +107,7 @@ export class Sidebar {
       .getByRole("link", { name: `Paramètres de ${orgName}`, exact: true })
       .click();
     await expect(this.dropdownMenu).toHaveCount(0);
-    await expect(this.page).toHaveURL(/\/org-settings(\/|$)/);
+    await expect(this.page).toHaveURL(underPath(orgPath(org.orgSlug, "settings")));
   }
 
   /** Open the switcher and click a workspace of the current org by name. */
@@ -84,19 +121,17 @@ export class Sidebar {
     );
   }
 
+  /** Open the switcher and pick « Tous les espaces » of the current org. */
+  async switchToAll() {
+    await this.clickSpaceItem(
+      this.dropdownMenu.getByRole("button", { name: "Tous les espaces", exact: true }),
+    );
+  }
+
   private async clickSpaceItem(item: Locator) {
     await this.openSwitcher();
     await expect(item).toBeVisible();
     await item.click();
     await expect(this.dropdownMenu).toHaveCount(0);
-  }
-
-  /**
-   * Switch workspace from inside the settings overlay. The overlay covers the
-   * sidebar, so its rail carries the same choice as a context selector.
-   */
-  async switchSpaceInSettings(spaceName: string) {
-    await this.page.getByRole("combobox", { name: "Choisir un espace de travail" }).click();
-    await this.page.getByRole("option", { name: spaceName, exact: true }).click();
   }
 }

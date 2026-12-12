@@ -3,6 +3,7 @@
 import { createServer } from "node:http";
 import { legacyMcpHandler } from "@appstrate/mcp-transport/testing";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
 
 for (const [scenario, title] of [
@@ -169,7 +170,7 @@ for (const [scenario, title] of [
         async () => {
           const errors: string[] = [];
           page.on("pageerror", (e) => errors.push(e.message));
-          await page.goto("/chat");
+          await page.goto(addressesOf(browserCtx.org).chat(defaultSpaceId));
           await pickModel(page, modelId);
           const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
           await message.fill("Lis une image du connecteur.");

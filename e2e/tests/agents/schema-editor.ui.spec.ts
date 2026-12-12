@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
+import { PackageEditorPage } from "../../pages/package-editor-page.ts";
 
 test("schema rows survive menu editing, rename, keyboard/pointer reorder, discard and reload", async ({
   authedPage: page,
@@ -33,7 +35,9 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
     content: "Schema editor regression",
   });
   expect(created.status(), await created.text()).toBe(201);
-  await page.goto(`/agents/${id}?agentSettings=schema#settings`);
+  // The input schema is part of what the agent IS: its sheet's « Définition ».
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.packageSheet(id, "definition", "schema"));
   const input = page.getByRole("region", { name: "Entrées (input)", exact: true });
   const row = (key: string) =>
     input.getByRole("row").filter({ has: page.getByRole("cell", { name: key, exact: true }) });
@@ -120,13 +124,17 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   });
   expect(manifest.input.schema.properties.second).toEqual({ type: "number", minimum: 2 });
 
-  // Whole-manifest replacement updates the form without a parallel schema state.
+  // The whole manifest is a file of « Fichiers », edited in place: what is saved there is what the
+  // definition's form reads, with no parallel schema state.
   manifest.input.schema.properties.raw = { type: "boolean" };
   manifest.input.property_order = ["raw", "saved", "second", "third"];
-  await page.goto(`/agents/${id}?agentSettings=schema&editManifest=1#settings`);
-  const jsonDialog = page.getByRole("dialog");
+  const files = new PackageEditorPage(page, at, scope, name);
+  await files.goto();
+  await files.fileAction("manifest.json", "Modifier");
+  const jsonDialog = page.getByRole("dialog", { name: "Modifier manifest.json", exact: true });
   const lines = jsonDialog.locator(".monaco-editor .view-lines");
   await expect(lines).toBeVisible();
+  // Pasted whole: typed, Monaco's auto-indent and auto-closing would rewrite the JSON.
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.evaluate(
     (text) => navigator.clipboard.writeText(text),
@@ -139,10 +147,14 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
     await page.keyboard.press("ControlOrMeta+V");
     await expect(lines).toContainText('"raw"', { timeout: 1000 });
   }).toPass();
-  await jsonDialog.getByRole("button", { name: "Appliquer au formulaire", exact: true }).click();
+  await jsonDialog.getByRole("button", { name: "Appliquer", exact: true }).click();
   await expect(jsonDialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
+  await expect
+    .poll(async () => (await (await apiClient.get(`/packages/agents/${id}`)).json()).manifest.input)
+    .toMatchObject({ property_order: ["raw", "saved", "second", "third"] });
+  await page.goto(at.packageSheet(id, "definition", "schema"));
   await expect.poll(keys).toEqual(["raw", "saved", "second", "third"]);
-  await page.getByRole("button", { name: "Annuler les modifications", exact: true }).click();
-  await expect.poll(keys).toEqual(["saved", "second", "third"]);
   await page.screenshot({ path: testInfo.outputPath("schema-editor-verified.png") });
 });

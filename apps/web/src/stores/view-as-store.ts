@@ -6,14 +6,15 @@
  */
 
 import { z } from "zod";
-import { VIEW_AS_ORG_ROLES } from "@appstrate/core/permissions";
+import { VIEW_AS_HEADER, VIEW_AS_ORG_ROLES } from "@appstrate/core/permissions";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { components } from "../api/schema";
 import { queryClient } from "../lib/query-client";
 import { orgKeys, removeOrgScopedQueries } from "../lib/query-keys";
 import { LOCAL_STORAGE_KEYS, createLocalStore, jsonCodec } from "@appstrate/ui/local-storage";
-import { getCurrentOrgId, orgStore } from "./org-store";
+import { currentRequestScope } from "../lib/request-scope";
+import { useCurrentOrgId } from "../hooks/use-scope";
 
 /** Banner labels are captured on entry: resolving them later needs reads the preview may forbid. */
 const personaSchema = z.object({
@@ -85,9 +86,14 @@ export function useViewAs(): ViewAsPersona | null {
 
 /** Reactive {@link getViewAsHeader}: an `EventSource` reads its URL once, so connection-opening effects depend on this. */
 export function useViewAsHeader(): string | null {
+  return useViewAsHeaderFor(useCurrentOrgId());
+}
+
+/** Reactive {@link viewAsHeaderFor}, for a read that names its organization (`orgId`) itself. */
+export function useViewAsHeaderFor(orgId: string | null): string | null {
   const persona = useStore(viewAsStore, (s) => s.persona);
-  const orgId = useStore(orgStore, (s) => s.id);
-  return persona && persona.orgId === orgId ? serializeViewAs(persona) : null;
+  const addressOrgId = useCurrentOrgId();
+  return personaHeader(persona, orgId, addressOrgId);
 }
 
 export function useViewAsStopped(): string | null {
@@ -168,9 +174,40 @@ export function serializeViewAs(persona: ViewAsPersona): string {
   return fields.join("; ");
 }
 
+/**
+ * The preview is a thing of the previewed organization's pages: a request carries the persona
+ * only toward that organization (`orgId`, the one it names), and only from a page of it
+ * (`addressOrgId`). The Account frame names no organization: it is the reader's own, unpreviewed,
+ * and the preview is still on when the reader returns.
+ */
+function personaHeader(
+  persona: ViewAsPersona | null,
+  orgId: string | null,
+  addressOrgId: string | null,
+): string | null {
+  if (!persona || !orgId || persona.orgId !== orgId || addressOrgId !== orgId) return null;
+  return serializeViewAs(persona);
+}
+
+/** The persona header of a request naming `orgId`, from the page this tab shows. */
+export function viewAsHeaderFor(orgId: string | null): string | null {
+  return personaHeader(viewAsStore.getState().persona, orgId, currentRequestScope().orgId);
+}
+
 /** Header for the selected organization only — a persona says nothing about another org. */
 export function getViewAsHeader(): string | null {
-  const { persona } = viewAsStore.getState();
-  if (!persona || persona.orgId !== getCurrentOrgId()) return null;
-  return serializeViewAs(persona);
+  return viewAsHeaderFor(currentRequestScope().orgId);
+}
+
+/**
+ * The init of a read whose route names no organization (`/api/me/*`) but whose answer the persona
+ * shapes: under a preview it names the previewed organization and the persona itself, so the
+ * persona is part of its React Query key and the Account frame (no persona) never shares its
+ * entry. `{}` without one.
+ */
+export function personaInit(
+  orgId: string | null,
+  viewAs: string | null,
+): { headers?: Record<string, string> } {
+  return orgId && viewAs ? { headers: { "X-Org-Id": orgId, [VIEW_AS_HEADER]: viewAs } } : {};
 }

@@ -22,6 +22,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { APIRequestContext, Page } from "@playwright/test";
+import { invitePath } from "../../helpers/addresses.ts";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -105,7 +106,7 @@ test.describe("Hosted auth gate — single entry point", () => {
 
     const ctx = await browser.newContext(); // anonymous
     const page = await ctx.newPage();
-    await page.goto(`/invite/${token}`);
+    await page.goto(invitePath(token));
 
     // The invite drives `useHostedAuthRedirect` directly (dynamic starter +
     // login-hint), so it must leave the SPA for the hosted page just like the

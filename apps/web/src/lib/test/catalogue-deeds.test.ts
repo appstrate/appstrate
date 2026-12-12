@@ -42,6 +42,8 @@ function packageRow(
     id: "@org/example",
     name: "Example",
     description: "",
+    icon: null,
+    source_kind: type === "integration" ? "none" : null,
     type,
     source: "local",
     home_space_id: null,
@@ -52,6 +54,7 @@ function packageRow(
     home_deletable: false,
     placements,
     activation: [],
+    used_by_agents: 0,
     ...overrides,
   };
 }

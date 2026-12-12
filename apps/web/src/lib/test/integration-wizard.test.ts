@@ -404,6 +404,8 @@ describe("needsWizardFinish", () => {
 
 describe("wizardResumePath", () => {
   it("encodes the package id", () => {
-    expect(wizardResumePath("@org/acme")).toBe("/integrations/new/mcp?package=%40org%2Facme");
+    expect(wizardResumePath("/o/acme/s/spc_a/integrations/new/mcp", "@org/acme")).toBe(
+      "/o/acme/s/spc_a/integrations/new/mcp?package=%40org%2Facme",
+    );
   });
 });

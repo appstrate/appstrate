@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { $api } from "../api/client";
@@ -10,7 +10,7 @@ import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
 import { packageOwner } from "../lib/package-owner";
-import { getCurrentOrgId } from "../stores/org-store";
+import { learnOrgSlugs, scopeOfAddress } from "../lib/request-scope";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
 
@@ -27,6 +27,27 @@ export function useSpaces(enabled = true) {
     select: (e) => e.data,
   });
 }
+
+/**
+ * The space listing of each organization of `orgIds`, by organization id, each read with its own
+ * `X-Org-Id` (under the key `useSpaces` reads there): for a page whose address names no
+ * organization and whose rows belong to several. `undefined` for a listing not answered yet.
+ */
+export function useSpacesByOrg(
+  orgIds: readonly string[],
+): ReadonlyMap<string, SpaceListing | undefined> {
+  return useQueries({
+    queries: orgIds.map((orgId) =>
+      $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId)), {
+        select: (e) => e.data,
+      }),
+    ),
+    combine: (results) => new Map(orgIds.map((orgId, i) => [orgId, results[i]?.data])),
+  });
+}
+
+/** One organization's space listing, as `useSpaces` selects it. */
+export type SpaceListing = NonNullable<ReturnType<typeof useSpaces>["data"]>;
 
 /**
  * The caller's personal space id (« Mon espace »): `null` until the listing answers, and when it
@@ -67,11 +88,14 @@ export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
  * boot org list still names the remembered org (a removed caller would open the app on a 403).
  * A failure is not cached; `useSpaces` refetches on mount.
  */
-export function primeSpaceList(orgs: Promise<readonly { id: string }[]>): void {
+export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {
   orgs.then(
     (list) => {
-      const orgId = getCurrentOrgId();
-      if (!orgId || !list.some((org) => org.id === orgId)) return;
+      // Learnt before the request, not when the org query adopts the list: the scoping middleware
+      // resolves the address's organization, and with it the role preview's `X-View-As`, from it.
+      learnOrgSlugs(list);
+      const { orgId } = scopeOfAddress(window.location.pathname);
+      if (!orgId) return;
       void queryClient.prefetchQuery(
         $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId))),
       );

@@ -17,11 +17,11 @@ import { RunLaunchRecovery } from "./run-launch-recovery";
 import { useRunLauncher } from "../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packages";
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
-import { useSpacesFor } from "../hooks/use-space-action";
+import { useActingHold, useSpacesFor, type ActingLease } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
 import { useCurrentOrgId } from "../hooks/use-org";
-import { spaceStore } from "../stores/space-store";
+import { currentRequestScope } from "../lib/request-scope";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -83,7 +83,7 @@ export function RunAgentButton({
   const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const pageSpaces = usePageSpace().spaces;
   // Its own space: the spaces running the agent, the reader's personal one first.
-  const own = asksSpace && runAction.on;
+  const own = asksSpace && runAction.spanning;
   const ownSpaces = own
     ? [...runAction.targets].sort(
         (a, b) => Number(isOwnPersonalSpace(b)) - Number(isOwnPersonalSpace(a)),
@@ -100,6 +100,13 @@ export function RunAgentButton({
   const elsewhere = spaceIds.length > 0 && !spaceIds.includes(workingSpaceId ?? "");
   const launcher = useRunLauncher(packageId);
   const [inputOpen, setInputOpen] = useState(false);
+  // Reading the target's detail before the launch: part of the action's flow.
+  const [starting, setStarting] = useState(false);
+  // The space the action entered stays the write target until its flow ends: the input form, the
+  // launch, its recovery (a connection made there is made in that space).
+  const acting = useActingHold(
+    starting || inputOpen || launcher.isPending || launcher.refusal !== null,
+  );
 
   // Skip the fetch when the parent already provided the detail (detail page
   // case). Otherwise a click fetches on demand in `handleClick`: list pages
@@ -124,6 +131,7 @@ export function RunAgentButton({
     // said the same way, rather than a 404 toast that names no cause.
     if (isNeverPublishedForReader(agentDetail)) {
       toast.error(t("detail.titleNeverPublished"));
+      acting.release();
       return;
     }
     const plain = !agentHasInput(agentDetail);
@@ -150,8 +158,9 @@ export function RunAgentButton({
     else if (ownSpaces.length === 1) runAction.runIn(ownSpaces[0]!.id, start);
   };
 
-  const start = () => {
-    const target = spaceStore.getState().id;
+  const start = (lease: ActingLease) => {
+    acting.hold(lease);
+    const target = currentRequestScope("write").spaceId;
     const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId: target }, packageId);
     // The target's own: the one held when it is the working space, else the one read on entering it.
     const known =
@@ -163,7 +172,10 @@ export function RunAgentButton({
     }
     // Deferred fetch, on the key the detail query reads in the target space — `isFetching`
     // drives the pending spinner meanwhile.
-    qc.fetchQuery(inTarget).then(startRun, () => toast.error(t("error.generic", { ns: "common" })));
+    setStarting(true);
+    qc.fetchQuery(inTarget)
+      .then(startRun, () => toast.error(t("error.generic", { ns: "common" })))
+      .finally(() => setStarting(false));
   };
 
   const runLabel = t("detail.run");
@@ -196,7 +208,7 @@ export function RunAgentButton({
       : undefined;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
-  const split = picker && runAction.on && pageSpaces.length > 0;
+  const split = picker && runAction.spanning && pageSpaces.length > 0;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).

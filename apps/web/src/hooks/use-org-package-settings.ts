@@ -12,7 +12,7 @@ import {
   type SettingLevel,
 } from "../lib/setting-level";
 import { useOrgOnlyScope } from "./use-org-scope";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { usePermissions } from "./use-permissions";
 import { useSpacesFor } from "./use-space-action";
 
@@ -52,9 +52,9 @@ export const PACKAGE_LEVELS = {
 
 /** The level settings sections edit: the organization's in « Tous les espaces », else the space's. */
 export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWrite: boolean } {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
-  return on
+  return spanning
     ? { level: "organization", canWrite: can(PACKAGE_LEVELS[type].orgPermission) }
     : { level: "space", canWrite: true };
 }
@@ -65,10 +65,10 @@ export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWr
  */
 export function useConfiguresPackage(type: PackageKind, spaceIds: readonly string[]): boolean {
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { spacePermission, orgPermission } = PACKAGE_LEVELS[type];
   const configures = useSpacesFor({ permission: spacePermission }, spaceIds).offered;
-  return configures || (overview && can(orgPermission));
+  return configures || (spanning && can(orgPermission));
 }
 
 /** A merge into them: an absent field is unchanged, null clears it. */

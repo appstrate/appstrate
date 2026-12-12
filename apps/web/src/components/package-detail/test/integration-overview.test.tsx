@@ -86,16 +86,19 @@ function renderOverview(
     spaceIds,
     detail = DETAIL,
     entry = {},
+    permissions = ["integrations:read", "spaces:read"],
   }: {
     overview?: boolean;
     spaceIds?: string[];
     detail?: IntegrationDetailWire;
     /** Offer overrides of the library entry the audience row reads; the availability repeats them. */
     entry?: Partial<Pick<LibraryPackageItem, "access" | "allowed_actions" | "active_by_default">>;
+    /** The reader's grants in the working space; `spaces:read` opens the package's sheet. */
+    permissions?: string[];
   } = {},
 ): string {
   const queryClient = memberSpaceClient([
-    testSpace("spc_a", ["integrations:read"], "Studio"),
+    testSpace("spc_a", permissions, "Studio"),
     testSpace("spc_b", ["integrations:read"], "Coffre"),
   ]);
   queryClient.setQueryData(["get", "/api/me/connections", {}], MY_CONNECTIONS);
@@ -141,7 +144,8 @@ function renderOverview(
       orgId: ORG_ID,
       spaceId: SPACE_ID,
       queryClient,
-      initialEntries: ["/integrations/@acme/gmail?other=1"],
+      rest: "integrations/@acme/gmail",
+      search: "?other=1",
     },
   );
 }
@@ -156,23 +160,28 @@ describe("the integration overview", () => {
     const html = renderOverview(["@acme/here", "@acme/elsewhere"]);
     const t = i18nModule.default.getFixedT("fr", "settings");
     expect(statValue(html, t("integration.summary.agentsCount"))).toBe("1");
-    expect(html).toContain('href="/agents/@acme/here"');
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/here"');
     expect(html).not.toContain("@acme/elsewhere");
     expect(html).not.toContain("@acme/unrelated");
   });
 
   it("opens the tools at their section's address, carrying nothing else", () => {
     const html = renderOverview([]);
-    expect(html).toContain('href="/integrations/@acme/gmail?integrationSettings=tools#settings"');
+    expect(html).toContain('href="/o/acme/packages/@acme/gmail?section=tools#definition"');
   });
 
-  it("counts the working space's connections out of the mode", () => {
+  it("draws the tools stat with no link for a reader the sheet does not open for", () => {
+    const html = renderOverview([], { permissions: ["integrations:read"] });
+    expect(html).not.toContain('href="/o/acme/packages/@acme/gmail');
+  });
+
+  it("counts the working space's connections in one space", () => {
     const html = renderOverview([], { spaceIds: ["spc_a", "spc_b"] });
     const t = i18nModule.default.getFixedT("fr", "settings");
     expect(statValue(html, t("integration.summary.connections"))).toBe("0");
   });
 
-  it("counts the reader's own connections across the integration's spaces in the mode", () => {
+  it("counts the reader's own connections across the integration's spaces, spanning spaces", () => {
     const html = renderOverview([], { overview: true, spaceIds: ["spc_a", "spc_b"] });
     const t = i18nModule.default.getFixedT("fr", "settings");
     // The space-scoped one in spc_b and the org-scoped one; not spc_c's, not another org's.
@@ -180,7 +189,7 @@ describe("the integration overview", () => {
     expect(statValue(html, t("integration.summary.reauthorize"))).toBe("1");
   });
 
-  it("waits for the integration's spaces before giving a figure in the mode", () => {
+  it("waits for the integration's spaces before giving a figure across spaces", () => {
     const html = renderOverview([], { overview: true });
     const t = i18nModule.default.getFixedT("fr", "settings");
     const label = t("integration.summary.connections");

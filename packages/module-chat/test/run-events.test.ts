@@ -5,7 +5,6 @@ import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { fileURLToPath } from "node:url";
 import {
   autoPresentFile,
-  buildRunPageHref,
   requestInSpace,
   buildRunSseUrl,
   extractAgentLabel,
@@ -139,7 +138,7 @@ describe("run-events helpers", () => {
     expect(extractRunStatus({ status: 201 })).toBeUndefined();
   });
 
-  it("extracts display labels and run links", () => {
+  it("extracts display labels and run package ids", () => {
     expect(extractAgentLabel({ path_params: { scope: "@acme", name: "writer" } })).toBe(
       "@acme/writer",
     );
@@ -150,11 +149,6 @@ describe("run-events helpers", () => {
     expect(extractRunPackageId({ body: { packageId: "@acme/writer" } })).toBe("@acme/writer");
     expect(extractRunPackageId({ packageId: "@acme/writer" })).toBe("@acme/writer");
     expect(extractRunPackageId({ body: { package_id: "@acme/snake" } })).toBeUndefined();
-    expect(buildRunPageHref("@acme/writer", "run_42")).toBe("/agents/@acme/writer/runs/run_42");
-    expect(buildRunPageHref(undefined, "run_42")).toBeUndefined();
-    expect(buildRunPageHref("@acme/writer", "run_42", "spc_b")).toBe(
-      "/agents/@acme/writer/runs/run_42?enterSpace=spc_b",
-    );
   });
 
   it("parses JSON, logs, and run updates", () => {

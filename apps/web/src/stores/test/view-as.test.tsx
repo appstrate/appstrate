@@ -22,30 +22,31 @@ import type { components } from "../../api/client.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 /** Installed before the dynamic imports below: the stores read it at module init. */
-const fakeStorage = installFakeStorage();
+const fakeStorage = installFakeStorage({ location: { pathname: "/" } });
 
 const {
   viewAsStore,
   enterViewAs,
   exitViewAs,
   getViewAsHeader,
+  personaInit,
   readStoredPreview,
   takeViewAsStopped,
   toViewAsPersona,
+  viewAsHeaderFor,
 } = await import("../view-as-store.ts");
 const { LOCAL_STORAGE_KEYS, storageKey } = await import("@appstrate/ui/local-storage");
 const STORAGE_KEY = storageKey(LOCAL_STORAGE_KEYS.viewAs);
 const { orgKeys } = await import("../../lib/query-keys.ts");
-const { orgStore } = await import("../org-store.ts");
-const { spaceStore } = await import("../space-store.ts");
+const { learnOrgSlugs, orgSlugStore } = await import("../../lib/request-scope.ts");
 const { queryClient } = await import("../../lib/query-client.ts");
 const { $api } = await import("../../api/client.ts");
-const { buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
+const { addressScopingHeaders, buildScopingHeaders } = await import("../../lib/scoping-headers.ts");
 const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ViewAsBanner } = await import("../../components/view-as-banner.tsx");
-const { OverlayProvider } = await import("../../lib/modal-route.ts");
+const { SettingsFrame } = await import("../../pages/settings/layout.tsx");
 const { render } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 
@@ -81,10 +82,25 @@ const ORGS_AS_PERSONA: Organization[] = [
   },
 ];
 
+/**
+ * The scope of a request is the address the tab shows (`currentRequestScope`): `acme` is `org_a`,
+ * `other` is `org_b`.
+ */
+function showing(pathname: string) {
+  Object.defineProperty(globalThis.window, "location", {
+    configurable: true,
+    value: { pathname },
+  });
+}
+
 beforeEach(() => {
   fakeStorage.clear();
   viewAsStore.setState({ persona: null, stoppedReason: null, returnSpaceId: null });
-  orgStore.setState({ id: "org_a" });
+  learnOrgSlugs([
+    { id: "org_a", slug: "acme" },
+    { id: "org_b", slug: "other" },
+  ]);
+  showing("/o/acme/s/spc_1/agents");
   queryClient.removeQueries({ queryKey: orgKeys.all });
 });
 
@@ -101,9 +117,49 @@ describe("view-as store", () => {
 
   it("stays silent in every organization but its own", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    orgStore.setState({ id: "org_b" });
+    showing("/o/other/s/spc_1/agents");
     expect(getViewAsHeader()).toBeNull();
     expect(buildScopingHeaders()["X-View-As"]).toBeUndefined();
+  });
+
+  // The Account frame is the reader's own: no persona header there (`/api/me/*` would answer
+  // `400 invalid_view_as`, the request naming no organization), and the preview is still on back
+  // in the organization.
+  it("is silent in the Account frame, and on again back in the organization", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const serialized = getViewAsHeader();
+    showing("/account/connections");
+    expect(getViewAsHeader()).toBeNull();
+    expect(addressScopingHeaders("GET")).toEqual({});
+    // A callback built on the page left (a stale reactive value) carries none either.
+    expect(buildScopingHeaders(serialized)).toEqual({});
+    // A read that names the previewed organization itself is still the reader's own there.
+    expect(viewAsHeaderFor("org_a")).toBeNull();
+    expect(viewAsStore.getState().persona).toEqual(PERSONA);
+    showing("/o/acme/settings/general");
+    expect(getViewAsHeader()).toBe(serialized);
+  });
+
+  it("follows the organization a request names: never toward another one", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const serialized = getViewAsHeader();
+    expect(viewAsHeaderFor("org_a")).toBe(serialized);
+    expect(viewAsHeaderFor("org_b")).toBeNull();
+    expect(viewAsHeaderFor(null)).toBeNull();
+    // On the other organization's page, a stale persona from the previewed one is not sent.
+    showing("/o/other/s/spc_1/agents");
+    expect(buildScopingHeaders(serialized)["X-View-As"]).toBeUndefined();
+  });
+
+  it("keys a read of the account's own list apart under a preview", () => {
+    enterViewAs(PERSONA, ORGS_AS_PERSONA);
+    const key = (init: ReturnType<typeof personaInit>) =>
+      $api.queryOptions("get", "/api/me/connections", init).queryKey;
+    const account = key(personaInit(null, viewAsHeaderFor(null)));
+    const previewed = key(personaInit("org_a", viewAsHeaderFor("org_a")));
+    expect(account).toEqual(["get", "/api/me/connections", {}]);
+    expect(previewed).not.toEqual(account);
+    expect(personaInit("org_a", null)).toEqual({});
   });
 
   it("rides on the scoping headers for the previewed organization", () => {
@@ -443,18 +499,14 @@ function renderBanner(
   orgId: string,
   here: { spaceId: string; spaces: SpaceObject[] } = { spaceId: "spc_1", spaces: [] },
   node: ReactElement = <ViewAsBanner />,
+  path = `/o/acme/s/${here.spaceId}/dashboard`,
 ): string {
   const viewAsSnapshot = spyOn(viewAsStore, "getInitialState").mockReturnValue({
     ...viewAsStore.getInitialState(),
     persona,
   });
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: orgId,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: here.spaceId,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: orgId },
   });
   const client = new QueryClient();
   client.setQueryData(
@@ -462,38 +514,17 @@ function renderBanner(
     { object: "list", data: here.spaces, hasMore: false },
   );
   try {
-    return render(node, { queryClient: client });
+    return render(node, {
+      queryClient: client,
+      initialEntries: [path],
+    });
   } finally {
     viewAsSnapshot.mockRestore();
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 
 describe("banner", () => {
-  it("is carried by an open overlay alone, since the frame behind a modal is inert", () => {
-    const settings = {
-      path: "/org-settings/members",
-      background: { pathname: "/", search: "", hash: "", state: null, key: "default" },
-    };
-    const here = { spaceId: "spc_1", spaces: [] };
-    const underOverlay = (node: ReactElement) => (
-      <OverlayProvider value={settings}>{node}</OverlayProvider>
-    );
-    expect(renderBanner(PERSONA, "org_a", here, underOverlay(<ViewAsBanner />))).toBe("");
-    const inOverlay = renderBanner(
-      PERSONA,
-      "org_a",
-      here,
-      underOverlay(<ViewAsBanner inOverlay />),
-    );
-    expect(inOverlay).toContain("Quitter");
-    // The dialog's close button sits over the band's right end.
-    expect(inOverlay).toContain("pr-14");
-    // No overlay open: an overlay's banner has nothing to stand in for.
-    expect(renderBanner(PERSONA, "org_a", here, <ViewAsBanner inOverlay />)).toBe("");
-  });
-
   it("names the role, the space role and the space, with an exit", () => {
     const html = renderBanner(PERSONA, "org_a");
     expect(html).toContain("Aperçu avec le rôle");
@@ -576,5 +607,25 @@ describe("banner", () => {
 
   it("renders nothing with no persona", () => {
     expect(renderBanner(null, "org_a")).toBe("");
+  });
+
+  // The Organization frame names the organization too: a preview acts there as well.
+  it("shows in the Organization frame, and not in the Account frame, which names none", () => {
+    const frame = (
+      <SettingsFrame
+        scopes={["organization"]}
+        identity={{ tile: { seed: "org_1", label: "Acme", icon: null, color: null }, name: "Acme" }}
+        listTitle="Réglages"
+        returnTo="/"
+        wide
+      />
+    );
+    const space = { spaceId: "spc_1", spaces: [] };
+    expect(renderBanner(PERSONA, "org_a", space, frame, "/o/acme/settings/general")).toContain(
+      'data-testid="view-as-banner"',
+    );
+    expect(renderBanner(PERSONA, "org_a", space, frame, "/account/profile")).not.toContain(
+      'data-testid="view-as-banner"',
+    );
   });
 });

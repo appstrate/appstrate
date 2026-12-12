@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The chat in « Tous les espaces »: what a page holds while the mode is not known, how the
- * conversation panel keeps its lists live across spaces, and the grants the module reads.
+ * The chat in its scope: which conversations the address's space holds, how the conversation
+ * panel keeps its lists live across spaces, and the grants the module reads.
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
@@ -14,6 +14,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
+  // A new conversation's composer reads the pointer.
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
 });
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
@@ -25,13 +27,16 @@ const { SpaceTilesOf } = await import("../../components/space-name.tsx");
 const { renderSpaces } = await import("./render-spaces.tsx");
 const { ChatSidebar } = await import("./chat-sidebar.tsx");
 const crumbTitle = await import("./chat-crumb-title.ts");
-const { sessionsQueryKey } = await import("../../../../../packages/module-chat/src/ui/sessions.ts");
+const { fetchSessionsPage, historyQueryKey, sessionQueryKey, sessionsQueryKey } =
+  await import("../../../../../packages/module-chat/src/ui/sessions.ts");
+const { ApiError } = await import("../../api/errors.ts");
 const { ConversationFiles, ShownFile } = await import("./conversation-sidebar.tsx");
 const { ConversationRuns } = await import("./conversation-runs-tab.tsx");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
 const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
 const { usePermissions } = await import("../../hooks/use-permissions.ts");
 const { useCanReach } = await import("../../hooks/use-can-reach.ts");
+const { useChatPath } = await import("../../hooks/use-scope.ts");
 const { ACROSS_SPACES_POLL_MS } = await import("../../lib/across-spaces.ts");
 
 await i18nReady;
@@ -49,14 +54,14 @@ const RUNS_PROPS = {
   onSelectFile: () => {},
 };
 
-/** `node` with the overview mode chosen and, when `spaces` is given, the space listing answered. */
+/** `node` with « Tous les espaces » chosen and, when `spaces` is given, the space listing answered. */
 function renderOverview(
   node: React.ReactElement,
   spaces?: ReturnType<typeof space>[],
   chosen = true,
 ): { html: string; queryClient: QueryClient } {
   const queryClient = memberSpaceClient(spaces ?? []);
-  // No listing yet: the mode is not known.
+  // No listing yet: whether it spans spaces is not known.
   if (!spaces) queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
   const html = renderInSpace(<SidebarProvider>{node}</SidebarProvider>, {
     queryClient,
@@ -65,33 +70,7 @@ function renderOverview(
   return { html, queryClient };
 }
 
-describe("the chat while the mode is not known", () => {
-  it("holds the page's shape, not a blank, until the space listing answers", () => {
-    const { html } = renderOverview(<ChatModulePage />);
-    expect(html).toContain('role="status"');
-    expect(html).toContain("Chargement");
-  });
-
-  it("publishes the trail from the page, with no list mounted (a phone's closed drawer)", () => {
-    const trail = spyOn(crumbTitle, "chatTrailEntries");
-    try {
-      const queryClient = memberSpaceClient([]);
-      queryClient.removeQueries({ queryKey: ["get", "/api/spaces"] });
-      renderInSpace(
-        <SidebarProvider>
-          <Routes>
-            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
-          </Routes>
-        </SidebarProvider>,
-        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
-      );
-      // The conversation's name slot is held while the mode is not known.
-      expect(trail).toHaveBeenCalledWith("Chat", null, true);
-    } finally {
-      trail.mockRestore();
-    }
-  });
-
+describe("the chat's list", () => {
   it("leaves the trail to the page: the list publishes none", () => {
     const trail = spyOn(crumbTitle, "chatTrailEntries");
     try {
@@ -101,59 +80,151 @@ describe("the chat while the mode is not known", () => {
       trail.mockRestore();
     }
   });
-
-  it("holds the list's shape, with the real « new conversation » row", () => {
-    const { html } = renderOverview(<ChatSidebar />);
-    expect(html).toContain("Nouvelle conversation");
-    expect(html).toContain('data-sidebar="menu-skeleton"');
-  });
 });
 
-describe("the chat's trail once the mode is known", () => {
-  it("names the open conversation in the trail from the page once the mode is known", () => {
-    const trail = spyOn(crumbTitle, "chatTrailEntries");
-    // The thread reads the page's visibility: a document, no DOM or effects.
-    const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-    Object.defineProperty(globalThis, "document", {
-      configurable: true,
-      value: { visibilityState: "visible" },
+/** A conversation row as the list endpoint returns it. */
+const row = (id: string, title: string, spaceIds: string[]) => ({
+  id,
+  title,
+  unread: false,
+  generating: false,
+  updatedAt: "",
+  spaceId: spaceIds[0] ?? null,
+  restricted: false,
+  space_ids: spaceIds,
+});
+
+/**
+ * The chat page at `/o/acme/s/<space>/chat/<id>` (`overview`: `all`, else spc_a), the list of its
+ * scope seeded with `listed` and the conversation's own read with `detail`. Returns the page and
+ * the trails it published.
+ */
+function conversationPage(
+  id: string | null,
+  {
+    overview,
+    listed = [],
+    detail,
+    detailError,
+  }: {
+    overview: boolean;
+    listed?: ReturnType<typeof row>[];
+    detail?: ReturnType<typeof row>;
+    /** The conversation's own read failed with it. */
+    detailError?: Error;
+  },
+) {
+  const trail = spyOn(crumbTitle, "chatTrailEntries");
+  // The thread reads the page's visibility: a document, no DOM or effects.
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { visibilityState: "visible" },
+  });
+  try {
+    const queryClient = memberSpaceClient([
+      space("spc_a", ["chat:read", "chat:write"]),
+      space("spc_b", ["chat:read", "chat:write"]),
+    ]);
+    queryClient.setQueryData(sessionsQueryKey("org_1", overview ? null : "spc_a"), {
+      pages: [{ data: listed, hasMore: false }],
+      pageParams: [undefined],
     });
-    try {
-      const queryClient = memberSpaceClient([space("spc_a", ["chat:read", "chat:write"])]);
-      queryClient.setQueryData(sessionsQueryKey("spc_a"), {
-        pages: [
-          {
-            data: [
-              {
-                id: "chs_1",
-                title: "Budget",
-                unread: false,
-                generating: false,
-                updatedAt: "",
-                spaceId: "spc_a",
-                restricted: false,
-                space_ids: ["spc_a"],
-              },
-            ],
-            hasMore: false,
-          },
-        ],
-        pageParams: [undefined],
-      });
-      renderInSpace(
-        <SidebarProvider>
-          <Routes>
-            <Route path="/chat/:conversationId" element={<ChatModulePage />} />
-          </Routes>
-        </SidebarProvider>,
-        { queryClient, overview: true, initialEntries: ["/chat/chs_1"] },
-      );
-      expect(trail).toHaveBeenCalledWith("Chat", "Budget", false);
-    } finally {
-      trail.mockRestore();
-      if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
-      else Reflect.deleteProperty(globalThis, "document");
+    if (detail) {
+      queryClient.setQueryData(sessionQueryKey("org_1", id), { ...detail, messages: [] });
     }
+    if (detailError) {
+      // Failed for good: the mount does not read it again.
+      queryClient.setQueryDefaults(sessionQueryKey("org_1", id), { retryOnMount: false });
+      queryClient
+        .getQueryCache()
+        .build(queryClient, { queryKey: sessionQueryKey("org_1", id) })
+        .setState({ status: "error", error: detailError });
+    }
+    const html = renderInSpace(
+      <SidebarProvider>
+        <Routes>
+          <Route path="/o/:org/s/:space/chat" element={<ChatModulePage />} />
+          <Route path="/o/:org/s/:space/chat/:conversationId" element={<ChatModulePage />} />
+        </Routes>
+      </SidebarProvider>,
+      { queryClient, overview, rest: id ? `chat/${id}` : "chat", readSpace: false },
+    );
+    // The thread's history read: its entry exists once the thread mounted.
+    const historyRead = id
+      ? queryClient.getQueryCache().find({ queryKey: historyQueryKey("org_1", id) }) !== undefined
+      : false;
+    return { html, trails: trail.mock.calls, historyRead };
+  } finally {
+    trail.mockRestore();
+    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+const NOT_FOUND = "Cette page n'existe pas ici.";
+
+describe("a conversation and the address's scope", () => {
+  it("names the open conversation, its parent the scope's chat", () => {
+    const budget = row("chs_1", "Budget", ["spc_a"]);
+    const inSpace = conversationPage("chs_1", { overview: false, listed: [budget] });
+    expect(inSpace.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/spc_a/chat"]);
+    const inAll = conversationPage("chs_1", { overview: true, listed: [budget] });
+    expect(inAll.trails).toContainEqual(["Chat", "Budget", false, "/o/acme/s/all/chat"]);
+  });
+
+  it("opens a conversation of another space under « Tous les espaces »", () => {
+    const other = row("chs_2", "Ailleurs", ["spc_b"]);
+    const { html, trails } = conversationPage("chs_2", { overview: true, detail: other });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(trails).toContainEqual(["Chat", "Ailleurs", false, "/o/acme/s/all/chat"]);
+  });
+
+  it("answers not-found for a conversation the space did not touch", () => {
+    const other = row("chs_2", "Ailleurs", ["spc_b"]);
+    const { html, trails } = conversationPage("chs_2", { overview: false, detail: other });
+    expect(html).toContain(NOT_FOUND);
+    expect(trails).toEqual([]);
+  });
+
+  it("opens one that touched the space, or touched none yet", () => {
+    for (const spaceIds of [["spc_b", "spc_a"], []]) {
+      const { html, trails } = conversationPage("chs_3", {
+        overview: false,
+        detail: row("chs_3", "Partagée", spaceIds),
+      });
+      expect(html).not.toContain(NOT_FOUND);
+      expect(trails).toContainEqual(["Chat", "Partagée", false, "/o/acme/s/spc_a/chat"]);
+    }
+  });
+
+  it("holds a conversation opened cold in a space on its skeleton until its spaces are read", () => {
+    const { html, trails, historyRead } = conversationPage("chs_4", { overview: false });
+    expect(html).toContain("Chargement...");
+    expect(html).not.toContain(NOT_FOUND);
+    expect(trails).toEqual([]);
+    expect(historyRead).toBe(false);
+  });
+
+  it("answers a failed read of its spaces with the resource error, not the thread", () => {
+    const { html, historyRead } = conversationPage("chs_4", {
+      overview: false,
+      detailError: new ApiError("forbidden", "Forbidden", 403),
+    });
+    expect(html).toContain("Élément introuvable ou inaccessible.");
+    expect(historyRead).toBe(false);
+  });
+
+  it("opens the thread under « Tous les espaces » before its spaces are read", () => {
+    const { html, historyRead } = conversationPage("chs_4", { overview: true });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(historyRead).toBe(true);
+  });
+
+  it("opens a new conversation in a space at once", () => {
+    const { html } = conversationPage(null, { overview: false });
+    expect(html).not.toContain(NOT_FOUND);
+    expect(html).not.toContain("Élément introuvable ou inaccessible.");
   });
 });
 
@@ -317,13 +388,33 @@ describe("the chat's transport", () => {
   }
   const filter = (chosen: boolean, list = spaces) => renderOverview(<Filter />, list, chosen).html;
 
-  it("filters the list to the selected space, and to none in « Tous les espaces »", () => {
+  it("filters the list to the address's space, and to none in « Tous les espaces »", () => {
     expect(filter(false)).toContain("<p>org_1|spc_a</p>");
     expect(filter(true)).toContain("<p>org_1|null</p>");
   });
 
-  it("is not there until the space listing has answered", () => {
-    expect(renderOverview(<Filter />, undefined, true).html).toContain("<p>none</p>");
+  it("names its filter from the address, before the space listing answers", () => {
+    expect(renderOverview(<Filter />, undefined, false).html).toContain("<p>org_1|spc_a</p>");
+    expect(renderOverview(<Filter />, undefined, true).html).toContain("<p>org_1|null</p>");
+  });
+
+  it("asks the list endpoint for the space's conversations, every one under « Tous les espaces »", async () => {
+    const asked: string[] = [];
+    const transport = (spaceId: string | null) => ({
+      orgId: "org_1",
+      spaceId,
+      getHeaders: () => ({}),
+      request: async (path: string) => {
+        asked.push(path);
+        return new Response(JSON.stringify({ data: [], hasMore: false }));
+      },
+    });
+    await fetchSessionsPage(transport("spc_a"), undefined);
+    await fetchSessionsPage(transport(null), undefined);
+    expect(asked).toEqual([
+      "/api/orgs/org_1/chat/sessions?spaceId=spc_a",
+      "/api/orgs/org_1/chat/sessions",
+    ]);
   });
 });
 
@@ -362,10 +453,10 @@ describe("a file of another space in the context panel", () => {
 });
 
 describe("the stream's chat channel", () => {
-  // `useGlobalRunSync` opens it when the chat is reachable: wherever some space reads it, whichever
-  // space is working and whatever the mode.
+  // `useGlobalRunSync` opens it when the scope's chat is reachable: under « Tous les espaces »
+  // wherever some space reads it, in a space where that space does.
   function Reach() {
-    return <p>{String(useCanReach()("/chat"))}</p>;
+    return <p>{String(useCanReach()(useChatPath()()))}</p>;
   }
   const withChat = (check: () => void) => {
     const config = window.__APP_CONFIG__;
@@ -377,10 +468,17 @@ describe("the stream's chat channel", () => {
     }
   };
 
-  it("is wanted, in the overview or not, when another space than the working one reads the chat", () => {
+  it("is wanted in the overview when another space reads the chat, not in a space that does not", () => {
     withChat(() => {
       const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["chat:read", "runs:read"])];
       expect(renderOverview(<Reach />, spaces, true).html).toContain("<p>true</p>");
+      expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>false</p>");
+    });
+  });
+
+  it("is wanted in a space that reads the chat", () => {
+    withChat(() => {
+      const spaces = [space("spc_a", ["chat:read"]), space("spc_b", ["runs:read"])];
       expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>true</p>");
     });
   });

@@ -347,7 +347,7 @@ export function providedByRefusalOf(
 }
 
 /**
- * What Preferences › Models says of a configuration for the caller: provided by the organization
+ * What Moi ici › Mes clés de modèles says of a configuration for the caller: provided by the organization
  * (its state, and the caller's leftover personal connections there, `unused`), by the caller's
  * own connection (a live one first, a subscription before a key, as the server serves), or none.
  */

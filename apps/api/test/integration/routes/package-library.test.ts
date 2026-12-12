@@ -61,6 +61,9 @@ interface Placement {
 
 interface LibraryRow {
   id: string;
+  icon: string | null;
+  source_kind: string | null;
+  used_by_agents: number;
   home_space_id: string | null;
   home_writable: boolean;
   allowed_actions: string[];
@@ -266,6 +269,72 @@ describe("GET /api/library — the organization map", () => {
     const ownerMap = await orgLibrary(owner(alphaId));
     expect(ownerMap.spaces.some((space) => space.id === hidden.id)).toBe(true);
     expect(rowOf(ownerMap, "agent", "@lib/hidden")).toBeDefined();
+  });
+});
+
+describe("used_by_agents", () => {
+  const SKILL = "@lib/shared-skill";
+  const UNUSED = "@lib/unused-skill";
+
+  beforeEach(async () => {
+    for (const id of [SKILL, UNUSED]) {
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        type: "skill",
+        homeSpaceId: alphaId,
+        draftManifest: { name: id, version: "0.1.0", type: "skill" },
+      });
+    }
+    // Two dependents: one in a space the member reads, one in a closed space it does not.
+    const hidden = await seedSpace({ orgId: ctx.orgId, name: "Hidden", visibility: "closed" });
+    for (const [id, homeSpaceId] of [
+      ["@lib/reader-a", betaId],
+      ["@lib/reader-b", hidden.id],
+    ] as const) {
+      await seedPackage({
+        id,
+        orgId: ctx.orgId,
+        type: "agent",
+        homeSpaceId,
+        draftManifest: {
+          name: id,
+          version: "0.1.0",
+          type: "agent",
+          dependencies: { skills: { [SKILL]: "^0.1.0" } },
+        },
+      });
+    }
+  });
+
+  it("counts the organization's dependents in every space, whatever the caller reads", async () => {
+    const member = await createTestUser();
+    await addOrgMember(ctx.orgId, member.id, "member");
+    for (const headers of [owner(alphaId), { Cookie: member.cookie, "X-Org-Id": ctx.orgId }]) {
+      const body = await orgLibrary(headers);
+      expect(rowOf(body, "skill", SKILL)?.used_by_agents).toBe(2);
+      expect(rowOf(body, "skill", UNUSED)?.used_by_agents).toBe(0);
+    }
+  });
+
+  it("announces the refusal of the deletion it counts", async () => {
+    const headers = owner(alphaId);
+    const res = await app.request(`/api/packages/skills/${SKILL}`, { method: "DELETE", headers });
+    await expectProblem(res, 409);
+    const unused = await app.request(`/api/packages/skills/${UNUSED}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(unused.status, await unused.clone().text()).toBe(204);
+  });
+
+  it("is the count the space's own index serves", async () => {
+    // The index lists what is active here.
+    await seedSpacePackage(alphaId, SKILL);
+    const index = await app.request("/api/packages/skills", { headers: owner(alphaId) });
+    expect(index.status).toBe(200);
+    const rows = ((await index.json()) as { data: { id: string; used_by_agents: number }[] }).data;
+    expect(rows.find((row) => row.id === SKILL)?.used_by_agents).toBe(2);
   });
 });
 
@@ -520,6 +589,39 @@ describe("integrations take their state from the activation resolver", () => {
     );
     expect(placement).toMatchObject({ via: "system", state: "none" });
     expect(await isIntegrationActive(CATALOG_INTEGRATION, personalId)).toBe(false);
+  });
+
+  it("carries an integration's manifest icon and source, even where it runs nowhere, and neither for the other types", async () => {
+    const LOGO_INTEGRATION = "@appstrate/system-logo";
+    await seedPackage({
+      id: LOGO_INTEGRATION,
+      orgId: null,
+      source: "system",
+      type: "integration",
+      homeSpaceId: null,
+      draftManifest: {
+        name: LOGO_INTEGRATION,
+        version: "1.0.0",
+        type: "integration",
+        icon: "logos:airtable",
+        source: { kind: "remote", url: "https://mcp.example.com/mcp" },
+      },
+    });
+    await db
+      .update(packages)
+      .set({ draftManifest: { name: AGENT, version: "0.1.0", type: "agent", icon: "lucide:bot" } })
+      .where(eq(packages.id, AGENT));
+
+    const body = await orgLibrary(owner(alphaId));
+    const logo = rowOf(body, "integration", LOGO_INTEGRATION);
+    // Active in no space: the index spanning the spaces does not list it, the library does.
+    expect(logo?.placements.every((p) => p.state !== "active")).toBe(true);
+    expect(logo).toMatchObject({ icon: "logos:airtable", source_kind: "remote" });
+    expect(rowOf(body, "integration", INTEGRATION)).toMatchObject({
+      icon: null,
+      source_kind: "none",
+    });
+    expect(rowOf(body, "agent", AGENT)).toMatchObject({ icon: null, source_kind: null });
   });
 });
 

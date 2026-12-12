@@ -22,8 +22,8 @@ import { noBillingAccount, subscriptionExists } from "../http-errors.ts";
 export async function createCheckoutSession(
   orgId: string,
   planId: string,
-  appUrl: string,
-  returnUrl?: string,
+  /** Absolute: where Stripe sends the payer back, whether they pay or cancel. */
+  returnUrl: string,
 ): Promise<string> {
   const plan = isPlanId(planId) ? getPlans()[planId] : undefined;
   if (!plan || !plan.stripePriceId) throw new Error(`Invalid plan: ${planId}`);
@@ -86,8 +86,8 @@ export async function createCheckoutSession(
     customer: customerId,
     mode: "subscription",
     line_items: [{ price: plan.stripePriceId, quantity: 1 }],
-    success_url: returnUrl ? `${appUrl}${returnUrl}` : `${appUrl}/org-settings/billing`,
-    cancel_url: returnUrl ? `${appUrl}${returnUrl}` : `${appUrl}/org-settings/billing`,
+    success_url: returnUrl,
+    cancel_url: returnUrl,
     subscription_data: {
       metadata: { orgId, planId },
     },

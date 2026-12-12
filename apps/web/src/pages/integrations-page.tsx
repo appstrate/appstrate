@@ -15,7 +15,7 @@ import { CardGrid } from "../components/card-grid";
 import { PackageCard, PackageCardSkeleton } from "../components/package-card";
 import { ListViewTabs } from "../components/list-view-tabs";
 import { packageCardItem } from "../lib/package-card-item";
-import { packageDetailPath } from "../lib/package-paths";
+import { isSpaceId, packageRest } from "../lib/addresses";
 import { useListView } from "../stores/list-view-store";
 import { DataTable } from "../components/data-table";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -40,30 +40,39 @@ import { useConnectionCounts } from "../hooks/use-me-connections";
 import { usePackageList } from "../hooks/use-packages";
 import { useOrg } from "../hooks/use-org";
 import { useColumnVisibility } from "../stores/column-visibility-store";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 import { useSpaceLink } from "../hooks/use-current-space";
+import { currentRequestScope } from "../lib/request-scope";
 import { IntegrationSourceLabel } from "../components/integration-source-label";
 import { useIntegrationListColumns } from "./integration-list-columns";
+import { useStudioPath } from "../hooks/use-scope";
 
 export function IntegrationsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const orgName = useOrg().currentOrg?.name ?? "";
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // The server answers the active set of this space (or of each, spanning): the
   // index route every type page asks, not the management listing.
   const { data: active = [], isLoading, error } = usePackageList("integration", spanning);
   const connectionCount = useConnectionCounts();
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
+  // The wizard creates in one space, and opens at its address: under « Tous les espaces », the
+  // target the create action just chose (`create.run`), read when it leaves.
+  const wizardAddress = () => {
+    const target = currentRequestScope("write").spaceId;
+    return studio("integrations/new/mcp", isSpaceId(target) ? target : undefined);
+  };
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
-  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions("integration", t("integrations.create"));
   const [creating, setCreating] = useState(false);
+  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
+    usePackageIndexActions("integration", t("integrations.create"), creating);
 
   const origins = list.values("origin", INTEGRATION_ORIGINS);
   const sources = list.values("source", INTEGRATION_SOURCES);
@@ -150,7 +159,7 @@ export function IntegrationsPage() {
           rows={shown}
           rowKey={(integration) => integration.id}
           rowHref={(integration) =>
-            linkInSpace(packageDetailPath("integration", integration.id), integration.space_ids)
+            linkInSpace(studio(packageRest("integration", integration.id)), integration.space_ids)
           }
           rowLabel={(integration) => integration.name}
           isLoading={isLoading}
@@ -200,7 +209,7 @@ export function IntegrationsPage() {
         <CreationHandoffModal
           resource="integration"
           onClose={creation.close}
-          onFromUrl={() => creation.leave("/integrations/new/mcp")}
+          onFromUrl={() => creation.leave(wizardAddress())}
           onManual={() => {
             creation.close();
             setCreating(true);

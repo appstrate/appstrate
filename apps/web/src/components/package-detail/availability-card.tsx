@@ -7,6 +7,9 @@ import { Badge } from "@appstrate/ui/components/badge";
 import type { PackageType } from "@appstrate/core/validation";
 import type { PackageAvailability } from "@appstrate/shared-types";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
+import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
+import { usePackageSheet, useSheetPath } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAudienceSpaceIds } from "../../hooks/use-reach-space-targets";
 import { availabilityLabel } from "../../lib/package-availability";
 import { DetailSectionCard } from "../detail-section-card";
@@ -15,32 +18,33 @@ import { OrgOfferRow, OrgOfferRowSkeleton } from "../org-offer-row";
 import { audienceLineShown, mayOffer } from "../../lib/catalogue-gates";
 import { hasOrgAxis } from "../../lib/reach-axes";
 import { SkeletonLine } from "../skeleton-line";
-import { useCatalogueEntry } from "./catalogue-link";
 
 /**
  * Whether the working space runs the package and how it got there, then its audience, from its
- * organization library entry (`OrgOfferRow`), read-only, and the link to its sheet in the
- * catalogue: « Gérer dans le catalogue » when the reader holds a deed there (access, activation,
- * owner, « Retirer »). One card for every package type.
+ * organization library entry (`OrgOfferRow`), read-only. Where the reader holds a deed on its
+ * access (access, activation, owner, « Retirer »), a link to the package's sheet, where access is
+ * managed; none on the sheet itself. One card for every package type.
  */
 export function AvailabilityCard({
   type,
   packageId,
   availability,
-  catalogueVersion,
 }: {
   type: PackageType;
   packageId: string;
   availability: PackageAvailability;
-  /** The version the catalogue sheet opens on, as the page's actions menu (`catalogueVersionFor`). */
-  catalogueVersion?: string;
 }) {
   const { t } = useTranslation("settings");
-  const catalogue = useCatalogueEntry(type, packageId, catalogueVersion);
+  const sheet = useSheetPath();
+  const onSheet = usePackageSheet();
+  const deedsOf = useCatalogueDeeds();
+  const { opens } = useSheetOpens();
   const { key, params } = availabilityLabel(availability, type);
   // Decided from the org-wide library row: the availability lacks the facts « Accès » reads.
   const library = useCatalogueLibrary();
   const entry = libraryRow(library.data, packageId);
+  const manages =
+    !onSheet && opens(packageId) && !!entry && Object.values(deedsOf(entry)).some(Boolean);
   const audienceSpaces = useAudienceSpaceIds();
   const row = entry && audienceLineShown(entry, audienceSpaces) ? entry : undefined;
   // The skeleton stands only where the availability already proves the line will: one shape,
@@ -53,17 +57,16 @@ export function AvailabilityCard({
       <dl className="divide-y">
         <OperationalStat label={t("packages.availability.here")} value={t(key, params)} size="sm" />
       </dl>
-      {(row || audienceLoading || catalogue) && (
+      {(row || audienceLoading || manages) && (
         <div className="flex flex-col gap-3 border-t p-4">
           {audienceLoading && <OrgOfferRowSkeleton />}
           {row && <OrgOfferRow item={row} />}
-          {catalogue && (
+          {manages && (
             <Link
-              to={catalogue.to}
-              state={catalogue.state}
+              to={sheet(packageId)}
               className="text-primary w-fit text-sm font-medium hover:underline"
             >
-              {catalogue.label}
+              {t("packages.availability.manageOnSheet")}
             </Link>
           )}
         </div>

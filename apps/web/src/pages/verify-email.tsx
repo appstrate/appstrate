@@ -47,7 +47,7 @@ export function VerifyEmailPage() {
           error ? (
             <span className="text-destructive flex items-center justify-center gap-2">
               <AlertCircle size={16} />
-              <span>{t("preferences.verificationLinkExpired")}</span>
+              <span>{t("account.verificationLinkExpired")}</span>
             </span>
           ) : (
             <Trans

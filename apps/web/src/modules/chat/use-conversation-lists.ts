@@ -5,7 +5,7 @@ import { ACROSS_SPACES_POLL_MS } from "../../lib/across-spaces";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { useAgents } from "../../hooks/use-packages";
 import { useFiles } from "../../hooks/use-files";
-import { useAdmittingSpaces } from "../../hooks/use-overview-mode";
+import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useListScope } from "../../hooks/use-org-scope";
 

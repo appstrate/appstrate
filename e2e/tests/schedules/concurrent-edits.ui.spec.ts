@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, scheduleRest } from "../../helpers/addresses.ts";
 import { createAgent, createSchedule } from "../../helpers/seed.ts";
 
 test("two schedule editors can review and retry a stale change", async ({
@@ -11,7 +12,7 @@ test("two schedule editors can review and retry a stale change", async ({
   const scope = `@${browserCtx.org.orgSlug}`;
   await createAgent(apiClient, scope, "scheduled");
   const { id } = await createSchedule(apiClient, scope, "scheduled");
-  const path = `/schedules/${id}?scheduleSettings=general#settings`;
+  const path = `${addressesOf(browserCtx.org).studio(scheduleRest(id))}?scheduleSettings=general#settings`;
   const second = await first.context().newPage();
   const input = (page: typeof first) =>
     page.getByRole("textbox", { name: /Nom \(optionnel\)|Name \(optional\)/ });

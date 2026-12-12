@@ -29,7 +29,9 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
     lang: "en",
     onPackagesChanged: () => {},
     renderSpaces: (spaceIds) => spaceIds.join(", "),
-    linkInSpace: (path) => path,
+    runHref: (packageId, runId) => `/o/acme/s/all/agents/${packageId}/runs/${runId}`,
+    packageHref: (type, packageId) => `/o/acme/s/all/${type}s/${packageId}`,
+    orgHref: (rest) => `/o/acme/${rest}`,
     useSpaceLabelOf: () => () => undefined,
     ...overrides,
   };

@@ -500,6 +500,7 @@ describe("oidcModule.init() — boot wiring", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as import("@appstrate/core/module").PlatformServices,
     };
 
@@ -539,6 +540,7 @@ describe("oidcModule.init() — boot wiring", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as import("@appstrate/core/module").PlatformServices,
     };
 

@@ -32,8 +32,7 @@ const { $api } = await import("../../api/client.ts");
 const { OrgSettingsRolesPage } = await import("../org-settings/roles.tsx");
 const { WorkspaceSettingsMembersPage } = await import("../workspace-settings/members.tsx");
 const { rolesPageDeeds, spaceMembersPageDeeds } = await import("../org-settings/rbac-deeds.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { toViewAsPersona } = await import("../../stores/view-as-store.ts");
 const { render } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -148,28 +147,23 @@ function seed(orgRole: OrgRole, options: SeedOptions = {}): QueryClient {
   return queryClient;
 }
 
-/** SSR reads Zustand's hydration snapshot, not its live state. */
+/** SSR reads Zustand's hydration snapshot, not its live state; the address names the scope. */
 function renderAs(
   orgRole: OrgRole,
   node: Parameters<typeof render>[0],
   options: SeedOptions = {},
 ): string {
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: ORG_ID },
   });
   try {
     return render(node, {
       queryClient: seed(orgRole, options),
-      initialEntries: options.path ? [options.path] : undefined,
+      // The Studio's member page by default: its address names the space the preview opens in.
+      initialEntries: [options.path ?? `/o/acme/s/${SPACE_ID}/settings/members`],
     });
   } finally {
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 
@@ -256,7 +250,7 @@ describe("permission gating on the roles page", () => {
     const html = renderAs("admin", <OrgSettingsRolesPage />, {
       orgPermissions: ["roles:write", "roles:delete"],
       customRoles: [custom],
-      path: "/org-settings/roles?tab=space",
+      path: "/o/acme/settings/roles?tab=space",
     });
     expect(html).toContain("data-page-actions-trigger");
     expect(rolesPageDeeds({ canWrite: true, canPreview: true })).toEqual(["create", "view-as"]);
@@ -272,7 +266,7 @@ describe("permission gating on the roles page", () => {
     // reading the same catalogue.
     const html = renderAs("admin", <OrgSettingsRolesPage />, {
       customRoles: [custom],
-      path: "/org-settings/roles?tab=space",
+      path: "/o/acme/settings/roles?tab=space",
     });
     expect(html).toContain("Responsable assistance");
     expect(rolesPageDeeds({ canWrite: false, canPreview: true })).toEqual(["view-as"]);
@@ -283,7 +277,7 @@ describe("permission gating on the roles page", () => {
   it("offers a row no menu to someone who may neither delete nor preview", () => {
     const html = renderAs("member", <OrgSettingsRolesPage />, {
       customRoles: [custom],
-      path: "/org-settings/roles?tab=space",
+      path: "/o/acme/settings/roles?tab=space",
     });
     expect(html).toContain("Responsable assistance");
     expect(html).not.toContain("Plus d’actions pour Responsable assistance");

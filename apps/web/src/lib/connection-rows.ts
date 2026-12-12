@@ -35,3 +35,19 @@ export function connectionRows(
     return { ...bySpace.get(rowSpaceId)!, rowSpaceId, rowSpaceIds };
   });
 }
+
+/**
+ * The reader's own connections of one integration (`GET /api/me/connections`, which crosses
+ * every organization) set by organization, each set and its rows in the order the list names them.
+ */
+export function connectionsByOrg<C extends { org: { id: string; name: string } }>(
+  connections: readonly C[],
+): { org: C["org"]; connections: C[] }[] {
+  const sets = new Map<string, { org: C["org"]; connections: C[] }>();
+  for (const connection of connections) {
+    const set = sets.get(connection.org.id);
+    if (set) set.connections.push(connection);
+    else sets.set(connection.org.id, { org: connection.org, connections: [connection] });
+  }
+  return [...sets.values()];
+}

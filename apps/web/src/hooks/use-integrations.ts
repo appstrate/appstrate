@@ -25,6 +25,7 @@ import type {
 import { $api, client, type paths } from "../api/client";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader, spaceHeader } from "../lib/scoping-headers";
+import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
 import { clientListsLoading } from "../lib/integration-client-choice";
@@ -65,6 +66,7 @@ export type IntegrationClient = NonNullable<
 import { useOrgOnlyScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { usePermissions, useRowSpaceGrants } from "./use-permissions";
 import { useCurrentOrgId } from "./use-org";
+import { useCurrentSpaceId } from "./use-scope";
 import { invalidateSchedules, warnSchedulesDisabled } from "./use-schedules";
 
 // The detail READ shape is NOT re-exported from shared-types: consumers use IntegrationDetailWire.
@@ -458,8 +460,11 @@ export function useToolSnapshotRefresh(packageId: string) {
     meta: { errorHandledByCaller: true },
     onSuccess: () => invalidateIntegrationQueries(qc),
   });
+  // In the page's space: under « Tous les espaces », the one the integration's page reads in.
+  const spaceId = useCurrentSpaceId();
   const request = (connectionId?: string) => ({
     params: { path: { packageId } },
+    ...spaceHeader(spaceId),
     body: connectionChoiceBody(connectionId),
   });
   return {
@@ -716,13 +721,14 @@ export function useIntegrationClients(
  */
 export function useCreateIntegrationOAuthClient() {
   const onSuccess = useClientMutationSuccess();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     // The client form shows a refusal under its fields.
     meta: { errorHandledByCaller: true },
     mutationFn: async (vars: { params: AuthPath; body: CreateOAuthClientBody }) => {
       const { data } = await client.POST(
         "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
-        vars,
+        { ...vars, ...spaceHeader(spaceId) },
       );
       return data;
     },
@@ -733,12 +739,13 @@ export function useCreateIntegrationOAuthClient() {
 /** Update one custom client in place, by its id (its `client_id` is immutable). */
 export function useUpdateIntegrationOAuthClient() {
   const onSuccess = useClientMutationSuccess();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async (vars: { params: ClientPath; body: UpdateOAuthClientBody }) => {
       const { data } = await client.PATCH(
         "/api/integrations/{packageId}/oauth-clients/{clientId}",
-        vars,
+        { ...vars, ...spaceHeader(spaceId) },
       );
       return data;
     },
@@ -752,13 +759,14 @@ export function useUpdateIntegrationOAuthClient() {
  */
 export function useSetIntegrationOAuthClientAccess() {
   const connectionsChanged = useClientConnectionsChanged();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     // The access dialog shows a refusal above its buttons.
     meta: { errorHandledByCaller: true },
     mutationFn: async ({ params, body }: { params: ClientPath; body: ReachAccess }) => {
       const { data } = await client.PUT(
         "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
-        { params, body },
+        { params, body, ...spaceHeader(spaceId) },
       );
       return data;
     },
@@ -799,9 +807,13 @@ export function useSetOrgDefaultIntegrationClient() {
 /** Also deletes the connections it minted, in every space. */
 export function useDeleteIntegrationOAuthClient() {
   const connectionsChanged = useClientConnectionsChanged();
+  const spaceId = useCurrentSpaceId();
   return useMutation({
     mutationFn: async (vars: { params: ClientPath }) => {
-      await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", vars);
+      await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", {
+        ...vars,
+        ...spaceHeader(spaceId),
+      });
     },
     onSuccess: connectionsChanged,
   });
@@ -1020,6 +1032,9 @@ export function useConnectionAudience(
   enabled: boolean,
 ) {
   const header = scopeHeader(door.orgId, door.spaceId);
+  // The account's door names no organization in its route: the persona, when the page previews
+  // the connection's organization, rides in its init (key) like on the account list.
+  const persona = personaInit(door.orgId, useViewAsHeaderFor(door.orgId));
   // One query per door: literal paths keep the client typed.
   const viaSpace = $api.useQuery(
     "get",
@@ -1030,7 +1045,7 @@ export function useConnectionAudience(
   const viaAccount = $api.useQuery(
     "get",
     "/api/me/connections/{connectionId}/audience",
-    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } } },
+    { params: { path: { connectionId }, header: { "X-Org-Id": header["X-Org-Id"] } }, ...persona },
     { enabled: enabled && !door.packageId, staleTime: 60_000 },
   );
   return door.packageId ? viaSpace : viaAccount;

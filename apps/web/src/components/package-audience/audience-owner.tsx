@@ -7,6 +7,8 @@
 // row's tick in the list below. Written first on « Enregistrer » (`PUT …/home`).
 
 import { Link } from "react-router-dom";
+import { useStudioPath } from "../../hooks/use-scope";
+import { isSpaceId } from "../../lib/addresses";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -101,7 +103,7 @@ export function AudienceOwner({
   owner,
   keep,
   disabled,
-  onManageMembers,
+  membersReachable,
   onOwnerChange,
 }: {
   packageId: string;
@@ -117,11 +119,13 @@ export function AudienceOwner({
   /** The space it leaves keeps it once saved: its row in the list stays ticked. */
   keep: boolean;
   disabled?: boolean;
-  /** Stands in the owner space; absent when the reader cannot enter it. */
-  onManageMembers?: () => void;
+  /** The reader may open the owner space's members page. */
+  membersReachable: boolean;
   onOwnerChange: (spaceId: string) => void;
 }) {
   const { t } = useTranslation("settings");
+  const studio = useStudioPath();
+  const membersHref = studio("settings/members", home && isSpaceId(home.id) ? home.id : undefined);
   const moving = !!owner && owner !== home?.id;
   // Only agents have schedules; counting them needs `schedules:read` in the space being left.
   const grants = useRowSpaceGrants();
@@ -145,8 +149,8 @@ export function AudienceOwner({
   const whoEdits =
     kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
   // A personal space takes no other member (`personal_space_has_no_members`).
-  const members = kind !== "personal" && onManageMembers && (
-    <Link to="/workspace-settings/members" onClick={onManageMembers} className="underline">
+  const members = kind !== "personal" && membersReachable && (
+    <Link to={membersHref} className="underline">
       {t("packages.homeManageMembers", { context: type })}
     </Link>
   );

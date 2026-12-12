@@ -15,15 +15,17 @@ import { SpaceName } from "./space-name";
 import { OrgRoleOptions } from "./org-role-options";
 import { RoleCatalogState } from "./role-catalog-state";
 import { fetchOrgsAs, useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId, useSpaceSwitcher } from "../hooks/use-current-space";
+import { useSpaceOfferedFirst } from "../hooks/use-current-space";
+import { useAddress, useOrgSlug } from "../hooks/use-scope";
+import { isChatAddress } from "../lib/addresses";
 import { spaceLabel } from "../lib/space-label";
 import { useSpaces } from "../hooks/use-spaces";
 import { useSpaceRoleOptions } from "../hooks/use-roles";
-import { useCloseOverlay } from "../lib/modal-route";
 import { enterViewAs, toViewAsPersona } from "../stores/view-as-store";
 import { viewAsRefusalCode } from "../lib/view-as-refusal";
 import {
   VIEW_AS_NO_SPACE,
+  viewAsEntryPath,
   viewAsRoleValue,
   viewAsSpace,
   type ViewAsPreset,
@@ -34,7 +36,7 @@ const CHOSEN_VALUE = "text-foreground data-[placeholder]:text-muted-foreground";
 
 interface ViewAsDialogProps {
   onClose: () => void;
-  /** Space the trigger is about. Defaults to the space the user is in. */
+  /** Space the trigger is about. Defaults to the space the address names, else the last one worked in. */
   spaceId?: string;
   /** The role whose row opened the dialog: it arrives chosen. */
   preset?: ViewAsPreset | null;
@@ -51,13 +53,13 @@ interface ViewAsDialogProps {
 export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
   const orgId = useCurrentOrgId();
-  const currentSpaceId = useCurrentSpaceId();
-  const { switchSpace } = useSpaceSwitcher();
+  const homeSpaceId = useSpaceOfferedFirst(spaceId);
+  const orgSlug = useOrgSlug();
+  const fromChat = isChatAddress(useAddress());
   // A personal space has one member and no roles to preview.
   const { data: allSpaces } = useSpaces();
   const spaces = allSpaces?.filter((s) => !s.personal);
   const navigate = useNavigate();
-  const closeOverlay = useCloseOverlay();
 
   const [orgRole, setOrgRole] = useState<ViewAsOrgRole>(
     preset?.kind === "org" ? preset.role : "member",
@@ -87,7 +89,7 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
 
   const { spaceId: selectedSpaceId, presetRoleKey } = viewAsSpace({
     preset,
-    homeSpaceId: spaceId ?? currentSpaceId,
+    homeSpaceId,
     spaces,
     pickedSpaceId,
   });
@@ -120,12 +122,11 @@ export function ViewAsDialog({ onClose, spaceId, preset }: ViewAsDialogProps) {
       if (abandoned.current) return;
       setEntering(false);
       requestScopeChange(() => {
-        const moves = !!space && !!roleOption && space.id !== currentSpaceId;
-        enterViewAs(persona, orgs, moves ? currentSpaceId : null);
-        if (space && roleOption) switchSpace(space.id);
+        enterViewAs(persona, orgs);
         close();
-        if (moves) navigate("/", { replace: true });
-        else closeOverlay();
+        // A persona is previewed in one space: open it (`switchSpace` is no navigation under `all`).
+        const to = viewAsEntryPath(orgSlug, persona, fromChat);
+        if (to) navigate(to, { replace: true });
       });
     } catch (err) {
       if (abandoned.current) return;

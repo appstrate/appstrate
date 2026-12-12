@@ -3,11 +3,14 @@
 import type { BillingEmailType, BillingEmailPropsMap } from "./types.ts";
 import { renderBillingEmail } from "./registry.ts";
 import { logger } from "../logger.ts";
+import { getAppUrl } from "../platform.ts";
+import { billingSettingsUrl } from "./layout.ts";
 
 // Injected by the module's init() — platform provides these
 let _sendMail: ((to: string, subject: string, html: string) => Promise<void>) | null = null;
 let _getRecipients: ((orgId: string) => Promise<string[]>) | null = null;
 let _getOrgName: ((orgId: string) => Promise<string | null>) | null = null;
+let _getOrgSlug: ((orgId: string) => Promise<string | null>) | null = null;
 
 export function initBillingEmail(deps: {
   sendMail: (to: string, subject: string, html: string) => Promise<void>;
@@ -19,10 +22,23 @@ export function initBillingEmail(deps: {
   getRecipients: (orgId: string) => Promise<string[]>;
   /** A required member of the workspace `ModuleInitContext`. */
   getOrgName: (orgId: string) => Promise<string | null>;
+  /** A required member of the workspace `ModuleInitContext`: the org's billing page names it. */
+  getOrgSlug: (orgId: string) => Promise<string | null>;
 }): void {
   _sendMail = deps.sendMail;
   _getRecipients = deps.getRecipients;
   _getOrgName = deps.getOrgName;
+  _getOrgSlug = deps.getOrgSlug;
+}
+
+/**
+ * The absolute address of an org's billing page, for an email's call to action, or `null` when
+ * the org no longer exists (or the transport is not initialized): no page to send anyone to.
+ */
+export async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
+  if (!_getOrgSlug) return null;
+  const slug = await _getOrgSlug(orgId);
+  return slug ? billingSettingsUrl(getAppUrl(), slug) : null;
 }
 
 /**

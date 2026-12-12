@@ -56,12 +56,15 @@ const PACKAGES_EXAMPLE = {
       source: "local",
       name: "Inbox Triage",
       description: "Sorts incoming Gmail threads into priority buckets.",
+      icon: null,
+      source_kind: null,
       home_space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
       home_writable: true,
       home_deletable: true,
       access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: ["set_axis", "choose_spaces"],
       active_by_default: false,
+      used_by_agents: 0,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
@@ -98,12 +101,15 @@ const PACKAGES_EXAMPLE = {
       source: "system",
       name: "Gmail",
       description: "Google Mail OAuth integration.",
+      icon: "logos:google-gmail",
+      source_kind: "none",
       home_space_id: null,
       home_writable: false,
       home_deletable: false,
       access: { all_team_spaces: false, space_ids: [] },
       allowed_actions: [],
       active_by_default: true,
+      used_by_agents: 1,
       placements: [
         {
           space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",

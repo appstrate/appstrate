@@ -1339,6 +1339,12 @@ export interface ModuleInitContext {
    */
   getOrgName: (orgId: string) => Promise<string | null>;
   /**
+   * Query helper: resolve an organization's slug, the `<org>` segment of its
+   * dashboard addresses (`@appstrate/core/dashboard-addresses`), or null when
+   * the org no longer exists.
+   */
+  getOrgSlug: (orgId: string) => Promise<string | null>;
+  /**
    * Typed platform capabilities injected at init. Modules capture this
    * reference and consume services through it without importing
    * apps/api internals.

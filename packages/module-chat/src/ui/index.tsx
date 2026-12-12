@@ -86,8 +86,8 @@ import {
   sessionQuery,
   sessionQueryKey,
   sessionSeedQuery,
+  orgSessionsQueryKey,
   sessionsQueryKey,
-  SESSIONS_QUERY_KEY,
   startTurnRow,
   stopSession,
   type SessionHistory,
@@ -154,7 +154,7 @@ const getVisible = () => document.visibilityState === "visible";
 function modelsQueryKey(orgId: string | undefined) {
   return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
 }
-/** A catalog change (credential added/revoked) is rare; re-entering `/chat` is not. */
+/** A catalog change (credential added/revoked) is rare; re-entering `/o/:org/s/:space/chat` is not. */
 const MODELS_STALE_MS = 60_000;
 /** Stable empty list so the composer slot memo below does not miss on `undefined`. */
 const EMPTY_MODELS: OrgModelOption[] = [];
@@ -167,7 +167,7 @@ export interface ChatPageProps {
   transport?: ChatTransport;
   /**
    * Active conversation id (`chs_…`) from the host URL, or `null`/`undefined`
-   * for the "new conversation" state (bare `/chat`). The host wires this to a
+   * for the "new conversation" state (bare `/o/:org/s/:space/chat`). The host wires this to a
    * route param so a refresh restores the same conversation.
    */
   conversationId?: string | null;
@@ -229,8 +229,10 @@ export interface ChatPageProps {
   firstName?: ChatHost["firstName"];
   /** Names spaces (see `ChatHost`). Pass a stable function. */
   renderSpaces: ChatHost["renderSpaces"];
-  /** Links a path in a row's space (see `ChatHost`). Pass a stable function. */
-  linkInSpace: ChatHost["linkInSpace"];
+  /** Addresses of a run's page, a package's page, an organization page (see `ChatHost`). Pass stable functions. */
+  runHref: ChatHost["runHref"];
+  packageHref: ChatHost["packageHref"];
+  orgHref: ChatHost["orgHref"];
   /** Names a space in plain text (see `ChatHost`). Pass a stable hook. */
   useSpaceLabelOf: ChatHost["useSpaceLabelOf"];
 }
@@ -257,11 +259,13 @@ export function ChatPage({
   onPackagesChanged,
   firstName,
   renderSpaces,
-  linkInSpace,
+  runHref,
+  packageHref,
+  orgHref,
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
-  // comes from the URL and wins; for a brand-new one (bare `/chat`) we mint an
+  // comes from the URL and wins; for a brand-new one (bare `/o/:org/s/:space/chat`) we mint an
   // id and keep it stable until the host signals a new-chat navigation
   // (`newChatKey` changes). The conversation is created lazily, server-side, on
   // its first message (ChatGPT-style) — at which point the URL adopts THIS id,
@@ -276,7 +280,7 @@ export function ChatPage({
   const isPersisted = conversationId != null;
 
   // The model catalog is a React Query, not a per-mount fetch: leaving and
-  // re-entering `/chat` within `staleTime` reuses the cached list instead of
+  // re-entering `/o/:org/s/:space/chat` within `staleTime` reuses the cached list instead of
   // re-hitting `/api/models` at exactly the moment the composer is trying to
   // become usable. No org scope in the key — the shell wipes the whole cache
   // on org switch (`queryClient.removeQueries`), the same contract the
@@ -334,10 +338,12 @@ export function ChatPage({
   useEffect(() => {
     // Marking read is a write (`chat:write`); a read-only caller keeps the dot.
     if (!visible || !canWrite || !transport || !activeRow?.unread) return;
-    queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
-      patchSessionsCache(prev, (rows) =>
-        rows.map((s) => (s.id === activeId ? { ...s, unread: false } : s)),
-      ),
+    queryClient.setQueryData<SessionsCache>(
+      sessionsQueryKey(transport.orgId, filterSpaceId),
+      (prev) =>
+        patchSessionsCache(prev, (rows) =>
+          rows.map((s) => (s.id === activeId ? { ...s, unread: false } : s)),
+        ),
     );
     queryClient.setQueryData<SessionHistory | null>(
       sessionQueryKey(transport.orgId, activeId),
@@ -375,7 +381,9 @@ export function ChatPage({
       modelLabel,
       modelSizing: selectedSizing,
       renderSpaces,
-      linkInSpace,
+      runHref,
+      packageHref,
+      orgHref,
       useSpaceLabelOf,
     }),
     [
@@ -397,7 +405,9 @@ export function ChatPage({
       modelLabel,
       selectedSizing,
       renderSpaces,
-      linkInSpace,
+      runHref,
+      packageHref,
+      orgHref,
       useSpaceLabelOf,
     ],
   );
@@ -654,6 +664,7 @@ function ConversationInner({
       }),
     [uploadFile, t, getAttachTarget],
   );
+  const listOrgId = transport?.orgId;
   const filterSpaceId = transport?.spaceId ?? null;
   // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
   const getScope = useLatest(scope);
@@ -850,9 +861,10 @@ function ConversationInner({
   useEffect(() => () => withdrawLiveConversation(id), [id]);
   const wasGenerating = useRef(false);
   useEffect(() => {
+    const listKey = sessionsQueryKey(listOrgId, filterSpaceId);
     if (generating) {
       const scope = getScope();
-      queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
+      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         startTurnRow(prev, {
           id,
           created: isPersisted ? null : scope,
@@ -860,15 +872,15 @@ function ConversationInner({
         }),
       );
     } else if (wasGenerating.current) {
-      queryClient.setQueryData<SessionsCache>(sessionsQueryKey(filterSpaceId), (prev) =>
+      queryClient.setQueryData<SessionsCache>(listKey, (prev) =>
         patchSessionsCache(prev, (rows) =>
           rows.map((s) => (s.id === id ? { ...s, generating: false } : s)),
         ),
       );
-      void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
     }
     wasGenerating.current = generating;
-  }, [generating, id, isPersisted, filterSpaceId, getScope, queryClient]);
+  }, [generating, id, isPersisted, listOrgId, filterSpaceId, getScope, queryClient]);
 
   // On the first message of a brand-new conversation, lazily adopt its id into
   // the URL (the server creates the session on that same POST). `id` is stable

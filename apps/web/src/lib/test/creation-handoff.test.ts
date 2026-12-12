@@ -58,8 +58,8 @@ describe("creation handoff", () => {
   });
 
   it("builds the agent creation address with the integration encoded", () => {
-    expect(agentCreationWithIntegrationPath("@scope/name")).toBe(
-      "/agents?create=agent&integration=%40scope%2Fname",
+    expect(agentCreationWithIntegrationPath("/o/acme/s/all/agents", "@scope/name")).toBe(
+      "/o/acme/s/all/agents?create=agent&integration=%40scope%2Fname",
     );
   });
 });

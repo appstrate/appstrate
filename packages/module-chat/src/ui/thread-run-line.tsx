@@ -35,7 +35,6 @@ import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
 import {
   autoPresentFile,
-  buildRunPageHref,
   isRunAutoPresentEligible,
   isTerminalStatus,
   mergeRunFiles,
@@ -231,7 +230,7 @@ export function ThreadRunLine({
     () => runSteps(visibleLogEntries(logs), effectiveStatus, launchFailed),
     [logs, effectiveStatus, launchFailed],
   );
-  const { openFile, openThreadItem, t, linkInSpace } = useChatHost();
+  const { openFile, openThreadItem, t, runHref: runPageHref } = useChatHost();
   // A line that mounted already complete belongs to history: never let N old
   // runs fight over the panel. A line mounted for a live call presents through
   // the exact same host opener as a direct file click.
@@ -277,10 +276,9 @@ export function ThreadRunLine({
       : denied
         ? t("run.noAccess")
         : "";
-  // The run's page in the space its call named (`linkInSpace` names it only when it is not the
-  // working one).
-  const runPath = runId && !runDenied ? buildRunPageHref(packageId, runId) : undefined;
-  const runHref = runPath ? linkInSpace(runPath, spaceId) : undefined;
+  // The run's page, in the space its call named (the host owns the address).
+  const runHref =
+    runId && packageId && !runDenied ? runPageHref(packageId, runId, spaceId) : undefined;
   const agent = useKnownAgent(packageId ? { packageId, spaceId } : undefined);
   const label = agent?.title ?? agentLabel ?? t("run.fallbackLabel");
   // The name, then the agent's glyph where a group stacks its subjects.

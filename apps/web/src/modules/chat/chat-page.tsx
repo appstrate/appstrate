@@ -25,12 +25,19 @@ import {
   type OpenThreadItem,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
+import { useActiveSessionRead } from "@appstrate/module-chat/unread";
 import { useAuth } from "../../hooks/use-auth";
 import { useFirstName } from "../../hooks/use-first-name";
 import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
+import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
+import { ALL_SPACES, runRest } from "../../lib/addresses";
+import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import { ChatConversationSkeleton, ChatPanelSkeleton } from "../../components/loading-skeletons";
+import { NotFoundPage } from "../../components/route-gate";
+import { ResourceErrorState } from "../../components/page-states";
+import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
 import { useUploadInSpace } from "../../hooks/use-upload";
@@ -46,10 +53,10 @@ import { ConversationContextToggle, ConversationSidebar } from "./conversation-s
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { renderSpaces } from "./render-spaces";
+import { useConversationScope } from "./use-conversation-scope";
 import {
   useChatActingSpaceIds,
   useChatCan,
-  useChatFilter,
   useChatTransport,
   useChatTranslate,
 } from "./use-chat-runtime";
@@ -66,11 +73,12 @@ export function ChatModulePage() {
   const userId = user?.id ?? null;
   const firstName = useFirstName();
   useLayoutEffect(() => bindChatPreferencesUser(userId), [userId]);
-  // Conversation id lives in the URL (`/chat/:conversationId`) so a refresh or
+  // Conversation id lives in the URL (`/o/:org/s/:space/chat/:conversationId`) so a refresh or
   // deep-link restores the open conversation. `replace` keeps message/title
   // updates out of the back-history.
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
+  const chat = useChatPath();
   // Context starts closed on every viewport. Selecting a context tab or
   // presenting any file (including the single file a run just produced)
   // expands it through the reducer's single action path.
@@ -82,7 +90,7 @@ export function ChatModulePage() {
   // conversation id whenever it changes (a new-chat navigation: "+", the nav
   // link, or deleting the active one), so a brand-new conversation is created
   // lazily on its first message (ChatGPT-style) without ever resurfacing the
-  // previous one on a bare `/chat`.
+  // previous one on a bare `…/chat`.
   const location = useLocation();
   // A conversation picked in the shell's list arrives as a URL change only (the
   // list lives in the layout, above this page): reset the panel the same way
@@ -112,19 +120,40 @@ export function ChatModulePage() {
   );
   const contextViews = useConversationContextViews(selectContextTab);
   const initialComposerDraft = readChatComposerDraft(location.state);
-  const onConversationChange = useCallback(
-    (id: string | null) => {
-      dispatchSidebar({ type: "conversation-change" });
-      navigate(id ? `/chat/${id}` : "/chat", { replace: true });
-    },
-    [navigate],
-  );
   // The same namespace's `t` is injected into the module, so the shell AROUND
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
   const translate = useChatTranslate();
   const { i18n } = useTranslation();
-  const { known } = useChatFilter();
+  // A conversation the address's scope does not hold is not found here, unless it left that scope
+  // while open: it then follows to « Tous les espaces » (`useConversationScope`).
+  const space = useStudioSpace();
+  const { session: conversation, error: conversationError } = useActiveSessionRead(
+    transport,
+    conversationId ?? "",
+    !!conversationId,
+  );
+  // Until its spaces are read, a conversation opened cold in a space waits above the thread, which
+  // would load its history.
+  const { outcome: scopeOutcome, markStarted } = useConversationScope(
+    conversationId,
+    conversation === null ? null : conversation?.space_ids,
+    space,
+  );
+  useEffect(() => {
+    if (scopeOutcome === "toAll" && conversationId) {
+      navigate(chat(conversationId, ALL_SPACES), { replace: true, state: location.state });
+    }
+  }, [scopeOutcome, conversationId, navigate, chat, location.state]);
+  // A conversation the page started or picked here is its own: its first row may touch other spaces only.
+  const onConversationChange = useCallback(
+    (id: string | null) => {
+      dispatchSidebar({ type: "conversation-change" });
+      if (id) markStarted(id);
+      navigate(id ? chat(id) : chat(), { replace: true });
+    },
+    [navigate, chat, markStarted],
+  );
   // What the chat may do is judged over the spaces it acts in, not the working one.
   const can = useChatCan();
   // A call's grant is judged in the space the call acted in.
@@ -179,22 +208,36 @@ export function ChatModulePage() {
     window.addEventListener("popstate", onHistoryNavigation);
     return () => window.removeEventListener("popstate", onHistoryNavigation);
   }, []);
-  // A run a conversation launched opens in its space, entering it when it is not this one.
-  const linkInSpace = useReachableSpaceLink();
+  // The addresses the chat asks for: a run or a package opens in the space its call named, the
+  // organization's pages in this organization. The chat itself names none (`ChatHost`).
+  const reachableLink = useReachableSpaceLink();
+  const studio = useStudioPath();
+  const orgHref = useOrgPath();
+  const runHref = useCallback(
+    (packageId: string, runId: string, spaceId: string | undefined) =>
+      reachableLink(studio(runRest(packageId, runId)), spaceId),
+    [reachableLink, studio],
+  );
+  const packagePage = usePackagePagePath();
+  const packageHref = useCallback(
+    (type: PackageType, packageId: string, spaceId: string | undefined) => {
+      const page = packagePage(type, packageId);
+      return page ? reachableLink(page, spaceId) : undefined;
+    },
+    [reachableLink, packagePage],
+  );
   // The very same uploader every SchemaForm file field uses — including its
   // refresh of the org storage gauge — into the space the chat names for each file.
   const uploadFile = useUploadInSpace();
   const queryClient = useQueryClient();
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
-  // The mode decides which conversations the list holds: until it is known the page holds its shape.
-  // The trail's slot holds meanwhile too.
-  if (!known) {
-    return (
-      <>
-        <ChatTitleCrumb conversationId={conversationId ?? null} pending />
-        {conversationId ? <ChatConversationSkeleton /> : <ChatPanelSkeleton />}
-      </>
+  if (scopeOutcome === "notFound") return <NotFoundPage />;
+  if (scopeOutcome === "pending") {
+    return conversationError ? (
+      <ResourceErrorState error={conversationError} />
+    ) : (
+      <ChatConversationSkeleton />
     );
   }
   // The chat's tools (run agents, inspect runs, search…) are served by the
@@ -248,7 +291,9 @@ export function ChatModulePage() {
             onPackagesChanged={onPackagesChanged}
             firstName={firstName || null}
             renderSpaces={renderSpaces}
-            linkInSpace={linkInSpace}
+            runHref={runHref}
+            packageHref={packageHref}
+            orgHref={orgHref}
             useSpaceLabelOf={useSpaceLabelOf}
           />
         </ConversationSidebar>

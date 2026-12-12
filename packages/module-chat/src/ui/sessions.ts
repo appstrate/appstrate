@@ -43,16 +43,25 @@ export interface SessionSummary {
 /**
  * Prefix every chat-session-list key starts with (module-local, not the typed
  * client). Exported for the app shell, which invalidates on it — a prefix match,
- * so it still reaches the filtered keys below.
+ * so it still reaches the keys below.
  */
 export const SESSIONS_QUERY_KEY = ["chat", "sessions"] as const;
 
+/** Every conversation list of organization `orgId`, whatever its filter: the prefix its writes reach. */
+export function orgSessionsQueryKey(orgId: string | undefined): readonly unknown[] {
+  return [...SESSIONS_QUERY_KEY, orgId];
+}
+
 /**
- * The conversation list under ONE space filter (`null`: « Tous les espaces », every conversation).
- * The filter belongs in the key: a key without it would serve another filter's list from cache.
+ * The conversation list of ONE organization under ONE space filter (`null`: « Tous les espaces »,
+ * every conversation). Both belong in the key: a key without either would serve another
+ * organization's or another filter's list from cache.
  */
-export function sessionsQueryKey(spaceId: string | null): readonly unknown[] {
-  return [...SESSIONS_QUERY_KEY, spaceId];
+export function sessionsQueryKey(
+  orgId: string | undefined,
+  spaceId: string | null,
+): readonly unknown[] {
+  return [...orgSessionsQueryKey(orgId), spaceId];
 }
 
 /**
@@ -61,8 +70,12 @@ export function sessionsQueryKey(spaceId: string | null): readonly unknown[] {
  * filtered lists too. The default list's key shape is unchanged — the
  * local-first patch in `index.tsx` addresses it exactly.
  */
-export function sessionsSearchQueryKey(spaceId: string | null, q: string): readonly unknown[] {
-  return [...sessionsQueryKey(spaceId), "search", q];
+export function sessionsSearchQueryKey(
+  orgId: string | undefined,
+  spaceId: string | null,
+  q: string,
+): readonly unknown[] {
+  return [...sessionsQueryKey(orgId, spaceId), "search", q];
 }
 
 /**
@@ -154,13 +167,19 @@ export function startTurnRow(
 }
 
 /**
- * Reflect a deleted conversation in every cached list, whatever its space filter or title search.
- * Cancels the in-flight reads first so a stale (pre-delete) response cannot land afterwards and
- * resurrect the row; the server is already updated and the periodic poll reconciles later drift.
+ * Reflect a deleted conversation in every cached list of its organization, whatever its space
+ * filter or title search. Cancels the in-flight reads first so a stale (pre-delete) response
+ * cannot land afterwards and resurrect the row; the server is already updated and the periodic
+ * poll reconciles later drift.
  */
-export async function dropSessionFromLists(queryClient: QueryClient, id: string): Promise<void> {
-  await queryClient.cancelQueries({ queryKey: SESSIONS_QUERY_KEY });
-  queryClient.setQueriesData<SessionsCache>({ queryKey: SESSIONS_QUERY_KEY }, (prev) =>
+export async function dropSessionFromLists(
+  queryClient: QueryClient,
+  orgId: string | undefined,
+  id: string,
+): Promise<void> {
+  const queryKey = orgSessionsQueryKey(orgId);
+  await queryClient.cancelQueries({ queryKey });
+  queryClient.setQueriesData<SessionsCache>({ queryKey }, (prev) =>
     patchSessionsCache(prev, (rows) => rows.filter((s) => s.id !== id)),
   );
 }

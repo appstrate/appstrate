@@ -6,14 +6,13 @@
  * command on screen is the resumed one.
  */
 
-import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import i18n, { i18nReady } from "../../i18n.ts";
 import settingsFr from "../../locales/fr/settings.json";
 import { $api, type paths } from "../../api/client.ts";
 import { ApiError } from "../../api/errors.ts";
-import { render } from "../../test/render.tsx";
-import { orgStore } from "../../stores/org-store.ts";
+import { renderAtAddress } from "../../test/render-at-address.ts";
 import { addPendingPairing, removePendingPairing } from "../../stores/pairing-store.ts";
 import { OAuthPairingBody } from "../oauth-pairing-body.tsx";
 
@@ -38,13 +37,9 @@ const REGENERATE = settingsFr["credentials.oauth.regenerateCommand"];
 
 /**
  * The body of a new `codex` organization subscription, its poll in `poll`'s
- * state. SSR reads Zustand's hydration snapshot, not its live state.
+ * state, on the organization's Models settings.
  */
 function renderBody(poll?: PairingStatus["status"] | Error): string {
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: "org_a",
-  });
   const qc = new QueryClient();
   if (poll instanceof Error) {
     const query = qc.getQueryCache().build(qc, { queryKey: STATUS_KEY });
@@ -59,13 +54,11 @@ function renderBody(poll?: PairingStatus["status"] | Error): string {
     };
     qc.setQueryData(STATUS_KEY, status);
   }
-  try {
-    return render(<OAuthPairingBody providerId="codex" target={{ ownerType: "org" }} />, {
-      queryClient: qc,
-    });
-  } finally {
-    orgSnapshot.mockRestore();
-  }
+  return renderAtAddress(<OAuthPairingBody providerId="codex" target={{ ownerType: "org" }} />, {
+    queryClient: qc,
+    orgId: "org_a",
+    path: "/o/acme/settings/models",
+  });
 }
 
 describe("OAuthPairingBody", () => {

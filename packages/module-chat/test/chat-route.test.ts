@@ -14,6 +14,7 @@ import {
   fetchSessionsPage,
   loadHistory,
   markSessionRead,
+  orgSessionsQueryKey,
   renameSession,
   sessionQueryKey,
   sessionsQueryKey,
@@ -74,15 +75,29 @@ describe("the conversation list as a filter", () => {
   });
 
   it("keys each filter apart, under the prefix the shell invalidates", () => {
-    expect(sessionsQueryKey(null)).not.toEqual(sessionsQueryKey("spc_a"));
-    expect(sessionsQueryKey("spc_a")).not.toEqual(sessionsQueryKey("spc_b"));
+    expect(sessionsQueryKey("org_1", null)).not.toEqual(sessionsQueryKey("org_1", "spc_a"));
+    expect(sessionsQueryKey("org_1", "spc_a")).not.toEqual(sessionsQueryKey("org_1", "spc_b"));
     for (const key of [
-      sessionsQueryKey(null),
-      sessionsQueryKey("spc_a"),
-      sessionsSearchQueryKey("spc_a", "x"),
+      sessionsQueryKey("org_1", null),
+      sessionsQueryKey("org_1", "spc_a"),
+      sessionsSearchQueryKey("org_1", "spc_a", "x"),
     ]) {
       expect(key.slice(0, SESSIONS_QUERY_KEY.length)).toEqual([...SESSIONS_QUERY_KEY]);
+      expect(key.slice(0, 3)).toEqual([...orgSessionsQueryKey("org_1")]);
     }
+  });
+
+  // The address can change organization without a reset of the cache: two organizations' lists
+  // must never share an entry, whatever the filter.
+  it("keys two organizations' lists apart, under every filter and search", () => {
+    for (const spaceId of [null, "spc_a"]) {
+      expect(sessionsQueryKey("org_1", spaceId)).not.toEqual(sessionsQueryKey("org_2", spaceId));
+      expect(sessionsSearchQueryKey("org_1", spaceId, "x")).not.toEqual(
+        sessionsSearchQueryKey("org_2", spaceId, "x"),
+      );
+    }
+    const org2 = orgSessionsQueryKey("org_2");
+    expect(sessionsQueryKey("org_1", null).slice(0, org2.length)).not.toEqual([...org2]);
   });
 
   it("keys an open conversation by the conversation alone, under the shell's typed-client key", () => {

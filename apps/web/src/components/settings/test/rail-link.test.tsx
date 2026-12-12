@@ -5,12 +5,12 @@ import { Users } from "lucide-react";
 import { RailLink } from "../rail-link.tsx";
 import { render } from "../../../test/render.tsx";
 
-const item = { to: "/org-settings/members", icon: Users };
+const item = { to: "/o/acme/settings/members", icon: Users };
 
 describe("RailLink", () => {
   it("links to its page under its label", () => {
     const html = render(<RailLink item={item} label="Membres" active />);
-    expect(html).toContain('href="/org-settings/members"');
+    expect(html).toContain('href="/o/acme/settings/members"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain(">Membres<");
   });

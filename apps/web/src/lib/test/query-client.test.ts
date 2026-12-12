@@ -88,7 +88,7 @@ describe("failed mutations", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
     // One sentence of ours: the server's English detail never reaches the toast.
     expect(toastError.mock.calls[0]![0]).toBe(
-      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Organisation › Mon accès.",
+      "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Moi ici › Mon accès.",
     );
   });
 

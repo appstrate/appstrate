@@ -8,7 +8,7 @@
  * default to choose: nothing waits for one.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import type { components } from "../../../api/client.ts";
@@ -16,10 +16,7 @@ import type { components } from "../../../api/client.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { ClientsTable } = await import("../clients-table.tsx");
-const { orgStore } = await import("../../../stores/org-store.ts");
-const { spaceStore } = await import("../../../stores/space-store.ts");
-const { render } = await import("../../../test/render.tsx");
-const { testSpace } = await import("../../../test/space-context.ts");
+const { renderInSpace, testSpace } = await import("../../../test/space-context.ts");
 const { $api } = await import("../../../api/client.ts");
 const i18nModule = await import("../../../i18n.ts");
 
@@ -67,30 +64,15 @@ function table({
       }).queryKey,
       { object: "list", hasMore: false, default: null, org_default_ref: null, data: [] },
     );
-  const orgSpy = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  const spaceSpy = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
-  });
-  try {
-    return render(
-      <ClientsTable
-        packageId={PACKAGE}
-        authKey="primary"
-        autoProvisioned={autoProvisioned}
-        systemClients={[]}
-      />,
-      {
-        queryClient: qc,
-      },
-    );
-  } finally {
-    orgSpy.mockRestore();
-    spaceSpy.mockRestore();
-  }
+  return renderInSpace(
+    <ClientsTable
+      packageId={PACKAGE}
+      authKey="primary"
+      autoProvisioned={autoProvisioned}
+      systemClients={[]}
+    />,
+    { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: SPACE_ID, rest: "integrations" },
+  );
 }
 
 describe("ClientsTable while its clients load", () => {

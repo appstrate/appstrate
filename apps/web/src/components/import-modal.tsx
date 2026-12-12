@@ -14,8 +14,8 @@ import {
 } from "../hooks/use-mutations";
 import type { PackageType } from "../hooks/use-packages";
 import { ApiError } from "../api/errors";
-import { packageDetailPath } from "../lib/package-paths";
 import { errorMessage, onMutationError } from "../lib/mutation-error";
+import { usePackageAddress } from "../hooks/use-scope";
 
 interface ImportModalProps {
   onClose: () => void;
@@ -57,6 +57,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
   const [confirmIntegrity, setConfirmIntegrity] = useState<{ version: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const packagePage = usePackageAddress();
   const importPackage = useImportPackage({ errorHandledByCaller: true });
   const importGithub = useImportFromGithub();
 
@@ -98,7 +99,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
       onImported(result);
       onClose();
     } else {
-      navigate(packageDetailPath(result.type, result.packageId));
+      navigate(packagePage(result.type, result.packageId));
     }
   };
 

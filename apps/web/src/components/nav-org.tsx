@@ -2,8 +2,12 @@
 
 import { Link, useLocation } from "react-router-dom";
 import { useStore } from "zustand";
-import { useOverlayPath } from "../lib/modal-route";
-import { navEntryActive, navLocation } from "../lib/nav-active";
+import { ALL_SPACES, readAddress, type StudioRest } from "../lib/addresses";
+import { isUnder, type SettingsScope } from "../lib/route-access";
+import { SETTINGS_RAIL_PLACEHOLDER } from "../lib/settings-surface";
+import { activeSettingsItem } from "../pages/settings/navigation";
+import { useSettingsSections } from "../pages/settings/use-settings-sections";
+import { useAddress, useStudioPath } from "../hooks/use-scope";
 import { breadcrumbStore } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,8 +24,7 @@ import { Spinner } from "@appstrate/ui/components/spinner";
 import { useUnreadRunCount } from "../hooks/use-run-reads";
 import { CountBadge } from "./count-badge";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
-import type { RoutePath } from "../lib/route-access";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useCanReach, useReachReady } from "../hooks/use-can-reach";
 import {
   SidebarGroup,
@@ -40,7 +43,7 @@ const IN_FLIGHT = ["pending", "running"] as const;
 /**
  * Whether a run is in flight where the reader stands: the working space, or in « Tous les
  * espaces » any space reached. One definition in both modes: the first page of the runs in flight,
- * which the realtime stream refreshes (`broadRunKeys`) and the mode polls.
+ * which the realtime stream refreshes (`broadRunKeys`) and a page spanning spaces polls.
  */
 function useRunning(overview: boolean): boolean {
   const { data } = useFirstRunsPage({ status: [...IN_FLIGHT], spanning: overview, limit: 1 });
@@ -48,29 +51,70 @@ function useRunning(overview: boolean): boolean {
 }
 
 type NavItem = {
-  path: RoutePath;
+  rest: StudioRest;
   label: string;
   icon: LucideIcon;
 };
 
+/** The space's settings group: the `workspace` scope of the settings rails, gated by the same code. */
+const SPACE_SETTINGS_SCOPES = ["workspace"] as const satisfies readonly SettingsScope[];
+
+/** One entry of a group: the page it opens, marked where the reader stands. */
+function NavEntry({
+  to,
+  label,
+  icon: Icon,
+  active,
+}: {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  active: boolean;
+}) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={active}
+        tooltip={label}
+        render={<Link to={to} aria-current={active ? "page" : undefined} />}
+      >
+        <Icon />
+        <span>{label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
 export function NavOrg() {
   const { t } = useTranslation();
-  // The entry the header trail roots the page under (`navLocation`), so the two never disagree;
-  // behind an open overlay none: the dashboard drawn under a cold settings link is not where the
-  // user is.
-  const { pathname } = useLocation();
-  const overlayPath = useOverlayPath();
+  // The entry the header trail roots the page under, so the two never disagree; else the page's own address.
+  const address = useAddress();
+  const studioPath = useStudioPath();
   const trailRootHref = useStore(breadcrumbStore, (s) => s.page.entries[0]?.href);
-  const location = navLocation({ overlayPath, trailRootHref, pathname });
+  const trailRoot = trailRootHref ? readAddress(trailRootHref.split(/[?#]/)[0] ?? "") : null;
+  const location =
+    trailRoot?.frame === "studio" && trailRoot.rest
+      ? trailRoot.rest
+      : "rest" in address
+        ? address.rest
+        : "";
+  const entryActive = (rest: StudioRest) => isUnder(location, rest);
   // The badge and the running spinner count the working space's runs, or in « Tous les espaces »
   // every reached space's: the runs page's own unread count, one query shared with it.
-  const { on: overview } = useOverviewMode();
-  const unread = useUnreadRunCount({ spanning: overview });
-  const hasRunning = useRunning(overview);
+  const spanning = useSpansSpaces();
+  const unread = useUnreadRunCount({ spanning });
+  const hasRunning = useRunning(spanning);
   const canReach = useCanReach();
   const ready = useReachReady();
+  const { pathname } = useLocation();
+  // The space's settings join the Studio only where a space is open: « Tous les espaces » has none
+  // (the page of a package acts across spaces too), and the chat draws its own navigation.
+  const inSpace = address.frame === "studio" && address.space !== ALL_SPACES && !spanning;
+  const settingsSections = useSettingsSections(SPACE_SETTINGS_SCOPES);
+  const settingsSection = inSpace ? settingsSections[0] : undefined;
+  const activeSettings = settingsSection && activeSettingsItem(settingsSections, pathname);
 
-  // Two groups, split by what you are DOING rather than by object type:
+  // Three groups, split by what you are DOING rather than by object type:
   // Activité is what happened (dashboard, runs, files), Construire is what you
   // configure and assemble (agents, skills, integrations, schedules). A schedule
   // is a trigger you set up, like an agent, so it ends Construire.
@@ -79,44 +123,44 @@ export function NavOrg() {
   // (`lib/route-access.ts`) opens the page it lands on — a custom space role
   // may hold none of them, so no entry is assumed reachable. In « Tous les espaces » the
   // same entries, each opened where some space admits it (`spanningRouteVerdict`).
-  const reachable = (items: NavItem[]) => items.filter((i) => canReach(i.path));
+  // Espace de travail is the open space's own settings (general, members, API keys, webhooks, end
+  // users), the entries and gates of the `workspace` settings scope.
+  const reachable = (items: NavItem[]) =>
+    items.filter((i) => canReach(`/o/:org/s/:space/${i.rest}`));
 
   const activityItems = reachable([
-    { path: "/dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
-    { path: "/files", label: t("nav.files"), icon: FileText },
+    { rest: "dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
+    { rest: "files", label: t("nav.files"), icon: FileText },
   ]);
 
   // No "local MCP servers" entry: a server is the engine of a local
   // integration and reached from it, never used on its own.
   const buildItems = reachable([
-    { path: "/agents", label: t("nav.agents"), icon: Layers },
-    { path: "/skills", label: t("nav.skills"), icon: Wrench },
-    { path: "/integrations", label: t("nav.integrations"), icon: Boxes },
-    { path: "/schedules", label: t("nav.schedules"), icon: Calendar },
+    { rest: "agents", label: t("nav.agents"), icon: Layers },
+    { rest: "skills", label: t("nav.skills"), icon: Wrench },
+    { rest: "integrations", label: t("nav.integrations"), icon: Boxes },
+    { rest: "schedules", label: t("nav.schedules"), icon: Calendar },
   ]);
 
   const renderItems = (items: NavItem[]) =>
-    items.map(({ path, label, icon: Icon }) => (
-      <SidebarMenuItem key={path}>
-        <SidebarMenuButton
-          isActive={navEntryActive(path, location)}
-          tooltip={label}
-          render={<Link to={path} />}
-        >
-          <Icon />
-          <span>{label}</span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
+    items.map(({ rest, label, icon }) => (
+      <NavEntry
+        key={rest}
+        to={studioPath(rest)}
+        label={label}
+        icon={icon}
+        active={entryActive(rest)}
+      />
     ));
 
-  const canReachRuns = canReach("/runs");
+  const canReachRuns = canReach("/o/:org/s/:space/runs");
 
   // `canReach` answers false until the permission sets land, so the groups would
   // assemble entry by entry. Draw their frame and rows meanwhile.
   if (!ready) {
     return (
       <>
-        {[3, 4].map((rows) => (
+        {[3, 4, ...(inSpace ? [SETTINGS_RAIL_PLACEHOLDER.workspace.rows] : [])].map((rows) => (
           <SidebarGroup key={rows}>
             <div className="flex h-8 items-center px-2">
               <Skeleton className="h-3 w-20" />
@@ -147,9 +191,14 @@ export function NavOrg() {
             {canReachRuns && (
               <SidebarMenuItem className="relative">
                 <SidebarMenuButton
-                  isActive={navEntryActive("/runs", location)}
+                  isActive={entryActive("runs")}
                   tooltip={t("nav.runs")}
-                  render={<Link to="/runs" />}
+                  render={
+                    <Link
+                      to={studioPath("runs")}
+                      aria-current={entryActive("runs") ? "page" : undefined}
+                    />
+                  }
                 >
                   <span className="flex size-4 shrink-0 items-center justify-center">
                     {hasRunning ? <Spinner /> : <Activity size={16} />}
@@ -174,6 +223,23 @@ export function NavOrg() {
         <SidebarGroup>
           <SidebarGroupLabel>{t("nav.section.build")}</SidebarGroupLabel>
           <SidebarMenu>{renderItems(buildItems)}</SidebarMenu>
+        </SidebarGroup>
+      )}
+
+      {settingsSection && (
+        <SidebarGroup>
+          <SidebarGroupLabel>{t(settingsSection.labelKey, { ns: "settings" })}</SidebarGroupLabel>
+          <SidebarMenu>
+            {settingsSection.items.map((item) => (
+              <NavEntry
+                key={item.to}
+                to={item.to}
+                label={t(item.labelKey, { ns: "settings" })}
+                icon={item.icon}
+                active={activeSettings?.to === item.to}
+              />
+            ))}
+          </SidebarMenu>
         </SidebarGroup>
       )}
     </>

@@ -10,6 +10,8 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     source: "local",
     name: "Notes",
     description: "",
+    icon: null,
+    source_kind: null,
     home_space_id: "spc_a",
     home_writable: true,
     home_deletable: true,
@@ -17,6 +19,7 @@ export function libraryItem(overrides: Partial<LibraryPackageItem> = {}): Librar
     allowed_actions: ["set_axis", "choose_spaces"],
     active_by_default: false,
     activation: [],
+    used_by_agents: 0,
     placements: [{ space_id: "spc_a", via: "home", state: "active", shared_by: null }],
     ...overrides,
   };

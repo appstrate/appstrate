@@ -15,6 +15,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, configurationRest, packageRest } from "../../helpers/addresses.ts";
 import { createIntegration, deactivatePackageInSpace } from "../../helpers/seed.ts";
 
 for (const view of ["cards", "table"] as const) {
@@ -57,7 +58,7 @@ for (const view of ["cards", "table"] as const) {
         new URL(response.url()).pathname === "/api/packages/integrations",
     );
     // The seeded integration ships a local server: the Source filter narrows the list to it.
-    await page.goto("/integrations?source=local");
+    await page.goto(addressesOf(browserCtx.org).studio("integrations?source=local"));
     await expect(page.getByRole("button", { name: "Vue cartes", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -107,11 +108,15 @@ test("a stale OAuth client link is removed without leaving the integration setti
     `@${browserCtx.org.orgSlug}`,
     "missing-client-link",
   );
-  await page.goto(`/integrations/${id}?editOauthClient=gone%3Aclient#settings`);
+  const at = addressesOf(browserCtx.org);
+  const detail = at.studio(packageRest("integration", id));
+  await page.goto(
+    at.studio(configurationRest("integration", id, undefined, { editOauthClient: "gone:client" })),
+  );
   await expect(page).toHaveURL(
     (url) =>
-      url.pathname === `/integrations/${id}` &&
-      url.hash === "#settings" &&
+      url.pathname === detail &&
+      url.hash === "#configuration" &&
       !url.searchParams.has("editOauthClient"),
   );
 });

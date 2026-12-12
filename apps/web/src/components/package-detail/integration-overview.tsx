@@ -6,20 +6,22 @@ import { Layers, Plug, Wrench } from "lucide-react";
 import { HealthCard, HealthCardItem, HealthAction, HealthIssueBadge } from "../health-card";
 import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/use-integrations";
 import { useAgents } from "../../hooks/use-packages";
-import { useOverviewMode, useWorkingSpaceWording } from "../../hooks/use-overview-mode";
+import { useSpansSpaces, useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { useSpaceLink } from "../../hooks/use-current-space";
 import { useMyConnections } from "../../hooks/use-me-connections";
 import { useCurrentOrgId } from "../../hooks/use-org";
 import { connectionsInSpaces } from "../../lib/connection-count";
 import { authMethodLabel } from "../../lib/integration-presentation";
-import { packageDetailPath } from "../../lib/package-paths";
-import { integrationSettingsHref } from "../../lib/settings-section-href";
+import { packageRest } from "../../lib/addresses";
+import { sectionHref, SECTION_PARAM } from "../../lib/settings-section-href";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonLine } from "../skeleton-line";
 import { OperationalStat } from "../operational-stat";
 import { isUsableToolStatus } from "../../lib/integration-tool-policy";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card";
+import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
 
 export function IntegrationOverview({
   packageId,
@@ -43,18 +45,21 @@ export function IntegrationOverview({
   const location = useLocation();
   // The agents of the working space, or in « Tous les espaces » of every space reached, each
   // opening in its own: those of another space would answer 404 here.
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const linkInSpace = useSpaceLink();
-  const { data: spaceAgents, isLoading: agentsLoading } = useAgents({ spanning: on });
+  const studio = useStudioPath();
+  const sheet = useSheetPath();
+  const { opens } = useSheetOpens();
+  const { data: spaceAgents, isLoading: agentsLoading } = useAgents({ spanning });
   const agents = dependentIds && spaceAgents?.filter((agent) => dependentIds.includes(agent.id));
   const previewAgent = agents?.[0];
   // In « Tous les espaces » the figures are the reader's own connections across the
   // integration's spaces, as its index card counts them; otherwise the working space's.
-  const { data: myConnections } = useMyConnections(on);
+  const { data: myConnections } = useMyConnections(spanning);
   const orgId = useCurrentOrgId();
   const spaceWording = useWorkingSpaceWording("settings");
   const across =
-    on && myConnections && spaceIds
+    spanning && myConnections && spaceIds
       ? connectionsInSpaces(
           myConnections.find((group) => group.source_id === packageId)?.connections ?? [],
           orgId,
@@ -68,11 +73,11 @@ export function IntegrationOverview({
         .map((connection) => [connection.id, connection]),
     ).values(),
   ];
-  const connections = on ? across : hereConnections;
+  const connections = spanning ? across : hereConnections;
   const connectionCount = connections?.length;
   const reconnect = connections?.filter((connection) => connection.needs_reconnection).length;
   const reconnectOf = (auth: IntegrationAuthStatus) =>
-    (on
+    (spanning
       ? across?.filter((connection) => connection.auth_key === auth.auth_key)
       : auth.connections
     )?.filter((connection) => connection.needs_reconnection).length ?? 0;
@@ -82,14 +87,18 @@ export function IntegrationOverview({
   const available = catalog.filter((tool) => isUsableToolStatus(tool.status)).length;
   const pending = catalog.filter((tool) => tool.status === "pending").length;
   const connectionsTo = { pathname: location.pathname, hash: "#connections" };
-  const toolsTo = integrationSettingsHref(location.pathname, "tools");
+  // The catalogue is the package's, read on its sheet; its review is the Configuration's. No
+  // target for a reader the sheet does not open for.
+  const toolsTarget = opens(packageId)
+    ? { to: sectionHref(sheet(packageId), "definition", SECTION_PARAM, "tools") }
+    : undefined;
   const labelFor = (auth: IntegrationAuthStatus) =>
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>
     auth.type !== "oauth2" || isOauthAuthConnectable(auth);
-  // An OAuth client is set per space: in the mode the item names the space it is missing in.
+  // An OAuth client is set per space: across spaces the item names the space it is missing in.
   const issues =
-    detail.active || on
+    detail.active || spanning
       ? detail.auths.flatMap((auth) => {
           const items: { key: string; title: string; onClick?: () => void; action: string }[] = [];
           if (detail.active && !prepared(auth))
@@ -116,7 +125,7 @@ export function IntegrationOverview({
   return (
     <div className="flex flex-col gap-6" data-testid="integration-overview">
       {/* The working space's: « Tous les espaces » has none to say. */}
-      {!on && (
+      {!spanning && (
         <AvailabilityCard
           type="integration"
           packageId={packageId}
@@ -201,7 +210,7 @@ export function IntegrationOverview({
                 previewAgent
                   ? {
                       to: linkInSpace(
-                        packageDetailPath("agent", previewAgent.id),
+                        studio(packageRest("agent", previewAgent.id)),
                         previewAgent.space_ids,
                       ),
                     }
@@ -215,13 +224,13 @@ export function IntegrationOverview({
             <OperationalStat
               label={t("integration.summary.availableTools")}
               value={available}
-              target={catalog.length > 0 ? { to: toolsTo } : undefined}
+              target={catalog.length > 0 ? toolsTarget : undefined}
             />
             {pending > 0 && (
               <OperationalStat
                 label={t("integrationTools.policy.review.title", { ns: "agents" })}
                 value={pending}
-                target={{ to: toolsTo }}
+                target={toolsTarget}
               />
             )}
           </dl>
@@ -232,18 +241,18 @@ export function IntegrationOverview({
 }
 
 /**
- * The integration's overview while it loads: the availability card (out of the mode) and the three summary cards drawn by the same components, labels included. The health
+ * The integration's overview while it loads: the availability card (in one space) and the three summary cards drawn by the same components, labels included. The health
  * card above them only exists when something needs fixing, so it is not drawn.
  */
 export function IntegrationOverviewSkeleton() {
   const { t } = useTranslation("settings");
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const value = <SkeletonLine className="w-10" />;
   return (
     <>
       <div className="flex flex-col gap-6">
         {/* Drawn out of « Tous les espaces », where the card exists. */}
-        {!on && <AvailabilityCardSkeleton />}
+        {!spanning && <AvailabilityCardSkeleton />}
         <div className="grid items-start gap-4 lg:grid-cols-3">
           <DetailSectionCard
             title={t("integration.tabs.connections")}

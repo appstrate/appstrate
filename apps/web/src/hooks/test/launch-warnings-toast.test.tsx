@@ -21,10 +21,9 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { loadIntegrationNames } = await import("../use-integrations.ts");
 const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const { useRunLauncher } = await import("../use-mutations.ts");
 const { useCreateSchedule, useUpdateSchedule } = await import("../use-schedules.ts");
 const i18nModule = await import("../../i18n.ts");
@@ -141,7 +140,7 @@ describe("launch warnings, wired", () => {
       .mockResolvedValueOnce({ data: { ...SCHEDULE, warnings: null } });
     stubs.push(patch);
     const update = capture(() => useUpdateSchedule(), qc);
-    const first = { id: "sch_1", etag: '"1"', enabled: false };
+    const first = { id: "sch_1", etag: '"1"', spaceId: "spc_1", enabled: false };
     await expect(update.mutateAsync(first)).rejects.toMatchObject({ status: 412 });
     expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     expect(patch).toHaveBeenCalledTimes(1);
@@ -149,6 +148,7 @@ describe("launch warnings, wired", () => {
     for (const [index, etag] of ['"1"', '"2"'].entries()) {
       expect(patch).toHaveBeenNthCalledWith(index + 1, "/api/schedules/{id}", {
         params: { path: { id: "sch_1" }, header: { "If-Match": etag } },
+        headers: { "X-Space-Id": "spc_1" },
         body: { enabled: false },
       });
     }
@@ -161,7 +161,7 @@ describe("launch warnings, wired", () => {
       }),
     );
     const update = capture(() => useUpdateSchedule(), cachedClient());
-    await update.mutateAsync({ id: "sch_1", etag: '"v1"', enabled: true });
+    await update.mutateAsync({ id: "sch_1", etag: '"v1"', spaceId: "spc_1", enabled: true });
     await Bun.sleep(0);
     expect(warned).toHaveBeenCalledTimes(1);
     expect(warned.mock.calls[0]![0]).toBe(EXPECTED_SCHEDULE);
@@ -196,17 +196,15 @@ describe("the Connecter action", () => {
       },
     );
     stubs.push(
-      spyOn(spaceStore, "getInitialState").mockReturnValue({
-        ...spaceStore.getInitialState(),
-        id: "spc_a",
-      }),
-      spyOn(orgStore, "getInitialState").mockReturnValue({
-        ...orgStore.getInitialState(),
-        id: ORG_ID,
-      }),
       spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: CONNECTABLE } }),
     );
-    const launcher = capture(() => useRunLauncher(AGENT), qc);
+    const captured: ReturnType<typeof useRunLauncher>[] = [];
+    function Probe() {
+      captured.push(useRunLauncher(AGENT));
+      return null;
+    }
+    renderInSpace(<Probe />, { queryClient: qc, overview: false, orgId: ORG_ID, spaceId: "spc_a" });
+    const launcher = captured[0]!;
     launcher.launch({});
     await Bun.sleep(0);
     await Bun.sleep(0);
@@ -243,7 +241,7 @@ describe("schedule writes — the toast follows the server's verdict", () => {
       await create.mutateAsync({ cron_expression: "0 9 * * *" });
     } else {
       const update = capture(() => useUpdateSchedule(), cachedClient());
-      await update.mutateAsync({ id: "sch_1", etag: '"v1"', name: "Renamed" });
+      await update.mutateAsync({ id: "sch_1", etag: '"v1"', spaceId: "spc_1", name: "Renamed" });
     }
     await Bun.sleep(0);
     return warned.mock.calls.length;

@@ -243,7 +243,7 @@ export function useConnectionColumns({
   return [
     {
       id: "account",
-      header: t("preferences.sectionAccount"),
+      header: t("account.sectionAccount"),
       width: 100,
       elastic: true,
       cell: (c) => (

@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Layers } from "lucide-react";
 import { useAgentsAmong } from "../../hooks/use-packages";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { agentCardItem, type CardItem } from "../../lib/package-card-item";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
@@ -19,10 +19,10 @@ import { EmptyState, NoMatchState } from "../page-states";
  */
 export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
   const { t } = useTranslation("agents");
-  const { on } = useOverviewMode();
-  const { data: agents, isLoading, error } = useAgentsAmong(agentIds, on);
+  const spanning = useSpansSpaces();
+  const { data: agents, isLoading, error } = useAgentsAmong(agentIds, spanning);
   const list = useLocalListParams();
-  const columns = usePackageColumns("agent", on);
+  const columns = usePackageColumns("agent", spanning);
   const items: CardItem[] = (agents ?? []).map((agent) => agentCardItem(agent));
   return (
     <>

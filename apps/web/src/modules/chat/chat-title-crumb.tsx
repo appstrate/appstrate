@@ -10,7 +10,7 @@
  * the organization, so one opened from outside the list's space filter keeps its name. The spaces
  * it touched are not part of the trail: the conversation's « … » names them.
  *
- * While sessions load (or cannot be asked yet, `pending`) a skeleton slot reserves the space; an unknown (deleted) conversation
+ * While sessions load a skeleton slot reserves the space; an unknown (deleted) conversation
  * publishes "Chat" alone rather than a made-up name.
  */
 
@@ -19,27 +19,21 @@ import { useTranslation } from "react-i18next";
 import type { ChatTransport } from "@appstrate/module-chat/ui";
 import { useActiveSession, useSessions } from "@appstrate/module-chat/unread";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { usePageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
+import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
 import { ShellTrailContent } from "@/components/shell-breadcrumb";
+import { useChatPath } from "@/hooks/use-scope";
 import { chatTrailEntries } from "./chat-crumb-title";
 
 export function ChatTitleCrumb({
   conversationId,
   transport,
-  pending = false,
 }: {
   conversationId: string | null;
   transport?: ChatTransport;
-  /** The sessions cannot be asked yet (the scope they are read in is not known): the slot is reserved. */
-  pending?: boolean;
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const { isLoading } = useSessions(transport);
-  const row = useActiveSession(
-    transport,
-    conversationId ?? "",
-    conversationId !== null && !pending,
-  );
+  const row = useActiveSession(transport, conversationId ?? "", conversationId !== null);
   // The conversation's own read, made when the list lacks its row.
   const reading =
     useIsFetching({
@@ -50,10 +44,11 @@ export function ChatTitleCrumb({
       ],
     }) > 0;
   const title = row ? (row.title ?? t("threads.new")) : null;
-  const loading = conversationId !== null && !row && (pending || isLoading || reading);
+  const loading = conversationId !== null && !row && (isLoading || reading);
 
   const chat = t("common:products.chat");
-  usePageBreadcrumb(chatTrailEntries(chat, title, loading));
+  const chatPath = useChatPath();
+  usePageBreadcrumb(chatTrailEntries(chat, title, loading, chatPath()));
 
   if (title === null && loading) {
     return (

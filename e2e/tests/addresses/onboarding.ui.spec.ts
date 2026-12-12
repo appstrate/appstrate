@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The onboarding's addresses (spec §7): creating the organization names none
+ * (`/onboarding/create`); every step after it configures that organization and names it
+ * (`/o/<org>/onboarding/{model,members,done}`, `plan` only with billing), drawn outside the Work
+ * frame; the last step opens the organization.
+ */
+
+import { test as base, expect } from "@playwright/test";
+import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { registerUser } from "../../helpers/seed.ts";
+import {
+  atPath,
+  onboardingPath,
+  orgHomePath,
+  underPath,
+  ONBOARDING_CREATE_PATH,
+} from "../../helpers/addresses.ts";
+
+base(
+  "the steps after creating the organization name it in their address",
+  async ({ browser, request }) => {
+    const auth = await registerUser(request);
+    const context = await createAuthedContext(browser, auth);
+    const page = await context.newPage();
+    const slug = `onb-${Date.now().toString(36)}`;
+    const next = page.getByRole("button", { name: "Continuer", exact: true });
+
+    await page.goto("/");
+    await expect(page).toHaveURL(atPath(ONBOARDING_CREATE_PATH));
+    await page.getByLabel("Nom", { exact: true }).fill("Onboarding Org");
+    // The slug is folded behind « Modifier »; the name's suggestion is replaced by ours.
+    await page.getByRole("button", { name: "Modifier", exact: true }).click();
+    await page.getByLabel("Slug", { exact: true }).fill(slug);
+    await page.getByRole("button", { name: "Créer", exact: true }).click();
+
+    await expect(page).toHaveURL(atPath(onboardingPath(slug, "model")));
+    await expect(page.getByTestId("org-switcher-button")).toHaveCount(0);
+    await next.click();
+    await expect(page).toHaveURL(atPath(onboardingPath(slug, "members")));
+    await next.click();
+    await expect(page).toHaveURL(atPath(onboardingPath(slug, "done")));
+
+    await page.getByRole("button", { name: "Aller au tableau de bord", exact: true }).click();
+    await expect(page).toHaveURL(underPath(orgHomePath(slug)));
+    await expect(page.getByTestId("org-switcher-button")).toBeVisible();
+    await context.close();
+  },
+);

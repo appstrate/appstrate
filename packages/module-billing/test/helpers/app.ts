@@ -29,6 +29,7 @@ type BillingTestEnv = {
   Variables: {
     orgId: string;
     orgRole: OrgRole;
+    orgSlug: string;
     user: { id: string; email: string; name: string };
     permissions: ReadonlySet<string>;
   };
@@ -50,6 +51,7 @@ export function getTestApp(): Hono<BillingTestEnv> {
     if (!orgId) return c.json({ error: "Missing X-Test-Org-Id" }, 401);
     c.set("orgId", orgId);
     c.set("orgRole", orgRole);
+    c.set("orgSlug", c.req.header("X-Test-Org-Slug") ?? "acme");
     // Exactly what `apps/api/src/lib/auth-pipeline.ts` writes — the platform
     // sets `user`, never a bare `userId`. Any other shape here lets a route
     // read a variable production never populates.

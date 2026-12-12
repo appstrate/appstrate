@@ -5,9 +5,11 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   OnboardingLayout,
-  useOnboardingGuard,
+  useOnboardingOrgId,
   useOnboardingNav,
 } from "../../components/onboarding-layout";
+import { useOrgSlug } from "../../hooks/use-scope";
+import { onboardingPath } from "../../lib/addresses";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useBilling, useCheckout, type CheckoutPlanId } from "../../hooks/use-billing";
 import { PlanGrid } from "../../components/plan-card";
@@ -16,7 +18,8 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingPlanStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingGuard();
+  const orgId = useOnboardingOrgId();
+  const slug = useOrgSlug();
   const { features } = useAppConfig();
   const { nextRoute } = useOnboardingNav("plan");
 
@@ -35,7 +38,7 @@ export function OnboardingPlanStep() {
   const currentPlanId = billing?.plan.id ?? "free";
   const handleSelectPlan = (planId: CheckoutPlanId) => {
     checkoutMutation.mutate(
-      { body: { plan_id: planId, return_url: "/onboarding/plan" } },
+      { body: { plan_id: planId, return_url: slug ? onboardingPath(slug, "plan") : "/" } },
       {
         onSuccess: ({ url }) => {
           window.location.href = url;

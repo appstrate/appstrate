@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
-import { DetailBar, DetailBarId } from "../detail-bar";
+import { DetailBar } from "../detail-bar";
 import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
@@ -87,13 +87,9 @@ export function AgentDetailBar<T extends string>({
         </>
       }
       trail={[listCrumb]}
+      packageId={detail.id}
       spaces={detail.spaceIds.length > 0 ? <PackageSpaces item={detail} /> : undefined}
-      meta={
-        <>
-          <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
-        </>
-      }
+      meta={<PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />}
       actions={actions}
       tabs={tabs}
     />

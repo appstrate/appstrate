@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import type { useMemberDepartureImpact } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useStudioScope } from "../../hooks/use-scope";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { ErrorState } from "../../components/page-states";
 import { scheduleLabel } from "../../lib/schedule-options";
@@ -28,7 +28,7 @@ export function MemberDepartureImpact({
   impact: Pick<ReturnType<typeof useMemberDepartureImpact>, "data" | "isPending" | "error">;
 }) {
   const { t } = useTranslation(["settings", "agents"]);
-  const currentSpaceId = useCurrentSpaceId();
+  const scope = useStudioScope();
 
   if (impact.isPending) {
     return (
@@ -73,14 +73,16 @@ export function MemberDepartureImpact({
                   {item.actor.name ? ` · ${item.actor.name}` : ""}
                 </p>
               </div>
-              <Link
-                to={departureFixHref(item, currentSpaceId)}
-                className="text-primary shrink-0 text-xs font-medium hover:underline"
-              >
-                {departureFixSection(item) === "identity"
-                  ? t("orgSettings.departure.reassign")
-                  : t("orgSettings.departure.chooseConnection")}
-              </Link>
+              {scope && (
+                <Link
+                  to={departureFixHref(item, scope)}
+                  className="text-primary shrink-0 text-xs font-medium hover:underline"
+                >
+                  {departureFixSection(item) === "identity"
+                    ? t("orgSettings.departure.reassign")
+                    : t("orgSettings.departure.chooseConnection")}
+                </Link>
+              )}
             </div>
             <p className="text-muted-foreground text-xs">{causeLabel(t, item.cause)}</p>
             {item.lost_integrations.length > 0 && (

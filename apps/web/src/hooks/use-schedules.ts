@@ -17,6 +17,7 @@ import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useAgentProxy } from "./use-proxies";
 import { scheduleKeys } from "../lib/query-keys";
+import { spaceHeader } from "../lib/scoping-headers";
 import { launchInput } from "../lib/agent-input";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
@@ -35,23 +36,24 @@ export function useAllSchedules({ spanning = false, enabled = true } = {}) {
   return useQuery({
     // Key pinned: use-global-run-sync invalidates by this prefix on SSE events.
     queryKey: scheduleKeys.list(scope.orgId, scope.keySpace),
-    queryFn: () => fetchSchedules(scope.acrossOrgId),
+    queryFn: () => fetchSchedules(scope.acrossOrgId, undefined, scope.spaceId),
     enabled: enabled && scope.enabled,
     refetchInterval: scope.refetchInterval,
   });
 }
 
-/** The current space's list, or every space's of `acrossOrgId`; `packageId` narrows it to one agent. */
+/** `spaceId`'s list, or every space's of `acrossOrgId`; `packageId` narrows it to one agent. */
 export async function fetchSchedules(
   acrossOrgId: string | null,
   packageId?: string,
+  spaceId: string | null = null,
 ): Promise<EnrichedSchedule[]> {
   const query = packageId ? { query: { packageId } } : {};
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/schedules", {
         params: { path: { orgId: acrossOrgId }, ...query },
       })
-    : await client.GET("/api/schedules", { params: query });
+    : await client.GET("/api/schedules", { params: query, ...spaceHeader(spaceId) });
   return data?.data ?? [];
 }
 
@@ -71,6 +73,7 @@ export function useScheduleById(id: string | undefined) {
     queryFn: async (): Promise<EnrichedSchedule & { etag?: string | null }> => {
       const { data, response } = await client.GET("/api/schedules/{id}", {
         params: { path: { id: id! } },
+        ...spaceHeader(spaceId),
       });
       // Non-2xx throws via the client middleware, so `data` is defined here.
       return { ...data!, etag: response.headers.get("ETag") };
@@ -91,7 +94,7 @@ export function useSchedules(
   return useQuery({
     // Key pinned (under the prefix use-global-run-sync invalidates).
     queryKey: scheduleKeys.listForAgent(scope.orgId, scope.keySpace, packageId),
-    queryFn: () => fetchSchedules(scope.acrossOrgId, packageId),
+    queryFn: () => fetchSchedules(scope.acrossOrgId, packageId, scope.spaceId),
     enabled: scope.enabled && !!packageId,
     refetchInterval: scope.refetchInterval,
   });
@@ -137,13 +140,16 @@ export function useUpdateSchedule() {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
+    // In the schedule's own space: under « Tous les espaces » the address names none.
     mutationFn: async ({
       id,
       etag,
+      spaceId,
       ...body
-    }: ScheduleUpdateBody & { id: string; etag: string }) => {
+    }: ScheduleUpdateBody & { id: string; etag: string; spaceId: string }) => {
       const { data: updated } = await client.PATCH("/api/schedules/{id}", {
         params: { path: { id }, header: { "If-Match": etag } },
+        ...spaceHeader(spaceId),
         body,
       });
       return updated!;
@@ -169,8 +175,12 @@ export function useUpdateSchedule() {
 export function useDeleteSchedule() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await client.DELETE("/api/schedules/{id}", { params: { path: { id } } });
+    // In the schedule's own space: under « Tous les espaces » the address names none.
+    mutationFn: async ({ id, spaceId }: { id: string; spaceId: string }) => {
+      await client.DELETE("/api/schedules/{id}", {
+        params: { path: { id } },
+        ...spaceHeader(spaceId),
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: scheduleKeys.listAll });

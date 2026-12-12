@@ -3,14 +3,15 @@
 import { useTranslation } from "react-i18next";
 import type { CollectionState } from "./collection";
 import { DataTable, type DataColumn } from "./data-table";
-import { packageDetailPath } from "../lib/package-paths";
 import type { CardItem } from "../lib/package-card-item";
 import { useSpaceLink } from "../hooks/use-current-space";
+import { usePackagePagePath } from "../hooks/use-sheet-opens";
 
 export function PackagesTable({
   tableId,
   items,
   columns,
+  rowHref,
   rowAction,
   label,
   ...state
@@ -19,11 +20,9 @@ export function PackagesTable({
   items: CardItem[];
   /** The caller's columns, minus whatever the reader hid. */
   columns: DataColumn<CardItem>[];
-  /**
-   * Read the package HERE rather than on its own page. The catalogue does
-   * this: its page would throw away the panel and claim a space the package is
-   * not in. When set it replaces the row's link, never doubles it.
-   */
+  /** Where a row leads instead of its Studio page (the catalogue: the package's sheet). */
+  rowHref?: (item: CardItem) => string | undefined;
+  /** What a row does when `rowHref` gives it no address (the catalogue's spaces map: « Accès »). */
   rowAction?: (item: CardItem) => void;
   /** What the table lists, for assistive technology; a package list by default. */
   label?: string;
@@ -31,6 +30,7 @@ export function PackagesTable({
 } & CollectionState) {
   const { t } = useTranslation(["agents", "common"]);
   const linkInSpace = useSpaceLink();
+  const packagePage = usePackagePagePath();
 
   // The same state `CardGrid` takes, forwarded whole: the two bodies answer it
   // through the same `collectionVerdict`, so a caller can hand either one the
@@ -43,9 +43,14 @@ export function PackagesTable({
       rows={items}
       rowKey={(item) => item.id}
       rowHref={
-        rowAction
+        rowHref ??
+        (rowAction
           ? undefined
-          : (item) => linkInSpace(packageDetailPath(item.type, item.id), item.spaceIds)
+          : (item) => {
+              // A row whose page does not open for the reader leads nowhere.
+              const page = packagePage(item.type, item.id);
+              return page ? linkInSpace(page, item.spaceIds) : undefined;
+            })
       }
       rowAction={rowAction}
       rowLabel={(item) => item.displayName}

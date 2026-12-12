@@ -8,7 +8,7 @@ import { $api, client, type paths } from "../api/client";
 import i18n from "../i18n";
 import { useAuth } from "./use-auth";
 import { roleI18nKey } from "./use-permissions";
-import { orgStore } from "../stores/org-store";
+import { rememberOrg } from "../stores/scope-memory-store";
 import { PENDING_INVITATIONS_PATH, invalidatePaths, orgKeys } from "../lib/query-keys";
 
 /** One item of `GET /api/me/invitations`. */
@@ -121,7 +121,8 @@ export function useOpenJoinedOrganization() {
   const navigate = useNavigate();
   return useCallback(
     (orgId: string) => {
-      orgStore.getState().setId(orgId);
+      // `/` opens the last organization.
+      rememberOrg(orgId);
       // Replaces the screen that joined: going back must not offer the invitation again.
       navigate("/", { replace: true });
     },

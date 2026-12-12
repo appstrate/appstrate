@@ -19,7 +19,7 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { cn } from "@appstrate/ui/cn";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
 import { spaceRoleLabel } from "../../hooks/use-roles";
 import { useOrg } from "../../hooks/use-org";
@@ -54,7 +54,7 @@ export function ChatAccessSummary({
   const { ready, orgRole } = usePermissions();
   const orgPermissions = useOrg().currentOrg?.permissions;
   const spaceId = useCurrentSpaceId();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: spaces } = useSpaces();
   const persona = useViewAs();
 
@@ -67,7 +67,7 @@ export function ChatAccessSummary({
     spaceRoleLabel(spaces?.find((s) => s.id === id)?.role, (key) => t(key));
   const originSpace = spaces?.find((s) => s.id === conversation?.spaceId);
   const standing = accessStanding({
-    overview,
+    overview: spanning,
     orgRole: t(`settings:${roleI18nKey(orgRole)}`),
     workingRole: roleIn(spaceId),
     origin: originSpace ? { name: originSpace.name, role: roleIn(originSpace.id) } : null,
@@ -87,7 +87,7 @@ export function ChatAccessSummary({
         <RoleIcon aria-hidden="true" className="text-muted-foreground size-4 shrink-0" />
         <span className="min-w-0 truncate font-medium">{standing.headline}</span>
       </div>
-      <ChatCapabilityList capabilities={capabilities} namesSpaces={overview} />
+      <ChatCapabilityList capabilities={capabilities} namesSpaces={spanning} />
       <p className="text-muted-foreground border-t pt-2 text-xs">
         {t(`chat:${standing.line.key}`, standing.line.params)}
       </p>

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A package sheet's Aperçu: what it is, what it needs, where it is placed. What a space does with
+ * it (its activation, its configuration, its runs) is that space's Studio page, linked from each
+ * placement for an agent or an integration; a skill has no Studio page, its spaces are named.
+ */
+
+import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Boxes, Clock, Hash, House, TextCursorInput, Wrench } from "lucide-react";
+import type { PackageType } from "@appstrate/core/validation";
+import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
+import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
+import { useStudioPath } from "../../hooks/use-scope";
+import { useSpaces } from "../../hooks/use-spaces";
+import { packageRest } from "../../lib/addresses";
+import { formatDateField } from "../../lib/format-date";
+import { availabilityLabel } from "../../lib/package-availability";
+import { packageOwnerName } from "../../lib/package-owner";
+import { spaceLabel } from "../../lib/space-label";
+import { isSpaceEnterable } from "../../lib/space-lists";
+import { SettingsGroup } from "../settings/setting-row";
+import { ManifestOverview } from "../package-manifest/manifest-overview";
+import { PackageOverview } from "../package-detail/package-overview";
+import { PropertyRow } from "./property-row";
+
+/** The input fields an agent asks for, by the title a launch form shows. */
+function inputNames(detail: AgentDetail): string[] {
+  const schema = detail.input?.schema as
+    { properties?: Record<string, { title?: string }> } | undefined;
+  const properties = schema?.properties ?? {};
+  const order = detail.input?.property_order ?? Object.keys(properties);
+  return order.map((key) => properties[key]?.title ?? key);
+}
+
+export function SheetOverview({
+  type,
+  row,
+  agent,
+  other,
+  description,
+  manifest,
+  content,
+  historical,
+  usedByCount,
+  onOpenTab,
+}: {
+  type: PackageType;
+  row: LibraryPackageItem;
+  agent?: AgentDetail;
+  other?: OrgPackageItemDetail;
+  /** The version read's own: a published version carries its description. */
+  description: string;
+  manifest: unknown;
+  /** A skill's SKILL.md, of the version read. */
+  content?: string | null;
+  historical: boolean;
+  /** The agents « Utilisé par » lists; `undefined` while read, `null` when unknown. */
+  usedByCount: number | null | undefined;
+  onOpenTab: (tab: "files" | "used-by") => void;
+}) {
+  const { t } = useTranslation(["settings", "agents", "common"]);
+  const { data: listed } = useSpaces();
+  const studio = useStudioPath();
+  // The library names a dependency the reader may read; one it does not list keeps its id.
+  const { data: library } = useCatalogueLibrary();
+  const nameOf = (id: string) => libraryRow(library, id)?.name || id;
+  const home = listed?.find((space) => space.id === row.home_space_id);
+  // The package's own timestamp: it dates no version, so a version read shows none.
+  const updatedAt = historical ? undefined : (agent?.updatedAt ?? other?.updatedAt);
+  const agentInputs = agent ? inputNames(agent) : [];
+  const agentSkills = agent?.dependencies.skills ?? [];
+  // Placed spaces the reader lists, in the library's order; one they cannot list is not named.
+  const placements = row.placements.flatMap((placement) => {
+    const space = listed?.find((entry) => entry.id === placement.space_id);
+    return placement.state !== "none" && space ? [{ placement, space }] : [];
+  });
+  const studioType = type === "skill" ? null : type;
+
+  return (
+    <div className="flex flex-col">
+      {description && <p className="mb-6 text-sm">{description}</p>}
+
+      <SettingsGroup title={t("orgSettings.tabGeneral")}>
+        <dl className="divide-border divide-y border-t">
+          {home && (
+            <PropertyRow
+              icon={House}
+              label={t("catalogue.homeSpace")}
+              hint={t("catalogue.sheet.homeHint")}
+            >
+              {packageOwnerName(home, t)}
+            </PropertyRow>
+          )}
+          {updatedAt && (
+            <PropertyRow icon={Clock} label={t("catalogue.sheet.updated")}>
+              {formatDateField(updatedAt, "date")}
+            </PropertyRow>
+          )}
+          <PropertyRow icon={Hash} label={t("catalogue.identifier")}>
+            <span className="font-mono text-xs break-all">{row.id}</span>
+          </PropertyRow>
+          {agentInputs.length > 0 && (
+            <PropertyRow icon={TextCursorInput} label={t("catalogue.sheet.inputs")}>
+              {agentInputs.join(", ")}
+            </PropertyRow>
+          )}
+        </dl>
+      </SettingsGroup>
+
+      {agent && (
+        <SettingsGroup title={t("catalogue.sheet.dependencies")}>
+          <dl className="divide-border divide-y border-t">
+            <PropertyRow
+              icon={Boxes}
+              label={t("common:nav.integrations")}
+              hint={
+                agent.dependencies.integrations.length > 0
+                  ? t("catalogue.sheet.integrationsHint")
+                  : undefined
+              }
+            >
+              {agent.dependencies.integrations.length > 0
+                ? agent.dependencies.integrations.map((entry) => nameOf(entry.id)).join(", ")
+                : t("catalogue.sheet.none")}
+            </PropertyRow>
+            {agentSkills.length > 0 && (
+              <PropertyRow
+                icon={Wrench}
+                label={t("common:nav.skills")}
+                hint={t("catalogue.sheet.skillsHint")}
+              >
+                {agentSkills.map((skill) => skill.name ?? skill.id).join(", ")}
+              </PropertyRow>
+            )}
+          </dl>
+        </SettingsGroup>
+      )}
+
+      <SettingsGroup
+        title={t("agents:sheet.placements")}
+        description={t("agents:sheet.placementsHint")}
+      >
+        {row.active_by_default ? (
+          <p className="text-sm">{t("catalogue.orgOffer.defaultActive")}</p>
+        ) : placements.length === 0 ? (
+          <p className="text-muted-foreground text-sm">{t("agents:sheet.placementsNone")}</p>
+        ) : (
+          <ul className="divide-border divide-y border-t" data-testid="sheet-placements">
+            {placements.map(({ placement, space }) => {
+              const { key, params } = availabilityLabel(placement, type);
+              return (
+                <li key={space.id} className="flex min-h-10 items-center gap-4 py-1.5 text-sm">
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {spaceLabel(space, t)}
+                  </span>
+                  <span className="text-muted-foreground shrink-0 text-xs">{t(key, params)}</span>
+                  {studioType && isSpaceEnterable(space) && (
+                    <Link
+                      to={studio(packageRest(studioType, row.id), space.id as `spc_${string}`)}
+                      // One link per space: its accessible name says which.
+                      aria-label={t("agents:sheet.openInStudioOf", { space: spaceLabel(space, t) })}
+                      className="text-primary shrink-0 text-xs hover:underline"
+                    >
+                      {t("agents:sheet.openInStudio")}
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </SettingsGroup>
+
+      {type === "skill" && (
+        <div className="mb-8">
+          <PackageOverview
+            content={content}
+            historical={historical}
+            agentCount={usedByCount}
+            onOpenFiles={() => onOpenTab("files")}
+            onOpenUsage={() => onOpenTab("used-by")}
+          />
+        </div>
+      )}
+
+      <ManifestOverview manifest={manifest} />
+    </div>
+  );
+}

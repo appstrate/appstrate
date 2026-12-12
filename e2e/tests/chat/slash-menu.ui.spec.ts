@@ -9,6 +9,8 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
+import type { OrgResult } from "../../helpers/seed.ts";
 import type { components } from "../../../apps/web/src/api/schema.d.ts";
 
 const commands: components["schemas"]["ChatCommands"] = {
@@ -49,14 +51,14 @@ const chatPost = (chat: string) => (req: { method(): string; url(): string }) =>
  */
 async function openComposer(
   page: Page,
-  orgId: string,
+  org: OrgResult,
   {
-    path = "/chat",
+    path = addressesOf(org).chat(ALL_SPACES),
     refuseTurn = true,
     gate,
   }: { path?: string; refuseTurn?: boolean; gate?: Promise<void> } = {},
 ) {
-  const chat = `/api/orgs/${orgId}/chat`;
+  const chat = `/api/orgs/${org.orgId}/chat`;
   await page.route(`**${chat}/commands*`, async (route) => {
     await gate;
     await route.fulfill({ json: commands });
@@ -75,7 +77,7 @@ test("filters, selects with the keyboard or the mouse, and never sends while ope
   page.on("request", (req) => {
     if (chatPost(`/api/orgs/${browserCtx.org.orgId}/chat`)(req)) sent.push(req.url());
   });
-  const { input } = await openComposer(page, browserCtx.org.orgId, { refuseTurn: false });
+  const { input } = await openComposer(page, browserCtx.org, { refuseTurn: false });
   await input.click();
   await input.fill("/");
 
@@ -128,7 +130,7 @@ test("a path-like /name with no match is sent as ordinary text", async ({
   authedPage: page,
   browserCtx,
 }) => {
-  const { chat, input } = await openComposer(page, browserCtx.org.orgId);
+  const { chat, input } = await openComposer(page, browserCtx.org);
   await input.fill("/nothing-like-this");
   await expect(page.getByTestId("slash-menu")).toBeHidden();
 
@@ -144,7 +146,7 @@ test("an agent chip is a message of its own: its text part and its prompt part, 
   authedPage: page,
   browserCtx,
 }) => {
-  const { chat, input } = await openComposer(page, browserCtx.org.orgId);
+  const { chat, input } = await openComposer(page, browserCtx.org);
   await input.fill("/run");
   // The menu fills once the commands are read: a key sent before then is the field's own.
   await expect(page.getByRole("option", { name: /Weekly report/ })).toBeVisible();
@@ -180,7 +182,7 @@ test("a skill chip pins nothing: the skill rides in the message text, in a new c
   browserCtx,
 }) => {
   const orgId = browserCtx.org.orgId;
-  const { chat, input } = await openComposer(page, orgId);
+  const { chat, input } = await openComposer(page, browserCtx.org);
   const patches: string[] = [];
   page.on("request", (req) => {
     if (req.method() === "PATCH" && new URL(req.url()).pathname.endsWith("/skills")) {
@@ -208,7 +210,7 @@ test("a skill chip pins nothing: the skill rides in the message text, in a new c
   const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Cited" });
   expect(created.status()).toBe(201);
   const { id } = (await created.json()) as { id: string };
-  await page.goto(`/chat/${id}`);
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
   await citeTone();
   const sent = page.waitForRequest(chatPost(chat));
   await page.keyboard.press("Enter");
@@ -230,7 +232,7 @@ test("Enter and Tab inside a /token wait for the commands instead of sending it"
   page.on("request", (req) => {
     if (chatPost(`/api/orgs/${browserCtx.org.orgId}/chat`)(req)) sent.push(req.url());
   });
-  const { input } = await openComposer(page, browserCtx.org.orgId, { gate });
+  const { input } = await openComposer(page, browserCtx.org, { gate });
   await input.fill("/tone");
   // The menu is open on its loading notice before the keys, and still after them: they were the
   // popover's, so the field kept its text and nothing left.

@@ -7,7 +7,7 @@ import { cn } from "@appstrate/ui/cn";
 import { useViewer } from "../hooks/use-viewer";
 import { useSpaces, useSpacesOf } from "../hooks/use-spaces";
 import { useCurrentSpaceId } from "../hooks/use-current-space";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { spaceTile } from "../lib/identity-tile-props";
 import { spaceLabel, spaceLabels } from "../lib/space-label";
 import { STACK_TILE, TileStack } from "@appstrate/ui/components/tile-stack";
@@ -172,14 +172,14 @@ export function SpaceTilesOf({
 
 /**
  * The working space, named while « Tous les espaces » is on: the screen showing it (a detail page,
- * a dialog an action opened) acts there, which the mode's switcher does not say. Nothing out of
- * the mode, where the switcher names it.
+ * a dialog an action opened) acts there, which the switcher, on « Tous les espaces », does not say. Nothing in
+ * one space, where the switcher names it.
  */
 export function WorkingSpaceName({
   spaceId,
   ...props
 }: Omit<Parameters<typeof SpaceNameOf>[0], "spaceId"> & { spaceId?: string }) {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const workingSpaceId = useCurrentSpaceId();
-  return on ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
+  return spanning ? <SpaceNameOf spaceId={spaceId ?? workingSpaceId} {...props} /> : null;
 }

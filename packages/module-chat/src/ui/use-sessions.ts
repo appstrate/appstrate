@@ -27,10 +27,9 @@ import {
 } from "./sessions.ts";
 
 // Re-exported for the app shell: the SSE dispatcher invalidates this PREFIX on
-// `chat_session_update` frames (the live keys carry the space filter after it), and
-// this module's `"./unread"` entry is the shell's single import surface into
-// the chat UI.
-export { SESSIONS_QUERY_KEY } from "./sessions.ts";
+// `chat_session_update` frames (the live keys carry the organization and the space filter after
+// it), and this module's `"./unread"` entry is the shell's single import surface into the chat UI.
+export { orgSessionsQueryKey, SESSIONS_QUERY_KEY } from "./sessions.ts";
 
 /** Reconciliation-only refetch — SSE is the primary freshness signal. */
 export const SAFETY_NET_REFETCH_MS = 60_000;
@@ -61,14 +60,15 @@ export function sessionsRefetchInterval(query: {
 
 /** The session-list query, shared by the list and the nav badge (one key, one request). */
 function sessionsQuery(transport: ChatTransport | null | undefined, enabled: boolean, q = "") {
+  const orgId = transport?.orgId;
   const spaceId = transport?.spaceId ?? null;
   return infiniteQueryOptions({
-    queryKey: q ? sessionsSearchQueryKey(spaceId, q) : sessionsQueryKey(spaceId),
+    queryKey: q ? sessionsSearchQueryKey(orgId, spaceId, q) : sessionsQueryKey(orgId, spaceId),
     queryFn: ({ pageParam }) => fetchSessionsPage(transport!, pageParam, q || undefined),
     ...keysetPaging,
     select: flattenSessions,
-    // The host hands over a transport once it knows the filter; the key carries it, so a filter
-    // change reads its own list.
+    // The host hands over a transport once it knows the organization and the filter; the key
+    // carries both, so another organization or filter reads its own list.
     enabled: enabled && !!transport,
     refetchInterval: sessionsRefetchInterval,
     refetchIntervalInBackground: false,
@@ -129,10 +129,24 @@ export function useActiveSession(
   id: string,
   persisted: boolean,
 ): SessionSummary | undefined {
+  return useActiveSessionRead(transport, id, persisted).session ?? undefined;
+}
+
+/**
+ * {@link useActiveSession} with the read's outcome: `session` is `null` once the server answered
+ * that it holds no such conversation, `undefined` while unknown; `error` is the conversation's own
+ * failed read.
+ */
+export function useActiveSessionRead(
+  transport: ChatTransport | undefined,
+  id: string,
+  persisted: boolean,
+): { session: SessionSummary | null | undefined; error: Error | null } {
   const listed = useSessions(transport).data?.find((s) => s.id === id);
   // The detail is only fetched when the list does not hold the row (filtered out, not loaded).
   const detail = useSessionDetailQuery(transport, persisted && !listed ? id : null);
-  return listed ?? detail.data ?? undefined;
+  if (listed) return { session: listed, error: null };
+  return { session: detail.data, error: detail.error };
 }
 
 /**

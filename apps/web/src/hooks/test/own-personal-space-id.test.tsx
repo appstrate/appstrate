@@ -5,15 +5,14 @@
  * caller's personal space is `failed`, so the composer explains it instead of waiting forever.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api } = await import("../../api/client.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const { useOwnPersonalSpaceId } = await import("../use-spaces.ts");
 
 const ORG_ID = "org_personal_hook";
@@ -32,19 +31,11 @@ function answer(spaces?: Array<{ id: string; personal: boolean; access: "member"
       { object: "list", data: spaces, hasMore: false },
     );
   }
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  try {
-    const html = render(<Probe />, { queryClient });
-    return JSON.parse(html.replace(/^<output>|<\/output>$/g, "")) as {
-      spaceId: string | null;
-      failed: boolean;
-    };
-  } finally {
-    org.mockRestore();
-  }
+  const html = renderInSpace(<Probe />, { queryClient, overview: false, orgId: ORG_ID });
+  return JSON.parse(html.replace(/^<output>|<\/output>$/g, "")) as {
+    spaceId: string | null;
+    failed: boolean;
+  };
 }
 
 describe("useOwnPersonalSpaceId", () => {

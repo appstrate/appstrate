@@ -11,12 +11,14 @@ import type { MenuAction } from "@/lib/menu-action";
 import { useWebhookColumns } from "../components/webhook-columns";
 import { WebhookCreateModal } from "../components/webhook-create-modal";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useStudioPath } from "@/hooks/use-scope";
 import { webhookResource } from "@/lib/webhook-permissions";
 
 export function WebhooksPage() {
   const { t } = useTranslation(["settings", "common"]);
   const [creating, setCreating] = useState(false);
   const { can } = usePermissions();
+  const studioPath = useStudioPath();
 
   const { data: webhooks, isLoading, error } = useWebhooks();
   const columns = useWebhookColumns();
@@ -44,7 +46,7 @@ export function WebhooksPage() {
         columns={columns}
         rows={webhooks ?? []}
         rowKey={(wh) => wh.id}
-        rowHref={(wh) => `/workspace-settings/webhooks/${wh.id}`}
+        rowHref={(wh) => studioPath(`settings/webhooks/${wh.id}`)}
         rowLabel={(wh) => wh.url}
         isLoading={isLoading}
         failure={error}

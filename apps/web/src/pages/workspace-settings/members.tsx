@@ -24,6 +24,7 @@ import { useInviteMember, useOrg, useOrgDetail } from "../../hooks/use-org";
 import { useCanPreviewRole, usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useOrgPath } from "../../hooks/use-scope";
 import {
   DEFAULT_SPACE_ROLE_VALUE,
   catalogRoleValue,
@@ -315,7 +316,8 @@ function AddSpaceMemberModal({
   excludedUserIds: Set<string>;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const canManageInvitations = useCanReach()("/org-settings/members");
+  const canManageInvitations = useCanReach()("/o/:org/settings/members");
+  const orgPath = useOrgPath();
   const {
     options: roleOptions,
     roles,
@@ -435,7 +437,7 @@ function AddSpaceMemberModal({
           <CopyLinkButton token={invitationToken} />
           {canManageInvitations && (
             <Link
-              to="/org-settings/members"
+              to={orgPath("settings/members")}
               className="text-primary text-sm underline underline-offset-4"
             >
               {t("spaceMembers.manageInvitations")}
@@ -583,7 +585,7 @@ function AddSpaceMemberModal({
             <AlertDescription>
               <p>{formError.message}</p>
               {formError.conflict && canManageInvitations && (
-                <Link to="/org-settings/members" className="underline underline-offset-4">
+                <Link to={orgPath("settings/members")} className="underline underline-offset-4">
                   {t("spaceMembers.manageInvitations")}
                 </Link>
               )}

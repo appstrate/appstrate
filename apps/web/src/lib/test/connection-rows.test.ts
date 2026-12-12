@@ -6,7 +6,7 @@ import type {
   IntegrationDetailIn,
   IntegrationDetailWire,
 } from "../../hooks/use-integrations.ts";
-import { connectionRows } from "../connection-rows.ts";
+import { connectionRows, connectionsByOrg } from "../connection-rows.ts";
 
 function connection(id: string, locked_by: IntegrationConnection["locked_by"] = null) {
   return { id, label: id, locked_by } as IntegrationConnection;
@@ -53,5 +53,21 @@ describe("connectionRows", () => {
   it("stamps each row with the auth it was listed under", () => {
     const rows = connectionRows([source("spc_a", { api: [connection("k1")] })], "spc_a");
     expect(rows[0]!.auth_key).toBe("api");
+  });
+});
+
+describe("connectionsByOrg", () => {
+  const mine = (id: string, org: string) => ({ id, org: { id: org, name: org.toUpperCase() } });
+
+  it("sets the reader's rows by organization, in the order the list names them", () => {
+    const sets = connectionsByOrg([mine("a", "org_2"), mine("b", "org_1"), mine("c", "org_2")]);
+    expect(sets.map((set) => [set.org.name, set.connections.map((c) => c.id)])).toEqual([
+      ["ORG_2", ["a", "c"]],
+      ["ORG_1", ["b"]],
+    ]);
+  });
+
+  it("is one set for the rows of a single organization", () => {
+    expect(connectionsByOrg([mine("a", "org_1"), mine("b", "org_1")])).toHaveLength(1);
   });
 });

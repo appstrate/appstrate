@@ -8,8 +8,7 @@ import { $api, client, type components } from "../../api/client.ts";
 import { ApiError } from "../../api/errors.ts";
 import { WorkspaceSettingsGeneralPage } from "../workspace-settings/general.tsx";
 import { ROUTE_ACCESS, routeVerdict } from "../../lib/route-access.ts";
-import { orgStore } from "../../stores/org-store.ts";
-import { spaceStore } from "../../stores/space-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -60,13 +59,8 @@ function spaceFixture(personal: boolean, domains: string[] = []): Space {
 
 /** `node` rendered as the page with `space` cached and current, on `queryClient`. */
 function renderPage(space: Space, node: ReactElement, queryClient: QueryClient): string {
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG.id,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: space.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { [ORG.slug]: ORG.id },
   });
   const header = { "X-Org-Id": ORG.id };
   queryClient.setQueryData(["orgs"], [ORG]);
@@ -80,10 +74,12 @@ function renderPage(space: Space, node: ReactElement, queryClient: QueryClient):
     space,
   );
   try {
-    return render(node, { queryClient });
+    return render(node, {
+      queryClient,
+      initialEntries: [`/o/${ORG.slug}/s/${space.id}/settings/general`],
+    });
   } finally {
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 
@@ -257,8 +253,10 @@ describe("the direct access switch of a workspace", () => {
     expect(tag).toContain('data-checked=""');
     expect(tag).not.toContain(' disabled=""');
     // The route itself is refused to that caller.
-    expect(ROUTE_ACCESS["/workspace-settings/general"].anyOf).toEqual(["space-settings:write"]);
+    expect(ROUTE_ACCESS["/o/:org/s/:space/settings/general"].anyOf).toEqual([
+      "space-settings:write",
+    ]);
     const can = (permission: string) => ORG.permissions.includes(permission);
-    expect(routeVerdict("/workspace-settings/general", can, true, {}, false)).toBe("denied");
+    expect(routeVerdict("/o/:org/s/:space/settings/general", can, true, {}, false)).toBe("denied");
   });
 });

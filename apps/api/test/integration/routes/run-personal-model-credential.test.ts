@@ -486,6 +486,7 @@ describe("run admission — the credential a run spends is the one admitted", ()
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as ModuleInitContext["services"],
     };
   }

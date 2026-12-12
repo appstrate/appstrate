@@ -7,10 +7,12 @@ import { createAgent, registerUser, type AuthResult } from "../../helpers/seed.t
 import { createApiClient, createOrgOnlyClient } from "../../helpers/api-client.ts";
 import { openRowMenuItem } from "../../helpers/table.ts";
 import { seedModel } from "../../helpers/models.ts";
+import { E2E_BASE_URL } from "../../helpers/base-url.ts";
+import { addressesOf, packageRest, packageListRest, runRest } from "../../helpers/addresses.ts";
 
 /**
- * Workspace settings › Members: « Ajouter un membre » is the page's button, and
- * opens its modal over the settings overlay (a second dialog).
+ * Space settings › Members: « Ajouter un membre » is the page's button, and
+ * opens its modal over the page.
  */
 async function openAddMember(page: Page) {
   await page.getByTestId("add-space-member-button").click();
@@ -39,16 +41,16 @@ test("Guest space admins assign preset roles by email without an organization di
     expect(invited.status()).toBe(201);
     const { token } = await invited.json();
     const accepted = await request.post(`/invite/${token}/accept`, {
-      headers: { Cookie: user.cookie, Origin: "http://localhost:3000" },
+      headers: { Cookie: user.cookie, Origin: E2E_BASE_URL },
     });
     expect(accepted.status()).toBe(200);
   }
   await join(guest, "guest");
   await join(target, "member");
-  const context = await createAuthedContext(browser, guest, browserCtx.org.orgId, spaceId);
+  const context = await createAuthedContext(browser, guest);
   const page = await context.newPage();
   try {
-    await page.goto("/workspace-settings/members");
+    await page.goto(addressesOf(browserCtx.org).spaceSettings("members", spaceId));
     const dialog = await openAddMember(page);
     await expect(dialog.locator("#space-member-user")).toHaveCount(0);
     await expect(dialog.locator("#space-member-external")).toHaveCount(0);
@@ -96,11 +98,11 @@ test("resetting an explicit viewer explains and confirms the default operator ac
   expect(
     (
       await request.post(`/invite/${token}/accept`, {
-        headers: { Cookie: target.cookie, Origin: "http://localhost:3000" },
+        headers: { Cookie: target.cookie, Origin: E2E_BASE_URL },
       })
     ).status(),
   ).toBe(200);
-  await page.goto("/workspace-settings/members");
+  await page.goto(addressesOf(browserCtx.org).spaceSettings("members"));
   const row = page.getByRole("row").filter({ hasText: target.email });
   await expect(row.getByRole("combobox")).toContainText(/Lecteur|Viewer/);
   // The row's « … » menu holds the deed; it opens its own confirmation.
@@ -146,7 +148,7 @@ test("space settings retain edits and expose a forbidden save response", async (
         })
       : route.continue(),
   );
-  await page.goto("/workspace-settings/general");
+  await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
   // A refused manual save retains the typed name.
   const name = page.getByRole("textbox", { name: "Nom", exact: true });
   await name.fill("Unpersisted name");
@@ -169,8 +171,9 @@ test("organization administrators invite an external guest directly into the sel
   browserCtx,
   orgOnlyClient,
 }) => {
+  const at = addressesOf(browserCtx.org);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/workspace-settings/members");
+  await page.goto(at.spaceSettings("members"));
   const dialog = await openAddMember(page);
   await dialog.locator("#space-member-external").click();
   const address = `space-guest-${Date.now()}@test.com`;
@@ -194,7 +197,7 @@ test("organization administrators invite an external guest directly into the sel
   const manage = dialog.getByRole("link", {
     name: /Gérer les invitations|Manage pending invitations/i,
   });
-  await expect(manage).toHaveAttribute("href", "/org-settings/members");
+  await expect(manage).toHaveAttribute("href", at.settings("members"));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const persisted = await orgOnlyClient.get(`/orgs/${browserCtx.org.orgId}`);
   expect(
@@ -224,7 +227,8 @@ test("a pending guest invitation shows in the space and a second invite for the 
   });
   expect(created.status()).toBe(201);
   const invitation = await created.json();
-  await page.goto("/workspace-settings/members");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.spaceSettings("members"));
   // The invitation sits in the « Invitations » table, with the role it
   // gives here, and is not a row of the members table: it is not a member yet.
   const pendingRow = page
@@ -259,7 +263,7 @@ test("a pending guest invitation shows in the space and a second invite for the 
   await expect(alert).toContainText(/déjà en attente|already pending/i);
   await expect(
     alert.getByRole("link", { name: /Gérer les invitations|Manage pending invitations/i }),
-  ).toHaveAttribute("href", "/org-settings/members");
+  ).toHaveAttribute("href", at.settings("members"));
   await expect(dialog.getByRole("button", { name: /Copier le lien|Copy link/i })).toHaveCount(0);
 
   const persisted = await orgOnlyClient.get(`/orgs/${browserCtx.org.orgId}`);
@@ -290,7 +294,7 @@ async function joinSpace(
   expect(invited.status()).toBe(201);
   const { token } = await invited.json();
   const accepted = await request.post(`/invite/${token}/accept`, {
-    headers: { Cookie: user.cookie, Origin: "http://localhost:3000" },
+    headers: { Cookie: user.cookie, Origin: E2E_BASE_URL },
   });
   expect(accepted.status()).toBe(200);
 }
@@ -312,47 +316,60 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
     { spaceId, preset_role: "runner" },
   ]);
 
-  const context = await createAuthedContext(browser, runner, browserCtx.org.orgId, spaceId);
+  const at = addressesOf(browserCtx.org);
+  const context = await createAuthedContext(browser, runner);
   const page = await context.newPage();
   try {
     // The sidebar asks for the permission each landing page needs: `agents:run`
     // opens Agents, and `skills:read` — which the preset withholds — hides Skills.
-    await page.goto("/agents");
+    await page.goto(at.studio(packageListRest("agent")));
     const navLink = (href: string) => page.locator(`a[data-sidebar="menu-button"][href="${href}"]`);
-    await expect(navLink("/agents")).toBeVisible();
-    await expect(navLink("/skills")).toHaveCount(0);
-    await expect(navLink("/schedules")).toHaveCount(0);
+    await expect(navLink(at.studio(packageListRest("agent")))).toBeVisible();
+    await expect(navLink(at.studio(packageListRest("skill")))).toHaveCount(0);
+    await expect(navLink(at.studio("schedules"))).toHaveCount(0);
     await expect(page.getByText(`Test Agent ${agentName}`).first()).toBeVisible();
 
     // The detail is the SUMMARY read: it launches and opens on the runner's own
-    // runs, where a full reader opens on the overview. Every tab and settings
-    // section stays listed; the ones fed by the manifest, the file explorer and
-    // the version history say the role does not open them, and show none of it.
-    const detailPath = `/agents/${scope}/${agentName}`;
+    // runs, where a full reader opens on the overview. The overview says the role does not
+    // open what the agent is made of, where a full reader sees its definition. The package's sheet
+    // asks for `spaces:read`, which the preset withholds: the page draws no link to it (no « Voir le
+    // package », and the id is text, not the « Voir dans le catalogue : <id> » chip).
+    const detailPath = at.studio(packageRest("agent", `${scope}/${agentName}`));
     await page.goto(detailPath);
     await expect(page.getByRole("button", { name: /^(Lancer|Run)$/ }).first()).toBeVisible();
     await expect(page.getByRole("tab", { name: "Runs", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await page.getByRole("tab", { name: /^(Vue d’ensemble|Overview)$/ }).click();
+    await page.getByRole("tab", { name: "Aperçu", exact: true }).click();
     await expect(
       page.getByRole("note").filter({
         hasText: /pas de voir son contenu|not see what it is made of/,
       }),
     ).toBeVisible();
-    for (const section of ["files", "versions"]) {
-      await page.goto(`${detailPath}?agentSettings=${section}#settings`);
-      await expect(
-        page.getByRole("note").filter({
-          hasText: /ne donne pas accès à cette section|does not give access to this section/,
-        }),
-      ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Voir le package" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Voir dans le catalogue/ })).toHaveCount(0);
+    // The id stays readable, as text outside any link.
+    const idText = { hasText: `${scope}/${agentName}` };
+    await expect(page.getByRole("main").locator("code", idText)).toBeVisible();
+    await expect(page.getByRole("main").locator("a code", idText)).toHaveCount(0);
+    expect(
+      await page
+        .locator("a[href]")
+        .evaluateAll(
+          (links, sheet) => links.filter((a) => a.getAttribute("href")?.startsWith(sheet)).length,
+          at.packageSheet(`${scope}/${agentName}`),
+        ),
+    ).toBe(0);
+    // Typed, the sheet's address answers not-found to this role, whatever the tab.
+    for (const tab of ["files", "versions"] as const) {
+      await page.goto(at.packageSheet(`${scope}/${agentName}`, tab));
+      await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
     }
 
     // A typed URL for a surface the preset withholds is the shared refusal
     // panel, not a page firing a column of 403s.
-    await page.goto("/skills");
+    await page.goto(at.studio(packageListRest("skill")));
     await expect(page.getByText(/n'avez pas accès|do not have access/i)).toBeVisible();
   } finally {
     await context.close();
@@ -404,10 +421,11 @@ test("an operator's runs page and run detail hold only its own runs", async ({
   const aliceRun = await launch(alice, agentA);
   const bobRun = await launch(bob, agentB);
 
-  const context = await createAuthedContext(browser, alice, browserCtx.org.orgId, spaceId);
+  const at = addressesOf(browserCtx.org);
+  const context = await createAuthedContext(browser, alice);
   const page = await context.newPage();
   try {
-    await page.goto("/runs");
+    await page.goto(at.studio("runs"));
     // A row links its run twice: a cover over the whole row (aria-hidden) and the
     // run's own name. The name is the one a reader follows.
     const runLink = (id: string) => page.locator(`a[href$="/runs/${id}"]:not([aria-hidden])`);
@@ -416,11 +434,12 @@ test("an operator's runs page and run detail hold only its own runs", async ({
     // Not a 403: a run the caller may not read is indistinguishable from one
     // that does not exist, so the detail page stays on its URL and renders the
     // "not found or not accessible" panel — no redirect, none of the run.
-    await page.goto(`/agents/${scope}/${agentB}/runs/${bobRun}`);
+    const bobRunPath = at.studio(runRest(`${scope}/${agentB}`, bobRun));
+    await page.goto(bobRunPath);
     await expect(
       page.getByText(/Élément introuvable ou inaccessible|Not found, or not accessible/),
     ).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/runs/${bobRun}$`));
+    await expect(page).toHaveURL(bobRunPath);
     // The shell's own Studio / Chat tabs stay; the page itself offers none.
     await expect(page.getByRole("main").getByRole("tab")).toHaveCount(0);
   } finally {

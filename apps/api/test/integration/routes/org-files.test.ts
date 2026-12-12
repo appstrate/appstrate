@@ -3,6 +3,7 @@
 /**
  * `GET /api/orgs/{orgId}/files` — the file gallery of every space where the
  * caller holds `files:read`, each row decided by the caller's role in ITS space.
+ * `GET /api/orgs/{orgId}/files/{id}` reads one of them under the same rule.
  *
  * Spaces of the member (custom roles unless stated):
  *   Un    `files:read` + `runs:read-all` + `files:delete`
@@ -73,6 +74,7 @@ describe("GET /api/orgs/{orgId}/files", () => {
   let ownerChatSession: string;
   let memberChatSession: string;
   let fermeRunNamingOwnFile: string;
+  let foreignFile: string;
   let clock: number;
 
   async function seedSpaceRun(spaceId: string, userId: string, input?: Record<string, unknown>) {
@@ -189,7 +191,13 @@ describe("GET /api/orgs/{orgId}/files", () => {
 
     const foreign = await createTestContext({ orgSlug: "orgfiles-foreign" });
     await addOrgMember(foreign.orgId, member.user.id, "member");
-    await seedFile(foreign.defaultSpaceId, member.user.id, {}, "agent_output", foreign.orgId);
+    foreignFile = await seedFile(
+      foreign.defaultSpaceId,
+      member.user.id,
+      {},
+      "agent_output",
+      foreign.orgId,
+    );
   });
 
   const path = (query = "") => `/api/orgs/${owner.orgId}/files${query}`;
@@ -319,5 +327,74 @@ describe("GET /api/orgs/{orgId}/files", () => {
     expect(ids(capped)).toEqual(
       pick("unMemberOutput", "deuxMemberOutput", "deuxMemberChat", "defaultMemberOutput"),
     );
+  });
+
+  describe("GET /api/orgs/{orgId}/files/{id}", () => {
+    const read = (id: string, headers: Record<string, string>) =>
+      app.request(`/api/orgs/${owner.orgId}/files/${id}`, { headers });
+    /** The body without the preview token, minted afresh on every read. */
+    const stable = ({ preview_url: _preview, ...rest }: Record<string, unknown>) => rest;
+
+    it("finds a file in whichever space holds it, with the space route's body", async () => {
+      const res = await read(f.troisOwnerOutput!, session(member));
+      expect(res.status, await res.clone().text()).toBe(200);
+      const body = (await res.json()) as ListedFile & { preview_url: string | null };
+      expect(body).toMatchObject({ id: f.troisOwnerOutput, spaceId: s.trois });
+      expect(body.preview_url).toBeTruthy();
+      const twin = await app.request(`/api/files/${f.troisOwnerOutput}`, {
+        headers: session(member, { "X-Org-Id": owner.orgId, "X-Space-Id": s.trois }),
+      });
+      expect(twin.status).toBe(200);
+      expect(stable((await twin.json()) as Record<string, unknown>)).toEqual(
+        stable(body as unknown as Record<string, unknown>),
+      );
+    });
+
+    it("judges each file under the grant of its own space", async () => {
+      // Un: `files:delete` there; Trois: none.
+      const un = (await (await read(f.unOwnerOutput!, session(member))).json()) as ListedFile;
+      expect(un.capabilities.delete).toBe(true);
+      const trois = (await (await read(f.troisOwnerOutput!, session(member))).json()) as ListedFile;
+      expect(trois.capabilities.delete).toBe(false);
+      // Deux without read-all: the owner's run file; Quatre without `files:read`, own file included;
+      // the owner's conversation; Fermé and Privé unreached; another organization; an unknown id.
+      for (const id of [
+        f.deuxOwnerOutput!,
+        f.quatreOwnerOutput!,
+        f.quatreMemberOutput!,
+        f.unOwnerChat!,
+        f.fermeOutput!,
+        f.priveOutput!,
+        foreignFile,
+        "file_none",
+      ]) {
+        expect((await read(id, session(member))).status, id).toBe(404);
+      }
+    });
+
+    it("keeps a space-pinned API key in its space", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: s.un,
+        createdBy: owner.user.id,
+        scopes: ["files:read", "runs:read-all"],
+      });
+      const headers = { Authorization: `Bearer ${key.rawKey}` };
+      expect((await read(f.unOwnerOutput!, headers)).status).toBe(200);
+      for (const id of [f.troisOwnerOutput!, f.defaultOwnerOutput!]) {
+        expect((await read(id, headers)).status, id).toBe(404);
+      }
+    });
+
+    it("refuses a credential whose scopes omit files:read", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: s.un,
+        createdBy: owner.user.id,
+        scopes: ["runs:read-all"],
+      });
+      const res = await read(f.unOwnerOutput!, { Authorization: `Bearer ${key.rawKey}` });
+      expect(res.status).toBe(403);
+    });
   });
 });

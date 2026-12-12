@@ -10,7 +10,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
-  MODELS_SETTINGS_PATH,
+  modelsSettingsPath,
   configRow,
   listConfigs,
   listConnections,
@@ -25,10 +25,11 @@ test.describe("Model configurations — UI", () => {
   test("shows a gateway's row, and its organization connection once open", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { keyLabel, label } = await seedGateway(apiClient);
 
-    const row = await openConfigRow(page, label);
+    const row = await openConfigRow(page, browserCtx.org.orgSlug, label);
     await expect(row.getByText("Active", { exact: true }).first()).toBeVisible();
     await expect(row.getByTitle(keyLabel, { exact: true })).toBeVisible();
   });
@@ -36,11 +37,12 @@ test.describe("Model configurations — UI", () => {
   test("deletes a connection from its menu, and leaves the others alone", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { keyLabel, label } = await seedGateway(apiClient);
     const other = await seedModel(apiClient);
 
-    const row = await openConfigRow(page, label);
+    const row = await openConfigRow(page, browserCtx.org.orgSlug, label);
     await row.getByRole("button", { name: `Actions de la connexion « ${keyLabel} »` }).click();
     await page.getByRole("menuitem", { name: DELETE }).click();
     const dialog = page.getByRole("alertdialog", { name: "Supprimer la connexion ?" });
@@ -55,10 +57,14 @@ test.describe("Model configurations — UI", () => {
     ).toBeDefined();
   });
 
-  test("deletes a configuration with its connections", async ({ authedPage: page, apiClient }) => {
+  test("deletes a configuration with its connections", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
     const { configId, keyId, label } = await seedGateway(apiClient);
 
-    await page.goto(MODELS_SETTINGS_PATH);
+    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
     const row = configRow(page, label);
     await row.getByRole("button", { name: `Actions de « ${label} »` }).click();
     await page.getByRole("menuitem", { name: DELETE }).click();

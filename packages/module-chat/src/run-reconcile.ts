@@ -49,10 +49,11 @@
 
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { files, runs } from "@appstrate/db/schema";
+import { files, organizations, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
+import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice } from "./persistence.ts";
-import { buildRunPageHref, UNNAMED_FILE } from "./ui/run-events.ts";
+import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
 
 /** One file named in the notice. */
@@ -110,10 +111,17 @@ export function runNoticeText(input: {
   packageId: string | null;
   status: string;
   files: readonly NoticedFile[];
-  /** The run's space: the link enters it. */
-  enterSpaceId: string;
+  /** The run's space and its organization's slug: the link opens the run in that space. */
+  runPage: { orgSlug: string; spaceId: string };
 }): string {
-  const href = buildRunPageHref(input.packageId ?? undefined, input.runId, input.enterSpaceId);
+  // The notice is persisted text in the transcript: no host is at hand to build the link.
+  const href = input.packageId
+    ? runPath(
+        { orgSlug: input.runPage.orgSlug, space: input.runPage.spaceId },
+        input.packageId,
+        input.runId,
+      )
+    : undefined;
   const lines = input.files.map(
     (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
   );
@@ -176,6 +184,12 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
     .limit(1);
   const chatSessionId = run?.chatSessionId;
   if (!run || !chatSessionId) return false;
+  const [org] = await db
+    .select({ slug: organizations.slug })
+    .from(organizations)
+    .where(eq(organizations.id, input.orgId))
+    .limit(1);
+  if (!org) return false;
 
   const published = await db
     .select({ id: files.id, name: files.name, size: files.size })
@@ -199,7 +213,7 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: run.packageId,
       status: run.status,
       files: published,
-      enterSpaceId: run.spaceId,
+      runPage: { orgSlug: org.slug, spaceId: run.spaceId },
     }),
   });
   if (posted) {

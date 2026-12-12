@@ -1931,6 +1931,7 @@ describe("POST /api/runs/:id/events/finalize — terminal broadcast params", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as never,
     });
     return { captured: () => last };
@@ -2146,6 +2147,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as never,
     });
     return { started: () => seen };
@@ -2246,6 +2248,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
+      getOrgSlug: async () => null,
       services: {} as never,
     });
     const runId = await seedPendingRemoteRun({

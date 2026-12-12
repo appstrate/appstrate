@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, type Page } from "@playwright/test";
+import { orgPath } from "../helpers/addresses.ts";
 
 /**
- * Page Object for the Spaces management page (/org-settings/spaces).
+ * Page Object for the Spaces management page (`/o/<org>/settings/spaces`).
  */
 export class SpacesPage {
-  constructor(private page: Page) {}
+  constructor(
+    private page: Page,
+    private orgSlug: string,
+  ) {}
 
   async goto() {
-    await this.page.goto("/org-settings/spaces");
+    await this.page.goto(orgPath(this.orgSlug, "settings/spaces"));
   }
 
   /**
@@ -24,7 +28,7 @@ export class SpacesPage {
     await expect(this.row("Default")).toBeVisible({ timeout: 10_000 });
   }
 
-  /** The create-space modal, a second dialog over the settings overlay. */
+  /** The create-space modal. */
   get createDialog() {
     return this.page.getByRole("dialog", { name: "Nouvel espace" });
   }

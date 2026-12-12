@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import type { LibraryPackageItem } from "./use-library";
-import { useHereSpaceId } from "./use-overview-mode";
+import { useHereSpaceId } from "./use-spans-spaces";
 import { useRowSpaceGrants } from "./use-permissions";
 import { useAudienceSpaceIds } from "./use-reach-space-targets";
 import { useSpaces } from "./use-spaces";

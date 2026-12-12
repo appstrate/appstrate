@@ -24,19 +24,14 @@ import { useCanReach } from "../hooks/use-can-reach";
 import { useMyConnections } from "../hooks/use-me-connections";
 import { useCurrentOrgId, useOrgDetail } from "../hooks/use-org";
 import { useSpaceReadScope } from "../hooks/use-org-scope";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgents } from "../hooks/use-packages";
 import { usePermissions } from "../hooks/use-permissions";
 import { useAllSchedules } from "../hooks/use-schedules";
-import { useOverlayPath } from "../lib/modal-route";
-import { overlayIntent } from "../lib/overlay-chunks";
+import { isUnder } from "../lib/route-access";
+import { useChatPath, useOrgPath, useStudioPath } from "../hooks/use-scope";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
-import {
-  SIDEBAR_TIP_TARGET,
-  sidebarTips,
-  type SidebarTipFacts,
-  type SidebarTipId,
-} from "../lib/sidebar-tips";
+import { sidebarTips, type SidebarTipFacts, type SidebarTipId } from "../lib/sidebar-tips";
 import { dismissedTipsStore } from "../stores/sidebar-tips-store";
 import { PackageIcon } from "./package-icon";
 
@@ -97,14 +92,15 @@ const TIP_COPY: Record<
 function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
   const canReach = useCanReach();
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const orgId = useCurrentOrgId();
   const open = (id: SidebarTipId, allowed: boolean) => allowed && !dismissed.includes(id);
 
-  const canConnect = !overview && canReach("/integrations") && can("integrations:connect");
+  const canConnect =
+    !spanning && canReach("/o/:org/s/:space/integrations") && can("integrations:connect");
   // Both act in the working space: « Tous les espaces » has none.
-  const canCreateWithChat = !overview && canReach("/chat") && can("agents:write");
-  const canSchedule = !overview && canReach("/schedules") && can("schedules:write");
+  const canCreateWithChat = !spanning && canReach("/o/:org/s/:space/chat") && can("agents:write");
+  const canSchedule = !spanning && canReach("/o/:org/s/:space/schedules") && can("schedules:write");
   const canInvite = can("members:invite");
 
   const connections = useMyConnections(open("connect", canConnect));
@@ -133,8 +129,28 @@ function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
     canCreateWithChat,
     canInvite,
     canSchedule,
-    canBrowseCatalogue: canReach("/catalogue"),
+    canBrowseCatalogue: canReach("/o/:org/catalogue"),
   };
+}
+
+/** Where each card's button leads. */
+function useTipTargets(): Record<SidebarTipId, string> {
+  const studioPath = useStudioPath();
+  const orgPath = useOrgPath();
+  const chatPath = useChatPath();
+  return {
+    connect: studioPath("integrations"),
+    chat: chatPath(),
+    invite: orgPath("settings/members"),
+    schedule: studioPath("schedules"),
+    catalogue: orgPath("catalogue/agent"),
+  };
+}
+
+/** The pages a card says nothing new on: its button's page, the whole catalogue for its card. */
+function useTipPages(): Record<SidebarTipId, string> {
+  const orgPath = useOrgPath();
+  return { ...useTipTargets(), catalogue: orgPath("catalogue") };
 }
 
 /**
@@ -148,8 +164,8 @@ export function SidebarTips() {
   const [dismissed, setDismissed] = dismissedTipsStore.useValue();
   const facts = useSidebarTipFacts(dismissed);
   const { pathname } = useLocation();
-  const overlayPath = useOverlayPath();
-  const tips = sidebarTips(facts, dismissed, overlayPath ? [pathname, overlayPath] : [pathname]);
+  const pages = useTipPages();
+  const tips = sidebarTips(facts, dismissed).filter((id) => !isUnder(pathname, pages[id]));
   if (!user || tips.length === 0) return null;
   return <TipStack tips={tips} onDismiss={(id) => setDismissed([...dismissed, id])} />;
 }
@@ -271,7 +287,7 @@ function TipCard({
   const copy = TIP_COPY[id];
   const Icon = copy.icon;
   const title = t(copy.title);
-  const target = SIDEBAR_TIP_TARGET[id];
+  const target = useTipTargets()[id];
   return (
     <div className="bg-card text-card-foreground border-sidebar-border relative flex h-full flex-col gap-2.5 rounded-lg border p-3 shadow-xs">
       {/* Only the card on top is dismissed: the one peeking behind shows its title alone. */}
@@ -302,7 +318,7 @@ function TipCard({
         variant="outline"
         size="sm"
         className="bg-muted/40 mt-auto h-8 w-full shadow-xs"
-        render={<Link to={target} {...overlayIntent(target)} />}
+        render={<Link to={target} />}
       >
         {t(copy.action)}
       </Button>

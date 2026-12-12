@@ -14,7 +14,7 @@ import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/u
 import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { emptyStateTestId } from "../../lib/menu-action";
-import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
+import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { HeaderActionButton } from "../header-action-button";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { connectableAuthKeys } from "./connectable-auth-keys";
@@ -31,8 +31,14 @@ export type AddProps = {
   blockedReason?: string;
 };
 
-/** Where the add action is drawn: the detail page's header, or the empty connections list. */
-export type AddAppearance = "header" | "empty";
+/** Where the add action is drawn: the detail page's header, the connections list's own header, or its empty state. */
+export type AddAppearance = "header" | "section" | "empty";
+
+/** The page header keeps the bare test id: a lookup by id keeps one match. */
+function testIdOf(appearance: AddAppearance, testId: string): string {
+  if (appearance === "empty") return emptyStateTestId(testId);
+  return appearance === "section" ? `${testId}-section` : testId;
+}
 
 /** What an add action starts: the caller's rights on the integration and its connect flow. */
 export type AddConnectionFlow = AddProps & {
@@ -76,6 +82,15 @@ function AddConnectionButton({
         {chevron && <ChevronDown />}
       </Button>
     );
+  // The look of the connection requests' section header, the list's twin.
+  if (appearance === "section")
+    return (
+      <Button type="button" variant="outline" className={TOOLBAR_ACTION} {...props}>
+        {icon}
+        {label}
+        {chevron && <ChevronDown />}
+      </Button>
+    );
   return (
     <HeaderActionButton className={TOOLBAR_PHONE_ICON} {...props}>
       {icon}
@@ -108,7 +123,7 @@ function AddButton({
         icon={<Plus />}
         label={label}
         disabled
-        data-testid={appearance === "empty" ? emptyStateTestId(testId) : testId}
+        data-testid={testIdOf(appearance, testId)}
       />
     </DisabledReasonTooltip>
   );

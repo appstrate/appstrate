@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { accountPath } from "../../helpers/addresses.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
@@ -16,7 +17,8 @@ test("an owner shares a connection with every team space from their connections 
   const { id: connectionId } = await connected.json();
   const editor = page.getByTestId(`share-editor-${connectionId}`);
 
-  await page.goto("/preferences/connections");
+  // « Mes connexions » is the account's, across its organizations.
+  await page.goto(accountPath("connections"));
   await page.getByRole("heading", { name: "Test Integration all-teams" }).click();
   await editor.click();
   const shared = page.waitForResponse(

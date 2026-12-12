@@ -13,9 +13,10 @@ import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
 import type { IntegrationDetailWire } from "../../hooks/use-integrations";
-import { packageDetailPath } from "../../lib/package-paths";
-import { integrationSettingsHref } from "../../lib/settings-section-href";
+import { packageRest } from "../../lib/addresses";
+import { integrationConfigurationHref } from "../../lib/settings-section-href";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath } from "../../hooks/use-scope";
 
 const BLOCKER_KEY: Record<Exclude<ConnectBlocker, "none">, string> = {
   reconnect: "agents:integrationWizard.connect.blocker.reconnect",
@@ -60,6 +61,7 @@ export function ConnectStep({
 }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
+  const studio = useStudioPath();
   const { can } = usePermissions();
   const canConnect = can("integrations:connect");
   const canConfigure = can("integrations:configure");
@@ -74,7 +76,10 @@ export function ConnectStep({
     enabled: offerConnect,
     onConfigure: () =>
       navigate(
-        integrationSettingsHref(packageDetailPath("integration", packageId), "authentication"),
+        integrationConfigurationHref(
+          studio(packageRest("integration", packageId)),
+          "authentication",
+        ),
       ),
   });
   return (

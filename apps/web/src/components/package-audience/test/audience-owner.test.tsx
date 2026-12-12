@@ -6,6 +6,7 @@
  * whether the space left keeps it and the kind of space left.
  */
 
+import type { ReactElement } from "react";
 import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
@@ -72,6 +73,10 @@ describe("ClientsFollowOwner", () => {
 });
 
 describe("AudienceOwner", () => {
+  // Its links are built on the address of the page it stands in.
+  const inStudio = (node: ReactElement) =>
+    render(node, { initialEntries: ["/o/acme/s/all/agents/@acme/agent"] });
+
   const space = (id: string, name: string) => ({
     ...{ id, name, personal: false, icon: null, color: null },
     ...{ isDefault: false, access: "member" as const },
@@ -84,47 +89,55 @@ describe("AudienceOwner", () => {
     movable: true,
     owner: "spc_next",
     keep: false,
+    membersReachable: false,
     onOwnerChange: () => {},
   };
 
   it("says what the move does in the space it leaves, with no box: its row in the list decides", () => {
-    const html = render(<AudienceOwner {...props} />);
+    const html = inStudio(<AudienceOwner {...props} />);
     expect(html).toContain('data-testid="move-home-consequences"');
     expect(html).not.toContain('type="checkbox"');
     expect(html).not.toContain('role="checkbox"');
   });
 
   const settled = { ...props, owner: undefined };
-  const MEMBERS = 'href="/workspace-settings/members"';
+  const MEMBERS = 'href="/o/acme/s/spc_home/settings/members"';
 
   it("says who edits the package under the owner, with the members link, once", () => {
-    const html = render(<AudienceOwner {...settled} onManageMembers={() => {}} />);
+    const html = inStudio(<AudienceOwner {...settled} membersReachable />);
     expect(html).toContain(settingsFr["packages.homeTeam"]);
     expect(html.split(MEMBERS).length - 1).toBe(1);
-    const org = render(<AudienceOwner {...settled} home={{ ...props.home, isDefault: true }} />);
+    const org = inStudio(<AudienceOwner {...settled} home={{ ...props.home, isDefault: true }} />);
     expect(org).toContain(settingsFr["packages.homeOrg"]);
-    const integration = render(<AudienceOwner {...settled} type="integration" />);
+    const integration = inStudio(<AudienceOwner {...settled} type="integration" />);
     expect(integration).toContain(settingsFr["packages.homeTeam_integration"]);
   });
 
   it("links the members only for a reader who may enter a team owner, and names a personal owner for its own reader only", () => {
-    expect(render(<AudienceOwner {...settled} />)).not.toContain(MEMBERS);
+    expect(inStudio(<AudienceOwner {...settled} />)).not.toContain(MEMBERS);
     const me = { ...props.home, personal: true };
-    const own = render(<AudienceOwner {...settled} home={me} onManageMembers={() => {}} />);
+    const own = inStudio(<AudienceOwner {...settled} home={me} membersReachable />);
     expect(own).toContain(settingsFr["packages.homePersonal"]);
     expect(own).not.toContain(MEMBERS);
-    const foreign = render(<AudienceOwner {...settled} home={{ ...me, access: "none" }} />);
+    const foreign = inStudio(<AudienceOwner {...settled} home={{ ...me, access: "none" }} />);
     expect(foreign).not.toContain(settingsFr["packages.homePersonal"]);
   });
 
+  it("links the owner space's members by address from a package sheet, which names no space", () => {
+    const html = render(<AudienceOwner {...settled} membersReachable />, {
+      initialEntries: ["/o/acme/packages/@acme/agent"],
+    });
+    expect(html.split(MEMBERS).length - 1).toBe(1);
+  });
+
   it("says the publisher once moving, not who edits it now", () => {
-    const html = render(<AudienceOwner {...props} onManageMembers={() => {}} />);
+    const html = inStudio(<AudienceOwner {...props} membersReachable />);
     expect(html).toContain(settingsFr["packages.moveHomePublisher"]);
     expect(html).not.toContain(settingsFr["packages.homeTeam"]);
   });
 
   it("says why the owner is locked when no one is named as editing it", () => {
-    const html = render(<AudienceOwner {...settled} home={undefined} movable={false} />);
+    const html = inStudio(<AudienceOwner {...settled} home={undefined} movable={false} />);
     expect(html).toContain(settingsFr["audience.ownerLocked"]);
   });
 });

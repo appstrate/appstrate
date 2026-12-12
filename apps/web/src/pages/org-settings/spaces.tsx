@@ -15,7 +15,8 @@ import { toast } from "sonner";
 import { AppWindow, Plus } from "lucide-react";
 import { useConvertSpaceToTeam, useSpaces, useSweepPersonalSpace } from "../../hooks/use-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useSpaceSwitcher } from "../../hooks/use-current-space";
+import { useStudioPath } from "../../hooks/use-scope";
+import { isSpaceId } from "../../lib/addresses";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
@@ -33,17 +34,15 @@ export function OrgSettingsSpacesPage() {
   const newSpace = useUrlModal(NEW_SPACE_PARAM);
   const [pending, setPending] = useState<{ id: string; action: "convert" | "sweep" } | null>(null);
   const navigate = useNavigate();
-  const { switchSpace } = useSpaceSwitcher();
+  const studioPath = useStudioPath();
   const { can } = usePermissions();
   const convert = useConvertSpaceToTeam();
   const sweep = useSweepPersonalSpace();
   const busy = convert.isPending || sweep.isPending;
 
   const handleSpaceClick = (spaceId: string) => {
-    requestScopeChange(() => {
-      switchSpace(spaceId);
-      navigate("/workspace-settings/general");
-    });
+    if (!isSpaceId(spaceId)) return;
+    requestScopeChange(() => navigate(studioPath("settings/general", spaceId)));
   };
 
   const runPending = () => {

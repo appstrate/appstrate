@@ -14,6 +14,8 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { createAgent, registerUser, type AuthResult } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
+import { E2E_BASE_URL } from "../../helpers/base-url.ts";
+import { addressesOf, packageListRest, packageRest } from "../../helpers/addresses.ts";
 
 /** Every space `GET /api/spaces` shows this session, personal flag included. */
 async function listSpaces(
@@ -45,7 +47,7 @@ test("the switcher pins the caller's own space above the team spaces", async ({
   // repair it, so this asserts the wire flag as well as the UI.
   const personalId = await personalSpaceOf(request, browserCtx.auth.cookie, browserCtx.org.orgId);
 
-  await page.goto("/agents");
+  await page.goto(addressesOf(browserCtx.org).studio(packageListRest("agent")));
   // The switcher opens on the caller's own context: the workspaces column
   // already lists the current organisation's spaces.
   await new Sidebar(page).openSwitcher();
@@ -81,7 +83,7 @@ test("an agent authored in a personal space is invisible to a colleague and to t
     expect(invited.status()).toBe(201);
     const { token } = await invited.json();
     const accepted = await request.post(`/invite/${token}/accept`, {
-      headers: { Cookie: user.cookie, Origin: "http://localhost:3000" },
+      headers: { Cookie: user.cookie, Origin: E2E_BASE_URL },
     });
     expect(accepted.status()).toBe(200);
   }
@@ -97,21 +99,25 @@ test("an agent authored in a personal space is invisible to a colleague and to t
   const scope = `@personal-${Date.now().toString(36)}`;
   const name = `draft-${Date.now().toString(36)}`;
   await createAgent(authorClient, scope, name);
-  const agentPath = `/agents/${scope}/${name}`;
+  const at = addressesOf(browserCtx.org);
+  const catalogueMap = at.catalogue("agent", "spaces");
 
   // The author sees it in their own space. The catalogue renders the manifest's
-  // `display_name`, never the package id, and a row's name is a button
-  // (it opens « Accès » or the package's sheet) named after it, so the agent gets a name of its own.
+  // `display_name`, never the package id, and a row's name is named after it — a link to the
+  // package's sheet, or for a holder of the access right a button opening « Accès » — so the agent
+  // gets a name of its own.
   // Matching on the package id there would find nothing and make the
   // `toHaveCount(0)` below pass vacuously.
   const libraryRow = (page: Page) =>
-    page.getByRole("button", { name: `Test Agent ${name}`, exact: true });
-  const authorContext = await createAuthedContext(browser, author, orgId, personalId);
+    page
+      .getByRole("link", { name: `Test Agent ${name}`, exact: true })
+      .or(page.getByRole("button", { name: `Test Agent ${name}`, exact: true }));
+  const authorContext = await createAuthedContext(browser, author);
   try {
     const authorPage = await authorContext.newPage();
-    await authorPage.goto("/catalogue/agent?view=spaces");
+    await authorPage.goto(catalogueMap);
     await expect(libraryRow(authorPage)).toBeVisible();
-    await authorPage.goto(agentPath);
+    await authorPage.goto(at.studio(packageRest("agent", `${scope}/${name}`), personalId));
     // The detail page DOES print the id, under the display name.
     await expect(authorPage.getByText(`${scope}/${name}`).first()).toBeVisible();
   } finally {
@@ -122,7 +128,7 @@ test("an agent authored in a personal space is invisible to a colleague and to t
   // the space they can actually enter. The direct URL is the important half:
   // the library merely omits it, the detail route has to refuse it.
   for (const other of [colleague, browserCtx.auth]) {
-    const context = await createAuthedContext(browser, other, orgId, browserCtx.org.defaultSpaceId);
+    const context = await createAuthedContext(browser, other);
     try {
       const page = await context.newPage();
       // An empty page satisfies a count of zero as happily as a rendered one,
@@ -133,7 +139,7 @@ test("an agent authored in a personal space is invisible to a colleague and to t
           response.request().method() === "GET" &&
           /\/api\/(spaces\/[^/]+\/)?library(\?|$)/.test(response.url()),
       );
-      await page.goto("/catalogue/agent?view=spaces");
+      await page.goto(catalogueMap);
       expect((await library).status()).toBe(200);
       await expect(libraryRow(page)).toHaveCount(0);
 
@@ -142,7 +148,7 @@ test("an agent authored in a personal space is invisible to a colleague and to t
           response.request().method() === "GET" &&
           response.url().includes(`/api/packages/agents/${scope}/${name}`),
       );
-      await page.goto(agentPath);
+      await page.goto(at.studio(packageRest("agent", `${scope}/${name}`)));
       expect((await detail).status()).toBe(404);
     } finally {
       await context.close();

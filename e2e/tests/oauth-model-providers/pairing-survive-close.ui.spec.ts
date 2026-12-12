@@ -16,7 +16,7 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import {
-  SETTINGS_PATH,
+  myModelsPath,
   SUCCESS_TOAST,
   closePairingModal,
   anthropicRow,
@@ -31,6 +31,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
   test("closing the modal mid-flow does not drop the connection", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const pairingDeletes: string[] = [];
     page.on("request", (r) => {
@@ -40,7 +41,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
     });
 
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
 
     const stored = await readStore(page);
@@ -75,9 +76,13 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
     }
   });
 
-  test("pairing survives a full page reload", async ({ authedPage: page, apiClient }) => {
+  test("pairing survives a full page reload", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
     expect(await readStore(page)).not.toBeNull();
 

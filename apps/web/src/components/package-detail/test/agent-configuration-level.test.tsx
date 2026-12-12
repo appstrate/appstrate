@@ -24,6 +24,7 @@ const { memberSpaceClient, renderInSpace, testSpace } =
 const { packageDetailQueryOptions } = await import("../../../hooks/use-packages.ts");
 const { AgentConfigurationTab } = await import("../agent-configuration-tab.tsx");
 await i18nReady;
+const { default: agentsFr } = await import("../../../locales/fr/agents.json");
 
 const PACKAGE_ID = "@acme/reporter";
 const PATH = { scope: "@acme", name: "reporter" };
@@ -61,8 +62,11 @@ function renderSection(
     space = {},
     input = {},
     overrides = {},
+    noModels = false,
   }: {
     overview: boolean;
+    /** The organization has no model. */
+    noModels?: boolean;
     permissions?: string[];
     /** The organization's settings of the agent. */
     organization?: {
@@ -106,7 +110,9 @@ function renderSection(
     ],
   });
   qc.setQueryData($api.queryOptions("get", "/api/models", { params: { header: ORG } }).queryKey, {
-    data: [model("m_default", "Modèle par défaut", true), model("m_x", "Mistral Large")],
+    data: noModels
+      ? []
+      : [model("m_default", "Modèle par défaut", true), model("m_x", "Mistral Large")],
   });
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/model", {
@@ -301,13 +307,14 @@ describe("in « Tous les espaces »", () => {
     }
   });
 
-  it("says an agent declares no input before the organization's settings are read", () => {
+  it("draws nothing for an agent declaring no input, without reading the organization's settings", () => {
     const html = renderSection("inputs", {
       overview: true,
       permissions: ORG_CONFIGURES,
       input: { none: true },
     });
-    expect(html).toContain("Cet agent ne déclare aucune entrée configurable.");
+    // The rail hides the section; the pane waits for nothing and draws no empty note.
+    expect(html).toBe("");
   });
 
   it("an input has no lock: locks are each space's", () => {
@@ -490,5 +497,25 @@ describe("the organization's value, in a space setting its own", () => {
     });
     expect(html).toContain("Organisation : Lyon");
     expect(html).not.toContain(RESET);
+  });
+});
+
+describe("the model section of an organization without a model", () => {
+  it("says so and sends a reader who reaches the models' settings there", () => {
+    const html = renderSection("model", {
+      overview: false,
+      noModels: true,
+      permissions: [...CONFIGURES, "models:read", "models:write"],
+    });
+    expect(html).toContain(agentsFr["detail.configuration.modelEmpty"]);
+    expect(html).toContain(agentsFr["detail.configuration.modelEmptyAction"]);
+    expect(html).toContain('href="/o/acme/settings/models"');
+    expect(html).not.toMatch(MODEL_SELECT);
+  });
+
+  it("is the sentence alone for a reader reaching neither page", () => {
+    const html = renderSection("model", { overview: false, noModels: true });
+    expect(html).toContain(agentsFr["detail.configuration.modelEmpty"]);
+    expect(html).not.toContain("/models");
   });
 });

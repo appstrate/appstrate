@@ -17,10 +17,16 @@ interface AuthState {
   user: { id: string; email: string; emailVerified: boolean; name?: string } | null;
   profile: AuthProfile | null;
   loading: boolean;
+  /**
+   * The last session ended because the reader signed out (`clearSession({ onPurpose: true })`), not
+   * because it was lost: the signed-out page then hands the login no address to come back to.
+   */
+  signedOutOnPurpose: boolean;
 }
 
 export const authStore = createStore<AuthState>()(() => ({
   user: null,
   profile: null,
   loading: true,
+  signedOutOnPurpose: false,
 }));

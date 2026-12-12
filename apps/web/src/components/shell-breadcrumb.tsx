@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The header trail: the open overlay's, else the current page's (see `breadcrumb-store`). */
+/** The header trail: the current page's (see `breadcrumb-store`). */
 import { Fragment, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { useShallow } from "zustand/react/shallow";
-import { breadcrumbStore, visibleTrail } from "@/stores/breadcrumb-store";
+import { breadcrumbStore } from "@/stores/breadcrumb-store";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useCanReach } from "@/hooks/use-can-reach";
-import { useOverlayPath } from "@/lib/modal-route";
 import { cn } from "@appstrate/ui/cn";
 import {
   Breadcrumb,
@@ -42,11 +40,7 @@ export function ShellTrailContent({ children }: { children: ReactNode }) {
 
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
-  const overlayOpen = useOverlayPath() !== null;
-  const entries = useStore(
-    breadcrumbStore,
-    useShallow((s) => visibleTrail(s, overlayOpen)),
-  );
+  const entries = useStore(breadcrumbStore, (s) => s.page.entries);
   const canReach = useCanReach();
   useDocumentTitle(entries);
 

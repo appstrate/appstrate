@@ -17,6 +17,7 @@ import i18n, { i18nReady } from "../../i18n.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { $api } from "../../api/client.ts";
 import { render } from "../../test/render.tsx";
+import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
 import { NotificationContent } from "../notification-bell.tsx";
 
 await i18nReady;
@@ -33,7 +34,7 @@ function renderList(
   notifications: Notifications,
   canReach: (target: string, spaceId: string | undefined) => boolean = () => true,
 ): string {
-  return render(
+  return renderInSpace(
     <NotificationContent
       unread={notifications.length}
       notifications={notifications}
@@ -43,6 +44,7 @@ function renderList(
       onItemClick={() => {}}
       markAllRead={() => {}}
     />,
+    { queryClient: new QueryClient(), overview: false, spaceId: SPACE },
   );
 }
 
@@ -61,7 +63,7 @@ describe("NotificationContent", () => {
     ]);
 
     expect(html).toContain("Outils à examiner : Notion");
-    expect(html).toContain('href="/notifications/n20"');
+    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n20"`);
     expect(html).not.toContain("Agent supprimé");
   });
 
@@ -80,7 +82,7 @@ describe("NotificationContent", () => {
 
     expect(html).toContain("Worker");
     expect(html).not.toContain("Stamped");
-    expect(html).toContain(`href="/agents/${PACKAGE_ID}/runs/run_1"`);
+    expect(html).toContain(`href="/o/acme/s/${SPACE}/agents/${PACKAGE_ID}/runs/run_1"`);
   });
 
   it("names an agent the list no longer holds by the name stamped on the run", () => {
@@ -123,8 +125,8 @@ describe("NotificationContent", () => {
     // The sender is named by the agent's display name; the row opens the message's
     // own page, not the run: viewing the run does not read the message.
     expect(html).toContain("Message de Worker");
-    expect(html).toContain('href="/notifications/n7"');
-    expect(html).not.toContain(`href="/agents/${PACKAGE_ID}/runs/run_4"`);
+    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n7"`);
+    expect(html).not.toContain(`href="/o/acme/s/${SPACE}/agents/${PACKAGE_ID}/runs/run_4"`);
   });
 
   it("renders a `credential_needs_reconnection` row as the connection to reconnect, on its own page", () => {
@@ -147,7 +149,7 @@ describe("NotificationContent", () => {
 
     expect(html).toContain("Gmail : la connexion pierre@acme.test doit être reconnectée");
     expect(html).toContain("Le fournisseur a révoqué l'accès");
-    expect(html).toContain('href="/notifications/n12"');
+    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n12"`);
   });
 
   it("renders a `connection_scopes_requested` row as the connection to grant, on its own page", () => {
@@ -172,7 +174,7 @@ describe("NotificationContent", () => {
       "Notes : la connexion sam@notes.test a besoin de droits supplémentaires",
     );
     expect(html).toContain("Le service a refusé un appel faute de droits");
-    expect(html).toContain('href="/notifications/n13"');
+    expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n13"`);
   });
 
   it("names the sender of an `agent_message` from an unlisted agent by the name stamped on its run", () => {
@@ -242,9 +244,9 @@ describe("NotificationContent", () => {
     const denied = renderList(notifications, () => false);
     expect(denied).toContain("Worker");
     expect(denied).toContain("Bob");
-    expect(denied).toContain('href="/notifications/n4"');
-    expect(denied).toContain('href="/notifications/n5"');
-    expect(denied).not.toContain('href="/agents/');
+    expect(denied).toContain(`href="/o/acme/s/${SPACE}/notifications/n4"`);
+    expect(denied).toContain(`href="/o/acme/s/${SPACE}/notifications/n5"`);
+    expect(denied).not.toContain(`href="/o/acme/s/${SPACE}/agents/`);
   });
 
   it("offers the next page only when the feed has one", () => {
@@ -310,7 +312,7 @@ describe("NotificationContent", () => {
     function renderSpanning(): string {
       const queryClient = new QueryClient();
       const spacesKey = $api.queryOptions("get", "/api/spaces", {
-        params: { header: { "X-Org-Id": undefined } },
+        params: { header: { "X-Org-Id": TEST_ORG.id } },
       }).queryKey;
       queryClient.setQueryData(spacesKey, {
         object: "list",
@@ -320,7 +322,7 @@ describe("NotificationContent", () => {
         ],
         hasMore: false,
       });
-      return render(
+      return renderInSpace(
         <NotificationContent
           unread={rows.length}
           notifications={rows}
@@ -331,7 +333,7 @@ describe("NotificationContent", () => {
           onItemClick={() => {}}
           markAllRead={() => {}}
         />,
-        { queryClient },
+        { queryClient, overview: true, spaceId: SPACE, readSpace: false },
       );
     }
 
@@ -343,10 +345,10 @@ describe("NotificationContent", () => {
 
     it("opens a notification of another space in that space: its run, or its own page", () => {
       const html = renderSpanning();
-      expect(html).toContain(`href="/agents/${PACKAGE_ID}/runs/run_10?enterSpace=${OTHER_SPACE}"`);
-      expect(html).toContain(`href="/notifications/n11?enterSpace=${OTHER_SPACE}"`);
+      expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/agents/${PACKAGE_ID}/runs/run_10"`);
+      expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/notifications/n11"`);
       // The working space's own row moves nowhere.
-      expect(html).toContain('href="/notifications/n12"');
+      expect(html).toContain(`href="/o/acme/s/${SPACE}/notifications/n12"`);
     });
 
     it("names no space with a space selected", () => {

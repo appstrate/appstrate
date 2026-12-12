@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 
 /**
  * The agent is placed in the working space and switched OFF. The page renders in full around this
@@ -23,12 +23,12 @@ export function AgentInactiveAlert({
   inactive: boolean;
 }) {
   const { t } = useTranslation("agents");
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId, {
     enabled: inactive,
   });
 
-  if (overview) return null;
+  if (spanning) return null;
 
   return (
     <>

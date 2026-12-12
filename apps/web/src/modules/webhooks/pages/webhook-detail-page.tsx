@@ -7,7 +7,8 @@ import { ResourceErrorState } from "@/components/page-states";
 import { DetailTabPanel, DetailTabs, UnderlineTabList } from "@/components/detail-tabs";
 import { UnderlineTabsSkeleton, Waiting } from "@/components/loading-skeletons";
 import { SettingsPageBadges } from "@/components/settings/settings-page-actions";
-import { useOverlayPageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
+import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
+import { useStudioPath } from "@/hooks/use-scope";
 import { useTabWithHash } from "@/hooks/use-tab-with-hash";
 import { isQueryInFlight } from "@/lib/query-state";
 import {
@@ -44,7 +45,16 @@ export function WebhookDetailPage() {
   const { data: webhook, error } = query;
 
   const [tab, setTab] = useTabWithHash(WEBHOOK_TABS, "deliveries");
-  useOverlayPageBreadcrumb(webhook ? [{ label: webhook.url }] : []);
+  const studioPath = useStudioPath();
+  // The settings heading shows the last crumb: the webhook's URL under its list.
+  usePageBreadcrumb(
+    webhook
+      ? [
+          { label: t("settings:webhooks.pageTitle"), href: studioPath("settings/webhooks") },
+          { label: webhook.url },
+        ]
+      : [],
+  );
 
   if (isQueryInFlight(query)) return <WebhookDetailSkeleton />;
   if (error || !webhook) return <ResourceErrorState error={error} />;
@@ -60,8 +70,7 @@ export function WebhookDetailPage() {
         </Badge>
       </SettingsPageBadges>
 
-      {/* The overlay has no shell header to carry the tabs: they sit under the
-          page, on a rule of their own (the band's, in a header). */}
+      {/* The tabs sit under the page's heading, on a rule of their own. */}
       <DetailTabs value={tab} onChange={setTab}>
         <div className="mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]">
           <UnderlineTabList

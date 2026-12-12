@@ -2,7 +2,7 @@
 
 /**
  * A detail page the working space cannot read: out of « Tous les espaces », or for a failure that
- * is no refusal, it says so; in the mode it waits for the look-up across spaces, reopens where the
+ * is no refusal, it says so; spanning spaces it waits for the look-up across them, reopens where the
  * resource is (rendering nothing on its way: `Navigate` acts in an effect), and says it is
  * unavailable in none of the reader's spaces only when no reached space holds it. Where it reopens
  * is `detailElsewhere`'s (`lib/across-spaces.ts`).
@@ -58,7 +58,8 @@ function detail(options: {
       overview: options.overview,
       spaceId: "spc_hidden",
       queryClient,
-      initialEntries: ["/agents/@acme/a/runs/run_1?journalFilter=tools"],
+      rest: "agents/@acme/a/runs/run_1",
+      search: "?journalFilter=tools",
     },
   );
 }
@@ -68,13 +69,13 @@ const HINT_HERE = () => i18n.t("common:error.resourceUnavailableHint");
 const HINT_ACROSS = () => i18n.t("common:error.resourceUnavailableHintAcross");
 
 describe("UnreadableDetail", () => {
-  it("says the resource is unavailable in this space out of the mode", () => {
+  it("says the resource is unavailable in this space in one space", () => {
     const html = detail({ overview: false });
     expect(html).toContain(UNAVAILABLE());
     expect(html).toContain(HINT_HERE());
   });
 
-  it("shows a failure that is no refusal as it is, in the mode too", () => {
+  it("shows a failure that is no refusal as it is, across spaces too", () => {
     const html = detail({ overview: true, error: new ApiError("internal", "boom", 500) });
     expect(html).not.toContain(UNAVAILABLE());
     expect(html).not.toContain(PENDING);

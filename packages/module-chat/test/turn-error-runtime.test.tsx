@@ -107,7 +107,7 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
 
   it("links a billing manager to the billing page", () => {
     const html = renderFailedTurn(usageRefusal("quota_exceeded"), billingManager);
-    expect(html).toContain('href="/org-settings/billing"');
+    expect(html).toContain('href="/o/acme/settings/billing"');
     expect(html).toContain("turn.error.manageBilling");
     expect(html).not.toContain("turn.error.contactAdmin");
   });

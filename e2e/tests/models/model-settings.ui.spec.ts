@@ -2,9 +2,9 @@
 
 /**
  * The settings of the models that are one control each, written at once, then read back through
- * the API: the organization's default model (Settings › Models, « Modèle par défaut »), who
+ * the API: the organization's default model (« Paramètres › Paramètres de l'organisation › Modèles », « Modèle par défaut »), who
  * provides a configuration's connection (refused while the side being left holds one), and a
- * member connecting a personal API key from Preferences › Models.
+ * member connecting a personal API key from « Paramètres › Moi ici › Mes clés de modèles ».
  *
  * Nothing here talks to a model provider: the keys are rows, never used.
  *
@@ -15,7 +15,7 @@
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import {
   KEY_MODE,
-  MODELS_SETTINGS_PATH,
+  modelsSettingsPath,
   SAVE,
   configRow,
   listModels,
@@ -26,6 +26,8 @@ import {
 } from "../../helpers/models.ts";
 import { createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
 import { registerUser } from "../../helpers/seed.ts";
+import { myModelsPath } from "../../helpers/pairing.ts";
+import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
 /** An id the catalog carries for Anthropic, beside the one `seedModel` adds. */
 const SECOND_MODEL = "claude-opus-4-7";
@@ -49,6 +51,7 @@ test.describe("Model settings — UI", () => {
   test("chooses the organization's default model, and the API says the same", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { configId } = await seedModel(apiClient);
     const second = await apiClient.post("/models", { modelId: SECOND_MODEL, config_id: configId });
@@ -58,7 +61,7 @@ test.describe("Model settings — UI", () => {
     const target = before.find((m) => m.is_default !== true);
     expect(target, "a second model to choose").toBeDefined();
 
-    await page.goto(MODELS_SETTINGS_PATH);
+    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
     const picker = page.getByRole("group", { name: "Modèle par défaut" }).getByRole("combobox");
     await expect(picker).toBeVisible();
     await picker.click();
@@ -78,6 +81,7 @@ test.describe("Model settings — UI", () => {
   test("changes who provides the connection, refused while a member holds one", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const configId = await provideModelByMembers(apiClient);
     const own = await apiClient.post("/model-provider-credentials", {
@@ -89,7 +93,7 @@ test.describe("Model settings — UI", () => {
     expect(own.status(), await own.text()).toBe(201);
     const ownId = (await own.json()).id as string;
 
-    await page.goto(MODELS_SETTINGS_PATH);
+    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
     const row = configRow(page, "Anthropic");
     await expect(row.getByText("Chaque membre", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Actions de « Anthropic »" }).click();
@@ -118,7 +122,7 @@ test.describe("Model settings — UI", () => {
     await expect(row.getByText("Chaque membre", { exact: true })).toHaveCount(0);
   });
 
-  test("lets a member connect their own API key from Preferences", async ({
+  test("lets a member connect their own API key from « Moi ici »", async ({
     request,
     browser,
     browserCtx,
@@ -137,19 +141,14 @@ test.describe("Model settings — UI", () => {
     expect(invited.status()).toBe(201);
     const { token } = await invited.json();
     const accepted = await request.post(`/invite/${token}/accept`, {
-      headers: { Cookie: member.cookie, Origin: "http://localhost:3000" },
+      headers: { Cookie: member.cookie, Origin: E2E_BASE_URL },
     });
     expect(accepted.status()).toBe(200);
 
-    const context = await createAuthedContext(
-      browser,
-      member,
-      orgId,
-      browserCtx.org.defaultSpaceId,
-    );
+    const context = await createAuthedContext(browser, member);
     try {
       const page = await context.newPage();
-      await page.goto("/preferences/models");
+      await page.goto(myModelsPath(browserCtx.org.orgSlug));
       const row = page.locator("[data-row]").filter({ hasText: "Anthropic" });
       await expect(row).toBeVisible();
       // Each member provides the connection: nothing serves this one until they bring theirs.

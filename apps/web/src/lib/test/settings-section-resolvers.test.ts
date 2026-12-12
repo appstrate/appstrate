@@ -1,62 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { resolveAgentSettingsSection } from "../agent-settings-sections.ts";
-import { resolveIntegrationSettingsSection } from "../integration-settings-sections.ts";
+import {
+  agentConfigurationSections,
+  agentDeclares,
+  resolveAgentConfigurationSection,
+} from "../agent-configuration-sections.ts";
+import {
+  resolveIntegrationConfigurationSection,
+  resolveIntegrationDefinitionSection,
+} from "../integration-settings-sections.ts";
 
-const agent = (
-  granted: string[],
-  extra: Partial<{ isSystem: boolean; canEditDefinition: boolean }> = {},
-) => ({
+const agent = (granted: string[], readsSchedules = false) => ({
   grants: (permission: string) => granted.includes(permission),
-  readsSchedules: false,
-  canEditDefinition: false,
-  isSystem: false,
-  ...extra,
+  readsSchedules,
 });
 
-describe("the section an agent's settings open", () => {
+const ALL = { integrations: true, inputs: true };
+
+describe("the section an agent's Configuration opens", () => {
   it("is the model for a reader who configures it, else the first section they open", () => {
-    expect(resolveAgentSettingsSection(null, agent(["agents:configure", "agents:read"]))).toBe(
+    expect(resolveAgentConfigurationSection(null, agent(["agents:configure"]), ALL)).toBe("model");
+    expect(resolveAgentConfigurationSection(null, agent(["integrations:read"]), ALL)).toBe(
+      "connections",
+    );
+    expect(resolveAgentConfigurationSection(null, agent([], true), ALL)).toBe("schedules");
+    // Nothing opened: the first section, its panel explains.
+    expect(resolveAgentConfigurationSection(null, agent([]), ALL)).toBe("model");
+  });
+
+  it("is the one named when it is a Configuration section, locked or not", () => {
+    expect(resolveAgentConfigurationSection("proxy", agent([]), ALL)).toBe("proxy");
+    // A definition section is the sheet's: not opened here.
+    expect(resolveAgentConfigurationSection("schema", agent(["agents:configure"]), ALL)).toBe(
       "model",
     );
-    expect(resolveAgentSettingsSection(null, agent(["agents:read"]))).toBe("files");
-    expect(resolveAgentSettingsSection(null, agent([], { canEditDefinition: true }))).toBe(
-      "general",
-    );
-    // Nothing opened: the first section, its panel explains.
-    expect(resolveAgentSettingsSection(null, agent([]))).toBe("files");
   });
 
-  it("is the one named when it applies, locked or not", () => {
-    expect(resolveAgentSettingsSection("proxy", agent([]))).toBe("proxy");
-    // A system agent has no versions.
+  it("lists a section only when the agent has something to configure in it", () => {
+    const ids = (declares: { integrations: boolean; inputs: boolean }) =>
+      agentConfigurationSections(declares).map((item) => item.id);
+    expect(ids(ALL)).toEqual(["model", "proxy", "size", "inputs", "connections", "schedules"]);
+    expect(ids({ integrations: false, inputs: true })).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "inputs",
+      "schedules",
+    ]);
+    expect(ids({ integrations: true, inputs: false })).toEqual([
+      "model",
+      "proxy",
+      "size",
+      "connections",
+      "schedules",
+    ]);
+  });
+
+  it("treats a hidden section as an unknown name", () => {
+    const none = { integrations: false, inputs: false };
+    expect(resolveAgentConfigurationSection("connections", agent(["agents:configure"]), none)).toBe(
+      "model",
+    );
+    expect(resolveAgentConfigurationSection("inputs", agent(["agents:configure"]), none)).toBe(
+      "model",
+    );
+    // The first section the reader opens skips a hidden one too.
+    expect(resolveAgentConfigurationSection(null, agent(["integrations:read"], true), none)).toBe(
+      "schedules",
+    );
+  });
+
+  it("reads what an agent declares from its detail", () => {
+    const wrapper = (properties: object) => ({ schema: { type: "object", properties } });
     expect(
-      resolveAgentSettingsSection("versions", agent(["agents:configure"], { isSystem: true })),
-    ).toBe("model");
+      agentDeclares({ dependencies: { integrations: [] }, input: wrapper({}) as never }),
+    ).toEqual({ integrations: false, inputs: false });
+    expect(
+      agentDeclares({
+        dependencies: { integrations: [{}] },
+        input: wrapper({ city: { type: "string" } }) as never,
+      }),
+    ).toEqual({ integrations: true, inputs: true });
   });
 });
 
-describe("the section an integration's settings open", () => {
-  const grants = { canConfigure: true, isOwned: false, hasDefinition: false };
-  it("is the Authentification for a reader who configures it, else the files", () => {
-    expect(resolveIntegrationSettingsSection(null, grants)).toBe("authentication");
-    expect(resolveIntegrationSettingsSection(null, { ...grants, canConfigure: false })).toBe(
-      "files",
+describe("the section an integration's Configuration opens", () => {
+  it("is the Authentification unless the access or a tool review is asked for", () => {
+    expect(resolveIntegrationConfigurationSection(null, { reviewsTools: true })).toBe(
+      "authentication",
     );
-    expect(resolveIntegrationSettingsSection("access", grants)).toBe("access");
-    expect(resolveIntegrationSettingsSection("access", { ...grants, canConfigure: false })).toBe(
-      "files",
+    expect(resolveIntegrationConfigurationSection("access", { reviewsTools: false })).toBe(
+      "access",
+    );
+    expect(resolveIntegrationConfigurationSection("tools", { reviewsTools: true })).toBe("tools");
+    expect(resolveIntegrationConfigurationSection("tools", { reviewsTools: false })).toBe(
+      "authentication",
+    );
+    // The files are the sheet's.
+    expect(resolveIntegrationConfigurationSection("files", { reviewsTools: true })).toBe(
+      "authentication",
     );
   });
+});
 
-  it("opens the versions and the definition only where they exist", () => {
-    expect(resolveIntegrationSettingsSection("versions", grants)).toBe("authentication");
-    expect(resolveIntegrationSettingsSection("versions", { ...grants, isOwned: true })).toBe(
-      "versions",
+describe("the section an integration's Définition opens", () => {
+  it("opens the editor's sections only for whoever edits the draft", () => {
+    expect(resolveIntegrationDefinitionSection(null, { hasDefinition: true })).toBe("identity");
+    expect(resolveIntegrationDefinitionSection("source", { hasDefinition: true })).toBe("source");
+    expect(resolveIntegrationDefinitionSection("source", { hasDefinition: false })).toBe(
+      "functioning",
     );
-    expect(resolveIntegrationSettingsSection("source", { ...grants, hasDefinition: true })).toBe(
-      "source",
-    );
+    expect(resolveIntegrationDefinitionSection("tools", { hasDefinition: false })).toBe("tools");
   });
 });

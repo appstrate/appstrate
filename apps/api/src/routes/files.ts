@@ -52,6 +52,7 @@ import {
   loadFileForPreview,
   getFileCapabilities,
   parseStorageKey,
+  type FileAccess,
 } from "../services/files.ts";
 import { parseListFilesQuery } from "../lib/list-query.ts";
 import {
@@ -77,19 +78,36 @@ export async function respondFileList(c: Context<AppEnv>, orgId: string, grants:
 }
 
 /**
- * The file the path names, in its own space under the request's reach (`requestFileAccess`), as
- * `door` asks it: a read needs `files:read` there, delete and keep their own capability.
+ * The file the path names, in its own space under `access`, as `door` asks it: a read needs
+ * `files:read` there, delete and keep their own capability.
  */
-async function resolveFileById(c: Context<AppEnv>, door: "read" | "lifecycle") {
-  const resolved = await resolveFileAcrossSpaces(
-    getSpaceScope(c).orgId,
-    getActor(c),
-    c.req.param("id")!,
-    await requestFileAccess(c),
-    { ...fileLifecycleCeiling(c), door },
-  );
+async function resolveFileById(
+  c: Context<AppEnv>,
+  orgId: string,
+  access: FileAccess,
+  door: "read" | "lifecycle",
+) {
+  const resolved = await resolveFileAcrossSpaces(orgId, getActor(c), c.req.param("id")!, access, {
+    ...fileLifecycleCeiling(c),
+    door,
+  });
   if (!resolved) throw notFound("File not found");
   return resolved;
+}
+
+/** {@link resolveFileById} under the request's reach (`requestFileAccess`): every door of `/api/files/:id`. */
+async function resolveRequestFile(c: Context<AppEnv>, door: "read" | "lifecycle") {
+  return resolveFileById(c, getSpaceScope(c).orgId, await requestFileAccess(c), door);
+}
+
+/**
+ * One file's metadata under `access`: `GET /api/files/{id}` (the request's reach) and
+ * `GET /api/orgs/{orgId}/files/{id}` (one grant per space reading files). Mints the signed
+ * `preview_url`.
+ */
+export async function respondFile(c: Context<AppEnv>, orgId: string, access: FileAccess) {
+  const resolved = await resolveFileById(c, orgId, access, "read");
+  return c.json(toFileDto(resolved.row, getActor(c), resolved.capabilities, { mintPreview: true }));
 }
 
 export function createFilesRouter() {
@@ -104,18 +122,16 @@ export function createFilesRouter() {
   // mints the signed `preview_url`), so it is rate-limited like the others.
   // Every door by id resolves the file in its own space, as the MCP `read`
   // that hands out its `content_url` does.
-  router.get("/files/:id", rateLimit(120), requireCeiling("files", "read"), async (c) => {
-    const actor = getActor(c);
-    const resolved = await resolveFileById(c, "read");
-    return c.json(toFileDto(resolved.row, actor, resolved.capabilities, { mintPreview: true }));
-  });
+  router.get("/files/:id", rateLimit(120), requireCeiling("files", "read"), async (c) =>
+    respondFile(c, getSpaceScope(c).orgId, await requestFileAccess(c)),
+  );
 
   // GET /api/files/:id/content — download the bytes. Gated by the derived
   // `downloadable` flag (a user upload is served only to its creator). 307 to a
   // presigned GET when storage supports it (S3 with a public endpoint), else
   // proxy-stream. Content-Disposition: attachment.
   router.get("/files/:id/content", rateLimit(120), requireCeiling("files", "read"), async (c) => {
-    const resolved = await resolveFileById(c, "read");
+    const resolved = await resolveRequestFile(c, "read");
     if (!resolved.capabilities.download) {
       throw forbidden("This file is not downloadable by the current actor");
     }
@@ -164,7 +180,7 @@ export function createFilesRouter() {
   // DELETE /api/files/:id — allowed for a caller with the `files:delete`
   // permission (owner/admin) OR the file's own creator.
   router.delete("/files/:id", rateLimit(60), async (c) => {
-    const resolved = await resolveFileById(c, "lifecycle");
+    const resolved = await resolveRequestFile(c, "lifecycle");
     const { row } = resolved;
 
     if (!resolved.capabilities.delete) {
@@ -191,7 +207,7 @@ export function createFilesRouter() {
   // own creator). Idempotent — pinning an already-permanent file is a no-op
   // that returns 200 with the (unchanged) file. Returns the updated DTO.
   router.post("/files/:id/keep", rateLimit(60), async (c) => {
-    const resolved = await resolveFileById(c, "lifecycle");
+    const resolved = await resolveRequestFile(c, "lifecycle");
     const { row } = resolved;
 
     if (!resolved.capabilities.keep) {

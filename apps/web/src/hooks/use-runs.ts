@@ -7,6 +7,7 @@ import { useCurrentOrgId } from "./use-org";
 import { useCurrentSpaceId } from "./use-current-space";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
+import { spaceHeader } from "../lib/scoping-headers";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 
 /** Wire shape of a persisted log row: `createdAt` is an ISO string, unlike shared-types `RunLog` (Date). */
@@ -29,6 +30,7 @@ export function useRun(runId: string | undefined) {
     queryFn: async (): Promise<EnrichedRun> => {
       const { data } = await client.GET("/api/runs/{id}", {
         params: { path: { id: runId! } },
+        ...spaceHeader(spaceId),
       });
       // Non-2xx throws via the client middleware, so `data` is defined here.
       return data!;
@@ -67,6 +69,7 @@ export function useRunLogs(runId: string | undefined) {
       for (let page = 0; page < 20; page++) {
         const { data: envelope } = await client.GET("/api/runs/{id}/logs", {
           params: { path: { id: runId! }, query: { since } },
+          ...spaceHeader(spaceId),
         });
         if (!envelope) break;
         logs.push(...envelope.data);

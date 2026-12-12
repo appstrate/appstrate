@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@appstrate/core/dashboard-addresses` (new subpath) exports `orgSettingsPath` (`/o/<org slug>/settings/<section>`), its `OrgSettingsSection` type, and `runPath` (`/o/<org slug>/s/<space>/agents/<package>/runs/<run>`, the space being a space id or `all`): the dashboard addresses a server writes where no browser builds them (a payment page's return URL, an email's link, a link persisted in a chat transcript).
 - `OrchestratorRegistration` (`@appstrate/core/platform-types`) accepts `runsInAgentImage`: a backend declares that its agent workload executes inside the agent runtime image, and only then does the platform prompt name the tools that image bakes (the Python data libraries, the poppler PDF tools). A backend that omits it gets neither line.
 - `_meta["dev.appstrate/oauth"]` of an oauth2 auth accepts `new_connection_params`, a map of strings read through `getAppstrateOAuthMeta`: the authorize parameters a platform sends when the flow creates a connection and never on a reconnect (for example `{ "prompt": "select_account" }`).
 - `@appstrate/core/permissions` gains the permission resource `org-agents` (`configure`), the right to edit an agent's organization-level settings (`PATCH /api/org-packages/{scope}/{name}/settings`): owner and admin only, never granted to an API key, as `org-integrations:configure` is.
@@ -36,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING** — `ENTER_SPACE_PARAM` is removed from `@appstrate/core/chat-contract`. The dashboard names the space in its addresses (`/o/<org>/s/<space>/…`) and reads no `?enterSpace=` parameter any more.
+- **BREAKING** — `ModuleInitContext` requires `getOrgSlug(orgId)`: an organization's slug, the `<org>` segment of its dashboard addresses, or `null` when the org no longer exists. A module can call it unconditionally; anything constructing a `ModuleInitContext` (module test fakes) must provide it.
 - **BREAKING** — `meContextSchema` (`@appstrate/core/me-context`) requires `source_kind` (`remote` | `local` | `none`) on each `connections[]` and `unauthenticated_integrations[]` entry, so it refuses the context of an instance that predates it: the integration's `source.kind`, which says how its tools are reached (a remote server's outside a run through the credential proxy's typed tool routes, a local one's from a run only).
 - **BREAKING** — `AGENT_RESOURCES_META_KEY`, `AgentResourceHints` and `getAgentResourceHints` are removed from `@appstrate/core/validation`, and `agentManifestSchema` no longer validates `_meta["dev.appstrate/resources"]`. An agent manifest carries no memory or CPU request: a platform sizes a run from its own configuration. A manifest that still holds the key validates, like any other `_meta` entry the schema does not read.
 - **BREAKING** — `@appstrate/core/chat-message` refuses a user message whose `metadata.appstrate` is anything but `{ resume }`.

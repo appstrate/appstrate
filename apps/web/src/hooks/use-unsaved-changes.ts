@@ -25,7 +25,7 @@ export const EditorPlaceContext = createContext<EditorPlace>(() => "");
 
 interface Guard {
   id: symbol;
-  /** The location the form renders at (under an overlay, the page beneath it). */
+  /** The location the form renders at. */
   path: string;
   place: EditorPlace;
   dirty: boolean;

@@ -1,45 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useTranslation } from "react-i18next";
-import { useUrlModal } from "../../hooks/use-url-modal";
+import { agentSchema, skillSchema, integrationSchema } from "@appstrate/core/schemas";
+import { AFPS_SCHEMA_URLS, type PackageType } from "@appstrate/core/validation";
 import { JsonEditor } from "../json-editor";
-import { Modal } from "../modal";
+
+const PACKAGE_SCHEMAS: Record<PackageType, object> = {
+  agent: agentSchema,
+  skill: skillSchema,
+  integration: integrationSchema,
+};
 
 /**
- * The AFPS manifest, edited raw: the escape hatch, not a section.
- *
- * Every form of Package AFPS writes into `manifest.json`, but the manifest also
- * holds fields no form covers. Its raw editor is reached like every other file:
- * `manifest.json` in Explorer › Fichiers, Actions › Modifier, which opens this
- * modal (`?editManifest=1`) over Général. What it applies joins the same draft
- * the forms write, saved by their save bar.
+ * The AFPS manifest, edited raw, in the explorer's modal: `manifest.json` in Fichiers, Actions ›
+ * Modifier, like every other file. Every form of the definition writes into the same manifest, but
+ * it also holds fields no form covers; what is applied joins the explorer's staged edits, saved by
+ * its save bar.
  */
-export function ManifestEditEntry({
+export function ManifestFileEditor({
+  type,
   value,
-  schema,
   onApply,
 }: {
+  type: PackageType;
   value: Record<string, unknown>;
-  schema?: { uri: string; schema: object };
   onApply: (value: Record<string, unknown>) => void;
 }) {
-  const { t } = useTranslation("agents");
-  const editing = useUrlModal("editManifest");
-  if (editing.value === null) return null;
   return (
-    <Modal
-      onClose={editing.close}
-      title={t("editor.editFile", { name: "manifest.json" })}
-      className="sm:max-w-5xl"
-    >
-      <JsonEditor
-        value={value}
-        schema={schema}
-        onApply={(next) => {
-          onApply(next);
-          editing.close();
-        }}
-      />
-    </Modal>
+    <JsonEditor
+      value={value}
+      schema={{ uri: AFPS_SCHEMA_URLS[type], schema: PACKAGE_SCHEMAS[type] }}
+      onApply={onApply}
+    />
   );
 }

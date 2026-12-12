@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { accountPath, addressesOf } from "../../helpers/addresses.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
 test("a resized column survives a language change and resets on double-click", async ({
@@ -9,7 +10,8 @@ test("a resized column survives a language change and resets on double-click", a
   browserCtx,
 }) => {
   await createIntegration(apiClient, `@${browserCtx.org.orgSlug}`, `widths-${Date.now()}`);
-  await page.goto("/integrations?source=local");
+  const integrations = addressesOf(browserCtx.org).studio("integrations?source=local");
+  await page.goto(integrations);
   await page.getByRole("button", { name: "Vue tableau", exact: true }).click();
   const table = page.getByRole("table", { name: "Intégrations de l'organisation", exact: true });
   const head = table.locator('th[data-column="name"]');
@@ -32,7 +34,7 @@ test("a resized column survives a language change and resets on double-click", a
   const width = await savedWidth();
   await expect(head).toHaveCSS("width", `${width}px`);
 
-  await page.goto("/preferences/appearance");
+  await page.goto(accountPath("appearance"));
   await page.getByRole("combobox", { name: "Langue", exact: true }).click();
   const savedLanguage = page.waitForResponse(
     (response) =>
@@ -41,7 +43,7 @@ test("a resized column survives a language change and resets on double-click", a
   );
   await page.getByRole("option", { name: "English", exact: true }).click();
   expect((await savedLanguage).status()).toBe(200);
-  await page.goto("/integrations?source=local");
+  await page.goto(integrations);
   const englishHead = page
     .getByRole("table", { name: "Organization integrations", exact: true })
     .locator('th[data-column="name"]');

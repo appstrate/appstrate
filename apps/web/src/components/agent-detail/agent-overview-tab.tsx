@@ -1,30 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChartNoAxesCombined, Database, PlayCircle } from "lucide-react";
+import { ChartNoAxesCombined, Database, FileText, PlayCircle } from "lucide-react";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { useSchedules } from "../../hooks/use-schedules";
 import {
   useAgentLatestRunAcross,
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
 import { latestMemoryDate } from "../../lib/agent-overview";
-import { runDetailPath } from "../../lib/package-paths";
+import { packageRest, runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
-import { agentSettingsHref } from "../../lib/settings-section-href";
+import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
+import { RoleLimitNotice } from "../role-limit-notice";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
+
+/** What the sheet asks of the role: the catalogue's floor. */
+const SHEET_READ = ["spaces:read"];
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
 function QueryValue({
@@ -47,23 +52,97 @@ function QueryValue({
 export function AgentOverviewTab({
   packageId,
   detail,
-  isHistorical,
 }: {
   packageId: string;
   detail: AgentDetail;
-  isHistorical: boolean;
 }) {
-  const { t } = useTranslation("agents");
-  if (isHistorical) {
-    return (
-      <div className="p-3">
-        <p className="text-muted-foreground rounded-lg border p-4 text-sm">
-          {t("detail.overview.historicalUnavailable")}
-        </p>
-      </div>
-    );
-  }
-  return <OperationalSummary packageId={packageId} detail={detail} />;
+  return (
+    <div className="flex flex-col gap-8">
+      <AgentDefinitionCard packageId={packageId} detail={detail} />
+      <OperationalSummary packageId={packageId} detail={detail} />
+    </div>
+  );
+}
+
+/**
+ * What the agent is, read-only: its description and what it uses. It is edited on its sheet, which
+ * the card's header opens (spec §6.1: one place to edit a fact).
+ */
+function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
+  const { t } = useTranslation(["agents", "common"]);
+  const sheet = useSheetPath();
+  const studio = useStudioPath();
+  const { opens, settled } = useSheetOpens();
+  const skills = detail.dependencies.skills ?? [];
+  const integrations = detail.dependencies.integrations;
+  const uses = (
+    label: string,
+    items: readonly { id: string; name?: string }[],
+    type: "skill" | "integration",
+  ) => (
+    <OperationalStat
+      size="sm"
+      label={label}
+      value={
+        items.length === 0 ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {items.map((item) => {
+              // A skill has no Studio page: its sheet, named only to a reader it opens for.
+              const to =
+                type === "skill"
+                  ? opens(item.id)
+                    ? sheet(item.id)
+                    : undefined
+                  : studio(packageRest("integration", item.id));
+              return to ? (
+                <Link key={item.id} to={to} className="text-primary hover:underline">
+                  {item.name || item.id}
+                </Link>
+              ) : (
+                <span key={item.id}>{item.name || item.id}</span>
+              );
+            })}
+          </span>
+        )
+      }
+    />
+  );
+  return (
+    <DetailSectionCard
+      title={t("detail.overview.definition")}
+      icon={FileText}
+      bodyClassName="p-0"
+      headerAction={
+        opens(packageId)
+          ? { label: t("detail.overview.viewPackage"), to: sheet(packageId) }
+          : undefined
+      }
+    >
+      <dl className="divide-y">
+        <OperationalStat
+          size="sm"
+          label={t("detail.overview.description")}
+          value={
+            detail.description || (
+              <span className="text-muted-foreground">{t("detail.overview.noDescription")}</span>
+            )
+          }
+        />
+        {uses(t("common:nav.skills"), skills, "skill")}
+        {uses(t("common:nav.integrations"), integrations, "integration")}
+      </dl>
+      {/* Where the sheet's link would be: what the role refuses, as the Studio page said it. */}
+      {settled && !opens(packageId) && (
+        <div className="border-t p-4">
+          <RoleLimitNotice
+            refusal={{ refusal: "agents:detail.roleLimit.section", needs: SHEET_READ }}
+          />
+        </div>
+      )}
+    </DetailSectionCard>
+  );
 }
 
 /** The live counters, read only where they are shown. */
@@ -72,8 +151,8 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const location = useLocation();
   // The detail counts the space it was read in. In « Tous les espaces » the figures follow the
   // tabs instead: the agent's runs, schedules and memory in every space the reader reaches.
-  const { on: spanning } = useOverviewMode();
-  const workingSpaceId = useCurrentSpaceId();
+  const spanning = useSpansSpaces();
+  const studio = useStudioPath();
   const latest = useAgentLatestRunAcross(packageId, { enabled: spanning });
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
   const latestRun = latest.data?.data[0];
@@ -159,11 +238,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               target={
                 lastRun
                   ? {
-                      to: linkedSpacePath(
-                        runDetailPath(packageId, lastRun.id),
-                        lastRun.spaceId,
-                        workingSpaceId,
-                      ),
+                      to: linkedSpacePath(studio(runRest(packageId, lastRun.id)), lastRun.spaceId),
                     }
                   : undefined
               }
@@ -184,7 +259,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 nextSchedule?.next_run_at
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -222,7 +297,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 activeScheduleCount && activeScheduleCount > 0
-                  ? { to: agentSettingsHref(location.pathname, "schedules") }
+                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
                   : undefined
               }
             />
@@ -293,10 +368,33 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
  * drawn by the very components the loaded panel uses, labels included — only the values wait.
  */
 export function AgentOverviewSkeleton() {
-  const { t } = useTranslation("agents");
-  const { on: spanning } = useOverviewMode();
+  const { t } = useTranslation(["agents", "common"]);
+  const spanning = useSpansSpaces();
   return (
     <div className="flex flex-col gap-8">
+      <DetailSectionCard
+        title={t("detail.overview.definition")}
+        icon={FileText}
+        bodyClassName="p-0"
+      >
+        <dl className="divide-y">
+          <OperationalStat
+            size="sm"
+            label={t("detail.overview.description")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.skills")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.integrations")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+        </dl>
+      </DetailSectionCard>
       <div className="flex flex-col gap-8">
         {/* Drawn out of « Tous les espaces », where the card exists. */}
         {!spanning && <AvailabilityCardSkeleton />}

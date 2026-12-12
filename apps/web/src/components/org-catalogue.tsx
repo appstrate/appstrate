@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
+ * the kinds in the frame's rail and each package's placement per space in the table.
+ *
+ * A SYSTEM package has no `space_packages` row of its own, so the deployment's
+ * default decides "active here" (`isActiveHere`, `services/package-activation.ts`);
+ * an explicit row outvotes it (the sticky opt-out). A system INTEGRATION is the
+ * one kind the library cannot answer for (its offered set is a boot-time env
+ * constant), so only `/api/integrations` is trusted for it.
+ *
+ * A row opens the package's sheet (`/o/<org>/packages/…`), the organization's page of the package,
+ * not a Studio page: a Studio address is in one space, and the catalogue is the organization's.
+ *
+ * It names no space of its own and reads none from the scope the reader last worked in: nothing is
+ * « here » (`useHereSpaceId`), its lists span the reader's spaces, a card's one deed is « Gérer
+ * l'accès… », which decides every space at once, and the table's bulk activation installs into the
+ * space the reader picks (`useCatalogueSpace`), the request naming it.
+ */
+import { useEffect, useRef, useState } from "react";
+import type { LucideIcon } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { cn } from "@appstrate/ui/cn";
+import type { PackageType } from "@appstrate/core/validation";
+import { useHereSpaceId } from "../hooks/use-spans-spaces";
+import { useCatalogueSpace } from "../hooks/use-catalogue-space";
+import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
+import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
+import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
+import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
+import type { CatalogueActs } from "./catalogue-row";
+import { ActivationClosureDialog } from "./catalogue-activation-dialog";
+import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
+import { CATALOGUE_KINDS, catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
+import { useOrg } from "../hooks/use-org";
+import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
+import { fetchAgentActivationDetail, useAgents } from "../hooks/use-packages";
+import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
+import { useIntegrationsById } from "../hooks/use-integrations";
+import { PackageIcon } from "./package-icon";
+import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
+import {
+  useCatalogueLibrary,
+  useSetPackageActive,
+  type LibraryPackageItem,
+} from "../hooks/use-library";
+import { activationGate, catalogueAdd, catalogueRowOpens } from "../lib/catalogue-gates";
+import {
+  cataloguePlacement,
+  detailSpace,
+  placementIn,
+  type CataloguePlacement,
+  type PlacementState,
+} from "../lib/catalogue-placement";
+import { useUrlModalTarget } from "../hooks/use-url-modal";
+import { useListParams } from "../lib/list-params";
+import { INTEGRATION_SOURCES } from "../lib/integration-collection";
+import { IntegrationSourceLabel } from "./integration-source-label";
+import { CollectionTabs } from "./detail-tabs";
+import type { CardItem } from "../lib/package-card-item";
+import { PackageCardSkeleton } from "./package-card";
+import { CatalogueCardAccess } from "./catalogue-card-access";
+import { PackageCollection } from "./package-collection";
+import { usePackageNameColumn } from "./package-columns";
+import { useColumnVisibility } from "../stores/column-visibility-store";
+import type { FilterSpec } from "./list-toolbar";
+import {
+  useCatalogueActionsColumn,
+  useCatalogueSourceColumn,
+  useCatalogueOriginColumn,
+  useCatalogueSpaceColumns,
+  useCatalogueSelectColumn,
+} from "./catalogue-columns";
+import { RailCount } from "./settings/rail-link";
+import { SettingsHeading } from "./settings/settings-heading";
+import { teamSpacePredicate } from "../lib/org-offer-change";
+import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
+import { useSheetPath } from "../hooks/use-scope";
+
+const toCardItem = (pkg: LibraryPackageItem): CardItem => ({
+  id: pkg.id,
+  displayName: pkg.name || pkg.id,
+  description: pkg.description,
+  type: pkg.type,
+  source: pkg.source as CardItem["source"],
+});
+
+/** One activation waiting on the integration question. */
+interface Closure {
+  item: CardItem;
+  spaceId: string;
+  missing: MissingDependency[];
+}
+
+export function OrgCatalogue({
+  org,
+  view,
+  type: active,
+}: {
+  /** The organization's slug, from the address. */
+  org: string;
+  /** Both from the URL, so a link opens exactly one view. */
+  view: CatalogueView;
+  type: PackageType;
+}) {
+  const { t } = useTranslation(["settings", "agents", "common"]);
+  // « Here »: the catalogue claims no space; the « Par espace » map names the space of every state.
+  const spaceId = useHereSpaceId();
+  const into = useCatalogueSpace(active);
+  const { currentOrg } = useOrg();
+  const { data: library, isLoading, error } = useCatalogueLibrary();
+  const activate = useSetPackageActive();
+  const list = useListParams(["state", "origin", "source"]);
+  // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
+  // row opening « Accès »). No toggle.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Every change of the ticked rows goes through here: an emptied selection drops the bulk pick.
+  const select = (next: Set<string>) => {
+    setSelected(next);
+    into.pick(catalogueBulkPick(next, into.picked));
+  };
+  // A tick belongs to one list: another view or kind starts with none.
+  const listKey = `${view}/${active}`;
+  const [selectedIn, setSelectedIn] = useState(listKey);
+  if (selectedIn !== listKey) {
+    setSelectedIn(listKey);
+    select(new Set());
+  }
+
+  const discovering = view === "discover";
+  const layout: "cards" | "table" = discovering ? "cards" : "table";
+  const titleKey = CATALOGUE_KIND_TITLE_KEY[active];
+  const orgName = currentOrg?.name ?? "";
+
+  // Integrations resolve their activation server-side; only their view pays for the request.
+  const integrationsQuery = useIntegrationsById(
+    (library?.packages.integration ?? []).map((item) => item.id),
+    { enabled: active === "integration" },
+  );
+  const { data: integrations } = integrationsQuery;
+  // An integration's logo and source ride on its library row, for every package listed (one
+  // active nowhere included). An agent's identity (icon and colour) is the agent index's, read in
+  // every space reached.
+  const { data: agentsHere, isLoading: agentsHerePending } = useAgents({
+    spanning: true,
+    enabled: active === "agent",
+  });
+  const agentLook = new Map((agentsHere ?? []).map((agent) => [agent.id, agent] as const));
+  const integrationById = new Map((integrations ?? []).map((row) => [row.id, row] as const));
+  // One tile per package; an agent's waits for the read that carries it.
+  const tileOf = (item: LibraryPackageItem, name: string) =>
+    active === "agent" && agentsHerePending ? (
+      <Skeleton className="size-10 rounded-[10px]" />
+    ) : (
+      <PackageIcon
+        type={active}
+        id={item.id}
+        name={name}
+        icon={active === "agent" ? agentLook.get(item.id)?.icon : item.icon}
+        color={agentLook.get(item.id)?.color}
+      />
+    );
+  const librarySpaces = library?.spaces ?? [];
+  // The current space leads (not the server's default-first order): it is the first space
+  // column a reader sees before scrolling sideways.
+  const spaces = [...librarySpaces].sort(
+    (a, b) => Number(b.id === spaceId) - Number(a.id === spaceId),
+  );
+  const { data: reachable } = useSpaces();
+  const isTeamSpace = teamSpacePredicate(reachable);
+  // The map's columns: the team spaces.
+  const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
+  const sheet = useSheetPath();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // An INTEGRATION's "active here" comes from `/api/integrations`: a system one is ON in a
+  // space with no row (`resolveIntegrationActivations`), which the library cannot see.
+  const placementOf = (item: LibraryPackageItem): CataloguePlacement => {
+    const base = cataloguePlacement(item, spaceId);
+    if (active !== "integration") return base;
+    const activeHere = Boolean(integrationById.get(item.id)?.active);
+    if (!activeHere || !spaceId || base.here === "active") return base;
+    return { ...base, here: "active", activeIn: [...base.activeIn, spaceId] };
+  };
+
+  const ofKind: LibraryPackageItem[] = library?.packages[active] ?? [];
+  const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
+  const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
+  const sources = list.values("source", INTEGRATION_SOURCES);
+  const all = ofKind.filter((item) => {
+    if (active === "integration" && sources.length > 0) {
+      if (!item.source_kind || !sources.includes(item.source_kind)) return false;
+    }
+    // Découvrir is the WHOLE catalogue, not the complement of the placed half: otherwise
+    // agents and skills (placed by their home) would empty it.
+    if (discovering) return true;
+    const placement = placementById.get(item.id);
+    return !!placement && !placement.unplaced;
+  });
+  const rowOf = (item: Pick<CardItem, "id">) => ofKind.find((row) => row.id === item.id);
+  /**
+   * The bulk activation switches a row on in `target` only where it is not running there and
+   * `catalogueAdd` says « activate »: a package whose activation asks « Accès » is decided there.
+   */
+  const canActivateIn = (item: Pick<CardItem, "id">, target: string) => {
+    const row = rowOf(item);
+    const placement = placementById.get(item.id);
+    if (!row || !placement || placementIn(placement, target) === "active") return false;
+    return catalogueAdd(row, target) === "activate";
+  };
+  /** A row may be ticked when some space the reader may install into would switch it on. */
+  const canActivate = (item: CardItem) =>
+    into.spaces.some((space) => canActivateIn(item, space.id));
+  const deedsOfRow = useCatalogueDeeds();
+
+  const deedsOf = (item: Pick<CardItem, "id">) => {
+    const row = rowOf(item);
+    return row ? deedsOfRow(row) : undefined;
+  };
+  // Activations waiting on the missing-integrations question; a bulk activation queues several,
+  // asked one at a time.
+  const [closures, setClosures] = useState<Closure[]>([]);
+  const closure = closures[0];
+  const nextClosure = () => setClosures((queue) => queue.slice(1));
+  // « Accès » on the package the URL names, of any kind, when it is the reader's to open: the same
+  // verdict as its menu entry (an access, a switch or the owner to decide).
+  const access = useUrlModalTarget(
+    ACCESS_PARAM,
+    library
+      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(
+          (row) => deedsOfRow(row).audience,
+        )
+      : undefined,
+  );
+  const accessRow = access.target;
+  const openAccess = (packageId: string) => access.open(packageId);
+  const [removing, setRemoving] = useState<RemovalTarget | null>(null);
+  // « Retirer » acts in the current space only (`revokeHere`).
+  const revokeHere = (item: CardItem) => {
+    if (!spaceId) return;
+    setRemoving({
+      packageId: item.id,
+      name: item.displayName,
+      target: spaceId,
+      targetLabel: spaceNameOf(spaceId),
+    });
+  };
+  const acts: CatalogueActs = {
+    access: (item) => openAccess(item.id),
+    revoke: revokeHere,
+  };
+
+  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
+  // changes.
+  const states: PlacementState[] = discovering
+    ? []
+    : list.values("state", ["active", "inactive"] as const);
+  // What the map draws: the team spaces.
+  const inTeams = (ids: string[]) => ids.some(isTeamSpace);
+  const statesIn = (placement: CataloguePlacement): PlacementState[] => {
+    const out: PlacementState[] = [];
+    if (inTeams(placement.activeIn)) out.push("active");
+    if (inTeams(placement.inactiveIn)) out.push("inactive");
+    return out;
+  };
+  const rows = all.filter((item) => {
+    const placement = placementById.get(item.id);
+    if (!placement) return false;
+    if (states.length === 0) return true;
+    return statesIn(placement).some((state) => states.includes(state));
+  });
+  const stateFilter: FilterSpec = {
+    id: "state",
+    label: t("providers.col.state"),
+    values: states,
+    options: [
+      { value: "active", label: t("catalogue.filter.active") },
+      { value: "inactive", label: t("catalogue.filter.inactive") },
+    ],
+    onChange: list.setValues("state"),
+  };
+  const sourceFilter: FilterSpec = {
+    id: "source",
+    label: t("integrations.col.source"),
+    values: sources,
+    options: INTEGRATION_SOURCES.map((source) => ({
+      value: source,
+      label: t(`integrations.source.${source}`),
+    })),
+    onChange: list.setValues("source"),
+  };
+  const offered: CardItem[] = rows.map((item) => {
+    const look = agentLook.get(item.id);
+    const row: CardItem = {
+      ...toCardItem(item),
+      ...(active === "agent" && { identity: { icon: look?.icon, color: look?.color } }),
+      ...(active === "integration" && { logo: item.icon ?? undefined }),
+    };
+    if (layout !== "cards") return row;
+    const placement = placementById.get(item.id);
+    const icon = tileOf(item, row.displayName);
+    // Only the placement in the space on screen: another space's share says nothing here.
+    const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
+    const sourceKind = item.source_kind ?? undefined;
+    const runsSomewhere = !!placement && placement.activeIn.length > 0;
+    const canOpenAudience = deedsOfRow(item).audience;
+    return {
+      ...row,
+      icon,
+      // The deed sits in the footer row, at the card's end as « … » sits at the row's end in the
+      // table: beside the title it took the width the name and the description need. Nothing to
+      // draw, no footer row.
+      actions:
+        runsSomewhere || canOpenAudience ? (
+          <div className="ml-auto flex min-w-0 justify-end">
+            <CatalogueCardAccess
+              active={runsSomewhere}
+              onOpenAudience={canOpenAudience ? () => openAccess(item.id) : undefined}
+            />
+          </div>
+        ) : undefined,
+      meta: (
+        <>
+          <span className="truncate">
+            {item.source === "system" ? t("catalogue.sourceSystem") : orgName}
+          </span>
+          {sourceKind && (
+            <>
+              <span aria-hidden>·</span>
+              <IntegrationSourceLabel source={sourceKind} />
+            </>
+          )}
+          {sharer && (
+            <span className="bg-primary/10 text-primary shrink-0 truncate rounded px-1.5 text-[11px] leading-5 font-medium">
+              {t("catalogue.sheet.sharedBy", { name: sharer })}
+            </span>
+          )}
+        </>
+      ),
+    };
+  });
+
+  const activatable = offered.filter(canActivate).map((item) => item.id);
+  const allSelected = activatable.length > 0 && activatable.every((id) => selected.has(id));
+  const picked = offered.filter((item) => selected.has(item.id));
+  // The picker offers the spaces where part of the selection switches on; the target is the
+  // reader's pick among them (`catalogueBulkTarget`), and only the rows it switches on are counted.
+  const bulkSpaces = into.spaces.filter((space) =>
+    picked.some((item) => canActivateIn(item, space.id)),
+  );
+  const bulkTargetId = catalogueBulkTarget(bulkSpaces, into.picked);
+  const bulkTarget = bulkSpaces.find((space) => space.id === bulkTargetId);
+  const bulkRows = bulkTargetId
+    ? picked.filter((item) => canActivateIn(item, bulkTargetId))
+    : picked;
+  const openSheet = (item: Pick<CardItem, "id">) => navigate(sheet(item.id));
+
+  const { columns: nameColumns, menu: columnMenu } = useColumnVisibility(`catalogue-${active}`, [
+    usePackageNameColumn(),
+  ]);
+  const selectColumn = useCatalogueSelectColumn({
+    selected,
+    allSelected,
+    selectable: canActivate,
+    onToggle: (id) => {
+      const next = new Set(selected);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      select(next);
+    },
+    onToggleAll: () => select(allSelected ? new Set() : new Set(activatable)),
+  });
+  const ownerOf = usePackageOwnerOf();
+  // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
+  const originColumn = useCatalogueOriginColumn(
+    orgName,
+    (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
+  );
+  // Every control that changes where a package runs lands here; the mutation reports success and
+  // failure.
+  const setActive = (item: CardItem, targetSpaceId: string, next: boolean) =>
+    activate.mutate({ spaceId: targetSpaceId, packageId: item.id, active: next });
+
+  // Only an AGENT has a closure the target space must hold: its skills travel with it, its
+  // integrations do not. The manifest is read at click time, from a space that holds the agent.
+  // `true` when switching it on there waits on the question, queued.
+  const askClosure = async (item: CardItem, targetSpaceId: string): Promise<boolean> => {
+    if (item.type !== "agent") return false;
+    const row = library?.packages.agent.find((agent) => agent.id === item.id);
+    const from = row
+      ? detailSpace(cataloguePlacement(row, spaceId), librarySpaces, spaceId)
+      : undefined;
+    if (!from) return false;
+    let declared: { id: string }[];
+    try {
+      const detail = await fetchAgentActivationDetail(item.id, from);
+      declared = detail.dependencies.integrations;
+    } catch {
+      // The question is a courtesy; the run gate is the authority.
+      return false;
+    }
+    const missing = missingIntegrations(
+      declared,
+      library?.packages.integration ?? [],
+      targetSpaceId,
+      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict
+      // alone.
+      (row) => activationGate(row, targetSpaceId, true).allowed,
+    );
+    if (missing.length === 0) return false;
+    setClosures((queue) => [...queue, { item, spaceId: targetSpaceId, missing }]);
+    return true;
+  };
+  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
+    if (next && (await askClosure(item, targetSpaceId))) return;
+    setActive(item, targetSpaceId, next);
+  };
+
+  /** The ticked rows that switch on in the picked space, each asked its closure. */
+  const activatePicked = () => {
+    if (!bulkTargetId) return;
+    for (const item of bulkRows) void onSetActive(item, bulkTargetId, true);
+    select(new Set());
+  };
+
+  const spaceColumns = useCatalogueSpaceColumns({
+    spaces: teamSpaces,
+    currentSpaceId: spaceId,
+    placementOf: (item) => placementById.get(item.id),
+  });
+  const sourceColumn = useCatalogueSourceColumn((item) => rowOf(item)?.source_kind ?? undefined);
+  const actionsColumn = useCatalogueActionsColumn({
+    isPending: activate.isPending,
+    deedsOf,
+    onOpen: openSheet,
+    acts,
+  });
+
+  // The two VIEWS are one set seen two ways, so they sit in the bar with search and
+  // filters; the frame's rail keeps the one axis that IS a partition: the kinds.
+  const views: { id: CatalogueView; label: string }[] = [
+    { id: "discover", label: t("catalogue.viewDiscover") },
+    { id: "spaces", label: t("catalogue.viewSpaces") },
+  ];
+  const viewSwitcher = (
+    <CollectionTabs
+      value={view}
+      label={t("catalogue.viewLabel")}
+      hrefOf={(id) => catalogueListAddress(org, active, id, location.search)}
+      options={views.map(({ id, label }) => ({ value: id, label }))}
+    />
+  );
+  // The kinds are the frame's rail from `md` up (`OrganizationFrame`); below it the rail is not
+  // drawn and they are chips above the list.
+  const kinds = CATALOGUE_KINDS.map((type) => ({
+    type,
+    to: catalogueListAddress(org, type, view, location.search),
+    icon: PACKAGE_TYPE_ICON[type],
+    label: t(CATALOGUE_KIND_TITLE_KEY[type]),
+    count: library?.packages[type]?.length,
+    current: type === active,
+  }));
+  // The current kind's chip in view, on arrival and once the counts land (they widen the chips
+  // before it) — not on every refetch, which would undo the reader's own scroll.
+  const kindChipsRef = useRef<HTMLElement>(null);
+  const countsLoaded = library !== undefined;
+  useEffect(() => {
+    kindChipsRef.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, countsLoaded]);
+  // `-mx-4 px-4` lets the chips scroll out faded under the page's padding.
+  const kindChips = (
+    <nav
+      ref={kindChipsRef}
+      aria-label={t("catalogue.kinds")}
+      className="no-scrollbar scroll-fade-x -mx-4 mb-4 flex min-w-0 scroll-px-4 gap-1.5 overflow-x-auto px-4 md:hidden"
+    >
+      {kinds.map((kind) => (
+        <KindChip key={kind.type} {...kind} />
+      ))}
+    </nav>
+  );
+  return (
+    <>
+      {kindChips}
+      <PackageCollection
+        columnMenu={columnMenu}
+        items={offered}
+        // An agent's tile waits on its own read (`tileOf`): the rows never do.
+        isLoading={isLoading}
+        error={
+          error instanceof Error
+            ? error
+            : active === "integration" && integrationsQuery.error instanceof Error
+              ? integrationsQuery.error
+              : null
+        }
+        holds={active}
+        tableId={`catalogue-${active}`}
+        entity={t(titleKey)}
+        emptyMessage={t(discovering ? "catalogue.emptyDiscover" : "catalogue.emptyPlaced")}
+        emptyHint={t(discovering ? "catalogue.emptyDiscoverHint" : "catalogue.emptyPlacedHint")}
+        emptyIcon={PACKAGE_TYPE_ICON[active]}
+        list={list}
+        view={layout}
+        header={<SettingsHeading className="mb-4" title={t(titleKey)} />}
+        // The library says where a package is placed, not what uses it: an activity filter would
+        // match nothing.
+        activityFilter={false}
+        originLabels={{
+          title: t("catalogue.origin"),
+          local: t("catalogue.sourceOrg", { name: orgName }),
+          system: t("catalogue.sourceSystem"),
+        }}
+        extraFilters={[
+          ...(discovering ? [] : [stateFilter]),
+          ...(active === "integration" ? [sourceFilter] : []),
+        ]}
+        // A package this space has not activated cannot be run from here.
+        cardRun={false}
+        cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} action />}
+        columns={[
+          // No row any space of the reader's would switch on: no tick, no « tout cocher ».
+          ...(activatable.length > 0 ? [selectColumn] : []),
+          ...nameColumns,
+          originColumn,
+          ...(active === "integration" ? [sourceColumn] : []),
+          ...spaceColumns,
+          actionsColumn,
+        ]}
+        // A row leads to its sheet (a link: a new tab, a copied address); on the spaces map the
+        // access holder's row opens « Accès » instead, a dialog over the page.
+        rowHref={(item) =>
+          catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "sheet"
+            ? sheet(item.id)
+            : undefined
+        }
+        rowAction={(item) => openAccess(item.id)}
+        actions={
+          <>
+            {viewSwitcher}
+            {layout === "table" && picked.length > 0 ? (
+              <CatalogueBulkActivate
+                count={bulkRows.length}
+                spaces={bulkSpaces}
+                target={bulkTarget}
+                onPick={into.pick}
+                pending={activate.isPending}
+                onActivate={activatePicked}
+              />
+            ) : null}
+          </>
+        }
+      />
+      {closure && (
+        <ActivationClosureDialog
+          packageName={closure.item.displayName}
+          spaceName={spaceNameOf(closure.spaceId)}
+          missing={closure.missing}
+          isPending={activate.isPending}
+          onClose={nextClosure}
+          onAgentOnly={() => {
+            setActive(closure.item, closure.spaceId, true);
+            nextClosure();
+          }}
+          onActivateAll={async () => {
+            nextClosure();
+            // Judge the agent after every requested integration has settled, including refusals.
+            await Promise.allSettled(
+              closure.missing.map((entry) =>
+                activate.mutateAsync({
+                  spaceId: closure.spaceId,
+                  packageId: entry.id,
+                  active: true,
+                }),
+              ),
+            );
+            setActive(closure.item, closure.spaceId, true);
+          }}
+        />
+      )}
+
+      <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
+      {accessRow && (
+        <PackageAudienceDialog
+          item={accessRow}
+          beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
+          onClose={access.close}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * One of the catalogue's kinds on a phone, a link like the rail's row it stands for. The pill is
+ * drawn at the view switcher's height (32 px) inside a 44 px touch target.
+ */
+function KindChip({
+  to,
+  icon: Icon,
+  label,
+  current,
+  count,
+}: {
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  current: boolean;
+  count?: number;
+}) {
+  return (
+    <Link
+      to={to}
+      aria-current={current ? "page" : undefined}
+      className="group flex h-11 shrink-0 items-center focus-visible:outline-none"
+    >
+      <span
+        className={cn(
+          "group-focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors group-focus-visible:ring-2",
+          current
+            ? "bg-primary text-primary-foreground border-primary font-medium"
+            : "text-muted-foreground group-hover:bg-accent group-hover:text-foreground",
+        )}
+      >
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        {label}
+        {count !== undefined && (
+          <RailCount
+            count={count}
+            className={cn(current && "bg-primary-foreground/20 text-primary-foreground")}
+          />
+        )}
+      </span>
+    </Link>
+  );
+}

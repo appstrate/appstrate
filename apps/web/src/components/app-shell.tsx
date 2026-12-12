@@ -19,13 +19,10 @@ import { SidebarTips } from "@/components/sidebar-tips";
 import { useUnreadRunCount } from "@/hooks/use-run-reads";
 import { useUnreadCount } from "@/hooks/use-notifications";
 import { usePendingInvitationCount } from "@/hooks/use-invitations";
-import { useOverlayPath } from "@/lib/modal-route";
+import { useAddress, useOrgPath } from "@/hooks/use-scope";
 import { useCanReach, useReachReady } from "@/hooks/use-can-reach";
-import { useOverviewMode } from "@/hooks/use-overview-mode";
-import { catalogueHref } from "@/lib/catalogue-link";
-import { overlayIntent, preloadOverlaysWhenIdle } from "@/lib/overlay-chunks";
-import { isUnder, SETTINGS_INDEX } from "@/lib/route-access";
-import { settingsSurfaceFromPath } from "@/lib/settings-surface";
+import { useSpansSpaces } from "@/hooks/use-spans-spaces";
+import { isUnder } from "@/lib/route-access";
 import { keepsDrawerOpen } from "@/lib/drawer-navigation";
 import { KEYBOARD_VIEWPORT_CLASS } from "@appstrate/ui/use-keyboard-viewport";
 import { cn } from "@appstrate/ui/cn";
@@ -51,17 +48,14 @@ import {
 /** The sidebar's frame, which its resize handle controls. */
 const APP_SIDEBAR_ID = "app-sidebar";
 
-/** Where the sidebar's settings entry lands: the organization scope's index. */
-const SETTINGS_ENTRY = SETTINGS_INDEX.organization;
-
 // The chat's list ships with the chat module's UI, out of the entry chunk; it
 // loads INSIDE the frame, so the frame never blanks while it does.
 const ChatSidebar = lazy(() =>
   import("../modules/chat/chat-sidebar").then((m) => ({ default: m.ChatSidebar })),
 );
 
-/** A footer entry opening an overlay; on screen already, it is a plain current-page marker. */
-function OverlayEntry({
+/** A footer entry: a link to a page of the Organization frame; on it already, a current-page marker. */
+function FooterEntry({
   to,
   active,
   icon: Icon,
@@ -76,7 +70,7 @@ function OverlayEntry({
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
-        render={active ? <span aria-current="page" /> : <Link to={to} {...overlayIntent(to)} />}
+        render={active ? <span aria-current="page" /> : <Link to={to} />}
       >
         <Icon />
         <span>{label}</span>
@@ -103,19 +97,13 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
   // space, so « Tous les espaces » opens it as it is: its add menu picks the space per package.
   const canReach = useCanReach();
   const ready = useReachReady();
-  const overlayPath = useOverlayPath() ?? "";
-  // Preferences is its own dialog: the Settings entry is not the one open there.
-  const settingsActive = settingsSurfaceFromPath(overlayPath) === "settings";
-  const catalogueActive = isUnder(overlayPath, "/catalogue");
-  const catalogueReachable = canReach("/catalogue");
-  // Always on screen, so their overlays' code is fetched ahead of any click (`lib/overlay-chunks.ts`).
-  useEffect(
-    () =>
-      preloadOverlaysWhenIdle(
-        catalogueReachable ? [SETTINGS_ENTRY, "/catalogue"] : [SETTINGS_ENTRY],
-      ),
-    [catalogueReachable],
-  );
+  const address = useAddress();
+  const orgPath = useOrgPath();
+  const inOrgFrame = address.frame === "organization";
+  // « Moi ici » belongs to the settings entry's frame, not to a page of its own.
+  const settingsActive = inOrgFrame && isUnder(address.rest, "settings");
+  const catalogueActive = inOrgFrame && isUnder(address.rest, "catalogue");
+  const catalogueReachable = canReach("/o/:org/catalogue");
 
   return (
     <Sidebar id={APP_SIDEBAR_ID} className={KEYBOARD_VIEWPORT_CLASS}>
@@ -157,7 +145,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
             !ready ? (
               <ChatSidebarSkeleton />
             ) : (
-              canReach("/chat") && (
+              canReach("/o/:org/s/:space/chat") && (
                 <Suspense fallback={<ChatSidebarSkeleton />}>
                   <ChatSidebar />
                 </Suspense>
@@ -174,16 +162,16 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
           {/* Desktop only: a phone's drawer keeps its whole height for the navigation. */}
           {!isMobile && <SidebarTips />}
           <SidebarMenu className="px-2 pb-2" hidden={!catalogueReachable}>
-            <OverlayEntry
-              to={catalogueHref("agent")}
+            <FooterEntry
+              to={orgPath("catalogue/agent")}
               active={catalogueActive}
               icon={LibraryBig}
               label={t("nav.catalogue")}
             />
           </SidebarMenu>
           <SidebarMenu className="px-2 pb-2">
-            <OverlayEntry
-              to={SETTINGS_ENTRY}
+            <FooterEntry
+              to={orgPath("settings")}
               active={settingsActive}
               icon={Settings}
               label={t("nav.settings")}
@@ -257,10 +245,10 @@ function SidebarOpener({ className }: { className?: string }) {
   const { toggleSidebar, isMobile, openMobile, state } = useSidebar();
   const { names } = useContextNames();
   // The Runs entry's own count (`NavOrg`): the working space's, or every reached space's.
-  const { on: overview } = useOverviewMode();
-  const unreadRuns = useUnreadRunCount({ spanning: overview });
+  const spanning = useSpansSpaces();
+  const unreadRuns = useUnreadRunCount({ spanning });
   // The bell's own count (`NotificationBell`), only where the drawer holds the bell.
-  const { data: notificationCount } = useUnreadCount({ spanning: overview });
+  const { data: notificationCount } = useUnreadCount({ spanning });
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
   // The switcher's own count (`OrgSwitcher`), the sidebar's head.
   const pendingInvitations = usePendingInvitationCount();

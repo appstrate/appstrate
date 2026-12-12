@@ -922,6 +922,7 @@ describe("billing sweep — quota warning email", () => {
         sentEmails.push({ to, subject });
       },
       getRecipients: async () => ["billing@test.com"],
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });

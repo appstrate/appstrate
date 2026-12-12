@@ -17,8 +17,8 @@ const fresh: SidebarTipFacts = {
   canBrowseCatalogue: true,
 };
 
-const tips = (facts: Partial<SidebarTipFacts>, dismissed: string[] = [], here = ["/"]) =>
-  sidebarTips({ ...fresh, ...facts }, dismissed, here);
+const tips = (facts: Partial<SidebarTipFacts>, dismissed: string[] = []) =>
+  sidebarTips({ ...fresh, ...facts }, dismissed);
 
 describe("sidebarTips", () => {
   it("lists a new organization's steps in the order it meets them, the catalogue last", () => {
@@ -73,13 +73,6 @@ describe("sidebarTips", () => {
 
   it("keeps a dismissed card away", () => {
     expect(tips({}, ["connect", "catalogue"])).toEqual(["chat", "invite"]);
-  });
-
-  it("hides the card of the page on screen, an overlay included", () => {
-    expect(tips({}, [], ["/integrations"])).not.toContain("connect");
-    expect(tips({}, [], ["/integrations/@acme/gmail"])).not.toContain("connect");
-    expect(tips({}, [], ["/", "/catalogue/skill"])).not.toContain("catalogue");
-    expect(tips({}, [], ["/", "/org-settings/members"])).not.toContain("invite");
   });
 });
 

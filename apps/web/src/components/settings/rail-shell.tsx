@@ -1,33 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Header and titled group shared by the settings and catalogue rails: they must stay pixel-identical. */
+/** The titled group of the frames' rails and of the phone's list of sections. */
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 
 /**
- * The height of a panel's top bars: the rail's header (`RailHeader`) and the content pane's band
- * line up across the two panes, at rest and stuck, whatever the band holds (a title, a back
- * button, the catalogue's chips). Fixed rather than grown from its content so a taller control
- * cannot push one bar past the other; the dialog's close control (`OverlayFrame`, 44 px at
- * `top-1.5`) sits centred in it. A border is drawn inside the height (`border-box`).
+ * The height of a frame's top bars: the rail's header and the page's phone bar line up whatever
+ * they hold (a way back, a title). Fixed rather than grown from its content so a taller control
+ * cannot push one bar past the other; a border is drawn inside the height (`border-box`).
  */
-export const PANEL_BAR_HEIGHT = "h-14";
+export const FRAME_BAR_HEIGHT = "h-14";
 
-export function RailHeader({ icon: Icon, title }: { icon: LucideIcon; title: string }) {
-  return (
-    <div
-      className={cn(
-        "border-sidebar-border flex shrink-0 items-center gap-2 border-b pr-1.5 pl-4 text-sm font-semibold",
-        // Level with the content pane's band.
-        PANEL_BAR_HEIGHT,
-      )}
-    >
-      <Icon className="text-muted-foreground size-4" />
-      {title}
-    </div>
-  );
-}
+/** The rail of a full-page frame, beside the page from `md` up; below it the rail is a page (the list of sections). */
+export const FRAME_RAIL_CLASS =
+  "bg-sidebar border-sidebar-border hidden w-56 shrink-0 flex-col overflow-y-auto border-r md:flex";
+
+/** A settings page's column: a form reads badly at the width of a table, a table badly at a form's. */
+export const SETTINGS_PAGE_WIDTH = "mx-auto w-full max-w-5xl";
 
 export function RailGroup({
   title,

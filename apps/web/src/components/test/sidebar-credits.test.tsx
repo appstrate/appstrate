@@ -5,12 +5,11 @@
  * module loaded and `billing:read` granted. Anywhere else it is not drawn.
  */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../api/client.ts";
 import { SidebarCredits } from "../sidebar-credits.tsx";
-import { orgStore } from "../../stores/org-store.ts";
-import { render } from "../../test/render.tsx";
+import { renderInSpace } from "../../test/space-context.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -47,21 +46,20 @@ function gauge(permissions: string[]): string {
     permissions,
     createdAt: "2026-09-05T00:00:00Z",
   };
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
   queryClient.setQueryData(["orgs"], [org]);
   queryClient.setQueryData(
     $api.queryOptions("get", "/api/billing", { params: { header: { "X-Org-Id": ORG_ID } } })
       .queryKey,
     account,
   );
-  try {
-    return render(<SidebarCredits />, { queryClient });
-  } finally {
-    snapshot.mockRestore();
-  }
+  // No acting space: the organization's grants decide.
+  return renderInSpace(<SidebarCredits />, {
+    queryClient,
+    overview: true,
+    readSpace: false,
+    spaceId: null,
+    orgId: ORG_ID,
+  });
 }
 
 describe("the sidebar credit gauge", () => {
@@ -72,7 +70,7 @@ describe("the sidebar credit gauge", () => {
   it("shows the credits used against the quota, linking to billing", () => {
     appConfig.features.billing = true;
     const html = gauge(["billing:read"]);
-    expect(html).toContain('href="/org-settings/billing"');
+    expect(html).toContain('href="/o/acme/settings/billing"');
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="42"');
     expect(html).toContain("Crédits");

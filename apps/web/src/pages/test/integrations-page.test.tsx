@@ -5,7 +5,7 @@
  * to the space library, and a page menu only for a caller with a deed in it.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import type { IntegrationIndexItem } from "@appstrate/shared-types";
@@ -18,7 +18,6 @@ installFakeStorage({
 });
 
 const { IntegrationsPage } = await import("../integrations-page.tsx");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api } = await import("../../api/client.ts");
 const { render } = await import("../../test/render.tsx");
 const i18nModule = await import("../../i18n.ts");
@@ -63,7 +62,7 @@ function integration(
 function page(
   permissions: string[],
   integrations: IntegrationIndexItem[],
-  { url = "/integrations", connectionsLoaded = false } = {},
+  { search = "", connectionsLoaded = false } = {},
 ): string {
   const qc = new QueryClient();
   // No org is selected here: every scoped query is disabled and serves the cache as seeded.
@@ -108,15 +107,11 @@ function page(
   }
   // The index of this space, as the server answers it: the active set only.
   qc.setQueryData(packageKeys.list("integrations", null, SPACE_ID), integrations);
-  const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
+  // The address names the space; its organization is none the reader belongs to, as above.
+  return render(<IntegrationsPage />, {
+    queryClient: qc,
+    initialEntries: [`/o/acme/s/${SPACE_ID}/integrations${search}`],
   });
-  try {
-    return render(<IntegrationsPage />, { queryClient: qc, initialEntries: [url] });
-  } finally {
-    snapshot.mockRestore();
-  }
 }
 
 const READER = ["spaces:read", "integrations:read"];
@@ -141,11 +136,11 @@ describe("the integration index", () => {
   });
 
   it("filters on the source param", () => {
-    const html = page(READER, three, { url: "/integrations?source=none,local" });
+    const html = page(READER, three, { search: "?source=none,local" });
     expect(html).not.toContain("Zéphyr");
     expect(html).toContain("Boréal");
     expect(html).toContain("Kestrel");
-    const one = page(READER, three, { url: "/integrations?source=remote" });
+    const one = page(READER, three, { search: "?source=remote" });
     expect(one).toContain("Zéphyr");
     expect(one).not.toContain("Boréal");
     expect(one).not.toContain("Kestrel");
@@ -153,7 +148,7 @@ describe("the integration index", () => {
 
   it("links each row and does not invent a connection count while it is unknown", () => {
     const html = page(READER, [integration("@acme/remote", "Zéphyr")]);
-    expect(html).toContain('href="/integrations/@acme/remote"');
+    expect(html).toContain(`href="/o/acme/s/${SPACE_ID}/integrations/@acme/remote"`);
     expect(html).not.toContain("0 connexion");
   });
 
@@ -170,7 +165,7 @@ describe("the integration index", () => {
   it("points at the space library when nothing is active here", () => {
     const html = page(READER, []);
     expect(html).toContain(settingsFr["integrations.empty.space"]);
-    expect(html).toMatch(/href="\/catalogue\/[^"]*integration[^"]*"/);
+    expect(html).toMatch(/href="\/o\/acme\/catalogue\/[^"]*integration[^"]*"/);
   });
 
   it("gives a reader no page menu, and a caller with a deed one", () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The deeds on a catalogue package (`catalogueDeeds`), behind a row's "…" and the sheet's "Actions"
-// menu: where the package goes (its owner, access and activation, in « Accès »), never what it does.
+// The deeds on a catalogue package (`catalogueDeeds`), behind a row's "…": where the package goes
+// (its owner, access and activation, in « Accès »), never what it does.
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
 import { Eye, Share2, X } from "lucide-react";
@@ -23,31 +23,22 @@ interface CatalogueMenuProps {
   acts: CatalogueActs;
 }
 
-/** The items, for whichever trigger holds them. */
-export function CatalogueMenuItems({
+/** The items; the first opens the package's sheet. */
+function CatalogueMenuItems({
   item,
   deeds,
   acts,
   open,
-}: CatalogueMenuProps & {
-  /**
-   * The first item: the sheet from a row, the package's own page from the
-   * sheet — absent when that page is not one the reader can open here.
-   */
-  open?: { label: string; icon: LucideIcon; onSelect: () => void };
-}) {
+}: CatalogueMenuProps & { open: { label: string; icon: LucideIcon; onSelect: () => void } }) {
   const { t } = useTranslation(["settings", "common"]);
-  const OpenIcon = open?.icon;
-  const governs = deeds.audience;
+  const OpenIcon = open.icon;
   return (
     <>
-      {open && OpenIcon && (
-        <DropdownMenuItem onClick={open.onSelect}>
-          <OpenIcon />
-          {open.label}
-        </DropdownMenuItem>
-      )}
-      {open && governs && <DropdownMenuSeparator />}
+      <DropdownMenuItem onClick={open.onSelect}>
+        <OpenIcon />
+        {open.label}
+      </DropdownMenuItem>
+      {deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
         <DropdownMenuItem onClick={() => acts.access(item)}>
           <Share2 />

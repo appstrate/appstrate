@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Per-space authentication settings (workspace settings → Utilisateurs finaux,
- * tab Moyens de connexion),
+ * Per-space authentication settings (space settings → Utilisateurs finaux,
+ * tab Moyens de connexion, `/o/<org>/s/<space>/settings/end-users/sign-in-methods`),
  * driven through the form and read back two ways: what the tab re-seeds itself
  * with after a reload, and what the routes put on the wire.
  *
@@ -21,8 +21,9 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { Locator, Page } from "@playwright/test";
+import { addressesOf } from "../../helpers/addresses.ts";
 
-const AUTH_TAB_PATH = "/workspace-settings/end-users/sign-in-methods";
+const AUTH_TAB_SECTION = "end-users/sign-in-methods";
 const CAMEL_CASE_CARVE_OUT = new Set(["spaceId", "createdAt", "updatedAt"]);
 
 function camelCaseKeys(body: Record<string, unknown>): string[] {
@@ -54,7 +55,7 @@ test.describe("Space authentication settings — UI", () => {
     const spaceId = browserCtx.org.defaultSpaceId;
     const host = `smtp-${Date.now().toString(36)}.example.com`;
 
-    await page.goto(AUTH_TAB_PATH);
+    await page.goto(addressesOf(browserCtx.org).spaceSettings(AUTH_TAB_SECTION, spaceId));
     const smtp = section(page, /^E-mail \(SMTP\)/);
     await expect(smtp.getByText("Non configuré")).toBeVisible();
 
@@ -139,7 +140,7 @@ test.describe("Space authentication settings — UI", () => {
     const clientId = `e2e-${Date.now().toString(36)}.apps.googleusercontent.com`;
     const clientSecret = "e2e-google-client-secret";
 
-    await page.goto(AUTH_TAB_PATH);
+    await page.goto(addressesOf(browserCtx.org).spaceSettings(AUTH_TAB_SECTION, spaceId));
     const google = section(page, /^Google/);
     await expect(google.getByText("Non configuré")).toBeVisible();
 

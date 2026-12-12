@@ -45,20 +45,35 @@ const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-/** The sidebar standing in spc_a, which reads the catalogue when `workingReads`; spc_b does. */
-const sidebar = (overview: boolean, workingReads = false): string =>
-  renderInSpace(
+/**
+ * The sidebar standing in spc_a, which reads the catalogue when `workingReads`; spc_b does. Under
+ * « Tous les espaces » it stands in no space: the organization's grants decide, `orgReads`.
+ */
+const sidebar = (overview: boolean, workingReads = false, orgReads = workingReads): string => {
+  const queryClient = memberSpaceClient([
+    testSpace("spc_a", ["runs:read", "agents:read", ...(workingReads ? ["spaces:read"] : [])]),
+    testSpace("spc_b", ["runs:read", "spaces:read"]),
+  ]);
+  queryClient.setQueryData(
+    ["orgs"],
+    [
+      {
+        id: "org_1",
+        name: "Acme",
+        slug: "acme",
+        role: "member",
+        permissions: orgReads ? ["spaces:read"] : [],
+      },
+    ],
+  );
+  // The sidebar sits in no page space.
+  return renderInSpace(
     <SidebarProvider>
       <AppSidebar product="studio" />
     </SidebarProvider>,
-    {
-      overview,
-      queryClient: memberSpaceClient([
-        testSpace("spc_a", ["runs:read", "agents:read", ...(workingReads ? ["spaces:read"] : [])]),
-        testSpace("spc_b", ["runs:read", "spaces:read"]),
-      ]),
-    },
+    { overview, readSpace: false, queryClient },
   );
+};
 
 /** Whether the Catalogue entry shows: its menu is always drawn, `hidden` when not offered. */
 function catalogueShown(html: string): boolean {
@@ -68,7 +83,7 @@ function catalogueShown(html: string): boolean {
 }
 
 describe("the sidebar in « Tous les espaces »", () => {
-  it("offers the Catalogue where its route opens, in the mode as out of it", () => {
+  it("offers the Catalogue where its route opens, across spaces as in one space", () => {
     for (const overview of [true, false]) {
       expect({ overview, shown: catalogueShown(sidebar(overview, true)) }).toEqual({
         overview,
@@ -81,13 +96,19 @@ describe("the sidebar in « Tous les espaces »", () => {
     }
   });
 
+  it("judges it across spaces by the organization's grants, as the catalogue's own gate does", () => {
+    // The working space reads it, the organization does not: no page space under `all`.
+    expect(catalogueShown(sidebar(true, true, false))).toBe(false);
+    expect(catalogueShown(sidebar(false, true, false))).toBe(true);
+  });
+
   it("links it straight to the catalogue: no space is asked for", () => {
-    expect(sidebar(true, true)).toContain('href="/catalogue/agent"');
+    expect(sidebar(true, true)).toContain('href="/o/acme/catalogue/agent"');
   });
 });
 
 describe("the sidebar of a role without the Studio", () => {
-  it("offers the Catalogue in the chat: an overlay stands over both products", () => {
+  it("offers the Catalogue in the chat: it belongs to the organization, not to a product", () => {
     const html = renderInSpace(
       <SidebarProvider>
         <AppSidebar product="chat" />
@@ -158,5 +179,23 @@ describe("the drawer's footer", () => {
       expect(entry).toBeGreaterThan(-1);
       expect(html.slice(html.lastIndexOf("<ul", entry), entry)).not.toContain("max-md:hidden");
     }
+  });
+});
+
+describe("the space's settings group", () => {
+  const render = (product: "studio" | "chat") =>
+    renderInSpace(
+      <SidebarProvider>
+        <AppSidebar product={product} />
+      </SidebarProvider>,
+      {
+        overview: false,
+        queryClient: memberSpaceClient([testSpace("spc_a", ["runs:read", "space-settings:write"])]),
+      },
+    );
+
+  it("heads its entries in the Studio's sidebar and never in the chat's", () => {
+    expect(render("studio")).toContain("Espace de travail");
+    expect(render("chat")).not.toContain("Espace de travail");
   });
 });

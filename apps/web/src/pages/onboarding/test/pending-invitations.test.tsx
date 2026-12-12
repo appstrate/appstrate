@@ -69,6 +69,7 @@ function page(
       canCreateOrg: account.canCreateOrg ?? true,
     },
     loading: false,
+    signedOutOnPurpose: false,
   });
   try {
     return render(node, { queryClient: qc });

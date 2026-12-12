@@ -286,6 +286,26 @@ describe("billing routes", () => {
       expect(body.url.length).toBeGreaterThan(0);
     });
 
+    it("returns the payer to the organization's billing page by default, else to return_url", async () => {
+      await seedBillingAccount({ orgId, stripeCustomerId: "cus_route_return" });
+
+      for (const returnUrl of [undefined, "/o/acme/s/all/dashboard"]) {
+        resetStripeMock();
+        const res = await app.request("/api/billing/checkout", {
+          method: "POST",
+          headers: { ...headers(), "Content-Type": "application/json" },
+          body: JSON.stringify({ plan_id: "starter", return_url: returnUrl }),
+        });
+        expect(res.status).toBe(200);
+        const session = requests.find(
+          (r) => r.method === "POST" && r.path === "/v1/checkout/sessions",
+        );
+        const expected = `http://localhost:3000${returnUrl ?? "/o/acme/settings/billing"}`;
+        expect(session?.body?.["success_url"]).toBe(expected);
+        expect(session?.body?.["cancel_url"]).toBe(expected);
+      }
+    });
+
     it("returns 400 for invalid planId", async () => {
       await seedBillingAccount({ orgId });
 
@@ -634,6 +654,10 @@ describe("billing routes", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { url: string };
       expect(body.url).toBeString();
+      const session = requests.find(
+        (r) => r.method === "POST" && r.path === "/v1/billing_portal/sessions",
+      );
+      expect(session?.body?.["return_url"]).toBe("http://localhost:3000/o/acme/settings/billing");
     });
 
     it("returns 503 when Stripe fails", async () => {

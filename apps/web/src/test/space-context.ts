@@ -1,53 +1,64 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
+import { ReadSpaceProvider } from "../hooks/read-space.tsx";
 import { QueryClient } from "@tanstack/react-query";
 import { render } from "./render.tsx";
 import { spyOn } from "bun:test";
+import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
+import { orgSlugStore } from "../lib/request-scope.ts";
 import { authStore } from "../stores/auth-store.ts";
-import { orgStore } from "../stores/org-store.ts";
-import { overviewStore } from "../stores/overview-store.ts";
 import { pageSpaceStore } from "../stores/page-space-store.ts";
-import { spaceStore, rememberedSpaceKey } from "../stores/space-store.ts";
+import { scopeMemoryStore } from "../stores/scope-memory-store.ts";
 
-/** Zustand reads its initial snapshots during server rendering. Restore the spies after use. */
+/** The organization every fixture belongs to (`memberSpaceClient`). */
+export const TEST_ORG = { id: "org_1", slug: "acme" } as const;
+
+/**
+ * Renders `node` at a Studio address of the test organization: `/o/acme/s/<space>/<rest>`, the
+ * space being `all` when `overview`, else `spaceId`. Under `all`, `spaceId` is the space the
+ * enclosing page reads in (`ReadSpaceProvider`, as a package's or a resource's page names it) unless
+ * `readSpace: false` (a list or a shell widget, which reads in none), and the acting space (an
+ * action's transient target).
+ * Zustand reads its initial snapshots during server rendering; the spies are restored after use.
+ */
 export function renderInSpace(
   node: ReactElement,
   {
     overview,
     queryClient,
-    initialEntries,
+    rest = "dashboard",
+    search = "",
     pageSpace,
-    orgId = "org_1",
+    orgId = TEST_ORG.id,
     spaceId = "spc_a",
     userId = "u_1",
+    readSpace = true,
   }: {
     queryClient: QueryClient;
-    initialEntries?: string[];
+    /** What follows the space segment. */
+    rest?: StudioRest;
+    search?: string;
     /** The space picked on the page at `pathname` (`usePageSpace`); none by default. */
     pageSpace?: { pathname: string; spaceId: string };
     overview: boolean;
     orgId?: string;
     spaceId?: string | null;
     userId?: string;
+    /** Under `all`, whether `node` sits in a page naming `spaceId` as its read space. */
+    readSpace?: boolean;
   },
 ) {
+  const space = overview || !spaceId ? ALL_SPACES : (spaceId as `spc_${string}`);
   const mocks = [
-    spyOn(orgStore, "getInitialState").mockReturnValue({
-      ...orgStore.getInitialState(),
-      id: orgId,
-    }),
-    spyOn(spaceStore, "getInitialState").mockReturnValue({
-      ...spaceStore.getInitialState(),
-      id: spaceId,
+    spyOn(orgSlugStore, "getInitialState").mockReturnValue({ ids: { [TEST_ORG.slug]: orgId } }),
+    spyOn(scopeMemoryStore, "getInitialState").mockReturnValue({
+      ...scopeMemoryStore.getInitialState(),
+      acting: spaceId ? { [orgId]: spaceId } : {},
     }),
     spyOn(authStore, "getInitialState").mockReturnValue({
       ...authStore.getInitialState(),
       user: { id: userId, email: "u@example.test", emailVerified: true },
-    }),
-    spyOn(overviewStore, "getInitialState").mockReturnValue({
-      ...overviewStore.getInitialState(),
-      chosen: { [rememberedSpaceKey(userId, orgId)]: overview },
     }),
     spyOn(pageSpaceStore, "getInitialState").mockReturnValue({
       ...pageSpaceStore.getInitialState(),
@@ -55,7 +66,14 @@ export function renderInSpace(
     }),
   ];
   try {
-    return render(node, { queryClient, initialEntries });
+    const tree =
+      overview && readSpace && spaceId
+        ? createElement(ReadSpaceProvider, { spaceId, children: node })
+        : node;
+    return render(tree, {
+      queryClient,
+      initialEntries: [`${studioPath({ org: TEST_ORG.slug, space }, rest)}${search}`],
+    });
   } finally {
     for (const mock of mocks) mock.mockRestore();
   }

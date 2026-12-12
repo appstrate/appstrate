@@ -30,7 +30,7 @@ import { SpaceLibraryHint } from "../components/space-library-hint";
 import { CreatePackageModal } from "../components/create-package-modal";
 import { CreationHandoffModal } from "../components/creation-handoff-modal";
 import { useIntegrationDetail } from "../hooks/use-integrations";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 
@@ -61,7 +61,7 @@ export function PackageIndexPage({ type }: { type: IndexType }) {
 
 /** Agents also carry their unread runs. */
 function AgentIndex() {
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: agents, isLoading, error } = useAgents({ spanning });
   const items = agents?.map((agent) => agentCardItem(agent));
   return (
@@ -76,7 +76,7 @@ function AgentIndex() {
 }
 
 function PackageIndex({ type }: { type: Exclude<IndexType, "agent"> }) {
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // What works in THIS space (or, spanning, in each); the rest of the org is one action away.
   const { data: rows, isLoading, error } = usePackageList(type, spanning);
   const items = rows?.map((row) => packageCardItem(row, type));
@@ -122,7 +122,7 @@ function PackageIndexBody({
   const shownItems = narrowed?.rows;
   const words = presentation(type, t);
   const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions(type, words.create);
+    usePackageIndexActions(type, words.create, creating !== null);
   // An id that resolves to nothing (typo, out of reach) is not offered: the draft stays plain.
   const integrationDetail = useIntegrationDetail(
     creation.isOpen ? (creation.integrationId ?? undefined) : undefined,

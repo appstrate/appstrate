@@ -8,7 +8,8 @@ import { buildScopingHeaders } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useCurrentOrgId } from "../../hooks/use-org";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useStudioSpace } from "../../hooks/use-scope";
+import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
 import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
@@ -29,28 +30,24 @@ function useChatGetHeaders() {
 }
 
 /**
- * The space the chat is filtered to: the selected space, none in « Tous les espaces » (the chat holds
- * the mode). `known` once the space listing has answered: before, the mode cannot be told, and a
- * chat page would read the wrong list. `ready` once the filter itself is settled: known, and a
- * space resolved when one is selected.
+ * The space the chat is filtered to: the one its Work address names, none under « Tous les
+ * espaces » (and outside the Work frame). It is also the origin of a new conversation.
  */
-export function useChatFilter(): { spaceId: string | null; known: boolean; ready: boolean } {
-  const { on, known } = useOverviewMode();
-  const currentSpaceId = useCurrentSpaceId();
-  const spaceId = on ? null : currentSpaceId;
-  return { spaceId, known, ready: known && (on || spaceId !== null) };
+export function useChatFilter(): { spaceId: string | null } {
+  const space = useStudioSpace();
+  return { spaceId: space && space !== ALL_SPACES ? space : null };
 }
 
 /**
  * {@link chatTransport} over `getHeaders`, for the filter in force; its identity moves with it.
- * Undefined until the organization and the filter are settled: the chat's queries wait for it.
+ * Undefined until the organization is known: the chat's queries wait for it.
  */
 function useTransportOver(getHeaders: () => Record<string, string>) {
   const orgId = useCurrentOrgId();
-  const { spaceId, ready } = useChatFilter();
+  const { spaceId } = useChatFilter();
   return useMemo(
-    () => (orgId && ready ? chatTransport(getHeaders, orgId, spaceId) : undefined),
-    [getHeaders, orgId, ready, spaceId],
+    () => (orgId ? chatTransport(getHeaders, orgId, spaceId) : undefined),
+    [getHeaders, orgId, spaceId],
   );
 }
 

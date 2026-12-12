@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { notificationRow, type NotificationItem } from "../notification-row";
+import { notificationHref, notificationRow, type NotificationItem } from "../notification-row";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -26,7 +26,10 @@ const REQUESTED = {
 } as NotificationItem;
 
 const row = (canReach: (target: string) => boolean) =>
-  notificationRow(REQUESTED, () => undefined, canReach, i18n.t.bind(i18n));
+  notificationRow(REQUESTED, () => undefined, canReach, i18n.t.bind(i18n), {
+    org: "acme",
+    space: "spc_1",
+  });
 
 describe("notificationRow, connection_requested", () => {
   it("says who asks to connect which integration, the permission set on the second line", () => {
@@ -37,11 +40,32 @@ describe("notificationRow, connection_requested", () => {
 
   it("leads to the integration's page with the connect dialog and the request in the address", () => {
     expect(row(() => true).target).toBe(
-      "/integrations/@acme/notes?connectScopes=google&connectionRequest=6f1c0a52-0000-4000-8000-000000000001#connections",
+      "/o/acme/s/spc_1/integrations/@acme/notes?connectScopes=google&connectionRequest=6f1c0a52-0000-4000-8000-000000000001#connections",
     );
   });
 
   it("leads nowhere when the page is closed to the reader", () => {
     expect(row(() => false).target).toBeNull();
+  });
+});
+
+describe("notificationHref", () => {
+  const failed = { ...REQUESTED, type: "run_failed", spaceId: "spc_2" } as NotificationItem;
+
+  it("opens the failed run's address in the notification's own space", () => {
+    expect(
+      notificationHref(failed, "/o/acme/s/spc_1/agents/@acme/notes/runs/run_1", {
+        org: "acme",
+        space: "spc_1",
+      }),
+    ).toBe("/o/acme/s/spc_2/agents/@acme/notes/runs/run_1");
+  });
+
+  it("keeps a run and a notification page under « Tous les espaces »", () => {
+    const scope = { org: "acme", space: "all" } as const;
+    expect(notificationHref(failed, "/o/acme/s/all/agents/@acme/notes/runs/run_1", scope)).toBe(
+      "/o/acme/s/all/agents/@acme/notes/runs/run_1",
+    );
+    expect(notificationHref(REQUESTED, null, scope)).toBe("/o/acme/s/all/notifications/n1");
   });
 });

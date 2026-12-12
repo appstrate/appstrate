@@ -37,9 +37,11 @@ import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hook
 import { useUpdatePackage } from "../../hooks/use-mutations";
 import { useCreateVersion, type Versioned } from "../../hooks/use-packages";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath } from "../../hooks/use-scope";
+import { spaceHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
@@ -106,6 +108,7 @@ function PublishChoice({
   published: boolean;
 }) {
   const qc = useQueryClient();
+  const studio = useStudioPath();
   const { can } = usePermissions();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -120,6 +123,7 @@ function PublishChoice({
     queryFn: async () => {
       const { data } = await client.POST("/api/integrations/{packageId}/discover", {
         params: { path: { packageId } },
+        ...spaceHeader(spaceId),
         body: {},
       });
       return data!;
@@ -209,7 +213,7 @@ function PublishChoice({
       // Changes held at mount may be files the step cannot see, or an earlier save of its own: the
       // whole draft is published, so the step warns.
       otherDraftChanges={published && unarchivedAtMount}
-      detailPath={packageDetailPath("integration", packageId)}
+      detailPath={studio(packageRest("integration", packageId))}
       version={version}
       onSubmit={() => void submit()}
       pending={update.isPending || publish.isPending || snapshot.isPending}

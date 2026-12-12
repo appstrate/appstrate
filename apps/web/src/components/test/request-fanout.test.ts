@@ -98,13 +98,13 @@ describe("dashboard reuses its own runs", () => {
   });
 
   it("requests only the recent feed and the independent running count", () => {
-    // The rendered overview-mode test checks the scope, status and limit of both keys.
+    // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of both keys.
     expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(2);
   });
 
   it("keeps the table free of queries, and the fetching list exported", () => {
     // The split must not have turned the paginated list into a dead export:
-    // /runs, the agent tab and the schedule detail all rely on it. And the
+    // the runs page, the agent tab and the schedule detail all rely on it. And the
     // table must stay row-taking — the day it fetches for itself, mounting it
     // under a page that already has the rows brings the duplicate query back.
     expect(RUN_LIST).toContain("export function RunList(");
@@ -132,14 +132,7 @@ function agentPageRunQueries({ overview, lastRun }: { overview: boolean; lastRun
     }),
   );
   function Probe() {
-    useAgentActions({
-      packageId: PACKAGE_ID,
-      isHistoricalVersion: false,
-      downloadVersion: "1.0.0",
-      downloadPackage: () => {},
-      downloadBundle: () => {},
-      onCreateVersion: () => {},
-    });
+    useAgentActions(PACKAGE_ID);
     return null;
   }
   renderInSpace(createElement(Probe), { overview, queryClient: qc });
@@ -187,15 +180,14 @@ describe("agent page", () => {
   });
 });
 
-describe("package pages other than an agent's", () => {
-  // The org's models and proxies are shown only by an agent's settings. The
-  // page itself reads neither: the agent settings view and the model alert
-  // (agents only) each read their own.
-  it("do not read the model and proxy lists", () => {
-    const detail = read("../../pages/unified-package-detail.tsx");
+describe("the agent page", () => {
+  // The org's models and proxies are shown only by the agent's Configuration. The page itself
+  // reads neither: the configuration sections and the model alert each read their own.
+  it("does not read the model and proxy lists", () => {
+    const detail = read("../../pages/agent-detail.tsx");
     expect(detail).not.toContain("useProxies(");
     expect(detail).not.toContain("useModels(");
-    expect(detail).toContain('{type === "agent" && <ModelRequiredAlert');
+    expect(detail).toContain("<ModelRequiredAlert");
   });
 });
 

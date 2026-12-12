@@ -13,8 +13,13 @@ import {
   spacePackages,
   user,
 } from "@appstrate/db/schema";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
+import { orgOrSystemFilter, notEphemeralFilter, getPackageIcon } from "../lib/package-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
+import {
+  getIntegrationSourceKind,
+  type IntegrationManifest,
+  type IntegrationSourceKind,
+} from "@appstrate/core/integration";
 import {
   packagePermission,
   spacePackagePermission,
@@ -41,6 +46,7 @@ import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { listOfferedPackageIds, reachesHereFor } from "./package-placement.ts";
 import { isExplicitPlacement } from "./package-org-offers.ts";
 import { reachAccessWire, spaceKind } from "./space-reach.ts";
+import { countDependencyEdges } from "./package-items/crud.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -86,6 +92,10 @@ interface LibraryPackage {
   source: string;
   name: string;
   description: string;
+  /** An integration's logo (its manifest `icon`); `null` for the other types, drawn from their own reads. */
+  icon: string | null;
+  /** An integration's `source.kind`, as its index row says it; `null` for the other types. */
+  source_kind: IntegrationSourceKind | null;
   home_space_id: string | null;
   home_writable: boolean;
   home_deletable: boolean;
@@ -95,6 +105,8 @@ interface LibraryPackage {
   allowed_actions: PackageAccessAction[];
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
+  /** Packages of the whole organization declaring it a dependency, whatever space they sit in: what refuses its deletion. */
+  used_by_agents: number;
   placements: Placement[];
   activation: ActivationCell[];
 }
@@ -234,7 +246,12 @@ async function readPackageLibrary(
     )
     .orderBy(packages.id);
 
-  const offered = await listOfferedPackageIds(orgId, packageIds);
+  const [offered, usedBy] = await Promise.all([
+    listOfferedPackageIds(orgId, packageIds),
+    // Organization-wide, as the deletion it announces is refused; the one-package
+    // projection (`packageAvailabilityIn`) does not serve it.
+    detail ? new Map<string, number>() : countDependencyEdges(orgId),
+  ]);
   const reachSpaceIds = new Set<string>();
   for (const set of readableSpaceIds.values()) for (const id of set) reachSpaceIds.add(id);
   for (const space of visibleSpaces) reachSpaceIds.add(space.id);
@@ -370,8 +387,14 @@ async function readPackageLibrary(
         home.home_shareable,
       ),
       active_by_default: activeByDefault,
+      used_by_agents: usedBy.get(row.id) ?? 0,
       name: typeof m.display_name === "string" ? m.display_name : row.id,
       description: typeof m.description === "string" ? m.description : "",
+      icon: row.type === "integration" ? getPackageIcon(row) : null,
+      source_kind:
+        row.type === "integration"
+          ? (getIntegrationSourceKind(m as IntegrationManifest) ?? "none")
+          : null,
       placements,
       activation,
     });

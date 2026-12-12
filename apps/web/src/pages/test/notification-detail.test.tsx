@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A notification's page in « Tous les espaces »: the bell links a notification of another space
- * with `?enterSpace=`, so the gate waits until that space is entered, never reading it in the
- * hidden working space, and the page then reads it in its own space, as a reload does once the
- * space is remembered. The route keeps the mode.
+ * A notification's page: under « Tous les espaces » it reads in the acting space, never in one it
+ * was not asked in, and with a space in the address it reads there. The route is open under both.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -19,7 +17,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { NotificationDetailPage } = await import("../notification-detail.tsx");
 const { RouteGate } = await import("../../components/route-gate.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { holdsOverview } = await import("../../lib/space-lists.ts");
+const { acceptsScope } = await import("../../lib/route-access.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -39,9 +37,20 @@ const NOTIFICATION = {
   createdAt: "2026-09-10T10:00:00.000Z",
 };
 
-function renderAt(url: string, workingSpaceId: string) {
+const ROUTE = "/o/:org/s/:space/notifications/:id";
+
+/** The page at `space` (`all` or a space), the hidden acting space being `actingSpaceId`. */
+function renderAt(space: "all" | string, actingSpaceId: string) {
   const queryClient = memberSpaceClient(SPACES);
-  // The notification as its own space answers it; the hidden working space would answer 404.
+  // The notification as its own space answers it, and as the organization does: it finds its space.
+  queryClient.setQueryData(
+    [
+      "get",
+      "/api/orgs/{orgId}/notifications/{id}",
+      { params: { path: { orgId: "org_1", id: NOTIFICATION.id } } },
+    ],
+    NOTIFICATION,
+  );
   queryClient.setQueryData(
     [
       "get",
@@ -58,32 +67,38 @@ function renderAt(url: string, workingSpaceId: string) {
   return renderInSpace(
     <Routes>
       <Route
-        path="/notifications/:id"
+        path={ROUTE}
         element={
-          <RouteGate path="/notifications/:id" pending={<p>pending</p>}>
+          <RouteGate path={ROUTE} pending={<p>pending</p>}>
             <NotificationDetailPage />
           </RouteGate>
         }
       />
     </Routes>,
-    { overview: true, spaceId: workingSpaceId, queryClient, initialEntries: [url] },
+    {
+      overview: space === "all",
+      // The page names its read space itself, from the notification.
+      readSpace: false,
+      spaceId: space === "all" ? actingSpaceId : space,
+      queryClient,
+      rest: `notifications/${NOTIFICATION.id}`,
+    },
   );
 }
 
-describe("a notification of another space, in « Tous les espaces »", () => {
-  it("keeps the mode on its page", () => {
-    expect(holdsOverview("/notifications/:id")).toBe(true);
+describe("a notification's page", () => {
+  it("opens under « Tous les espaces » and in a single space", () => {
+    expect(acceptsScope(ROUTE, "all")).toBe(true);
+    expect(acceptsScope(ROUTE, "spc_b")).toBe(true);
   });
 
-  it("waits for its space to be entered, never reading it in the hidden working space", () => {
-    const html = renderAt(`/notifications/${NOTIFICATION.id}?enterSpace=spc_b`, "spc_a");
-    expect(html).toContain("pending");
-    expect(html).not.toContain("Fini.");
+  it("reads it through the organization under « Tous les espaces », whatever the acting space", () => {
+    expect(renderAt("all", "spc_a")).toContain("Fini.");
+    expect(renderAt("all", "spc_b")).toContain("Fini.");
   });
 
-  it("reads it in its own space once entered, as a reload does", () => {
-    const html = renderAt(`/notifications/${NOTIFICATION.id}`, "spc_b");
+  it("reads it in the space its address names, as a reload does", () => {
     // The message body: the page read the notification (the bar renders in the shell's slot).
-    expect(html).toContain("Fini.");
+    expect(renderAt("spc_b", "spc_a")).toContain("Fini.");
   });
 });

@@ -104,13 +104,14 @@ test.afterAll(async () => {
  */
 async function openCustomEndpointList(
   page: Page,
+  orgSlug: string,
   {
     baseUrl = `${mockOrigin}/v1`,
     apiKey = GOOD_KEY,
     apiType = OPENAI_TYPE,
   }: { baseUrl?: string; apiKey?: string; apiType?: string } = {},
 ): Promise<Locator> {
-  await addConfiguration(page, CUSTOM_ENDPOINT, { apiType, baseUrl });
+  await addConfiguration(page, orgSlug, CUSTOM_ENDPOINT, { apiType, baseUrl });
   const dialog = await connectWithKey(page, apiKey);
   // Past the loading skeleton, or the absent key field proves nothing.
   await expectListLoaded(dialog);
@@ -119,8 +120,8 @@ async function openCustomEndpointList(
 }
 
 /** Open a seeded configuration's row, then its model list. */
-async function openSavedList(page: Page, label: string): Promise<Locator> {
-  const row = await openConfigRow(page, label);
+async function openSavedList(page: Page, orgSlug: string, label: string): Promise<Locator> {
+  const row = await openConfigRow(page, orgSlug, label);
   await row.getByRole("button", { name: "Choisir les modèles" }).click();
   const dialog = modelChoiceDialog(page);
   await expect(dialog).toBeVisible();
@@ -171,8 +172,9 @@ test.describe("Custom endpoint model — UI", () => {
   test("connects the key, discovers an OpenAI-shaped endpoint's models with it, saves them all in one batch", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
-    const dialog = await openCustomEndpointList(page);
+    const dialog = await openCustomEndpointList(page, browserCtx.org.orgSlug);
 
     await detect(dialog, 2);
     // Everything detected starts ticked.
@@ -202,8 +204,11 @@ test.describe("Custom endpoint model — UI", () => {
   test("keeps the dialog open on a refused batch, then saves the rest once the refused model is unchecked", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
-    const dialog = await openCustomEndpointList(page, { baseUrl: `${mockOrigin}${SPLIT_PATH}` });
+    const dialog = await openCustomEndpointList(page, browserCtx.org.orgSlug, {
+      baseUrl: `${mockOrigin}${SPLIT_PATH}`,
+    });
     await detect(dialog, 2);
 
     // Phase 1: the batch is one `POST /api/models/apply`, atomic. While it is in flight the list
@@ -251,7 +256,11 @@ test.describe("Custom endpoint model — UI", () => {
     expect(models.find((m) => m.modelId === REFUSED_MODEL)).toBeUndefined();
   });
 
-  test("detects through the configuration's saved key", async ({ authedPage: page, apiClient }) => {
+  test("detects through the configuration's saved key", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
     // Seeded over the API rather than by running the flow: what this test
     // covers is the configuration's own model list, not its creation.
     const { configId, label } = await seedGateway(apiClient, {
@@ -259,7 +268,7 @@ test.describe("Custom endpoint model — UI", () => {
       apiKey: GOOD_KEY,
     });
 
-    const dialog = await openSavedList(page, label);
+    const dialog = await openSavedList(page, browserCtx.org.orgSlug, label);
     await detect(dialog, 2);
     // A saved configuration lists what is already its own ticked; nothing else is.
     await expect(modelRow(dialog, SERVED_MODEL)).not.toBeChecked();
@@ -271,8 +280,10 @@ test.describe("Custom endpoint model — UI", () => {
     expect(created).toMatchObject({ config_id: configId, base_url: `${mockOrigin}/v1` });
   });
 
-  test("reports a key the endpoint rejects", async ({ authedPage: page }) => {
-    const dialog = await openCustomEndpointList(page, { apiKey: "e2e-wrong-key" });
+  test("reports a key the endpoint rejects", async ({ authedPage: page, browserCtx }) => {
+    const dialog = await openCustomEndpointList(page, browserCtx.org.orgSlug, {
+      apiKey: "e2e-wrong-key",
+    });
 
     await dialog.getByRole("button", { name: "Détecter les modèles" }).click();
     await expect(dialog.getByText("Clé refusée par le endpoint.")).toBeVisible();
@@ -281,8 +292,9 @@ test.describe("Custom endpoint model — UI", () => {
   test("left unconnected, detects with a key typed for the one request", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
-    await addConfiguration(page, CUSTOM_ENDPOINT, {
+    await addConfiguration(page, browserCtx.org.orgSlug, CUSTOM_ENDPOINT, {
       apiType: OPENAI_TYPE,
       baseUrl: `${mockOrigin}/v1`,
     });
@@ -307,8 +319,9 @@ test.describe("Custom endpoint model — UI", () => {
   test("saves a manually typed model id and lets the server name the row", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
-    const dialog = await openCustomEndpointList(page);
+    const dialog = await openCustomEndpointList(page, browserCtx.org.orgSlug);
 
     await addTypedModel(dialog, "llama3", { contextWindow: "32768", image: true });
     await expect(modelRow(dialog, "llama3")).toBeChecked();
@@ -327,13 +340,14 @@ test.describe("Custom endpoint model — UI", () => {
   test("adds a typed model id to a saved configuration", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { configId, label } = await seedGateway(apiClient, {
       baseUrl: `${mockOrigin}/v1`,
       apiKey: GOOD_KEY,
     });
 
-    const dialog = await openSavedList(page, label);
+    const dialog = await openSavedList(page, browserCtx.org.orgSlug, label);
     await addTypedModel(dialog, "mistral-local");
     await dialog.getByRole("button", { name: SAVE, exact: true }).click();
 
@@ -345,9 +359,10 @@ test.describe("Custom endpoint model — UI", () => {
   test("discovers an Anthropic-shaped endpoint's models", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     // No `/v1`: the platform appends `/v1/models` for this shape.
-    const dialog = await openCustomEndpointList(page, {
+    const dialog = await openCustomEndpointList(page, browserCtx.org.orgSlug, {
       baseUrl: mockOrigin,
       apiKey: GOOD_KEY,
       apiType: ANTHROPIC_TYPE,

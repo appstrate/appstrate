@@ -19,6 +19,7 @@ import { RunLaunchRecovery } from "../components/run-launch-recovery";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
+import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
 import { useMarkRunRead } from "../hooks/use-run-reads";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
@@ -26,6 +27,7 @@ import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { isPublishedFileLogEvent } from "../lib/files";
 import { searchOf } from "../lib/url-search";
+import { spaceHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import {
@@ -50,6 +52,8 @@ import type { JournalOverviewFilter } from "../components/log-viewer";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
+import { useStudioPath } from "../hooks/use-scope";
+import { packageRest } from "../lib/addresses";
 
 /** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
 type RunLogEntry = components["schemas"]["RunLog"];
@@ -57,15 +61,23 @@ type RunLogEntry = components["schemas"]["RunLog"];
 const RUN_DETAIL_TABS = ["overview", "journal", "results"] as const;
 type RunDetailTab = (typeof RUN_DETAIL_TABS)[number];
 
-/** One body per run: a re-run leaves for another run, and the form it came from must not follow it. */
+/**
+ * One body per run: a re-run leaves for another run, and the form it came from must not follow it.
+ * Its logs, memory and actions are read in the run's own space (`ResourceReadSpace`).
+ */
 export function RunDetailPage() {
-  const { runId } = useParams<{ runId: string }>();
-  return <RunDetailBody key={runId} />;
+  const { runId = "" } = useParams<{ runId: string }>();
+  return (
+    <ResourceReadSpace key={runId} kind="run" id={runId} pending={<RunDetailSkeleton />}>
+      <RunDetailBody />
+    </ResourceReadSpace>
+  );
 }
 
 function RunDetailBody() {
   const { t } = useTranslation(["agents", "common"]);
   const listCrumb = usePackageListCrumb("agent");
+  const studio = useStudioPath();
   const { scope, name, runId } = useParams<{ scope: string; name: string; runId: string }>();
   const packageId = `${scope}/${name}`;
   // Skip the agent detail fetch for inline shadow packages — the shadow is
@@ -104,7 +116,7 @@ function RunDetailBody() {
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
-  // `useGlobalRunSync` (mounted in MainLayout) patches `run.status` directly
+  // `useGlobalRunSync` (mounted in the Work frame) patches `run.status` directly
   // into the React Query cache from the LISTEN/NOTIFY stream, so reading
   // `run?.status` is sufficient — no local mirror needed.
   const status = run?.status;
@@ -131,12 +143,16 @@ function RunDetailBody() {
   useEffect(() => {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal) {
-      markRead.mutate({ params: { path: { id: runId } } });
+      markRead.mutate({
+        params: { path: { id: runId } },
+        ...spaceHeader(run.spaceId),
+      });
       void invalidateRunLogs(qc, orgId, spaceId, runId);
     }
   }, [status, runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const launcher = useRunLauncher(packageId);
+  // A re-run runs where the run ran: its own space (the page's read space under all).
+  const launcher = useRunLauncher(packageId, spaceId);
   const cancelRun = useCancelRun();
   const [rerunRequested, setRerunRequested] = useState(false);
   const { historicalLogs, structuredOutput, turnRows } = useMemo(() => {
@@ -170,7 +186,7 @@ function RunDetailBody() {
   const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for log inserts + live metric updates. Status patches
-  // come from `useGlobalRunSync` (mounted in MainLayout), which writes
+  // come from `useGlobalRunSync` (mounted in the Work frame), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
   // cache key. Terminal-status refetch is also already triggered
   // globally via `invalidateRunAndNotificationQueries`.
@@ -271,7 +287,7 @@ function RunDetailBody() {
   // Where this run sits in the header trail: under its agent's runs, or under
   // the runs list for an inline run, which has no agent page.
   const trail = isInline
-    ? [{ label: t("runs.title"), href: "/runs" }]
+    ? [{ label: t("runs.title"), href: studio("runs") }]
     : [
         listCrumb,
         {
@@ -279,7 +295,7 @@ function RunDetailBody() {
           // loads; the id is the fallback for an agent with no name, never a
           // placeholder for one whose name is still on its way.
           label: agent?.display_name || knownAgentName || packageId,
-          href: `/agents/${packageId}#runs`,
+          href: `${studio(packageRest("agent", packageId))}#runs`,
         },
       ];
 
@@ -338,7 +354,7 @@ function RunDetailBody() {
                   version: replayVersion(run.version_ref, agent?.home_writable),
                 });
             }}
-            onCancel={() => cancelRun.mutate({ id: runId! })}
+            onCancel={() => cancelRun.mutate({ id: runId!, spaceId: run.spaceId })}
           />
         }
       />

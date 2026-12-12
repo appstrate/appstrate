@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
 for (const screen of [
-  { path: "/integrations", key: "integrations" },
-  { path: "/files", key: "documents" },
+  { rest: "integrations", key: "integrations" },
+  { rest: "files", key: "documents" },
 ]) {
   test(`${screen.key} defaults to cards and respects existing choices`, async ({
     authedPage: page,
+    browserCtx,
   }) => {
-    await page.goto(screen.path);
+    const at = addressesOf(browserCtx.org);
+    const path = at.studio(screen.rest);
+    await page.goto(path);
     const cards = page.getByRole("button", { name: "Vue cartes", exact: true });
     const table = page.getByRole("button", { name: "Vue tableau", exact: true });
     await expect(cards).toHaveAttribute("aria-pressed", "true");
@@ -24,7 +28,7 @@ for (const screen of [
     }
     const other = await page.context().newPage();
     try {
-      await other.goto(screen.path);
+      await other.goto(path);
       await expect(other.getByRole("button", { name: "Vue cartes", exact: true })).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -48,7 +52,7 @@ for (const screen of [
     await page.reload();
     await expect(table).toHaveAttribute("aria-pressed", "true");
     // A choice on either new grid must not change another index's default.
-    await page.goto("/agents");
+    await page.goto(at.studio("agents"));
     await expect(page.getByRole("button", { name: "Vue tableau", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -66,7 +70,8 @@ test("integration cards remain reachable on a narrow dark screen", async ({
   const name = `grid-mobile-${Date.now()}`;
   const scope = `@${browserCtx.org.orgSlug}`;
   await createIntegration(apiClient, scope, name);
-  await page.goto("/integrations");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.studio("integrations"));
   const link = page.getByRole("link", { name: `Test Integration ${name}`, exact: true });
   await expect(link).toBeVisible();
   // The unfiltered list also shows system integrations: read the count on this card only
@@ -83,6 +88,6 @@ test("integration cards remain reachable on a narrow dark screen", async ({
     fullPage: true,
   });
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`/integrations/${scope}/${name}$`));
-  await expect(page.getByRole("tab", { name: /Vue d[’']ensemble/ })).toBeVisible();
+  await expect(page).toHaveURL(atPath(at.studio(packageRest("integration", `${scope}/${name}`))));
+  await expect(page.getByRole("tab", { name: "Aperçu", exact: true })).toBeVisible();
 });

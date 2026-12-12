@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import {
-  packageCreatedByImport,
-  packageCreatedByOperation,
-  packagePageHref,
-} from "../src/ui/package-created.ts";
+import { packageCreatedByImport, packageCreatedByOperation } from "../src/ui/package-created.ts";
 
 describe("packageCreatedByOperation", () => {
   it.each([
-    ["createAgent", "agent", "/agents/@acme/triage"],
-    ["createSkill", "skill", "/skills/@acme/triage"],
-    ["createIntegrationPackage", "integration", "/integrations/@acme/triage"],
-  ] as const)("reads %s's 201 body and links the %s page", (operation, type, href) => {
+    ["createAgent", "agent"],
+    ["createSkill", "skill"],
+    ["createIntegrationPackage", "integration"],
+  ] as const)("reads %s's 201 body and names the %s", (operation, type) => {
     const created = packageCreatedByOperation(operation, {
       status: 201,
       body: { id: "@acme/triage" },
     });
     expect(created).toEqual({ packageId: "@acme/triage", type });
-    expect(packagePageHref(created!)).toBe(href);
   });
 
   it("names nothing for another operation, or a body without an id", () => {

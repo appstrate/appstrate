@@ -10,6 +10,7 @@
 import type { Page } from "@playwright/test";
 import type { components, operations } from "../../../apps/web/src/api/schema.d.ts";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 
 // Typed from the generated API types: a contract change breaks the typecheck, not the mock.
 type SessionDetail = operations["getChatSession"]["responses"][200]["content"]["application/json"];
@@ -96,7 +97,7 @@ test("a skill the assistant read is pinned from its chip, and unpinned from the 
     await route.fulfill({ json: { object: "chat_session", id, skill_discovery: true, pins } });
   });
 
-  await page.goto(`/chat/${id}`);
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, id));
 
   // The assistant's read is a skill chip.
   const load = page.getByTestId("skill-load");

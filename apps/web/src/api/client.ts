@@ -9,7 +9,8 @@
  *   wrappers around the same client, with automatic query keys.
  *
  * Middleware injects platform context and normalizes errors:
- * - `X-Org-Id` / `X-Space-Id` headers injected from the org/space stores
+ * - `X-Org-Id` / `X-Space-Id` headers a request does not set itself, read from the
+ *   address (`lib/request-scope.ts`, via `lib/scoping-headers.ts`)
  * - a non-2xx answer to a request that carried a role preview ends the preview
  *   when the persona itself was refused (`lib/view-as-refusal.ts`)
  * - a 401 resyncs the session and a 403/404 re-reads the caller's permissions
@@ -23,7 +24,7 @@ import createFetchClient, { type Middleware } from "openapi-fetch";
 import createReactQueryClient from "openapi-react-query";
 import type { components, paths } from "./schema";
 import { ApiError } from "./errors";
-import { missingScopingHeaders } from "../lib/scoping-headers";
+import { addressScopingHeaders, applyScopingHeaders } from "../lib/scoping-headers";
 import { noteViewAsRefusal } from "../lib/view-as-refusal";
 import { noteStaleAuthority } from "../lib/stale-authority";
 
@@ -79,9 +80,7 @@ function encodeSegment(segment: string): string {
 
 const orgContext: Middleware = {
   onRequest({ request }) {
-    for (const [k, v] of Object.entries(missingScopingHeaders(request.headers))) {
-      request.headers.set(k, v);
-    }
+    applyScopingHeaders(request.headers, addressScopingHeaders(request.method));
     return request;
   },
 };
@@ -146,9 +145,7 @@ const problemDetailErrors: Middleware = {
  */
 export async function fetchOrThrow(path: string, init?: RequestInit): Promise<Response> {
   const request = new Request(path, { credentials: "include", ...init });
-  for (const [k, v] of Object.entries(missingScopingHeaders(request.headers))) {
-    request.headers.set(k, v);
-  }
+  applyScopingHeaders(request.headers, addressScopingHeaders(request.method));
   return rejectProblem(request, await fetch(request));
 }
 

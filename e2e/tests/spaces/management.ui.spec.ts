@@ -11,17 +11,21 @@ import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { SpacesPage } from "../../pages/spaces-page.ts";
 import { AgentsPage } from "../../pages/agents-page.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 test.describe("Space management in UI", () => {
-  test("Spaces page lists default space with badge @smoke", async ({ authedPage: page }) => {
-    const spaces = new SpacesPage(page);
+  test("Spaces page lists default space with badge @smoke", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    const spaces = new SpacesPage(page, browserCtx.org.orgSlug);
     await spaces.goto();
     await spaces.waitForLoaded();
     await spaces.expectDefaultBadgeVisible();
   });
 
-  test("Create space via UI", async ({ authedPage: page }) => {
-    const spaces = new SpacesPage(page);
+  test("Create space via UI", async ({ authedPage: page, browserCtx }) => {
+    const spaces = new SpacesPage(page, browserCtx.org.orgSlug);
     await spaces.goto();
     await spaces.waitForLoaded();
 
@@ -42,14 +46,9 @@ test.describe("Space management in UI", () => {
 
     const customSpace = await createSpace(orgOnlyClient, `Empty Space ${Date.now()}`);
 
-    const context = await createAuthedContext(
-      browser,
-      browserCtx.auth,
-      browserCtx.org.orgId,
-      customSpace.id,
-    );
+    const context = await createAuthedContext(browser, browserCtx.auth);
     const customPage = await context.newPage();
-    const agents = new AgentsPage(customPage);
+    const agents = new AgentsPage(customPage, browserCtx.org.orgSlug, customSpace.id);
     await agents.goto();
     await expect(customPage.getByRole("heading", { level: 1 }).first()).toBeVisible({
       timeout: 10_000,
@@ -60,10 +59,11 @@ test.describe("Space management in UI", () => {
 
   test("Default-role picker offers every preset, the runner included", async ({
     authedPage: page,
+    browserCtx,
   }) => {
     // The picker derives its options from `SPACE_ROLE_PRESETS`, so a preset that
     // never reached the label file renders as its raw key.
-    await page.goto("/workspace-settings/general");
+    await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
     await page.locator("#space-default-role").click();
     for (const label of [
       /^(Administrateur de l'espace|Space admin)$/,
@@ -85,8 +85,10 @@ test.describe("Space management in UI", () => {
 
   test("Switching cached spaces keeps each space's own settings, saved as they are picked", async ({
     authedPage: page,
+    browserCtx,
     orgOnlyClient,
   }) => {
+    const at = addressesOf(browserCtx.org);
     const source = await createSpace(orgOnlyClient, `Draft source ${Date.now()}`);
     const target = await createSpace(orgOnlyClient, `Draft target ${Date.now()}`);
     const configured = await orgOnlyClient.patch(`/spaces/${target.id}`, {
@@ -95,14 +97,17 @@ test.describe("Space management in UI", () => {
     });
     expect(configured.status()).toBe(200);
 
-    await page.goto("/workspace-settings/general");
+    await page.goto(at.spaceSettings("general"));
     const sidebar = new Sidebar(page);
     const name = page.getByRole("textbox", { name: "Nom", exact: true });
+    // The Work frame's selector rewrites the space segment and keeps the settings page.
     // Prime B's detail cache, then change A's default role (a single choice, written at
     // once). The return to B must show B's own values and A's pick must have reached A only.
-    await sidebar.switchSpaceInSettings(target.name);
+    await sidebar.switchSpace(target.name);
+    await expect(page).toHaveURL(at.spaceSettings("general", target.id));
     await expect(name).toHaveValue(target.name);
-    await sidebar.switchSpaceInSettings(source.name);
+    await sidebar.switchSpace(source.name);
+    await expect(page).toHaveURL(at.spaceSettings("general", source.id));
     await expect(name).toHaveValue(source.name);
 
     const sourceSaved = page.waitForResponse(
@@ -114,7 +119,8 @@ test.describe("Space management in UI", () => {
     await page.getByRole("option", { name: /^(Administrateur de l'espace|Space admin)$/ }).click();
     expect((await sourceSaved).status()).toBe(200);
 
-    await sidebar.switchSpaceInSettings(target.name);
+    await sidebar.switchSpace(target.name);
+    await expect(page).toHaveURL(at.spaceSettings("general", target.id));
     await expect(name).toHaveValue(target.name);
     await expect(page.locator("#space-visibility-open")).toHaveAttribute("aria-checked", "true");
     await expect(page.locator("#space-default-role")).toContainText(/Lecteur|Viewer/);

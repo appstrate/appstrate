@@ -19,10 +19,10 @@ installFakeStorage({
 
 const { ScheduleActionsMenu, ScheduleSettings } = await import("../schedule-settings.tsx");
 const { render } = await import("../../test/render.tsx");
+const { renderInSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const schedulesGovernance = await import("../../lib/schedule-governance.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
 
 // Signed out, the session read settled: the state the boot resync leaves without a session.
 authStore.setState({ user: null, profile: null, loading: false });
@@ -141,23 +141,17 @@ function menuAs(viewerId: string, permissions: string[]): string {
       },
     ],
   );
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  const auth = spyOn(authStore, "getInitialState").mockReturnValue({
-    ...authStore.getInitialState(),
-    user: { id: viewerId, email: "viewer@acme.test", emailVerified: true },
-  });
-  try {
-    return render(
-      <ScheduleActionsMenu schedule={SCHEDULE} onDelete={() => {}} deletePending={false} />,
-      { queryClient: qc },
-    );
-  } finally {
-    org.mockRestore();
-    auth.mockRestore();
-  }
+  // « Tous les espaces », no acting space: the organization's grants decide.
+  return renderInSpace(
+    <ScheduleActionsMenu schedule={SCHEDULE} onDelete={() => {}} deletePending={false} />,
+    {
+      queryClient: qc,
+      overview: true,
+      spaceId: null,
+      userId: viewerId,
+      rest: "schedules",
+    },
+  );
 }
 
 describe("ScheduleActionsMenu — who gets a menu", () => {

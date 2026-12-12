@@ -2,7 +2,8 @@
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createSchedule, createSpace } from "../../helpers/seed.ts";
-import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
+import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
 
 test("moving an agent explains schedule deactivation while the count is pending", async ({
   authedPage: page,
@@ -31,7 +32,7 @@ test("moving an agent explains schedule deactivation while the count is pending"
     },
   );
   try {
-    await openCatalogueSheet(page, "agent", pkg);
+    await openPackageSheet(page, addressesOf(browserCtx.org), pkg);
     // The owner is the first field of « Accès ».
     await sheetAction(page, /Gérer l'accès…|Manage access…/);
     const modal = page.getByRole("dialog", { name: /Accès à|Access to/ });

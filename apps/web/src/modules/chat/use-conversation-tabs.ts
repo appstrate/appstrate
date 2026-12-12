@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { ActivityIcon, FilesIcon, InfoIcon, LayoutListIcon, WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ConversationContextViews } from "@appstrate/module-chat/ui";
-import { useAdmittingSpaces } from "../../hooks/use-overview-mode";
+import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import {
   isConversationSidebarTab,
   type ConversationSidebarTab,

@@ -12,7 +12,7 @@ useBillingTestSeams();
 
 describe("createCheckoutSession", () => {
   const orgId = "00000000-0000-4000-a000-000000000020";
-  const appUrl = "http://localhost:3000";
+  const returnUrl = "http://localhost:3000/o/acme/settings/billing";
 
   beforeEach(async () => {
     await truncateBillingTables();
@@ -25,7 +25,7 @@ describe("createCheckoutSession", () => {
       stripeCustomerId: "cus_existing_001",
     });
 
-    const url = await createCheckoutSession(orgId, "starter", appUrl);
+    const url = await createCheckoutSession(orgId, "starter", returnUrl);
 
     expect(url).toBe("https://checkout.stripe.com/test");
 
@@ -48,7 +48,7 @@ describe("createCheckoutSession", () => {
       stripeCustomerId: null,
     });
 
-    const url = await createCheckoutSession(orgId, "starter", appUrl);
+    const url = await createCheckoutSession(orgId, "starter", returnUrl);
 
     expect(url).toBe("https://checkout.stripe.com/test");
 
@@ -68,7 +68,7 @@ describe("createCheckoutSession", () => {
   it("throws for an invalid plan (free has no stripePriceId)", async () => {
     await seedBillingAccount({ orgId });
 
-    await expect(createCheckoutSession(orgId, "free", appUrl)).rejects.toThrow(
+    await expect(createCheckoutSession(orgId, "free", returnUrl)).rejects.toThrow(
       "Invalid plan: free",
     );
   });
@@ -76,7 +76,7 @@ describe("createCheckoutSession", () => {
   it("throws for a non-existent plan", async () => {
     await seedBillingAccount({ orgId });
 
-    await expect(createCheckoutSession(orgId, "enterprise", appUrl)).rejects.toThrow(
+    await expect(createCheckoutSession(orgId, "enterprise", returnUrl)).rejects.toThrow(
       "Invalid plan: enterprise",
     );
   });
@@ -84,7 +84,7 @@ describe("createCheckoutSession", () => {
   it("refuses an org with no billing account as a 404, not a retryable failure", async () => {
     const unknownOrg = "00000000-0000-4000-a000-000000000099";
 
-    await expect(createCheckoutSession(unknownOrg, "starter", appUrl)).rejects.toMatchObject({
+    await expect(createCheckoutSession(unknownOrg, "starter", returnUrl)).rejects.toMatchObject({
       status: 404,
       code: "no_billing_account",
     });
@@ -102,7 +102,7 @@ describe("createCheckoutSession", () => {
       // No url field
     });
 
-    await expect(createCheckoutSession(orgId, "starter", appUrl)).rejects.toThrow(
+    await expect(createCheckoutSession(orgId, "starter", returnUrl)).rejects.toThrow(
       "Stripe returned a session without a URL",
     );
   });
@@ -113,7 +113,7 @@ describe("createCheckoutSession", () => {
       stripeCustomerId: "cus_existing_003",
     });
 
-    await createCheckoutSession(orgId, "pro", appUrl);
+    await createCheckoutSession(orgId, "pro", returnUrl);
 
     const checkoutReq = requests.find(
       (r) => r.method === "POST" && r.path === "/v1/checkout/sessions",
@@ -159,7 +159,7 @@ describe("createCheckoutSession", () => {
         subscriptionStatus: "unpaid",
       });
 
-      await expect(createCheckoutSession(orgId, "pro", appUrl)).rejects.toMatchObject({
+      await expect(createCheckoutSession(orgId, "pro", returnUrl)).rejects.toMatchObject({
         status: 409,
         code: "subscription_exists",
       });
@@ -177,7 +177,7 @@ describe("createCheckoutSession", () => {
         subscriptionStatus: "incomplete",
       });
 
-      await expect(createCheckoutSession(orgId, "pro", appUrl)).rejects.toMatchObject({
+      await expect(createCheckoutSession(orgId, "pro", returnUrl)).rejects.toMatchObject({
         status: 409,
         code: "subscription_exists",
       });
@@ -195,7 +195,7 @@ describe("createCheckoutSession", () => {
         subscriptionStatus: "canceled",
       });
 
-      const url = await createCheckoutSession(orgId, "pro", appUrl);
+      const url = await createCheckoutSession(orgId, "pro", returnUrl);
       expect(url).toBe("https://checkout.stripe.com/test");
       expect(requests.filter((r) => r.path === "/v1/checkout/sessions")).toHaveLength(1);
     });
@@ -207,7 +207,7 @@ describe("createCheckoutSession", () => {
       stripeCustomerId: "cus_existing_004",
     });
 
-    const url = await createCheckoutSession(orgId, "pro", appUrl);
+    const url = await createCheckoutSession(orgId, "pro", returnUrl);
     expect(url).toBeString();
     expect(url.length).toBeGreaterThan(0);
   });

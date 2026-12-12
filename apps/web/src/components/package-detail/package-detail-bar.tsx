@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { PackageType } from "@appstrate/core/validation";
 import { Badge } from "@appstrate/ui/components/badge";
-import { DetailBar, DetailBarId } from "../detail-bar";
+import { DetailBar } from "../detail-bar";
 import type { DetailTab } from "../detail-tabs";
 import { PackageIcon } from "../package-icon";
 import { PackageOriginMeta } from "../package-origin-meta";
@@ -83,6 +83,7 @@ export function PackageDetailBar<T extends string>({
         </>
       }
       trail={[listCrumb]}
+      packageId={detail.id}
       spaces={
         detail.spaceIds === undefined ? (
           <SkeletonLine className="w-24 text-xs leading-5" />
@@ -90,12 +91,7 @@ export function PackageDetailBar<T extends string>({
           <PackageSpaces item={detail} />
         ) : undefined
       }
-      meta={
-        <>
-          <DetailBarId id={detail.id} />
-          <PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />
-        </>
-      }
+      meta={<PackageOriginMeta source={detail.source} homeOwner={detail.homeOwner} />}
       actions={actions}
       tabs={tabs}
     />

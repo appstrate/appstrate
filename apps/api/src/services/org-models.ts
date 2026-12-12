@@ -1399,12 +1399,12 @@ export function requireBoundModel(model: ResolvedModel, payerUserId: string | nu
       "model_credential_required",
       model.providedBy !== "members"
         ? resume
-          ? `The organization connection that serves model '${model.label}' is suspended: ask an administrator to resume it under Settings → Models.`
+          ? `The organization connection that serves model '${model.label}' is suspended: ask an administrator to resume it under Settings › Organization settings › Models.`
           : `No organization connection serves model '${model.label}': ask an administrator to connect the organization to this model's configuration.`
         : payerUserId
           ? resume
-            ? `Your connection that serves model '${model.label}' is suspended: resume it under Preferences → Models.`
-            : `Model '${model.label}' is provided by each member's own connection, and you have none: add yours under Preferences → Models.`
+            ? `Your connection that serves model '${model.label}' is suspended: resume it under Settings › Here › My model keys.`
+            : `Model '${model.label}' is provided by each member's own connection, and you have none: add yours under Settings › Here › My model keys.`
           : `Model '${model.label}' is provided by each member's own connection, and this call has no member to pay for it (a schedule, an API key, an end user or a delegated token): pick a model the organization provides.`,
     );
   }

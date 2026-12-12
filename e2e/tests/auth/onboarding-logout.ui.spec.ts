@@ -9,24 +9,30 @@
  * had to clear cookies by hand. These tests assert the two exits:
  *
  *   - sign out from any onboarding step → back to `/login`;
- *   - once an org exists, "Retour à l'espace de travail" → back to the dashboard.
+ *   - once an org exists, "Retour à l'espace de travail" → back to the app,
+ *     from a step that names the organization (`/o/<org>/onboarding/<step>`).
  *
- * They also pin the reason the onboarding menu is `minimal`: `/preferences`
- * lives behind `OrgGate`, so offering it here would bounce an org-less user
- * straight back into onboarding.
+ * They also pin that the onboarding menu is `minimal`: it offers no
+ * « Compte » entry (the full menu's, `organization-layouts.ui.spec.ts`).
  *
  * @tags @critical
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { registerUser } from "../../helpers/seed.ts";
+import {
+  ALL_SPACES,
+  addressesOf,
+  atPath,
+  ONBOARDING_CREATE_PATH,
+} from "../../helpers/addresses.ts";
 import type { Browser, Page } from "@playwright/test";
 
 const USER_MENU = "Menu utilisateur";
 
 /**
  * Browser context for a freshly registered user with NO organization: session
- * cookie only, no org/space localStorage. `OrgGate` sends it to onboarding.
+ * cookie only. `OrgGate` sends it to onboarding.
  */
 async function orglessPage(browser: Browser, cookie: string): Promise<Page> {
   const context = await browser.newContext();
@@ -50,14 +56,14 @@ test.describe("Onboarding — account menu", () => {
     const page = await orglessPage(browser, auth.cookie);
 
     await page.goto("/");
-    await expect(page).toHaveURL(/\/onboarding\/create/);
+    await expect(page).toHaveURL(atPath(ONBOARDING_CREATE_PATH));
 
     await page.getByRole("button", { name: USER_MENU }).click();
 
     // Identity is visible, so a wrong-account user can tell before acting.
     await expect(page.getByText(auth.email)).toBeVisible();
-    // Org-scoped entries are hidden: `/preferences` would bounce off OrgGate.
-    await expect(page.getByRole("menuitem", { name: "Préférences" })).toHaveCount(0);
+    // The minimal menu: no « Compte » entry.
+    await expect(page.getByRole("menuitem", { name: "Compte", exact: true })).toHaveCount(0);
 
     await page.getByRole("menuitem", { name: "Déconnexion" }).click();
 
@@ -73,14 +79,19 @@ test.describe("Onboarding — account menu", () => {
     await page.context().close();
   });
 
-  test("a user who already has an org can leave onboarding for the app", async ({ authedPage }) => {
-    await authedPage.goto("/onboarding/model");
+  test("a user who already has an org can leave onboarding for the app", async ({
+    authedPage,
+    browserCtx,
+  }) => {
+    const at = addressesOf(browserCtx.org);
+    await authedPage.goto(at.onboarding("model"));
 
     const backToApp = authedPage.getByRole("link", { name: "Retour à l'espace de travail" });
     await expect(backToApp).toBeVisible({ timeout: 15_000 });
     await backToApp.click();
 
-    // Back home: the chat leads for a role that may write there.
-    await expect(authedPage).toHaveURL(/\/chat$/);
+    // Back home, in the organization: the chat leads for a role that may write there, in the
+    // scope last worked in (none yet: « Tous les espaces »).
+    await expect(authedPage).toHaveURL(atPath(at.chat(ALL_SPACES)));
   });
 });

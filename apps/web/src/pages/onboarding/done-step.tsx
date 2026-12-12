@@ -6,10 +6,12 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   OnboardingLayout,
-  useOnboardingGuard,
+  useOnboardingOrgId,
   useOnboardingNav,
 } from "../../components/onboarding-layout";
 import { useOrg, useOrgDetail } from "../../hooks/use-org";
+import { useOrgSlug } from "../../hooks/use-scope";
+import { orgHomePath } from "../../lib/addresses";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useModels } from "../../hooks/use-models";
 import { useBilling } from "../../hooks/use-billing";
@@ -21,10 +23,11 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingDoneStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingGuard();
+  const orgId = useOnboardingOrgId();
+  const slug = useOrgSlug();
   const { currentOrg } = useOrg();
   const { features } = useAppConfig();
-  const { prevRoute } = useOnboardingNav("complete");
+  const { prevRoute } = useOnboardingNav("done");
 
   const { data: models, isLoading: modelsLoading } = useModels();
   const { data: billing, isLoading: billingLoading } = useBilling({
@@ -41,7 +44,7 @@ export function OnboardingDoneStep() {
   if (!orgId)
     return (
       <OnboardingLayout
-        step="complete"
+        step="done"
         title={t("onboarding.doneTitle")}
         subtitle={t("onboarding.doneSubtitle")}
       >
@@ -51,11 +54,11 @@ export function OnboardingDoneStep() {
 
   return (
     <OnboardingLayout
-      step="complete"
+      step="done"
       title={t("onboarding.doneTitle")}
       subtitle={t("onboarding.doneSubtitle")}
       onBack={prevRoute ? () => navigate(prevRoute) : undefined}
-      onNext={() => navigate("/")}
+      onNext={() => navigate(slug ? orgHomePath(slug) : "/")}
       nextLabel={t("onboarding.goToDashboard")}
     >
       <div className="flex flex-col gap-4">

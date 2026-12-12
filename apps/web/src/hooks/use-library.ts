@@ -14,6 +14,9 @@ import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import type { ReachAccess } from "../lib/reach-axes";
+import { libraryReadSpaceId } from "../lib/page-space";
+import { spaceHeader } from "../lib/scoping-headers";
+import { useSpaces } from "./use-spaces";
 import {
   activationGate,
   audienceAsked,
@@ -292,12 +295,33 @@ export function usePackageActivation(
 }
 
 /**
- * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
- * the offer's `warnings[]`. The team axis off with no space is no access: the offer is withdrawn.
+ * The space a write about the package as a whole names (`X-Space-Id`: every `/api/packages/…`
+ * route requires one, though the server judges the act in the package's home): the space its
+ * library row reads it in, home first (`libraryReadSpaceId`). The Organization frame's address
+ * names none, and this does not depend on the page the act starts from.
  */
-export async function setPackageAccess(packageId: string, access: ReachAccess) {
+export function usePackageActSpaceOf(): (packageId: string) => string | null {
+  const { data: library } = useCatalogueLibrary();
+  const { data: listed } = useSpaces();
+  return (packageId) => {
+    const row = libraryRow(library, packageId);
+    return row && listed ? libraryReadSpaceId(row, listed, null) : null;
+  };
+}
+
+/**
+ * Replaces the access of `packageId` (`PUT …/access`), named from `spaceId`, and answers the access
+ * now in force with the offer's `warnings[]`. The team axis off with no space is no access: the
+ * offer is withdrawn.
+ */
+export async function setPackageAccess(
+  packageId: string,
+  access: ReachAccess,
+  spaceId: string | null,
+) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
     params: { path: splitPackageRef(packageId) },
+    ...spaceHeader(spaceId),
     body: {
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,
@@ -309,9 +333,11 @@ export async function setPackageAccess(packageId: string, access: ReachAccess) {
 /** Widens each package of `requests` in turn (one `PUT …/access` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
+  const actSpaceOf = usePackageActSpaceOf();
   return useMutation({
     mutationFn: async (requests: { packageId: string; access: ReachAccess }[]) => {
-      for (const { packageId, access } of requests) await setPackageAccess(packageId, access);
+      for (const { packageId, access } of requests)
+        await setPackageAccess(packageId, access, actSpaceOf(packageId));
     },
     onSettled: invalidate,
   });

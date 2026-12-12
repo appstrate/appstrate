@@ -3,18 +3,20 @@
 /**
  * The split button's picker and the Actions menu that follows it, in « Tous les espaces »: the
  * page's space as an identity tile with a chevron, a tile alone when only one space is possible,
- * « Choisir un espace » while none is chosen, and nothing out of the mode.
+ * « Choisir un espace » while none is chosen, and nothing in one space.
  */
 
 import { describe, expect, it } from "bun:test";
 import { Plus } from "lucide-react";
 import { DropdownMenu } from "@appstrate/ui/components/dropdown-menu";
+import { ALL_SPACES, studioPath } from "../../lib/addresses.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { TEST_ORG, memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../test/space-context.ts");
 const { PageSpaceMenuHead, PageSpacePicker } = await import("../page-space-picker.tsx");
 const { PageActionsMenu } = await import("../page-actions-menu.tsx");
 
@@ -33,8 +35,16 @@ function renderPicker(
   return renderInSpace(node, {
     overview,
     queryClient: memberSpaceClient(spaces),
-    initialEntries: ["/agents"],
-    pageSpace: picked ? { pathname: "/agents", spaceId: picked } : undefined,
+    rest: "agents",
+    pageSpace: picked
+      ? {
+          pathname: studioPath(
+            { org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" },
+            "agents",
+          ),
+          spaceId: picked,
+        }
+      : undefined,
   });
 }
 
@@ -61,7 +71,7 @@ describe("PageSpacePicker", () => {
     expect(html).toContain("Choisir un espace</span>");
   });
 
-  it("draws nothing out of the mode", () => {
+  it("draws nothing in one space", () => {
     expect(renderPicker([ME, STUDIO], { overview: false })).toBe("");
   });
 });
@@ -76,7 +86,7 @@ describe("PageActionsMenu in the page's space", () => {
     />
   );
 
-  it("is a split button whose right half is the picker, in the mode", () => {
+  it("is a split button whose right half is the picker, across spaces", () => {
     const html = renderPicker([ME, STUDIO], {}, menu("menu"));
     expect(html).toContain('data-slot="button-group"');
     expect(html.indexOf("data-page-actions-trigger")).toBeLessThan(
@@ -94,7 +104,7 @@ describe("PageActionsMenu in the page's space", () => {
     );
   });
 
-  it("stays the plain button and menu out of the mode, and without `inPageSpace`", () => {
+  it("stays the plain button and menu in one space, and without `inPageSpace`", () => {
     expect(renderPicker([ME, STUDIO], { overview: false }, menu("menu"))).not.toContain(
       "page-space-picker",
     );
@@ -118,7 +128,7 @@ describe("PageSpaceMenuHead", () => {
     expect(html).not.toContain('data-testid="page-space-menu-head"');
   });
 
-  it("draws nothing out of the mode", () => {
+  it("draws nothing in one space", () => {
     expect(head([ME, STUDIO], { overview: false })).toBe("");
   });
 });

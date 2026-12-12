@@ -219,7 +219,7 @@ describe("AudienceReach owner row", () => {
     const out = render(<AudienceReach {...withHome()} />);
     expect(count(out, `>${OWNER}<`)).toBe(1);
     expect(out).not.toContain(settingsFr["packages.homeTeam"]);
-    expect(out).not.toContain('href="/workspace-settings/members"');
+    expect(out).not.toContain('href="/o/acme/settings/members"');
   });
 
   it("ticks the home, locked, its note under it", () => {

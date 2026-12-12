@@ -15,7 +15,7 @@
  * a row the server already filtered, or need a fact the wire no longer carries.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -24,8 +24,7 @@ installFakeStorage({
 });
 
 const { PackageCard } = await import("../package-card.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { render } = await import("../../test/render.tsx");
+const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
@@ -50,20 +49,10 @@ function agentCard(): string {
       },
     ],
   );
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  try {
-    return render(
-      <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
-      {
-        queryClient,
-      },
-    );
-  } finally {
-    snapshot.mockRestore();
-  }
+  return renderAtAddress(
+    <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
+    { queryClient, orgId: ORG_ID, path: "/o/acme/catalogue/agent" },
+  );
 }
 
 /**

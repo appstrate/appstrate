@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The file reader (`/files/:fileId?org=…&space=…`): one file, full page, in the
- * isolated frame of `FileViewer`. It is the one place a file opens: every list (the Fichiers
- * gallery, a run's files) links each row here. The link always names the file's organization
- * and space, and the file is read there whatever the current context, which only
- * « Ouvrir dans l'espace » changes — offered while the switcher does not name the file's space
- * (another one, or « Tous les espaces », which it leaves). The header names the file's space in
- * that case too. An address without them reads as unavailable.
+ * The file reader (`/o/:org/s/:space/files/:fileId`): one file, full page, in the isolated frame of
+ * `FileViewer`. It is the one place a file opens: every list (the Fichiers gallery, a run's files)
+ * links each row here. The address is the scope: in a space the file is read there, under
+ * « Tous les espaces » through the organization's endpoint, which finds the file's own space, and
+ * the page names it and offers « Ouvrir dans l'espace ».
  *
  * Every failure reads the same, so the page never tells a file that does not
  * exist from one the caller may not read.
  */
 
-import { useMemo } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { SearchX, ShieldAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -25,40 +22,43 @@ import { HeaderActionButton } from "../components/header-action-button";
 import { EmptyState } from "../components/page-states";
 import { FILE_READER_FRAME, FileReaderSkeleton } from "../components/loading-skeletons";
 import { SpaceNameOf } from "../components/space-name";
-import { useEnterSpace } from "../hooks/use-enter-space";
-import { useHereSpaceId, useOverviewMode } from "../hooks/use-overview-mode";
+import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
+import { useCurrentOrgId } from "../hooks/use-org";
+import { useOrgSlug, useStudioPath } from "../hooks/use-scope";
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
-import { readerContext, type FileContext } from "../lib/file-link";
+import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
+import type { FileContext } from "../lib/file-link";
 
 export function FileReaderPage() {
-  const { t } = useTranslation("files");
   const { fileId = "" } = useParams();
-  const [params] = useSearchParams();
-  const context = useMemo(() => readerContext(params), [params]);
-
-  if (!context) return <EmptyState icon={SearchX} message={t("reader.unavailable")} />;
-  return <FileReader fileId={fileId} context={context} />;
+  return <FileReader fileId={fileId} />;
 }
 
-function FileReader({ fileId, context }: { fileId: string; context: FileContext }) {
+function FileReader({ fileId }: { fileId: string }) {
   const { t } = useTranslation(["files", "common"]);
-  const enterSpace = useEnterSpace();
-  const overview = useOverviewMode();
+  const navigate = useNavigate();
+  const org = useOrgSlug();
+  const orgId = useCurrentOrgId();
+  const spanning = useSpansSpaces();
   const hereSpaceId = useHereSpaceId();
-  const { data: file, error } = useFile(fileId, context);
+  const studio = useStudioPath();
+  const { data: file, error } = useFile(fileId);
 
   if (error && !file) return <EmptyState icon={SearchX} message={t("reader.unavailable")} />;
   if (!file) return <FileReaderSkeleton />;
 
-  // The switcher names another space than the file's (or every space): entering the file's own
-  // is the one move that changes something. The address already names it, so the page stays.
+  // The address names another space than the file's (every space): reopening the file in its own
+  // is the one move that changes something.
   const elsewhere = file.spaceId !== hereSpaceId;
-  const openInSpace = () =>
-    requestScopeChange(() => {
-      if (overview.on) overview.choose(false);
-      enterSpace(context.orgId, file.spaceId);
-    });
+  const openInSpace = () => {
+    if (!org || !isSpaceId(file.spaceId)) return;
+    const to = studioPath({ org, space: file.spaceId }, fileRest(fileId));
+    requestScopeChange(() => navigate(to));
+  };
+  // The content is read in the file's own space where the address names none.
+  const context: FileContext | undefined =
+    spanning && orgId ? { orgId, spaceId: file.spaceId } : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -69,7 +69,7 @@ function FileReader({ fileId, context }: { fileId: string; context: FileContext 
             <MimeIcon mime={file.mime} name={file.name} className="size-5" />
           </span>
         }
-        trail={[{ label: t("common:nav.files"), href: "/files" }]}
+        trail={[{ label: t("common:nav.files"), href: studio("files") }]}
         spaces={
           elsewhere ? (
             <SpaceNameOf spaceId={file.spaceId} size="sm" className="shrink-0" />

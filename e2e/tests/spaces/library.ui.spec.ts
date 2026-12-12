@@ -16,7 +16,8 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { chooseReachMode, reachTrigger } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
-import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { addressesOf, packageListRest, packageRest } from "../../helpers/addresses.ts";
 
 /** The catalogue row for one package, whatever its provenance. */
 function rowFor(page: Page, displayName: string) {
@@ -54,6 +55,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   browserCtx,
   orgOnlyClient,
 }) => {
+  const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const name = `catalog-${Date.now().toString(36)}`;
   const displayName = `Test Agent ${name}`;
@@ -72,7 +74,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
     }>;
   };
 
-  await page.goto("/catalogue/agent?view=spaces");
+  await page.goto(at.catalogue("agent", "spaces"));
   const row = rowFor(page, displayName);
   await expect(row).toBeVisible();
   const targetCell = spaceCell(row, target.id);
@@ -142,15 +144,16 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "DELETE" &&
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
-  await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+  await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
   await sheetAction(page, "Gérer l'accès…");
   const homeSwitch = page.getByTestId(`audience-switch-${browserCtx.org.defaultSpaceId}`);
   await expect(homeSwitch).toBeChecked();
   await homeSwitch.click();
   await page.getByTestId("audience-submit").click();
   expect((await deactivated).status()).toBe(204);
+  await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   // The row is still on the map, its cell now reads « Inactif ».
-  await page.goto("/catalogue/agent?view=spaces");
+  await page.goto(at.catalogue("agent", "spaces"));
   await expect(row).toBeVisible();
   await expect(homeCell).toContainText("Inactif");
   const offRow = (await packagesIn(browserCtx.org.defaultSpaceId)).find(
@@ -166,7 +169,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.url().endsWith(`/spaces/${browserCtx.org.defaultSpaceId}/packages`),
   );
   // Nobody else uses it, so « Activer » asks the audience first: saving it is the activation.
-  await page.goto(`/agents/${scope}/${name}`);
+  await page.goto(at.studio(packageRest("agent", `${scope}/${name}`)));
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
   const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
   // Its owner alone: « Accès » lists its row only, the save switches the home on.
@@ -175,7 +178,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
   expect((await reactivated).status()).toBe(201);
-  await page.goto("/catalogue/agent?view=spaces");
+  await page.goto(at.catalogue("agent", "spaces"));
   await expect(homeCell).toContainText("Actif");
   // And the settings the row carried came back with it, which is what makes
   // deactivation a state change and not a removal.
@@ -239,6 +242,7 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   apiClient,
   browserCtx,
 }) => {
+  const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const name = `offpage-${Date.now().toString(36)}`;
   await createAgent(apiClient, scope, name);
@@ -257,7 +261,7 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   // Two questions, two pages. The catalogue is the placement map, so the row is
   // there, its cell reading « Inactif »; the index is the ACTIVE set, so the row is gone
   // — not greyed, gone.
-  await page.goto("/catalogue/agent?view=spaces");
+  await page.goto(at.catalogue("agent", "spaces"));
   const libraryRow = rowFor(page, `Test Agent ${name}`);
   await expect(libraryRow).toBeVisible();
   await expect(spaceCell(libraryRow, browserCtx.org.defaultSpaceId)).toContainText("Inactif");
@@ -268,7 +272,7 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
     (response) =>
       response.request().method() === "GET" && new URL(response.url()).pathname === "/api/agents",
   );
-  await page.goto("/agents");
+  await page.goto(at.studio(packageListRest("agent")));
   expect((await indexRead).status()).toBe(200);
   await expect(page.getByText(`Test Agent ${name}`, { exact: true })).toHaveCount(0);
 
@@ -281,7 +285,7 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   const readinessRead = page.waitForResponse((response) =>
     response.url().includes(`/agents/${scope}/${name}/connection-readiness`),
   );
-  await page.goto(`/agents/${scope}/${name}`);
+  await page.goto(at.studio(packageRest("agent", `${scope}/${name}`)));
   expect((await modelRead).status(), "GET …/model on a switched-off agent").toBe(200);
   expect((await readinessRead).status(), "GET …/connection-readiness on a switched-off agent").toBe(
     200,
@@ -294,8 +298,8 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
 
   // ── Configured while off: choosing a model is a read-write on the placement,
   //    not a run, so the route takes it ──
-  // Paramètres › Modèle persists only after Save.
-  await page.getByRole("tab", { name: "Paramètres", exact: true }).click();
+  // Configuration › Modèle persists only after Save.
+  await page.getByRole("tab", { name: "Configuration", exact: true }).click();
   await page.getByRole("link", { name: "Modèle", exact: true }).click();
   const modelWrite = page.waitForResponse(
     (response) =>
@@ -328,6 +332,6 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   await expect(banner).toHaveCount(0);
 
   // And the index takes it back, on the same rule that dropped it.
-  await page.goto("/agents");
+  await page.goto(at.studio(packageListRest("agent")));
   await expect(page.getByText(`Test Agent ${name}`, { exact: true }).first()).toBeVisible();
 });

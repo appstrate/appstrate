@@ -14,6 +14,7 @@ import i18n from "../i18n";
 import { hasVerificationLinkError } from "./auth-errors";
 import { refusalMessage } from "./mutation-error";
 import { searchOf } from "./url-search";
+import { accountPath } from "./addresses";
 
 /**
  * The callback refusals a page shows by their own sentence (`apiError.<code>`, `common.json`): what
@@ -104,7 +105,7 @@ export function socialSignInRequest<P extends string>(
 
 /** The body of `linkSocial`, started from the security page. */
 export function linkSocialRequest<P extends string>(provider: P, here: Here): SocialAuthRequest<P> {
-  return { provider, callbackURL: "/preferences", errorCallbackURL: errorCallbackURL(here) };
+  return { provider, callbackURL: accountPath(), errorCallbackURL: errorCallbackURL(here) };
 }
 
 /**

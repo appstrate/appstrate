@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { packageOfPage, pageSpaceId } from "../page-space.ts";
+import { packageOfPage, packageReadSpaceId, pageSpaceId } from "../page-space.ts";
 
 const space = (id: string, personal = false, access: "member" | "none" = "member") => ({
   id,
@@ -45,22 +45,70 @@ describe("packageOfPage", () => {
     packageOfPage(pathname, route);
 
   it("names the package of its page, its tabs and runs included", () => {
-    expect(of("/agents/@acme/reporter", "/agents/:scope/:name")).toEqual({
+    expect(
+      of("/o/acme/s/all/agents/@acme/reporter", "/o/:org/s/:space/agents/:scope/:name"),
+    ).toEqual({
       type: "agent",
       id: "@acme/reporter",
     });
-    expect(of("/agents/@acme/reporter/runs/run_1", "/agents/:scope/:name/runs/:runId")).toEqual({
+    expect(
+      of(
+        "/o/acme/s/all/agents/@acme/reporter/runs/run_1",
+        "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+      ),
+    ).toEqual({
       type: "agent",
       id: "@acme/reporter",
     });
-    expect(of("/skills/@acme/notes", "/skills/:scope/:name")?.type).toBe("skill");
-    expect(of("/integrations/@acme/crm", "/integrations/:scope/:name")?.type).toBe("integration");
+    expect(
+      of("/o/acme/s/all/integrations/@acme/crm", "/o/:org/s/:space/integrations/:scope/:name")
+        ?.type,
+    ).toBe("integration");
   });
 
   it("names none for a list or a page of another kind", () => {
-    expect(of("/agents", "/agents")).toBeUndefined();
-    expect(of("/integrations/new/mcp", "/integrations/new/mcp")).toBeUndefined();
-    expect(of("/schedules/sch_1", "/schedules/:id")).toBeUndefined();
+    expect(of("/o/acme/s/all/agents", "/o/:org/s/:space/agents")).toBeUndefined();
+    expect(
+      of("/o/acme/s/all/integrations/new/mcp", "/o/:org/s/:space/integrations/new/mcp"),
+    ).toBeUndefined();
+    expect(of("/o/acme/s/all/schedules/sch_1", "/o/:org/s/:space/schedules/:id")).toBeUndefined();
     expect(of("/unknown", undefined)).toBeUndefined();
+  });
+});
+
+describe("packageReadSpaceId", () => {
+  const OTHER = space("spc_other");
+
+  it("reads a package in the space picked on its page, where it is held", () => {
+    expect(
+      packageReadSpaceId(["spc_home", "spc_team"], [TEAM, HOME, ME], "spc_team", "spc_home"),
+    ).toBe("spc_team");
+    // A pick of a space not holding it is ignored.
+    expect(packageReadSpaceId(["spc_home"], [TEAM, HOME, ME], "spc_team", "spc_home")).toBe(
+      "spc_home",
+    );
+  });
+
+  it("falls back to its home, then the reader's personal space, then the first holding it", () => {
+    expect(packageReadSpaceId(["spc_home", "spc_me"], [ME, HOME], null, "spc_home")).toBe(
+      "spc_home",
+    );
+    expect(packageReadSpaceId(["spc_team", "spc_me"], [TEAM, ME], null, "spc_home")).toBe("spc_me");
+    expect(packageReadSpaceId(["spc_other", "spc_team"], [TEAM, OTHER], null, null)).toBe(
+      "spc_other",
+    );
+  });
+
+  it("never reads in a listed space the reader does not enter", () => {
+    const closedHome = space("spc_home", false, "none");
+    expect(packageReadSpaceId(["spc_home", "spc_team"], [closedHome, TEAM], null, "spc_home")).toBe(
+      "spc_team",
+    );
+    expect(packageReadSpaceId(["spc_home"], [closedHome, TEAM], "spc_home", "spc_home")).toBeNull();
+  });
+
+  it("names no space the reader's listing lacks, nor any when none holds it", () => {
+    expect(packageReadSpaceId(["spc_gone"], [TEAM], null, "spc_gone")).toBeNull();
+    expect(packageReadSpaceId([], [TEAM, ME], null, null)).toBeNull();
   });
 });

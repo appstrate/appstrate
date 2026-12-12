@@ -14,7 +14,8 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { invalidateLibraries } from "./use-library";
-import { runDetailPath, splitPackageRef } from "../lib/package-paths";
+import { splitPackageRef } from "../lib/package-paths";
+import { runRest } from "../lib/addresses";
 import { spaceHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -36,6 +37,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
+import { useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
@@ -58,7 +60,8 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
-function useRunAgent(packageId: string) {
+/** Launches `packageId` in `spaceId`; without one, in the space the request scope names. */
+function useRunAgent(packageId: string, spaceId?: string | null) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
@@ -80,6 +83,7 @@ function useRunAgent(packageId: string) {
           // "run the working copy" is `version: "draft"` at the call site, never inferred here.
           query: { version },
         },
+        ...spaceHeader(spaceId),
         body: {
           // The spec types free-form input as `Record<string, never>`; the server validates it.
           ...(input !== undefined ? { input: input as Record<string, never> } : {}),
@@ -113,8 +117,9 @@ function useRunAgent(packageId: string) {
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-export function useRunLauncher(packageId: string) {
-  const runAgent = useRunAgent(packageId);
+export function useRunLauncher(packageId: string, spaceId?: string | null) {
+  const runAgent = useRunAgent(packageId, spaceId);
+  const studio = useStudioPath();
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
     (LaunchRefusal & { attempt: number; beforeLaunch: boolean; resumes: boolean }) | null
@@ -136,7 +141,7 @@ export function useRunLauncher(packageId: string) {
     flight.run(
       () =>
         runAgent.mutateAsync(launch).then((run) => {
-          navigate(runDetailPath(packageId, run.id));
+          navigate(studio(runRest(packageId, run.id)));
         }),
       {
         onSuccess: () => setRefusal(null),
@@ -374,15 +379,23 @@ export function useCreatePackage<T extends PackageType>(type: T) {
       // create that asked for no version expects none.
       if (data.version_count === 0 && !("publish" in body && body.publish === false))
         toast.warning(i18n.t("agents:editor.createdUnpublished"));
-      qc.invalidateQueries({ queryKey: packageKeys.all });
-      if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
-      if (type === "integration") void invalidateIntegrationQueries(qc);
+      invalidateCreatedPackage(qc, type);
     },
   });
 }
 
+/** What a package's creation changes: its kind's lists, and the library its sheet finds it in. */
+export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): void {
+  qc.invalidateQueries({ queryKey: packageKeys.all });
+  void invalidateLibraries(qc);
+  if (type === "agent") qc.invalidateQueries({ queryKey: agentsKeys.all });
+  if (type === "integration") void invalidateIntegrationQueries(qc);
+}
+
+/** Saves the draft in the page's space (under « Tous les espaces », the one its page reads in). */
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
+  const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
     // Callers build `body` via `packageUpdateBody` and never send `content`: the primary file is written as a file operation.
@@ -400,6 +413,7 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
     }): Promise<{ id: string; etag: string | null }> => {
       const { data, response } = await client.PATCH(`/api/packages/${segment}/{scope}/{name}`, {
         params: { path: splitPackageRef(packageId), header: { "If-Match": etag } },
+        ...spaceHeader(spaceId),
         body,
       });
       return { id: data!.id, etag: response.headers.get("ETag") };

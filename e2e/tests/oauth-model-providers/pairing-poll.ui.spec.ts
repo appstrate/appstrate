@@ -22,7 +22,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import type { Locator, Page } from "@playwright/test";
 import {
-  SETTINGS_PATH,
+  myModelsPath,
   STORAGE_KEY,
   SUCCESS_TOAST,
   closePairingModal,
@@ -92,9 +92,9 @@ async function answerStatusPolls(
 }
 
 test.describe("OAuth Model Providers — pairing poll @smoke", () => {
-  test("keeps polling through a 502", async ({ authedPage: page, apiClient }) => {
+  test("keeps polling through a 502", async ({ authedPage: page, apiClient, browserCtx }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -117,9 +117,10 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("reports a success read after the client-side expiry", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -148,6 +149,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("reopening the modal resumes the pending pairing", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     let mints = 0;
     page.on("request", (r) => {
@@ -155,7 +157,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     });
 
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const minted = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -184,9 +186,10 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("a refused redeem is told once, by the modal that shows it", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
     await helperRedeemRefused(page, token);
 
@@ -203,9 +206,10 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("a refused redeem is told by a toast once the modal is closed", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
     await helperRedeemRefused(page, token);
@@ -217,9 +221,10 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("a pairing the server no longer states ends the poll", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(SETTINGS_PATH);
+    await page.goto(myModelsPath(browserCtx.org.orgSlug));
     await openPairingModal(page);
 
     // A refusal is not retried: one answer ends the poll.

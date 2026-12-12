@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { VersionDetailResponse } from "@appstrate/shared-types";
-import { packageDetailPath } from "./package-paths";
-
 export function getVersionRedirect(params: {
-  type: string;
-  packageId: string;
+  /** The package page's address: where a version this page does not hold goes back to. */
+  basePath: string;
   versionParam: string | undefined;
   versionDetail: { version: string } | undefined;
   liveVersion: string | null | undefined;
   hasArchivableChanges: boolean;
 }): { redirect: string } | { isHistoricalVersion: boolean } {
-  const { type, packageId, versionParam, versionDetail, liveVersion, hasArchivableChanges } =
-    params;
-  const basePath = packageDetailPath(type, packageId);
+  const { basePath, versionParam, versionDetail, liveVersion, hasArchivableChanges } = params;
 
   if (versionParam && !versionDetail) {
     return { redirect: basePath };

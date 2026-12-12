@@ -3,7 +3,8 @@
 /**
  * `GET /api/orgs/{orgId}/schedules` — the schedules of every space where the
  * caller holds `schedules:read`; each schedule's run counters span the runs the
- * caller reads in ITS space.
+ * caller reads in ITS space. `GET /api/orgs/{orgId}/schedules/{id}` reads one of
+ * them under the same rule.
  *
  * Every space holds one schedule of the owner's, which fired twice: one running
  * run launched by the owner, one running run launched by the member.
@@ -198,6 +199,57 @@ describe("GET /api/orgs/{orgId}/schedules", () => {
     expect((await list(loopback(["schedules:read"]))).counters).toEqual(
       expected({ un: 1, deux: 1, default: 1 }),
     );
+  });
+
+  describe("GET /api/orgs/{orgId}/schedules/{id}", () => {
+    const read = (id: string, headers: Record<string, string>) =>
+      app.request(`/api/orgs/${owner.orgId}/schedules/${id}`, { headers });
+
+    it("finds a schedule in whichever space holds it, with the space route's body", async () => {
+      const res = await read(sched.deux!, { Cookie: member.cookie });
+      expect(res.status, await res.clone().text()).toBe(200);
+      const body = (await res.json()) as ListedSchedule;
+      // Its space on the wire, its counters under the grant of that space (own run only).
+      expect(body).toMatchObject({ id: sched.deux, spaceId: s.deux, running_runs: 1 });
+      const twin = await app.request(`/api/schedules/${sched.deux}`, {
+        headers: { Cookie: member.cookie, "X-Org-Id": owner.orgId, "X-Space-Id": s.deux },
+      });
+      expect(twin.status).toBe(200);
+      expect(await twin.json()).toEqual(body);
+      expect(res.headers.get("ETag")).toBe(twin.headers.get("ETag"));
+      expect(res.headers.get("ETag")).toBeTruthy();
+    });
+
+    it("answers 404 where the caller does not read schedules, and outside the organization", async () => {
+      for (const id of [sched.trois!, sched.ferme!, sched.prive!, foreignSchedule, "sched_none"]) {
+        expect((await read(id, { Cookie: member.cookie })).status, id).toBe(404);
+      }
+    });
+
+    it("keeps a space-pinned API key in its space", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: s.un,
+        createdBy: owner.user.id,
+        scopes: ["schedules:read"],
+      });
+      const headers = { Authorization: `Bearer ${key.rawKey}` };
+      expect((await read(sched.un!, headers)).status).toBe(200);
+      for (const id of [sched.deux!, sched.default!]) {
+        expect((await read(id, headers)).status, id).toBe(404);
+      }
+    });
+
+    it("refuses a credential whose scopes omit schedules:read", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: s.un,
+        createdBy: owner.user.id,
+        scopes: ["runs:read"],
+      });
+      const res = await read(sched.un!, { Authorization: `Bearer ${key.rawKey}` });
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("packageId", () => {

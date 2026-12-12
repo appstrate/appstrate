@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * An agent's per-space generation settings, set from the agent's *Paramètres ›
- * Modèle* section and read back after a reload and over the API. The section
+ * An agent's per-space generation settings, set from the agent's « Configuration ›
+ * Modèle » section and read back after a reload and over the API. The section
  * holds edits locally until its explicit Save button is pressed.
  *
  * The reasoning level travels as `reasoning_level` inside `generation` (the
@@ -18,10 +18,12 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, configurationRest, packageRest } from "../../helpers/addresses.ts";
 import { createAgent } from "../../helpers/seed.ts";
 import type { Page } from "@playwright/test";
 
-const SETTINGS_TAB = "Paramètres";
+/** `detail.tabConfiguration`: what is set for the agent in a space. */
+const SETTINGS_TAB = "Configuration";
 const MODEL_SECTION = "Modèle";
 /** `models.generation.levels.high` — the option, and what the select then shows. */
 const HIGH = "Élevé";
@@ -65,7 +67,9 @@ test("the shared temperature select preserves an exact saved value, zero, and in
     generation: { temperature: 0.37, reasoning_level: "off" },
   });
   expect(seeded.status()).toBe(200);
-  await page.goto(`/agents/${scope}/${name}?agentSettings=model#settings`);
+  await page.goto(
+    addressesOf(browserCtx.org).studio(configurationRest("agent", `${scope}/${name}`, "model")),
+  );
   const temperature = page.getByRole("combobox", { name: "Température", exact: true });
   await expect(temperature).toHaveText("0.37");
   const saved = waitForModelPatch(page, scope, name);
@@ -111,7 +115,7 @@ test("an agent's reasoning level set in the UI persists across a reload and on t
   ).find((m) => m.is_default);
   expect(defaultModel?.generation?.reasoning?.levels?.high).toBe("supported");
 
-  await page.goto(`/agents/${scope}/${name}`);
+  await page.goto(addressesOf(browserCtx.org).studio(packageRest("agent", `${scope}/${name}`)));
   await openModelSection(page);
 
   const reasoning = reasoningSelect(page);

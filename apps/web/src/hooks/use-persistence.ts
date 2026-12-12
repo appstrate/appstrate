@@ -21,11 +21,12 @@ interface PersistenceReach {
   spanning?: boolean;
 }
 
-/** An agent's persistence in the current space, or every space's of `acrossOrgId`. Exported for its test. */
+/** An agent's persistence in `spaceId`, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchAgentPersistence(
   packageId: string,
   acrossOrgId: string | null,
   query: { kind: "pinned" | "memory"; runId?: string },
+  spaceId: string | null = null,
 ): Promise<PersistenceResponse> {
   const { scope, name } = splitPackageRef(packageId);
   const { data } = acrossOrgId
@@ -34,6 +35,7 @@ export async function fetchAgentPersistence(
       })
     : await client.GET("/api/agents/{scope}/{name}/persistence", {
         params: { path: { scope, name }, query },
+        ...spaceHeader(spaceId),
       });
   return data ?? {};
 }
@@ -50,9 +52,10 @@ function usePersistenceQuery<T>(
   // Not implied by any page that shows memory (agent or run detail).
   const scope = useListScope(spanning, can("persistence:read"));
   return useQuery({
-    // Key pinned: use-mutations and the space-switch reset invalidate by its prefix.
+    // Key pinned: use-mutations invalidate by its prefix.
     queryKey: persistenceKeys.list(scope.orgId, scope.keySpace, scopeTag, packageId, query),
-    queryFn: async () => pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query)),
+    queryFn: async () =>
+      pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query, scope.spaceId)),
     enabled: scope.enabled && !!packageId,
     refetchInterval: scope.refetchInterval,
   });

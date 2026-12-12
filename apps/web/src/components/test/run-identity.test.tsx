@@ -101,7 +101,7 @@ describe("RunRow", () => {
   it("draws the same block, and leads to the run", () => {
     const html = rowIn(["runs:read"]);
     expect(html).toContain(`#42 · ${START}`);
-    expect(html).toContain('href="/agents/@acme/reporter/runs/run_1"');
+    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"');
   });
 
   it("leads nowhere where the run's page does not open", () => {

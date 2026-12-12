@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { StudioRest } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 const storage = installFakeStorage({
@@ -26,7 +27,7 @@ await i18n.changeLanguage("fr");
 /** The tips of a member of spc_a holding `permissions`, with no connection of their own. */
 function tips(
   permissions: string[],
-  { userId = "u_1", path = "/" }: { userId?: string; path?: string } = {},
+  { userId = "u_1", rest = "dashboard" }: { userId?: string; rest?: StudioRest } = {},
 ) {
   // The tips store follows the auth store: signing the user in binds their dismissed cards.
   authStore.setState({ user: { id: userId, email: "u@example.test", emailVerified: true } });
@@ -36,7 +37,7 @@ function tips(
     overview: false,
     queryClient,
     userId,
-    initialEntries: [path],
+    rest,
   });
 }
 
@@ -52,7 +53,7 @@ describe("SidebarTips", () => {
     const html = tips(["spaces:read"]);
     expect(stack(html)).toEqual(["catalogue:0"]);
     expect(html).toContain("Explorez le catalogue");
-    expect(html).toContain('href="/catalogue/agent"');
+    expect(html).toContain('href="/o/acme/catalogue/agent"');
     // One card: nothing to turn to.
     expect(html).not.toContain("Carte suivante");
   });
@@ -61,7 +62,7 @@ describe("SidebarTips", () => {
     const html = tips(["spaces:read", "integrations:read", "integrations:connect"]);
     expect(stack(html)).toEqual(["connect:0", "catalogue:1"]);
     expect(html).toContain("Branchez vos outils");
-    expect(html).toContain('href="/integrations"');
+    expect(html).toContain('href="/o/acme/s/spc_a/integrations"');
     expect(html).toContain('aria-label="Carte suivante : Explorez le catalogue"');
     expect(html).toContain('aria-label="Masquer la carte « Branchez vos outils »"');
     // Only the card on top takes the focus and is read out.
@@ -84,7 +85,7 @@ describe("SidebarTips", () => {
     expect(
       stack(
         tips(["spaces:read", "integrations:read", "integrations:connect"], {
-          path: "/integrations",
+          rest: "integrations",
         }),
       ),
     ).toEqual(["catalogue:0"]);

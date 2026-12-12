@@ -891,7 +891,7 @@ function TurnLimitNotice() {
  * not reached a finish chunk yet.
  */
 export function MessageError() {
-  const { t, can, modelConfigs, modelId: selectedId } = useChatHost();
+  const { t, can, orgHref, modelConfigs, modelId: selectedId } = useChatHost();
   const models = useModelPicker()?.models;
   // Select a plain field, never a derived object: this selector IS
   // `useSyncExternalStore`'s getSnapshot. See `turn-error-state.ts`.
@@ -901,8 +901,8 @@ export function MessageError() {
     // the request went out under the selected one.
     const failedId = turnModelId(message) ?? selectedId;
     const model = models?.find((candidate) => candidate.id === failedId);
-    return turnErrorState(message, t, can, providedByMembers(modelConfigs, model));
-  }, [message, t, can, modelConfigs, models, selectedId]);
+    return turnErrorState(message, t, can, orgHref, providedByMembers(modelConfigs, model));
+  }, [message, t, can, orgHref, modelConfigs, models, selectedId]);
   const aui = useAui();
   if (!errorState) return null;
   return (

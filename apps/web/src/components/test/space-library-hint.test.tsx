@@ -10,7 +10,7 @@
  * — the org-level `spaces:read` the route merely mounts behind — pointed the one
  * preset that can act on NOTHING in that library at a page that is empty for it
  * by design: `runner` holds `agents:run` and `spaces:read` but no `agents:read`,
- * so `/catalogue/agent?view=spaces` answers 200 with an empty list rather than a 403.
+ * so `/o/:org/catalogue/agent?view=spaces` answers 200 with an empty list rather than a 403.
  *
  * `runner` is also what makes the pair below discriminating rather than
  * decorative: the SAME caller holds `integrations:read` and not `agents:read`
@@ -19,7 +19,7 @@
  * that answers per-caller instead of per-type cannot tell those two apart.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -48,9 +48,8 @@ const RUNNER = [
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { SpaceLibraryHint } = await import("../space-library-hint.tsx");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { $api } = await import("../../api/client.ts");
-const { render } = await import("../../test/render.tsx");
+const { renderInSpace, TEST_ORG } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
@@ -85,33 +84,24 @@ function spaceFixture(permissions: string[]) {
 /** Render the hint for `type`, with the caller's standing in the space seeded. */
 function hintFor(permissions: string[], type: "agent" | "integration" | "skill"): string {
   const qc = new QueryClient();
-  // No org is selected in this harness, so every scoped query is `enabled:
-  // false` and serves the cache verbatim — which is what the seed below is.
-  const orgHeader = { "X-Org-Id": undefined };
+  const orgHeader = { "X-Org-Id": TEST_ORG.id };
 
   qc.setQueryData(
     $api.queryOptions("get", "/api/spaces", { params: { header: orgHeader } }).queryKey,
     { object: "list", data: [spaceFixture(permissions)], hasMore: false },
   );
 
-  // `renderToStaticMarkup` takes zustand's SERVER snapshot, so the current
-  // space is seeded on `getInitialState` — seeding `localStorage` would be too
-  // late: the whole suite shares one module registry and the store read it at
-  // its first import, in whichever file got there first.
-  const snapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: SPACE_ID,
+  return renderInSpace(<SpaceLibraryHint type={type} />, {
+    queryClient: qc,
+    overview: false,
+    spaceId: SPACE_ID,
+    rest: "agents",
   });
-  try {
-    return render(<SpaceLibraryHint type={type} />, { queryClient: qc });
-  } finally {
-    snapshot.mockRestore();
-  }
 }
 
 /** The library link the hint wraps, when it renders one at all. */
 function libraryLink(html: string): string | null {
-  return html.match(/<a[^>]*href="\/catalogue\/[a-z-]+"[^>]*>[^<]*<\/a>/)?.[0] ?? null;
+  return html.match(/<a[^>]*href="\/o\/acme\/catalogue\/[a-z-]+"[^>]*>[^<]*<\/a>/)?.[0] ?? null;
 }
 
 describe("SpaceLibraryHint", () => {
@@ -137,7 +127,7 @@ describe("SpaceLibraryHint", () => {
   });
 
   it("does not answer the question the route was mounted behind", () => {
-    // `spaces:read` is what reaches `/catalogue/:type?view=spaces`, and it is NOT what fills
+    // `spaces:read` is what reaches `/o/:org/catalogue/:type?view=spaces`, and it is NOT what fills
     // it. A gate that regressed to reachability renders on this fixture.
     expect(hintFor(["spaces:read"], "agent")).toBe("");
     expect(hintFor(["spaces:read"], "integration")).toBe("");

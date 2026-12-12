@@ -12,6 +12,7 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { Input } from "@appstrate/ui/components/input";
 import { useSpace, useSpaces, useUpdateSpace, useDeleteSpace } from "../../hooks/use-spaces";
 import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useOrgPath } from "../../hooks/use-scope";
 import { ErrorState, EmptyState } from "../../components/page-states";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
 import { FormSkeleton } from "../../components/form-skeleton";
@@ -88,6 +89,7 @@ function GeneralForm({
   const { t } = useTranslation(["settings", "common"]);
   const { can } = usePermissions();
   const navigate = useNavigate();
+  const orgPath = useOrgPath();
   const updateMutation = useUpdateSpace();
   const deleteMutation = useDeleteSpace();
 
@@ -444,7 +446,7 @@ function GeneralForm({
             {
               onSuccess: () => {
                 setConfirmOpen(false);
-                navigate("/org-settings/spaces");
+                navigate(orgPath("settings/spaces"));
               },
               // A space that homes packages refuses (409 `space_homes_packages`,
               // RBAC spec §6.9) and the detail names them — but not how to act

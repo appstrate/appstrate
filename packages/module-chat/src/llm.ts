@@ -74,7 +74,7 @@ export function pickModel(models: OrgModel[], modelId?: string): OrgModel {
   const usable = models.filter((m) => m.enabled !== false && CHAT_USABLE_FAMILIES.has(m.apiShape));
   if (usable.length === 0 && models.some((m) => m.enabled !== false)) {
     throw invalidRequest(
-      "No chat-usable model is configured. Connect an API-key model (Anthropic, OpenAI, Mistral) or a Claude Code subscription in Settings → Models.",
+      "No chat-usable model is configured. Connect an API-key model (Anthropic, OpenAI, Mistral) or a Claude Code subscription in Settings › Organization settings › Models.",
     );
   }
   // Liveness is the second gate, on top of enabled + chat-usable family:
@@ -95,13 +95,13 @@ export function pickModel(models: OrgModel[], modelId?: string): OrgModel {
       : usable.length > 0;
     if (dead) {
       throw invalidRequest(
-        "The selected model can no longer serve inference: its credential must be reconnected (Preferences → Model credentials for your own, Settings → Models for the organization's).",
+        "The selected model can no longer serve inference: its credential must be reconnected (Settings › Here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
       );
     }
     throw invalidRequest(
       modelId
         ? `Model "${modelId}" is not an enabled model on this instance.`
-        : "No enabled model is configured (Settings → Models).",
+        : "No enabled model is configured (Settings › Organization settings › Models).",
     );
   }
   return chosen;

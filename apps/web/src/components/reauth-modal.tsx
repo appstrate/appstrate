@@ -11,6 +11,7 @@ import { Input } from "@appstrate/ui/components/input";
 import { useAuth } from "../hooks/use-auth";
 import type { ReauthMethod } from "../lib/reauth-methods";
 import { errorMessage } from "../lib/mutation-error";
+import { accountPath } from "../lib/addresses";
 
 interface ReauthModalProps {
   open: boolean;
@@ -60,19 +61,19 @@ export function ReauthModal({ open, onClose, methods, onReauthenticated }: Reaut
     <SocialSignInButton
       key={method.provider}
       provider={method.provider}
-      callbackURL="/preferences"
+      callbackURL={accountPath()}
       disabled={submitting}
     />
   ));
   const description = (
-    <p className="text-muted-foreground text-sm">{t("preferences.reauthDescription")}</p>
+    <p className="text-muted-foreground text-sm">{t("account.reauthDescription")}</p>
   );
 
   if (!passwordMethod) {
     return (
       <Modal
         onClose={handleClose}
-        title={t("preferences.reauthTitle")}
+        title={t("account.reauthTitle")}
         actions={
           methods.length === 0 ? (
             <Button onClick={() => logout("/login")}>{t("login.login")}</Button>
@@ -82,7 +83,7 @@ export function ReauthModal({ open, onClose, methods, onReauthenticated }: Reaut
         <div className="flex flex-col gap-4">
           {description}
           {methods.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t("preferences.reauthFallback")}</p>
+            <p className="text-muted-foreground text-sm">{t("account.reauthFallback")}</p>
           ) : (
             social
           )}
@@ -94,7 +95,7 @@ export function ReauthModal({ open, onClose, methods, onReauthenticated }: Reaut
   return (
     <FormModal
       onClose={handleClose}
-      title={t("preferences.reauthTitle")}
+      title={t("account.reauthTitle")}
       onSubmit={onPasswordSubmit}
       isPending={submitting}
       error={error || null}

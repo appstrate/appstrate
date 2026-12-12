@@ -22,6 +22,7 @@
  */
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { createAgent } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
 
@@ -61,13 +62,14 @@ test("a never-published agent opens read-only for an operator, and becomes launc
   // index is the active set — so the detail must answer, and answer 200. The
   // agent's name is the row's link; following it is what a reader does, and the
   // promise it makes is exactly what this test is about.
-  await page.goto("/agents");
+  const at = addressesOf(browserCtx.org);
+  await page.goto(at.studio("agents"));
   const detailResponse = page.waitForResponse((response) =>
     response.url().includes(`/api/packages/agents/${scope}/${name}`),
   );
   await page.getByRole("link", { name: `Test Agent ${name}`, exact: true }).click();
   expect((await detailResponse).status()).toBe(200);
-  await expect(page).toHaveURL(new RegExp(`/agents/${scope}/${name}$`));
+  await expect(page).toHaveURL(atPath(at.studio(packageRest("agent", `${scope}/${name}`))));
 
   // What the page says it is showing, and why the button is dead.
   await expect(page.getByText(/Aucune version publiée|No published version/).first()).toBeVisible();

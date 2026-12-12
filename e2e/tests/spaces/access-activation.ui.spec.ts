@@ -9,7 +9,8 @@
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
-import { openCatalogueSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
+import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
 import { reachTrigger } from "../../helpers/reach.ts";
 
 test("switches an offered package off and on in a space from « Accès », one save each", async ({
@@ -29,15 +30,10 @@ test("switches an offered package off and on in a space from « Accès », one s
   });
   expect(offered.status(), await offered.text()).toBe(200);
 
-  const context = await createAuthedContext(
-    browser,
-    browserCtx.auth,
-    browserCtx.org.orgId,
-    browserCtx.org.defaultSpaceId,
-  );
+  const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   try {
-    await openCatalogueSheet(page, "agent", `${scope}/${name}`);
+    await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const sent = (method: string, suffix: string) =>
       page.waitForResponse((r) => r.request().method() === method && r.url().endsWith(suffix));
 
