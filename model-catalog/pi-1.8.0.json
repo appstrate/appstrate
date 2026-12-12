@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sdk_version": "1.8.0",
-  "source_version": "1.9.1",
-  "serial": 1796943120,
+  "source_version": "1.10.0",
+  "serial": 1797068372,
   "records": [
     {
       "provider": "amazon-bedrock",
@@ -1038,6 +1038,96 @@
       }
     },
     {
+      "provider": "openai",
+      "api": "openai-responses",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 16,
+            "output": 60,
+            "cacheRead": 0.8,
+            "cacheWrite": 20
+          }
+        ]
+      },
+      "contextWindow": 272000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsOpenAIGrammarTools": true,
+        "supportsAdditionalTools": true,
+        "supportsToolSearch": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsExplicitPromptCacheMode": true,
+        "supportsMidConvoEffort": true
+      }
+    },
+    {
+      "provider": "openai-codex",
+      "api": "openai-codex-responses",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 16,
+            "output": 60,
+            "cacheRead": 0.8,
+            "cacheWrite": 20
+          }
+        ]
+      },
+      "contextWindow": 272000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": "low",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsOpenAIGrammarTools": true,
+        "supportsAdditionalTools": true,
+        "supportsToolSearch": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoEffort": true
+      }
+    },
+    {
       "provider": "opencode",
       "api": "openai-completions",
       "id": "amazon-ergo-1.0",
@@ -1124,6 +1214,49 @@
         "supportsStore": false,
         "supportsStrictMode": true,
         "maxTokensField": "max_tokens"
+      }
+    },
+    {
+      "provider": "opencode",
+      "api": "openai-responses",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 16,
+            "output": 60,
+            "cacheRead": 0.8,
+            "cacheWrite": 20
+          }
+        ]
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "sessionAffinityFormat": "openai-nosession",
+        "supportsMidConvoSystemMessages": true,
+        "supportsAdditionalTools": true,
+        "supportsOpenAIGrammarTools": true
       }
     },
     {
@@ -1532,9 +1665,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.0433,
-        "output": 0.159,
-        "cacheRead": 0.011691,
+        "input": 0.032,
+        "output": 0.117,
+        "cacheRead": 0.00864,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -1704,6 +1837,91 @@
     {
       "provider": "openrouter",
       "api": "openai-completions",
+      "id": "openai/gpt-6.3-astra",
+      "name": "OpenAI: GPT-6.3 Astra",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 16,
+            "output": 60,
+            "cacheRead": 0.8,
+            "cacheWrite": 20
+          }
+        ]
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true,
+        "supportsMidConvoSystemMessages": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "openai/gpt-6.3-astra:batch",
+      "name": "OpenAI: GPT-6.3 Astra (batch)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 8,
+            "output": 30,
+            "cacheRead": 0.4,
+            "cacheWrite": 10
+          }
+        ]
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
       "id": "qwen/qwen3.5-27b:tee",
       "name": "Qwen: Qwen3.5-27B (TEE)",
       "reasoning": true,
@@ -1714,7 +1932,7 @@
       "cost": {
         "input": 0.18,
         "output": 1.5,
-        "cacheRead": 0.018,
+        "cacheRead": 0.045,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -1760,7 +1978,7 @@
         "image"
       ],
       "cost": {
-        "input": 0.034,
+        "input": 0.06,
         "output": 1.25,
         "cacheRead": 0.01632,
         "cacheWrite": 0
@@ -1861,7 +2079,7 @@
       "cost": {
         "input": 0.0241,
         "output": 0.0965,
-        "cacheRead": 0.006989,
+        "cacheRead": 0.011399,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -1893,7 +2111,7 @@
       "cost": {
         "input": 0.94,
         "output": 2.95,
-        "cacheRead": 0.141,
+        "cacheRead": 0.17014,
         "cacheWrite": 0
       },
       "contextWindow": 202752,
@@ -1957,7 +2175,6 @@
       "contextWindow": 1048576,
       "maxTokens": 1048576,
       "thinkingLevelMap": {
-        "off": null,
         "minimal": null,
         "low": "low",
         "medium": "medium",
@@ -2025,7 +2242,6 @@
       "contextWindow": 1048576,
       "maxTokens": 1048576,
       "thinkingLevelMap": {
-        "off": null,
         "minimal": null,
         "low": "low",
         "medium": "medium",
@@ -2066,6 +2282,38 @@
         "high": "high",
         "xhigh": null,
         "max": null
+      }
+    },
+    {
+      "provider": "together",
+      "api": "openai-completions",
+      "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
+      "name": "DeepSeek V4.1 Flash 1017 Spot",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.2,
+        "output": 0.8,
+        "cacheRead": 0.004,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 384000,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "low": null,
+        "medium": null
+      },
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": false,
+        "maxTokensField": "max_tokens",
+        "thinkingFormat": "together",
+        "supportsLongCacheRetention": false,
+        "supportsStrictMode": false
       }
     },
     {
@@ -2162,6 +2410,74 @@
       },
       "contextWindow": 1000000,
       "maxTokens": 262144,
+      "compat": {
+        "allowEmptySignature": true
+      }
+    },
+    {
+      "provider": "vercel-ai-gateway",
+      "api": "anthropic-messages",
+      "id": "openai/gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 16,
+            "output": 60,
+            "cacheRead": 0.8,
+            "cacheWrite": 20
+          }
+        ]
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh"
+      },
+      "compat": {
+        "allowEmptySignature": true
+      }
+    },
+    {
+      "provider": "vercel-ai-gateway",
+      "api": "anthropic-messages",
+      "id": "openai/gpt-6.3-astra-fast",
+      "name": "GPT-6.3 Astra (Fast)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 16,
+        "output": 80,
+        "cacheRead": 0.8,
+        "cacheWrite": 20,
+        "tiers": [
+          {
+            "inputTokensAbove": 272000,
+            "input": 32,
+            "output": 120,
+            "cacheRead": 1.6,
+            "cacheWrite": 40
+          }
+        ]
+      },
+      "contextWindow": 1050000,
+      "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh"
+      },
       "compat": {
         "allowEmptySignature": true
       }
