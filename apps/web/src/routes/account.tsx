@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The Account frame's route table: what concerns the person only. Access: `./access/account.ts`. */
+/**
+ * The Account table, `/account/…`: what concerns the person only. It mounts the Account shell once,
+ * as its layout. Access: `./access/account.ts`.
+ */
 
 import { Suspense, type ReactNode } from "react";
 import { lazyPage } from "../lib/lazy-chunk";
 import type { RoutePath } from "../lib/route-access";
 import { ACCOUNT_ROUTES } from "./access/account";
-import { layoutRoute, pageRoute } from "./page-route";
+import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
+import { Route } from "react-router-dom";
+import { NotFoundPage } from "../components/route-gate";
 import {
-  AccountFrameSkeleton,
+  AccountShellSkeleton,
   ConnectionsPageSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
 } from "../components/loading-skeletons";
 
-const AccountFrame = lazyPage(() => import("../frames/account-frame"), "AccountFrame");
+const AccountShell = lazyPage(() => import("../shells/account-shell"), "AccountShell");
 const SettingsIndexRedirect = lazyPage(
   () => import("../pages/settings/layout"),
   "SettingsIndexRedirect",
@@ -52,14 +57,19 @@ const PAGES: Record<AccountPath, { page: ReactNode; skeleton: ReactNode }> = {
 
 export const accountRoutes = layoutRoute(
   "/account",
-  <Suspense fallback={<AccountFrameSkeleton />}>
-    <AccountFrame />
+  <Suspense fallback={<AccountShellSkeleton />}>
+    <AccountShell />
   </Suspense>,
-  <AccountFrameSkeleton />,
+  <AccountShellSkeleton />,
   <Suspense fallback={<SettingsSkeleton />}>
     <SettingsIndexRedirect scope="account" />
   </Suspense>,
-  (Object.keys(PAGES) as AccountPath[]).map((path: RoutePath & AccountPath) =>
-    pageRoute(path, PAGES[path].page, PAGES[path].skeleton),
-  ),
+  <>
+    {(Object.keys(PAGES) as AccountPath[]).map((path: RoutePath & AccountPath) =>
+      pageRoute(path, PAGES[path].page, PAGES[path].skeleton),
+    )}
+    {/* An address of the account that does not exist: said inside the shell. */}
+    <Route path="/account/*" element={<NotFoundPage />} />
+  </>,
+  SHELL_ROUTE_ID.account,
 );

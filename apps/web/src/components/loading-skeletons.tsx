@@ -33,11 +33,14 @@ import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { FRAME_BAR_HEIGHT, FRAME_RAIL_CLASS, SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
+import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
+import { RailLayout } from "./rail-layout";
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
+import { catalogueTrail } from "../lib/catalogue-trail";
+import { onboardingSteps } from "../lib/onboarding-entry";
 import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
-import { isCatalogueLayout, isSettingsIndex } from "../lib/route-access";
+import { isSettingsIndex, organizationLayoutOf } from "../lib/route-access";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
@@ -46,9 +49,11 @@ import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useAgentReach } from "../hooks/use-agent-reach";
 import { CardGridSkeleton } from "./card-grid";
 import { FileTileSkeleton } from "./file-tile";
-import { ShellHeaderActions } from "./shell-header-slots";
+import { ShellHeaderActions, ShellHeaderTabs } from "./shell-header-slots";
+import { ShellPageHeading } from "./shell-page-heading";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
@@ -246,10 +251,11 @@ function ListTabBlocks({
 }
 
 /**
- * A framed two-pane tab (settings, a run's results): `AgentDetailSplit`'s rail beside its section,
- * in the tab panel's card.
+ * A framed two-pane tab (an agent's configuration, a run's results, a sheet's definition and
+ * files): `AgentDetailSplit`'s rail beside its section, in the tab panel's card. `children` is the
+ * section's own blocks; a settings form's by default.
  */
-function RailPanelBlocks() {
+export function RailPanelBlocks({ children }: { children?: ReactNode }) {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
@@ -263,17 +269,20 @@ function RailPanelBlocks() {
           <div className="p-4 pb-0 @xl/split:hidden">
             <Skeleton className="h-11 w-full" />
           </div>
-          <div className="p-6">
-            {/* The open section's `SettingsHeading` (title over its hint), then its rows. */}
-            <header className="mb-6">
-              <SkeletonLine className="w-32 text-xl font-semibold" />
-              <div className="mt-1 max-w-2xl">
-                <SkeletonLine className="w-full text-sm leading-relaxed" />
-                <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
-              </div>
-            </header>
-            <SettingsSkeleton />
-          </div>
+          {/* The open section's own blocks (`children`), else its `SettingsHeading` (title over
+              its hint) then its rows. */}
+          {children ?? (
+            <div className="p-6">
+              <header className="mb-6">
+                <SkeletonLine className="w-32 text-xl font-semibold" />
+                <div className="mt-1 max-w-2xl">
+                  <SkeletonLine className="w-full text-sm leading-relaxed" />
+                  <SkeletonLine className="w-1/3 text-sm leading-relaxed" />
+                </div>
+              </header>
+              <SettingsSkeleton />
+            </div>
+          )}
         </div>
       </div>
     </Card>
@@ -353,8 +362,11 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
   const packageId = scope && name ? `${scope}/${name}` : undefined;
   const listCrumb = usePackageListCrumb(type);
   const title = useCachedPackageName(type, packageId);
-  const tab = useOpenTab();
   const spanning = useSpansSpaces();
+  // The tab the address names, else the one the page opens on: an agent's runs for a reader who
+  // reads them without `agents:read` (`useAgentReach`, which the page asks too).
+  const { defaultTab } = useAgentReach();
+  const tab = useOpenTab() || (type === "agent" ? defaultTab : "overview");
   return (
     <DetailPageSkeleton
       title={title}
@@ -910,6 +922,20 @@ export function FormPageSkeleton() {
   );
 }
 
+/**
+ * A page whose title is a heading alone in the shell header (`ShellPageHeading`), over a form: an
+ * Instance page (the welcome, an onboarding step) or an onboarding step of the Organization shell,
+ * while its code loads.
+ */
+export function HeadingFormSkeleton() {
+  return (
+    <Waiting>
+      <ShellPageHeading title={undefined} />
+      <SettingsSkeleton rows={4} />
+    </Waiting>
+  );
+}
+
 /** `SectionHeading` of the dashboard: its `<h2>` and its link. */
 function DashboardSectionHeadingSkeleton() {
   return (
@@ -1054,13 +1080,23 @@ export function DashboardSkeleton() {
 }
 
 /**
- * A tab bar under a settings page's title (`UnderlineTabList` on its own rule): a settings entry
- * split into tabs, a webhook's detail.
+ * An underlined tab bar (`UnderlineTabList`): in the shell header's tab row (`header`: a settings
+ * entry split into tabs, a package's sheet), whose band draws the rule, or on a rule of its own in
+ * a page (a webhook's detail).
  */
-export function UnderlineTabsSkeleton({ count }: { count: number }) {
-  return (
+export function UnderlineTabsSkeleton({
+  count,
+  header = false,
+}: {
+  count: number;
+  header?: boolean;
+}) {
+  const bar = (
     <div
-      className="mb-6 flex h-11 items-center gap-4 shadow-[inset_0_-1px_0_0_var(--color-border)]"
+      className={cn(
+        "flex h-11 items-center gap-4",
+        !header && "mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]",
+      )}
       aria-hidden
     >
       {Array.from({ length: count }, (_, i) => (
@@ -1068,15 +1104,7 @@ export function UnderlineTabsSkeleton({ count }: { count: number }) {
       ))}
     </div>
   );
-}
-
-/** A settings page's title row (`settings/layout.tsx`): `mb-6 min-h-9` around an `text-xl` title. */
-export function PanelTitleBlock() {
-  return (
-    <div className="mb-6 flex min-h-9 items-center" aria-hidden>
-      <Skeleton className="h-6 w-48" />
-    </div>
-  );
+  return header ? <ShellHeaderTabs>{bar}</ShellHeaderTabs> : bar;
 }
 
 /**
@@ -1097,7 +1125,7 @@ export function PlaceholderRows({ rows, asList }: { rows: number; asList: boolea
 }
 
 /**
- * The groups of a frame's rail (`RailGroups`) while its code loads, one per entry of `rails` (its
+ * The groups of a shell's rail (`RailGroups`) while its code loads, one per entry of `rails` (its
  * rows), each laid out as `RailGroup` draws it.
  */
 function RailGroupsSkeleton({ rails, asList }: { rails: readonly number[]; asList: boolean }) {
@@ -1115,140 +1143,124 @@ function RailGroupsSkeleton({ rails, asList }: { rails: readonly number[]; asLis
   );
 }
 
-/** The application's version under a frame's rail (`AppVersion`): the server always sends one. */
-function AppVersionSkeleton() {
-  return (
-    <div className="flex h-10 items-center px-4" aria-hidden>
-      <Skeleton className="h-3 w-24" />
-    </div>
-  );
-}
-
-/** A settings page's own first paint: its title row, the tabs of its entry, then `children` or form rows. */
-function SettingsPageSkeleton({ list, children }: { list?: boolean; children?: ReactNode }) {
+/**
+ * A settings page's first paint (`SettingsPane`): its heading in the header's lead row, the tabs
+ * of its entry in the header's tab row, then `children` or form rows in the settings column.
+ */
+function SettingsPageSkeleton({ children }: { children?: ReactNode }) {
   const tabs = settingsTabsAt(useLocation().pathname);
   return (
     <>
-      <PanelTitleBlock />
-      {tabs && <UnderlineTabsSkeleton count={tabs.length} />}
-      {children ??
-        (list ? (
-          <Waiting>
-            <CollectionBlocks frameless columns />
-          </Waiting>
-        ) : (
-          <SettingsSkeleton />
-        ))}
+      <ShellPageHeading title={undefined} />
+      {tabs && <UnderlineTabsSkeleton count={tabs.length} header />}
+      <div className={SETTINGS_PAGE_WIDTH}>{children ?? <SettingsSkeleton />}</div>
     </>
   );
 }
 
 /**
- * A full-page settings frame (`SettingsFrame`) whose code is not loaded yet: its rail beside the
- * page from `md` up, its phone bar, and the list of sections on a phone's index. `rails` are the
- * groups' rows, in the rail's order; `children` is the page's own skeleton when the address names
- * it, so its first paint already has the page's shape.
+ * A rail shell (Account, Organization) whose code is not loaded yet, drawn with the shells' own
+ * `RailLayout`: its rail's groups (`rails`, their rows in order) beside the shared header and the
+ * page's column, which holds `page`. On a scope's index (`sectionList`) a phone's page is the list
+ * of sections; from `md` up the index lands on its first entry, whose page `page` is.
  */
-function FrameSkeleton({
+function RailShellSkeleton({
   rails,
-  list,
-  wide,
-  children,
+  sectionList,
+  page,
 }: {
   rails: readonly number[];
-  /** The page is a list (the catalogue), not a settings column. */
-  list?: boolean;
-  wide?: boolean;
-  children?: ReactNode;
+  sectionList: boolean;
+  page: ReactNode;
 }) {
-  const { pathname } = useLocation();
-  // A scope's index is, on a phone, the list of sections; from `md` up it lands on a page.
-  const sectionList = !list && isSettingsIndex(pathname);
-  const page = <SettingsPageSkeleton list={list}>{children}</SettingsPageSkeleton>;
   return (
-    <div className="bg-background flex h-svh w-full">
-      <aside className={FRAME_RAIL_CLASS} aria-hidden>
-        {/* The rail's top row: « Retour », the tile, the name. */}
-        <div
-          className={cn(
-            "border-sidebar-border flex shrink-0 items-center gap-2 border-b px-2",
-            FRAME_BAR_HEIGHT,
-          )}
-        >
-          <Skeleton className="desktop-pointer:size-8 size-11 shrink-0 rounded-md" />
-          <Skeleton className="size-6 shrink-0 rounded-md" />
-          <Skeleton className="h-4 w-28" />
-        </div>
-        <RailGroupsSkeleton rails={rails} asList={false} />
-        <AppVersionSkeleton />
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        {/* The phone bar: a way back (its chevron and its words), as `SettingsFrame` draws it. */}
-        <div
-          className={cn(
-            "flex shrink-0 items-center gap-1 border-b px-2 md:hidden",
-            FRAME_BAR_HEIGHT,
-          )}
-          aria-hidden
-        >
-          <Skeleton className="ml-1.5 size-4 shrink-0 rounded-sm" />
-          <Skeleton className="h-5 w-28" />
-        </div>
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
-          {sectionList ? (
-            <>
-              <div className="-mx-3 -mt-3 flex flex-col md:hidden">
-                <RailGroupsSkeleton rails={rails} asList />
-                <AppVersionSkeleton />
-              </div>
-              <div className={cn("max-md:hidden", !wide && SETTINGS_PAGE_WIDTH)}>{page}</div>
-            </>
-          ) : (
-            <div className={wide || list ? undefined : SETTINGS_PAGE_WIDTH}>{page}</div>
-          )}
-        </main>
-      </div>
-    </div>
-  );
-}
-
-/**
- * The Organization frame while its code loads, in the layout its address draws: the catalogue's
- * kinds, or the settings then « Moi ici ».
- */
-export function OrganizationFrameSkeleton({
-  list,
-  children,
-}: {
-  /** The page is the catalogue. */
-  list?: boolean;
-  children?: ReactNode;
-}) {
-  const { pathname } = useLocation();
-  const address = readAddress(pathname);
-  const catalogue = address.frame === "organization" && isCatalogueLayout(address.rest);
-  return (
-    <FrameSkeleton
-      rails={
-        catalogue
-          ? [CATALOGUE_KINDS.length]
-          : [SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]
-      }
-      list={list}
+    <RailLayout
+      identity={null}
+      returnTo={null}
+      back={null}
+      rail={<RailGroupsSkeleton rails={rails} asList={false} />}
     >
-      {children}
-    </FrameSkeleton>
+      {sectionList ? (
+        <>
+          <div className="-mx-3 -mt-3 flex flex-col md:hidden">
+            <RailGroupsSkeleton rails={rails} asList />
+          </div>
+          <div className="max-md:hidden">{page}</div>
+        </>
+      ) : (
+        page
+      )}
+    </RailLayout>
   );
 }
 
-/** The Account frame while its code loads. */
-export function AccountFrameSkeleton({ children }: { children?: ReactNode }) {
-  return <FrameSkeleton rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}>{children}</FrameSkeleton>;
+/**
+ * The catalogue's page while it loads: its kind's heading, then the collection's toolbar and
+ * rows. Publishes the trail its address tells (« Catalogue › Agents »).
+ */
+export function CataloguePageSkeleton() {
+  const { t } = useTranslation(["common", "settings"]);
+  usePageBreadcrumb(catalogueTrail(t, useParams().type));
+  return (
+    <Waiting>
+      <SkeletonLine className="mb-4 w-32 text-xl font-semibold" />
+      <CollectionBlocks frameless columns />
+    </Waiting>
+  );
 }
 
 /**
- * The space's settings (`SpaceSettingsLayout`) while their code loads: the page's title row, the
- * tabs of its entry and its content, inside the Work frame's page area, which is already drawn.
+ * The Organization shell while its code loads, in the layout its address draws: the catalogue's
+ * kinds, the onboarding's steps, or the settings then « Moi ici ». `children` is the page's own
+ * skeleton when the route knows it.
+ */
+export function OrganizationShellSkeleton({ children }: { children?: ReactNode }) {
+  const { pathname } = useLocation();
+  const { features } = useAppConfig();
+  const address = readAddress(pathname);
+  const layout = address.level === "organization" ? organizationLayoutOf(address.rest) : "settings";
+  if (layout === "catalogue") {
+    return (
+      <RailShellSkeleton
+        rails={[CATALOGUE_KINDS.length]}
+        sectionList={false}
+        page={children ?? <CataloguePageSkeleton />}
+      />
+    );
+  }
+  if (layout === "onboarding") {
+    return (
+      <RailShellSkeleton
+        rails={[onboardingSteps(!!features.billing).length]}
+        sectionList={false}
+        page={<div className={SETTINGS_PAGE_WIDTH}>{children ?? <HeadingFormSkeleton />}</div>}
+      />
+    );
+  }
+  return (
+    <RailShellSkeleton
+      rails={[SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]}
+      sectionList={isSettingsIndex(pathname)}
+      page={<SettingsPageSkeleton>{children}</SettingsPageSkeleton>}
+    />
+  );
+}
+
+/** The Account shell while its code loads. */
+export function AccountShellSkeleton({ children }: { children?: ReactNode }) {
+  return (
+    <RailShellSkeleton
+      rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}
+      sectionList={isSettingsIndex(useLocation().pathname)}
+      page={<SettingsPageSkeleton>{children}</SettingsPageSkeleton>}
+    />
+  );
+}
+
+/**
+ * The space's settings (`SpaceSettingsLayout`) while their code loads: the page's heading and the
+ * tabs of its entry in the header, its content in the settings column, inside the Work shell's
+ * column, which is already drawn.
  */
 export function SpaceSettingsSkeleton({ children }: { children?: ReactNode }) {
   return <SettingsPageSkeleton>{children}</SettingsPageSkeleton>;

@@ -2,18 +2,20 @@
 
 import { useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
-import { AuthLayout } from "../components/auth-layout";
 import { AuthLink, AuthMessage } from "../components/auth-message";
 import { useAuth } from "../hooks/use-auth";
 
 export function MagicLinkPage() {
   const { t } = useTranslation(["settings", "common"]);
+  usePageBreadcrumb([{ label: t("magicLink.title") }]);
   const { startMagicLink } = useAuth();
   const location = useLocation();
   const prefillEmail = (location.state as { email?: string })?.email ?? "";
@@ -40,46 +42,39 @@ export function MagicLinkPage() {
 
   if (state === "sent") {
     return (
-      <AuthLayout>
-        <AuthMessage
-          icon={Mail}
-          title={t("magicLink.sentTitle")}
-          description={t("magicLink.sentDescription")}
-          backTo="/login"
-          backLabel={t("magicLink.backToLogin")}
-        />
-      </AuthLayout>
+      <AuthMessage
+        icon={Mail}
+        title={t("magicLink.sentTitle")}
+        description={t("magicLink.sentDescription")}
+        backTo="/login"
+        backLabel={t("magicLink.backToLogin")}
+      />
     );
   }
 
   return (
-    <AuthLayout>
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col items-center gap-2">
-          <h1 className="text-xl font-bold">{t("magicLink.title")}</h1>
-          <p className="text-muted-foreground text-center text-sm">{t("magicLink.description")}</p>
-        </div>
-        <form onSubmit={handleSubmit} className="mx-auto flex w-full max-w-sm flex-col gap-4">
-          <FormItem id="email" label={t("login.email")}>
-            <Input
-              type="email"
-              placeholder="email@example.com"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </FormItem>
-          {linkFailed && !error && <FieldError>{t("magicLink.linkInvalid")}</FieldError>}
-          <FieldError>{error}</FieldError>
-          <Button type="submit" className="w-full" disabled={state === "submitting"}>
-            {state === "submitting" ? t("loading") : t("magicLink.submit")}
-          </Button>
-        </form>
-        <AuthLink to="/login" className="text-center">
-          {t("magicLink.backToLogin")}
-        </AuthLink>
-      </div>
-    </AuthLayout>
+    <div className="flex flex-col gap-6">
+      <ShellPageHeading title={t("magicLink.title")} description={t("magicLink.description")} />
+      <form onSubmit={handleSubmit} className="mx-auto flex w-full max-w-sm flex-col gap-4">
+        <FormItem id="email" label={t("login.email")}>
+          <Input
+            type="email"
+            placeholder="email@example.com"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+        </FormItem>
+        {linkFailed && !error && <FieldError>{t("magicLink.linkInvalid")}</FieldError>}
+        <FieldError>{error}</FieldError>
+        <Button type="submit" className="w-full" disabled={state === "submitting"}>
+          {state === "submitting" ? t("loading") : t("magicLink.submit")}
+        </Button>
+      </form>
+      <AuthLink to="/login" className="text-center">
+        {t("magicLink.backToLogin")}
+      </AuthLink>
+    </div>
   );
 }

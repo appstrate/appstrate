@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The shell's header, one for every product and format: while the sidebar is off screen it opens
- * from one control (a burger and the organization's and the space's avatars, no names). Below
+ * The shells' one header (`ShellHeader`), drawn by all four. In the Work shell (`WorkHeader`), one
+ * for every product and format: while the sidebar is off screen it opens from one control (a burger and the organization's and the space's avatars, no names). Below
  * `md` the bell is the drawer's, and that control carries its unread dot, as it carries the dot
  * of an invitation waiting in the switcher the sidebar holds.
  */
@@ -41,7 +41,9 @@ afterAll(() => {
 
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { ShellHeader } = await import("../app-shell.tsx");
+const { WorkHeader } = await import("../app-shell.tsx");
+const { ShellHeader } = await import("../shell-header.tsx");
+const { render: renderAt } = await import("../../test/render.tsx");
 const { ShellFrameProvider } = await import("../shell-header-slots.tsx");
 
 await i18nReady;
@@ -75,7 +77,7 @@ function render({
   return renderInSpace(
     <SidebarProvider>
       <ShellFrameProvider>
-        <ShellHeader />
+        <WorkHeader />
       </ShellFrameProvider>
     </SidebarProvider>,
     { queryClient, spanning: false },
@@ -96,7 +98,49 @@ function renderOnPhone(options?: Parameters<typeof render>[0]) {
 const openerOf = (html: string) =>
   html.match(/<button[^>]*data-testid="sidebar-opener"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
 
-describe("the shell header", () => {
+describe("the shells' header", () => {
+  it("draws outside the sidebar, its leading control the shell's, no bell outside an organization", () => {
+    const html = renderAt(
+      <ShellFrameProvider>
+        <ShellHeader leading={<a data-testid="brand" href="/" />} />
+      </ShellFrameProvider>,
+      { initialEntries: ["/login"] },
+    );
+    expect(html.match(/<header/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="brand"');
+    expect(html).not.toContain('aria-label="Notifications"');
+  });
+
+  it("gives a title block row two's full width on a phone, its controls a row of their own under it", () => {
+    const html = renderAt(
+      <ShellFrameProvider>
+        <ShellHeader />
+      </ShellFrameProvider>,
+      { initialEntries: ["/login"] },
+    );
+    const classOf = (marker: string) =>
+      html
+        .match(new RegExp(`<div[^>]* ${marker}="[^"]*"[^>]*>`))?.[0]
+        .match(/class="([^"]*)"/)?.[1] ?? "";
+    const WITH_LEAD = "group-has-[[data-header-lead]:not(:empty)]/header";
+    expect(classOf("data-header-lead").split(" ")).toContain("max-md:col-span-3");
+    const actions = classOf("data-header-actions").split(" ");
+    // Below `md`: row three, across the band, from its start, wrapping.
+    for (const rule of [
+      "row-start-3",
+      "col-start-1",
+      "col-span-3",
+      "justify-self-start",
+      "flex-wrap",
+    ])
+      expect(actions).toContain(`max-md:${WITH_LEAD}:${rule}`);
+    // From `md` up: row two's right end, level with the title.
+    for (const rule of ["row-start-2", "col-span-2", "justify-self-end"])
+      expect(actions).toContain(`md:${WITH_LEAD}:${rule}`);
+  });
+});
+
+describe("the Work shell's header", () => {
   it("opens the sidebar from one control on a phone, named with where the user stands", () => {
     const html = render();
     expect(html.match(/<header/g)).toHaveLength(1);

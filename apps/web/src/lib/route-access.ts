@@ -2,7 +2,7 @@
 
 /**
  * Who reaches each route of the signed-in app, read by `RouteGate` and the shell's links. The
- * routes are declared per frame (`routes/access/{work,organization,account}.ts`); this module
+ * routes are declared per level (`routes/access/{work,organization,account}.ts`); this module
  * joins them under their full patterns. `anyOf` is pinned to the operations' guards by
  * `apps/api/test/unit/spa-route-access.test.ts`. Pure data: that API test imports it, so nothing
  * here may reach React.
@@ -28,12 +28,18 @@ export type StudioRoutePath = keyof typeof STUDIO_ROUTES;
 export const isUnder = (path: string, prefix: string) =>
   path === prefix || path.startsWith(`${prefix}/`);
 
+/** Which groups the Organization shell's rail draws, and how wide its page is. */
+export type OrganizationLayout = "catalogue" | "onboarding" | "settings";
+
 /**
- * Whether an Organization address (`rest`, what follows `/o/<org>/`) is drawn by the catalogue's
- * layout (its kinds, a package's sheet) rather than the settings' (the organization's, « Moi ici »).
+ * The Organization shell's layout for an address (`rest`, what follows `/o/<org>/`): the
+ * catalogue's (its kinds, a package's sheet), the onboarding's (its steps), else the settings'
+ * (the organization's, « Moi ici »). The address picks; the routes do not know.
  */
-export const isCatalogueLayout = (rest: string) =>
-  isUnder(rest, "catalogue") || isUnder(rest, "packages");
+export function organizationLayoutOf(rest: string): OrganizationLayout {
+  if (isUnder(rest, "onboarding")) return "onboarding";
+  return isUnder(rest, "catalogue") || isUnder(rest, "packages") ? "catalogue" : "settings";
+}
 
 export function isStudioRoute(path: RoutePath): path is StudioRoutePath {
   return Object.prototype.hasOwnProperty.call(STUDIO_ROUTES, path);
@@ -54,7 +60,7 @@ export function switchFallbackOf(path: RoutePath): StudioRouteAccess["switchTo"]
   return isStudioRoute(path) ? (STUDIO_ROUTES[path] as StudioRouteAccess).switchTo : undefined;
 }
 
-/** The settings scopes: each one is a rail group of the frame drawing it. */
+/** The settings scopes: each one is a rail group of the shell drawing it. */
 export type SettingsScope = "organization" | "me" | "workspace" | "account";
 
 /** Each scope's index: its layout route, which opens the first entry the rail lists. */
@@ -68,13 +74,13 @@ export const SETTINGS_INDEX = {
 /** The settings scope a concrete URL lies under; `undefined` outside every scope. */
 export function settingsScopeFromPath(pathname: string): SettingsScope | undefined {
   const address = readAddress(pathname);
-  switch (address.frame) {
+  switch (address.level) {
     case "account":
       return "account";
     case "organization":
       if (isUnder(address.rest, "settings")) return "organization";
       return isUnder(address.rest, "me") ? "me" : undefined;
-    case "studio":
+    case "work":
       return isUnder(address.rest, "settings") ? "workspace" : undefined;
     default:
       return undefined;
@@ -84,9 +90,9 @@ export function settingsScopeFromPath(pathname: string): SettingsScope | undefin
 /** A scope's index itself, not one of its pages: on a phone, the list of sections. */
 export function isSettingsIndex(pathname: string): boolean {
   const address = readAddress(pathname);
-  if (address.frame === "account") return address.rest === "";
+  if (address.level === "account") return address.rest === "";
   // A space's index is no list: its sections are the Studio sidebar's group.
-  return address.frame === "organization" && (address.rest === "settings" || address.rest === "me");
+  return address.level === "organization" && (address.rest === "settings" || address.rest === "me");
 }
 
 /**

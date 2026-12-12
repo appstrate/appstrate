@@ -33,7 +33,7 @@ export function linkedSpacePath(path: string, spaceId: string | undefined): stri
   const end = path.search(/[?#]/);
   const pathname = end < 0 ? path : path.slice(0, end);
   const address = readAddress(pathname);
-  if (address.frame !== "studio" || address.space === spaceId) return path;
+  if (address.level !== "work" || address.space === spaceId) return path;
   if (address.space === ALL_SPACES) {
     const route = routeOf(pathname);
     if (route && acceptsScope(route, ALL_SPACES)) return path;

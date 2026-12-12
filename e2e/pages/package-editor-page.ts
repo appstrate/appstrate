@@ -24,7 +24,7 @@ export class PackageEditorPage {
     private name: string,
   ) {}
 
-  /** The saved package's « Fichiers » tab, on its sheet in the Organization frame. */
+  /** The saved package's « Fichiers » tab, on its sheet in the Organization shell. */
   get filesUrl(): string {
     return this.at.packageSheet(`${this.scope}/${this.name}`, "files");
   }

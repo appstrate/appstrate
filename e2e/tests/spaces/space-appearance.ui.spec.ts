@@ -23,7 +23,7 @@ test("a team space's icon and colour, set in its settings, show in the switcher"
     return { icon: space.icon as string | null, color: space.color as string | null };
   };
   const at = addressesOf(browserCtx.org);
-  // The space's settings are a page of the Work frame: no dialog around them.
+  // The space's settings are a page of the Work shell: no dialog around them.
   const settings = page.getByRole("main");
 
   await page.goto(at.spaceSettings("general"));

@@ -65,23 +65,30 @@ they start with `packages/` or `e2e/`.
   nothing jumps. `Spinner` (`@appstrate/ui/components/spinner`) is work in flight on a
   control (a button, a row being saved), never content on its way; no centred
   spinner, no « Chargement… » sentence. `BootScreen` is the one exception: before
-  the shell exists there is no page to draw.
+  the session and the organizations are known there is no shell to draw. A lazy shell waits
+  under its own skeleton, drawn with the shell's real layout (`OrganizationShellSkeleton`,
+  `AccountShellSkeleton` on `RailLayout`), the page's title and tabs already in the header.
 - **A structure change updates its skeletons in the same change**: any change to
-  a screen's structure (frames, sections, toolbar or footer, header lines, tabs,
+  a screen's structure (shells, sections, toolbar or footer, header lines, tabs,
   cards, row heights, a surface turning integrated) updates, in that same change,
   every skeleton that stands for it — the page skeletons of
   `loading-skeletons.tsx`, the per-component `*Skeleton`s, the `placeholder`
   props of `DataColumn`/`CardGrid`/`ItemList`, the route skeletons of the
-  tables in `routes/{work,organization,account}.tsx` and the frames' fallbacks — so the skeleton and the loaded page keep one shape.
-  Review checks both; a skeleton that keeps an old frame, shadow, tint, radius
+  tables in `routes/{instance,account,organization,work}.tsx` and the shells' fallbacks — so the skeleton and the loaded page keep one shape.
+  Review checks both; a skeleton that keeps an old layout, shadow, tint, radius
   or line is a defect of the change that left it. A detail page's skeleton draws the
   tab the address opens on (`#runs`, `#settings`…), not always the first one.
 
 ## 2. The shell
 
-- **`AppSidebar` and `ShellHeader`** (`components/app-shell.tsx`) are the one
-  frame of both products (`AppSidebar` picks Studio's or the chat's navigation);
-  the header's slots are `components/shell-header-slots.tsx`. Never copy the frame.
+- **Four shells, one per level** (`apps/web/src/shells/`), and **one header for all four**
+  (`ShellHeader`, `components/shell-header.tsx`): the leading control is the shell's (the
+  sidebar's opener in Work, the brand in Instance, « Retour » on a phone in a rail shell), then the
+  trail, the page's slots (`components/shell-header-slots.tsx`) and, at the end, the notification
+  bell whenever the address names an organization. It needs no `SidebarProvider`; Work's
+  `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
+  shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
+  shell or the header: a page publishes its trail and fills the slots.
 - The sidebar head is the organisation and workspace switcher
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
   being explored right; a pick always ends on a workspace). The invitations
@@ -151,58 +158,83 @@ they start with `packages/` or `e2e/`.
   limit, which is on whenever the address names a space). The model panel has no tabs: one icon at the end of
   each model that has settings picks it and opens them, with a back arrow; the panel itself has a back
   arrow to the "+" panel it was opened from, and picking a model closes it.
-- **Four frames, chosen by the address** (spec `docs/plans/frames-package-vs-activation.md` §3).
+- **Four levels, chosen by the address; one shell each** (spec
+  `docs/plans/frames-package-vs-activation.md` §3). The address names the level (`readAddress`,
+  `lib/addresses.ts`, its `level`); each level has one route table
+  (`routes/{instance,account,organization,work}.tsx`), which mounts its shell once, as the layout
+  of every route it declares, the not-found of its addresses included; `app.tsx` only picks which
+  tables apply (signed out, signed in, claim, the e-mail check). `routes/test/shell-coherence.test.tsx`
+  walks every route of the four tables and fails on a page outside its level's shell. One address
+  is the exception, said there: `/o/<org>` (a redirect into a space) is the Work table's, so
+  switching organization keeps the Work shell and the switcher's panel. The hosted connect portal
+  (`/connect`) is no page of the platform: an end user's form, drawn outside every shell.
   No routed page is drawn in a dialog: a dialog is an action (« Gérer l'accès… », a confirmation).
-  - **Work** (`frames/work-frame.tsx`): Studio and the chat, one sidebar, one space selector
-    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
-    (`…/chat[/<conversation>]`) and the organization's bare address included (its home is picked inside the frame, so switching
-    organization keeps the frame and the switcher's panel). A space's settings live here, as the
-    sidebar's group « Espace de travail » (`components/nav-org.tsx`, built from
-    `useSettingsSections(["workspace"])`; absent under « Tous les espaces », in the chat and when no
-    entry is reachable): the page draws its heading, its tabs and the page, at full width, with no
-    rail of its own (`frames/space-settings-layout.tsx`).
-  - **Organization** (`frames/organization-frame.tsx`): two layouts on one shell, `SettingsFrame`
-    (`pages/settings/layout.tsx`), the address picking one (`isCatalogueLayout`,
+  - **Instance** (`shells/instance-shell.tsx`): every address that names no organization outside
+    `/account` — sign-in, sign-up, password reset, magic link, claim, invitation, the e-mail check,
+    the welcome, « Nouvelle organisation » and the wait for an invitation, `/`, an unknown address
+    (and an `/o/<org>` naming no organization of the reader's). No left column: the header led by
+    the brand (a link home), at its end the person's menu (`NavUser variant="minimal"`) or, signed
+    out, the theme; the page in the narrow centred column (`NARROW_PAGE_COLUMN`).
+  - **Account** (`shells/account-shell.tsx`): what concerns the person only, naming no
+    organization: a rail (« Retour », the person's round tile and name, the account's sections).
+    « Mes connexions » (`/account/connections`) lives here: it lists every connection the reader
+    owns across all their organizations, each row judged (its pins, its shares) in its own
+    organization's space listing, the rows of one integration headed by organization when several
+    share it; its link into the Studio opens the organization the home would (the last one
+    opened, in its last scope).
+  - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
+    space, three layouts on one rail, the address picking one (`organizationLayoutOf`,
     `lib/route-access.ts`); the routes do not know. The **catalogue** (`/o/<org>/catalogue/…`,
-    `/o/<org>/packages/…`): a rail of the catalogue's kinds with their counts, nothing of the
-    settings; the catalogue and a sheet take the page's width. The **settings** (`/o/<org>/settings/…`,
-    `/o/<org>/me/…`): a rail of the organization's settings, then « Moi ici »; a page reads as a
-    column. « Moi ici » › « Applications » (`/o/<org>/me/apps`) is one page for what the reader
-    connected to this organization (its MCP clients) and, for an admin, every member's (absent
-    when neither the oidc module, its lists, nor the mcp module, its instructions, loads); the
-    CLI's and GitHub Action's sessions name no organization, so they stay in the Account frame
-    (« Applications », `/account/devices`), linked from the page.
-  - **Account** (`frames/account-frame.tsx`): what concerns the person only, the same
-    `SettingsFrame`, naming no organization. « Mes connexions » (`/account/connections`) lives
-    here: it lists every connection the reader owns across all their organizations, each row
-    judged (its pins, its shares) in its own organization's space listing, the rows of one
-    integration headed by organization when several share it; its link into the Studio opens the
-    organization the home would (the last one opened, in its last scope).
+    `/o/<org>/packages/…`): the catalogue's kinds with their counts, nothing of the settings; the
+    catalogue and a sheet take the page's width. The **onboarding** (`/o/<org>/onboarding/<step>`):
+    its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
+    organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
+    « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
+    organization (its MCP clients) and, for an admin, every member's (absent when neither the oidc
+    module, its lists, nor the mcp module, its instructions, loads); the CLI's and GitHub Action's
+    sessions name no organization, so they stay in the Account shell (« Applications »,
+    `/account/devices`), linked from the page.
+  - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
+    (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
+    (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
+    travail » (`components/nav-org.tsx`, built from `useSettingsSections(["workspace"])`; absent
+    under « Tous les espaces », in the chat and when no entry is reachable): the page's heading and
+    tabs in the header, the page in the settings column, no rail of its own
+    (`pages/settings/space-layout.tsx`).
 
-  Every rail opens on one row of the bar's height (`RailHeader`): « Retour » as a chevron (its
-  accessible name « Retour »), to the last Work address, then the tile and the name of who the rail
-  is about: the organization's (`orgTile`, as the switcher draws it), the person's (round, as the
-  account menu draws them). No name block under it. On a phone, the catalogue (no settings scope)
-  leads back to Work from its bar; the kinds are the page's own chips.
-  - **Instance**: sign-in, sign-up, invitation, onboarding, claim; no shell.
+  The two rail shells share their blocks (`components/rail-layout.tsx`: `RailLayout`, the rail's
+  top row, the phone's « Retour »; `pages/settings/layout.tsx`: `RailGroups`, `SettingsPane`,
+  `SectionListPage`) and stay two components. Every rail opens on one row of **the header's
+  height** (`h-header`, one band across the rail and the header): « Retour » as a chevron (its
+  accessible name « Retour »), to the last Work address, then the tile and the name of who the
+  rail is about: the organization's (`orgTile`, as the switcher draws it), the person's (round, as
+  the account menu draws them). No name block under it.
+  **The page column** is one rule (`lib/page-column.ts`): the same gutters (`px-gutter`), top
+  spacing and bottom room everywhere; `PAGE_COLUMN` (`max-w-page`) for the catalogue, a sheet and
+  the Studio's pages, the settings column (`SETTINGS_PAGE_WIDTH`) inside it for settings and
+  forms, `NARROW_PAGE_COLUMN` (`max-w-md`) for the Instance shell's forms.
 
   The rail's sections are built in `pages/settings/navigation.ts` from what each route lets the
   caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
   `lib/settings-surface.ts`; « Utilisateurs finaux »: Comptes, SSO, Moyens de connexion): each tab is
   a route with its own gate, a tab the caller cannot reach is not drawn, the entry stays while one
-  tab is reachable and opens on the first. The shell draws the tabs under the heading with
-  `UnderlineTabList` (`href` per tab, so links activate on click, never on focus), even when only
-  one is left, so the page always names where it is. The skeletons read the same table. The tab's
-  title is the page's (`useDocumentTitle`): the section in a settings frame, the package's name on
-  its sheet. **The role preview's banner** (`ViewAsBanner`) opens the page column of every frame
-  that names an organization (Work and Organization), on every route.
+  tab is reachable and opens on the first. A settings page puts its heading in the header's lead
+  (`ShellPageHeading`) and the entry's tabs in its tab row (`HeaderTabBar`, `href` per tab, so links
+  activate on click, never on focus), even when only one is left, so the page always names where
+  it is. The skeletons read the same table.
+  **Every page publishes its trail** (`usePageBreadcrumb`), on all four levels, and **the header
+  names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
+  « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,
+  « Moi ici › Mon accès », « Compte › Sécurité », « Connexion », « Configuration › Modèle IA ».
+  **The role preview's banner** (`ViewAsBanner`) opens the page column of every shell that names
+  an organization (Work and Organization), on every route.
 
-- **A package has two pages, one per question.** Its **sheet** (Organization frame,
+- **A package has two pages, one per question.** Its **sheet** (Organization shell,
   `pages/package-sheet.tsx`, `/o/<org>/packages/<scope>/<name>`, a version at
   `…/versions/<version>`) holds what the package IS, whatever the space: Aperçu, Définition,
   Fichiers, Versions, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the package
   as a whole (access, version, duplicate, download, export, use in an agent, delete; « Lancer
-  dans… » for an agent). Its **Studio page** (Work frame) holds what it does HERE: an agent's
+  dans… » for an agent). Its **Studio page** (Work shell) holds what it does HERE: an agent's
   Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
   Connexions · Configuration. A skill has no Studio page: its rows open the sheet. **One place
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
@@ -213,8 +245,8 @@ they start with `packages/` or `e2e/`.
   reads the package in the space derived from it (`usePackageReadSpace`: home, else the reader's
   personal space, else the first holding it, a placement switched off included) and writes in that
   space unless a deed names another.
-- A detail page of the Work frame that draws its title in the header (the agent, run, schedule
-  and integration pages, through `DetailBar`,
+- A detail page that draws its title in the header (the agent, run, schedule and integration
+  pages of the Work shell, a package's sheet in the Organization shell, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
   exposes (`components/shell-header-slots.tsx`): the **lead** (identity tile,
   title and its pills, then the id), the **actions** (the right end of the lead's
@@ -222,7 +254,7 @@ they start with `packages/` or `e2e/`.
   The slots are portals: the page keeps its context, so the tab bar still answers
   the page's own `<DetailTabs>`, which therefore wraps the whole page, header
   included. The header's first row is the same on every page, a detail page
-  included: burger, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
+  included: the shell's leading control, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
   ancestors, then its title) like any page, and the lead, its actions and the
   tabs are rows under it.
 - Outside that, the header's right end stays personal (the notification bell, from `md` up).
@@ -230,14 +262,18 @@ they start with `packages/` or `e2e/`.
 
 ## 3. Page anatomy (detail pages)
 
-Top to bottom, every detail page of the Work frame (agent, run, schedule, integration). The
-package sheet follows the same order in its page column (`components/package-sheet/`).
+Top to bottom, every detail page (agent, run, schedule, integration in the Work shell, a
+package's sheet in the Organization shell). The sheet fills the same header slots through
+`DetailBar` (`SheetHeader`, `components/package-sheet/sheet-header.tsx`): its trail « Catalogue ›
+<kind> › <package> [› <version>] », its identity (icon, title, type · version · provenance badges,
+id), its actions (« Lancer dans… » for an agent, « Actions ») and its tabs; its page column holds
+only the open tab's panel.
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
    in the shell header (section 2). What the old header said under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
-   duration (`RunHeaderSummary`). A settings frame's sub-page (a webhook) has no shell header: it keeps the section heading and draws its tabs with `UnderlineTabList`.
+   duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `UnderlineTabList`.
 1. **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon`
    (`PackageIcon`), the `title`, its pills in `badge` (only what the reader would
    not assume: a draft or « Modifié », an older version read-only, an availability
@@ -875,7 +911,7 @@ surface that picks a model uses this component.
 - Always `<Modal>` (`components/modal.tsx`, open while mounted: render it
   conditionally; give it a `description` when the title is not enough), never
   `Dialog` directly; a confirmation is `ConfirmModal`, an `AlertDialog` (an outside
-  click does not dismiss it). A page is never a dialog (§2, the four frames). A popover that needs the whole width on a
+  click does not dismiss it). A page is never a dialog (§2, the four shells). A popover that needs the whole width on a
   phone becomes a bottom `Sheet` there (`notification-bell.tsx`).
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
@@ -1069,7 +1105,7 @@ import from `apps/web`. What the assistant does between two texts is ONE line (`
 primitives of `activity-line.tsx`): its reasoning and its tool calls are a group from the first
 step on, folded from one call on, so a second call changes nothing but the label. While it ends
 the running turn it is open, its steps appearing one by one, when the reader follows the turn's
-activity (Compte › Apparence › Chat, the Account frame, per user, off by default), and folds once a text follows
+activity (Compte › Apparence › Chat, the Account shell, per user, off by default), and folds once a text follows
 it; off, it stays folded on its status line. The reader's click takes the fold for good. The line has no
 box: while the turn runs a 16px lead slot on the text column's edge holds the spark; settled, the
 line has no slot and its label starts on the column's edge (no icon for a reasoning or for folded
@@ -1210,8 +1246,13 @@ wraps under the title as a whole), a page's primary deed and its « Actions »
 trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
 label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
 as the accessible name) so the title row stays one line, the sidebar becomes a
-sheet, and below `md` a settings frame's rail is not drawn: the frame shows the list of
-sections as a scope's index, each page leading back to it from a sticky bar (« ‹ Paramètres »).
+sheet, and below `md` a rail shell's rail is not drawn: the one header stays, its leading
+« Retour » (`data-testid="shell-back"`) leading from a settings page back to the scope's index,
+which shows the list of sections, and from the index (or the catalogue, whose kinds are the
+page's own chips) back to Work. No page draws a phone bar of its own.
+Below `md` a page's title block takes the header's full width and its controls go to a row of
+their own under it, from its start and wrapping (`ShellHeader`); from `md` up they stand at the
+title's row end.
 A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
 (`PhoneNavigation`). Tabs tighten to `px-2`
 below `sm` (`UnderlineTabList`) so four of them fit 390 px.

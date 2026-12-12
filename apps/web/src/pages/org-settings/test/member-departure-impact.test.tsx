@@ -23,7 +23,7 @@ const base = {
   lost_integrations: [],
 } as unknown as DepartureImpactItem;
 
-/** The page stands in the Organization frame: its fix links open the Studio of the organization's slug. */
+/** The page stands in the Organization shell: its fix links open the Studio of the organization's slug. */
 const ENTRIES = ["/o/acme/settings/members"];
 
 function item(overrides: Partial<DepartureImpactItem>): DepartureImpactItem {

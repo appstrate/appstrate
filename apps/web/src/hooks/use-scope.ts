@@ -2,7 +2,7 @@
 
 /**
  * The scope of the page, read from its address (spec §5.3): the organization `/o/<org>` names and,
- * in the Work frame (the Studio and the chat), the space `/s/<space>` names. The request middleware reads the same address
+ * in the Work shell (the Studio and the chat), the space `/s/<space>` names. The request middleware reads the same address
  * (`lib/request-scope.ts`), so a page and its requests never disagree.
  */
 
@@ -35,7 +35,7 @@ export function useAddress(): Address {
   return useMemo(() => readAddress(pathname), [pathname]);
 }
 
-/** The slug the address names, `null` in the Account frame and outside the app's frames. */
+/** The slug the address names, `null` in the Account shell and outside the app's shells. */
 export function useOrgSlug(): string | null {
   const address = useAddress();
   return "org" in address ? address.org : null;
@@ -50,7 +50,7 @@ export function useCurrentOrgId(): string | null {
 /** The Studio's space segment; `null` outside the Studio. */
 export function useStudioSpace(): StudioSpace | null {
   const address = useAddress();
-  return address.frame === "studio" ? address.space : null;
+  return address.level === "work" ? address.space : null;
 }
 
 /** Whether the address is « Tous les espaces ». */
@@ -67,18 +67,18 @@ export function usePackageSheet(): boolean {
  * The space the page reads in: the one the Work address names (the Studio's, the chat's); under
  * « Tous les espaces » and on a package sheet the one the enclosing page names
  * (`ReadSpaceProvider`: a package's, a resource's), else none. `null` elsewhere in the
- * Organization frame and in the Account frame.
+ * Organization shell and in the Account shell.
  */
 export function useCurrentSpaceId(): string | null {
   const address = useAddress();
   const readSpace = useReadSpace();
-  if (address.frame === "studio") return address.space !== ALL_SPACES ? address.space : readSpace;
+  if (address.level === "work") return address.space !== ALL_SPACES ? address.space : readSpace;
   return isSheetAddress(address) ? readSpace : null;
 }
 
 /**
- * The Work scope links of this page build on: the address's in the Work frame; elsewhere in the
- * organization (the Organization frame) the reader's last Work scope there, `all` by default.
+ * The Work scope links of this page build on: the address's in the Work shell; elsewhere in the
+ * organization (the Organization shell) the reader's last Work scope there, `all` by default.
  * `null` outside an organization.
  */
 export function useStudioScope(): StudioScope | null {
@@ -88,7 +88,7 @@ export function useStudioScope(): StudioScope | null {
   const last = useStore(scopeMemoryStore, (s) =>
     userId && orgId ? lastScopeOf(s, userId, orgId) : null,
   );
-  if (address.frame === "studio") return { org: address.org, space: address.space };
+  if (address.level === "work") return { org: address.org, space: address.space };
   if (!("org" in address)) return null;
   return { org: address.org, space: last ?? ALL_SPACES };
 }
@@ -105,7 +105,7 @@ export function useStudioPath(): (rest?: StudioRest, space?: StudioSpace) => str
   );
 }
 
-/** Builds Organization-frame addresses of this page's organization. */
+/** Builds Organization addresses of this page's organization. */
 export function useOrgPath(): (rest: OrgRest) => string {
   const slug = useOrgSlug();
   return useCallback((rest) => (slug ? orgPath(slug, rest) : "/"), [slug]);

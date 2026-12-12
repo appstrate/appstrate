@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A package's sheet in the Organization frame (`/o/<org>/packages/@scope/name`): what the package
+ * A package's sheet in the Organization shell (`/o/<org>/packages/@scope/name`): what the package
  * IS for every space, its tabs per type, and the package-level actions that moved there from the
  * Studio. The Studio keeps what a space does with the package, one link away each way.
  * @tags @critical
@@ -23,8 +23,8 @@ import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createIntegration, createSkill } from "../../helpers/seed.ts";
 import { PackageEditorPage } from "../../pages/package-editor-page.ts";
 
-/** The sheet's tabs, in the order the header draws them. */
-const tabsOf = (page: Page) => page.getByRole("main").getByRole("tab");
+/** The sheet's tabs, in the order the header draws them (the shell's header, outside `main`). */
+const tabsOf = (page: Page) => page.getByRole("banner").getByRole("tab");
 
 test("a catalogue card and a Studio skills row open the package's sheet, titled after it", async ({
   authedPage: page,
@@ -312,7 +312,7 @@ test("the owner moves and the access changes from the sheet, each write naming i
   expect((await detail.json()).home_space_id).toBe(betaId);
 });
 
-test("every frame names the page in the tab's title", async ({
+test("every shell names the page in the tab's title", async ({
   authedPage: page,
   apiClient,
   browserCtx,

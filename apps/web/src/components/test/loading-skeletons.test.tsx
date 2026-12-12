@@ -10,7 +10,8 @@ import {
   DetailPageSkeleton,
   ListPageSkeleton,
   ModelsPageSkeleton,
-  OrganizationFrameSkeleton,
+  CataloguePageSkeleton,
+  OrganizationShellSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -21,6 +22,13 @@ import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skelet
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
 import { renderAtAddress } from "../../test/render-at-address.ts";
+import { installSpaStorage } from "../../test/fake-storage.ts";
+
+// The rail shells' skeletons draw the shared header, which reads the window as it renders.
+installSpaStorage({
+  location: { pathname: "/", origin: "http://localhost" },
+  matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+});
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
@@ -95,26 +103,28 @@ describe("loading skeletons", () => {
     expect(render(<SettingsTableSkeleton toolbar columns />)).toContain("w-[6.5rem]");
   });
 
-  it("draws the frame's table frameless and a page's in its card", () => {
+  it("draws the catalogue's table frameless and a page's in its card", () => {
     const at = (path: string) => ({ initialEntries: [path] });
-    expect(render(<OrganizationFrameSkeleton list />, at("/o/acme/catalogue/agent"))).not.toContain(
+    expect(render(<CataloguePageSkeleton />, at("/o/acme/catalogue/agent"))).not.toContain(
       "bg-card",
     );
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
-  it("draws the frame's phone navigation where the page has it", () => {
+  it("draws the shell's phone list of sections only on a scope's index", () => {
     const at = (path: string) => ({ initialEntries: [path] });
+    const sectionList = /<div class="-mx-3 -mt-3 flex flex-col md:hidden"/;
     // The catalogue: its kinds are the rail's group, no section list.
-    const catalogue = render(<OrganizationFrameSkeleton list />, at("/o/acme/catalogue/agent"));
-    expect(catalogue).not.toContain("h-11");
+    const catalogue = render(<OrganizationShellSkeleton />, at("/o/acme/catalogue/agent"));
+    expect(catalogue).not.toMatch(sectionList);
+    expect(catalogue).toContain("<aside");
     // A settings scope's index: the list's touch-sized rows on a phone, the page from `md` up.
-    const index = render(<OrganizationFrameSkeleton />, at("/o/acme/settings"));
-    expect(index).toContain("h-11");
+    const index = render(<OrganizationShellSkeleton />, at("/o/acme/settings"));
+    expect(index).toMatch(sectionList);
     expect(index).toMatch(/<div class="max-md:hidden[ "]/);
     // A settings page draws its page alone.
-    const page = render(<OrganizationFrameSkeleton />, at("/o/acme/settings/members"));
-    expect(page).not.toContain("h-11");
+    const page = render(<OrganizationShellSkeleton />, at("/o/acme/settings/members"));
+    expect(page).not.toMatch(sectionList);
     expect(page).not.toMatch(/<div class="max-md:hidden[ "]/);
   });
 

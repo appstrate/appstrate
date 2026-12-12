@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The shape of a route's access declaration, shared by the four frames' tables. Pure data: the
+ * The shape of a route's access declaration, shared by the four levels' tables. Pure data: the
  * API's `spa-route-access` test imports the tables, so nothing here may reach React.
  */
 

@@ -50,7 +50,7 @@ describe("spaceSwitchTarget", () => {
     );
   });
 
-  it("opens the Studio from the Organization frame", () => {
+  it("opens the Studio from the Organization shell", () => {
     expect(spaceSwitchTarget(at("/o/acme/settings/members"), "all")).toBe(
       "/o/acme/s/all/dashboard",
     );

@@ -2,9 +2,10 @@
 
 /**
  * What the settings rails share: each scope's group title, the rows a group holds before the
- * caller's permissions say which entries exist, and the entries split into tabs. The scopes are
- * drawn by two layouts: the Organization frame (organization, me) and the Account frame
- * (account); the space's (workspace) are the Studio sidebar's group.
+ * caller's permissions say which entries exist, the entries split into tabs, and the first entry
+ * of a settings page's trail. The scopes are drawn by two shells: the Organization shell
+ * (organization, me) and the Account shell (account); the space's (workspace) are the Studio
+ * sidebar's group, in the Work shell.
  */
 import type { PackageType } from "@appstrate/core/validation";
 import { routeOf } from "./route-match";
@@ -18,7 +19,19 @@ export const SCOPE_LABEL_KEYS: Record<SettingsScope, string> = {
   account: "account.sectionAccount",
 };
 
-/** The title of each catalogue kind: its row in the Organization frame's rail, its page's heading. */
+/**
+ * The first entry of a settings page's trail, per scope (« Paramètres › Utilisateurs », « Moi ici ›
+ * Mon accès », « Compte › Sécurité »): the scope's index, where a phone lists its sections. The
+ * space's settings are the Work sidebar's group, whose trail is the entry alone.
+ */
+export const SETTINGS_TRAIL_ROOT_KEY: Record<SettingsScope, string | null> = {
+  organization: "common:nav.settings",
+  me: "settings:unifiedSettings.hereGroup",
+  account: "common:userMenu.account",
+  workspace: null,
+};
+
+/** The title of each catalogue kind: its row in the Organization shell's rail, its page's heading. */
 export const CATALOGUE_KIND_TITLE_KEY: Record<PackageType, string> = {
   agent: "packages.type.agents",
   skill: "packages.type.skills",
@@ -32,7 +45,7 @@ export interface RailPlaceholder {
   rows: number;
 }
 
-/** The rails' groups of each scope, in the order a frame draws them. */
+/** The rails' groups of each scope, in the order a shell draws them. */
 export const SETTINGS_RAIL_PLACEHOLDER: Record<SettingsScope, RailPlaceholder> = {
   organization: { scope: "organization", labelKey: SCOPE_LABEL_KEYS.organization, rows: 6 },
   me: { scope: "me", labelKey: SCOPE_LABEL_KEYS.me, rows: 3 },

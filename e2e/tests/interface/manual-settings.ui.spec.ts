@@ -99,7 +99,7 @@ test("single choices apply at once, and a failed save from the leave dialog keep
   });
   await page.goto(at.spaceSettings("general"));
   await page.getByRole("textbox", { name: "Nom", exact: true }).fill("Saved on leave");
-  // The space settings sit in the Work frame: its sidebar's « Catalogue » leaves the page.
+  // The space settings sit in the Work shell: its sidebar's « Catalogue » leaves the page.
   const leave = () => page.getByRole("link", { name: "Catalogue", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Modifications non enregistrées" });
   await leave();
@@ -125,7 +125,7 @@ test("switching spaces asks before discarding the current form", async ({
   const name = page.getByRole("textbox", { name: "Nom", exact: true });
   await name.fill("Unsaved space name");
   const sidebar = new Sidebar(page);
-  // The space settings are a Work-frame page: the header's switcher changes the space.
+  // The space settings are a Work-shell page: the header's switcher changes the space.
   const switchSpace = async () => {
     await sidebar.openSwitcher();
     await sidebar.dropdownMenu
@@ -154,7 +154,7 @@ test("a form that outlives a space switch drops its draft and stays guarded", as
   orgOnlyClient,
 }) => {
   const target = await createSpace(orgOnlyClient, `Manual survivor ${Date.now()}`);
-  // The organization frame has no space selector any more: the form that outlives a space switch
+  // The organization shell has no space selector any more: the form that outlives a space switch
   // is the space's own settings page, whose route stays mounted when only the space segment moves.
   await page.goto(addressesOf(browserCtx.org).spaceSettings("general"));
   const name = page.getByRole("textbox", { name: "Nom", exact: true });

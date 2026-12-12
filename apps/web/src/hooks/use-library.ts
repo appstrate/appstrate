@@ -288,7 +288,7 @@ export function usePackageActivation(
 /**
  * The space a write about the package as a whole names (`X-Space-Id`: every `/api/packages/…`
  * route requires one, though the server judges the act in the package's home): the space its
- * library row reads it in, home first (`libraryReadSpaceId`). The Organization frame's address
+ * library row reads it in, home first (`libraryReadSpaceId`). The Organization shell's address
  * names none, and this does not depend on the page the act starts from.
  */
 function usePackageActSpaceOf(): (packageId: string) => string | null {

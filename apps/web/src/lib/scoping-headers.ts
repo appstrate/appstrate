@@ -8,7 +8,7 @@ import { currentRequestScope } from "./request-scope";
 /**
  * The org/space/persona headers of a request, read from the address once (`currentRequestScope`).
  * `spaceId`, when given, is the space the request acts in, else the one the address names (none
- * under « Tous les espaces » and outside the Work frame). `previewing`: whether the caller's page
+ * under « Tous les espaces » and outside the Work shell). `previewing`: whether the caller's page
  * previews a persona, read reactively by a hook so a callback built on it changes identity when it
  * does (default: whether one is set now). The persona sent is the one the request's organization
  * takes when it leaves, so a callback outliving its page never carries one where none applies.
@@ -32,7 +32,7 @@ export function buildScopingHeaders(
  * follows the organization the request itself names, not the address: one that
  * names another org (a reader link) leaves the previewed context, so it carries no
  * persona (the server judges the persona per org, so another space of the same org
- * keeps it); one that names none (the Account frame's reads) carries no persona,
+ * keeps it); one that names none (the Account shell's reads) carries no persona,
  * whatever set it — the server refuses it there (`400 invalid_view_as`).
  */
 export function applyScopingHeaders(headers: Headers, scoping: Record<string, string>): void {

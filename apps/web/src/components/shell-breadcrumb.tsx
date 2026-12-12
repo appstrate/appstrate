@@ -38,10 +38,26 @@ export function ShellTrailContent({ children }: { children: ReactNode }) {
   return element && createPortal(children, element);
 }
 
+/**
+ * A parent of the trail: a link where the caller may open it, else its name alone. Its own
+ * component so the reach check (an organization's permissions) is asked only of a trail that
+ * links somewhere: the Instance shell's pages, signed out included, link nowhere.
+ */
+function CrumbLink({ href, label }: { href: string; label: string }) {
+  const canReach = useCanReach();
+  return canReach(href) ? (
+    <BreadcrumbLink className="truncate" render={<Link to={href} />}>
+      {label}
+    </BreadcrumbLink>
+  ) : (
+    <span className="truncate">{label}</span>
+  );
+}
+
+/** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
   const entries = useStore(breadcrumbStore, (s) => s.page.entries);
-  const canReach = useCanReach();
   useDocumentTitle(entries);
 
   return (
@@ -62,13 +78,8 @@ export function ShellBreadcrumb() {
             <BreadcrumbItem className={cn("min-w-0", i < entries.length - 1 && "max-md:hidden")}>
               {crumb.slot ? (
                 <span ref={registerTrailSlot} className="flex min-w-0" />
-              ) : crumb.href && canReach(crumb.href) ? (
-                <BreadcrumbLink className="truncate" render={<Link to={crumb.href} />}>
-                  {crumb.label}
-                </BreadcrumbLink>
               ) : crumb.href ? (
-                // A parent the caller may not open: named, not linked.
-                <span className="truncate">{crumb.label}</span>
+                <CrumbLink href={crumb.href} label={crumb.label} />
               ) : (
                 // Last segment: where you are, so it carries the weight.
                 <BreadcrumbPage className="truncate font-semibold">{crumb.label}</BreadcrumbPage>

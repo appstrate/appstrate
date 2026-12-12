@@ -24,7 +24,7 @@ import { spaceRoleLabel } from "../hooks/use-roles";
 import { useSpaces } from "../hooks/use-spaces";
 
 /**
- * The preview's only visible state and its only exit, mounted once in the app frame.
+ * The preview's only visible state and its only exit, mounted once in each shell that names an organization.
  * Not dismissible: hiding it would leave an admin acting under a downgraded authority.
  *
  * It says what holds WHERE THE USER IS: in the persona's space both roles; elsewhere only

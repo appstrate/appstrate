@@ -4,11 +4,10 @@ import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
-import { usePermissions } from "../hooks/use-permissions";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { usePackageDetail, useVersionDetail, useVersionInfo } from "../hooks/use-packages";
-import { canReadRuns, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
+import { RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { hasActualChanges } from "../lib/version-helpers";
 import { isQueryInFlight } from "../lib/query-state";
@@ -28,7 +27,8 @@ import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail
 import { AgentRunButton } from "../components/package-detail/agent-run-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
-import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useAgentReach } from "../hooks/use-agent-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
@@ -57,7 +57,6 @@ export function AgentDetailPage() {
 
 function AgentDetailBody({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
-  const { can } = usePermissions();
 
   const detailQuery = usePackageDetail("agent", packageId);
   const { data: detail, error } = detailQuery;
@@ -66,13 +65,10 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   // espaces » a tab listing rows across spaces opens where some space admits its list (runs) or
   // grants its read (memory); the agent's own content where a readable placement grants full access.
   const spanning = useSpansSpaces();
-  const runSpaces = useAdmittingSpaces("runs");
   const memoryReach = useSpacesFor({ permission: "persistence:read" });
-  const agentReach = useSpacesFor({ permission: "agents:read" }, detail?.read_space_ids);
-  const readsRuns = spanning ? runSpaces.length > 0 : canReadRuns(can);
   // Without `agents:read` a runner launches the agent and follows its own runs, but does not see
-  // what it is made of.
-  const fullRead = agentReach.offered;
+  // what it is made of: such a reader opens on Runs (`useAgentReach`, which the skeleton asks too).
+  const { readsRuns, fullRead, defaultTab } = useAgentReach(detail?.read_space_ids);
   // A refused tab speaks of the page's space in « Tous les espaces », of the working one out of
   // it; its notice blames that space's role only where the role lacks the tab's read.
   const pageSpace = usePageSpace();
@@ -97,8 +93,6 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
       hasActualChanges(latestDiffQuery.data, detail?.manifest, detail?.prompt));
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
-  // An agent the reader may only run opens on its runs when that role reads them.
-  const defaultTab: AgentTab = !fullRead && readsRuns ? "runs" : "overview";
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
 
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="agent" />;

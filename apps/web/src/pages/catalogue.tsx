@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue, a page of the Organization frame. Its floor is the space's library read
+ * The catalogue, a page of the Organization shell. Its floor is the space's library read
  * (`ROUTE_ACCESS`); every control inside is graded by what the reader may do. Its kinds are the
- * frame's rail, not the page's.
+ * shell's rail, not the page's; its trail is « Catalogue › <kind> ».
  */
+import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useParams } from "react-router-dom";
 import { OrgCatalogue } from "../components/org-catalogue";
 import { UnavailableState } from "../components/route-gate";
@@ -14,7 +15,9 @@ import {
   CATALOGUE_KINDS,
   isCatalogueKind,
 } from "../lib/catalogue-link";
+import { catalogueTrail } from "../lib/catalogue-trail";
 import { useOrgSlug } from "../hooks/use-scope";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 
 /** `/o/<org>/catalogue` lands on the first kind, on Découvrir unless the query says otherwise; query and entry state ride along. */
 export function CatalogueIndexRedirect() {
@@ -34,6 +37,8 @@ export function CataloguePage() {
   const org = useOrgSlug();
   const { type = "" } = useParams();
   const { search } = useLocation();
+  const { t } = useTranslation(["common", "settings"]);
+  usePageBreadcrumb(catalogueTrail(t, type));
 
   // A view or a kind the catalogue does not have is an address that does not exist.
   const view = catalogueViewOf(search);

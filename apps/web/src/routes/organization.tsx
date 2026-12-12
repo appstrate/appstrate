@@ -1,29 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization frame's route table, under `/o/:org`: the catalogue, the organization's
- * settings, « Moi ici ». Access: `./access/organization.ts`.
+ * The Organization table, under `/o/:org`: every address of an organization outside a space — the
+ * catalogue and a package's sheet, the organization's settings, « Moi ici », the steps of its
+ * onboarding, and an address of it that does not exist. It mounts the Organization shell once, as
+ * its layout. Access: `./access/organization.ts` (the onboarding's steps are open to the member
+ * the organization was just made for, and declared nowhere else).
  */
 
 import { Suspense, type ReactNode } from "react";
 import { Outlet, Route } from "react-router-dom";
 import { NotFoundPage } from "../components/route-gate";
+import { ONBOARDING_STEPS, type OnboardingStep } from "../lib/addresses";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ORGANIZATION_ROUTES } from "./access/organization";
-import { layoutRoute, pageRoute } from "./page-route";
+import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
 import { PackageSheetAddressSkeleton } from "../components/package-sheet/sheet-header";
 import {
   ModelsPageSkeleton,
   AppsPageSkeleton,
   MyAccessSkeleton,
-  OrganizationFrameSkeleton,
+  CataloguePageSkeleton,
+  HeadingFormSkeleton,
+  OrganizationShellSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
 } from "../components/loading-skeletons";
 
-const OrganizationFrame = lazyPage(
-  () => import("../frames/organization-frame"),
-  "OrganizationFrame",
+const OrganizationShell = lazyPage(
+  () => import("../shells/organization-shell"),
+  "OrganizationShell",
 );
 const SettingsIndexRedirect = lazyPage(
   () => import("../pages/settings/layout"),
@@ -73,6 +79,30 @@ const OrgSettingsMyAccessPage = lazyPage(
 );
 const MeAppsPage = lazyPage(() => import("../pages/me/apps"), "MeAppsPage");
 const MeModelsPage = lazyPage(() => import("../pages/me/models"), "MeModelsPage");
+const OnboardingPlanStep = lazyPage(
+  () => import("../pages/onboarding/plan-step"),
+  "OnboardingPlanStep",
+);
+const OnboardingModelStep = lazyPage(
+  () => import("../pages/onboarding/model-step"),
+  "OnboardingModelStep",
+);
+const OnboardingMembersStep = lazyPage(
+  () => import("../pages/onboarding/members-step"),
+  "OnboardingMembersStep",
+);
+const OnboardingDoneStep = lazyPage(
+  () => import("../pages/onboarding/done-step"),
+  "OnboardingDoneStep",
+);
+
+/** The steps that configure the organization just created: keyed by the grammar's `ONBOARDING_STEPS`. */
+const ONBOARDING: Record<OnboardingStep, ReactNode> = {
+  plan: <OnboardingPlanStep />,
+  model: <OnboardingModelStep />,
+  members: <OnboardingMembersStep />,
+  done: <OnboardingDoneStep />,
+};
 
 type Entry = { page: ReactNode; skeleton: ReactNode };
 type SettingsPath = Extract<keyof typeof ORGANIZATION_ROUTES, `/o/:org/settings/${string}`>;
@@ -109,8 +139,8 @@ const ME: Record<MePath, Entry> = {
   },
 };
 
-const catalogueSkeleton = <OrganizationFrameSkeleton list />;
-// Drawn in the frame's pane, like the sheet: its type (tabs, actions) once the library gives it.
+const catalogueSkeleton = <CataloguePageSkeleton />;
+// Its type (tabs, actions) once the library gives it.
 const sheetSkeleton = <PackageSheetAddressSkeleton />;
 
 const entries = <P extends SettingsPath | MePath>(table: Record<P, Entry>) =>
@@ -118,12 +148,13 @@ const entries = <P extends SettingsPath | MePath>(table: Record<P, Entry>) =>
     pageRoute(path, table[path].page, table[path].skeleton),
   );
 
-/** The frame's routes; render inside the organization scope gate (`/o/:org`). */
+/** The table; render inside the organization scope gate (`/o/:org`). */
 export const organizationRoutes = (
   <Route
+    id={SHELL_ROUTE_ID.organization}
     element={
-      <Suspense fallback={<OrganizationFrameSkeleton />}>
-        <OrganizationFrame />
+      <Suspense fallback={<OrganizationShellSkeleton />}>
+        <OrganizationShell />
       </Suspense>
     }
   >
@@ -153,7 +184,14 @@ export const organizationRoutes = (
       </Suspense>,
       entries(ME),
     )}
-    {/* Any other address of an organization the reader opens: said inside the frame. */}
+    {ONBOARDING_STEPS.map((step) => (
+      <Route
+        key={step}
+        path={`/o/:org/onboarding/${step}`}
+        element={<Suspense fallback={<HeadingFormSkeleton />}>{ONBOARDING[step]}</Suspense>}
+      />
+    ))}
+    {/* Any other address of an organization the reader opens: said inside the shell. */}
     <Route path="/o/:org/*" element={<NotFoundPage />} />
   </Route>
 );

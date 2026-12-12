@@ -14,7 +14,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { mayCreateSpaceIn } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown, Globe, IdCard, Plus, Settings, Star } from "lucide-react";
+import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";
 import { useOrg } from "../hooks/use-org";
 import { useOrgSpaces, useSpaces } from "../hooks/use-spaces";
 import { spaceRoleLabel } from "../hooks/use-roles";
@@ -53,28 +53,21 @@ function ColumnHeader({ label }: { label: string }) {
   );
 }
 
-/**
- * A row under a column's list: where one more of what it lists is created, or a page about the
- * column's context. `divider: false` joins the rule of the row above.
- */
+/** A row under a column's list, on a rule of its own: where one more of what it lists is created. */
 function FooterRow({
   to,
   state,
   label,
   onNavigate,
-  icon: Icon = Plus,
-  divider = true,
 }: {
   to: string;
   state?: unknown;
   label: string;
   onNavigate: () => void;
-  icon?: typeof Plus;
-  divider?: boolean;
 }) {
   // The rule sits on a wrapper: on the rounded row itself its ends would curve.
   return (
-    <div className={cn("mt-1", divider && "border-t pt-1")}>
+    <div className="mt-1 border-t pt-1">
       <Link
         to={to}
         state={state}
@@ -82,7 +75,7 @@ function FooterRow({
         className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm"
       >
         <span className="flex size-6 shrink-0 items-center justify-center">
-          <Icon size={15} />
+          <Plus size={15} />
         </span>
         {label}
       </Link>
@@ -570,18 +563,10 @@ export function OrgSwitcher() {
                   })}
                 </div>
               )}
-              {/* The current organization's own settings page: its link opens it as is. */}
-              <FooterRow
-                to={orgAddress("me/access")}
-                icon={IdCard}
-                label={t("settings:myAccess.tabTitle")}
-                onNavigate={closeSwitcherAndSidebar}
-              />
               {/* Adding a workspace happens in the current organization's settings. Creating is
                   `spaces:write`, an organization-level permission the org listing carries. */}
               {maySpaceWrite && (
                 <FooterRow
-                  divider={false}
                   to={`${orgAddress("settings/spaces")}${NEW_SPACE_QUERY}`}
                   label={t("spaces.create", { ns: "settings" })}
                   onNavigate={closeSwitcherAndSidebar}

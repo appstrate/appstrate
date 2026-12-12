@@ -2,9 +2,7 @@
 
 import { useEffect } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
-import { RootRedirect, HomeSkeleton } from "./pages/home-page";
-import { MagicLinkConfirmPage } from "./pages/magic-link-confirm";
-import { VerifyEmailPage } from "./pages/verify-email";
+import { HomeSkeleton } from "./pages/home-page";
 import { BootScreen } from "./components/boot-screen";
 import { ErrorBoundary } from "./components/error-boundary";
 import { PendingPairingsWatcher } from "./components/pending-pairings-watcher";
@@ -12,18 +10,19 @@ import { useAuth, useCanCreateOrg } from "./hooks/use-auth";
 import { orgLessEntry } from "./lib/onboarding-entry";
 import { useAppConfig } from "./hooks/use-app-config";
 import { useOrg } from "./hooks/use-org";
-import { NotFoundPage, OrgPagesOutlet, OrgScopeGate } from "./components/route-gate";
+import { NotFoundPage, OrgScopeGate } from "./components/route-gate";
+import { InstanceShell } from "./shells/instance-shell";
 import { HostedConnectPage } from "./pages/hosted-connect";
 import { AppToaster } from "./components/app-toaster";
-import { WorkFrame } from "./frames/work-frame";
 import { accountRoutes } from "./routes/account";
 import { organizationRoutes } from "./routes/organization";
 import { workRoutes } from "./routes/work";
 import {
   claimRoutes,
-  onboardingOrgRoutes,
+  magicLinkConfirmRoutes,
   signedInInstanceRoutes,
   signedOutRoutes,
+  verifyEmailRoutes,
 } from "./routes/instance";
 
 /**
@@ -92,7 +91,9 @@ export function App() {
   }
 
   // Hosted connect portal: rendered before every gate because it authenticates via its own
-  // httpOnly page cookie, so it must work for embedded end-users with no Better Auth user.
+  // httpOnly page cookie, so it must work for embedded end-users with no Better Auth user. It is
+  // no page of the platform's four levels: an end-user's form, opened by a third party, never
+  // drawn in a shell that would show the browser's own session (its user menu, its trail).
   if (location.pathname === "/connect") {
     return (
       <ErrorBoundary>
@@ -105,7 +106,7 @@ export function App() {
   if (location.pathname === "/magic-link/confirm") {
     return (
       <ErrorBoundary>
-        <MagicLinkConfirmPage />
+        <Routes>{magicLinkConfirmRoutes}</Routes>
       </ErrorBoundary>
     );
   }
@@ -133,7 +134,7 @@ export function App() {
     return (
       <ErrorBoundary>
         <AppToaster />
-        <VerifyEmailPage />
+        <Routes>{verifyEmailRoutes}</Routes>
       </ErrorBoundary>
     );
   }
@@ -141,20 +142,32 @@ export function App() {
   return (
     <ErrorBoundary>
       <AppToaster />
-      {/* Outside OrgGate and the frames so an in-flight OAuth pairing completes on any route. */}
+      {/* Outside OrgGate and the shells so an in-flight OAuth pairing completes on any route. */}
       <PendingPairingsWatcher />
       <OrgGate>
+        {/* The four levels' tables: which apply is decided here, how a page looks by the shell
+            each table mounts as its layout. */}
         <Routes>
           {signedInInstanceRoutes(!!features.oidc)}
-          <Route path="/" element={<RootRedirect />} />
           {accountRoutes}
-          <Route path="/o/:org" element={<OrgScopeGate pending={<HomeSkeleton />} />}>
-            {/* Frameless: the onboarding's pages wait for the cache here, as a frame's do. */}
-            <Route element={<OrgPagesOutlet />}>{onboardingOrgRoutes}</Route>
+          {/* An organization the reader does not have names no organization to draw: the address
+              is said not to exist in the Instance shell. */}
+          <Route
+            path="/o/:org"
+            element={
+              <OrgScopeGate
+                pending={<HomeSkeleton />}
+                unknown={
+                  <InstanceShell>
+                    <NotFoundPage />
+                  </InstanceShell>
+                }
+              />
+            }
+          >
             {organizationRoutes}
-            <Route element={<WorkFrame />}>{workRoutes}</Route>
+            {workRoutes}
           </Route>
-          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </OrgGate>
     </ErrorBoundary>

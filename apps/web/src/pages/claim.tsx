@@ -9,10 +9,11 @@
 
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import { useTranslation } from "react-i18next";
-import { AuthLayout } from "../components/auth-layout";
 import { Input } from "@appstrate/ui/components/input";
-import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { FormItem } from "@/components/app-ui/form-item";
 import { MIN_PASSWORD_LENGTH } from "@appstrate/shared-types";
 import { client } from "../api/client";
@@ -20,6 +21,7 @@ import { errorMessage } from "../lib/mutation-error";
 
 export function ClaimPage() {
   const { t } = useTranslation(["common"]);
+  usePageBreadcrumb([{ label: t("claim.title") }]);
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -49,77 +51,72 @@ export function ClaimPage() {
   }
 
   return (
-    <AuthLayout>
-      <div className="flex flex-col gap-6">
-        <Alert variant="info">
-          <AlertTitle>{t("claim.title")}</AlertTitle>
-          <AlertDescription>{t("claim.subtitle")}</AlertDescription>
-        </Alert>
+    <div className="flex flex-col gap-6">
+      <ShellPageHeading title={t("claim.title")} description={t("claim.subtitle")} />
 
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
-          <FormItem id="claim-token" label={t("claim.tokenLabel")} hint={t("claim.tokenHelp")}>
-            <Input
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              required
-              minLength={1}
-              maxLength={128}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder={t("claim.tokenPlaceholder")}
-            />
-          </FormItem>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FormItem id="claim-token" label={t("claim.tokenLabel")} hint={t("claim.tokenHelp")}>
+          <Input
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            required
+            minLength={1}
+            maxLength={128}
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder={t("claim.tokenPlaceholder")}
+          />
+        </FormItem>
 
-          <FormItem id="claim-name" label={t("claim.nameLabel")}>
-            <Input
-              type="text"
-              required
-              minLength={1}
-              maxLength={120}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </FormItem>
+        <FormItem id="claim-name" label={t("claim.nameLabel")}>
+          <Input
+            type="text"
+            required
+            minLength={1}
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </FormItem>
 
-          <FormItem id="claim-email" label={t("claim.emailLabel")}>
-            <Input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </FormItem>
+        <FormItem id="claim-email" label={t("claim.emailLabel")}>
+          <Input
+            type="email"
+            required
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </FormItem>
 
-          <FormItem
-            id="claim-password"
-            label={t("claim.passwordLabel")}
-            hint={t("claim.passwordHelp", { min: MIN_PASSWORD_LENGTH })}
-          >
-            <Input
-              type="password"
-              required
-              autoComplete="new-password"
-              minLength={MIN_PASSWORD_LENGTH}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </FormItem>
+        <FormItem
+          id="claim-password"
+          label={t("claim.passwordLabel")}
+          hint={t("claim.passwordHelp", { min: MIN_PASSWORD_LENGTH })}
+        >
+          <Input
+            type="password"
+            required
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD_LENGTH}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </FormItem>
 
-          {errorMsg && (
-            <Alert variant="destructive">
-              <AlertDescription>{errorMsg}</AlertDescription>
-            </Alert>
-          )}
+        {errorMsg && (
+          <Alert variant="destructive">
+            <AlertDescription>{errorMsg}</AlertDescription>
+          </Alert>
+        )}
 
-          <PendingButton type="submit" pending={submitting}>
-            {t("claim.submit")}
-          </PendingButton>
-        </form>
+        <PendingButton type="submit" pending={submitting}>
+          {t("claim.submit")}
+        </PendingButton>
+      </form>
 
-        <p className="text-muted-foreground text-center text-xs">{t("claim.docs")}</p>
-      </div>
-    </AuthLayout>
+      <p className="text-muted-foreground text-center text-xs">{t("claim.docs")}</p>
+    </div>
   );
 }

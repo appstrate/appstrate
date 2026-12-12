@@ -95,7 +95,7 @@ export function useSpaceAction(
   };
 
   const run = (act: SpaceAct) => {
-    // In one space the address names it; outside the Work frame there is none to act in.
+    // In one space the address names it; outside the Work shell there is none to act in.
     if (!spanning) {
       if (workingSpaceId) act(workingSpaceId);
       return;

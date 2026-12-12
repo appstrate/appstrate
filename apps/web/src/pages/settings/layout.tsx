@@ -1,84 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The layout the settings surfaces share: a rail of titled groups, a heading row (title, status
- * pills, actions), the tabs of an entry that has them, and the keyed content outlet. Two frames
- * draw it: the Organization frame (`organization` and `me` scopes, with the catalogue's kinds
- * ahead) and the Account frame (`account`). The space's settings (`workspace`) are the Studio
- * sidebar's group and draw no rail (`frames/space-settings-layout.tsx`).
+ * What the settings surfaces share, whichever shell draws them: the rail's groups (one titled
+ * group per section), the pane under an entry (its heading, status pills and actions in the
+ * shared header's lead row, its tabs in the header's tab row, its trail, the keyed content), and
+ * a scope's index. Three shells draw them: the Organization shell (`organization` and `me`
+ * scopes), the Account shell (`account`), and the Work shell for the space's settings
+ * (`workspace`, whose entries are the Studio sidebar's group, so no rail: `space-layout.tsx`).
  *
- * On a phone the two panes do not fit, and the rail is a page instead: a scope's index lists the
- * sections (the list-detail pattern iOS and Material collapse a split view into), and every page
- * leads back to it from the top bar.
+ * On a phone the rail is not drawn, and it is a page instead: a scope's index lists the sections
+ * (the list-detail pattern iOS and Material collapse a split view into), and every page leads back
+ * to it from the header's way back.
  */
-import { ViewAsBanner } from "../../components/view-as-banner";
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { Link, Navigate, useLocation } from "react-router-dom";
-import { ChevronLeft } from "lucide-react";
+import { Navigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AppVersion } from "../../components/app-version";
 import { OrgPagesOutlet } from "../../components/route-gate";
-import { SettingsHeading } from "../../components/settings/settings-heading";
 import { SettingsPageActionTargetProvider } from "../../components/settings/settings-page-actions";
 import { RailLink } from "../../components/settings/rail-link";
-import {
-  FRAME_BAR_HEIGHT,
-  FRAME_RAIL_CLASS,
-  RailGroup,
-  SETTINGS_PAGE_WIDTH,
-} from "../../components/settings/rail-shell";
-import { cn } from "@appstrate/ui/cn";
-import { Button } from "@appstrate/ui/components/button";
-import { IdentityTile } from "@appstrate/ui/components/identity-tile";
-import type { IdentityTileProps } from "../../lib/identity-tile-props";
+import { RailGroup, SETTINGS_PAGE_WIDTH } from "../../components/settings/rail-shell";
+import { ShellPageHeading } from "../../components/shell-page-heading";
+import { ShellHeaderActions, ShellHeaderTabs } from "../../components/shell-header-slots";
 import { Tabs } from "@appstrate/ui/components/tabs";
-import { UnderlineTabList } from "../../components/detail-tabs";
+import { HeaderTabBar } from "../../components/detail-tabs";
 import {
-  PanelTitleBlock,
   PlaceholderRows,
   SettingsSkeleton,
   UnderlineTabsSkeleton,
 } from "../../components/loading-skeletons";
 import { usePermissions } from "../../hooks/use-permissions";
+import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
 import {
-  useCurrentOrgId,
-  useCurrentSpaceId,
-  useOrgSlug,
-  useStudioSpace,
-} from "../../hooks/use-scope";
-import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
-import { breadcrumbStore } from "../../stores/breadcrumb-store";
-import { useDocumentTitle } from "../../hooks/use-document-title";
-import { isSettingsIndex, settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
-import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../../lib/settings-surface";
+  breadcrumbStore,
+  useBreadcrumb,
+  type BreadcrumbEntry,
+} from "../../stores/breadcrumb-store";
+import { settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
+import { settingsSectionKey } from "../../lib/settings-section";
+import {
+  SETTINGS_RAIL_PLACEHOLDER,
+  SETTINGS_TRAIL_ROOT_KEY,
+  settingsTabsAt,
+} from "../../lib/settings-surface";
 import {
   activeSettingsItem,
   firstSettingsPath,
   settingsContentKey,
-  settingsIndexOf,
-  type SettingsAddressScope,
   type SettingsNavItem,
   type SettingsNavSection,
 } from "./navigation";
 import { useSettingsSections } from "./use-settings-sections";
-
-/**
- * Whether a scope's index shows the list of sections rather than land on the first one: on a
- * phone, where that list is the page the rail stands for.
- */
-function useSectionListIsPage(): boolean {
-  return !useMediaQuery(MD_AND_UP);
-}
-
-/**
- * Whether the rail's entries wait on the caller's permissions: the Account frame's entries are
- * open to the signed-in person, so nothing there waits.
- */
-function useRailReady(scopes: readonly SettingsScope[]): boolean {
-  const { ready } = usePermissions();
-  return ready || scopes.every((scope) => scope === "account");
-}
+import { useSectionListIsPage, useSettingsAddress } from "./use-settings-shell";
 
 export interface RailGroupsContext {
   ready: boolean;
@@ -86,28 +60,28 @@ export interface RailGroupsContext {
 }
 
 /** The groups of a rail: one titled group per section, the rows as links. */
-function RailGroups({
+export function RailGroups({
   scopes,
   sections,
   activeItem,
   ready,
   asList,
-  leading,
+  leading: Leading,
 }: {
   scopes: readonly SettingsScope[];
   sections: SettingsNavSection[];
   activeItem: SettingsNavItem | undefined;
   ready: boolean;
   asList: boolean;
-  /** Groups ahead of the sections (the catalogue's kinds). */
-  leading?: (context: RailGroupsContext) => ReactNode;
+  /** A group ahead of the sections (the catalogue's kinds, the onboarding's steps). */
+  leading?: ComponentType<RailGroupsContext>;
 }) {
   const { t } = useTranslation("settings");
   const label = (key: string) => t(key);
   return (
     // One run of groups, no rule between them: a group's title marks its scope.
     <div className="flex-1 [&>section+section]:pt-0">
-      {leading?.({ ready, asList })}
+      {Leading && <Leading ready={ready} asList={asList} />}
       {ready
         ? sections.map((section) => (
             <RailGroup key={section.scope} title={label(section.labelKey)}>
@@ -136,81 +110,50 @@ function RailGroups({
   );
 }
 
-/** « Retour »: the last Work address the reader left. */
-function BackLink({ to, className }: { to: string; className?: string }) {
-  const { t } = useTranslation("common");
+/**
+ * A scope's index on a phone: the rail's groups are the page, under a trail naming the list. The
+ * application's version, which the rail carries, closes it.
+ */
+export function SectionListPage({ title, children }: { title: string; children: ReactNode }) {
+  useBreadcrumb([{ label: title }]);
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={cn("-ml-2 gap-0.5 pl-1.5", className)}
-      render={<Link to={to} />}
-    >
-      <ChevronLeft />
-      {t("btn.back")}
-    </Button>
-  );
-}
-
-/** Who the rail is about (the organization, the account): its tile and name. */
-export interface RailIdentity {
-  tile: IdentityTileProps;
-  name: string;
-  /** A person's tile is round, as the account menu draws it. */
-  round?: boolean;
-}
-
-/** The rail's top row: « Retour » as a chevron, then the tile and the name of who the rail is about. */
-function RailHeader({ returnTo, identity }: { returnTo: string; identity: RailIdentity }) {
-  const { t } = useTranslation("common");
-  return (
-    <div
-      className={cn(
-        "border-sidebar-border flex shrink-0 items-center gap-2 border-b px-2",
-        FRAME_BAR_HEIGHT,
-      )}
-    >
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="shrink-0"
-        render={<Link to={returnTo} />}
-        aria-label={t("btn.back")}
-        title={t("btn.back")}
-      >
-        <ChevronLeft />
-      </Button>
-      <IdentityTile
-        {...identity.tile}
-        shape={identity.round ? "round" : undefined}
-        className={cn("size-6 shrink-0", !identity.round && "rounded-md")}
-      />
-      <span className="min-w-0 truncate text-sm font-semibold">{identity.name}</span>
+    <div className="-mx-3 -mt-3 flex flex-col">
+      {children}
+      <div className="px-4 py-3">
+        <AppVersion />
+      </div>
     </div>
   );
 }
 
+/** Publishes a settings entry's trail (it titles the tab too). */
+function SectionTrail({ entries }: { entries: BreadcrumbEntry[] }) {
+  useBreadcrumb(entries);
+  return null;
+}
+
 /**
- * The page under the rail's entry: heading, tabs, outlet. An address the rail lists no entry for
- * (the catalogue, an entry the caller does not reach) draws the outlet alone, whose own gate says
- * why.
+ * The page under a settings entry: its heading, status pills and actions in the header's lead
+ * row, its tabs in the header's tab row, its trail, and the keyed outlet. An address the rail
+ * lists no entry for (an entry the caller does not reach) draws the outlet alone, whose own gate
+ * says why. `wide` takes the column's whole width; else a settings column.
  */
-function SettingsPane({
+export function SettingsPane({
   scopes,
   sections,
   ready,
-  wide,
+  wide = false,
 }: {
   scopes: readonly SettingsScope[];
   sections: SettingsNavSection[];
   ready: boolean;
-  /** The page takes the pane's whole width (the catalogue); else a settings column. */
-  wide: boolean;
+  wide?: boolean;
 }) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation(["settings", "common"]);
   const { pathname } = useLocation();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
+  const address = useSettingsAddress();
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [badgeTarget, setBadgeTarget] = useState<HTMLDivElement | null>(null);
   // A page under the entry (a webhook) names itself through its own crumb, which the heading shows.
@@ -218,205 +161,89 @@ function SettingsPane({
 
   const activeItem = activeSettingsItem(sections, pathname);
   const activeTab = activeItem?.tabs?.find((tab) => tab.to === pathname);
+  const sectionKey = settingsSectionKey(activeItem, pathname);
   const subPageTitle =
     activeItem && !activeTab && pathname !== activeItem.to
       ? pageTrail[pageTrail.length - 1]?.label
       : undefined;
   const placeholderTabs = settingsTabsAt(pathname);
   const contentKey = settingsContentKey(pathname, orgId, spaceId);
-  const label = (key: string) => t(key);
   const scope = settingsScopeFromPath(pathname) ?? scopes[0];
+  const rootKey = scope ? SETTINGS_TRAIL_ROOT_KEY[scope] : null;
+  const root: BreadcrumbEntry[] =
+    scope && rootKey ? [{ label: t(rootKey), href: address.index(scope) }] : [];
 
   return (
-    <div className={wide ? undefined : SETTINGS_PAGE_WIDTH}>
-      {/* Until the permissions land no entry is reachable, so none is active yet: hold the title
-          row's place, and the tab bar's on an entry with tabs, rather than push the page down
-          when they appear. */}
+    <>
+      {/* The entry's trail; a page under it (a webhook) publishes its own. */}
+      {sectionKey && <SectionTrail entries={[...root, { label: t(sectionKey) }]} />}
+      {/* Until the permissions land no entry is reachable, so none is active yet: the heading's
+          place is held, and the tab row's on an entry with tabs, rather than pushed in later. */}
       {!ready && (
         <>
-          <PanelTitleBlock />
-          {placeholderTabs && <UnderlineTabsSkeleton count={placeholderTabs.length} />}
+          <ShellPageHeading title={undefined} />
+          {placeholderTabs && (
+            <ShellHeaderTabs>
+              <UnderlineTabsSkeleton count={placeholderTabs.length} />
+            </ShellHeaderTabs>
+          )}
         </>
       )}
       {activeItem && (
-        <div className="mb-6 flex min-h-9 items-center justify-between gap-3 md:gap-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <SettingsHeading
-              className="mb-0 min-w-0"
-              title={
-                subPageTitle ? (
-                  <span className="break-all">{subPageTitle}</span>
-                ) : (
-                  label(activeItem.labelKey)
-                )
-              }
-            />
-            <div ref={setBadgeTarget} className="flex shrink-0 items-center gap-2" />
-          </div>
-          <div
-            ref={setActionTarget}
-            data-page-actions
-            className="flex shrink-0 items-center gap-2"
+        <>
+          <ShellPageHeading
+            title={
+              subPageTitle ? (
+                <span className="break-all">{subPageTitle}</span>
+              ) : (
+                t(activeItem.labelKey)
+              )
+            }
+            aside={<div ref={setBadgeTarget} className="flex shrink-0 items-center gap-2" />}
           />
-        </div>
+          <ShellHeaderActions>
+            <div ref={setActionTarget} data-page-actions className="flex items-center gap-2" />
+          </ShellHeaderActions>
+        </>
       )}
       {activeItem?.tabs && (
-        // Each tab is an address: the URL is the selection, the router the switch. The page has no
-        // shell header to carry them: they sit under the heading, on a rule of their own.
+        // Each tab is an address: the URL is the selection, the router the switch.
         <Tabs value={activeTab?.to ?? null}>
-          <div className="mb-6 shadow-[inset_0_-1px_0_0_var(--color-border)]">
-            <UnderlineTabList
-              tabs={activeItem.tabs.map((tab) => ({
-                value: tab.to,
-                label: label(tab.labelKey),
-                href: tab.to,
-              }))}
-            />
-          </div>
+          <HeaderTabBar
+            tabs={activeItem.tabs.map((tab) => ({
+              value: tab.to,
+              label: t(tab.labelKey),
+              href: tab.to,
+            }))}
+          />
         </Tabs>
       )}
-      <div key={contentKey} data-settings-content-scope={scope}>
+      <div
+        key={contentKey}
+        data-settings-content-scope={scope}
+        className={wide ? undefined : SETTINGS_PAGE_WIDTH}
+      >
         <SettingsPageActionTargetProvider target={actionTarget} badgeTarget={badgeTarget}>
           <OrgPagesOutlet />
         </SettingsPageActionTargetProvider>
       </div>
-    </div>
+    </>
   );
 }
 
 /**
- * A full-page frame (Organization's catalogue and settings, Account): a rail beside the page from
- * `md` up, the list of sections as the index page below it. `leading` draws groups ahead of the
- * sections; a frame with no settings scope (the catalogue) is its `leading` alone, and on a phone
- * leads back to Work, the page carrying its own choice of kind.
- */
-export function SettingsFrame({
-  scopes,
-  identity,
-  listTitle,
-  returnTo,
-  leading,
-  wide,
-  titleKeyOf,
-}: {
-  scopes: readonly SettingsScope[];
-  /** Who the rail is about: the organization, the account. */
-  identity: RailIdentity;
-  /** Names the list of sections on a phone, and the way back to it. */
-  listTitle: string;
-  /** « Retour »: where the reader left Work. */
-  returnTo: string;
-  leading?: (context: RailGroupsContext) => ReactNode;
-  wide: boolean;
-  /** The tab's title key given the active entry's; defaults to the entry's own. */
-  titleKeyOf?: (activeLabelKey: string | undefined) => string | undefined;
-}) {
-  const { t } = useTranslation("settings");
-  const { pathname } = useLocation();
-  const sections = useSettingsSections(scopes);
-  const ready = useRailReady(scopes);
-  const activeItem = activeSettingsItem(sections, pathname);
-  const titleKey = titleKeyOf ? titleKeyOf(activeItem?.labelKey) : activeItem?.labelKey;
-  // These frames draw no shell header, so none feeds the tab's title.
-  useDocumentTitle(titleKey ? [{ label: t(titleKey) }] : undefined);
-  // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
-  const showsList = useSectionListIsPage() && isSettingsIndex(pathname);
-  const scope = settingsScopeFromPath(pathname) ?? scopes[0];
-  const address = useSettingsAddress();
-  const indexHref = scope ? address.index(scope) : undefined;
-
-  const groups = (asList: boolean) => (
-    <RailGroups
-      scopes={scopes}
-      sections={sections}
-      activeItem={activeItem}
-      ready={ready}
-      asList={asList}
-      leading={leading}
-    />
-  );
-
-  return (
-    <div className="bg-background flex h-svh w-full">
-      <aside className={FRAME_RAIL_CLASS}>
-        <RailHeader returnTo={returnTo} identity={identity} />
-        {groups(false)}
-        <div className="px-4 py-3">
-          <AppVersion />
-        </div>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <div
-          className={cn(
-            "bg-background sticky top-0 z-10 flex shrink-0 items-center gap-1 border-b px-2 md:hidden",
-            FRAME_BAR_HEIGHT,
-          )}
-        >
-          {showsList || !indexHref ? (
-            <>
-              <BackLink to={returnTo} className="h-11" />
-              <h2 className="truncate text-base font-semibold">{listTitle}</h2>
-            </>
-          ) : (
-            // A page's way back to the list of sections, which the rail is on a phone.
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-11 shrink-0 gap-0.5 pl-1.5"
-              render={<Link to={indexHref} />}
-              aria-label={t("unifiedSettings.backTo", { title: listTitle })}
-            >
-              <ChevronLeft />
-              {listTitle}
-            </Button>
-          )}
-        </div>
-        {/* Where the Work frame draws it: atop the page, on every route. It names an organization only
-            in the Organization frame; the Account frame's address names none, so it draws nothing. */}
-        <ViewAsBanner />
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
-          {showsList ? (
-            <div className="-mx-3 -mt-3 flex flex-col">
-              {groups(true)}
-              <div className="px-4 py-3">
-                <AppVersion />
-              </div>
-            </div>
-          ) : (
-            <SettingsPane scopes={scopes} sections={sections} ready={ready} wide={wide} />
-          )}
-        </main>
-      </div>
-    </div>
-  );
-}
-
-/** The scope the addresses of this page are filled with, and a scope's index in it. */
-function useSettingsAddress(): {
-  scope: SettingsAddressScope;
-  index: (scope: SettingsScope) => string;
-} {
-  const org = useOrgSlug() ?? undefined;
-  const space = useStudioSpace() ?? undefined;
-  return {
-    scope: { org, space },
-    index: (scope) => settingsIndexOf(scope, { org, space }),
-  };
-}
-
-/**
- * A scope's index (`/o/<org>/settings`, `/o/<org>/me`, `/account`, `…/settings` of a space) lands
- * on the first entry the rail lists for this caller in that scope, from `md` up; on a phone it
- * stays, and the layout draws the list of sections.
+ * A scope's index (`/o/<org>/settings`, `/o/<org>/me`, `/account`) lands on the first entry the
+ * rail lists for this caller in that scope, from `md` up; on a phone it stays, and the shell draws
+ * the list of sections.
  */
 export function SettingsIndexRedirect({ scope }: { scope: SettingsScope }) {
   const sections = useSettingsSections([scope]);
   const { ready } = usePermissions();
   const { scope: address } = useSettingsAddress();
   const listIsPage = useSectionListIsPage();
-  // On a phone the index IS the list of sections, which the layout draws.
+  // On a phone the index IS the list of sections, which the shell draws.
   if (listIsPage) return null;
-  // Until the permissions load every entry reads as refused (the Account frame's are open).
+  // Until the permissions load every entry reads as refused (the Account shell's are open).
   if (!ready && scope !== "account") return <SettingsSkeleton />;
   return <Navigate to={firstSettingsPath(sections, scope, address)} replace />;
 }

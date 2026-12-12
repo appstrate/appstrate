@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where switching the Work frame's space lands (spec §5.1, §7): the same page with the segment
+ * Where switching the Work shell's space lands (spec §5.1, §7): the same page with the segment
  * replaced, unless the page does not accept the new scope (space settings under `all`: the
  * dashboard) or is a resource of one space switched to another space (its parent list), or a
  * conversation the new scope does not hold (that scope's chat). The list filter `?space=` narrows
@@ -65,9 +65,9 @@ export function spaceSwitchTarget(
   conversationSpaces?: readonly string[],
 ): string {
   const address = readAddress(from.pathname);
-  if (address.frame !== "studio") {
-    // Outside the Work frame (the Organization frame): its landing in the new scope.
-    return address.frame === "organization"
+  if (address.level !== "work") {
+    // Outside the Work shell (the Organization shell): its landing in the new scope.
+    return address.level === "organization"
       ? studioPath({ org: address.org, space: next })
       : from.pathname;
   }

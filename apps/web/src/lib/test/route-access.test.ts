@@ -2,7 +2,7 @@
 
 /**
  * What the compiler cannot prove about the route declarations (`lib/route-access.ts`, joined from
- * the frames' tables in `routes/access/`). Source-scanned where a frame's React table is
+ * the levels' tables in `routes/access/`). Source-scanned where a level's React table is
  * concerned: those pull in the typed API client, which the bun runner cannot evaluate. The
  * `anyOf` ↔ API guard pin is `apps/api/test/unit/spa-route-access.test.ts`.
  */
@@ -29,7 +29,7 @@ import { CHAT_ROUTES, STUDIO_ROUTES } from "../../routes/access/work.ts";
 const source = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
 describe("route declarations", () => {
-  it("keeps each frame's routes under its own prefix", () => {
+  it("keeps each level's routes under its own prefix", () => {
     for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
     for (const path of Object.keys(CHAT_ROUTES)) {
       expect(path).toMatch(/^\/o\/:org\/s\/:space\/chat(\/|$)/);
@@ -46,7 +46,7 @@ describe("route declarations", () => {
     );
   });
 
-  it("mounts every declared page from its frame's route table", () => {
+  it("mounts every declared page from its level's route table", () => {
     const tables = ["work", "organization", "account"].map((f) => source(`../../routes/${f}.tsx`));
     const unmounted = Object.keys(ROUTE_ACCESS).filter(
       (path) => !tables.some((text) => text.includes(`"${path}"`)),
@@ -56,7 +56,7 @@ describe("route declarations", () => {
 });
 
 describe("scope acceptance", () => {
-  it("tells the Studio's routes, which name a space, from every other frame's", () => {
+  it("tells the Studio's routes, which name a space, from every other level's", () => {
     expect(isStudioRoute("/o/:org/s/:space/agents")).toBe(true);
     expect(isStudioRoute("/o/:org/s/:space/settings/members")).toBe(true);
     expect(isStudioRoute("/o/:org/s/:space/chat")).toBe(false);
@@ -139,7 +139,7 @@ describe("routeVerdict", () => {
     );
   });
 
-  it("keeps the chat, the Organization frame and the reader pages without the Studio", () => {
+  it("keeps the chat, the Organization shell and the reader pages without the Studio", () => {
     const all = () => true;
     expect(routeVerdict("/o/:org/s/:space/chat", all, false, { chat: true }, false)).toBe(
       "granted",
@@ -167,7 +167,7 @@ describe("routeVerdict", () => {
     expect(routeVerdict("/o/:org/me/apps", none, true, { mcp: true }, false)).toBe("granted");
   });
 
-  it("serves « Mes connexions » from the Account frame only", () => {
+  it("serves « Mes connexions » from the Account shell only", () => {
     expect(routeVerdict("/account/connections", none, true, {}, false)).toBe("granted");
     expect(Object.keys(ROUTE_ACCESS)).not.toContain("/o/:org/me/connections");
   });

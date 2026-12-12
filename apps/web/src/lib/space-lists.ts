@@ -18,7 +18,7 @@ export function isSpaceEnterable(space: { access: string }): boolean {
 export type StudioScopeVerdict = "accepted" | "pending" | "refused";
 
 /**
- * The Studio scope gate's verdict (`SpaceScopeGate`), and the only scope the Work frame remembers:
+ * The Studio scope gate's verdict (`SpaceScopeGate`), and the only scope the Work shell remembers:
  * a segment the grammar refuses (`null`) is refused, `all` always opens, a space once the listing
  * shows it enterable; `failed`, the listing's read failed.
  */
@@ -34,7 +34,7 @@ export function studioScopeVerdict(
 }
 
 /**
- * Where the Organization and Account frames' « Retour » may lead (spec §6.6): a Work address the
+ * Where the Organization and Account shells' « Retour » may lead (spec §6.6): a Work address the
  * scope gate accepts, never one it refuses or has not judged yet.
  */
 export function workReturnAddress(verdict: StudioScopeVerdict, address: string): string | null {

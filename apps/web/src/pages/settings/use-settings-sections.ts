@@ -2,7 +2,7 @@
 
 /**
  * What a settings rail holds for THIS caller. The rail and the index redirect both read it, so a
- * frame never opens on a page its own menu does not list.
+ * shell never opens on a page its own menu does not list.
  */
 import { useCanReach } from "../../hooks/use-can-reach";
 import { useOrgSlug, useStudioSpace } from "../../hooks/use-scope";

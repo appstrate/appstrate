@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization frame draws two layouts on one shell: the catalogue (its kinds, and a package's
- * sheet) and the settings (« Paramètres de l'organisation », then « Moi ici »). Both rails, and the
- * Account frame's, open on the same header: « Retour » as a chevron, then the tile and the name of
+ * The Organization shell draws its layouts on one rail: the catalogue (its kinds, and a package's
+ * sheet), the settings (« Paramètres de l'organisation », then « Moi ici ») and the onboarding's
+ * steps. Its rail, and the Account shell's, open on the same header: « Retour » as a chevron, then the tile and the name of
  * who the rail is about.
  */
 
@@ -46,7 +46,7 @@ test("the catalogue's rail lists its kinds; the settings' rail the organization,
   }
 });
 
-test("the Account frame's rail opens on the same header, its name the reader's", async ({
+test("the Account shell's rail opens on the same header, its name the reader's", async ({
   authedPage: page,
   browserCtx,
 }) => {

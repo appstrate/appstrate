@@ -26,7 +26,7 @@ for (const width of [1440, 390]) {
       const org = await res.json();
       return { icon: org.icon as string | null, color: org.color as string | null };
     };
-    // « Paramètres › Paramètres de l'organisation › Général »: a full page of the Organization frame, its content the frame's `main`.
+    // « Paramètres › Paramètres de l'organisation › Général »: a full page of the Organization shell, its content the shell's `main`.
     const settings = page.getByRole("main");
     const openSettings = async () => {
       await page.goto(at.settings("general"));

@@ -162,7 +162,7 @@ export function serializeViewAs(persona: ViewAsPersona): string {
 /**
  * The preview is a thing of the previewed organization's pages: a request carries the persona
  * only toward that organization (`orgId`, the one it names), and only from a page of it
- * (`addressOrgId`). The Account frame names no organization: it is the reader's own, unpreviewed,
+ * (`addressOrgId`). The Account shell names no organization: it is the reader's own, unpreviewed,
  * and the preview is still on when the reader returns.
  */
 function personaHeader(
@@ -193,7 +193,7 @@ export function getViewAsHeader(): string | null {
 /**
  * The init of a read whose route names no organization (`/api/me/*`) but whose answer the persona
  * shapes: under a preview it names the previewed organization and the persona itself, so the
- * persona is part of its React Query key and the Account frame (no persona) never shares its
+ * persona is part of its React Query key and the Account shell (no persona) never shares its
  * entry. `{}` without one.
  */
 export function personaInit(

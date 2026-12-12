@@ -76,7 +76,7 @@ describe("settleCacheOrg", () => {
     expect(cacheOrgStore.getState().orgId).toBe("org_b");
   });
 
-  it("keeps the queries the frame's chrome built for the new organization before it settled", () => {
+  it("keeps the queries the shell's chrome built for the new organization before it settled", () => {
     const qc = new QueryClient();
     settleCacheOrg(qc, "org_a");
     seedOrgRows(qc, "org_a");
@@ -125,7 +125,10 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
     try {
       return render(
         <Routes>
-          <Route path="/o/:org" element={<OrgScopeGate pending={<p>pending</p>} />}>
+          <Route
+            path="/o/:org"
+            element={<OrgScopeGate pending={<p>pending</p>} unknown={<p>unknown</p>} />}
+          >
             <Route
               element={
                 <>
@@ -150,7 +153,7 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
   });
 
   // Back from B to A: the address changed organization, no control was used.
-  it("keeps the frame and holds only its pages while the cache holds another organization", () => {
+  it("keeps the shell and holds only its pages while the cache holds another organization", () => {
     cacheOrgStore.setState({ orgId: "org_b" });
     expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav>");
   });
@@ -168,7 +171,7 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
     expect(gate("/o/acme/chat", qc)).toBe("<nav>chrome</nav><p>page:null</p>");
   });
 
-  it("is the plain outlet outside an organization's address (the Account frame)", () => {
+  it("is the plain outlet outside an organization's address (the Account shell)", () => {
     cacheOrgStore.setState({ orgId: "org_b" });
     const html = render(
       <Routes>

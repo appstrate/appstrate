@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The space a dialog that picks one offers first (spec §5.3): « Voir en tant que » opened from the
-// Organization frame's Roles names no space in its address, and must not fall to « Aucun espace ».
+// Organization shell's Roles names no space in its address, and must not fall to « Aucun espace ».
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";

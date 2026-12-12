@@ -7,13 +7,18 @@
  * `app.tsx`) redirects to the hosted register page before it mounts.
  */
 
-import { AuthLayout } from "../components/auth-layout";
+import { useTranslation } from "react-i18next";
 import { RegisterForm } from "../components/register-form";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 
 export function RegisterPage() {
+  const { t } = useTranslation("settings");
+  usePageBreadcrumb([{ label: t("login.signup") }]);
   return (
-    <AuthLayout>
+    <>
+      <ShellPageHeading title={t("login.signup")} />
       <RegisterForm />
-    </AuthLayout>
+    </>
   );
 }

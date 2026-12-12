@@ -33,8 +33,8 @@ function UserAvatar({ viewer, className }: { viewer: SpaceViewer; className: str
 interface NavUserProps {
   /**
    * `row` is the full-width identity line at the foot of the sidebar (avatar, name, email).
-   * `minimal` is the round avatar button of the onboarding flow, with only the entries that
-   * need no organization.
+   * `minimal` is the round avatar button at the end of the Instance shell's header, with only
+   * the entries that need no organization.
    */
   variant: "row" | "minimal";
 }

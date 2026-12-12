@@ -32,7 +32,6 @@ import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/s
 import { SheetOverview } from "../components/package-sheet/sheet-overview";
 import { SHEET_TAB_LABEL, sheetTabsOf } from "../components/package-sheet/sheet-tabs";
 import { SheetPackageProvider } from "../hooks/sheet-package";
-import { useDocumentTitle } from "../hooks/use-document-title";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
@@ -144,7 +143,6 @@ function PackageSheetBody({
     : undefined;
   const displayName =
     historicalName ?? (agent?.display_name || other?.name || row.name || packageId);
-  useDocumentTitle([{ label: displayName }]);
 
   if (isQueryInFlight(detailQuery) || (isVersionView && isQueryInFlight(versionQuery)))
     return <PackageSheetSkeleton type={type} system={row.source === "system"} />;

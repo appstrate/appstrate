@@ -115,7 +115,7 @@ function RunDetailBody() {
     navigate({ pathname: location.pathname, search: searchOf(search), hash });
   };
 
-  // `useGlobalRunSync` (mounted in the Work frame) patches `run.status` directly
+  // `useGlobalRunSync` (mounted in the Work shell) patches `run.status` directly
   // into the React Query cache from the LISTEN/NOTIFY stream, so reading
   // `run?.status` is sufficient — no local mirror needed.
   const status = run?.status;
@@ -185,7 +185,7 @@ function RunDetailBody() {
   const hasDurableResults = hasOutput || (run?.file_counts.output ?? 0) > 0 || hasRunMemory;
 
   // Per-run SSE for log inserts + live metric updates. Status patches
-  // come from `useGlobalRunSync` (mounted in the Work frame), which writes
+  // come from `useGlobalRunSync` (mounted in the Work shell), which writes
   // directly into the same `["run", orgId, spaceId, runId]`
   // cache key. Terminal-status refetch is also already triggered
   // globally via `invalidateRunAndNotificationQueries`.

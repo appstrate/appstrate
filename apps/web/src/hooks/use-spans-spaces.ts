@@ -42,7 +42,7 @@ export function useAdmittingSpaces(list: SpaceList, surface: ListSurface = "stud
 
 /**
  * The space a surface may call « ici »: the one the address names, the chat's included. Under « Tous
- * les espaces » and in the Organization frame (the catalogue) nothing is « here ».
+ * les espaces » and in the Organization shell (the catalogue) nothing is « here ».
  */
 export function useHereSpaceId(): string | null {
   const spanning = useSpansSpaces();

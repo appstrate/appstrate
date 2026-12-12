@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work frame's routes, under `/o/:org/s/:space`: the Studio's and the chat's. Each Studio route
+ * The Work shell's routes, under `/o/:org/s/:space`: the Studio's and the chat's. Each Studio route
  * declares the scopes its `:space` segment accepts (`all`, a space, or both); the chat takes both.
  * Pure data (see `./types.ts`).
  */

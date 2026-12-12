@@ -15,7 +15,7 @@ import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
 const NOT_FOUND = "Cette page n'existe pas ici.";
 
-/** The Work frame's chrome: the switcher at the head of its sidebar. */
+/** The Work shell's chrome: the switcher at the head of its sidebar. */
 const switcher = (page: Page) => page.getByTestId("org-switcher-button");
 
 test("every former address answers the bare not-found screen, at that address", async ({
@@ -56,7 +56,7 @@ test("an unknown organization answers the bare not-found screen", async ({
   await expect(switcher(page)).toHaveCount(0);
 });
 
-test("an unknown page of a space shows not-found inside the Work frame", async ({
+test("an unknown page of a space shows not-found inside the Work shell", async ({
   authedPage: page,
   browserCtx,
 }) => {

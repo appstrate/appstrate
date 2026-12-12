@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Tous les espaces » is where the Work frame opens until the reader narrows to a space: a browser
+ * « Tous les espaces » is where the Work shell opens until the reader narrows to a space: a browser
  * that stored no choice for the account and organization (a new browser, an accepted invitation,
  * an organization created outside the onboarding) opens the organization's home, the chat, at
  * `/s/all/chat`. The chat's address names its scope like the Studio's: a space picked from the
@@ -15,7 +15,7 @@ import { createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 
 test.describe("« Tous les espaces » by default", () => {
-  test("the Work frame opens on every space with no stored choice, and on a space picked since @critical", async ({
+  test("the Work shell opens on every space with no stored choice, and on a space picked since @critical", async ({
     browser,
     browserCtx,
     orgOnlyClient,

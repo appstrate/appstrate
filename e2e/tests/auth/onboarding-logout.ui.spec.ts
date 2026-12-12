@@ -9,7 +9,7 @@
  * had to clear cookies by hand. These tests assert the two exits:
  *
  *   - sign out from any onboarding step → back to `/login`;
- *   - once an org exists, "Retour à l'espace de travail" → back to the app,
+ *   - once an org exists, the Organization shell's « Retour » → back to the app,
  *     from a step that names the organization (`/o/<org>/onboarding/<step>`).
  *
  * They also pin that the onboarding menu is `minimal`: it offers no
@@ -86,7 +86,8 @@ test.describe("Onboarding — account menu", () => {
     const at = addressesOf(browserCtx.org);
     await authedPage.goto(at.onboarding("model"));
 
-    const backToApp = authedPage.getByRole("link", { name: "Retour à l'espace de travail" });
+    // The steps are Organization-shell pages: the rail's « Retour » leads back to work.
+    const backToApp = authedPage.getByRole("link", { name: "Retour", exact: true }).first();
     await expect(backToApp).toBeVisible({ timeout: 15_000 });
     await backToApp.click();
 

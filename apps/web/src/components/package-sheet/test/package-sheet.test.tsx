@@ -44,6 +44,7 @@ const { PackageReadSpace } = await import("../../package-read-space.tsx");
 const { PackageSheetPage } = await import("../../../pages/package-sheet.tsx");
 const { usePackageActions } = await import("../../package-detail/use-package-actions.tsx");
 const { sheetTabsOf } = await import("../sheet-tabs.ts");
+const { sheetTrail } = await import("../../../lib/catalogue-trail.ts");
 const { libraryReadSpaceId } = await import("../../../lib/page-space.ts");
 const { scopeOfAddress } = await import("../../../lib/request-scope.ts");
 const { VersionHistory } = await import("../../version-history.tsx");
@@ -156,33 +157,50 @@ describe("the sheet's tabs", () => {
     expect(sheetTabsOf("integration", { system: true })).not.toContain("versions");
   });
 
-  it("are drawn in the page, named for the type", () => {
+  // The tabs, like the title block, are the Organization shell header's (`DetailBar` portals
+  // them): the page's own column draws neither, only the open tab's panel.
+  it("are drawn in the header, not in the page", () => {
     const skill = renderSheet(
       `/o/acme/packages/${SKILL_ID}`,
       seed(skillRow(), skillDetail(), "spc_a"),
     );
-    for (const label of ["detail.tabOverview", "detail.overview.definition", "packages.usedBy"]) {
-      expect(skill).toContain(`>${t(label)}<`);
-    }
-    const agent = renderSheet(
-      `/o/acme/packages/${AGENT_ID}`,
-      seed(agentRow(), reporter({ home_writable: true }), "spc_b"),
-    );
-    expect(agent).toContain(`>${t("detail.tabOverview")}<`);
-    expect(agent).not.toContain(`>${t("packages.usedBy")}<`);
+    expect(skill).not.toContain(`>${t("packages.usedBy")}<`);
+    expect(skill).not.toContain("<h1");
+    expect(skill).not.toContain('data-testid="sheet-badges"');
+    // CONTROL: the open tab's panel is in the page.
+    expect(skill).toContain('role="tabpanel"');
   });
 });
 
 describe("the sheet's trail", () => {
-  it("leads back to its kind's list, and names the package where it is", () => {
-    const html = renderSheet(
-      `/o/acme/packages/${AGENT_ID}`,
-      seed(agentRow(), reporter({ home_writable: true }), "spc_b"),
-    );
-    const trail = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
-    expect(trail).toContain('href="/o/acme/catalogue/agent"');
-    expect(trail).toContain('aria-current="page"');
-    expect(trail).toContain("Rapporteur");
+  const ft = i18n.getFixedT("fr", ["settings", "common"]) as unknown as Parameters<
+    typeof sheetTrail
+  >[0]["t"];
+
+  it("leads back to its kind's list, under the catalogue", () => {
+    expect(
+      sheetTrail({ t: ft, org: "acme", type: "agent", title: "Rapporteur", sheetHref: "/x" }),
+    ).toEqual([
+      { label: "Catalogue" },
+      { label: ft("packages.type.agents", { ns: "settings" }), href: "/o/acme/catalogue/agent" },
+    ]);
+  });
+
+  it("names the package as a link back to its sheet before a version", () => {
+    const trail = sheetTrail({
+      t: ft,
+      org: "acme",
+      type: "skill",
+      title: "Notes",
+      sheetHref: `/o/acme/packages/${SKILL_ID}`,
+      version: "1.0.0",
+    });
+    expect(trail.map((entry) => entry.href)).toEqual([
+      undefined,
+      "/o/acme/catalogue/skill",
+      `/o/acme/packages/${SKILL_ID}`,
+    ]);
+    expect(trail[trail.length - 1]?.label).toBe("Notes");
   });
 });
 
@@ -376,18 +394,10 @@ describe("a published version's address", () => {
 
   it("reads that version, read-only, with the way back to the sheet", () => {
     const html = versionSheet();
+    // The banner says it; the « Lecture seule » badge is the header's, beside the title.
     expect(html).toContain(t("version.viewingArchive", { version: "1.0.0" }));
-    expect(html).toContain(t("version.readOnly"));
     expect(html).toContain(`href="/o/acme/packages/${SKILL_ID}"`);
     expect(html).toContain("Ancienne version.");
-  });
-
-  it("trails the kind's list, the package as a link, then the version", () => {
-    const html = versionSheet();
-    const trail = html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
-    expect(trail).toContain('href="/o/acme/catalogue/skill"');
-    expect(trail).toMatch(new RegExp(`href="/o/acme/packages/${SKILL_ID}"[^>]*>Notes</a>`));
-    expect(trail).toContain("v1.0.0");
   });
 
   it("offers no version to create while a published one is read", () => {
@@ -470,6 +480,7 @@ describe("a package just created", () => {
     const read = renderSheet(path, qc);
     expect(read).not.toContain(notFound);
     expect(read).not.toContain('data-testid="package-sheet-skeleton"');
-    expect(read).toContain("Notes");
+    // The tab the address opens (its title is the header's).
+    expect(read).toContain('data-package-files="true"');
   });
 });

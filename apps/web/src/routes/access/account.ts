@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Account frame's routes: what concerns the person only, outside any organization. Pure data
+ * The Account shell's routes: what concerns the person only, outside any organization. Pure data
  * (see `./types.ts`).
  */
 

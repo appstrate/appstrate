@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization frame's routes, under `/o/:org`: the catalogue, the package sheets, the
+ * The Organization shell's routes, under `/o/:org`: the catalogue, the package sheets, the
  * organization's settings and « Moi ici » (what concerns the reader in this organization). None names
  * a space. Pure data (see `./types.ts`).
  */

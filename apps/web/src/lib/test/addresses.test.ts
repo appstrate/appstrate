@@ -60,7 +60,7 @@ describe("the chat's addresses", () => {
     for (const scope of scopes) {
       for (const conversation of [undefined, "chs_1", "a/b"]) {
         const address = readAddress(studioPath(scope, chatRest(conversation)));
-        expect(address).toMatchObject({ frame: "studio", ...scope });
+        expect(address).toMatchObject({ level: "work", ...scope });
         expect(isChatAddress(address)).toBe(true);
         expect(chatConversationOf(address)).toBe(conversation ?? null);
       }
@@ -75,7 +75,7 @@ describe("the chat's addresses", () => {
 });
 
 describe("isSheetAddress", () => {
-  it("is a package sheet of the Organization frame, nothing else", () => {
+  it("is a package sheet of the Organization shell, nothing else", () => {
     expect(isSheetAddress(readAddress("/o/acme/packages/@acme/notes"))).toBe(true);
     expect(isSheetAddress(readAddress("/o/acme/packages/@acme/notes/versions/1.0.0"))).toBe(true);
     expect(isSheetAddress(readAddress("/o/acme/catalogue/skill"))).toBe(false);
@@ -86,35 +86,35 @@ describe("isSheetAddress", () => {
 describe("readAddress", () => {
   it("reads the frame and the scope a pathname names", () => {
     expect(readAddress("/o/acme/s/all/agents/@a/b")).toEqual({
-      frame: "studio",
+      level: "work",
       org: "acme",
       space: "all",
       rest: "agents/@a/b",
     });
     expect(readAddress("/o/acme/s/spc_1")).toEqual({
-      frame: "studio",
+      level: "work",
       org: "acme",
       space: "spc_1",
       rest: "",
     });
     expect(readAddress("/o/acme/settings/members")).toEqual({
-      frame: "organization",
+      level: "organization",
       org: "acme",
       rest: "settings/members",
     });
-    expect(readAddress("/o/acme")).toEqual({ frame: "organization", org: "acme", rest: "" });
-    expect(readAddress("/account/general")).toEqual({ frame: "account", rest: "general" });
+    expect(readAddress("/o/acme")).toEqual({ level: "organization", org: "acme", rest: "" });
+    expect(readAddress("/account/general")).toEqual({ level: "account", rest: "general" });
   });
 
   it("reads a refused space segment as the organization's, and outside `/o` and `/account` nothing", () => {
-    // A refused space segment names no space; the Work frame's space gate answers it not-found.
+    // A refused space segment names no space; the Work shell's space gate answers it not-found.
     expect(readAddress("/o/acme/s/marketing/agents")).toEqual({
-      frame: "organization",
+      level: "organization",
       org: "acme",
       rest: "s/marketing/agents",
     });
-    expect(readAddress("/o/acme/s/spc_/agents").frame).toBe("organization");
-    expect(readAddress("/")).toEqual({ frame: "other" });
+    expect(readAddress("/o/acme/s/spc_/agents").level).toBe("organization");
+    expect(readAddress("/")).toEqual({ level: "instance" });
   });
 
   it("parses the space segment", () => {
@@ -134,17 +134,17 @@ describe("onboarding addresses", () => {
 
   it("sends the organization's scope: the address reads as the organization's, no Studio or chat", () => {
     expect(readAddress(onboardingPath("acme", "model"))).toEqual({
-      frame: "organization",
+      level: "organization",
       org: "acme",
       rest: "onboarding/model",
     });
     // The steps that name no organization stay out of the grammar's scopes.
-    expect(readAddress("/onboarding/create")).toEqual({ frame: "other" });
-    expect(readAddress("/onboarding/waiting")).toEqual({ frame: "other" });
-    expect(readAddress("/welcome")).toEqual({ frame: "other" });
+    expect(readAddress("/onboarding/create")).toEqual({ level: "instance" });
+    expect(readAddress("/onboarding/waiting")).toEqual({ level: "instance" });
+    expect(readAddress("/welcome")).toEqual({ level: "instance" });
   });
 
-  it("outranks the Organization frame's not-found: each step's path wins over `/o/:org/*`", () => {
+  it("outranks the Organization shell's not-found: each step's path wins over `/o/:org/*`", () => {
     const routes = [
       { path: "/o/:org/*", id: "frame-not-found" },
       ...ONBOARDING_STEPS.map((step) => ({ path: `/o/:org/onboarding/${step}`, id: step })),

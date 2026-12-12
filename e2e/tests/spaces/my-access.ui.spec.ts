@@ -51,9 +51,13 @@ test("a member sees their role on the switcher, on « Mon accès » and in a ref
     await page.goto(at.studio("dashboard", spaceId));
     await expect(sidebar.switcherButton).toContainText("Default · Exécutant");
 
-    // 2. « Mon accès », from the switcher: a full page of the Organization frame, every space's role.
-    await sidebar.openSwitcher();
-    await sidebar.dropdownMenu.getByRole("link", { name: "Mon accès" }).click();
+    // 2. « Mon accès », from the sidebar's « Paramètres » then the rail's « Moi ici »: a full page
+    // of the Organization shell, every space's role.
+    await page.getByRole("link", { name: "Paramètres", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "Moi ici", exact: true })
+      .getByRole("link", { name: "Mon accès" })
+      .click();
     await expect(page).toHaveURL(myAccess);
     const access = page.getByRole("main");
     await expect(access.getByText("Vos rôles dans les espaces")).toBeVisible();

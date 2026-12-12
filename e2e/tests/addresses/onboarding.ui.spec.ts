@@ -3,8 +3,8 @@
 /**
  * The onboarding's addresses (spec §7): creating the organization names none
  * (`/onboarding/create`); every step after it configures that organization and names it
- * (`/o/<org>/onboarding/{model,members,done}`, `plan` only with billing), drawn outside the Work
- * frame; the last step opens the organization.
+ * (`/o/<org>/onboarding/{model,members,done}`, `plan` only with billing), drawn in the Organization
+ * shell, outside the Work shell; the last step opens the organization.
  */
 
 import { test as base, expect } from "@playwright/test";

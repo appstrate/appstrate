@@ -100,7 +100,7 @@ test.describe("Space management in UI", () => {
     await page.goto(at.spaceSettings("general"));
     const sidebar = new Sidebar(page);
     const name = page.getByRole("textbox", { name: "Nom", exact: true });
-    // The Work frame's selector rewrites the space segment and keeps the settings page.
+    // The Work shell's selector rewrites the space segment and keeps the settings page.
     // Prime B's detail cache, then change A's default role (a single choice, written at
     // once). The return to B must show B's own values and A's pick must have reached A only.
     await sidebar.switchSpace(target.name);

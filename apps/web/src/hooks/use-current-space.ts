@@ -33,7 +33,7 @@ export function useLastSpaceId(): string | null {
 
 /**
  * The space a dialog that picks one offers first: the one its trigger is about, else the one the
- * address names, else the last one worked in (the Organization frame names none).
+ * address names, else the last one worked in (the Organization shell names none).
  */
 export function useSpaceOfferedFirst(about?: string | null): string | null {
   const current = useCurrentSpaceId();
@@ -103,8 +103,8 @@ export function useStudioScopeVerdict(): {
 }
 
 /**
- * The Work frame's scope bookkeeping (render inside it, above the scope gate): the scope and the
- * address the gate accepts are remembered (the last scope, the other frames' « Retour »), never
+ * The Work shell's scope bookkeeping (render inside it, above the scope gate): the scope and the
+ * address the gate accepts are remembered (the last scope, the other shells' « Retour »), never
  * ones it refuses.
  */
 export function useWorkScope(): void {

@@ -33,6 +33,7 @@ import {
   ShellHeaderLead,
   ShellHeaderTabs,
 } from "@/components/shell-header-slots";
+import { SHELL_TITLE_CLASS } from "@/components/shell-page-heading";
 import { HeaderTabBar, type DetailTab } from "@/components/detail-tabs";
 import { useSheetOpens } from "@/hooks/use-sheet-opens";
 import { useSheetPath } from "@/hooks/use-scope";
@@ -122,6 +123,7 @@ export function DetailBar<T extends string = string>({
   title,
   badge,
   trail,
+  current,
   packageId,
   spaces,
   meta,
@@ -136,6 +138,8 @@ export function DetailBar<T extends string = string>({
   badge?: ReactNode;
   /** The page's ancestors in the header trail, outermost first; the title closes it. */
   trail?: readonly BreadcrumbEntry[];
+  /** What closes the trail when it is not the title (a published version of the package). */
+  current?: string;
   /** The package the page is about: its id opens the line under the title (`DetailBarId`). */
   packageId?: string;
   /** The spaces of the resource, on the line under the title in both modes, after the id. */
@@ -151,16 +155,17 @@ export function DetailBar<T extends string = string>({
   /** The tab bar, on the band's rule. Needs the page's `DetailTabs` above. */
   tabs?: readonly DetailTab<T>[];
 }) {
-  usePageBreadcrumb([...(trail ?? []), { label: title }]);
+  usePageBreadcrumb([...(trail ?? []), { label: current ?? title }]);
 
   return (
     <>
       <ShellHeaderLead>
         <div className="flex min-w-0 items-center gap-3 md:gap-3.5">
           {icon}
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="truncate text-base leading-6 font-semibold md:text-[17px]">{title}</h1>
+          <div className="min-w-0 flex-1">
+            {/* The pills wrap under the title on a narrow band, never squeeze it. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <h1 className={SHELL_TITLE_CLASS}>{title}</h1>
               {badge}
             </div>
             <DetailBarLine
@@ -173,7 +178,7 @@ export function DetailBar<T extends string = string>({
       </ShellHeaderLead>
       {actions && (
         <ShellHeaderActions>
-          <div className="flex items-center gap-2">{actions}</div>
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
         </ShellHeaderActions>
       )}
       {tabs && <HeaderTabBar tabs={tabs} />}
@@ -194,6 +199,7 @@ export function DetailBarSkeleton({
   meta = true,
   spaces = false,
   actions = true,
+  badges = 0,
   split = false,
 }: {
   title?: string;
@@ -205,8 +211,13 @@ export function DetailBarSkeleton({
   spaces?: boolean;
   /** The page draws other meta on that line; without any, the line's box stays empty. */
   meta?: boolean;
-  /** The page draws an action at the bar's end. */
-  actions?: boolean;
+  /**
+   * The page draws an action at the bar's end (its deed), or that many controls (a package's
+   * sheet: « Lancer dans… », « Actions »).
+   */
+  actions?: boolean | number;
+  /** The badges beside the title (a package's sheet: its type, version, provenance). */
+  badges?: number;
   split?: boolean;
 }) {
   usePageBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
@@ -217,12 +228,21 @@ export function DetailBarSkeleton({
       <ShellHeaderLead>
         <div className="flex min-w-0 items-center gap-3 md:gap-3.5">
           <Skeleton className="size-10 shrink-0 rounded-[10px]" />
-          <div className="min-w-0">
-            {title ? (
-              <h1 className="truncate text-base leading-6 font-semibold md:text-[17px]">{title}</h1>
-            ) : (
-              <SkeletonLine className="w-44 text-base leading-6 font-semibold md:text-[17px]" />
-            )}
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {title ? (
+                <h1 className={SHELL_TITLE_CLASS}>{title}</h1>
+              ) : (
+                <SkeletonLine className="w-44 text-base leading-6 font-semibold md:text-[17px]" />
+              )}
+              {badges > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {Array.from({ length: badges }, (_, i) => (
+                    <Skeleton key={i} className="h-5 w-16 rounded-full" />
+                  ))}
+                </div>
+              )}
+            </div>
             {/* The line's own box (`DetailBarLine`), so it keeps its height; the space a row's page
                 acts in is known from the listing, so it is drawn, not waited for. */}
             <DetailBarLine
@@ -237,9 +257,17 @@ export function DetailBarSkeleton({
           </div>
         </div>
       </ShellHeaderLead>
-      {actions && (
+      {actions !== false && actions !== 0 && (
         <ShellHeaderActions>
-          <DeedSkeleton className="w-20" split={spanning && split} />
+          {typeof actions === "number" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {Array.from({ length: actions }, (_, i) => (
+                <Skeleton key={i} className="h-8 w-28" />
+              ))}
+            </div>
+          ) : (
+            <DeedSkeleton className="w-20" split={spanning && split} />
+          )}
         </ShellHeaderActions>
       )}
       {tabCount > 0 && (

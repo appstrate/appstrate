@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Mes connexions » in the Account frame (`/account/connections`): its address names no
+ * « Mes connexions » in the Account shell (`/account/connections`): its address names no
  * organization, so its way into the Studio opens where the home would.
  */
 
@@ -55,7 +55,7 @@ function renderPage(spacesOfOrg2: ReturnType<typeof space>[]): string {
   });
 }
 
-describe("« Mes connexions » (Account frame)", () => {
+describe("« Mes connexions » (Account shell)", () => {
   // A static render reads each store's initial state (`useSyncExternalStore`'s server snapshot).
   let spies: Mock<() => unknown>[] = [];
   beforeEach(() => {

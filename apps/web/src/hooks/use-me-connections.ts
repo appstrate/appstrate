@@ -13,7 +13,7 @@ import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 
 /**
  * The caller's connections across every org/space, grouped by source package. A page of a previewed
- * organization reads them as the persona, the Account frame as the reader: two keys
+ * organization reads them as the persona, the Account shell as the reader: two keys
  * (`personaInit`), so neither is ever served the other's answer.
  */
 export function useMyConnections(enabled = true) {

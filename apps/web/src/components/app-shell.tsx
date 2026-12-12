@@ -9,10 +9,9 @@ import { NavUser } from "@/components/nav-user";
 import { OrgSpaceTile, OrgSwitcher } from "@/components/org-switcher";
 import { useContextNames } from "@/hooks/use-context-names";
 import { NotificationBell } from "@/components/notification-bell";
+import { ShellHeader } from "@/components/shell-header";
 import { ProductTabs } from "@/components/product-tabs";
-import { HeaderSlotOutlet } from "@/components/shell-header-slots";
 import { Button } from "@appstrate/ui/components/button";
-import { ShellBreadcrumb } from "@/components/shell-breadcrumb";
 import { ChatSidebarSkeleton } from "@/components/loading-skeletons";
 import { SidebarCredits } from "@/components/sidebar-credits";
 import { SidebarTips } from "@/components/sidebar-tips";
@@ -54,8 +53,8 @@ const ChatSidebar = lazy(() =>
 );
 
 /**
- * A footer entry: a link to a page of the Organization frame, never the page on screen (the
- * sidebar is the Work frame's).
+ * A footer entry: a link to a page of the Organization shell, never the page on screen (the
+ * sidebar is the Work shell's).
  */
 function FooterEntry({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
   return (
@@ -258,66 +257,22 @@ function SidebarOpener({ className }: { className?: string }) {
   );
 }
 
-export function ShellHeader() {
+/**
+ * The Work shell's header: the shared `ShellHeader`, led by the sidebar's opener wherever the
+ * sidebar is off screen (a phone, a collapsed desktop). Below `md` the drawer holds the bell, and
+ * the opener carries its dot; the open drawer covers the header.
+ */
+export function WorkHeader() {
   const { isMobile, openMobile, state } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
-
-  // One band, up to three rows, on a three-column grid. Row one is the same on
-  // every page: the burger, the trail, the page's controls and, from `md` up,
-  // the bell (below, the drawer holds it and the burger carries its dot). A page
-  // with a title block (a detail page) adds its identity in row two, takes its
-  // controls down there (right end), and adds its tabs in row three.
-  // `group/header` lets the cells ask whether a page has filled the lead slot
-  // (`has-[[data-header-lead]:not(:empty)]`). The band's rule is an inset
-  // shadow, not a border: a border would add a pixel to rows that are exactly
-  // `--spacing-header`, the height the sidebar's brand cell shares.
   return (
-    <header
-      className={cn(
-        "bg-canvas group/header sticky top-0 z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] shadow-[inset_0_-1px_0_0_var(--color-border)]",
-        isMobile && openMobile && "invisible",
-      )}
-    >
-      {/* Edge to edge, never centred on the page width: the header belongs to
-          the shell, not to the page column. With a title block, the trail runs
-          over the controls' column too: they are in row two, and must not
-          squeeze it. Collapsed, the left inset is the
-          sidebar's own (`px-2`), so the opener stands where the brand cell
-          stood. */}
-      <div
-        className={cn(
-          "h-header pl-gutter col-start-1 row-start-1 flex min-w-0 items-center gap-2 group-has-[[data-header-lead]:not(:empty)]/header:col-span-2",
-          collapsed && "md:pl-2",
-        )}
-      >
-        {/* Wherever the sidebar is off screen: a phone, or a collapsed desktop. */}
-        <SidebarOpener className={cn("-ml-2", !collapsed && "md:hidden")} />
-        <div className="flex min-w-0 flex-1 items-center">
-          <ShellBreadcrumb />
-        </div>
-      </div>
-      {/* The page's title block, under the trail. */}
-      <HeaderSlotOutlet
-        slot="lead"
-        data-header-lead
-        className="px-gutter col-start-1 row-start-2 flex min-w-0 items-center py-2 empty:hidden"
-      />
-      {/* The page's own actions: in row one, left of the bell, and for a page
-          with a title block in row two, at its right end, level with the title. */}
-      <HeaderSlotOutlet
-        slot="actions"
-        className="group-has-[[data-header-lead]:not(:empty)]/header:pr-gutter col-start-2 row-start-1 flex items-center gap-1 pl-2 group-has-[[data-header-lead]:not(:empty)]/header:col-span-2 group-has-[[data-header-lead]:not(:empty)]/header:row-start-2 group-has-[[data-header-lead]:not(:empty)]/header:justify-self-end empty:hidden"
-      />
-      {/* The one utility that is global but not personal: notifications. It
-          sits here rather than in the sidebar because the sidebar answers
-          "where am I" and this answers "what is new". Same place on every page.
-          Below `md` the page's title needs the room: the bell moves to the
-          drawer's first row and this cell is only the right gutter. */}
-      <div className="pr-gutter h-header col-start-3 row-start-1 flex shrink-0 items-center md:pl-2">
-        <NotificationBell className="max-md:hidden" />
-      </div>
-      {/* The page's tabs: the same band, closed by the header's own rule. */}
-      <HeaderSlotOutlet slot="tabs" className="px-gutter col-span-3 empty:hidden" />
-    </header>
+    <ShellHeader
+      bellInDrawer
+      hidden={isMobile && openMobile}
+      // Collapsed, the left inset is the sidebar's own (`px-2`), so the opener stands where the
+      // brand cell stood.
+      rowClassName={collapsed && "md:pl-2"}
+      leading={<SidebarOpener className={cn("-ml-2", !collapsed && "md:hidden")} />}
+    />
   );
 }

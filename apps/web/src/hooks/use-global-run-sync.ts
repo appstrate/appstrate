@@ -478,7 +478,7 @@ function useRunStream(spaceId: string | null, channels: string | null) {
   }, [orgId, spaceId, viewAs, channels]);
 }
 
-/** Global SSE subscription on run, connection and conversation changes, mounted once in the Work frame. */
+/** Global SSE subscription on run, connection and conversation changes, mounted once in the Work shell. */
 export function useGlobalRunSync() {
   const spaceId = useGlobalSyncSpace();
   const readsRuns = useReadsRunsIn(spaceId);

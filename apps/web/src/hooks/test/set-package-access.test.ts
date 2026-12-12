@@ -34,7 +34,7 @@ describe("setPackageAccess", () => {
   it("writes the whole access with one PUT …/access, naming its space, and answers the flat response", async () => {
     const access = { all_team_spaces: false, space_ids: ["spc_b"] };
     expect(await setPackageAccess("@acme/notes", access, "spc_home")).toEqual(answer);
-    // Every `/api/packages/…` route requires a space: the Organization frame's address names none.
+    // Every `/api/packages/…` route requires a space: the Organization shell's address names none.
     expect(put).toHaveBeenCalledWith("/api/packages/{scope}/{name}/access", {
       params: { path: { scope: "@acme", name: "notes" } },
       headers: { "X-Space-Id": "spc_home" },
@@ -43,7 +43,7 @@ describe("setPackageAccess", () => {
   });
 });
 
-// The catalogue and the sheet are Organization-frame pages: their address names no space, and every
+// The catalogue and the sheet are Organization pages: their address names no space, and every
 // `/api/packages/…` route answers 400 « Space context required » to a request naming none.
 describe("the other writes about a package as a whole", () => {
   it("name the space they act from when moving the home", async () => {

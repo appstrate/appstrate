@@ -28,7 +28,7 @@ describe("scopeOfAddress", () => {
     expect(scope("/o/acme/s/all/chat/chs_1")).toEqual({ orgId: "org_1", spaceId: null });
   });
 
-  it("sends no space from the Organization frame, nothing from the Account frame", () => {
+  it("sends no space from the Organization shell, nothing from the Account shell", () => {
     expect(scope("/o/acme/settings/members")).toEqual({ orgId: "org_1", spaceId: null });
     expect(scope("/o/acme/catalogue/agent")).toEqual({ orgId: "org_1", spaceId: null });
     expect(scope("/account/general")).toEqual({ orgId: null, spaceId: null });

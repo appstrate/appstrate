@@ -46,7 +46,7 @@ const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ViewAsBanner } = await import("../../components/view-as-banner.tsx");
-const { SettingsFrame } = await import("../../pages/settings/layout.tsx");
+const { RailLayout } = await import("../../components/rail-layout.tsx");
 const { render } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 
@@ -122,10 +122,10 @@ describe("view-as store", () => {
     expect(buildScopingHeaders()["X-View-As"]).toBeUndefined();
   });
 
-  // The Account frame is the reader's own: no persona header there (`/api/me/*` would answer
+  // The Account shell is the reader's own: no persona header there (`/api/me/*` would answer
   // `400 invalid_view_as`, the request naming no organization), and the preview is still on back
   // in the organization.
-  it("is silent in the Account frame, and on again back in the organization", () => {
+  it("is silent in the Account shell, and on again back in the organization", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
     const serialized = getViewAsHeader();
     showing("/account/connections");
@@ -587,16 +587,18 @@ describe("banner", () => {
     expect(renderBanner(null, "org_a")).toBe("");
   });
 
-  // The Organization frame names the organization too: a preview acts there as well.
-  it("shows in the Organization frame, and not in the Account frame, which names none", () => {
+  // The Organization shell names the organization too: a preview acts there as well. Both rail
+  // shells draw the banner through their shared `RailLayout`, which reads the address.
+  it("shows in the Organization shell, and not in the Account shell, which names none", () => {
     const frame = (
-      <SettingsFrame
-        scopes={["organization"]}
+      <RailLayout
         identity={{ tile: { seed: "org_1", label: "Acme", icon: null, color: null }, name: "Acme" }}
-        listTitle="Réglages"
         returnTo="/"
-        wide
-      />
+        rail={null}
+        back={null}
+      >
+        {null}
+      </RailLayout>
     );
     const space = { spaceId: "spc_1", spaces: [] };
     expect(renderBanner(PERSONA, "org_a", space, frame, "/o/acme/settings/general")).toContain(

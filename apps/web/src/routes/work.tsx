@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work frame's route table, under `/o/:org/s/:space`: the chat and the Studio, its space
- * settings pages under the sidebar's « Espace de travail » group. Access: `./access/work.ts`.
+ * The Work table, under `/o/:org/s/:space`: the chat and the Studio, its space settings pages
+ * under the sidebar's « Espace de travail » group, and an unknown page of a space. It mounts the
+ * Work shell once, as its layout. Access: `./access/work.ts`.
+ *
+ * One address outside a space is the table's too: the organization's bare address (`/o/:org`),
+ * which is no page but a redirect to the organization's home in a space, a Work address. It sits
+ * here so that switching organization from the sidebar's switcher keeps the shell, and the
+ * switcher's open panel, mounted (`switchOrg` navigates to it).
  */
 
 import { Suspense, type ReactNode } from "react";
@@ -27,9 +33,10 @@ import {
 } from "../components/loading-skeletons";
 import { lazyPage } from "../lib/lazy-chunk";
 import { PackageIndexPage } from "../pages/package-index";
+import { WorkShell } from "../shells/work-shell";
 import { DashboardRoute, OrgHomeRedirect } from "../pages/home-page";
 import { CHAT_ROUTES, STUDIO_ROOT, STUDIO_ROUTES } from "./access/work";
-import { layoutRoute, pageRoute } from "./page-route";
+import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
 
 // Module pages are lazy-loaded so a disabled module's bundle is never fetched (zero-footprint):
 // `RouteGate` renders its unavailable state when the `feature` is off.
@@ -82,11 +89,11 @@ const WorkspaceSettingsOAuthPage = lazyPage(
   "WorkspaceSettingsOAuthPage",
 );
 const SpaceSettingsLayout = lazyPage(
-  () => import("../frames/space-settings-layout"),
+  () => import("../pages/settings/space-layout"),
   "SpaceSettingsLayout",
 );
 const SpaceSettingsIndexRedirect = lazyPage(
-  () => import("../frames/space-settings-layout"),
+  () => import("../pages/settings/space-layout"),
   "SpaceSettingsIndexRedirect",
 );
 
@@ -201,11 +208,11 @@ const CHAT: Record<keyof typeof CHAT_ROUTES, ReactNode> = {
   "/o/:org/s/:space/chat/:conversationId": <ChatConversationSkeleton />,
 };
 
-/** The frame's routes; render inside the Work frame, itself inside the organization scope gate. */
+/** The table; render inside the organization scope gate (`/o/:org`). */
 export const workRoutes = (
-  <>
-    {/* The organization's bare address picks its home inside this frame: switching organization
-        from the sidebar's switcher keeps the frame, and the switcher's panel, mounted. */}
+  <Route id={SHELL_ROUTE_ID.work} element={<WorkShell />}>
+    {/* The organization's bare address picks its home inside this shell: switching organization
+        from the sidebar's switcher keeps the shell, and the switcher's panel, mounted. */}
     <Route index element={<OrgHomeRedirect />} />
     <Route path={STUDIO_ROOT} element={<SpaceScopeGate pending={<WorkScopeSkeleton />} />}>
       {/* The bare scope opens its dashboard. */}
@@ -229,8 +236,8 @@ export const workRoutes = (
           pageRoute(path, SPACE_SETTINGS[path].page, SPACE_SETTINGS[path].skeleton),
         ),
       )}
-      {/* An unknown page of a space the reader opens: said inside the frame, the sidebar kept. */}
+      {/* An unknown page of a space the reader opens: said inside the shell, the sidebar kept. */}
       <Route path={`${STUDIO_ROOT}/*`} element={<NotFoundPage />} />
     </Route>
-  </>
+  </Route>
 );

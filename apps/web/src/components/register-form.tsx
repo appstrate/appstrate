@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAppForm } from "../hooks/use-app-form";
 import { cn } from "@appstrate/ui/cn";
@@ -9,7 +9,6 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { Input } from "@appstrate/ui/components/input";
-import { useTheme } from "../stores/theme-store";
 import { useAuth } from "../hooks/use-auth";
 import { useAppConfig } from "../hooks/use-app-config";
 import { SocialSignInButton } from "./social-sign-in-button";
@@ -51,7 +50,6 @@ export function RegisterForm({
   ...props
 }: RegisterFormProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const { resolvedTheme } = useTheme();
   const { signup } = useAuth();
   const { features } = useAppConfig();
   const navigate = useNavigate();
@@ -91,21 +89,13 @@ export function RegisterForm({
   };
 
   const defaultHeader = (
-    <div className="flex flex-col items-center gap-2">
-      <Link to="/" className="flex flex-col items-center gap-2 font-medium">
-        <img
-          src={resolvedTheme === "dark" ? "/logo-dark.svg" : "/logo-light.svg"}
-          alt="Appstrate"
-          className="h-11"
-        />
-      </Link>
-      <div className="text-muted-foreground text-center text-sm">
-        {switchAuthSlot ?? (
-          <>
-            {t("login.hasAccount")} <AuthLink to="/login">{t("login.login")}</AuthLink>
-          </>
-        )}
-      </div>
+    // The brand is the Instance shell's header; the form opens with the way to the other form.
+    <div className="text-muted-foreground text-sm">
+      {switchAuthSlot ?? (
+        <>
+          {t("login.hasAccount")} <AuthLink to="/login">{t("login.login")}</AuthLink>
+        </>
+      )}
     </div>
   );
 
@@ -160,7 +150,7 @@ export function RegisterForm({
         {socialProviders.length > 0 && (
           <>
             <div className="after:border-border relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t">
-              <span className="bg-background text-muted-foreground relative z-10 px-2">
+              <span className="bg-canvas text-muted-foreground relative z-10 px-2">
                 {t("login.or")}
               </span>
             </div>

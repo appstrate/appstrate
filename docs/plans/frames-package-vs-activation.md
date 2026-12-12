@@ -40,12 +40,17 @@ organization, last scope, last space: what `/` and `/o/<org>` open, what a split
 
 ## 3. The four frames
 
-| Frame        | What it is for                                          | Content                                                                                                                                             |
-| ------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Instance     | Getting into the product                                | sign-in, sign-up, invitation, onboarding, claim                                                                                                     |
-| Account      | What concerns the person only, outside any organization | general preferences, appearance, security, the person's connections and apps, across every organization                                             |
-| Organization | What holds for every space                              | two layouts: the Catalogue (catalogue, package sheets) and the Settings (members, roles, spaces, models, proxies, OAuth, billing, then « Moi ici ») |
-| Work         | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                                                                          |
+The four frames are four levels, and each level is one shell (`apps/web/src/shells/`), mounted once
+by the level's route table as the layout of every route it declares: the level is the address,
+nothing else (`routes/test/shell-coherence.test.tsx`). All four draw one header (`ShellHeader`):
+trail, page slots, the bell when the address names an organization.
+
+| Level (shell) | What it is for                                          | Content                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Instance      | Getting into the product                                | sign-in, sign-up, invitation, the e-mail check, claim, the welcome, « Nouvelle organisation », the wait for an invitation, `/`, an unknown address; no left column, the brand leads the header                |
+| Account       | What concerns the person only, outside any organization | general preferences, appearance, security, the person's connections and apps, across every organization                                                                                                       |
+| Organization  | What holds for every space                              | three layouts: the Catalogue (catalogue, package sheets), the Settings (members, roles, spaces, models, proxies, OAuth, billing, then « Moi ici ») and the onboarding's steps of an organization just created |
+| Work          | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                                                                                                                                    |
 
 Chat and Studio stay side by side: two products of the same frame
 (`components/product-tabs.tsx`). The space selector there picks the space segment of the address,
@@ -53,10 +58,10 @@ for both: one space, or « Tous les espaces » (`all`). A space's settings belon
 a third group of the Studio sidebar, « Espace de travail » (Général, Membres, Clés API, Webhooks, Utilisateurs finaux), present only
 when one space is selected and absent under « Tous les espaces ».
 
-The Organization frame draws two layouts, each reached from its own entry of the Work sidebar:
-the Catalogue (« Catalogue »: agents, skills, integrations, and each package's sheet) and the
-Settings (« Paramètres »: the organization's settings, then « Moi ici », the reader's own pages in
-this organization).
+The Organization frame draws three layouts. Two are reached from their own entry of the Work
+sidebar: the Catalogue (« Catalogue »: agents, skills, integrations, and each package's sheet) and
+the Settings (« Paramètres »: the organization's settings, then « Moi ici », the reader's own pages
+in this organization). The third is the onboarding's steps, once the organization exists.
 
 A page lives under `/o/<org>` only if what it shows is that organization's. What the person holds
 across organizations (their connections, their CLI sessions and MCP clients) lives in the Account
@@ -115,15 +120,16 @@ whole organization, and it blocks deletion whatever the space.
 
 ### 5.1 Shape
 
-| Frame                     | Address                                                                      | Examples                                                                                       |
-| ------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Instance                  | no organization, except the onboarding steps of an organization just created | `/login`, `/invite/<token>`, `/onboarding/create`, `/o/tractr/onboarding/model`                |
-| Account                   | no organization                                                              | `/account/general`, `/account/security`, `/account/connections`, `/account/devices`            |
-| Organization              | `/o/<org>/…`                                                                 | `/o/tractr/catalogue/skill`, `/o/tractr/packages/@tractr/veille`, `/o/tractr/settings/members` |
-| Organization, « Moi ici » | `/o/<org>/me/…`                                                              | `/o/tractr/me/access`, `/o/tractr/me/apps`, `/o/tractr/me/models`                              |
-| Work, Chat                | `/o/<org>/s/<space>/chat/…`                                                  | `/o/tractr/s/all/chat`, `/o/tractr/s/spc_…/chat/<id>`                                          |
-| Work, Studio, every space | `/o/<org>/s/all/…`                                                           | `/o/tractr/s/all/agents`, `/o/tractr/s/all/agents/@tractr/veille`                              |
-| Work, Studio, one space   | `/o/<org>/s/<space>/…`                                                       | `/o/tractr/s/spc_…/agents/@tractr/veille`, `/o/tractr/s/spc_…/settings/api-keys`               |
+| Frame                     | Address                      | Examples                                                                                       |
+| ------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| Instance                  | no organization              | `/login`, `/invite/<token>`, `/onboarding/create`, `/onboarding/waiting`                       |
+| Account                   | no organization              | `/account/general`, `/account/security`, `/account/connections`, `/account/devices`            |
+| Organization              | `/o/<org>/…`                 | `/o/tractr/catalogue/skill`, `/o/tractr/packages/@tractr/veille`, `/o/tractr/settings/members` |
+| Organization, onboarding  | `/o/<org>/onboarding/<step>` | `/o/tractr/onboarding/model`, `/o/tractr/onboarding/done`                                      |
+| Organization, « Moi ici » | `/o/<org>/me/…`              | `/o/tractr/me/access`, `/o/tractr/me/apps`, `/o/tractr/me/models`                              |
+| Work, Chat                | `/o/<org>/s/<space>/chat/…`  | `/o/tractr/s/all/chat`, `/o/tractr/s/spc_…/chat/<id>`                                          |
+| Work, Studio, every space | `/o/<org>/s/all/…`           | `/o/tractr/s/all/agents`, `/o/tractr/s/all/agents/@tractr/veille`                              |
+| Work, Studio, one space   | `/o/<org>/s/<space>/…`       | `/o/tractr/s/spc_…/agents/@tractr/veille`, `/o/tractr/s/spc_…/settings/api-keys`               |
 
 - **The space is mandatory in every Studio address**; `all` stands for « Tous les espaces ».
   « Tous les espaces » is no longer a mode kept in memory: it is the value `all` of the segment.
@@ -289,13 +295,16 @@ left. Filters in the address survive; the scroll position does not.
 
 ## 7. Decisions on what the plan left open
 
-- **Onboarding.** Creating the organization stays at `/onboarding/create`; the steps that follow
-  configure that organization and name it: `/o/<org>/onboarding/{plan,model,members,done}`, in the
-  Instance chrome.
+- **Onboarding.** Creating the organization stays at `/onboarding/create`, in the Instance shell;
+  the steps that follow configure that organization and name it:
+  `/o/<org>/onboarding/{plan,model,members,done}`, Organization addresses drawn in the Organization
+  shell, the steps as its rail's group.
 - **The catalogue names no space.** Its « Ajouter » is a split button with a choice of space, the
   same control as « Lancer dans… », defaulting to the last single space.
-- **Not found.** An address whose organization does not resolve answers the bare not-found screen;
-  an unknown page inside an organization the reader can open answers it inside the frame.
+- **Not found.** Said in the shell of the address's level: an unknown page inside an organization
+  the reader can open answers it in the Organization or Work shell, an unknown `/account/…` in the
+  Account shell, any other address in the Instance shell, which also says it for an address whose
+  organization does not resolve (no organization is there to draw a shell around it).
 
 - **A reader who reaches one space only.** `/o/<org>/s/all/…` shows what the reader reaches, with
   no special case: the lists across spaces are already graded per space by the API.

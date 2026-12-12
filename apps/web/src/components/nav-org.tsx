@@ -93,7 +93,7 @@ export function NavOrg() {
   const trailRootHref = useStore(breadcrumbStore, (s) => s.page.entries[0]?.href);
   const trailRoot = trailRootHref ? readAddress(trailRootHref.split(/[?#]/)[0] ?? "") : null;
   const location =
-    trailRoot?.frame === "studio" && trailRoot.rest
+    trailRoot?.level === "work" && trailRoot.rest
       ? trailRoot.rest
       : "rest" in address
         ? address.rest
@@ -109,7 +109,7 @@ export function NavOrg() {
   const { pathname } = useLocation();
   // The space's settings join the Studio only where a space is open: « Tous les espaces » has none
   // (the page of a package acts across spaces too), and the chat draws its own navigation.
-  const inSpace = address.frame === "studio" && address.space !== ALL_SPACES && !spanning;
+  const inSpace = address.level === "work" && address.space !== ALL_SPACES && !spanning;
   const settingsSections = useSettingsSections(SPACE_SETTINGS_SCOPES);
   const settingsSection = inSpace ? settingsSections[0] : undefined;
   const activeSettings = settingsSection && activeSettingsItem(settingsSections, pathname);

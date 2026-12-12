@@ -8,10 +8,10 @@
  *
  * - Work: `/o/<org>/s/<space>/<rest>`, `<space>` a raw space id or `all` (« Tous les espaces »):
  *   the Studio's pages and the chat (`chat[/<id>]`), one scope for both.
- * - Organization frame: `/o/<org>/{catalogue,settings,me,packages}/…`, a package's sheet at
+ * - Organization: `/o/<org>/{catalogue,settings,me,packages}/…`, a package's sheet at
  *   `packages/@scope/name[/versions/<version>]`, its tab in the hash.
- * - Account frame: `/account/<section>`.
- * - Onboarding of an organization just created: `/o/<org>/onboarding/<step>`.
+ * - Account: `/account/<section>`.
+ * - Onboarding of an organization just created: `/o/<org>/onboarding/<step>`, an Organization page.
  */
 
 /** The Studio's space segment that stands for every space. */
@@ -39,7 +39,7 @@ export type OnboardingStep = "plan" | "model" | "members" | "done";
 export const studioPath = (org: string, space: string, rest = "dashboard"): string =>
   `/o/${org}/s/${space}/${rest}`;
 
-/** `/o/<org>/<rest>`: an Organization-frame page (catalogue, settings, « Moi ici », a package sheet). */
+/** `/o/<org>/<rest>`: an Organization page (catalogue, settings, « Moi ici », a package sheet). */
 export const orgPath = (org: string, rest: string): string => `/o/${org}/${rest}`;
 
 /** `/o/<org>`: the organization's home, which sends the reader on. */

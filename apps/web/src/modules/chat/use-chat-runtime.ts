@@ -33,7 +33,7 @@ function useChatGetHeaders() {
 
 /**
  * The space the chat is filtered to: the one its Work address names, none under « Tous les
- * espaces » (and outside the Work frame). It is also the origin of a new conversation.
+ * espaces » (and outside the Work shell). It is also the origin of a new conversation.
  */
 export function useChatFilter(): { spaceId: string | null } {
   const space = useStudioSpace();

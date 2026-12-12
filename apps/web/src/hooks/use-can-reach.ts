@@ -67,10 +67,10 @@ export function useCanReach(): (target: string) => boolean {
       const route = routeOf(target);
       if (!route) return true;
       const address = readAddress(target.split(/[?#]/, 1)[0]!);
-      if (address.frame === "studio" && address.space === ALL_SPACES) {
+      if (address.level === "work" && address.space === ALL_SPACES) {
         return verdict(route, true) === "granted";
       }
-      if (address.frame !== "studio") return verdict(route) === "granted";
+      if (address.level !== "work") return verdict(route) === "granted";
       if (address.space === workingSpaceId) return verdict(route, false) === "granted";
       const space = spaces?.find((s) => s.id === address.space);
       if (!space) return false;
@@ -117,13 +117,13 @@ export function useReachableSpaceLink(): (
 
 /**
  * Whether the reader reaches the Studio: in the space the page acts in, or, in « Tous les espaces »
- * and from the Organization frame (no space), in some space.
+ * and from the Organization shell (no space), in some space.
  */
 export function useStudioReach(): boolean {
   const { showsStudio } = usePermissions();
   const spanning = useSpansSpaces();
   const address = useAddress();
-  const across = spanning || address.frame === "organization";
+  const across = spanning || address.level === "organization";
   const { data: spaces } = useSpaces();
   return (
     showsStudio || (across && spacesWhere(spaces, (_can, space) => space.shows_studio).length > 0)
@@ -164,7 +164,7 @@ export function useHome(): { kind: Home; to: string | null } {
 }
 
 /**
- * A Studio page for a page whose address names no organization (the Account frame), by the home's
+ * A Studio page for a page whose address names no organization (the Account shell), by the home's
  * rule (`RootRedirect`, `useHome`): the organization the reader opened last, else their first, in
  * its last scope, « Tous les espaces » when none or when that space can no longer be entered.
  * `null` until that organization's space listing answers, and where the page does not open for

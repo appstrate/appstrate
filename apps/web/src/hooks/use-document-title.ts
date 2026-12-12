@@ -14,8 +14,8 @@ export function documentTitle(trail: readonly BreadcrumbEntry[]): string {
 }
 
 /**
- * Fed by the trail the shell draws, so no page opts in. A frame without that header passes its own
- * trail; `undefined` leaves the title to whoever else sets it (a page that names itself).
+ * Fed by the trail the shared header draws (`ShellBreadcrumb`), on all four levels: no page names
+ * its own tab, it publishes its trail. `undefined` leaves the title as it is.
  */
 export function useDocumentTitle(trail: readonly BreadcrumbEntry[] | undefined) {
   const title = trail && documentTitle(trail);

@@ -3,17 +3,19 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";
 import { FieldError } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { client } from "../api/client";
 import { rememberOrg } from "../stores/scope-memory-store";
-import { AuthLayout } from "../components/auth-layout";
 import { errorMessage } from "../lib/mutation-error";
 
 export function WelcomePage() {
   const { t } = useTranslation(["settings", "common"]);
+  usePageBreadcrumb([{ label: t("welcome.title") }]);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const orgId = searchParams.get("org");
@@ -51,36 +53,29 @@ export function WelcomePage() {
   };
 
   return (
-    <AuthLayout>
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col items-center gap-2">
-          <h1 className="text-xl font-bold">
-            <span>App</span>strate
-          </h1>
-          <p className="text-muted-foreground text-center text-sm">{t("welcome.subtitle")}</p>
+    <div className="flex flex-col gap-6">
+      <ShellPageHeading title={t("welcome.title")} description={t("welcome.subtitle")} />
+
+      <form onSubmit={handleSubmit}>
+        <div className="flex flex-col gap-4">
+          <FormItem id="displayName" label={t("account.displayName")}>
+            <Input
+              type="text"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder={t("login.namePlaceholder")}
+              autoComplete="name"
+              autoFocus
+            />
+          </FormItem>
+
+          <FieldError>{serverError}</FieldError>
+
+          <PendingButton className="w-full" type="submit" pending={loading}>
+            {t("welcome.save")}
+          </PendingButton>
         </div>
-
-        <form onSubmit={handleSubmit}>
-          <div className="flex flex-col gap-4">
-            <FormItem id="displayName" label={t("account.displayName")}>
-              <Input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={t("login.namePlaceholder")}
-                autoComplete="name"
-                autoFocus
-              />
-            </FormItem>
-
-            <FieldError>{serverError}</FieldError>
-
-            <PendingButton className="w-full" type="submit" pending={loading}>
-              {t("welcome.save")}
-            </PendingButton>
-          </div>
-        </form>
-      </div>
-    </AuthLayout>
+      </form>
+    </div>
   );
 }

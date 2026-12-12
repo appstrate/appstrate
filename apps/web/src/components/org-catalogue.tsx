@@ -2,7 +2,7 @@
 
 /**
  * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
- * the kinds in the frame's rail and each package's placement per space in the table.
+ * the kinds in the shell's rail and each package's placement per space in the table.
  *
  * Each package's placement per space is the library's (`cataloguePlacement`).
  *
@@ -386,7 +386,7 @@ export function OrgCatalogue({
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
-  // filters; the frame's rail keeps the one axis that IS a partition: the kinds.
+  // filters; the shell's rail keeps the one axis that IS a partition: the kinds.
   const views: { id: CatalogueView; label: string }[] = [
     { id: "discover", label: t("catalogue.viewDiscover") },
     { id: "spaces", label: t("catalogue.viewSpaces") },
@@ -399,7 +399,7 @@ export function OrgCatalogue({
       options={views.map(({ id, label }) => ({ value: id, label }))}
     />
   );
-  // The kinds are the frame's rail from `md` up (`OrganizationFrame`); below it the rail is not
+  // The kinds are the shell's rail from `md` up (`OrganizationShell`); below it the rail is not
   // drawn and they are chips above the list.
   const kinds = CATALOGUE_KINDS.map((type) => ({
     type,

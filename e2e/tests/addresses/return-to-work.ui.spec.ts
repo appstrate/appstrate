@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization frame is a full page with its own rail, not a dialog over the dashboard; its
+ * The Organization shell is a full page with its own rail, not a dialog over the dashboard; its
  * « Retour » leads back to the Work address the reader left (spec §6.6), filters included.
  */
 
@@ -22,7 +22,7 @@ test("« Retour » from the settings returns to the Studio page the reader came 
 
   await page.getByRole("link", { name: "Paramètres", exact: true }).click();
   await expect(page).toHaveURL(underPath(at.settings()));
-  // A full page: no dialog over a dashboard, and the Work frame's switcher is gone.
+  // A full page: no dialog over a dashboard, and the Work shell's switcher is gone.
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByTestId("org-switcher-button")).toHaveCount(0);
 

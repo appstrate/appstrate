@@ -32,7 +32,7 @@ import { SCOPE_LABEL_KEYS, SETTINGS_TABS, settingsTabsAt } from "../../lib/setti
 
 /** What a pattern's `:org` and `:space` segments are filled with. */
 export interface SettingsAddressScope {
-  /** Absent in the Account frame, whose addresses name no organization. */
+  /** Absent in the Account shell, whose addresses name no organization. */
   org?: string;
   /** The Studio's space segment; only the `workspace` scope has one. */
   space?: string;

@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Lock, SearchX } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { usePermissions } from "../hooks/use-permissions";
+import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
 import { useRouteVerdict } from "../hooks/use-can-reach";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
@@ -73,9 +74,13 @@ export function UnavailableState({ children }: { children?: ReactNode }) {
   );
 }
 
-/** The address matches no route, or names a scope the reader cannot open: said, with the way home. */
+/**
+ * The address matches no route, or names a scope the reader cannot open: said, with the way home,
+ * inside the shell of the address's level. Its trail names it, so the header and the tab do too.
+ */
 export function NotFoundPage() {
   const { t } = useTranslation("common");
+  usePageBreadcrumb([{ label: t("access.unavailable") }]);
   return (
     <UnavailableState>
       <Button variant="outline" size="sm" render={<Link to="/" />}>
@@ -87,15 +92,16 @@ export function NotFoundPage() {
 
 /**
  * `/o/:org`: the organization the address names, resolved against the reader's list. An unknown
- * slug or an organization the reader does not belong to is the not-found screen, never a redirect.
+ * slug or an organization the reader does not belong to is `unknown` (the not-found screen, in the
+ * shell the caller picks), never a redirect.
  *
  * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
  * address changed: the layout effect (`enterOrg`) drops another organization's answers before
  * paint, and remembers the organization as the last one opened, where `/` returns. The
- * frames stay mounted across the change (their chrome reads keys carrying the organization); only
+ * shells stay mounted across the change (their chrome reads keys carrying the organization); only
  * their pages wait for the cache (`OrgPagesOutlet`).
  */
-export function OrgScopeGate({ pending }: { pending: ReactNode }) {
+export function OrgScopeGate({ pending, unknown }: { pending: ReactNode; unknown: ReactNode }) {
   const { loading } = useOrg();
   const orgId = useCurrentOrgId();
   const queryClient = useQueryClient();
@@ -103,15 +109,15 @@ export function OrgScopeGate({ pending }: { pending: ReactNode }) {
     if (orgId) enterOrg(queryClient, orgId);
   }, [orgId, queryClient]);
   if (orgId) return <Outlet />;
-  return loading ? <>{pending}</> : <NotFoundPage />;
+  return <>{loading ? pending : unknown}</>;
 }
 
 /**
- * A frame's page outlet. Under an organization's address, while the cache still holds another
+ * A shell's page outlet. Under an organization's address, while the cache still holds another
  * organization's answers, the pages are not mounted, so none reads the previous organization's
- * rows; `OrgScopeGate` settles the cache in the same commit, before paint. The frame around it,
+ * rows; `OrgScopeGate` settles the cache in the same commit, before paint. The shell around it,
  * the switcher's open panel included, is not remounted. Outside an organization (the Account
- * frame) it is the outlet.
+ * shell) it is the outlet.
  */
 export function OrgPagesOutlet() {
   const orgId = useCurrentOrgId();
