@@ -349,7 +349,11 @@ test.describe("View as role", () => {
     await page.addInitScript(
       ([key, orgId]) => {
         localStorage.setItem("appstrate:auth:signedIn", "1");
-        localStorage.setItem(key, JSON.stringify({ orgId, orgRole: "member", space: null }));
+        // A stored preview of another shape: `returnSpaceId`, a field since removed.
+        localStorage.setItem(
+          key,
+          JSON.stringify({ orgId, orgRole: "member", space: null, returnSpaceId: null }),
+        );
       },
       [PREVIEW_STORAGE_KEY, browserCtx.org.orgId] as const,
     );
@@ -492,7 +496,6 @@ test.describe("View as role", () => {
           orgId: browserCtx.org.orgId,
           orgRole: "member",
           space: null,
-          returnSpaceId: null,
         }),
       ] as const,
     );
@@ -501,7 +504,9 @@ test.describe("View as role", () => {
 
     await page.goto(accountPath("connections"));
     await expect(
-      page.getByRole("navigation").getByRole("link", { name: "Mes connexions", exact: true }),
+      page
+        .getByRole("navigation", { name: "Compte", exact: true })
+        .getByRole("link", { name: "Mes connexions", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await page.waitForLoadState("networkidle");
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);

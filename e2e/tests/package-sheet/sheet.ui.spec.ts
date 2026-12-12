@@ -14,6 +14,7 @@ import {
   addressesOf,
   atPath,
   inStudioOf,
+  notFoundTitle,
   packageListRest,
   packageRest,
 } from "../../helpers/addresses.ts";
@@ -249,12 +250,12 @@ test("the Studio skill page and the Studio version pages answer not-found", asyn
     at.studio(`${packageRest("agent", `${scope}/${agent}`)}/0.1.0`),
   ]) {
     await page.goto(path);
-    await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
+    await expect(notFoundTitle(page)).toBeVisible();
     await expect(page).toHaveURL(atPath(path));
   }
   // The version lives on the sheet.
   await page.goto(at.packageVersion(`${scope}/${agent}`, "0.1.0"));
-  await expect(page.getByText("Cette page n'existe pas ici.")).toHaveCount(0);
+  await expect(notFoundTitle(page)).toHaveCount(0);
   await expect(page.getByText("Vous consultez la version 0.1.0", { exact: false })).toBeVisible();
   // Its trail: the kind's list, the package (a link back to its sheet), the version.
   const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });

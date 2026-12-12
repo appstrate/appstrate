@@ -9,11 +9,9 @@
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
-import { addressesOf, atPath } from "../../helpers/addresses.ts";
+import { addressesOf, atPath, notFoundTitle } from "../../helpers/addresses.ts";
 import { createSpace, registerUser } from "../../helpers/seed.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
-
-const NOT_FOUND = "Cette page n'existe pas ici.";
 
 /** The Work shell's chrome: the switcher at the head of its sidebar. */
 const switcher = (page: Page) => page.getByTestId("org-switcher-button");
@@ -40,7 +38,7 @@ test("every former address answers the bare not-found screen, at that address", 
   ];
   for (const path of former) {
     await page.goto(path);
-    await expect(page.getByText(NOT_FOUND), path).toBeVisible();
+    await expect(notFoundTitle(page), path).toBeVisible();
     await expect(page, path).toHaveURL(atPath(path));
     await expect(switcher(page), path).toHaveCount(0);
   }
@@ -52,7 +50,7 @@ test("an unknown organization answers the bare not-found screen", async ({
 }) => {
   const unknown = addressesOf({ ...browserCtx.org, orgSlug: `${browserCtx.org.orgSlug}-nope` });
   await page.goto(unknown.studio("agents"));
-  await expect(page.getByText(NOT_FOUND)).toBeVisible();
+  await expect(notFoundTitle(page)).toBeVisible();
   await expect(switcher(page)).toHaveCount(0);
 });
 
@@ -62,7 +60,7 @@ test("an unknown page of a space shows not-found inside the Work shell", async (
 }) => {
   const at = addressesOf(browserCtx.org);
   await page.goto(at.studio("no-such-page"));
-  await expect(page.getByRole("main").getByText(NOT_FOUND)).toBeVisible();
+  await expect(page.getByRole("main").filter({ has: notFoundTitle(page) })).toBeVisible();
   await expect(switcher(page)).toBeVisible();
   // The sidebar still leads into the Studio of the same space.
   await page.getByRole("link", { name: "Agents", exact: true }).click();
@@ -75,12 +73,12 @@ test("space settings under « Tous les espaces » are not found; the space's own
 }) => {
   const at = addressesOf(browserCtx.org);
   await page.goto(at.all("settings/general"));
-  await expect(page.getByText(NOT_FOUND)).toBeVisible();
+  await expect(notFoundTitle(page)).toBeVisible();
   await expect(switcher(page)).toBeVisible();
 
   await page.goto(at.spaceSettings("general"));
   await expect(switcher(page)).toBeVisible();
-  await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
+  await expect(notFoundTitle(page)).toHaveCount(0);
 });
 
 test("a space the reader cannot enter answers not-found, and the home does not reopen it", async ({
@@ -112,13 +110,13 @@ test("a space the reader cannot enter answers not-found, and the home does not r
   const page = await context.newPage();
   try {
     await page.goto(at.studio("agents", closed.id));
-    await expect(page.getByText(NOT_FOUND)).toBeVisible();
+    await expect(notFoundTitle(page)).toBeVisible();
     await expect(page).toHaveURL(atPath(at.studio("agents", closed.id)));
 
     await page.goto(at.home());
     await expect(page).not.toHaveURL(atPath(at.home()));
     await expect(switcher(page)).toBeVisible();
-    await expect(page.getByText(NOT_FOUND)).toHaveCount(0);
+    await expect(notFoundTitle(page)).toHaveCount(0);
     expect(page.url()).not.toContain(closed.id);
   } finally {
     await context.close();

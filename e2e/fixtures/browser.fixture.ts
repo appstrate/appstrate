@@ -25,7 +25,7 @@ export async function seedRolePreview(
 ) {
   await target.addInitScript(([key, value]) => localStorage.setItem(key, value), [
     PREVIEW_STORAGE_KEY,
-    JSON.stringify({ ...persona, returnSpaceId: null }),
+    JSON.stringify(persona),
   ] as const);
 }
 

@@ -14,6 +14,8 @@
  * - Onboarding of an organization just created: `/o/<org>/onboarding/<step>`, an Organization page.
  */
 
+import type { Locator, Page } from "@playwright/test";
+
 /** The Studio's space segment that stands for every space. */
 export const ALL_SPACES = "all";
 
@@ -178,3 +180,10 @@ export const inStudioOf = (org: string, space?: string): RegExp =>
   new RegExp(
     `^https?://[^/]+/o/${escapeRegExp(org)}/s/${space ? escapeRegExp(space) : "spc_[^/?#]+"}(?:[/?#].*)?$`,
   );
+
+/**
+ * The not-found screen's title (`access.unavailable`). The page's trail names it too, in the
+ * shell's header, so the screen is read by its own title, not by the text alone.
+ */
+export const notFoundTitle = (page: Page): Locator =>
+  page.locator('[data-slot="empty-title"]', { hasText: "Cette page n'existe pas ici." });

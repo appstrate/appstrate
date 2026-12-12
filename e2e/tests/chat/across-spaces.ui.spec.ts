@@ -10,7 +10,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { ALL_SPACES, addressesOf, atPath } from "../../helpers/addresses.ts";
+import { ALL_SPACES, addressesOf, atPath, notFoundTitle } from "../../helpers/addresses.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
@@ -75,7 +75,7 @@ test("a limited conversation lifts its limit, survives a space switch and the de
   );
   // Typed under that space, its address answers not-found; under its origin it opens.
   await page.goto(a.chat(elsewhere.id, session.id));
-  await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
+  await expect(notFoundTitle(page)).toBeVisible();
   await page.goto(a.chat(origin.id, session.id));
   await expect(page.locator("[data-trail]")).toContainText("Across spaces");
   expect((await read()).spaceId).toBe(origin.id);
@@ -183,5 +183,5 @@ test("a conversation that leaves the address's space while open follows to « To
 
   // Opened cold under the space it left, its address answers not-found.
   await page.goto(a.chat(here.id, session.id));
-  await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
+  await expect(notFoundTitle(page)).toBeVisible();
 });

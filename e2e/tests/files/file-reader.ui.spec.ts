@@ -15,7 +15,7 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { registerUser, createOrg, createSpace } from "../../helpers/seed.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
-import { addressesOf, atPath, fileRest } from "../../helpers/addresses.ts";
+import { addressesOf, atPath, fileRest, notFoundTitle } from "../../helpers/addresses.ts";
 import type { paths } from "../../../apps/web/src/api/schema.d.ts";
 
 /** Wire shape of a single file (the list item of `GET /api/files`). */
@@ -176,7 +176,7 @@ test.describe("file reader page", () => {
     try {
       const page = await context.newPage();
       await page.goto(addressesOf(browserCtx.org).studio(fileRest("file_nobody")));
-      await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
+      await expect(notFoundTitle(page)).toBeVisible();
       await expect(page.locator("iframe")).toHaveCount(0);
     } finally {
       await context.close();

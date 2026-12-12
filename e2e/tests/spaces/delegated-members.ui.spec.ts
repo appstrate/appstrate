@@ -8,7 +8,13 @@ import { createApiClient, createOrgOnlyClient } from "../../helpers/api-client.t
 import { openRowMenuItem } from "../../helpers/table.ts";
 import { seedModel } from "../../helpers/models.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
-import { addressesOf, packageRest, packageListRest, runRest } from "../../helpers/addresses.ts";
+import {
+  addressesOf,
+  notFoundTitle,
+  packageRest,
+  packageListRest,
+  runRest,
+} from "../../helpers/addresses.ts";
 
 /**
  * Space settings › Members: « Ajouter un membre » is the page's button, and
@@ -364,7 +370,7 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
     // Typed, the sheet's address answers not-found to this role, whatever the tab.
     for (const tab of ["files", "versions"] as const) {
       await page.goto(at.packageSheet(`${scope}/${agentName}`, tab));
-      await expect(page.getByText("Cette page n'existe pas ici.")).toBeVisible();
+      await expect(notFoundTitle(page)).toBeVisible();
     }
 
     // A typed URL for a surface the preset withholds is the shared refusal
