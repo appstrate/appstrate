@@ -89,11 +89,10 @@ export function audienceAsked(
  */
 export function mayRemoveFromSpace(
   pkg: Pick<LibraryPackageItem, "placements" | "activation" | "allowed_actions">,
-  spaceId: string | null | undefined,
+  spaceId: string,
   vias: readonly LibraryPlacement["via"][] = ["shared"],
 ): boolean {
   return (
-    !!spaceId &&
     pkg.placements.some(
       (placement) => placement.space_id === spaceId && vias.includes(placement.via),
     ) &&
@@ -140,18 +139,6 @@ export function audienceLineShown(
   audienceSpaces: ReadonlySet<string>,
 ) {
   return hasOrgAxis(pkg.access) || pkg.active_by_default || mayOpenAudience(pkg, audienceSpaces);
-}
-
-/**
- * « Retirer » out of the current space: {@link mayRemoveFromSpace}, unless an offer reaches every
- * team space. Never in « Tous les espaces »: « Accès » removes there.
- */
-export function revokableHere(
-  pkg: AudienceFacts,
-  currentSpaceId: string | null | undefined,
-): boolean {
-  // An offer reaching every team space places the package again where it is removed.
-  return !pkg.access.all_team_spaces && mayRemoveFromSpace(pkg, currentSpaceId);
 }
 
 /**

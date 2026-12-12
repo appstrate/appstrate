@@ -7,11 +7,8 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
-import {
-  OnboardingLayout,
-  useOnboardingOrgId,
-  useOnboardingNav,
-} from "../../components/onboarding-layout";
+import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
+import { useCurrentOrgId } from "../../hooks/use-scope";
 import { AddConfigFlow } from "../../components/model-configs/add-config-flow";
 import { OnboardingQuickConnect } from "../../components/onboarding-quick-connect";
 import { quickConnectProviders } from "../../lib/provider-registry-helpers";
@@ -25,7 +22,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingModelStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingOrgId();
+  const orgId = useCurrentOrgId();
   const { nextRoute } = useOnboardingNav("model");
 
   const [adding, setAdding] = useState(false);

@@ -4,19 +4,15 @@
  * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
  * the kinds in the frame's rail and each package's placement per space in the table.
  *
- * A SYSTEM package has no `space_packages` row of its own, so the deployment's
- * default decides "active here" (`isActiveHere`, `services/package-activation.ts`);
- * an explicit row outvotes it (the sticky opt-out). A system INTEGRATION is the
- * one kind the library cannot answer for (its offered set is a boot-time env
- * constant), so only `/api/integrations` is trusted for it.
+ * Each package's placement per space is the library's (`cataloguePlacement`).
  *
  * A row opens the package's sheet (`/o/<org>/packages/…`), the organization's page of the package,
  * not a Studio page: a Studio address is in one space, and the catalogue is the organization's.
  *
- * It names no space of its own and reads none from the scope the reader last worked in: nothing is
- * « here » (`useHereSpaceId`), its lists span the reader's spaces, a card's one deed is « Gérer
- * l'accès… », which decides every space at once, and the table's bulk activation installs into the
- * space the reader picks (`useCatalogueSpace`), the request naming it.
+ * It stands in no space: its lists span the reader's spaces, a package's one deed is « Gérer
+ * l'accès… », which decides every space at once (taking it out of one included), and the table's
+ * bulk activation installs into the space the reader picks (`useCatalogueSpace`), the request
+ * naming it.
  */
 import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
@@ -25,21 +21,17 @@ import { useTranslation } from "react-i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
-import { useHereSpaceId } from "../hooks/use-spans-spaces";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
 import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
 import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
 import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
-import type { CatalogueActs } from "./catalogue-row";
 import { ActivationClosureDialog } from "./catalogue-activation-dialog";
-import { RemoveFromSpaceConfirm, type RemovalTarget } from "./remove-from-space-confirm";
 import { CATALOGUE_KINDS, catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
 import { useOrg } from "../hooks/use-org";
 import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
 import { fetchAgentActivationDetail, useAgents } from "../hooks/use-packages";
 import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
-import { useIntegrationsById } from "../hooks/use-integrations";
 import { PackageIcon } from "./package-icon";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import {
@@ -107,8 +99,6 @@ export function OrgCatalogue({
   type: PackageType;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
-  // « Here »: the catalogue claims no space; the « Par espace » map names the space of every state.
-  const spaceId = useHereSpaceId();
   const into = useCatalogueSpace(active);
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
@@ -135,12 +125,6 @@ export function OrgCatalogue({
   const titleKey = CATALOGUE_KIND_TITLE_KEY[active];
   const orgName = currentOrg?.name ?? "";
 
-  // Integrations resolve their activation server-side; only their view pays for the request.
-  const integrationsQuery = useIntegrationsById(
-    (library?.packages.integration ?? []).map((item) => item.id),
-    { enabled: active === "integration" },
-  );
-  const { data: integrations } = integrationsQuery;
   // An integration's logo and source ride on its library row, for every package listed (one
   // active nowhere included). An agent's identity (icon and colour) is the agent index's, read in
   // every space reached.
@@ -149,7 +133,6 @@ export function OrgCatalogue({
     enabled: active === "agent",
   });
   const agentLook = new Map((agentsHere ?? []).map((agent) => [agent.id, agent] as const));
-  const integrationById = new Map((integrations ?? []).map((row) => [row.id, row] as const));
   // One tile per package; an agent's waits for the read that carries it.
   const tileOf = (item: LibraryPackageItem, name: string) =>
     active === "agent" && agentsHerePending ? (
@@ -163,12 +146,7 @@ export function OrgCatalogue({
         color={agentLook.get(item.id)?.color}
       />
     );
-  const librarySpaces = library?.spaces ?? [];
-  // The current space leads (not the server's default-first order): it is the first space
-  // column a reader sees before scrolling sideways.
-  const spaces = [...librarySpaces].sort(
-    (a, b) => Number(b.id === spaceId) - Number(a.id === spaceId),
-  );
+  const spaces = library?.spaces ?? [];
   const { data: reachable } = useSpaces();
   const isTeamSpace = teamSpacePredicate(reachable);
   // The map's columns: the team spaces.
@@ -177,18 +155,10 @@ export function OrgCatalogue({
   const navigate = useNavigate();
   const location = useLocation();
 
-  // An INTEGRATION's "active here" comes from `/api/integrations`: a system one is ON in a
-  // space with no row (`resolveIntegrationActivations`), which the library cannot see.
-  const placementOf = (item: LibraryPackageItem): CataloguePlacement => {
-    const base = cataloguePlacement(item, spaceId);
-    if (active !== "integration") return base;
-    const activeHere = Boolean(integrationById.get(item.id)?.active);
-    if (!activeHere || !spaceId || base.here === "active") return base;
-    return { ...base, here: "active", activeIn: [...base.activeIn, spaceId] };
-  };
-
   const ofKind: LibraryPackageItem[] = library?.packages[active] ?? [];
-  const placementById = new Map(ofKind.map((item) => [item.id, placementOf(item)] as const));
+  const placementById = new Map(
+    ofKind.map((item) => [item.id, cataloguePlacement(item, null)] as const),
+  );
   const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
   const all = ofKind.filter((item) => {
@@ -238,21 +208,6 @@ export function OrgCatalogue({
   );
   const accessRow = access.target;
   const openAccess = (packageId: string) => access.open(packageId);
-  const [removing, setRemoving] = useState<RemovalTarget | null>(null);
-  // « Retirer » acts in the current space only (`revokeHere`).
-  const revokeHere = (item: CardItem) => {
-    if (!spaceId) return;
-    setRemoving({
-      packageId: item.id,
-      name: item.displayName,
-      target: spaceId,
-      targetLabel: spaceNameOf(spaceId),
-    });
-  };
-  const acts: CatalogueActs = {
-    access: (item) => openAccess(item.id),
-    revoke: revokeHere,
-  };
 
   // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
   // changes.
@@ -303,8 +258,6 @@ export function OrgCatalogue({
     if (layout !== "cards") return row;
     const placement = placementById.get(item.id);
     const icon = tileOf(item, row.displayName);
-    // Only the placement in the space on screen: another space's share says nothing here.
-    const sharer = (spaceId && placement?.sharedBy[spaceId]) || undefined;
     const sourceKind = item.source_kind ?? undefined;
     const runsSomewhere = !!placement && placement.activeIn.length > 0;
     const canOpenAudience = deedsOfRow(item).audience;
@@ -333,11 +286,6 @@ export function OrgCatalogue({
               <span aria-hidden>·</span>
               <IntegrationSourceLabel source={sourceKind} />
             </>
-          )}
-          {sharer && (
-            <span className="bg-primary/10 text-primary shrink-0 truncate rounded px-1.5 text-[11px] leading-5 font-medium">
-              {t("catalogue.sheet.sharedBy", { name: sharer })}
-            </span>
           )}
         </>
       ),
@@ -391,9 +339,7 @@ export function OrgCatalogue({
   const askClosure = async (item: CardItem, targetSpaceId: string): Promise<boolean> => {
     if (item.type !== "agent") return false;
     const row = library?.packages.agent.find((agent) => agent.id === item.id);
-    const from = row
-      ? detailSpace(cataloguePlacement(row, spaceId), librarySpaces, spaceId)
-      : undefined;
+    const from = row ? detailSpace(cataloguePlacement(row, null), spaces, null) : undefined;
     if (!from) return false;
     let declared: { id: string }[];
     try {
@@ -429,7 +375,6 @@ export function OrgCatalogue({
 
   const spaceColumns = useCatalogueSpaceColumns({
     spaces: teamSpaces,
-    currentSpaceId: spaceId,
     placementOf: (item) => placementById.get(item.id),
   });
   const sourceColumn = useCatalogueSourceColumn((item) => rowOf(item)?.source_kind ?? undefined);
@@ -437,7 +382,7 @@ export function OrgCatalogue({
     isPending: activate.isPending,
     deedsOf,
     onOpen: openSheet,
-    acts,
+    onAccess: (item) => openAccess(item.id),
   });
 
   // The two VIEWS are one set seen two ways, so they sit in the bar with search and
@@ -493,13 +438,7 @@ export function OrgCatalogue({
         items={offered}
         // An agent's tile waits on its own read (`tileOf`): the rows never do.
         isLoading={isLoading}
-        error={
-          error instanceof Error
-            ? error
-            : active === "integration" && integrationsQuery.error instanceof Error
-              ? integrationsQuery.error
-              : null
-        }
+        error={error instanceof Error ? error : null}
         holds={active}
         tableId={`catalogue-${active}`}
         entity={t(titleKey)}
@@ -585,7 +524,6 @@ export function OrgCatalogue({
         />
       )}
 
-      <RemoveFromSpaceConfirm removal={removing} onClose={() => setRemoving(null)} />
       {accessRow && (
         <PackageAudienceDialog
           item={accessRow}

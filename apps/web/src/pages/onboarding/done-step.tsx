@@ -4,13 +4,9 @@ import { Card } from "@appstrate/ui/components/card";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  OnboardingLayout,
-  useOnboardingOrgId,
-  useOnboardingNav,
-} from "../../components/onboarding-layout";
+import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { useOrg, useOrgDetail } from "../../hooks/use-org";
-import { useOrgSlug } from "../../hooks/use-scope";
+import { useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";
 import { orgHomePath } from "../../lib/addresses";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useModels } from "../../hooks/use-models";
@@ -23,7 +19,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingDoneStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingOrgId();
+  const orgId = useCurrentOrgId();
   const slug = useOrgSlug();
   const { currentOrg } = useOrg();
   const { features } = useAppConfig();

@@ -64,7 +64,6 @@ function cells(placement = PLACEMENT): Record<string, string> {
   function Probe(): ReactElement | null {
     columns = useCatalogueSpaceColumns({
       spaces: SPACES,
-      currentSpaceId: "spc_on",
       placementOf: () => placement,
     });
     return null;

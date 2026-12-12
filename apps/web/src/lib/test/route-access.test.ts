@@ -21,6 +21,7 @@ import {
   type RoutePath,
 } from "../route-access.ts";
 import { routeOf } from "../route-match.ts";
+import { ORG_SETTINGS_SECTIONS, orgSettingsPath } from "@appstrate/core/dashboard-addresses";
 import { ACCOUNT_ROUTES } from "../../routes/access/account.ts";
 import { ORGANIZATION_ROUTES } from "../../routes/access/organization.ts";
 import { CHAT_ROUTES, STUDIO_ROUTES } from "../../routes/access/work.ts";
@@ -236,5 +237,16 @@ describe("routeOf", () => {
     expect(routeOf("/o/acme/onboarding/plan")).toBeUndefined();
     expect(routeOf("/agents")).toBeUndefined();
     expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/runs/run_1/logs")).toBeUndefined();
+  });
+});
+
+describe("the organization settings pages the server links to", () => {
+  // The server writes these addresses where no browser builds them (`@appstrate/core/dashboard-addresses`).
+  it("are each a declared route, and each address lands on it", () => {
+    for (const section of ORG_SETTINGS_SECTIONS) {
+      const pattern = `/o/:org/settings/${section}`;
+      expect(Object.keys(ROUTE_ACCESS)).toContain(pattern);
+      expect(routeOf(orgSettingsPath("acme", section))).toBe(pattern as RoutePath);
+    }
   });
 });

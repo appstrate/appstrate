@@ -11,12 +11,8 @@ import { AccessGrantSections } from "../../components/access-grant-sections";
 import { SettingsPageActions } from "../../components/settings/settings-page-actions";
 import { $api } from "../../api/client";
 import { invalidatePaths } from "../../lib/query-keys";
-import {
-  ACCESS_GRANT_PATHS,
-  grantLabel,
-  grantTargetPhrase,
-  type AccessGrant,
-} from "../../lib/access-grants";
+import { ACCESS_GRANT_PATHS, type AccessGrant } from "../../lib/access-grants";
+import { RevokeOwnGrantConfirm } from "../../components/revoke-own-grant-confirm";
 
 export function AccountDevicesPage() {
   const { t } = useTranslation(["settings", "common"]);
@@ -72,29 +68,12 @@ export function AccountDevicesPage() {
         emptyCliHint={t("accessGrants.cliEmptyHint")}
       />
 
-      <ConfirmModal
-        open={pendingRevoke !== null}
-        title={t("accessGrants.confirmRevokeTitle")}
-        description={
-          !pendingRevoke
-            ? ""
-            : pendingRevoke.target
-              ? t("accessGrants.confirmRevokeMcp", {
-                  name: grantLabel(pendingRevoke, t),
-                  target: grantTargetPhrase(pendingRevoke.target, t),
-                })
-              : t("accessGrants.confirmRevokeCli", { name: grantLabel(pendingRevoke, t) })
-        }
-        confirmLabel={t("devices.revoke")}
-        variant="destructive"
+      <RevokeOwnGrantConfirm
+        grant={pendingRevoke}
         isPending={revokeOne.isPending}
-        onConfirm={() => {
-          if (!pendingRevoke) return;
-          revokeOne.mutate(
-            { body: { id: pendingRevoke.id } },
-            { onSuccess: () => setPendingRevoke(null) },
-          );
-        }}
+        onConfirm={(grant) =>
+          revokeOne.mutate({ body: { id: grant.id } }, { onSuccess: () => setPendingRevoke(null) })
+        }
         onClose={() => setPendingRevoke(null)}
       />
 

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { useOrg } from "../hooks/use-org";
-import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
+import { useOrgSlug } from "../hooks/use-scope";
 import {
   onboardingNeighbours,
   onboardingSteps,
@@ -18,16 +18,14 @@ import { NavUser } from "./nav-user";
 import { SkeletonLine } from "./skeleton-line";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 
-type StepKey = OnboardingStepKey;
-
 /** The onboarding steps, filtered by feature flags (`plan` only with billing, `@appstrate/module-billing`). */
-function useOnboardingSteps(): readonly StepKey[] {
+function useOnboardingSteps(): readonly OnboardingStepKey[] {
   const { features } = useAppConfig();
   return useMemo(() => onboardingSteps(!!features.billing), [features.billing]);
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function useOnboardingNav(current: StepKey) {
+export function useOnboardingNav(current: OnboardingStepKey) {
   const steps = useOnboardingSteps();
   const org = useOrgSlug();
   const idx = steps.indexOf(current);
@@ -45,18 +43,8 @@ export function useOnboardingNav(current: StepKey) {
   }, [steps, current, org, idx]);
 }
 
-/**
- * The id of the organization this step configures: the one its address names (`/o/<org>/onboarding/…`,
- * behind `OrgScopeGate`, so an unknown or foreign organization is the not-found screen and an
- * account with none reaches `OrgGate`'s redirect to the create step first).
- */
-// eslint-disable-next-line react-refresh/only-export-components
-export function useOnboardingOrgId(): string | null {
-  return useCurrentOrgId();
-}
-
 interface OnboardingLayoutProps {
-  step: StepKey;
+  step: OnboardingStepKey;
   /** Omitted while the step is still reading what it will show: a skeleton stands for the heading. */
   title?: string;
   subtitle?: string;

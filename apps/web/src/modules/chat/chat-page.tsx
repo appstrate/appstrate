@@ -233,11 +233,17 @@ export function ChatModulePage() {
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
   if (scopeOutcome === "notFound") return <NotFoundPage />;
+  // The trail is published while the conversation's spaces are read, as on every other path.
   if (scopeOutcome === "pending") {
-    return conversationError ? (
-      <ResourceErrorState error={conversationError} />
-    ) : (
-      <ChatConversationSkeleton />
+    return (
+      <>
+        <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
+        {conversationError ? (
+          <ResourceErrorState error={conversationError} />
+        ) : (
+          <ChatConversationSkeleton />
+        )}
+      </>
     );
   }
   // The chat's tools (run agents, inspect runs, search…) are served by the

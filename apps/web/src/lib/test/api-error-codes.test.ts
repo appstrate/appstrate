@@ -335,7 +335,7 @@ describe("errorMessage", () => {
     );
     await i18n.changeLanguage("en");
     expect(errorMessage(err)).toBe(
-      "You do not have permission to do this. Your rights are listed in Settings › Here › My access.",
+      "You do not have permission to do this. Your rights are listed in Settings › Me here › My access.",
     );
     await i18n.changeLanguage("fr");
   });

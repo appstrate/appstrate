@@ -1028,10 +1028,6 @@ export function DashboardBodySkeleton() {
   );
 }
 
-/**
- * The dashboard while its route's code loads: the greeting's box (collection title, a line under
- * it, the actions menu), then the body.
- */
 /** What the Work scope's gate draws while the spaces load: the chat's skeleton, else the dashboard's. */
 export function WorkScopeSkeleton() {
   const address = useAddress();
@@ -1043,6 +1039,10 @@ export function WorkScopeSkeleton() {
   );
 }
 
+/**
+ * The dashboard while its route's code loads: the greeting's box (collection title, a line under
+ * it, the actions menu), then the body.
+ */
 export function DashboardSkeleton() {
   const { t } = useTranslation("common");
   return (
@@ -1079,19 +1079,47 @@ export function PanelTitleBlock() {
   );
 }
 
-/** A rail's group while its entries are read: the title, then rows as the rail lays them out. */
-function RailGroupSkeleton({ rows, asList }: { rows: number; asList?: boolean }) {
+/**
+ * The rows of a rail's group (`RailLink`s in their `nav`) before its entries are known: a place
+ * held, not rows inserted later.
+ */
+export function PlaceholderRows({ rows, asList }: { rows: number; asList: boolean }) {
   return (
-    <div className="px-3 py-3" aria-hidden>
-      <div className="flex h-8 items-center px-2">
-        <Skeleton className="h-3 w-24" />
-      </div>
+    <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className={cn("flex items-center gap-2 px-2", asList ? "h-11" : "h-8")}>
           <Skeleton className="size-4 shrink-0 rounded-sm" />
           <Skeleton className="h-3.5 w-3/5" />
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The groups of a frame's rail (`RailGroups`) while its code loads, one per entry of `rails` (its
+ * rows), each laid out as `RailGroup` draws it.
+ */
+function RailGroupsSkeleton({ rails, asList }: { rails: readonly number[]; asList: boolean }) {
+  return (
+    <div className="flex-1 [&>section+section]:pt-0" aria-hidden>
+      {rails.map((rows, i) => (
+        <section key={i} className="px-3 py-3">
+          <div className="mb-0.5 flex h-8 items-center px-2">
+            <Skeleton className="h-3 w-24" />
+          </div>
+          <PlaceholderRows rows={rows} asList={asList} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** The application's version under a frame's rail (`AppVersion`): the server always sends one. */
+function AppVersionSkeleton() {
+  return (
+    <div className="flex h-10 items-center px-4" aria-hidden>
+      <Skeleton className="h-3 w-24" />
     </div>
   );
 }
@@ -1151,27 +1179,27 @@ function FrameSkeleton({
           <Skeleton className="size-6 shrink-0 rounded-md" />
           <Skeleton className="h-4 w-28" />
         </div>
-        {rails.map((rows, i) => (
-          <RailGroupSkeleton key={i} rows={rows} />
-        ))}
+        <RailGroupsSkeleton rails={rails} asList={false} />
+        <AppVersionSkeleton />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        {/* The phone bar: a way back (its chevron and its words), as `SettingsFrame` draws it. */}
         <div
           className={cn(
-            "flex shrink-0 items-center gap-2 border-b px-4 md:hidden",
+            "flex shrink-0 items-center gap-1 border-b px-2 md:hidden",
             FRAME_BAR_HEIGHT,
           )}
           aria-hidden
         >
+          <Skeleton className="ml-1.5 size-4 shrink-0 rounded-sm" />
           <Skeleton className="h-5 w-28" />
         </div>
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8">
           {sectionList ? (
             <>
-              <div className="-mx-3 -mt-3 md:hidden">
-                {rails.map((rows, i) => (
-                  <RailGroupSkeleton key={i} rows={rows} asList />
-                ))}
+              <div className="-mx-3 -mt-3 flex flex-col md:hidden">
+                <RailGroupsSkeleton rails={rails} asList />
+                <AppVersionSkeleton />
               </div>
               <div className={cn("max-md:hidden", !wide && SETTINGS_PAGE_WIDTH)}>{page}</div>
             </>

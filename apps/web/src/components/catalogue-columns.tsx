@@ -7,8 +7,7 @@ import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { placementIn, type CataloguePlacement } from "../lib/catalogue-placement";
 import { NO_CATALOGUE_DEEDS, type CatalogueDeeds } from "../lib/catalogue-deeds";
 import type { DataColumn } from "./data-table";
-import { CatalogueRowMenu, type CatalogueActs } from "./catalogue-row";
-import { HereBadge } from "./here-badge";
+import { CatalogueRowMenu } from "./catalogue-row";
 import { rowActionsColumn } from "./row-actions-column";
 import { CellEmpty, CellText } from "./table-cells";
 import { MetaBadge } from "./status-badge";
@@ -95,13 +94,13 @@ export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
   onOpen,
-  acts,
+  onAccess,
 }: {
   isPending: boolean;
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
   onOpen: (item: CardItem) => void;
-  acts: CatalogueActs;
+  onAccess: (item: CardItem) => void;
 }): DataColumn<CardItem> {
   return rowActionsColumn((item) => (
     <CatalogueRowMenu
@@ -110,7 +109,7 @@ export function useCatalogueActionsColumn({
       deeds={deedsOf(item) ?? NO_CATALOGUE_DEEDS}
       isPending={isPending}
       onOpen={onOpen}
-      acts={acts}
+      onAccess={onAccess}
     />
   ));
 }
@@ -141,12 +140,10 @@ export function useCatalogueSourceColumn<T = CardItem>(
  */
 export function useCatalogueSpaceColumns({
   spaces,
-  currentSpaceId,
   placementOf,
 }: {
   /** The team spaces the caller reaches. */
   spaces: readonly { id: string; name: string }[];
-  currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");
@@ -171,19 +168,10 @@ export function useCatalogueSpaceColumns({
 
   return [
     anywhere,
-    ...spaces.map((space, index): DataColumn<CardItem> => ({
+    ...spaces.map((space): DataColumn<CardItem> => ({
       id: `space:${space.id}`,
       header: space.name,
-      // The catalogue spans every space, so the one the app acts in (launches, runs) has to be SAID.
-      headerNode:
-        space.id === currentSpaceId ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate">{space.name}</span>
-            <HereBadge />
-          </span>
-        ) : undefined,
-      // The pinned first column also carries the "ici" pill.
-      width: index === 0 ? 140 : 104,
+      width: 104,
       elastic: true,
       cell: (item) => {
         const placement = placementOf(item);

@@ -19,10 +19,9 @@ import { SidebarTips } from "@/components/sidebar-tips";
 import { useUnreadRunCount } from "@/hooks/use-run-reads";
 import { useUnreadCount } from "@/hooks/use-notifications";
 import { usePendingInvitationCount } from "@/hooks/use-invitations";
-import { useAddress, useOrgPath } from "@/hooks/use-scope";
+import { useOrgPath } from "@/hooks/use-scope";
 import { useCanReach, useReachReady } from "@/hooks/use-can-reach";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
-import { isUnder } from "@/lib/route-access";
 import { keepsDrawerOpen } from "@/lib/drawer-navigation";
 import { KEYBOARD_VIEWPORT_CLASS } from "@appstrate/ui/use-keyboard-viewport";
 import { cn } from "@appstrate/ui/cn";
@@ -54,24 +53,14 @@ const ChatSidebar = lazy(() =>
   import("../modules/chat/chat-sidebar").then((m) => ({ default: m.ChatSidebar })),
 );
 
-/** A footer entry: a link to a page of the Organization frame; on it already, a current-page marker. */
-function FooterEntry({
-  to,
-  active,
-  icon: Icon,
-  label,
-}: {
-  to: string;
-  active: boolean;
-  icon: LucideIcon;
-  label: string;
-}) {
+/**
+ * A footer entry: a link to a page of the Organization frame, never the page on screen (the
+ * sidebar is the Work frame's).
+ */
+function FooterEntry({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        isActive={active}
-        render={active ? <span aria-current="page" /> : <Link to={to} />}
-      >
+      <SidebarMenuButton render={<Link to={to} />}>
         <Icon />
         <span>{label}</span>
       </SidebarMenuButton>
@@ -97,12 +86,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
   // space, so « Tous les espaces » opens it as it is: its add menu picks the space per package.
   const canReach = useCanReach();
   const ready = useReachReady();
-  const address = useAddress();
   const orgPath = useOrgPath();
-  const inOrgFrame = address.frame === "organization";
-  // « Moi ici » belongs to the settings entry's frame, not to a page of its own.
-  const settingsActive = inOrgFrame && isUnder(address.rest, "settings");
-  const catalogueActive = inOrgFrame && isUnder(address.rest, "catalogue");
   const catalogueReachable = canReach("/o/:org/catalogue");
 
   return (
@@ -164,18 +148,12 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
           <SidebarMenu className="px-2 pb-2" hidden={!catalogueReachable}>
             <FooterEntry
               to={orgPath("catalogue/agent")}
-              active={catalogueActive}
               icon={LibraryBig}
               label={t("nav.catalogue")}
             />
           </SidebarMenu>
           <SidebarMenu className="px-2 pb-2">
-            <FooterEntry
-              to={orgPath("settings")}
-              active={settingsActive}
-              icon={Settings}
-              label={t("nav.settings")}
-            />
+            <FooterEntry to={orgPath("settings")} icon={Settings} label={t("nav.settings")} />
           </SidebarMenu>
           <div className="border-sidebar-border border-t p-2">
             <NavUser variant="row" />

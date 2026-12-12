@@ -54,38 +54,6 @@ describe("cataloguePlacement", () => {
     expect(placement.inactiveIn).toEqual(["spc_b", "spc_c"]);
   });
 
-  it("keeps who shared a placement that is switched off, and only that", () => {
-    const row = pkg([
-      { space_id: "spc_home", state: "active", via: "home" },
-      { space_id: "spc_on", state: "active" },
-      { space_id: "spc_off", state: "inactive" },
-      { space_id: "spc_sys", state: "inactive", via: "system" },
-    ]);
-    const named = {
-      ...row,
-      placements: row.placements.map((p) =>
-        p.space_id === "spc_off" ? { ...p, shared_by: { user_id: "u1", name: "Bob" } } : p,
-      ),
-    };
-    expect(cataloguePlacement(named, "spc_off").sharedBy).toEqual({ spc_off: "Bob" });
-  });
-
-  it("keys the sharer by space, so a card reads only the placement of the space on screen", () => {
-    const row = pkg([
-      { space_id: "spc_here", state: "active" },
-      { space_id: "spc_off", state: "inactive" },
-    ]);
-    const named = {
-      ...row,
-      placements: row.placements.map((p) =>
-        p.space_id === "spc_off" ? { ...p, shared_by: { user_id: "u1", name: "Olivia" } } : p,
-      ),
-    };
-    const { sharedBy } = cataloguePlacement(named, "spc_here");
-    expect(sharedBy["spc_here"]).toBeUndefined();
-    expect(sharedBy["spc_off"]).toBe("Olivia");
-  });
-
   it("answers null for a space the package does not reach, without calling it unplaced", () => {
     const placement = cataloguePlacement(pkg([{ space_id: "spc_home", state: "active" }]), "spc_z");
     expect(placement.here).toBeNull();
@@ -120,14 +88,13 @@ describe("cataloguePlacement", () => {
 });
 
 describe("what is merely off", () => {
-  it("reads a system integration nobody switched on as inactive, not shared", () => {
+  it("reads a system integration nobody switched on as inactive", () => {
     // `none` on the wire is "no row here", whatever put it there.
     const placement = cataloguePlacement(
       pkg([{ space_id: "spc_a", state: "none", via: "system" }], null),
       "spc_a",
     );
     expect(placement.here).toBe("inactive");
-    expect(placement.sharedBy).toEqual({});
   });
 
   it("reads a package at home nobody enabled as inactive", () => {

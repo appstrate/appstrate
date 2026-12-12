@@ -13,24 +13,28 @@ import { usePageSpace } from "../hooks/use-page-space";
 import { SpaceChoiceDropdown, SpaceChoiceSubmenu } from "./space-choice-menu";
 import { SpaceTile } from "./space-name";
 
-function usePageSpaceChoice() {
+type PickerSpace = Parameters<typeof SpaceTile>[0]["space"] &
+  Parameters<typeof spaceLabel>[0] & { id: string };
+
+/** The choice among `spaces`, `space` marked, and the marked space's name. */
+function useSpaceChoice(
+  spaces: readonly PickerSpace[],
+  space: PickerSpace | undefined,
+  onPick: (spaceId: string) => void,
+) {
   const { t } = useTranslation("common");
-  const page = usePageSpace();
   return {
-    page,
     t,
-    choice: {
-      label: t("pageSpace.choose"),
-      spaces: page.spaces,
-      onPick: page.pick,
-      selectedId: page.space?.id,
-    },
-    name: page.space ? spaceLabel(page.space, t) : undefined,
+    choice: { label: t("pageSpace.choose"), spaces, onPick, selectedId: space?.id },
+    name: space ? spaceLabel(space, t) : undefined,
   };
 }
 
-type PickerSpace = Parameters<typeof SpaceTile>[0]["space"] &
-  Parameters<typeof spaceLabel>[0] & { id: string };
+/** {@link useSpaceChoice} over the page's spaces (`usePageSpace`). */
+function usePageSpaceChoice() {
+  const page = usePageSpace();
+  return { page, ...useSpaceChoice(page.spaces, page.space, page.pick) };
+}
 
 /**
  * The picker half of a split button over `spaces`, `space` marked: the page's (`PageSpacePicker`)
@@ -40,22 +44,18 @@ export function SpacePicker({
   spaces,
   space,
   onPick,
-  className,
 }: {
   spaces: readonly PickerSpace[];
   space: PickerSpace | undefined;
   onPick: (spaceId: string) => void;
-  /** Adjusts the button to a neighbour of another height (a card's slot). */
-  className?: string;
 }) {
-  const { t } = useTranslation("common");
+  const { t, choice, name } = useSpaceChoice(spaces, space, onPick);
   if (spaces.length === 0) return null;
-  const name = space ? spaceLabel(space, t) : undefined;
   const label = name ? t("pageSpace.pick", { space: name }) : t("pageSpace.choose");
   const look = {
     variant: "outline",
     size: "sm",
-    className: cn(TOOLBAR_ACTION, "px-2", className),
+    className: cn(TOOLBAR_ACTION, "px-2"),
   } as const;
   const tile = space ? <SpaceTile space={space} /> : null;
 
@@ -71,9 +71,7 @@ export function SpacePicker({
     );
   }
   return (
-    <SpaceChoiceDropdown
-      choice={{ label: t("pageSpace.choose"), spaces, onPick, selectedId: space?.id }}
-    >
+    <SpaceChoiceDropdown choice={choice}>
       <Button type="button" aria-label={label} data-testid="page-space-picker" {...look}>
         {tile ?? <span>{t("pageSpace.choose")}</span>}
         <ChevronDown />

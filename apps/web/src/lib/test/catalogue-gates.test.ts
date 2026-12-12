@@ -157,7 +157,6 @@ describe("mayRemoveFromSpace", () => {
     expect(mayRemoveFromSpace(row, "spc_home")).toBe(false);
     expect(mayRemoveFromSpace(row, "spc_sys")).toBe(false);
     expect(mayRemoveFromSpace(row, "spc_none")).toBe(false);
-    expect(mayRemoveFromSpace(row, null)).toBe(false);
   });
 });
 

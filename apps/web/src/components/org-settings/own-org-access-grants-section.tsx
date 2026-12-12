@@ -13,19 +13,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plug } from "lucide-react";
 import { $api } from "../../api/client";
 import { accountPath } from "../../lib/addresses";
-import {
-  ACCESS_GRANT_PATHS,
-  grantLabel,
-  grantTargetPhrase,
-  ownOrgMcpGrants,
-  type AccessGrant,
-} from "../../lib/access-grants";
+import { ACCESS_GRANT_PATHS, ownOrgMcpGrants, type AccessGrant } from "../../lib/access-grants";
 import { invalidatePaths } from "../../lib/query-keys";
 import { useMcpGrantColumns } from "../access-grant-columns";
-import { ConfirmModal } from "../confirm-modal";
 import { DataTable } from "../data-table";
 import { EmptyState, ErrorState } from "../page-states";
 import { SettingsGroup } from "../settings/setting-row";
+import { RevokeOwnGrantConfirm } from "../revoke-own-grant-confirm";
 
 export function OwnOrgAccessGrantsSection({ orgId }: { orgId: string }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -81,24 +75,12 @@ export function OwnOrgAccessGrantsSection({ orgId }: { orgId: string }) {
         />
       )}
 
-      <ConfirmModal
-        open={pending !== null}
-        title={t("accessGrants.confirmRevokeTitle")}
-        description={
-          pending?.target
-            ? t("accessGrants.confirmRevokeMcp", {
-                name: grantLabel(pending, t),
-                target: grantTargetPhrase(pending.target, t),
-              })
-            : ""
-        }
-        confirmLabel={t("devices.revoke")}
-        variant="destructive"
+      <RevokeOwnGrantConfirm
+        grant={pending}
         isPending={revoke.isPending}
-        onConfirm={() => {
-          if (!pending) return;
-          revoke.mutate({ body: { id: pending.id } }, { onSuccess: () => setPending(null) });
-        }}
+        onConfirm={(grant) =>
+          revoke.mutate({ body: { id: grant.id } }, { onSuccess: () => setPending(null) })
+        }
         onClose={() => setPending(null)}
       />
     </SettingsGroup>

@@ -5,11 +5,8 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  OnboardingLayout,
-  useOnboardingOrgId,
-  useOnboardingNav,
-} from "../../components/onboarding-layout";
+import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
+import { useCurrentOrgId } from "../../hooks/use-scope";
 import { CopyLinkButton } from "../../components/copy-link-button";
 import { useOrgDetail } from "../../hooks/use-org";
 import { roleI18nKey } from "../../hooks/use-permissions";
@@ -22,7 +19,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingMembersStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingOrgId();
+  const orgId = useCurrentOrgId();
   const { nextRoute, prevRoute } = useOnboardingNav("members");
   const inviteFormRef = useRef<OrgInvitationFormHandle>(null);
 

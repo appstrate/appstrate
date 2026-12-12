@@ -202,7 +202,8 @@ describe("a conversation and the address's scope", () => {
     const { html, trails, historyRead } = conversationPage("chs_4", { overview: false });
     expect(html).toContain("Chargement...");
     expect(html).not.toContain(NOT_FOUND);
-    expect(trails).toEqual([]);
+    // The trail stands meanwhile: the scope's chat, the conversation not named yet.
+    expect(trails[trails.length - 1]?.slice(0, 2)).toEqual(["Chat", null]);
     expect(historyRead).toBe(false);
   });
 

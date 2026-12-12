@@ -32,11 +32,11 @@ import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import type { IdentityTileProps } from "../../lib/identity-tile-props";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tabs } from "@appstrate/ui/components/tabs";
 import { UnderlineTabList } from "../../components/detail-tabs";
 import {
   PanelTitleBlock,
+  PlaceholderRows,
   SettingsSkeleton,
   UnderlineTabsSkeleton,
 } from "../../components/loading-skeletons";
@@ -78,20 +78,6 @@ function useSectionListIsPage(): boolean {
 function useRailReady(scopes: readonly SettingsScope[]): boolean {
   const { ready } = usePermissions();
   return ready || scopes.every((scope) => scope === "account");
-}
-
-/** The rows a group holds before the permissions say which entries exist: a place held, not rows inserted later. */
-export function PlaceholderRows({ rows, asList }: { rows: number; asList: boolean }) {
-  return (
-    <div className="mt-1.5 flex flex-col gap-0.5" aria-hidden>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className={cn("flex items-center gap-2 px-2", asList ? "h-11" : "h-8")}>
-          <Skeleton className="size-4 shrink-0 rounded-sm" />
-          <Skeleton className="h-3.5 w-3/5" />
-        </div>
-      ))}
-    </div>
-  );
 }
 
 export interface RailGroupsContext {

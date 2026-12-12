@@ -4,30 +4,24 @@
 // (its owner, access and activation, in « Accès »), never what it does.
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
-import { Eye, Share2, X } from "lucide-react";
+import { Eye, Share2 } from "lucide-react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "./table-row-actions";
 import type { CardItem } from "../lib/package-card-item";
 import type { CatalogueDeeds } from "../lib/catalogue-deeds";
 
-/** What each deed opens or does, for one package. */
-export interface CatalogueActs {
-  access: (item: CardItem) => void;
-  /** Takes the package out of the current space (`deeds.revokeHere`). */
-  revoke: (item: CardItem) => void;
-}
-
 interface CatalogueMenuProps {
   item: CardItem;
   deeds: CatalogueDeeds;
-  acts: CatalogueActs;
+  /** Opens « Accès » on the package. */
+  onAccess: (item: CardItem) => void;
 }
 
 /** The items; the first opens the package's sheet. */
 function CatalogueMenuItems({
   item,
   deeds,
-  acts,
+  onAccess,
   open,
 }: CatalogueMenuProps & { open: { label: string; icon: LucideIcon; onSelect: () => void } }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -40,20 +34,10 @@ function CatalogueMenuItems({
       </DropdownMenuItem>
       {deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
-        <DropdownMenuItem onClick={() => acts.access(item)}>
+        <DropdownMenuItem onClick={() => onAccess(item)}>
           <Share2 />
           {t("packages.access")}
         </DropdownMenuItem>
-      )}
-      {deeds.revokeHere && (
-        <>
-          <DropdownMenuSeparator />
-          {/* Takes the package out of the current space, settings and schedules with it; other spaces: « Accès ». */}
-          <DropdownMenuItem variant="destructive" onClick={() => acts.revoke(item)}>
-            <X />
-            {t("catalogue.removeHere")}
-          </DropdownMenuItem>
-        </>
       )}
     </>
   );

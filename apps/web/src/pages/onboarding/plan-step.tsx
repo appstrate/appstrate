@@ -3,12 +3,8 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  OnboardingLayout,
-  useOnboardingOrgId,
-  useOnboardingNav,
-} from "../../components/onboarding-layout";
-import { useOrgSlug } from "../../hooks/use-scope";
+import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
+import { useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";
 import { onboardingPath } from "../../lib/addresses";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useBilling, useCheckout, type CheckoutPlanId } from "../../hooks/use-billing";
@@ -18,7 +14,7 @@ import { TextSkeleton } from "../../components/loading-skeletons";
 export function OnboardingPlanStep() {
   const { t } = useTranslation(["settings", "common"]);
   const navigate = useNavigate();
-  const orgId = useOnboardingOrgId();
+  const orgId = useCurrentOrgId();
   const slug = useOrgSlug();
   const { features } = useAppConfig();
   const { nextRoute } = useOnboardingNav("plan");

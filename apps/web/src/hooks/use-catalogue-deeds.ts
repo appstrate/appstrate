@@ -2,7 +2,6 @@
 
 import { useCallback } from "react";
 import type { LibraryPackageItem } from "./use-library";
-import { useHereSpaceId } from "./use-spans-spaces";
 import { useRowSpaceGrants } from "./use-permissions";
 import { useAudienceSpaceIds } from "./use-reach-space-targets";
 import { useSpaces } from "./use-spaces";
@@ -13,12 +12,11 @@ import { catalogueDeeds, type CatalogueDeeds } from "../lib/catalogue-deeds";
  * catalogue's menus, and the package page's link over to them.
  */
 export function useCatalogueDeeds(): (pkg: LibraryPackageItem) => CatalogueDeeds {
-  const here = useHereSpaceId();
   const audienceSpaces = useAudienceSpaceIds();
   const { data: spaces } = useSpaces();
   const grants = useRowSpaceGrants();
   return useCallback(
-    (pkg) => catalogueDeeds(pkg, { here, audienceSpaces, spaces: spaces ?? [], grants }),
-    [here, audienceSpaces, spaces, grants],
+    (pkg) => catalogueDeeds(pkg, { audienceSpaces, spaces: spaces ?? [], grants }),
+    [audienceSpaces, spaces, grants],
   );
 }

@@ -32,10 +32,6 @@ import type { FileContext } from "../lib/file-link";
 
 export function FileReaderPage() {
   const { fileId = "" } = useParams();
-  return <FileReader fileId={fileId} />;
-}
-
-function FileReader({ fileId }: { fileId: string }) {
   const { t } = useTranslation(["files", "common"]);
   const navigate = useNavigate();
   const org = useOrgSlug();
