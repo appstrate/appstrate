@@ -46,7 +46,9 @@ test("a catalogue card and a Studio skills row open the package's sheet, titled 
   await card.click();
   await expect(page).toHaveURL(atPath(at.packageSheet(`${scope}/${agent}`)));
   await expect(page).toHaveTitle(`Test Agent ${agent} · Appstrate`);
-  await expect(page.getByRole("link", { name: /^Agents/ })).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("navigation", { name: "Catalogue" }).getByRole("link", { name: /^Agents/ }),
+  ).toHaveAttribute("aria-current", "page");
 
   await page.goto(at.studio(packageListRest("skill")));
   await page
