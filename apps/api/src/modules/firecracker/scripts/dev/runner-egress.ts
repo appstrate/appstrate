@@ -94,10 +94,12 @@ const GUEST_TRANSPARENT_HTTP_PORT = 80;
  */
 const IDS = ["r1", "r2", "mitm"] as const;
 type RunnerId = (typeof IDS)[number];
+// Each is its own normalised form (20 characters at most): the sidecar cuts a longer one, and
+// the tool names below would name a namespace no tool has.
 const NAMESPACE_OF: Record<RunnerId, string> = {
-  r1: "runner_egress_connect",
-  r2: "runner_egress_cross",
-  mitm: "runner_egress_mitm",
+  r1: "egress_connect",
+  r2: "egress_cross",
+  mitm: "egress_mitm",
 };
 const MITM_INTEGRATION = "@smoke/runner-egress-mitm";
 const INTEGRATION_OF: Record<RunnerId, string> = {

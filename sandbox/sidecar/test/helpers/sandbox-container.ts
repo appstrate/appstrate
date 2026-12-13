@@ -77,7 +77,9 @@ export async function startSandboxContainers(options: {
   const archive = await Bun.file(ARCHIVE).bytes();
   const platform = Bun.serve({
     port: 0,
-    hostname: "127.0.0.1",
+    // Every interface: on a Linux engine the sidecar reaches the host through the
+    // `host.docker.internal:host-gateway` address, which a loopback-only bind does not answer.
+    hostname: "0.0.0.0",
     fetch: (req) =>
       new URL(req.url).pathname.startsWith("/internal/integration-bundle/")
         ? new Response(archive)
