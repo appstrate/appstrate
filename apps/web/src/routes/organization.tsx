@@ -14,7 +14,7 @@ import { NotFoundPage } from "../components/route-gate";
 import { ONBOARDING_STEPS, type OnboardingStep } from "../lib/addresses";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ORGANIZATION_ROUTES } from "./access/organization";
-import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
+import { layoutRoute, pageRoute, pageRoutes, SHELL_ROUTE_ID, type PageEntry } from "./page-route";
 import { PackageSheetAddressSkeleton } from "../components/package-sheet/sheet-header";
 import {
   ModelsPageSkeleton,
@@ -104,13 +104,12 @@ const ONBOARDING: Record<OnboardingStep, ReactNode> = {
   done: <OnboardingDoneStep />,
 };
 
-type Entry = { page: ReactNode; skeleton: ReactNode };
 type SettingsPath = Extract<keyof typeof ORGANIZATION_ROUTES, `/o/:org/settings/${string}`>;
 type MePath = Extract<keyof typeof ORGANIZATION_ROUTES, `/o/:org/me/${string}`>;
 
 const fields: ReactNode = <SettingsSkeleton />;
 
-const SETTINGS: Record<SettingsPath, Entry> = {
+const SETTINGS: Record<SettingsPath, PageEntry> = {
   "/o/:org/settings/general": { page: <OrgSettingsGeneralPage />, skeleton: fields },
   "/o/:org/settings/members": {
     page: <OrgSettingsMembersPage />,
@@ -130,7 +129,7 @@ const SETTINGS: Record<SettingsPath, Entry> = {
   "/o/:org/settings/billing": { page: <OrgSettingsBillingPage />, skeleton: fields },
 };
 
-const ME: Record<MePath, Entry> = {
+const ME: Record<MePath, PageEntry> = {
   "/o/:org/me/access": { page: <OrgSettingsMyAccessPage />, skeleton: <MyAccessSkeleton /> },
   "/o/:org/me/apps": { page: <MeAppsPage />, skeleton: <AppsPageSkeleton /> },
   "/o/:org/me/models": {
@@ -142,11 +141,6 @@ const ME: Record<MePath, Entry> = {
 const catalogueSkeleton = <CataloguePageSkeleton />;
 // Its type (tabs, actions) once the library gives it.
 const sheetSkeleton = <PackageSheetAddressSkeleton />;
-
-const entries = <P extends SettingsPath | MePath>(table: Record<P, Entry>) =>
-  (Object.keys(table) as P[]).map((path) =>
-    pageRoute(path, table[path].page, table[path].skeleton),
-  );
 
 /** The table; render inside the organization scope gate (`/o/:org`). */
 export const organizationRoutes = (
@@ -173,7 +167,7 @@ export const organizationRoutes = (
       <Suspense fallback={fields}>
         <SettingsIndexRedirect scope="organization" />
       </Suspense>,
-      entries(SETTINGS),
+      pageRoutes(SETTINGS),
     )}
     {layoutRoute(
       "/o/:org/me",
@@ -182,7 +176,7 @@ export const organizationRoutes = (
       <Suspense fallback={fields}>
         <SettingsIndexRedirect scope="me" />
       </Suspense>,
-      entries(ME),
+      pageRoutes(ME),
     )}
     {ONBOARDING_STEPS.map((step) => (
       <Route

@@ -46,10 +46,7 @@ function agentComposition(agent: AgentDetail, manifest: unknown, historical: boo
   if (!historical) {
     return {
       inputs: inputNames(agent.input),
-      skills: (agent.dependencies.skills ?? []).map((skill) => ({
-        id: skill.id,
-        name: skill.name,
-      })),
+      skills: agent.dependencies.skills ?? [],
       integrations: agent.dependencies.integrations.map((entry) => entry.id),
     };
   }
@@ -74,7 +71,6 @@ export function SheetOverview({
   manifest,
   content,
   historical,
-  usedByCount,
   onOpenTab,
 }: {
   type: PackageType;
@@ -87,8 +83,6 @@ export function SheetOverview({
   /** A skill's SKILL.md, of the version read. */
   content?: string | null;
   historical: boolean;
-  /** The agents of the organization that declare the package, over every space. */
-  usedByCount: number;
   onOpenTab: (tab: "files" | "used-by") => void;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
@@ -208,7 +202,7 @@ export function SheetOverview({
           <PackageOverview
             content={content}
             historical={historical}
-            agentCount={usedByCount}
+            agentCount={row.used_by_agents}
             onOpenFiles={() => onOpenTab("files")}
             onOpenUsage={() => onOpenTab("used-by")}
           />

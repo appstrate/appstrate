@@ -11,7 +11,7 @@
  * switcher's open panel, mounted (`switchOrg` navigates to it).
  */
 
-import { Suspense, type ReactNode } from "react";
+import { Suspense } from "react";
 import { Route } from "react-router-dom";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
@@ -26,9 +26,9 @@ import {
   PackageDetailSkeleton,
   RunDetailSkeleton,
   ScheduleDetailSkeleton,
+  SettingsPageSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
-  SpaceSettingsSkeleton,
   WorkScopeSkeleton,
 } from "../components/loading-skeletons";
 import { lazyPage } from "../lib/lazy-chunk";
@@ -36,7 +36,7 @@ import { PackageIndexPage } from "../pages/package-index";
 import { WorkShell } from "../shells/work-shell";
 import { DashboardRoute, OrgHomeRedirect } from "../pages/home-page";
 import { CHAT_ROUTES, STUDIO_ROOT, STUDIO_ROUTES } from "./access/work";
-import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
+import { layoutRoute, pageRoutes, SHELL_ROUTE_ID, type PageEntry } from "./page-route";
 import { ScopeDashboardRedirect } from "./scope-dashboard-redirect";
 
 // Module pages are lazy-loaded so a disabled module's bundle is never fetched (zero-footprint):
@@ -131,7 +131,7 @@ const list = {
   files: <ListPageSkeleton list="documents" titleKey="common:nav.files" deeds={0} views />,
 };
 
-const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> = {
+const STUDIO: Record<StudioPagePath, PageEntry> = {
   "/o/:org/s/:space/dashboard": { page: <DashboardRoute />, skeleton: <DashboardSkeleton /> },
   "/o/:org/s/:space/agents": { page: <PackageIndexPage type="agent" />, skeleton: list.agents },
   "/o/:org/s/:space/agents/:scope/:name": {
@@ -184,7 +184,7 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
 
 const fields = <SettingsSkeleton />;
 
-const SPACE_SETTINGS: Record<SpaceSettingsPath, { page: ReactNode; skeleton: ReactNode }> = {
+const SPACE_SETTINGS: Record<SpaceSettingsPath, PageEntry> = {
   "/o/:org/s/:space/settings/general": { page: <WorkspaceSettingsGeneralPage />, skeleton: fields },
   "/o/:org/s/:space/settings/members": {
     page: <WorkspaceSettingsMembersPage />,
@@ -213,9 +213,12 @@ const SPACE_SETTINGS: Record<SpaceSettingsPath, { page: ReactNode; skeleton: Rea
   "/o/:org/s/:space/settings/webhooks/:id": { page: <WebhookDetailPage />, skeleton: fields },
 };
 
-const CHAT: Record<keyof typeof CHAT_ROUTES, ReactNode> = {
-  "/o/:org/s/:space/chat": <ChatPanelSkeleton />,
-  "/o/:org/s/:space/chat/:conversationId": <ChatConversationSkeleton />,
+const CHAT: Record<keyof typeof CHAT_ROUTES, PageEntry> = {
+  "/o/:org/s/:space/chat": { page: <ChatModulePage />, skeleton: <ChatPanelSkeleton /> },
+  "/o/:org/s/:space/chat/:conversationId": {
+    page: <ChatModulePage />,
+    skeleton: <ChatConversationSkeleton />,
+  },
 };
 
 /** The table; render inside the organization scope gate (`/o/:org`). */
@@ -227,24 +230,18 @@ export const workRoutes = (
     <Route path={STUDIO_ROOT} element={<SpaceScopeGate pending={<WorkScopeSkeleton />} />}>
       {/* The bare scope opens its dashboard. */}
       <Route index element={<ScopeDashboardRedirect />} />
-      {(Object.keys(CHAT) as (keyof typeof CHAT_ROUTES)[]).map((path) =>
-        pageRoute(path, <ChatModulePage />, CHAT[path]),
-      )}
-      {(Object.keys(STUDIO) as StudioPagePath[]).map((path) =>
-        pageRoute(path, STUDIO[path].page, STUDIO[path].skeleton),
-      )}
+      {pageRoutes(CHAT)}
+      {pageRoutes(STUDIO)}
       {layoutRoute(
         "/o/:org/s/:space/settings",
-        <Suspense fallback={<SpaceSettingsSkeleton />}>
+        <Suspense fallback={<SettingsPageSkeleton />}>
           <SpaceSettingsLayout />
         </Suspense>,
-        <SpaceSettingsSkeleton />,
+        <SettingsPageSkeleton />,
         <Suspense fallback={fields}>
           <SpaceSettingsIndexRedirect />
         </Suspense>,
-        (Object.keys(SPACE_SETTINGS) as SpaceSettingsPath[]).map((path) =>
-          pageRoute(path, SPACE_SETTINGS[path].page, SPACE_SETTINGS[path].skeleton),
-        ),
+        pageRoutes(SPACE_SETTINGS),
       )}
       {/* An unknown page of a space the reader opens: said inside the shell, the sidebar kept. */}
       <Route path={`${STUDIO_ROOT}/*`} element={<NotFoundPage />} />

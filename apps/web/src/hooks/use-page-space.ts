@@ -17,15 +17,7 @@ import { useSheetPackage } from "./sheet-package-context";
 import { useReadSpace } from "./read-space-context";
 import { useSpaces } from "./use-spaces";
 
-/**
- * The space the page's split buttons act in, among `spaces`: those admitting the route and, on a
- * package's page or sheet, holding the package. The page's pick (`pageSpaceStore`), else on a
- * package's page the space it reads in (`useReadSpace`: `usePackageReadSpace`, which takes the
- * same pick first), else the reader's personal space. So a page acts where it reads whenever the
- * reader may act there: every space eligible here holds the package (`space_ids`,
- * `read_space_ids`: placed, or a system package's reachable spaces), hence is one the read can
- * pick.
- */
+/** `pageSpaceId` with the page's read space preferred, so a page acts where it reads when it may. */
 export function usePageSpace() {
   const { t } = useTranslation("common");
   const spanning = useSpansSpaces();

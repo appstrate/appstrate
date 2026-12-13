@@ -30,18 +30,14 @@ import {
   spanningRouteVerdict,
 } from "../lib/space-lists";
 
-/**
- * The verdict on a declared route, read by `RouteGate` and every link: the working space's
- * permissions, except a route spanning spaces: the chat in every mode, a list and its rows in « Tous les espaces »,
- * which open where some space admits them. A route the module does not load stays absent.
- */
+/** The working space's permissions, except a route spanning spaces (`spanningRouteVerdict`). */
 export function useRouteVerdict() {
   const { can, showsStudio, inPersonalSpace } = usePermissions();
   const { features } = useAppConfig();
   const spanning = useSpansSpaces();
   const { data: spaces } = useSpaces();
   return useCallback(
-    /** `across`: judged as « Tous les espaces » whatever the page's scope (a link to `/s/all`). */
+    /** `across`: judged as « Tous les espaces » whatever the page's scope. */
     (path: RoutePath, across = spanning) => {
       const own = routeVerdict(path, can, showsStudio, features, inPersonalSpace);
       return (own !== "absent" && spanningRouteVerdict(path, spaces, across)) || own;
@@ -50,12 +46,7 @@ export function useRouteVerdict() {
   );
 }
 
-/**
- * Whether a link to `target` — a declared route or a concrete address — lands on a page
- * `RouteGate` opens. A Studio address naming a space other than the working one is judged in that
- * space (its grants, its Studio display), as the page opens there; `all` and every other address
- * are the working verdict's. An address outside every declaration is not gated here.
- */
+/** A Studio address naming another space than the working one is judged in that space. */
 export function useCanReach(): (target: string) => boolean {
   const verdict = useRouteVerdict();
   const grants = useRowSpaceGrants();
@@ -81,11 +72,6 @@ export function useCanReach(): (target: string) => boolean {
   );
 }
 
-/**
- * {@link useCanReach} judged where a row's link opens (`linkedSpacePath`): in the row's space from a
- * single-space address, under « Tous les espaces » when the route accepts it. A row of no space is
- * judged as is.
- */
 export function useCanReachInSpace(): (target: string, spaceId: string | undefined) => boolean {
   const canReach = useCanReach();
   const spaceLink = useSpaceLink();
@@ -95,11 +81,6 @@ export function useCanReachInSpace(): (target: string, spaceId: string | undefin
   );
 }
 
-/**
- * The link to `address` (a Studio address) in a row's space, or `undefined` where the page does not
- * open for the reader: judged in the row's space, or in « Tous les espaces » where some space
- * admits it (a resource page stays under `all`).
- */
 export function useReachableSpaceLink(): (
   address: string,
   spaceId: string | undefined,
@@ -115,10 +96,7 @@ export function useReachableSpaceLink(): (
   );
 }
 
-/**
- * Whether the reader reaches the Studio: in the space the page acts in, or, in « Tous les espaces »
- * and from the Organization shell (no space), in some space.
- */
+/** In the page's space, or in some space under « Tous les espaces » and outside the Work shell. */
 export function useStudioReach(): boolean {
   const { showsStudio } = usePermissions();
   const spanning = useSpansSpaces();
@@ -130,18 +108,7 @@ export function useStudioReach(): boolean {
   );
 }
 
-/** Whether the reach verdicts are answers yet: until the permission set loads every one reads as refused. */
-export function useReachReady(): boolean {
-  return usePermissions().ready;
-}
-
-/**
- * Where an organization's home (`/o/<org>`) sends the reader (`homeOf`): the chat where it opens,
- * for a role with the Studio only where it may also write there (a read-only chat only rereads
- * past sessions), judged across the acting spaces once their listing answers; else the Studio's
- * dashboard; else a refusal, or `pending` while the grants are unknown. Both open in the reader's
- * last scope while it still opens (`useStudioScope`). `to` is the address of `chat` and `studio`.
- */
+/** The chat where it opens (with the Studio, only where it may write), else the dashboard. */
 export function useHome(): { kind: Home; to: string | null } {
   const { ready } = usePermissions();
   const { data: spaces, isPending } = useSpaces();
@@ -159,13 +126,7 @@ export function useHome(): { kind: Home; to: string | null } {
   return { kind, to: kind === "chat" ? toChat : kind === "studio" ? toStudio : null };
 }
 
-/**
- * A Studio page for a page whose address names no organization (the Account shell), by the home's
- * rule (`RootRedirect`, `useHome`): the organization the reader opened last, else their first, in
- * its last scope while it still opens (`rememberedStudioScope`).
- * `null` until that organization's space listing answers, and where the page does not open for
- * the reader there (`opensInScope`).
- */
+/** For the Account shell: the organization opened last, in its last scope; `null` until known. */
 export function useLastOrgStudioPath(rest: StudioRest): string | null {
   const { orgs } = useOrg();
   const viewer = useViewer();

@@ -100,11 +100,7 @@ async function resolveRequestFile(c: Context<AppEnv>, door: "read" | "lifecycle"
   return resolveFileById(c, getSpaceScope(c).orgId, await requestFileAccess(c), door);
 }
 
-/**
- * One file's metadata under `access`: `GET /api/files/{id}` (the request's reach) and
- * `GET /api/orgs/{orgId}/files/{id}` (one grant per space reading files). Mints the signed
- * `preview_url`.
- */
+/** One file's metadata under `access` (both `GET …/files/{id}`), with a signed `preview_url`. */
 export async function respondFile(c: Context<AppEnv>, orgId: string, access: FileAccess) {
   const resolved = await resolveFileById(c, orgId, access, "read");
   return c.json(toFileDto(resolved.row, getActor(c), resolved.capabilities, { mintPreview: true }));

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A Découvrir card's footer control, the same whatever scope the reader last worked in (the
-// catalogue is an organization page): « Gérer l'accès… », which decides every space at once, with
+// A Découvrir card's footer control: « Gérer l'accès… », which decides every space at once, with
 // a check when the package runs in at least one space the reader sees; the check alone for a reader
 // the dialog is not open to; nothing when neither.
 

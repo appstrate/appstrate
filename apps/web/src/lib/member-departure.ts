@@ -21,10 +21,7 @@ export function departureFixSection(
   return item.cause === "actor_left_org" ? "identity" : "connections";
 }
 
-/**
- * Where the admin fixes an item: its schedule's settings, opened in the schedule's own space.
- * `scope` is the page's (the organization's slug, the space it stands in).
- */
+/** Its schedule's settings, opened in the schedule's own space. */
 export function departureFixHref(
   item: Pick<DepartureImpactItem, "id" | "cause" | "lost_integrations" | "space">,
   scope: StudioScope,

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The shape of a route's access declaration, shared by the four levels' tables. Pure data: the
- * API's `spa-route-access` test imports the tables, so nothing here may reach React.
- */
+// Pure data: the API's `spa-route-access` test imports the access tables, so nothing here may reach React.
 
 import type { CorePermission } from "@appstrate/core/permissions";
 import type { StudioRest } from "../../lib/addresses";
@@ -18,10 +15,7 @@ export type RouteAccess = {
   readonly anyFeature?: readonly string[];
   /** Absent in a personal space: the server refuses its writes there (409 `personal_space_*`). */
   readonly teamSpaceOnly?: true;
-  /**
-   * Under « Tous les espaces » the route reads every space (the chat: sessions acting across
-   * spaces): it opens where some space admits it; in a space, that space decides.
-   */
+  /** Under « Tous les espaces » it opens where some space admits it; in a space, that space decides. */
   readonly spansSpaces?: true;
 } & (
   | {
@@ -35,15 +29,11 @@ export type RouteAccess = {
     }
 );
 
-/** The scopes a Studio route accepts in its `:space` segment. */
 export type StudioScopeKind = "all" | "space";
 
 export type StudioRouteAccess = RouteAccess & {
   readonly scopes: readonly StudioScopeKind[];
-  /**
-   * A resource of one space (a run, a schedule, a file, a notification): switching to another
-   * space lands on this page of the new scope instead (spec §7).
-   */
+  /** A resource of one space: switching space lands on this page of the new scope instead. */
   readonly switchTo?: StudioRest;
 };
 

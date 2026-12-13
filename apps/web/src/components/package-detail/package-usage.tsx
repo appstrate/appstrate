@@ -13,13 +13,18 @@ import { ListToolbar } from "../list-toolbar";
 import { EmptyState, NoMatchState } from "../page-states";
 
 /**
- * The agents depending on a package (`agentIds`, every one of the organization's, the package
- * detail's `agents`), as listed where the reader stands: the working space's, or in « Tous les
- * espaces » every reached space's, each naming its space and opening there. Those the reader
- * cannot open (an agent active in no space they reach) are not listed, and the list says how many:
- * the dependents none of whose rows is listed, counted once each.
+ * The agents depending on a package (`agentIds`: its dependents, the package detail's `agents`), as
+ * listed where the reader stands: the working space's, or in « Tous les espaces » every reached
+ * space's, each naming its space and opening there. The list says how many of the organization's
+ * `agentCount` agents declaring it (the library's `used_by_agents`) it does not show.
  */
-export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
+export function PackageUsage({
+  agentIds,
+  agentCount,
+}: {
+  agentIds: readonly string[];
+  agentCount: number;
+}) {
   const { t } = useTranslation("agents");
   const spanning = useSpansSpaces();
   const { data: agents, isLoading, error } = useAgentsAmong(agentIds, spanning);
@@ -27,7 +32,7 @@ export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
   const columns = usePackageColumns("agent", spanning);
   const items: CardItem[] = (agents ?? []).map((agent) => agentCardItem(agent));
   const listed = new Set((agents ?? []).map((agent) => agent.id));
-  const unlisted = agents ? agentIds.filter((id) => !listed.has(id)).length : 0;
+  const unlisted = agents ? Math.max(0, agentCount - listed.size) : 0;
   const unlistedNote = t("packages.usageUnlisted", { count: unlisted });
   return (
     <>

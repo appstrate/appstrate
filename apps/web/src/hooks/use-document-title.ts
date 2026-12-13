@@ -13,10 +13,7 @@ export function documentTitle(trail: readonly BreadcrumbEntry[]): string {
   return current ? `${current.label} · ${APP_NAME}` : APP_NAME;
 }
 
-/**
- * Fed by the trail the shared header draws (`ShellBreadcrumb`), on all four levels: no page names
- * its own tab, it publishes its trail. An empty trail names the app alone.
- */
+/** Fed by the trail the shared header draws: no page names its own tab. */
 export function useDocumentTitle(trail: readonly BreadcrumbEntry[]) {
   const title = documentTitle(trail);
   useEffect(() => {

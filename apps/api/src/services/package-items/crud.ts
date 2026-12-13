@@ -108,19 +108,12 @@ async function findDependentPackages(
 }
 
 /**
- * `used_by_agents` for every package of the org, computed in SQL: how many distinct agents declare
- * it, whichever dependency map names it (an agent naming it in two maps counts once).
- *
- * One row per declared dependency edge of an agent (a short package id string) instead of one full
- * `draft_manifest` jsonb per org package — the counting loop only ever needed the KEYS of the
- * dependency maps. An agent never counts towards itself. Deletion is refused on a wider predicate,
- * any package declaring the target ({@link findDependentPackages}).
- *
- * A malformed manifest (invalid scoped name, non-string version range) does not
- * fail the catalog read: such a key is counted under an id no package can have,
- * so it matches nothing.
+ * `used_by_agents` for every package of the org: how many distinct agents declare it, in any
+ * dependency map, never counting itself. Reads one row per dependency KEY, not whole manifests.
+ * Deletion is refused on a wider predicate, any package declaring the target
+ * ({@link findDependentPackages}). A malformed key is counted under an id no package has.
  */
-export async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
+export async function countDependentAgents(orgId: string): Promise<Map<string, number>> {
   const branches = DEPENDENCY_MAPS.map((map) =>
     db
       .select({
@@ -334,7 +327,7 @@ export async function listOrgItems(
 
   // The catalog page and the usage counts are independent reads over the same
   // tenant — issued concurrently rather than one after the other.
-  const [data, countMap] = await Promise.all([dataQuery, countDependencyEdges(orgId)]);
+  const [data, countMap] = await Promise.all([dataQuery, countDependentAgents(orgId)]);
 
   return data.map((row) => {
     const m = parseDraftManifest(row.draftManifest);

@@ -47,15 +47,14 @@ export interface SessionSummary {
  */
 export const SESSIONS_QUERY_KEY = ["chat", "sessions"] as const;
 
-/** Every conversation list of organization `orgId`, whatever its filter: the prefix its writes reach. */
+/** Every conversation list of organization `orgId`, whatever its filter. */
 export function orgSessionsQueryKey(orgId: string | undefined): readonly unknown[] {
   return [...SESSIONS_QUERY_KEY, orgId];
 }
 
 /**
- * The conversation list of ONE organization under ONE space filter (`null`: « Tous les espaces »,
- * every conversation). Both belong in the key: a key without either would serve another
- * organization's or another filter's list from cache.
+ * The conversation list of ONE organization under ONE space filter (`null`: every conversation).
+ * Both belong in the key, or the cache would serve another organization's or filter's list.
  */
 export function sessionsQueryKey(
   orgId: string | undefined,
@@ -169,8 +168,7 @@ export function startTurnRow(
 /**
  * Reflect a deleted conversation in every cached list of its organization, whatever its space
  * filter or title search. Cancels the in-flight reads first so a stale (pre-delete) response
- * cannot land afterwards and resurrect the row; the server is already updated and the periodic
- * poll reconciles later drift.
+ * cannot resurrect the row; the periodic poll reconciles later drift.
  */
 export async function dropSessionFromLists(
   queryClient: QueryClient,

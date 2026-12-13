@@ -10,16 +10,16 @@ import { Route } from "react-router-dom";
 import { RouteGate } from "../components/route-gate";
 import type { RoutePath } from "../lib/route-access";
 
-/**
- * The id of the route each level's table mounts its shell on, one per level: what the shell
- * coherence test (`routes/test/shell-coherence.test.tsx`) reads to tell which shell draws a page.
- */
+/** The id of the route each level's table mounts its shell on, read by `shell-coherence.test.tsx`. */
 export const SHELL_ROUTE_ID = {
   instance: "shell:instance",
   account: "shell:account",
   organization: "shell:organization",
   work: "shell:work",
 } as const;
+
+/** A page and the skeleton its route draws while its permissions or its chunk load. */
+export type PageEntry = { page: ReactNode; skeleton: ReactNode };
 
 export function pageRoute(path: RoutePath, page: ReactNode, skeleton: ReactNode) {
   return (
@@ -32,6 +32,13 @@ export function pageRoute(path: RoutePath, page: ReactNode, skeleton: ReactNode)
         </RouteGate>
       }
     />
+  );
+}
+
+/** One `pageRoute` per entry of a level's table. */
+export function pageRoutes<P extends RoutePath>(table: Record<P, PageEntry>) {
+  return (Object.keys(table) as P[]).map((path) =>
+    pageRoute(path, table[path].page, table[path].skeleton),
   );
 }
 

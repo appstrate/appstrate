@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Account shell, layout of the Account table (`routes/account.tsx`, `/account/…`): what
- * concerns the person only (general, appearance, security, their connections in every
- * organization, devices), outside any organization. Its rail is about the person: « Retour » to
- * the last Work address of the last organization the reader worked in (else `/`), their tile and
- * name, then the account's sections. Its header is the shared `ShellHeader`.
+ * The Account shell (`/account/…`). Its rail: « Retour » to the last Work address of the last
+ * organization the reader worked in (else `/`), the person's tile and name, the sections.
  */
 import { useStore } from "zustand";
 import { useLocation } from "react-router-dom";
@@ -51,7 +48,6 @@ export function AccountShell() {
 
   return (
     <RailLayout
-      // The rail is about the person, drawn as the account menu draws them.
       identity={{
         tile: { seed: viewer?.id ?? "", label: viewer?.name ?? "", icon: null, color: null },
         name: viewer?.name ?? "",

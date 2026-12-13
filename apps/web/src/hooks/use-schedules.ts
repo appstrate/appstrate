@@ -41,7 +41,6 @@ export function useAllSchedules({ spanning = false, enabled = true } = {}) {
   });
 }
 
-/** `spaceId`'s list, or every space's of `acrossOrgId`; `packageId` narrows it to one agent. */
 export async function fetchSchedules(
   acrossOrgId: string | null,
   packageId?: string,
@@ -115,7 +114,6 @@ export function warnSchedulesDisabled(qc: ReturnType<typeof useQueryClient>, cou
   invalidateSchedules(qc);
 }
 
-/** Creates a schedule of `packageId` in the page's space (the one its dialog was opened in). */
 export function useCreateSchedule(packageId: string) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
@@ -142,7 +140,6 @@ export function useUpdateSchedule() {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
-    // In the schedule's own space: under « Tous les espaces » the address names none.
     mutationFn: async ({
       id,
       etag,

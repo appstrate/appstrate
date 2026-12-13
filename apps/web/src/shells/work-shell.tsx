@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Work shell, layout of the Work table (`routes/work.tsx`, `/o/:org/s/:space/…`): the ONE
- * layout of both products (Studio and the chat), so switching product does not remount the shared
- * shell (realtime stream, sidebar queries). Its left column is the sidebar (`AppSidebar`); its
- * header is the shared `ShellHeader`, led by the sidebar's opener. The realtime sync covers the
- * chat too: a chat turn runs agents.
+ * The Work shell (`/o/:org/s/:space/…`): the ONE layout of the Studio and the chat, so switching
+ * product does not remount the realtime stream or the sidebar's queries (a chat turn runs agents).
  */
 
 import { useLocation } from "react-router-dom";
@@ -42,8 +39,7 @@ export function WorkShell() {
   // chat's navigation, the only one the reader has.
   const navProduct = product === "chat" || (home.kind === "chat" && !studio) ? "chat" : "studio";
   const sidebar = navProduct === "chat" ? chatSidebar : studioSidebar;
-  // The sidebar is resizable on desktop in both products (`SidebarResizeHandle`), at the width the
-  // Account and Organization rails share (`RailLayout`); a phone's drawer sets its own over this one.
+  // One width with the Account and Organization rails; a phone's drawer sets its own over it.
   const sidebarWidth = useSidebarWidthStore((state) => state.width);
   const resizing = useSidebarWidthStore((state) => state.dragging);
   useWorkScope();

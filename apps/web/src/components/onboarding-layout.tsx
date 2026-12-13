@@ -64,19 +64,15 @@ function useOnboardingSteps(): readonly OnboardingStepKey[] {
 export function useOnboardingNav(current: OnboardingStepKey) {
   const steps = useOnboardingSteps();
   const org = useOrgSlug();
-  const idx = steps.indexOf(current);
   return useMemo(() => {
     const here = onboardingNeighbours(steps, current, org);
     return {
-      steps,
-      index: idx,
-      total: steps.length,
       nextRoute: here.next,
       prevRoute: here.prev,
       /** The step after this one in `slug`'s onboarding: the create step has no organization in its own address yet. */
       nextRouteIn: (slug: string) => onboardingNeighbours(steps, current, slug).next,
     };
-  }, [steps, current, org, idx]);
+  }, [steps, current, org]);
 }
 
 /**
@@ -150,7 +146,8 @@ export function OnboardingLayout({
   nav = true,
 }: OnboardingLayoutProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const { steps, index: currentIndex, total: totalSteps } = useOnboardingNav(step);
+  const steps = useOnboardingSteps();
+  const currentIndex = steps.indexOf(step);
   // The create step names « Nouvelle organisation »; a later one, the onboarding then the step.
   useBreadcrumb(
     step === "create"
@@ -176,7 +173,7 @@ export function OnboardingLayout({
           ))}
         </div>
         <div className="text-muted-foreground mb-6 text-sm">
-          {t("onboarding.stepLabel", { current: currentIndex + 1, total: totalSteps })}
+          {t("onboarding.stepLabel", { current: currentIndex + 1, total: steps.length })}
         </div>
       </div>
 

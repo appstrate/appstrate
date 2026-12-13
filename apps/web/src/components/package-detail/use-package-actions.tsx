@@ -32,14 +32,14 @@ type PackageActionsDetail = Pick<
   "source" | "display_name" | "home_writable" | "home_deletable" | "read_space_ids" | "space_ids"
 > &
   Partial<Pick<AgentDetail, "version_count">> &
-  Partial<Pick<OrgPackageItemDetail, "name">>;
+  Partial<Pick<OrgPackageItemDetail, "name" | "agents">>;
 
 export interface PackageActionsProps {
   packageId: string;
   type: PackageType;
   /** `undefined` while the detail is loading, which every gate reads as "no". */
   detail: PackageActionsDetail | undefined;
-  /** The package's organization library entry: its access, and the dependents counted org-wide. */
+  /** The package's organization library entry: its access. */
   row: LibraryPackageItem | undefined;
   isHistoricalVersion: boolean;
   downloadVersion?: string;
@@ -107,9 +107,9 @@ export function usePackageActions({
   const inFlight = useAgentRunsInFlightAcross(packageId, { enabled: type === "agent" });
   const runsHold = type === "agent" && !inFlight.isError && inFlight.total !== 0;
   const runsInFlight = runsHold && inFlight.total !== undefined;
-  // Counted over every space of the organization: the server refuses the deletion (409 `in_use`)
-  // while another package declares it, whatever the reader sees.
-  const usedBy = row?.used_by_agents ?? 0;
+  // The server refuses the deletion (409 `in_use`) while any package of the organization declares
+  // it, whatever the reader sees: the detail's `agents` lists exactly those.
+  const dependents = detail?.agents?.length ?? 0;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(useInAgent, (spaceId) =>
@@ -180,10 +180,10 @@ export function usePackageActions({
       icon: Trash2,
       label: t("btn.delete"),
       destructive: true,
-      disabled: runsHold || usedBy > 0,
+      disabled: runsHold || dependents > 0,
       reason:
-        usedBy > 0
-          ? t("packages.deleteInUse", { ns: "settings", count: usedBy })
+        dependents > 0
+          ? t("packages.deleteInUse", { ns: "settings", count: dependents })
           : runsInFlight
             ? t("apiError.agent_in_use", { ns: "common" })
             : undefined,

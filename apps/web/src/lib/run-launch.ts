@@ -27,12 +27,7 @@ export interface RunLaunch {
   dependencyOverrides?: Record<string, string>;
 }
 
-/**
- * The request launching `launch` of `packageId` in `spaceId` (`POST /api/agents/{scope}/{name}/run`):
- * it names that space itself, so the launch never depends on the address it leaves from. Without
- * one it names none and takes the address's space (`applyScopingHeaders`): none under « Tous les
- * espaces » and on a package sheet, where the server refuses it.
- */
+/** It names `spaceId` itself, so the launch never depends on the address it leaves from. */
 export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: string | null) {
   const {
     input,

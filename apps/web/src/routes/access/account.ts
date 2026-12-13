@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The Account shell's routes: what concerns the person only, outside any organization. Pure data
- * (see `./types.ts`).
- */
+/** The Account shell's routes: what concerns the person only, outside any organization. */
 
 import { OWN_ACCOUNT, type RouteAccess } from "./types";
 

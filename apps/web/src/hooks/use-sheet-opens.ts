@@ -6,11 +6,7 @@ import { useCanReach } from "./use-can-reach";
 import { useCatalogueLibrary } from "./use-library";
 import { usePackageAddress, useSheetPath } from "./use-scope";
 
-/**
- * What every link to a package's sheet asks (`sheetOpens`): whether the sheet opens for the reader.
- * `settled` is false until the library answers, so a caller that says why a sheet is closed
- * waits for it instead of flashing the refusal.
- */
+/** `settled` is false until the library answers, so a caller explaining a closed sheet waits. */
 export function useSheetOpens(): { opens: (packageId: string) => boolean; settled: boolean } {
   const canReach = useCanReach();
   const sheet = useSheetPath();
@@ -29,10 +25,7 @@ export function useSheetOpens(): { opens: (packageId: string) => boolean; settle
   return { opens, settled: isSuccess };
 }
 
-/**
- * Where a link to a package leads: its Studio page (`usePackageAddress`), or `null` where that
- * page does not open for the reader (`useCanReach`): the caller then draws no link.
- */
+/** `null` where the page does not open for the reader: the caller then draws no link. */
 export function usePackagePagePath(): (type: string, packageId: string) => string | null {
   const address = usePackageAddress();
   const canReach = useCanReach();

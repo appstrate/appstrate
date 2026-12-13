@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The catalogue's addresses: `/o/:org/catalogue/:type`, the kind, and the view in the
- * query. Links open on Découvrir; a package opens on its sheet (`sheetRest`), not here.
- */
+/** The catalogue's addresses: `/o/:org/catalogue/:type`, the view in the query. */
 
 import type { PackageType } from "@appstrate/core/validation";
 import { orgPath } from "./addresses";
@@ -20,11 +17,7 @@ export function isCatalogueKind(value: string): value is PackageType {
   return (CATALOGUE_KINDS as readonly string[]).includes(value);
 }
 
-/**
- * The catalogue kind an Organization address belongs to (`rest`, what follows `/o/<org>/`): a
- * kind's list, or a package's sheet, which belongs to its type's list (`typeOf` reads the type from
- * the library, the sheet's address naming none). `undefined` elsewhere.
- */
+/** A package's sheet belongs to its type's list (`typeOf` reads it from the library). */
 export function catalogueKindAt(
   rest: string,
   typeOf: (packageId: string) => PackageType | undefined,
@@ -56,12 +49,10 @@ export function catalogueViewOf(search: string): CatalogueView | null {
   return values.length === 1 && values[0] === "spaces" ? "spaces" : null;
 }
 
-/** A kind's list, on Découvrir. */
 export function catalogueHref(org: string, type: PackageType): string {
   return orgPath(org, `catalogue/${type}`);
 }
 
-/** A kind's address, keeping the current query (the view, the filters) and hash. */
 export function catalogueKindAddress(
   org: string,
   type: PackageType,
@@ -70,11 +61,7 @@ export function catalogueKindAddress(
   return `${catalogueHref(org, type)}${from.search}${from.hash}`;
 }
 
-/**
- * The list of a kind in a view, as the rail and the view switch link to it: search
- * and filters stay, except the state filter, which only the per-space table has,
- * when the view changes.
- */
+/** Search and filters stay, except the state filter, which only the per-space table has. */
 export function catalogueListAddress(
   org: string,
   type: PackageType,

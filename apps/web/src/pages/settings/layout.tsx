@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the settings surfaces share, whichever shell draws them: the rail's groups (one titled
- * group per section), the pane under an entry (its heading, status pills and actions in the
- * shared header's lead row, its tabs in the header's tab row, its trail, the keyed content), and
- * a scope's index. Three shells draw them: the Organization shell (`organization` and `me`
- * scopes), the Account shell (`account`), and the Work shell for the space's settings
- * (`workspace`, whose entries are the Studio sidebar's group, so no rail: `space-layout.tsx`).
- *
- * On a phone the rail is not drawn, and it is a page instead: a scope's index lists the sections
- * (the list-detail pattern iOS and Material collapse a split view into), and every page leads back
- * to it from the header's way back.
+ * What the settings surfaces share, whichever shell draws them (Organization: `organization` and
+ * `me`; Account; Work for `workspace`, railless, `space-layout.tsx`): the rail's groups, the pane
+ * under an entry, and a scope's index. On a phone the rail is a page instead: a scope's index
+ * lists the sections (list-detail), and every page leads back to it.
  */
 import { useState, type ComponentType, type ReactNode } from "react";
 import { useStore } from "zustand";
@@ -30,7 +24,6 @@ import {
   SettingsSkeleton,
   UnderlineTabsSkeleton,
 } from "../../components/loading-skeletons";
-import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
 import {
   breadcrumbStore,
@@ -52,7 +45,7 @@ import {
   type SettingsNavSection,
 } from "./navigation";
 import { useSettingsSections } from "./use-settings-sections";
-import { useSectionListIsPage, useSettingsAddress } from "./use-settings-shell";
+import { useRailReady, useSectionListIsPage, useSettingsAddress } from "./use-settings-shell";
 
 export interface RailGroupsContext {
   ready: boolean;
@@ -110,10 +103,7 @@ export function RailGroups({
   );
 }
 
-/**
- * A scope's index on a phone: the rail's groups are the page, under a trail naming the list. The
- * application's version, which the rail carries, closes it.
- */
+/** A scope's index on a phone: the rail's groups are the page, closed by the app's version. */
 export function SectionListPage({ title, children }: { title: string; children: ReactNode }) {
   useBreadcrumb([{ label: title }]);
   return (
@@ -133,10 +123,9 @@ function SectionTrail({ entries }: { entries: BreadcrumbEntry[] }) {
 }
 
 /**
- * The page under a settings entry: its heading, status pills and actions in the header's lead
- * row, its tabs in the header's tab row, its trail, and the keyed outlet. An address the rail
- * lists no entry for (an entry the caller does not reach) draws the outlet alone, whose own gate
- * says why. `wide` takes the column's whole width; else a settings column.
+ * The page under a settings entry: heading, pills and actions in the header, its tabs, its trail,
+ * and the keyed outlet. An address the rail lists no entry for draws the outlet alone, whose own
+ * gate says why.
  */
 export function SettingsPane({
   scopes,
@@ -175,7 +164,6 @@ export function SettingsPane({
 
   return (
     <>
-      {/* The entry's trail; a page under it (a webhook) publishes its own. */}
       {sectionKey && <SectionTrail entries={[...root, { label: t(sectionKey) }]} />}
       {/* Until the permissions land no entry is reachable, so none is active yet: the heading's
           place is held, and the tab row's on an entry with tabs, rather than pushed in later. */}
@@ -207,7 +195,6 @@ export function SettingsPane({
         </>
       )}
       {activeItem?.tabs && (
-        // Each tab is an address: the URL is the selection, the router the switch.
         <Tabs value={activeTab?.to ?? null}>
           <HeaderTabBar
             tabs={activeItem.tabs.map((tab) => ({
@@ -231,19 +218,14 @@ export function SettingsPane({
   );
 }
 
-/**
- * A scope's index (`/o/<org>/settings`, `/o/<org>/me`, `/account`) lands on the first entry the
- * rail lists for this caller in that scope, from `md` up; on a phone it stays, and the shell draws
- * the list of sections.
- */
+/** A scope's index lands on the first entry the rail lists for this caller, from `md` up. */
 export function SettingsIndexRedirect({ scope }: { scope: SettingsScope }) {
   const sections = useSettingsSections([scope]);
-  const { ready } = usePermissions();
+  const ready = useRailReady([scope]);
   const { scope: address } = useSettingsAddress();
   const listIsPage = useSectionListIsPage();
   // On a phone the index IS the list of sections, which the shell draws.
   if (listIsPage) return null;
-  // Until the permissions load every entry reads as refused (the Account shell's are open).
-  if (!ready && scope !== "account") return <SettingsSkeleton />;
+  if (!ready) return <SettingsSkeleton />;
   return <Navigate to={firstSettingsPath(sections, scope, address)} replace />;
 }

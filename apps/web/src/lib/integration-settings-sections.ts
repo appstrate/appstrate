@@ -8,10 +8,7 @@ import {
   type IntegrationDefinitionRailSection,
 } from "./settings-section-href";
 
-/**
- * The Configuration section the rail opens: the one asked for by name where it is drawn (the tool
- * review only for an integration listing tools to review), else the Authentification.
- */
+/** The tool review only for an integration listing tools to review, else the Authentification. */
 export function resolveIntegrationConfigurationSection(
   requested: string | null,
   { reviewsTools }: { reviewsTools: boolean },
@@ -21,10 +18,7 @@ export function resolveIntegrationConfigurationSection(
   return "authentication";
 }
 
-/**
- * The Définition section the sheet's rail opens: an editor section for whoever edits the draft,
- * else what the integration is (`functioning`); the tool catalogue for every reader.
- */
+/** An editor section for whoever edits the draft, else `functioning`; the tool catalogue for all. */
 export function resolveIntegrationDefinitionSection(
   requested: string | null,
   { hasDefinition }: { hasDefinition: boolean },

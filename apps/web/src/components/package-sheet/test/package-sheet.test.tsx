@@ -369,8 +369,13 @@ describe("the sheet's actions", () => {
     expect(disabled(html, "delete")).toBe(false);
   });
 
-  it("hold deleting back, saying why, while an agent of the organization declares the package", () => {
-    const html = menu(skillRow({ used_by_agents: 2 }), skillDetail());
+  it("hold deleting back, saying why, while any package of the organization declares it", () => {
+    // A skill declaring it counts, as it does for the server's 409: no agent does here.
+    const dependents = [
+      { id: "@acme/wrapper-skill", display_name: "Wrapper" },
+      { id: "@acme/other-skill", display_name: "Other" },
+    ];
+    const html = menu(skillRow({ used_by_agents: 0 }), skillDetail({ agents: dependents }));
     expect(disabled(html, "delete")).toBe(true);
     expect(entryOf(html, "delete")).toContain(
       i18n.getFixedT("fr", "settings")("packages.deleteInUse", { count: 2 }),

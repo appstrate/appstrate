@@ -36,15 +36,11 @@ import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { ModelSizing } from "./model-fit.ts";
 
 /**
- * The organization pages the chat points an administrator or a member to: a page of the
- * organization's settings (the core grammar, `@appstrate/core/dashboard-addresses`), or the
- * reader's own models. Named only inside `ChatOrgHref`, whose callers pass a literal
- * (`knip.config.ts` on `@typeContract`).
+ * The organization pages the chat points a reader to: a settings page, or their own models.
  * @typeContract
  */
 export type ChatOrgRest = `settings/${OrgSettingsSection}` | "me/models";
 
-/** The address of one of them (`ChatHost.orgHref`). */
 export type ChatOrgHref = (rest: ChatOrgRest) => string;
 
 export type GetHeaders = () => Record<string, string>;
@@ -118,11 +114,8 @@ export function jsonInit(method: string, body: unknown): RequestInit {
 /**
  * Selecting a conversation = changing the host URL (the single source of truth).
  * The list (`thread-list.tsx`) calls this on click; the host navigates and the
- * keyed `<Conversation>` remounts on the new id. `null` means "new conversation" (the host's
- * chat address with no conversation). Carried through context so module-chat never imports a
- * router.
- *
- * A conversation opens in place, in the scope the list shows.
+ * keyed `<Conversation>` remounts on the new id. `null` means "new conversation". Carried
+ * through context so module-chat never imports a router.
  */
 export type SelectConversation = (id: string | null) => void;
 
@@ -268,19 +261,17 @@ export interface ChatHost {
   /** Names spaces. */
   renderSpaces: RenderSpaces;
   /**
-   * The address of a run's page, opened in the space its call named (`spaceId`; the host's own
-   * scope when unknown). The host owns the address grammar: the module names the run and never
-   * builds a path. `undefined` when the host would not open it for this reader: the chat then
-   * shows no link.
+   * A run's page in the space its call named (`spaceId`; the host's scope when unknown). The host
+   * owns the address grammar. `undefined` when the host would not open it for this reader: no link.
    */
   runHref: (packageId: string, runId: string, spaceId: string | undefined) => string | undefined;
-  /** The address of a package's page, in the space of the call that created it; `undefined` as {@link runHref}. */
+  /** A package's page, in the space of the call that created it; `undefined` as {@link runHref}. */
   packageHref: (
     type: PackageType,
     packageId: string,
     spaceId: string | undefined,
   ) => string | undefined;
-  /** The address of a page of the organization (an administrator's fix). */
+  /** A page of the organization (an administrator's fix). */
   orgHref: ChatOrgHref;
   /**
    * A hook returning a space's plain name by id (`undefined` for one the caller does not reach),

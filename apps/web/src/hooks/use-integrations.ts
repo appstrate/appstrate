@@ -362,7 +362,6 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
       invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
     ]);
   const org = level === "organization";
-  // A space's policy is written in the page's space.
   const header = scopeHeader({ spaceId: useCurrentSpaceId() });
   const space = { packageId };
   const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
@@ -461,7 +460,6 @@ export function useToolSnapshotRefresh(packageId: string) {
     meta: { errorHandledByCaller: true },
     onSuccess: () => invalidateIntegrationQueries(qc),
   });
-  // In the page's space: under « Tous les espaces », the one the integration's page reads in.
   const spaceId = useCurrentSpaceId();
   const request = (connectionId?: string) => ({
     params: { path: { packageId }, header: scopeHeader({ spaceId }) },
@@ -860,7 +858,6 @@ export function useAgentsConsumingIntegration(packageId: string | undefined, spa
 type IntegrationSettingsBody =
   paths["/api/integrations/{packageId}/settings"]["patch"]["requestBody"]["content"]["application/json"];
 
-/** Writes the page's space's settings of an integration. */
 export function useUpdateIntegrationSettings() {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();
@@ -1010,10 +1007,9 @@ export function useRenameIntegrationConnection() {
 }
 
 /**
- * Share a connection into a space (idempotent) or withdraw it, through a space's door
- * (`packageId` set: `doorSpaceId`, the page's space when omitted) or the account's. The mutation
- * stays pending until the refetched sharing lands, so the share editor never re-enables on stale
- * state. Withdrawing disables other actors' schedules naming the connection.
+ * Share a connection into a space (idempotent) or withdraw it, through a space's door or the
+ * account's. Pending until the refetched sharing lands, so the share editor never re-enables on
+ * stale state. Withdrawing disables other actors' schedules naming the connection.
  */
 export function useConnectionShare(
   op: "share" | "unshare",
@@ -1057,8 +1053,7 @@ export function useConnectionAudience(
   enabled: boolean,
 ) {
   const header = scopeHeader(door);
-  // The account's door names no organization in its route: the persona, when the page previews
-  // the connection's organization, rides in its init (key) like on the account list.
+  // The account's route names no organization: the persona rides in the init (key).
   const persona = personaInit(door.orgId, useViewAsHeaderFor(door.orgId));
   // One query per door: literal paths keep the client typed.
   const viaSpace = $api.useQuery(
@@ -1076,10 +1071,7 @@ export function useConnectionAudience(
   return door.packageId ? viaSpace : viaAccount;
 }
 
-/**
- * Replaces a connection's whole access through a space's door (`packageId` set: `doorSpaceId`, the
- * page's space when omitted) or the account's.
- */
+/** Replaces a connection's whole access through a space's door or the account's. */
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
   const qc = useQueryClient();
   const pageSpaceId = useCurrentSpaceId();

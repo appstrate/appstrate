@@ -29,9 +29,8 @@ export async function requestFileAccess(c: Context<AppEnv>): Promise<FileAccess>
 }
 
 /**
- * The {@link FileAccess} of a request under `grants` it already resolved (a read across the
- * spaces of `orgId`): those grants, and the issuing chat conversation under the same rule as
- * {@link requestFileAccess}, so both doors to one file read a conversation's own uploads alike.
+ * The {@link FileAccess} of a request under `grants` it already resolved, with the issuing chat
+ * conversation under the same rule as {@link requestFileAccess}.
  */
 export function fileAccessWithGrants(
   c: Context<AppEnv>,

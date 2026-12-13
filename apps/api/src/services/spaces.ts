@@ -137,12 +137,8 @@ export async function updateSpace(
   judged: Pick<SpaceRow, "visibility" | "defaultRole" | "ownerUserId" | "isDefault">,
 ) {
   const changesAccess = params.visibility !== undefined || params.defaultRole !== undefined;
-  // A personal space has no field to write (RBAC spec §3.6): it is `private` with one member by
-  // construction, so no visibility to choose and no implicit member to give a default role to; it
-  // is drawn as its owner, so no icon or colour; its one member decides alone what they call, so
-  // no credential proxy to close; it serves no end-user, so no redirect domain; and it is labelled
-  // by the reader's own words, so its stored name is fixed. An empty body writes nothing and
-  // stays a 200, as on any space. The access rules are DB CHECKs too, but a named 4xx beats a 23514.
+  // A personal space has no field to write (RBAC spec §3.6); the error message says why. An empty
+  // body still answers 200. The access rules are DB CHECKs too, but a named 4xx beats a 23514.
   if (judged.ownerUserId !== null && Object.values(params).some((value) => value !== undefined)) {
     throw conflict(
       "personal_space_immutable",
@@ -523,8 +519,7 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
- * The team space takes `name` in the same write: a personal space's stored name is never shown
- * (each reader sees their own words for it), so it is no name to keep.
+ * The team space takes `name` in the same write: a personal space's stored name is never shown.
  *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
  * space's own, as in any team space. The organization's admin pins and defaults it sets none of

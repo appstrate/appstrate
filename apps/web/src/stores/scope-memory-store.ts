@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the app remembers about where the reader works, and never a source of what an address
- * shows (spec §5.3): the address names the organization and the Work shell's space.
+ * What the app remembers about where the reader works, never a source of what an address shows
+ * (spec §5.3), and never read by a request (`lib/request-scope.ts`).
  *
  * Persisted (per browser): the last organization (what `/` opens), and per account and
- * organization the last Work scope (`all` or a space: where the organization's home opens the
- * chat or the Studio, and where the Organization shell's links into the Work shell lead) and the
- * last single space (under « Tous les espaces », the space the run stream listens in and the space
- * the role preview offers first; never where a split button starts). In memory (per
- * tab): the last Work address left for the Organization or Account shell (their « Retour »). No
- * request ever reads this store: its scope is the address's or the one its call site names
- * (`lib/request-scope.ts`).
+ * organization the last Work scope (`all` or a space: where the organization's home and the
+ * Organization shell's links into Work lead) and the last single space (under « Tous les espaces »,
+ * where the run stream listens and the space the role preview offers first; never where a split
+ * button starts). In memory (per tab): the last Work address left for the Organization or Account
+ * shell (their « Retour »).
  */
 
 import { createStore } from "zustand/vanilla";

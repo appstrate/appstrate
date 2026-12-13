@@ -2,8 +2,7 @@
 
 /**
  * The transfer of an ORPHANED personal space (RBAC spec §3.6) names the team space it becomes: a
- * personal space's stored name is never shown (each reader sees their own words for it), so there
- * is no name to keep, and the conversion writes the one typed here.
+ * personal space's stored name is never shown, so there is none to keep.
  */
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";

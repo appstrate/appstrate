@@ -149,15 +149,9 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
     expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav><p>page:null</p>");
   });
 
-  // Back from B to A: the address changed organization, no control was used.
-  it("keeps the shell and holds only its pages while the cache holds another organization", () => {
-    cacheOrgStore.setState({ orgId: "org_b" });
-    expect(gate("/o/acme/chat")).toBe("<nav>chrome</nav>");
-  });
-
-  // The gate's layout effect (`enterOrg`, tested above) does not run in a static render: the
+  // Back from B to A. The gate's layout effect (`enterOrg`) does not run in a static render: the
   // outlet is shown against the cache before and after it settles.
-  it("mounts the pages once the cache is settled for the address's organization, on none of the other's rows", () => {
+  it("keeps the shell and holds its pages until the cache is the address's organization's", () => {
     const qc = new QueryClient();
     settleCacheOrg(qc, "org_b");
     qc.setQueryData(["linked-accounts"], ["row of org_b"]);

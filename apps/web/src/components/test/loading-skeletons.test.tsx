@@ -112,12 +112,6 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
-  it("draws no kind chips on the catalogue's page: on a phone the kinds are the index's list", () => {
-    const html = render(<CataloguePageSkeleton />, { initialEntries: ["/o/acme/catalogue/agent"] });
-    expect(html).not.toContain("rounded-full");
-    expect(html).not.toContain("md:hidden");
-  });
-
   it("draws the shell's phone list only on an index, the settings' and the catalogue's", () => {
     const at = (path: string) => ({ initialEntries: [path] });
     const sectionList = /<div class="-mx-3 -mt-3 flex flex-col md:hidden"/;

@@ -10,18 +10,15 @@ describe("sheetOpens", () => {
     expect(sheetOpens({ routeGranted: true, library: new Set([ID]), packageId: ID })).toBe(true);
   });
 
-  it("is closed while the library has not answered", () => {
-    expect(sheetOpens({ routeGranted: true, library: undefined, packageId: ID })).toBe(false);
-  });
-
-  it("is closed for a package the library does not list for the reader (a runner's agent)", () => {
-    expect(
-      sheetOpens({ routeGranted: true, library: new Set(["@acme/other"]), packageId: ID }),
-    ).toBe(false);
-    expect(sheetOpens({ routeGranted: true, library: new Set(), packageId: ID })).toBe(false);
-  });
-
-  it("is closed where the route's gate refuses, whatever the library lists", () => {
-    expect(sheetOpens({ routeGranted: false, library: new Set([ID]), packageId: ID })).toBe(false);
+  it("is closed while the library loads, where it does not list the package, or the route refuses", () => {
+    for (const [routeGranted, library] of [
+      [true, undefined],
+      // A runner's agent: the library does not list it for them.
+      [true, new Set(["@acme/other"])],
+      [true, new Set<string>()],
+      [false, new Set([ID])],
+    ] as const) {
+      expect(sheetOpens({ routeGranted, library, packageId: ID })).toBe(false);
+    }
   });
 });

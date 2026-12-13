@@ -26,12 +26,8 @@ export function useSpaceReadScope(permission: string, spaceId?: string) {
 
 /**
  * The scope of a list: the current space's, or, `spanning`, every space the reader reaches, asked
- * from an org route (`acrossOrgId`, null otherwise); `keySpace` is what its pinned key holds at the
- * space's position (`ACROSS_SPACES` when spanning); `spaceId` is the space a list of one space
- * names on its request (null when spanning), since under « Tous les espaces » the address names none. Each row of a spanning list is granted by
- * its own space server-side, so the current space's `canRead` does not gate it. The SSE stream
- * carries the current space only, so a spanning list a run moves polls (`refetchInterval`), or
- * it would never see another space's new rows.
+ * from an org route (`acrossOrgId`); `keySpace` is its pinned key's space position. Each row of a
+ * spanning list is granted by its own space server-side, so `canRead` does not gate it.
  */
 export function useListScope(spanning: boolean, canRead: boolean) {
   const orgId = useCurrentOrgId();

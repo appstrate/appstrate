@@ -90,8 +90,6 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
     ["/o/:org/s/:space/settings/members", Users, "spaceMembers.tabTitle"],
     ["/o/:org/s/:space/settings/api-keys", KeyRound, "orgSettings.tabApiKeys"],
     ["/o/:org/s/:space/settings/webhooks", Webhook, "webhooks.pageTitle"],
-    // The people who sign in to the space's applications without being members of the
-    // organization: their accounts, OAuth clients and sign-in methods, one tab each.
     ["/o/:org/s/:space/settings/end-users", UserRound, "endUsers.title"],
   ],
   account: [
@@ -102,9 +100,6 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
     ["/account/devices", Laptop, "account.tabDevices"],
   ],
 };
-
-/** The page a scope's index opens when the rail lists none of its entries: its first, whose gate says why. */
-const fallbackEntry = (scope: SettingsScope): RoutePath => ENTRIES[scope][0]![0];
 
 /**
  * The rail as drawn for `scopes`: entries whose route `RouteGate` refuses (feature, team space,
@@ -156,10 +151,7 @@ export function activeSettingsItem(
   return undefined;
 }
 
-/**
- * Where a scope's index opens: the first entry the rail lists in that scope, else the scope's
- * first page, whose gate says why it is refused.
- */
+/** Where a scope's index opens: the rail's first entry there, else the scope's first page. */
 export function firstSettingsPath(
   sections: SettingsNavSection[],
   scope: SettingsScope,
@@ -167,7 +159,7 @@ export function firstSettingsPath(
 ): string {
   return (
     sections.find((section) => section.scope === scope)?.items[0]?.to ??
-    addressOf(fallbackEntry(scope), address)
+    addressOf(ENTRIES[scope][0]![0], address)
   );
 }
 

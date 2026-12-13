@@ -21,11 +21,9 @@ export function sanitizeReturnTo(raw: string | null | undefined): string | undef
 }
 
 /**
- * Where a signed-out visitor lands outside the auth routes, and the address sign-in returns to
- * (`from`, the login page's `state.from`, read by `HostedAuthGate` and the signed-in `/login`). A
- * failed verification link lands on its screen and an email-change landing on the bare login page:
- * neither is an address to come back to. Nor is the address a reader was on when they signed out
- * (`onPurpose`): the next sign-in may be another account's, and goes home.
+ * Where a signed-out visitor lands, and the address sign-in returns to (`from`). Never a failed
+ * verification link, an email-change landing, or the page of a deliberate sign-out (`onPurpose`):
+ * the next sign-in may be another account's.
  */
 export function signedOutHandOff(
   {
@@ -41,13 +39,11 @@ export function signedOutHandOff(
 ): { to: string; from?: string } {
   if (new URLSearchParams(search).has("email_change")) return { to: "/login" };
   if (hasVerificationLinkError(search)) return { to: `/verify-email${search}` };
-  // The root is home, where sign-in lands anyway.
   const from =
     onPurpose || pathname === "/" ? undefined : sanitizeReturnTo(`${pathname}${search}${hash}`);
   return from ? { to: "/login", from } : { to: "/login" };
 }
 
-/** Where a reader who has just signed in on the login page goes: the hand-off's address, or home. */
 export function signedInLoginDestination(state: unknown): string {
   const from = (state as { from?: unknown } | null)?.from;
   return (typeof from === "string" && sanitizeReturnTo(from)) || "/";
@@ -58,7 +54,7 @@ export function emailWasChanged(requested: string, sessionEmail: string | undefi
   return sessionEmail === requested.trim().toLowerCase();
 }
 
-/** The route rendering the form (`/account` redirects there and drops the query). Carries no address, so a crafted link prints none. */
+/** Carries no address, so a crafted link prints none. */
 export const EMAIL_CHANGE_CALLBACK_URL = `${accountPath("general")}?email_change=1`;
 
 export function emailChangeLanding(search: string): "failed" | "refused" | "accepted" | null {

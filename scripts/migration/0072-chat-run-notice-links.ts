@@ -7,17 +7,12 @@
  *   set -a && . ./.env && set +a && \
  *     bun scripts/migration/0072-chat-run-notice-links.ts [--apply]
  *
- * A run that finished after the chat turn that launched it posted a notice into the transcript
- * (`chat_messages`, message id `run_notice_<runId>`, one assistant text part) linking the run's
- * page at `/agents/<@scope/name>/runs/<runId>`, optionally followed by `?enterSpace=<spc_…>`. The
- * dashboard answers that address not-found now: the run's page is
- * `/o/<orgSlug>/s/<spaceId>/agents/<@scope/name>/runs/<runId>` (`runPath`,
- * `@appstrate/core/dashboard-addresses`), the slug being the session's organization's and the
- * space the link's `enterSpace`, else the run's own space. Only that exact link of that exact
- * notice is rewritten, never text a model wrote; a notice whose run (or organization) no longer
- * exists is left as is and counted. Display only, not a boot guard. The run has the shape of
- * `0067`: dry run by default, `--apply` commits per page of 100 rows, idempotent and resumable,
- * exits 1 when rows remain. Rows: UNMEASURED. Detail: `README.md`.
+ * `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `runPath` (the session's
+ * organization's slug; the link's `enterSpace`, else the run's own space). Only that exact link of
+ * that exact notice is rewritten, never text a model wrote; a notice whose run or organization is
+ * gone is left as is and counted. Display only, not a boot guard. Shape of `0067`: dry run by
+ * default, `--apply` commits per page of 100 rows, resumable, exits 1 when rows remain. Rows:
+ * UNMEASURED. Detail: `README.md`.
  */
 
 import { parseArgs } from "node:util";
@@ -34,10 +29,10 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { runPath } from "@appstrate/core/dashboard-addresses";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
-/** The message id prefix of a run notice (`runNoticeMessageId`, `packages/module-chat/src/run-reconcile.ts`). */
+/** `runNoticeMessageId`'s prefix (`packages/module-chat/src/run-reconcile.ts`). */
 const NOTICE_ID_PREFIX = "run_notice_";
 
-/** The opening the retired notice wrote, up to the end of its link: `runNoticeText` before the frames. */
+/** The retired `runNoticeText` opening, up to the end of its link. */
 const LEGACY_OPENING =
   /^📦 Le run \[`([^`]+)`\]\(\/agents\/(@[^/\s()?]+\/[^/\s()?]+)\/runs\/([^/\s()?]+)(?:\?enterSpace=(spc_[^\s()&]+))?\) s'est terminé \(/u;
 
@@ -59,10 +54,7 @@ function noticeText(content: ChatMessageContent): string | null {
   return part.text;
 }
 
-/**
- * The retired link of the notice of run `runId`, or `null` when `content` is not such a notice
- * (another shape, another run, or a link already rewritten). Pure.
- */
+/** The retired link of run `runId`'s notice, or `null` when `content` holds none. */
 export function readLegacyRunNoticeLink(
   content: ChatMessageContent,
   runId: string,
@@ -73,10 +65,7 @@ export function readLegacyRunNoticeLink(
   return { packageId: match[2]!, enterSpace: match[4] ?? null };
 }
 
-/**
- * The notice of run `runId` with its retired link replaced by the run's page in the Work frame;
- * the same object when it holds no retired link. Pure.
- */
+/** The notice with its retired link replaced by `runPath`; the same object when it holds none. */
 export function rewriteRunNotice(
   content: ChatMessageContent,
   runId: string,
@@ -185,8 +174,7 @@ export async function runChatRunNoticeLinks(options: {
     return;
   }
 
-  // One transaction per page: the FOR UPDATE locks last for that page only, and a failure mid-run
-  // leaves committed pages rewritten (the rewrite is idempotent, so a re-run resumes).
+  // One transaction per page: the FOR UPDATE locks last for that page only.
   const done: Counts = { scanned: 0, rewritten: 0, orphaned: 0 };
   let after: number | undefined;
   for (;;) {

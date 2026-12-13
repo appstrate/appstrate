@@ -18,12 +18,9 @@ import { routeOf } from "../lib/route-match";
 import { EmptyState } from "./page-states";
 
 /**
- * Route-level gate, read off the route's declaration in `lib/route-access.ts`:
- * it refuses to MOUNT the page, so its queries never fire a row of 403s behind
- * a blank panel. Not a security boundary — the server's guards are. A route
- * that does not exist here (module not loaded, team-space page in a personal
- * space) says so, never a silent redirect. Asked of the page the URL lands on
- * too: a layout mounts before its child's gate.
+ * Refuses to MOUNT a page the reader may not open, so its queries never fire a row of 403s behind
+ * a blank panel. Not a security boundary: the server's guards are. Asked of the page the URL lands
+ * on too, since a layout mounts before its child's gate.
  */
 export function RouteGate({
   path,
@@ -43,7 +40,6 @@ export function RouteGate({
   const landing = routeOf(pathname) ?? path;
   const absent = verdict === "absent" ? path : verdictOf(landing) === "absent" ? landing : null;
 
-  // A scope the route does not take (space settings under `/s/all`) is an address that does not exist.
   if (!acceptsScope(path, space) || !acceptsScope(landing, space)) return <NotFoundPage />;
   if (absent) return <UnavailableState />;
   if (verdict === "granted") return <>{children}</>;
@@ -52,12 +48,7 @@ export function RouteGate({
   return <NoAccessState />;
 }
 
-/**
- * The "you do not have access to this" panel, shared by every gated route —
- * and by the package editor, which is NOT gated on the current space (write
- * authority is the package's home) and so renders it from `home_writable` once
- * the detail has loaded.
- */
+/** The "you do not have access to this" panel, also drawn by pages gated on something else. */
 export function NoAccessState() {
   const { t } = useTranslation("common");
   return <EmptyState message={t("access.denied")} hint={t("access.deniedHint")} icon={Lock} />;
@@ -73,10 +64,7 @@ export function UnavailableState({ children }: { children?: ReactNode }) {
   );
 }
 
-/**
- * The address matches no route, or names a scope the reader cannot open: said, with the way home,
- * inside the shell of the address's level. Its trail names it, so the header and the tab do too.
- */
+/** The address matches no route or names a scope the reader cannot open; its trail titles the tab. */
 export function NotFoundPage() {
   const { t } = useTranslation("common");
   useBreadcrumb([{ label: t("access.unavailable") }]);
@@ -90,16 +78,9 @@ export function NotFoundPage() {
 }
 
 /**
- * `/o/:org`: the organization the address names, resolved against the reader's list (`OrgGate`
- * draws the boot screen until it is loaded). An unknown
- * slug or an organization the reader does not belong to is `unknown` (the not-found screen, in the
- * shell the caller picks), never a redirect.
- *
- * The cache follows the organization the address resolves (`lib/cache-org.ts`), however the
- * address changed: the layout effect (`enterOrg`) drops another organization's answers before
- * paint, and remembers the organization as the last one opened, where `/` returns. The
- * shells stay mounted across the change (their chrome reads keys carrying the organization); only
- * their pages wait for the cache (`OrgPagesOutlet`).
+ * `/o/:org`: an organization the reader does not belong to is `unknown`, never a redirect. The
+ * layout effect drops another organization's cached answers before paint, however the address
+ * changed; the shells stay mounted, only their pages wait (`OrgPagesOutlet`).
  */
 export function OrgScopeGate({ unknown }: { unknown: ReactNode }) {
   const orgId = useCurrentOrgId();
@@ -110,23 +91,14 @@ export function OrgScopeGate({ unknown }: { unknown: ReactNode }) {
   return orgId ? <Outlet /> : <>{unknown}</>;
 }
 
-/**
- * A shell's page outlet. Under an organization's address, while the cache still holds another
- * organization's answers, the pages are not mounted, so none reads the previous organization's
- * rows; `OrgScopeGate` settles the cache in the same commit, before paint. The shell around it,
- * the switcher's open panel included, is not remounted. Outside an organization (the Account
- * shell) it is the outlet.
- */
+/** A shell's page outlet, empty while the cache still holds another organization's answers. */
 export function OrgPagesOutlet() {
   const orgId = useCurrentOrgId();
   const cachedOrg = useStore(cacheOrgStore, (s) => s.orgId);
   return orgId && cacheHoldsOtherOrg(cachedOrg, orgId) ? null : <Outlet />;
 }
 
-/**
- * `/o/:org/s/:space`: a space segment the grammar refuses, or a space the reader cannot enter, is
- * the not-found screen; `all` always opens.
- */
+/** `/o/:org/s/:space`: a malformed space or one the reader cannot enter is not found; `all` opens. */
 export function SpaceScopeGate({ pending }: { pending: ReactNode }) {
   const { verdict } = useStudioScopeVerdict();
   if (verdict === "pending") return <>{pending}</>;

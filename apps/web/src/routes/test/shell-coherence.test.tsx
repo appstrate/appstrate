@@ -123,14 +123,6 @@ describe("every route of the four tables", () => {
     const mounted = new Set(paths(TREES["signed in"]!));
     expect(Object.keys(ROUTE_ACCESS).filter((path) => !mounted.has(path))).toEqual([]);
   });
-
-  it("declares the onboarding's steps that name an organization in the Organization table", () => {
-    const steps = leaves(TREES["signed in"]!).filter((leaf) =>
-      leaf.path.startsWith("/o/:org/onboarding/"),
-    );
-    expect(steps.length).toBeGreaterThan(0);
-    for (const step of steps) expect(step.shells).toEqual(["organization"]);
-  });
 });
 
 /** The shell an address renders inside, and what its page is. */

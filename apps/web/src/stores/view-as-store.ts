@@ -43,7 +43,6 @@ interface ViewAsState {
   commit: (persona: ViewAsPersona | null, stoppedReason: string | null) => void;
 }
 
-/** The stored preview: a persona, an entry that is none is forgotten. */
 const persistedPreview = createLocalStore(
   LOCAL_STORAGE_KEYS.viewAs,
   jsonCodec(
@@ -74,15 +73,11 @@ export function useViewAs(): ViewAsPersona | null {
   return useStore(viewAsStore, (s) => s.persona);
 }
 
-/**
- * Reactive {@link viewAsHeaderFor} for the organization the address names: an `EventSource` reads
- * its URL once, so connection-opening effects depend on this.
- */
+/** Reactive {@link viewAsHeaderFor}: an `EventSource` reads its URL once, so its effects depend on this. */
 export function useViewAsHeader(): string | null {
   return useViewAsHeaderFor(useCurrentOrgId());
 }
 
-/** Reactive {@link viewAsHeaderFor}, for a read that names its organization (`orgId`) itself. */
 export function useViewAsHeaderFor(orgId: string | null): string | null {
   const persona = useStore(viewAsStore, (s) => s.persona);
   const addressOrgId = useCurrentOrgId();
@@ -160,10 +155,8 @@ export function serializeViewAs(persona: ViewAsPersona): string {
 }
 
 /**
- * The preview is a thing of the previewed organization's pages: a request carries the persona
- * only toward that organization (`orgId`, the one it names), and only from a page of it
- * (`addressOrgId`). The Account shell names no organization: it is the reader's own, unpreviewed,
- * and the preview is still on when the reader returns.
+ * A request carries the persona only toward the previewed organization, and only from a page of it:
+ * the Account shell is the reader's own, unpreviewed, and the preview is still on on return.
  */
 function personaHeader(
   persona: ViewAsPersona | null,
@@ -174,10 +167,6 @@ function personaHeader(
   return serializeViewAs(persona);
 }
 
-/**
- * The persona header of a request naming `orgId`, from the page this tab shows (`addressOrgId`,
- * the organization its address names, read now when omitted).
- */
 export function viewAsHeaderFor(
   orgId: string | null,
   addressOrgId: string | null = currentRequestScope().orgId,
@@ -186,10 +175,8 @@ export function viewAsHeaderFor(
 }
 
 /**
- * The init of a read whose route names no organization (`/api/me/*`) but whose answer the persona
- * shapes: under a preview it names the previewed organization and the persona itself, so the
- * persona is part of its React Query key and the Account shell (no persona) never shares its
- * entry. `{}` without one.
+ * The init of a `/api/me/*` read the persona shapes: the persona rides in its React Query key, so
+ * the Account shell (no persona) never shares its entry.
  */
 export function personaInit(
   orgId: string | null,

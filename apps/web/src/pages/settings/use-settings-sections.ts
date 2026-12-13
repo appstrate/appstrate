@@ -5,13 +5,11 @@
  * shell never opens on a page its own menu does not list.
  */
 import { useCanReach } from "../../hooks/use-can-reach";
-import { useOrgSlug, useStudioSpace } from "../../hooks/use-scope";
 import type { SettingsScope } from "../../lib/route-access";
 import { visibleSettingsSections, type SettingsNavSection } from "./navigation";
+import { useSettingsAddress } from "./use-settings-shell";
 
 export function useSettingsSections(scopes: readonly SettingsScope[]): SettingsNavSection[] {
   const canReach = useCanReach();
-  const org = useOrgSlug() ?? undefined;
-  const space = useStudioSpace() ?? undefined;
-  return visibleSettingsSections(scopes, { org, space }, canReach);
+  return visibleSettingsSections(scopes, useSettingsAddress().scope, canReach);
 }

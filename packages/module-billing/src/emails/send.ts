@@ -22,7 +22,7 @@ export function initBillingEmail(deps: {
   getRecipients: (orgId: string) => Promise<string[]>;
   /** A required member of the workspace `ModuleInitContext`. */
   getOrgName: (orgId: string) => Promise<string | null>;
-  /** A required member of the workspace `ModuleInitContext`: the org's billing page names it. */
+  /** A required member of the workspace `ModuleInitContext`. */
   getOrgSlug: (orgId: string) => Promise<string | null>;
 }): void {
   _sendMail = deps.sendMail;
@@ -31,11 +31,7 @@ export function initBillingEmail(deps: {
   _getOrgSlug = deps.getOrgSlug;
 }
 
-/**
- * The absolute address of an org's billing page, for an email's call to action, or `null` when
- * the org no longer exists (or the transport is not initialized): no page to send anyone to.
- * {@link sendBillingEmailToBillingPage} drops its email on `null`; the drop is logged here.
- */
+/** An org's billing page, absolute, or `null` (logged) when there is none to send anyone to. */
 async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
   if (!_getOrgSlug) {
     logger.warn("Billing email dropped: the email transport is not initialized", { orgId });
@@ -124,9 +120,8 @@ export function sendBillingEmail<T extends BillingEmailType>(
 }
 
 /**
- * {@link sendBillingEmail} for an email whose call to action is the org's billing page: `props`
- * receives that page's absolute address. An org with no billing page gets no email (the drop is
- * logged). Fire-and-forget like {@link sendBillingEmail} — errors are logged, never thrown.
+ * {@link sendBillingEmail} for an email whose call to action is the org's billing page, whose
+ * address `props` receives. An org with no billing page gets no email. Fire-and-forget.
  */
 export function sendBillingEmailToBillingPage<T extends BillingEmailType>(
   orgId: string,

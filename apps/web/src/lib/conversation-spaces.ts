@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The spaces a conversation touched, as the cache holds them. Must not import `@appstrate/module-chat/ui` (entry chunk). */
+// Must not import `@appstrate/module-chat/ui` (entry chunk).
 
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { orgSessionsQueryKey } from "@appstrate/module-chat/unread";
@@ -11,10 +11,7 @@ interface TouchedRow {
   space_ids: string[];
 }
 
-/**
- * The spaces conversation `id` touched: its own read, else its row in a loaded list; `undefined`
- * while neither holds it.
- */
+/** Its own read, else its row in a loaded list. */
 export function conversationSpacesOf(
   queryClient: QueryClient,
   orgId: string,

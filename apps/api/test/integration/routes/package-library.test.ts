@@ -328,6 +328,31 @@ describe("used_by_agents", () => {
     expect(unused.status, await unused.clone().text()).toBe(204);
   });
 
+  it("counts no skill declaring the package, which still refuses its deletion", async () => {
+    const WRAPPER = "@lib/wrapper-skill";
+    await seedPackage({
+      id: WRAPPER,
+      orgId: ctx.orgId,
+      type: "skill",
+      homeSpaceId: alphaId,
+      draftManifest: {
+        name: WRAPPER,
+        version: "0.1.0",
+        type: "skill",
+        dependencies: { skills: { [UNUSED]: "^0.1.0" } },
+      },
+    });
+    const headers = owner(alphaId);
+    expect(rowOf(await orgLibrary(headers), "skill", UNUSED)?.used_by_agents).toBe(0);
+    const detail = await app.request(`/api/packages/skills/${UNUSED}`, { headers });
+    expect(detail.status).toBe(200);
+    const { agents } = (await detail.json()) as { agents: { id: string }[] };
+    expect(agents.map((agent) => agent.id)).toEqual([WRAPPER]);
+    const res = await app.request(`/api/packages/skills/${UNUSED}`, { method: "DELETE", headers });
+    const problem = await expectProblem(res, 409, { code: "in_use" });
+    expect(problem.detail).toBe(`Skill '${UNUSED}' is used by 1 package(s)`);
+  });
+
   it("is the count the space's own index serves", async () => {
     // The index lists what is active here.
     await seedSpacePackage(alphaId, SKILL);

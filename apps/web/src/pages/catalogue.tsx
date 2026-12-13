@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue, a page of the Organization shell. Its floor is the space's library read
- * (`ROUTE_ACCESS`); every control inside is graded by what the reader may do. Its kinds are the
- * shell's rail, not the page's; its trail is « Catalogue › <kind> ».
+ * The catalogue, a page of the Organization shell. Its floor is the library read (`ROUTE_ACCESS`);
+ * every control inside is graded by what the reader may do. Its kinds are the shell's rail.
  */
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useParams } from "react-router-dom";

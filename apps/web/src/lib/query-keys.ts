@@ -153,10 +153,7 @@ export function invalidatePackageCaches(qc: QueryClient) {
   invalidatePackageFiles(qc);
 }
 
-/**
- * A placement change, or a write to what a library row shows (name, version, source): both
- * libraries and the readable spaces used by direct links.
- */
+/** A placement change, or a write to what a library row shows (name, version, source). */
 export function invalidateLibraries(qc: QueryClient) {
   return invalidatePaths(qc, [
     "/api/library",
@@ -165,10 +162,7 @@ export function invalidateLibraries(qc: QueryClient) {
   ]);
 }
 
-/**
- * A version appeared or vanished: the version caches, a pinned Files tab or dist-tag read with
- * them, and the libraries, whose rows carry the version (the sheet and the catalogue read it there).
- */
+/** A version appeared or vanished: the libraries too, whose rows carry the version. */
 export function invalidateVersionCaches(qc: QueryClient) {
   const matches = pathMatching(VERSION_PATH);
   void qc.invalidateQueries({ predicate: (q) => matches(q.queryKey) });
@@ -199,10 +193,8 @@ export const orgKeys = {
 export const PENDING_INVITATIONS_PATH = "/api/me/invitations";
 
 /**
- * Drops every row answered under the previous authority (org switch, role preview). `["orgs"]` is
- * spared because `OrgGate` blocks on it, the pending invitations because no organization answers
- * them: dropped, the switcher's dot would go out and come back on every switch. `among` narrows
- * the rows dropped (every one by default).
+ * Drops every row answered under the previous authority. `["orgs"]` is spared because `OrgGate`
+ * blocks on it, the invitations because no organization answers them.
  */
 export function removeOrgScopedQueries(
   qc: QueryClient,

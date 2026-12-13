@@ -342,7 +342,6 @@ export function OrgSwitcher() {
   const offersOverview =
     (orgSpaces.isPending || allSpacesOffered(orgSpaces.data)) &&
     matchesSearch(query, [overviewLabel]);
-  const overviewCurrent = spanning;
 
   const spaceName: ReactNode = currentContextLabel ? (
     <span className="truncate" title={currentContextLabel}>
@@ -441,9 +440,8 @@ export function OrgSwitcher() {
                 {shownOrgs.map((org) => {
                   const isCurrent = org.id === currentOrg.id;
                   return (
-                    // Switches to this organization, at its home (the last Work scope opened there),
-                    // and keeps the panel open on its workspaces. Its gear switches too: the settings it opens are
-                    // this organization's.
+                    // Switches to this organization, at its home, and keeps the panel open on its
+                    // workspaces; its gear opens that organization's settings.
                     <PickerRow
                       key={org.id}
                       data-testid={`org-item-${org.id}`}
@@ -493,9 +491,9 @@ export function OrgSwitcher() {
                   {offersOverview && (
                     <div className="border-b pb-1">
                       <PickerRow
-                        aria-current={overviewCurrent || undefined}
+                        aria-current={spanning || undefined}
                         onClick={chooseOverview}
-                        rowClassName={overviewCurrent && "bg-primary/10 hover:bg-primary/10"}
+                        rowClassName={spanning && "bg-primary/10 hover:bg-primary/10"}
                         onNavigate={closeSwitcherAndSidebar}
                       >
                         <OverviewTile className="size-6 rounded-md" />

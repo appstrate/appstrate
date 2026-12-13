@@ -52,10 +52,7 @@ export function projectDraftFiles(
   return Object.entries(result).map(([path, entry]) => ({ ...entry, path }));
 }
 
-/**
- * The tree with `manifest.json` showing the manifest edited in place: the manifest is not a file
- * operation (the save sends it beside them), so its entry is rewritten, the way a staged write is.
- */
+/** The manifest is not a file operation, so its entry is rewritten the way a staged write is. */
 export function withEditedManifest(
   entries: readonly DraftFile[],
   manifest: Record<string, unknown> | null,

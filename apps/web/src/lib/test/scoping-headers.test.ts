@@ -21,16 +21,12 @@ describe("applyScopingHeaders", () => {
     });
   });
 
-  it("keeps the persona on a request that names the previewed organization", () => {
-    expect(completed({ "X-Org-Id": "org_a", "X-Space-Id": "spc_1" })["x-view-as"]).toBe(
-      "org_role=member",
-    );
-  });
-
-  it("keeps the persona on another space of the same organization", () => {
-    expect(completed({ "X-Org-Id": "org_a", "X-Space-Id": "spc_2" })["x-view-as"]).toBe(
-      "org_role=member",
-    );
+  it("keeps the persona on a request naming the previewed organization, any of its spaces", () => {
+    for (const space of ["spc_1", "spc_2"]) {
+      expect(completed({ "X-Org-Id": "org_a", "X-Space-Id": space })["x-view-as"]).toBe(
+        "org_role=member",
+      );
+    }
   });
 
   it("drops the persona on a request that names another organization", () => {

@@ -2,23 +2,21 @@
 
 import { onboardingPath, type OnboardingStep } from "./addresses";
 
-/** Every step of the onboarding, the first of which (`create`) is the only one that names no organization. */
 export type OnboardingStepKey = "create" | OnboardingStep;
 
-/** The onboarding's steps in order; `plan` only with billing (`@appstrate/module-billing`). */
+/** `plan` only with billing. */
 export function onboardingSteps(billing: boolean): OnboardingStepKey[] {
   return billing
     ? ["create", "plan", "model", "members", "done"]
     : ["create", "model", "members", "done"];
 }
 
-/** A step's address: `create` names no organization, the others name `org` (`null` before it is known). */
+/** `create` names no organization; `null` before `org` is known. */
 export function onboardingStepPath(step: OnboardingStepKey, org: string | null): string | null {
   if (step === "create") return "/onboarding/create";
   return org ? onboardingPath(org, step) : null;
 }
 
-/** The addresses before and after `current` in `steps`, the later ones named in `org`. */
 export function onboardingNeighbours(
   steps: readonly OnboardingStepKey[],
   current: OnboardingStepKey,
@@ -32,10 +30,7 @@ export function onboardingNeighbours(
   return { next: index < 0 ? null : at(index + 1), prev: index < 0 ? null : at(index - 1) };
 }
 
-/**
- * The organization the reader opens when no address names one (`/`, the create step of an account
- * that has some): the last one they opened, else their first.
- */
+/** Where `/` opens: the last organization opened, else the first. */
 export function lastOpenedOrg<T extends { id: string }>(
   orgs: readonly T[],
   lastOrgId: string | null,

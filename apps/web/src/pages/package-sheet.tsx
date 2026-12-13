@@ -23,8 +23,9 @@ import { VersionBanners } from "../components/version-banners";
 import { CreateVersionModal } from "../components/create-version-modal";
 import { AgentRunButton } from "../components/package-detail/agent-run-button";
 import { PackageActionsDropdown } from "../components/package-detail/package-actions-dropdown";
-import { PackageCommonSection } from "../components/package-detail/package-common-section";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
+import { PackageVersionsSection } from "../components/package-detail/package-versions-section";
+import { PackageFilesView } from "../components/package-files/package-files-view";
 import { PackageUsage } from "../components/package-detail/package-usage";
 import { SheetDefinition } from "../components/package-sheet/sheet-definition";
 import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/sheet-header";
@@ -190,7 +191,6 @@ function PackageSheetBody({
   // The home's verdict, never the space read in: nobody writes a system package or a version.
   const homeWritable = !!base.home_writable;
   const editable = homeWritable && !system && !isHistoricalVersion;
-  const canCreateVersion = editable;
   const published = (base.version_count ?? 0) > 0;
   const unsavedReason = editorDirty ? t("detail.unsavedBlocksAction") : undefined;
   const description = isHistoricalVersion
@@ -198,13 +198,6 @@ function PackageSheetBody({
     : (agent?.description ?? other?.description ?? row.description ?? "");
 
   const file = new URLSearchParams(search).get("file") ?? undefined;
-  const versionsProps = {
-    // Restoring writes the draft, deleting removes a version: both judged in the HOME space.
-    canRestore: !system && homeWritable,
-    canDelete: !system && !!base.home_deletable,
-    onCreate: canCreateVersion ? () => setCreatingVersion(true) : undefined,
-    hasUnarchivedChanges: hasArchivableChanges && !isVersionView,
-  };
 
   const tabDefs: DetailTab<SheetTab>[] = tabs.map((value) => ({
     value,
@@ -285,7 +278,6 @@ function PackageSheetBody({
             manifest={isHistoricalVersion ? versionDetail?.manifest : base.manifest}
             content={isHistoricalVersion ? versionDetail?.content : other?.content}
             historical={isHistoricalVersion}
-            usedByCount={row.used_by_agents}
             onOpenTab={setTab}
           />
         </DetailTabPanel>
@@ -305,38 +297,38 @@ function PackageSheetBody({
         </DetailTabPanel>
 
         <DetailTabPanel value="files" framed>
-          <PackageCommonSection
-            section="files"
+          <PackageFilesView
+            key={file}
             type={type}
             packageId={packageId}
-            file={file}
-            version={versionLabel}
+            initialVersion={versionLabel}
+            initialPath={file}
             editable={editable}
-            versions={versionsProps}
           />
         </DetailTabPanel>
 
         {tabs.includes("versions") && (
           <DetailTabPanel value="versions" framed>
-            <PackageCommonSection
-              section="versions"
+            {/* Restoring writes the draft, deleting removes a version: both judged in the HOME space. */}
+            <PackageVersionsSection
               type={type}
               packageId={packageId}
-              file={undefined}
-              editable={false}
-              versions={versionsProps}
+              canRestore={!system && homeWritable}
+              canDelete={!system && !!base.home_deletable}
+              onCreate={editable ? () => setCreatingVersion(true) : undefined}
+              hasUnarchivedChanges={hasArchivableChanges && !isVersionView}
             />
           </DetailTabPanel>
         )}
 
         {usedByIds && (
           <DetailTabPanel value="used-by">
-            <PackageUsage agentIds={usedByIds} />
+            <PackageUsage agentIds={usedByIds} agentCount={row.used_by_agents} />
           </DetailTabPanel>
         )}
 
         {/* Mounted only while open: any way of closing a form modal abandons its input. */}
-        {creatingVersion && canCreateVersion && (
+        {creatingVersion && editable && (
           <CreateVersionModal
             onClose={() => setCreatingVersion(false)}
             type={type}

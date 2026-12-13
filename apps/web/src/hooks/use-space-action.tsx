@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Acting from « Tous les espaces » or a package sheet: a row's action runs in the row's space; an
- * action naming no space acts in the page's space (`usePageSpace`). Either way the act receives
- * that space and every request it sends names it (`scopeHeader`): the address never moves for it,
- * and no request reads a remembered target. In one space it is that space's action, unchanged.
+ * Acting from « Tous les espaces » or a package sheet: the act receives its space and every
+ * request it sends names it; the address never moves for it.
  */
 
 import { routeVerdict } from "../lib/route-access";
@@ -19,10 +17,7 @@ import { usePermissions } from "./use-permissions";
 import { usePageSpaceReason } from "./use-role-refusal";
 import { useSpaces } from "./use-spaces";
 
-/**
- * An action, run in the space it acts in: what it writes names `spaceId`, and a flow it opens (a
- * dialog, a launch) is rendered in it (`ReadSpaceProvider`).
- */
+/** A flow the act opens (a dialog, a launch) is rendered in `spaceId` (`ReadSpaceProvider`). */
 export type SpaceAct = (spaceId: string) => void;
 
 /**
@@ -58,7 +53,6 @@ export function useSpacesFor(need: SpaceNeed, among?: readonly string[]) {
   return { spanning, offered, anyOf, targets };
 }
 
-/** How {@link useSpaceAction} acts in a space. */
 interface SpaceActionOptions {
   /**
    * Before acting in a space other than the working one, reads what the act opens there and
@@ -68,13 +62,9 @@ interface SpaceActionOptions {
 }
 
 /**
- * An action naming no space. In « Tous les espaces » it acts in the page's space (`usePageSpace`)
- * when that space grants `need`. `offered`: show it. `ready`: it can act now (else greyed, with
- * its `reason`: the role refusal when the page's space holds the object and only the role there
- * refuses, else that the page's space cannot serve).
- * `spaceId`: the space `run` acts in, `null` when it cannot act.
- * `run(act)`: performs `act` in the page's space (the working one, in one space).
- * `runIn(spaceId, act)`: the same in one of `targets`, for a deed that names its own space.
+ * An action naming no space: in « Tous les espaces » it acts in the page's space when that grants
+ * `need`. Not `ready`: greyed with its `reason`. `runIn`: in one of `targets`, for a deed naming
+ * its own space.
  */
 export function useSpaceAction(
   need: SpaceNeed,
@@ -95,7 +85,6 @@ export function useSpaceAction(
     );
   };
 
-  // In one space the address names it; outside the Work shell there is none to act in.
   const spaceId = spanning ? (target?.id ?? null) : workingSpaceId;
 
   const run = (act: SpaceAct) => {
@@ -111,7 +100,6 @@ export function useSpaceAction(
     offered,
     targets,
     spaceId,
-    // With no space to act in it says so, rather than offering a `run` that does nothing.
     ready: !!spaceId,
     reason,
     run,

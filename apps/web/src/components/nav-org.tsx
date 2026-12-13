@@ -25,7 +25,8 @@ import { useUnreadRunCount } from "../hooks/use-run-reads";
 import { CountBadge } from "./count-badge";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { useCanReach, useReachReady } from "../hooks/use-can-reach";
+import { useCanReach } from "../hooks/use-can-reach";
+import { usePermissions } from "../hooks/use-permissions";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -124,7 +125,7 @@ export function NavOrg() {
   const unread = useUnreadRunCount({ spanning });
   const hasRunning = useRunning(spanning);
   const canReach = useCanReach();
-  const ready = useReachReady();
+  const ready = usePermissions().ready;
   const { pathname } = useLocation();
   // The space's settings join the Studio only where a space is open: « Tous les espaces » has none,
   // and the chat draws its own navigation.

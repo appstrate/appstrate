@@ -125,16 +125,15 @@ export function ChatModulePage() {
   const transport = useChatTransport();
   const translate = useChatTranslate();
   const { i18n } = useTranslation();
-  // A conversation the address's scope does not hold is not found here, unless it left that scope
-  // while open: it then follows to « Tous les espaces » (`useConversationScope`).
+  // A conversation outside the address's scope is not found, unless it left it while open: it then
+  // follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
   const { session: conversation, error: conversationError } = useActiveSessionRead(
     transport,
     conversationId ?? "",
     !!conversationId,
   );
-  // Until its spaces are read, a conversation opened cold in a space waits above the thread, which
-  // would load its history.
+  // Until its spaces are read, a conversation opened cold in a space waits above the thread.
   const { outcome: scopeOutcome, markStarted } = useConversationScope(
     conversationId,
     conversation === null ? null : conversation?.space_ids,
@@ -145,7 +144,7 @@ export function ChatModulePage() {
       navigate(chat(conversationId, ALL_SPACES), { replace: true, state: location.state });
     }
   }, [scopeOutcome, conversationId, navigate, chat, location.state]);
-  // A conversation the page started or picked here is its own: its first row may touch other spaces only.
+  // A conversation started or picked here is seen in scope before its row is read.
   const onConversationChange = useCallback(
     (id: string | null) => {
       dispatchSidebar({ type: "conversation-change" });

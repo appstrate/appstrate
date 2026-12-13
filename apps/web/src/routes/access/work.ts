@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The Work shell's routes, under `/o/:org/s/:space`: the Studio's and the chat's. Each Studio route
- * declares the scopes its `:space` segment accepts (`all`, a space, or both); the chat takes both.
- * Pure data (see `./types.ts`).
- */
+/** The Work shell's routes, under `/o/:org/s/:space`: the Studio's and the chat's. */
 
 import { packageSightPermissions, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { ANY_SCOPE, SPACE_SCOPE, type RouteAccess, type StudioRouteAccess } from "./types";
@@ -12,7 +8,6 @@ import { ANY_SCOPE, SPACE_SCOPE, type RouteAccess, type StudioRouteAccess } from
 const AGENT_SIGHT = packageSightPermissions("agent");
 const WEBHOOKS_READ = ["webhooks:read", "org-webhooks:read"] as const;
 
-/** The Studio's parent route: its children are declared below it. */
 export const STUDIO_ROOT = "/o/:org/s/:space";
 
 export const STUDIO_ROUTES = {
@@ -87,7 +82,6 @@ export const STUDIO_ROUTES = {
     anyOf: ["integrations:read"],
     operations: ["listIntegrations"],
   },
-  // It creates in the space it names.
   "/o/:org/s/:space/integrations/new/mcp": {
     scopes: SPACE_SCOPE,
     anyOf: ["integrations:write"],
@@ -124,7 +118,6 @@ export const STUDIO_ROUTES = {
     anyOf: ["api-keys:read"],
     operations: ["listApiKeys"],
   },
-  // The end users' entry, one tab per route: its accounts, its OAuth clients, its sign-in methods.
   "/o/:org/s/:space/settings/end-users": {
     scopes: SPACE_SCOPE,
     teamSpaceOnly: true,
@@ -160,10 +153,7 @@ export const STUDIO_ROUTES = {
   },
 } as const satisfies Record<string, StudioRouteAccess>;
 
-/**
- * The chat, in either scope. Not a Studio route: a role that hides the Studio keeps the chat
- * (`grantsRoute`).
- */
+/** Not a Studio route: a role that hides the Studio keeps the chat (`grantsRoute`). */
 export const CHAT_ROUTES = {
   "/o/:org/s/:space/chat": {
     feature: "chat",

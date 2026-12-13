@@ -100,10 +100,8 @@ export function formatDate(iso: string, locale: string): string {
 }
 
 /**
- * An organization's billing page, absolute. An email client has no origin to
- * resolve a root-relative href against, so every billing CTA pointing there is
- * built from the platform's public base URL, here — the same page the Stripe
- * checkout and portal return URLs target.
+ * An organization's billing page, absolute: an email client has no origin to resolve a
+ * root-relative href against, nor has Stripe for the checkout and portal return URLs.
  */
 export function billingSettingsUrl(appUrl: string, orgSlug: string): string {
   return `${appUrl}${orgSettingsPath(orgSlug, "billing")}`;

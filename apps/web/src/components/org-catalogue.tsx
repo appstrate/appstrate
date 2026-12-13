@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
- * the kinds in the shell's rail (on a phone, the catalogue's index, a list page of its own) and each
- * package's placement per space in the table.
+ * The catalogue page's body: what the organization's spaces could be given and what they already
+ * have, each package's placement per space being the library's (`cataloguePlacement`).
  *
- * Each package's placement per space is the library's (`cataloguePlacement`).
- *
- * A row opens the package's sheet (`/o/<org>/packages/…`), the organization's page of the package,
- * not a Studio page: a Studio address is in one space, and the catalogue is the organization's.
- *
- * It stands in no space: its lists span the reader's spaces, a package's one deed is « Gérer
- * l'accès… », which decides every space at once (taking it out of one included), and the table's
- * bulk activation installs into the space the reader picks (`useCatalogueSpace`), the request
- * naming it.
+ * A row opens the package's sheet (`/o/<org>/packages/…`), not a Studio page: a Studio address is
+ * in one space, and the catalogue is the organization's. It stands in no space: a package's one
+ * deed is « Gérer l'accès… », which decides every space at once, and the table's bulk activation
+ * installs into the space the reader picks (`useCatalogueSpace`), the request naming it.
  */
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -102,10 +96,8 @@ export function OrgCatalogue({
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const activate = useSetPackageActive();
   const list = useListParams(["state", "origin", "source"]);
-  // Découvrir is BROWSING (cards); Par espace is the MAP (a read-only table of per-space state, a
-  // row opening « Accès »). No toggle.
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // Every change of the ticked rows goes through here: an emptied selection drops the bulk pick.
+  // An emptied selection drops the bulk pick.
   const select = (next: Set<string>) => {
     setSelected(next);
     into.pick(catalogueBulkPick(next, into.picked));
@@ -147,7 +139,6 @@ export function OrgCatalogue({
   const spaces = library?.spaces ?? [];
   const { data: reachable } = useSpaces();
   const isTeamSpace = teamSpacePredicate(reachable);
-  // The map's columns: the team spaces.
   const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
   const sheet = useSheetPath();
   const navigate = useNavigate();
@@ -205,14 +196,11 @@ export function OrgCatalogue({
       : undefined,
   );
   const accessRow = access.target;
-  const openAccess = (packageId: string) => access.open(packageId);
 
-  // The STATE filter is for the map only; `catalogueListAddress` drops the key when the view
-  // changes.
+  // The map's only; `catalogueListAddress` drops the key when the view changes.
   const states: PlacementState[] = discovering
     ? []
     : list.values("state", ["active", "inactive"] as const);
-  // What the map draws: the team spaces.
   const inTeams = (ids: string[]) => ids.some(isTeamSpace);
   const statesIn = (placement: CataloguePlacement): PlacementState[] => {
     const out: PlacementState[] = [];
@@ -262,15 +250,14 @@ export function OrgCatalogue({
     return {
       ...row,
       icon,
-      // The deed sits in the footer row, at the card's end as « … » sits at the row's end in the
-      // table: beside the title it took the width the name and the description need. Nothing to
-      // draw, no footer row.
+      // In the footer row, at the card's end as « … » at the table row's: beside the title it
+      // would take the name's width.
       actions:
         runsSomewhere || canOpenAudience ? (
           <div className="ml-auto flex min-w-0 justify-end">
             <CatalogueCardAccess
               active={runsSomewhere}
-              onOpenAudience={canOpenAudience ? () => openAccess(item.id) : undefined}
+              onOpenAudience={canOpenAudience ? () => access.open(item.id) : undefined}
             />
           </div>
         ) : undefined,
@@ -326,10 +313,8 @@ export function OrgCatalogue({
     orgName,
     (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
   );
-  // Every control that changes where a package runs lands here; the mutation reports success and
-  // failure.
-  const setActive = (item: CardItem, targetSpaceId: string, next: boolean) =>
-    activate.mutate({ spaceId: targetSpaceId, packageId: item.id, active: next });
+  const switchOn = (item: CardItem, spaceId: string) =>
+    activate.mutate({ spaceId, packageId: item.id, active: true });
 
   // Only an AGENT has a closure the target space must hold: its skills travel with it, its
   // integrations do not. The manifest is read at click time, from a space that holds the agent.
@@ -359,15 +344,14 @@ export function OrgCatalogue({
     setClosures((queue) => [...queue, { item, spaceId: targetSpaceId, missing }]);
     return true;
   };
-  const onSetActive = async (item: CardItem, targetSpaceId: string, next: boolean) => {
-    if (next && (await askClosure(item, targetSpaceId))) return;
-    setActive(item, targetSpaceId, next);
+  const activateIn = async (item: CardItem, spaceId: string) => {
+    if (!(await askClosure(item, spaceId))) switchOn(item, spaceId);
   };
 
   /** The ticked rows that switch on in the picked space, each asked its closure. */
   const activatePicked = () => {
     if (!bulkTargetId) return;
-    for (const item of bulkRows) void onSetActive(item, bulkTargetId, true);
+    for (const item of bulkRows) void activateIn(item, bulkTargetId);
     select(new Set());
   };
 
@@ -380,21 +364,19 @@ export function OrgCatalogue({
     isPending: activate.isPending,
     deedsOf,
     onOpen: openSheet,
-    onAccess: (item) => openAccess(item.id),
+    onAccess: (item) => access.open(item.id),
   });
 
-  // The two VIEWS are one set seen two ways, so they sit in the bar with search and
-  // filters; the shell's rail keeps the one axis that IS a partition: the kinds.
-  const views: { id: CatalogueView; label: string }[] = [
-    { id: "discover", label: t("catalogue.viewDiscover") },
-    { id: "spaces", label: t("catalogue.viewSpaces") },
-  ];
+  // The two views are one set seen two ways: they sit in the bar; the rail keeps the kinds.
   const viewSwitcher = (
     <CollectionTabs
       value={view}
       label={t("catalogue.viewLabel")}
       hrefOf={(id) => catalogueListAddress(org, active, id, location.search)}
-      options={views.map(({ id, label }) => ({ value: id, label }))}
+      options={[
+        { value: "discover" as const, label: t("catalogue.viewDiscover") },
+        { value: "spaces" as const, label: t("catalogue.viewSpaces") },
+      ]}
     />
   );
   return (
@@ -445,7 +427,7 @@ export function OrgCatalogue({
             ? sheet(item.id)
             : undefined
         }
-        rowAction={(item) => openAccess(item.id)}
+        rowAction={(item) => access.open(item.id)}
         actions={
           <>
             {viewSwitcher}
@@ -470,7 +452,7 @@ export function OrgCatalogue({
           isPending={activate.isPending}
           onClose={nextClosure}
           onAgentOnly={() => {
-            setActive(closure.item, closure.spaceId, true);
+            switchOn(closure.item, closure.spaceId);
             nextClosure();
           }}
           onActivateAll={async () => {
@@ -485,7 +467,7 @@ export function OrgCatalogue({
                 }),
               ),
             );
-            setActive(closure.item, closure.spaceId, true);
+            switchOn(closure.item, closure.spaceId);
           }}
         />
       )}

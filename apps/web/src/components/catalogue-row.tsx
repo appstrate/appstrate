@@ -9,13 +9,6 @@ import { TableRowActions } from "./table-row-actions";
 import type { CardItem } from "../lib/package-card-item";
 import type { CatalogueDeeds } from "../lib/catalogue-deeds";
 
-interface CatalogueMenuProps {
-  item: CardItem;
-  deeds: CatalogueDeeds;
-  /** Opens « Accès » on the package. */
-  onAccess: (item: CardItem) => void;
-}
-
 /** The row's "…": its first item opens the sheet, then « Accès » where the reader may set it. */
 export function CatalogueRowMenu({
   item,
@@ -23,7 +16,14 @@ export function CatalogueRowMenu({
   onAccess,
   isPending,
   onOpen,
-}: CatalogueMenuProps & { isPending: boolean; onOpen: (item: CardItem) => void }) {
+}: {
+  item: CardItem;
+  deeds: CatalogueDeeds;
+  /** Opens « Accès » on the package. */
+  onAccess: (item: CardItem) => void;
+  isPending: boolean;
+  onOpen: (item: CardItem) => void;
+}) {
   const { t } = useTranslation(["settings", "common"]);
   return (
     <TableRowActions
@@ -34,12 +34,14 @@ export function CatalogueRowMenu({
         <Eye />
         {t("catalogue.viewDetail")}
       </DropdownMenuItem>
-      {deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
-        <DropdownMenuItem onClick={() => onAccess(item)}>
-          <Share2 />
-          {t("packages.access")}
-        </DropdownMenuItem>
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => onAccess(item)}>
+            <Share2 />
+            {t("packages.access")}
+          </DropdownMenuItem>
+        </>
       )}
     </TableRowActions>
   );

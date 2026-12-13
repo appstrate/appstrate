@@ -5,11 +5,7 @@ import type { PackageType } from "@appstrate/core/validation";
 import { catalogueSpaces } from "../lib/catalogue-space";
 import { useSpaces } from "./use-spaces";
 
-/**
- * The spaces the catalogue's bulk activation may install a package of `type` into, and the
- * reader's pick among them, in memory and per kind: none until they choose (`catalogueBulkTarget`),
- * and again once the selection empties (`catalogueBulkPick`).
- */
+/** The spaces the catalogue's bulk activation may use for `type`, and the reader's pick, per kind. */
 export function useCatalogueSpace(type: PackageType) {
   const { data: listed } = useSpaces();
   const [picked, setPicked] = useState<{ type: PackageType; spaceId: string } | null>(null);

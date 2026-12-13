@@ -64,7 +64,6 @@ export function spaceAppearanceBody(change: SpaceAppearanceChange): SpaceUpdateB
   return change.field === "icon" ? { icon: change.value } : { color: change.value };
 }
 
-/** The team a converted personal space becomes, named as typed, without its edge spaces. */
 export function convertToTeamBody(name: string): ConvertToTeamBody {
   return { name: name.trim() };
 }

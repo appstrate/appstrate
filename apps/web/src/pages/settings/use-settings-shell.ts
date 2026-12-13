@@ -7,18 +7,14 @@ import { MD_AND_UP, useMediaQuery } from "../../hooks/use-media-query";
 import type { SettingsScope } from "../../lib/route-access";
 import { settingsIndexOf, type SettingsAddressScope } from "./navigation";
 
-/**
- * Whether a scope's index shows the list of sections rather than land on the first one: on a
- * phone, where that list is the page the rail stands for.
- */
+/** Whether a scope's index shows the list of sections rather than land on the first: a phone. */
 export function useSectionListIsPage(): boolean {
   return !useMediaQuery(MD_AND_UP);
 }
 
 /**
- * Whether the rail's entries wait on the caller's permissions: the Account shell's entries are
- * open to the signed-in person, so nothing there waits. A rail with no settings scope (the
- * catalogue's kinds) waits like the organization's.
+ * Whether the rail's entries no longer wait on the caller's permissions: the Account shell's never
+ * do. A rail with no settings scope (the catalogue's kinds) waits like the organization's.
  */
 export function useRailReady(scopes: readonly SettingsScope[]): boolean {
   const { ready } = usePermissions();

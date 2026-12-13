@@ -36,10 +36,7 @@ export function connectionRows(
   });
 }
 
-/**
- * The reader's own connections of one integration (`GET /api/me/connections`, which crosses
- * every organization) set by organization, each set and its rows in the order the list names them.
- */
+/** `GET /api/me/connections` crosses every organization: set by organization, in listing order. */
 export function connectionsByOrg<C extends { org: { id: string; name: string } }>(
   connections: readonly C[],
 ): { org: C["org"]; connections: C[] }[] {

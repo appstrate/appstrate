@@ -40,9 +40,9 @@ function shellAt(path: string, permissions: string[] = OWNER) {
 /** The page column, after the rail and the header. */
 const page = (html: string) => html.slice(html.indexOf("<main"));
 
-/** The header's way back below `md`: where it leads and what it says. */
-function phoneBack(html: string): { href?: string; label?: string } {
-  const at = html.indexOf('data-testid="shell-back"');
+/** The first link carrying `marker`: where it leads and what it says. */
+function linkWith(html: string, marker: string): { href?: string; label?: string } {
+  const at = html.indexOf(marker);
   const tag = html.slice(html.lastIndexOf("<a ", at), html.indexOf(">", at));
   return {
     href: /href="([^"]*)"/.exec(tag)?.[1],
@@ -50,15 +50,13 @@ function phoneBack(html: string): { href?: string; label?: string } {
   };
 }
 
+/** The header's way back below `md`. */
+const phoneBack = (html: string) => linkWith(html, 'data-testid="shell-back"');
+
 const rail = (html: string) => html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
 
-/** Where « Retour » leads: the `href` of the link labelled with it. */
-function backHref(html: string): string | undefined {
-  const label = `aria-label="${t("common:btn.back")}"`;
-  const at = html.indexOf(label);
-  const tag = html.slice(html.lastIndexOf("<a ", at), html.indexOf(">", at));
-  return /href="([^"]*)"/.exec(tag)?.[1];
-}
+/** Where « Retour » leads. */
+const backHref = (html: string) => linkWith(html, `aria-label="${t("common:btn.back")}"`).href;
 
 /** The shell with `workReturn` the Work address remembered for the organization, if any. */
 function shellReturningTo(workReturn: string | undefined) {

@@ -301,7 +301,6 @@ export async function reconnectUntilRefused(
   }
 }
 
-/** A listed space as the global stream chooses it and its channels. */
 interface SyncSpace {
   id: string;
   access: string;
@@ -310,9 +309,9 @@ interface SyncSpace {
 }
 
 /**
- * The space the global stream listens in: the page's, else under « Tous les espaces » one the
- * reader can enter — the last single space worked in, else their personal space, else the first
- * listed; none before the listing answers or when no space is enterable. Exported for its test.
+ * The space the global stream listens in (the server requires one): the page's, else under « Tous
+ * les espaces » an enterable one, the last worked in first, then the personal one. Other spaces'
+ * runs reach the lists spanning spaces by their polls only.
  */
 export function globalSyncSpace(
   page: { spaceId: string | null; all: boolean; lastSpaceId: string | null },
@@ -328,12 +327,6 @@ export function globalSyncSpace(
   return chosen?.id ?? null;
 }
 
-/**
- * The space the global stream listens in. It is one space's (the server requires it). Under
- * « Tous les espaces » the address names none: {@link globalSyncSpace} picks one, whose runs and
- * whose org- and actor-wide channels (connections, conversations) the stream carries; the other
- * spaces' runs reach the lists spanning spaces by their polls only.
- */
 function useGlobalSyncSpace(): string | null {
   const lastSpaceId = useLastSpaceId();
   const pageSpaceId = useCurrentSpaceId();
@@ -342,11 +335,7 @@ function useGlobalSyncSpace(): string | null {
   return globalSyncSpace({ spaceId: pageSpaceId, all, lastSpaceId }, spaces);
 }
 
-/**
- * Whether `spaceId`'s grants, as the listing gives them, read runs: what a stream opened there may
- * ask for, whatever the page's own grants (the organization's under « Tous les espaces »). `null`
- * until the listing shows the space, and for a space the reader cannot enter. Exported for its test.
- */
+/** What a stream opened in `spaceId` may ask for, whatever the page's grants; `null` until listed. */
 export function readsRunsIn(
   spaceId: string | null,
   spaces: readonly SyncSpace[] | undefined,
@@ -355,22 +344,14 @@ export function readsRunsIn(
   return space ? canReadRuns((permission) => space.permissions.includes(permission)) : null;
 }
 
-function useReadsRunsIn(spaceId: string | null): boolean | null {
-  const { data: spaces } = useSpaces();
-  return readsRunsIn(spaceId, spaces);
-}
-
-/**
- * The space a resource page must listen in ITSELF: its read space, unless the global stream already
- * listens there (two streams on one space would patch every frame twice). Exported for its test.
- */
+/** Unless the global stream already listens there: two streams would patch every frame twice. */
 export function extraSyncSpace(readSpace: string | null, globalSpace: string | null) {
   return readSpace && readSpace !== globalSpace ? readSpace : null;
 }
 
 /**
  * One SSE subscription in one space. Uses fetch + ReadableStream, NOT EventSource, to avoid
- * Safari's uncontrolled auto-reconnect — do not convert. `channels` null = not ready, no stream.
+ * Safari's uncontrolled auto-reconnect — do not convert.
  */
 function useRunStream(spaceId: string | null, channels: string | null) {
   const qc = useQueryClient();
@@ -477,14 +458,13 @@ function useRunStream(spaceId: string | null, channels: string | null) {
   }, [orgId, spaceId, viewAs, channels]);
 }
 
-/** Global SSE subscription on run, connection and conversation changes, mounted once in the Work shell. */
 export function useGlobalRunSync() {
   const spaceId = useGlobalSyncSpace();
-  const readsRuns = useReadsRunsIn(spaceId);
+  const { data: spaces } = useSpaces();
+  const readsRuns = readsRunsIn(spaceId, spaces);
   const canReach = useCanReach();
   const chat = useChatPath();
-  // Asked of the space the stream opens in. Null until its grants are listed, or the stream opens
-  // without `run_update` and reopens.
+  // Null until the grants are listed, or the stream would open without `run_update` and reopen.
   const channels =
     readsRuns !== null && isSpaceId(spaceId)
       ? globalStreamChannels({ readsRuns, readsChat: canReach(chat(undefined, spaceId)) })
@@ -492,14 +472,11 @@ export function useGlobalRunSync() {
   useRunStream(spaceId, channels);
 }
 
-/**
- * A resource page's own subscription (`ResourceReadSpace`, `PackageReadSpace`): under « Tous les
- * espaces » a resource of another space than the global stream's would get its status only on
- * refetch. `run_update` only: the org- and actor-wide channels are the global stream's.
- */
+/** Under « Tous les espaces », a resource of another space than the global stream's: `run_update` only. */
 export function useReadSpaceRunSync(readSpace: string | null) {
   const globalSpace = useGlobalSyncSpace();
   const spaceId = extraSyncSpace(readSpace, globalSpace);
-  const channels = useReadsRunsIn(spaceId) ? "run_update" : null;
+  const { data: spaces } = useSpaces();
+  const channels = readsRunsIn(spaceId, spaces) ? "run_update" : null;
   useRunStream(spaceId, channels);
 }

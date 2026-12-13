@@ -10,14 +10,8 @@ import { useStudioSpace } from "./use-scope";
 import { useSpaces } from "./use-spaces";
 
 /**
- * The space a package's page reads the package in (spec §5.3): the one a Studio address naming a
- * space names; under « Tous les espaces » and on the package's sheet the one derived from the
- * package itself (`libraryReadSpaceId`), from the organization library and the reader's space
- * listing — never a remembered space, so a fresh load in a new tab renders the same page. `pending`
- * while those load; `error` when either read failed; `spaceId: null` once known when the reader
- * reads the package in no space. The page's split buttons act in this space whenever the reader
- * may act there (`usePageSpace` prefers it after the same pick), so a page never reads in one
- * space while defaulting its actions to another.
+ * Under « Tous les espaces » and on its sheet, derived from the package itself, never a remembered
+ * space, so a fresh load in a new tab renders the same page.
  */
 export function usePackageReadSpace(packageId: string | undefined): {
   spaceId: string | null;

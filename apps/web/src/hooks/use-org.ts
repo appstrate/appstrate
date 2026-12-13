@@ -124,9 +124,8 @@ export function useChangeMemberRole() {
 }
 
 /**
- * The listing, its persona's organization answered as the persona. It names that organization
- * itself: the address's slug resolves only once this very listing is learnt, so at boot the
- * scoping middleware could name neither the organization nor the persona.
+ * Names the persona's organization itself: at boot the address's slug resolves only once this
+ * very listing is learnt.
  */
 async function requestOrgs(persona: ViewAsPersona | null) {
   const { data } = await client.GET(
@@ -155,10 +154,6 @@ export async function readPastRefusedPreview<T>(read: () => Promise<T>): Promise
   }
 }
 
-/**
- * The caller's org list, boot prime and mounted query alike; the slugs the address resolves are
- * learnt with it (`lib/request-scope.ts`), once per answer.
- */
 async function fetchOrgs() {
   // Read at each try: a refused preview is ended by the first one.
   const orgs = await readPastRefusedPreview(() => requestOrgs(viewAsStore.getState().persona));
@@ -195,7 +190,7 @@ export function primeOrgList(): Promise<OrgList> {
   return request;
 }
 
-/** The `["orgs"]` query: the boot prime's answer when one is in flight, else a fresh read. */
+/** The boot prime's answer when one is in flight, else a fresh read. */
 function orgListQueryFn() {
   const primed = primedOrgs;
   primedOrgs = null;
@@ -212,10 +207,7 @@ export function useOrg() {
     queryFn: orgListQueryFn,
   });
 
-  /**
-   * Leaves for another organization's home: the address is the selection, and the cache follows
-   * it there (`OrgScopeGate`). A preview belongs to the organization left: it ends.
-   */
+  /** The address is the selection; a preview belongs to the organization left: it ends. */
   const switchOrg = useCallback(
     (orgId: string) => {
       if (orgId === currentOrgId) return;
@@ -227,7 +219,7 @@ export function useOrg() {
     [currentOrgId, orgs, navigate],
   );
 
-  /** Steps out of an org the caller left or deleted; dropped from the cache first so `/` cannot re-pick it. */
+  /** Dropped from the cache first so `/` cannot re-pick it. */
   const forgetOrg = useCallback(
     (orgId: string) => {
       const remaining = (queryClient.getQueryData<OrgList>(orgKeys.all) ?? []).filter(

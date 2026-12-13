@@ -12,10 +12,6 @@ const PACKAGE_PAGES = [
   ["integration", "/o/:org/s/:space/integrations/:scope/:name"],
 ] as const satisfies readonly (readonly [PackageType, RoutePath])[];
 
-/**
- * The Studio package page a page is of (its tabs and runs included): `undefined` for any other
- * page. A package sheet names no type in its address: it provides its package itself (`SheetPackageProvider`).
- */
 export function packageOfPage(
   pathname: string,
   route: RoutePath | undefined,
@@ -29,10 +25,8 @@ export function packageOfPage(
 }
 
 /**
- * The one choice of a page's space among its `eligible` spaces: the space `picked` on the page,
- * else `preferred`, else the reader's own personal space; `null` when none is eligible. The read
- * space (`packageReadSpaceId`: `preferred` is the package's home) and the space a page's actions
- * act in (`usePageSpace`: `preferred` is that read space) both make it.
+ * The page's pick, else `preferred`, else the reader's personal space. The read space and the
+ * action space both make it, so a page never reads in one space while acting in another.
  */
 export function pageSpaceId(
   eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],
@@ -46,13 +40,7 @@ export function pageSpaceId(
   return eligible.find(isOwnPersonalSpace)?.id ?? null;
 }
 
-/**
- * The space a package's page reads it in under « Tous les espaces » and on its sheet (spec §5.3),
- * derived from the package alone: the space picked on the page, else its home, else the reader's
- * own personal space, else the first space holding it (`holdingIds`), among the spaces of the
- * reader's listing that hold it and that the reader enters (a listed `access: "none"` space 403s
- * every read). `null` when the reader reads it nowhere.
- */
+/** Among the spaces the reader enters (an `access: "none"` space 403s every read). */
 export function packageReadSpaceId(
   holdingIds: readonly string[],
   listed: readonly { id: string; personal: boolean; access: "member" | "none" }[],
@@ -69,20 +57,13 @@ export function packageReadSpaceId(
   );
 }
 
-/** The facts of a library row (`GET /api/library`) {@link libraryReadSpaceId} reads. */
 interface LibraryHolding {
   source: string;
   home_space_id: string | null;
   placements: readonly { space_id: string }[];
 }
 
-/**
- * {@link packageReadSpaceId} from the package's library row: the spaces it is PLACED in, switched
- * on or off (the organization's index lists only those where it is active, so a package switched
- * off everywhere would read nowhere). A system package has no home and is read in every space,
- * placed or not: every space the reader belongs to holds it (their personal space first, then the
- * first they read).
- */
+/** Placed spaces, switched on or off; a system package is held by every space of the reader's. */
 export function libraryReadSpaceId(
   row: LibraryHolding,
   listed: readonly { id: string; personal: boolean; access: "member" | "none" }[],

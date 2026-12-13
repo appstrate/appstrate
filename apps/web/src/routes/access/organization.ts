@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The Organization shell's routes, under `/o/:org`: the catalogue, the package sheets, the
- * organization's settings and « Moi ici » (what concerns the reader in this organization). None names
- * a space. Pure data (see `./types.ts`).
- */
+/** The Organization shell's routes, under `/o/:org`; none names a space. */
 
 import type { RouteAccess } from "./types";
 
@@ -15,8 +11,7 @@ const CATALOGUE: RouteAccess = { anyOf: ["spaces:read"], operations: ["getLibrar
 export const ORGANIZATION_ROUTES = {
   "/o/:org/catalogue": CATALOGUE,
   "/o/:org/catalogue/:type": CATALOGUE,
-  // The sheet finds its package in the library and reads it in a space derived from it; each tab
-  // and each deed is graded inside by that space's grants and the home's verdicts.
+  // Each tab and deed is graded inside, by the read space's grants and the home's verdicts.
   "/o/:org/packages/:scope/:name": CATALOGUE,
   "/o/:org/packages/:scope/:name/versions/:version": CATALOGUE,
 
@@ -48,9 +43,7 @@ export const ORGANIZATION_ROUTES = {
   "/o/:org/me/access": {
     open: "the caller's own role in the organization and in each space they can enter; no org or space permission",
   },
-  // Its grant lists are the oidc module's, its connection instructions the mcp module's: with
-  // neither loaded the page has nothing to show. The org-wide list is mounted for
-  // `access-grants:read` only, inside.
+  // Its grant lists are the oidc module's, its connection instructions the mcp module's.
   "/o/:org/me/apps": {
     anyFeature: ["oidc", "mcp"],
     open: "the caller's own account in this organization; no org or space permission",

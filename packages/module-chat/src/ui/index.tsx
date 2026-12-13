@@ -167,8 +167,8 @@ export interface ChatPageProps {
   transport?: ChatTransport;
   /**
    * Active conversation id (`chs_…`) from the host URL, or `null`/`undefined`
-   * for the "new conversation" state (the host's chat address with no conversation). The host
-   * wires this to a route param so a refresh restores the same conversation.
+   * for the "new conversation" state. The host wires this to a route param so a
+   * refresh restores the same conversation.
    */
   conversationId?: string | null;
   /**
@@ -229,7 +229,7 @@ export interface ChatPageProps {
   firstName?: ChatHost["firstName"];
   /** Names spaces (see `ChatHost`). Pass a stable function. */
   renderSpaces: ChatHost["renderSpaces"];
-  /** Addresses of a run's page, a package's page, an organization page (see `ChatHost`). Pass stable functions. */
+  /** Addresses (see `ChatHost`). Pass stable functions. */
   runHref: ChatHost["runHref"];
   packageHref: ChatHost["packageHref"];
   orgHref: ChatHost["orgHref"];
@@ -265,7 +265,7 @@ export function ChatPage({
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
-  // comes from the URL and wins; for a brand-new one (no conversation in the address) we mint an
+  // comes from the URL and wins; for a brand-new one we mint an
   // id and keep it stable until the host signals a new-chat navigation
   // (`newChatKey` changes). The conversation is created lazily, server-side, on
   // its first message (ChatGPT-style) — at which point the URL adopts THIS id,
@@ -279,14 +279,10 @@ export function ChatPage({
   // URL). A not-yet-persisted conversation is known-empty → skip its history GET.
   const isPersisted = conversationId != null;
 
-  // The model catalog is a React Query, not a per-mount fetch: leaving and
-  // re-entering the chat page within `staleTime` reuses the cached list instead of
-  // re-hitting `/api/models` at exactly the moment the composer is trying to
-  // become usable. The key is the shell's own for `GET /api/models`, scoped by
-  // the organization (`modelsQueryKey`): one entry per organization, shared
-  // with the shell's reads of the catalog. A failed GET rejects (see `fetchModelsEnvelope`), so an
-  // outage is an error state React Query retries — never an empty catalog
-  // served as fresh for `staleTime`.
+  // The model catalog is a React Query, not a per-mount fetch: re-entering the chat page within
+  // `staleTime` reuses the cached list instead of re-hitting `/api/models` just as the composer
+  // becomes usable. The key is the shell's own, per organization. A failed GET rejects (see
+  // `fetchModelsEnvelope`): an outage is an error React Query retries, never an empty catalog.
   const modelsQuery = useQuery({
     queryKey: modelsQueryKey(transport?.orgId),
     queryFn: () => fetchModelsEnvelope(transport!.request),

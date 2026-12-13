@@ -13,7 +13,7 @@ import { uploadInSpace } from "../api/uploads";
 import { invalidateOrgDetail } from "../lib/query-keys";
 import { useCurrentSpaceId } from "./use-scope";
 
-/** Into the space the caller names (the chat stages in the caller's personal space), else the one the address names. */
+/** The chat stages in the caller's personal space; else the address's. */
 export function useUploadInSpace(): (
   file: File,
   spaceId: string | undefined,
@@ -30,10 +30,6 @@ export function useUploadInSpace(): (
   );
 }
 
-/**
- * {@link useUploadInSpace} into the page's space (the address's, else the one the page reads or
- * acts in: `useCurrentSpaceId`), as a form's file field takes it.
- */
 export function useUploadClient(): UploadFn {
   const upload = useUploadInSpace();
   const spaceId = useCurrentSpaceId() ?? undefined;

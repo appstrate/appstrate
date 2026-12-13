@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization shell, layout of the Organization table (`routes/organization.tsx`, every
- * `/o/:org/…` address outside a space): the organization's catalogue and a package's sheet, its
- * settings and « Moi ici » (what concerns the reader in this organization), its onboarding's
- * steps, and an address of the organization that does not exist. Its rail is about the
- * organization: « Retour » to the last Work address the reader left here, its tile and name, then
- * the groups the address picks — the catalogue's kinds, the onboarding's steps, or the settings
- * then « Moi ici ». Its header is the shared `ShellHeader`.
- *
- * Below `md` the rail is a page, one rule for the settings and the catalogue: the index
- * (`/o/<org>/settings`, `/o/<org>/me`, `/o/<org>/catalogue`) shows the rail's groups as its page,
- * and a page under it leads back to that list from the header's way back.
+ * The Organization shell (`/o/:org/…` outside a space). Its rail: « Retour » to the last Work
+ * address left here, the organization's tile and name, then the groups the address picks (the
+ * catalogue's kinds, the onboarding's steps, or the settings then « Moi ici »). Below `md` an index
+ * draws the rail's groups as its page, and a page under it leads back to that list.
  */
 import { useStore } from "zustand";
 import { useLocation } from "react-router-dom";
@@ -67,7 +60,7 @@ function restOf(pathname: string): string {
 const SCOPES = ["organization", "me"] as const satisfies readonly SettingsScope[];
 const NO_SCOPES: readonly SettingsScope[] = [];
 
-/** The catalogue's kinds, the rail's group on the catalogue: each kind is an address, the view and filters follow the reader along it. */
+/** The catalogue's kinds: each is an address, the view and filters following the reader along it. */
 function CatalogueGroup({ ready, asList }: RailGroupsContext) {
   const { t } = useTranslation(["common", "settings"]);
   const org = useOrgSlug();
@@ -89,7 +82,7 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
   const rest = restOf(pathname);
   const onCatalogue = isUnder(rest, "catalogue");
   const view = (onCatalogue && catalogueViewOf(search)) || "discover";
-  // A sheet marks its package's kind: the sheet is a row of that list, opened.
+  // A sheet marks its package's kind.
   const activeKind = catalogueKindAt(rest, (id) =>
     CATALOGUE_KINDS.find((kind) => library?.packages[kind]?.some((row) => row.id === id)),
   );
@@ -112,11 +105,6 @@ function CatalogueGroup({ ready, asList }: RailGroupsContext) {
       </nav>
     </RailGroup>
   );
-}
-
-/** The onboarding's steps, the rail's group on a step. */
-function OnboardingGroup({ asList }: RailGroupsContext) {
-  return <OnboardingRailGroup asList={asList} />;
 }
 
 export function OrganizationShell() {
@@ -146,9 +134,8 @@ export function OrganizationShell() {
     (layout !== "catalogue" || !ready || canReach("/o/:org/catalogue"));
   const scope = layout === "settings" ? settingsScopeFromPath(pathname) : null;
   const listTitle = layout === "catalogue" ? t("nav.catalogue") : t("nav.settings");
-  // Below `md`: a settings page leads back to its scope's list of sections, a kind's list to the
-  // catalogue's list (the view and the filters riding along, as the list's links carry them);
-  // anything else (a list itself, a sheet, a step) out of the shell, to Work.
+  // Below `md`: a settings page leads back to its scope's sections, a kind's list to the
+  // catalogue's (view and filters riding along); anything else out of the shell, to Work.
   const listIndex = scope
     ? address.index(scope)
     : slug && rest.startsWith("catalogue/")
@@ -165,7 +152,7 @@ export function OrganizationShell() {
         layout === "catalogue"
           ? CatalogueGroup
           : layout === "onboarding"
-            ? OnboardingGroup
+            ? OnboardingRailGroup
             : undefined
       }
     />

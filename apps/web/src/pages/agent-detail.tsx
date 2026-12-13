@@ -20,7 +20,7 @@ import { AgentActions } from "../components/package-detail/agent-actions";
 import { AgentRunsTab, AgentMemoryTab } from "../components/package-detail/agent-tabs";
 import { AgentInactiveAlert } from "../components/package-detail/agent-inactive-alert";
 import { AgentOverviewTab } from "../components/agent-detail/agent-overview-tab";
-import { AgentDetailBar } from "../components/agent-detail/agent-detail-bar";
+import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
 import { AgentConfigurationRail } from "../components/agent-detail/agent-configuration-rail";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
 import { AgentRunButton } from "../components/package-detail/agent-run-button";
@@ -109,10 +109,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     // The tabs root wraps the whole page, header included: the tab bar is portalled into the shell
     // header and must still answer these tabs.
     <DetailTabs value={tab} onChange={setTab}>
-      <AgentDetailBar
-        title={detail.display_name ?? packageId}
+      <PackageDetailBar
         detail={{
           id: packageId,
+          displayName: detail.display_name ?? packageId,
+          type: "agent",
           source: detail.source,
           homeSpaceId: detail.home_space_id ?? null,
           homeOwner,

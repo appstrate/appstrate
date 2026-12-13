@@ -63,13 +63,7 @@ export function SheetHeader({
   const readVersion = historical ? version : null;
   return (
     <DetailBar
-      icon={
-        type === "agent" ? (
-          <PackageIcon type="agent" id={packageId} name={title} icon={icon} color={color} />
-        ) : (
-          <PackageIcon type={type} id={packageId} name={title} icon={icon} />
-        )
-      }
+      icon={<PackageIcon type={type} id={packageId} name={title} icon={icon} color={color} />}
       title={title}
       trail={sheetTrail({
         t,

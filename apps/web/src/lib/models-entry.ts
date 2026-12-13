@@ -2,10 +2,7 @@
 
 import type { OrgRest } from "./addresses";
 
-/**
- * Where a reader configures the organization's models: the organization's settings when they
- * reach them, else their own keys (Moi ici), else nowhere (`null`: the page says it in a sentence).
- */
+/** The organization's settings, else the reader's own keys, else `null` (the page says it). */
 export function modelsEntry(
   orgPath: (rest: OrgRest) => string,
   canReach: (target: string) => boolean,

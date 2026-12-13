@@ -2,12 +2,8 @@
 /* eslint-disable react-refresh/only-export-components -- a route table: the few local elements are route-only, never hot-reloaded on their own */
 
 /**
- * The Instance table: every address that names no organization, outside `/account` — signing in,
- * claiming, accepting an invitation, the e-mail check, the welcome, the onboarding's steps before
- * an organization exists, `/` and an address that does not exist. Signed out and signed in draw
- * different trees, so there is one table per state; `App` picks it, and each mounts the Instance
- * shell once, as its layout. The onboarding's steps that configure an organization name it
- * (`/o/<org>/onboarding/<step>`): they are the Organization table's.
+ * The Instance table: every address that names no organization, outside `/account`. Signed out and
+ * signed in draw different trees, so there is one table per state, each mounting the shell once.
  */
 
 import { Suspense, type ReactNode } from "react";
@@ -53,7 +49,6 @@ function LazyPage({ children }: { children: ReactNode }) {
   return <Suspense fallback={<HeadingFormSkeleton />}>{children}</Suspense>;
 }
 
-/** The screens that name no organization, in the order of the onboarding. */
 const ORG_LESS_PAGES = [
   ["/welcome", WelcomePage],
   ["/onboarding/waiting", OnboardingWaitingStep],
@@ -156,10 +151,7 @@ export function signedOutRoutes(oidc: boolean) {
   );
 }
 
-/**
- * The signed-in tree's Instance table: the addresses that name no organization, `/` (which opens
- * one) and any address no table declares, said inside the shell.
- */
+/** The signed-in tree: also `/` (which opens an organization) and any address no table declares. */
 export function signedInInstanceRoutes(oidc: boolean) {
   return (
     <Route id={SHELL_ROUTE_ID.instance} element={<InstanceShell />}>

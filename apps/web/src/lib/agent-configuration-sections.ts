@@ -5,7 +5,6 @@
 import type { ConfigurationSection } from "./settings-section-href";
 import { hasInputFields } from "./agent-input";
 
-/** The rail's sections, in order; the view adds the icons. */
 const AGENT_CONFIGURATION_SECTIONS = [
   { id: "model", labelKey: "detail.configuration.model" },
   { id: "proxy", labelKey: "detail.configSectionProxy" },
@@ -15,13 +14,12 @@ const AGENT_CONFIGURATION_SECTIONS = [
   { id: "schedules", labelKey: "detail.configuration.schedulesShort" },
 ] as const satisfies ReadonlyArray<{ id: ConfigurationSection; labelKey: string }>;
 
-/** What the agent declares: a section with nothing to configure is not one of its sections. */
+/** A section with nothing to configure is not one of the agent's sections. */
 export interface AgentDeclares {
   integrations: boolean;
   inputs: boolean;
 }
 
-/** What `detail` declares, read from the two fields every agent read carries. */
 export function agentDeclares(detail: {
   dependencies: { integrations: readonly unknown[] };
   input: Parameters<typeof hasInputFields>[0];
@@ -32,7 +30,6 @@ export function agentDeclares(detail: {
   };
 }
 
-/** The rail's sections for an agent: the one list that hides what it has nothing to configure in. */
 export function agentConfigurationSections(declares: AgentDeclares) {
   return AGENT_CONFIGURATION_SECTIONS.filter(
     (item) =>
@@ -41,17 +38,15 @@ export function agentConfigurationSections(declares: AgentDeclares) {
   );
 }
 
-/** What decides which sections a reader opens. */
 export interface AgentSectionGrants {
-  /** Whether some space the section is read from grants `permission`. */
   grants: (permission: string) => boolean;
   readsSchedules: boolean;
 }
 
-/** The Connexions section's: its integration reads are not implied by the agent's route. */
+/** Not implied by the agent's route. */
 const CONNECTIONS_PERMISSION = "integrations:read";
 
-/** The permission a section asks of the space it is read or set from; the schedules ask `readsSchedules`. */
+/** The schedules ask `readsSchedules` instead. */
 export const SECTION_PERMISSION: Partial<Record<ConfigurationSection, string>> = {
   model: "agents:configure",
   proxy: "agents:configure",
@@ -60,18 +55,14 @@ export const SECTION_PERMISSION: Partial<Record<ConfigurationSection, string>> =
   connections: CONNECTIONS_PERMISSION,
 };
 
-/** Whether the reader opens `section`; a section they do not is locked in the rail. */
+/** A section the reader does not open is locked in the rail. */
 export function agentSectionVisible(section: ConfigurationSection, g: AgentSectionGrants): boolean {
   const permission = SECTION_PERMISSION[section];
   if (permission) return g.grants(permission);
   return g.readsSchedules;
 }
 
-/**
- * The section the rail opens: the one asked for by name (even locked: its panel explains; one the
- * agent has nothing to configure in is unknown, as any other name), else the model when the
- * reader opens it, else the first they open.
- */
+/** The one asked for by name (even locked: its panel explains), else the model, else the first open. */
 export function resolveAgentConfigurationSection(
   requested: string | null,
   g: AgentSectionGrants,
@@ -86,7 +77,6 @@ export function resolveAgentConfigurationSection(
   return ids.find((section) => agentSectionVisible(section, g)) ?? "model";
 }
 
-/** Whether the agent page's Connexions section shows for the working space's grants. */
 export function agentConnectionsTabVisible(can: (permission: string) => boolean): boolean {
   return can(CONNECTIONS_PERMISSION);
 }

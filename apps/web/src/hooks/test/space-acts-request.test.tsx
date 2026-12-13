@@ -154,21 +154,22 @@ describe("the deletions name their space", () => {
   });
   afterEach(() => del.mockRestore());
 
-  it("« Supprimer les runs » in the chosen space", async () => {
-    const hook = capture(() => useDeleteAgentRuns(PACKAGE_ID));
-    renderInMode(<hook.Probe />);
-    await hook.current!.mutateAsync("spc_c");
-    expect(del.mock.calls[0]![0]).toBe("/api/agents/{scope}/{name}/runs");
-    expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_c");
-  });
-
-  it("« Supprimer les mémoires » in the chosen space", async () => {
-    const hook = capture(() => useDeleteAgentMemories(PACKAGE_ID));
-    renderInMode(<hook.Probe />);
-    await hook.current!.mutateAsync("spc_b");
-    expect(del.mock.calls[0]![0]).toBe("/api/agents/{scope}/{name}/persistence");
-    expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_b");
-  });
+  for (const [label, useDelete, path] of [
+    ["« Supprimer les runs »", useDeleteAgentRuns, "/api/agents/{scope}/{name}/runs"],
+    [
+      "« Supprimer les mémoires »",
+      useDeleteAgentMemories,
+      "/api/agents/{scope}/{name}/persistence",
+    ],
+  ] as const) {
+    it(`${label} in the chosen space`, async () => {
+      const hook = capture(() => useDelete(PACKAGE_ID));
+      renderInMode(<hook.Probe />);
+      await hook.current!.mutateAsync("spc_c");
+      expect(del.mock.calls[0]![0]).toBe(path);
+      expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_c");
+    });
+  }
 
   it("one memory row in its own space, of either kind", async () => {
     const hook = capture(() => useDeletePersistenceRow(PACKAGE_ID));

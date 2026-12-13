@@ -286,12 +286,8 @@ export function usePackageActivation(
 }
 
 /**
- * The space a write about the package as a whole names (`X-Space-Id`: every `/api/packages/…`
- * route requires one, though the server judges the act in the package's home): the space its
- * library row reads it in, home first (`libraryReadSpaceId`), from `row` when the caller holds a
- * fresher one than the organization library. The Organization shell's address names none, and
- * this does not depend on the page the act starts from. Its access, its shares, its home, its
- * deletion.
+ * The space a write about the package as a whole names (every `/api/packages/…` route requires
+ * one; the server judges it in the home): where its library row reads it, home first.
  */
 export function usePackageActSpaceOf(): (
   packageId: string,
@@ -303,11 +299,7 @@ export function usePackageActSpaceOf(): (
     row && listed ? libraryReadSpaceId(row, listed, null) : null;
 }
 
-/**
- * Replaces the access of `packageId` (`PUT …/access`), named from `spaceId`, and answers the access
- * now in force with the offer's `warnings[]`. The team axis off with no space is no access: the
- * offer is withdrawn.
- */
+/** The team axis off with no space is no access: the offer is withdrawn. */
 export async function setPackageAccess(
   packageId: string,
   access: ReachAccess,

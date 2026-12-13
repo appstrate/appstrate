@@ -160,8 +160,8 @@ type PackageIndexItem<T extends PackageType> = T extends "integration"
 type Segment = (typeof PACKAGE_TYPE_ROUTE_SEGMENT)[PackageType];
 
 /**
- * One type's INDEX for the current space: the active set (placed and switched on, the launch routes' rule). Packages placed here but switched off (or never switched on) live in the catalogue's per-space view (`/o/:org/catalogue/:type?view=spaces`).
- * `spanning` (any type but the agent, whose index is `useAgents`): every space the reader reaches instead (`GET /api/orgs/{orgId}/packages/…`), each package once with its `space_ids` — asked by an index PAGE in « Tous les espaces », never by a surface of one space.
+ * One type's INDEX for the current space: the active set (placed and switched on). `spanning`:
+ * every space the reader reaches, each package once with its `space_ids`.
  */
 function usePackageList<T extends PackageType>(
   type: T,
@@ -177,7 +177,6 @@ function usePackageList<T extends PackageType>(
   });
 }
 
-/** `spaceId`'s index, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchPackageIndex<T extends PackageType>(
   type: T,
   acrossOrgId: string | null,
@@ -250,11 +249,7 @@ function usePackageDetail<T extends PackageType>(
   });
 }
 
-/**
- * Deletes the package, naming the space a write about the package as a whole names
- * (`usePackageActSpaceOf`: its home whenever the reader reaches it), where the server judges the
- * deletion anyway, whatever page it starts from. Leaves for the catalogue, the sheet being gone.
- */
+/** In the package's act space (its home whenever reached), whatever page it starts from. */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
   const actSpaceOf = usePackageActSpaceOf();
@@ -280,10 +275,7 @@ function useDeletePackage(type: PackageType) {
   });
 }
 
-/**
- * Moves `id`'s home (`PUT …/home`), named from `spaceId` (`usePackageActSpaceOf`);
- * `keepInPreviousHome` is sent explicitly: the server defaults it to `true`.
- */
+/** `keepInPreviousHome` is sent explicitly: the server defaults it to `true`. */
 export async function movePackageHome(
   id: string,
   homeSpaceId: string,
@@ -344,7 +336,6 @@ export function useAgentsAmong(agentIds: readonly string[] | undefined, spanning
   };
 }
 
-/** `spaceId`'s agent index, or every space's of `acrossOrgId`. Exported for its test. */
 export async function fetchAgents(
   acrossOrgId: string | null,
   spaceId: string | null = null,
@@ -462,7 +453,6 @@ export function usePackageVersions(
 
 export function useCreateVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
-  // In the page's space: under « Tous les espaces », the one its page reads in.
   const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
@@ -506,7 +496,6 @@ export function useCreateVersion(type: PackageType, packageId: string) {
 
 export function useDeleteVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
-  // In the page's space: under « Tous les espaces », the one its page reads in.
   const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
@@ -526,7 +515,6 @@ export function useDeleteVersion(type: PackageType, packageId: string) {
 
 export function useRestoreVersion(type: PackageType, packageId: string) {
   const qc = useQueryClient();
-  // In the page's space: under « Tous les espaces », the one its page reads in.
   const spaceId = useCurrentSpaceId();
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   return useMutation({
@@ -551,8 +539,7 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       };
     },
     onSuccess: () => {
-      // A restore overwrites the DRAFT artifact wholesale, name and description included, which
-      // the library rows show.
+      // A restore overwrites the draft's name and description, which the library rows show.
       invalidatePackageCaches(qc);
       void invalidateLibraries(qc);
     },

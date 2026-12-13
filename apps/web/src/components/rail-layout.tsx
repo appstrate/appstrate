@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The building block the Account and Organization shells share: a rail beside the page from `md`
- * up, about who the shell is about (its top row: « Retour », the tile, the name), and the page's
- * column under the shared `ShellHeader`. Each shell fills the rail with its own groups; this file
- * holds no group. Below `md` the rail is not drawn: the header's leading control is the way back
- * (to a scope's list of sections, or out of the shell), and a scope's index shows the list of
- * sections as its page (`pages/settings/layout.tsx`).
- *
- * The rail is as wide as the Work sidebar and resizable with it, from `md` up (`ShellBarResizeHandle`):
- * one width for every shell, set here as the Work shell sets it.
- *
- * Eager, unlike the shells themselves: their skeletons are drawn with it, so a shell's first paint
- * is its own structure.
+ * The Account and Organization shells' frame: a rail beside the page from `md` up, the header's way
+ * back below it. Eager, unlike the shells: their skeletons are drawn with it, so a shell's first
+ * paint is its own structure.
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -82,7 +73,6 @@ function RailHeader({
   );
 }
 
-/** The rail's frame, which its resize handle controls. */
 const RAIL_ID = "shell-rail";
 
 /** Where the header's way back leads below `md`, and what it says. */
@@ -118,11 +108,9 @@ export function RailLayout({
   identity: RailIdentity | null;
   /** « Retour »: the last Work address the reader left. `null` while the shell's code loads. */
   returnTo: string | null;
-  /** The rail's groups, in order. */
   rail: ReactNode;
   /** The header's way back below `md`; `null` while the shell's code loads. */
   back: RailBack | null;
-  /** The page column's content. */
   children: ReactNode;
 }) {
   const railWidth = useSidebarWidthStore((state) => state.width);
@@ -142,9 +130,7 @@ export function RailLayout({
         </aside>
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <ShellHeader leading={back && <PhoneBack {...back} />} />
-          {/* Where the Work shell draws it: atop the page, on every route. It names an
-              organization only in the Organization shell; the Account shell's address names none,
-              so it draws nothing there. */}
+          {/* Draws nothing in the Account shell: its address names no organization. */}
           <ViewAsBanner />
           <main className={cn("min-w-0 flex-1", PAGE_COLUMN)}>{children}</main>
         </div>

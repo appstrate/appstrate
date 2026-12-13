@@ -19,7 +19,8 @@ import { useUnreadRunCount } from "@/hooks/use-run-reads";
 import { useUnreadCount } from "@/hooks/use-notifications";
 import { usePendingInvitationCount } from "@/hooks/use-invitations";
 import { useOrgPath } from "@/hooks/use-scope";
-import { useCanReach, useReachReady } from "@/hooks/use-can-reach";
+import { useCanReach } from "@/hooks/use-can-reach";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useSpansSpaces } from "@/hooks/use-spans-spaces";
 import { keepsDrawerOpen } from "@/lib/drawer-navigation";
 import { KEYBOARD_VIEWPORT_CLASS } from "@appstrate/ui/use-keyboard-viewport";
@@ -37,7 +38,6 @@ import {
   useSidebar,
 } from "@appstrate/ui/components/sidebar";
 
-/** The sidebar's frame, which its resize handle controls. */
 const APP_SIDEBAR_ID = "app-sidebar";
 
 // The chat's list ships with the chat module's UI, out of the entry chunk; it
@@ -46,10 +46,7 @@ const ChatSidebar = lazy(() =>
   import("../modules/chat/chat-sidebar").then((m) => ({ default: m.ChatSidebar })),
 );
 
-/**
- * A footer entry: a link to a page of the Organization shell, never the page on screen (the
- * sidebar is the Work shell's).
- */
+/** A footer entry: a link into the Organization shell, never the page on screen. */
 function FooterEntry({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
   return (
     <SidebarMenuItem>
@@ -61,24 +58,18 @@ function FooterEntry({ to, icon: Icon, label }: { to: string; icon: LucideIcon; 
   );
 }
 
-/**
- * The shell's sidebar: one frame, filled with the navigation of the product on screen. The
- * frame stays mounted across a product switch; only its content changes.
- */
+/** One frame, mounted across a product switch; only its content follows the product. */
 export function AppSidebar({ product }: { product: "studio" | "chat" }) {
   const { t } = useTranslation();
-  // On a phone the navigation is a sheet over the page: once a link has taken the user somewhere,
-  // the sheet would only hide where they went, unless it was a product tab, which only swaps the
-  // sheet's content (`lib/drawer-navigation.ts`). Desktop keeps its own, remembered, open state.
+  // On a phone the sheet closes once a link took the reader somewhere, except a product tab,
+  // which only swaps its content (`lib/drawer-navigation.ts`).
   const { setOpenMobile, isMobile } = useSidebar();
   const { key, state } = useLocation();
   useEffect(() => {
     if (!keepsDrawerOpen(state)) setOpenMobile(false);
   }, [key, state, setOpenMobile]);
-  // The catalogue is drawn only when its route admits the caller (`ROUTE_ACCESS`). It names no
-  // space, so « Tous les espaces » opens it as it is.
   const canReach = useCanReach();
-  const ready = useReachReady();
+  const ready = usePermissions().ready;
   const orgPath = useOrgPath();
   const catalogueReachable = canReach("/o/:org/catalogue");
 
@@ -87,20 +78,15 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
       {/* The frame never scrolls: it is the resize handle's containing block, so the handle spans
           its whole height whatever the column below it scrolls to. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {/* The brand cell sits at the header's height so the two rules meet across the shell. The
-          collapse shows while the pointer is on the sidebar or on focus (`group` is its root).
-          On a phone the switcher takes its own width, its chevrons right after the names, and
-          the bell and the close button stand at the row's end. */}
+        {/* At the header's height so the two rules meet across the shell. */}
         <SidebarHeader className="border-sidebar-border h-header flex-row items-center gap-1 border-b px-2 py-0">
           <div className="min-w-0 flex-1">
             <OrgSwitcher />
           </div>
-          {/* Below `md` the header has no room left for it: the bell is the drawer's. */}
           <NotificationBell className="md:hidden" />
           <SidebarTrigger className="text-muted-foreground hidden size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 md:inline-flex">
             <PanelLeft className="size-4" />
           </SidebarTrigger>
-          {/* The drawer is the whole screen on a phone: it closes from its own corner. */}
           <Button
             type="button"
             variant="ghost"
@@ -156,10 +142,8 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
 }
 
 /**
- * The sidebar's edge (`ShellBarResizeHandle`), in both products: conversation titles and space
- * names are worth the room. A phone's drawer is the whole screen and a collapsed sidebar is off
- * screen: neither has an edge to drag. The collapse is the header's `SidebarTrigger` (and ⌘B), never
- * this edge, so the two controls never compete for it.
+ * The sidebar's draggable edge; none on a phone's full-screen drawer or a collapsed sidebar. The
+ * collapse is the header's `SidebarTrigger` (and ⌘B), never this edge.
  */
 function SidebarResizeHandle() {
   const { isMobile, state } = useSidebar();
@@ -168,22 +152,17 @@ function SidebarResizeHandle() {
 }
 
 /**
- * The one control that opens the sidebar while it is off screen (a phone, a collapsed desktop): a
- * burger, then the organization's avatar with the space's on its corner, no names; its accessible
- * name says them. It carries the dot of what it hides: the Runs entry's unread runs, the switcher's
- * pending invitations, and on a phone the bell's notifications, which the drawer holds there.
+ * Opens the sidebar while it is off screen (a phone, a collapsed desktop), with the dot of what it
+ * hides: unread runs, pending invitations, and on a phone the drawer's bell.
  */
 function SidebarOpener({ className }: { className?: string }) {
   const { t } = useTranslation();
   const { toggleSidebar, isMobile, openMobile, state } = useSidebar();
   const { names } = useContextNames();
-  // The Runs entry's own count (`NavOrg`): the working space's, or every reached space's.
   const spanning = useSpansSpaces();
   const unreadRuns = useUnreadRunCount({ spanning });
-  // The bell's own count (`NotificationBell`), only where the drawer holds the bell.
   const { data: notificationCount } = useUnreadCount({ spanning });
   const unreadNotifications = isMobile ? (notificationCount ?? 0) : 0;
-  // The switcher's own count (`OrgSwitcher`), the sidebar's head.
   const pendingInvitations = usePendingInvitationCount();
   let label = names ? t("nav.toggleSidebarIn", { current: names }) : t("nav.toggleSidebar");
   if (unreadRuns > 0) label = t("nav.toggleSidebarUnread", { label, count: unreadRuns });
@@ -213,11 +192,7 @@ function SidebarOpener({ className }: { className?: string }) {
   );
 }
 
-/**
- * The Work shell's header: the shared `ShellHeader`, led by the sidebar's opener wherever the
- * sidebar is off screen (a phone, a collapsed desktop). Below `md` the drawer holds the bell, and
- * the opener carries its dot; the open drawer covers the header.
- */
+/** The Work shell's header, led by the sidebar's opener wherever the sidebar is off screen. */
 export function WorkHeader() {
   const { isMobile, openMobile, state } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
@@ -225,8 +200,7 @@ export function WorkHeader() {
     <ShellHeader
       bellInDrawer
       hidden={isMobile && openMobile}
-      // Collapsed, the left inset is the sidebar's own (`px-2`), so the opener stands where the
-      // brand cell stood.
+      // Collapsed, the opener takes the sidebar's own inset (`px-2`).
       rowClassName={collapsed && "md:pl-2"}
       leading={<SidebarOpener className={cn("-ml-2", !collapsed && "md:hidden")} />}
     />

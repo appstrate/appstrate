@@ -29,17 +29,12 @@ export function useSpaces(enabled = true) {
   });
 }
 
-/** The answered listings of `useSpacesByOrg`'s queries, in order: stable, so is their combination. */
+/** Stable, so is their combination. */
 function listingsOf(results: readonly { data?: SpaceListing }[]): (SpaceListing | undefined)[] {
   return results.map((result) => result.data);
 }
 
-/**
- * The space listing of each organization of `orgIds`, by organization id, each read with its own
- * `X-Org-Id` (under the key `useSpaces` reads there): for a page whose address names no
- * organization and whose rows belong to several. `undefined` for a listing not answered yet. The
- * map changes only when a listing or the ids do, whatever array the caller passes each render.
- */
+/** Each organization's listing under the key `useSpaces` reads there; stable across renders. */
 export function useSpacesByOrg(
   orgIds: readonly string[],
 ): ReadonlyMap<string, SpaceListing | undefined> {
@@ -58,7 +53,6 @@ export function useSpacesByOrg(
   );
 }
 
-/** One organization's space listing, as `useSpaces` selects it. */
 export type SpaceListing = NonNullable<ReturnType<typeof useSpaces>["data"]>;
 
 /**
@@ -96,10 +90,8 @@ export const useSpaceLabelOf = () => useSpaceSayer(spaceLabel);
 export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
 
 /**
- * Start the listing at boot (`main.tsx`): every space-scoped request waits on it. Only once the
- * org list resolves the organization the address names (a removed caller would open the app on
- * a 403).
- * A failure is not cached; `useSpaces` refetches on mount.
+ * Start the listing at boot: every space-scoped request waits on it. Only once the org list
+ * resolves the address's organization (a removed caller would open the app on a 403).
  */
 export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {
   orgs.then(
@@ -183,7 +175,6 @@ export function useDeleteSpace() {
   });
 }
 
-/** The transfer: an orphaned personal space becomes the team space its body names. */
 export function useConvertSpaceToTeam() {
   const invalidate = useInvalidateSpaces();
   return $api.useMutation("post", "/api/spaces/{id}/convert-to-team", {

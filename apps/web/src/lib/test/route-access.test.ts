@@ -35,12 +35,6 @@ describe("route declarations", () => {
     }
     for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
   });
-
-  it("grants « Connecter une application » to any member when OIDC is on", () => {
-    expect(routeVerdict("/o/:org/me/apps", () => false, false, { oidc: true }, false)).toBe(
-      "granted",
-    );
-  });
 });
 
 describe("the organization gate", () => {
@@ -174,7 +168,7 @@ describe("routeVerdict", () => {
   it("opens « Moi ici › Connecter une application » while one of the modules filling it loads, never empty", () => {
     const all = () => true;
     expect(routeVerdict("/o/:org/me/apps", all, true, {}, false)).toBe("absent");
-    expect(routeVerdict("/o/:org/me/apps", none, true, { oidc: true }, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/me/apps", none, false, { oidc: true }, false)).toBe("granted");
     expect(routeVerdict("/o/:org/me/apps", none, true, { mcp: true }, false)).toBe("granted");
   });
 

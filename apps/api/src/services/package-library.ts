@@ -43,7 +43,7 @@ import { callerPersonalOwnerId } from "../lib/view-as.ts";
 import { listOfferedPackageIds, reachesHereFor } from "./package-placement.ts";
 import { isExplicitPlacement } from "./package-org-offers.ts";
 import { reachAccessWire, spaceKind } from "./space-reach.ts";
-import { countDependencyEdges } from "./package-items/crud.ts";
+import { countDependentAgents } from "./package-items/crud.ts";
 
 /** Whether the space RUNS what it was placed. */
 type PlacementState = "active" | "inactive" | "none";
@@ -89,7 +89,7 @@ interface LibraryPackage {
   source: string;
   name: string;
   description: string;
-  /** An integration's logo (its manifest `icon`); `null` for the other types, drawn from their own reads. */
+  /** An integration's logo (its manifest `icon`); `null` for the other types. */
   icon: string | null;
   /** An integration's `source.kind`, as its index row says it; `null` for the other types. */
   source_kind: IntegrationSourceKind | null;
@@ -102,7 +102,7 @@ interface LibraryPackage {
   allowed_actions: PackageAccessAction[];
   /** Active in every space by the deployment's default: an offer would change nothing. */
   active_by_default: boolean;
-  /** Packages of the whole organization declaring it a dependency, whatever space they sit in: what refuses its deletion. */
+  /** Agents of the whole organization declaring it a dependency, whatever space they sit in. */
   used_by_agents: number;
   placements: Placement[];
   activation: ActivationCell[];
@@ -247,7 +247,7 @@ async function readPackageLibrary(
     listOfferedPackageIds(orgId, packageIds),
     // Organization-wide, as the deletion it announces is refused. A detail read projects no
     // count (`packageAvailabilityIn`), so it counts nothing.
-    detail ? new Map<string, number>() : countDependencyEdges(orgId),
+    detail ? new Map<string, number>() : countDependentAgents(orgId),
   ]);
   const reachSpaceIds = new Set<string>();
   for (const set of readableSpaceIds.values()) for (const id of set) reachSpaceIds.add(id);

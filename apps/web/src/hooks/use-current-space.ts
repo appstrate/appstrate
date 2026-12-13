@@ -19,11 +19,7 @@ import {
 import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "./use-scope";
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
-/**
- * The last single space the reader worked in, in this organization: under « Tous les espaces »
- * the space the run stream listens in and the space the role preview offers first
- * (`useSpaceOfferedFirst`). Never what a page shows, nor where a split button starts.
- */
+/** The run stream's space and the one offered first under « Tous les espaces »; never where a page acts. */
 export function useLastSpaceId(): string | null {
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
@@ -32,29 +28,20 @@ export function useLastSpaceId(): string | null {
   );
 }
 
-/**
- * The space a dialog that picks one offers first: the one its trigger is about, else the one the
- * address names, else the last one worked in (the Organization shell names none).
- */
+/** The one its trigger is about, else the address's, else the last one worked in. */
 export function useSpaceOfferedFirst(about?: string | null): string | null {
   const current = useCurrentSpaceId();
   const last = useLastSpaceId();
   return about ?? current ?? last;
 }
 
-/** Whether the space the page acts in is the caller's own personal space. */
 export function useInOwnPersonalSpace(): boolean {
   const working = useCurrentSpaceId();
   const { spaceId } = useOwnPersonalSpaceId();
   return working !== null && working === spaceId;
 }
 
-/**
- * Where a row opens: `path` (a Studio address) kept under « Tous les espaces » when its route
- * accepts that scope, else retargeted to the row's space (`linkedSpacePath`); in a single-space
- * address a row of another space opens in its own. A row listed in several spaces passes them all
- * and, in a single-space address, opens in {@link rowSpace}.
- */
+/** A row listed in several spaces passes them all: {@link rowSpace} picks. */
 export function useSpaceLink(): (
   path: string,
   space: string | readonly string[] | undefined,
@@ -67,10 +54,7 @@ export function useSpaceLink(): (
   );
 }
 
-/**
- * `goToScope` is the space selector's: it changes the Work address, « Tous les espaces » included,
- * keeping an open conversation when the new scope holds it.
- */
+/** `goToScope` keeps an open conversation when the new scope holds it. */
 export function useSpaceSwitcher() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -93,7 +77,6 @@ export function useSpaceSwitcher() {
   return { goToScope };
 }
 
-/** The Studio address's space segment and the scope gate's verdict on it (`studioScopeVerdict`). */
 export function useStudioScopeVerdict(): {
   space: StudioSpace | null;
   verdict: StudioScopeVerdict;
@@ -103,11 +86,7 @@ export function useStudioScopeVerdict(): {
   return { space, verdict: studioScopeVerdict(space, spaces, isError) };
 }
 
-/**
- * The Work shell's scope bookkeeping (render inside it, above the scope gate): the scope and the
- * address the gate accepts are remembered (the last scope, the other shells' « Retour »), never
- * ones it refuses.
- */
+/** Remembers the scope and address the gate accepts, never others. */
 export function useWorkScope(): void {
   const { pathname, search, hash } = useLocation();
   const orgId = useCurrentOrgId();

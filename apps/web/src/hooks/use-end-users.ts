@@ -70,10 +70,7 @@ export function useEndUser(endUserId: string) {
   );
 }
 
-/**
- * List and detail are different path strings: invalidate both after a write. The page is one
- * space's (`/s/:space/settings/end-users`): its writes take the address's space.
- */
+/** List and detail are different path strings: invalidate both after a write. */
 function useInvalidateEndUsers() {
   const qc = useQueryClient();
   return () => invalidatePaths(qc, ["/api/end-users", "/api/end-users/{id}"]);

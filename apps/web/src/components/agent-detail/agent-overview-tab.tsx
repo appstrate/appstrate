@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ChartNoAxesCombined, Database, FileText, PlayCircle } from "lucide-react";
+import { ChartNoAxesCombined, Database, PlayCircle } from "lucide-react";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { useSchedules } from "../../hooks/use-schedules";
 import {
@@ -28,7 +28,7 @@ import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
-import { useDefinitionSheetLink } from "../package-detail/use-definition-sheet-link";
+import { DefinitionCard } from "../package-detail/definition-card";
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
 function QueryValue({
@@ -63,14 +63,10 @@ export function AgentOverviewTab({
   );
 }
 
-/**
- * What the agent is, read-only: its description and what it uses. It is edited on its sheet, which
- * the card's header opens (spec §6.1: one place to edit a fact).
- */
+/** What the agent is, read-only: its description and what it uses. */
 function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
   const { t } = useTranslation(["agents", "common"]);
   const packagePath = usePackagePagePath();
-  const sheetLink = useDefinitionSheetLink(packageId);
   const skills = detail.dependencies.skills ?? [];
   const integrations = detail.dependencies.integrations;
   const uses = (
@@ -103,28 +99,10 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
     />
   );
   return (
-    <DetailSectionCard
-      title={t("detail.overview.definition")}
-      icon={FileText}
-      bodyClassName="p-0"
-      headerAction={sheetLink.headerAction}
-    >
-      <dl className="divide-y">
-        <OperationalStat
-          size="sm"
-          label={t("detail.overview.description")}
-          value={
-            detail.description || (
-              <span className="text-muted-foreground">{t("detail.overview.noDescription")}</span>
-            )
-          }
-        />
-        {uses(t("common:nav.skills"), skills, "skill")}
-        {uses(t("common:nav.integrations"), integrations, "integration")}
-      </dl>
-      {/* Where the sheet's link would be: what the role refuses, as the Studio page said it. */}
-      {sheetLink.refusal}
-    </DetailSectionCard>
+    <DefinitionCard packageId={packageId} description={detail.description}>
+      {uses(t("common:nav.skills"), skills, "skill")}
+      {uses(t("common:nav.integrations"), integrations, "integration")}
+    </DefinitionCard>
   );
 }
 
@@ -356,37 +334,25 @@ export function AgentOverviewSkeleton() {
   // The page's own verdict before the detail gives the placements it is judged among: without
   // `agents:read` the Aperçu is the role's notice, not the definition.
   const fullRead = useSpacesFor({ permission: "agents:read" }).offered;
-  // The sheet's link or the role's refusal, as the loaded card draws them: the library tells.
   const { scope, name } = useParams<{ scope: string; name: string }>();
-  const sheetLink = useDefinitionSheetLink(scope && name ? `${scope}/${name}` : undefined);
   if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
   return (
     <div className="flex flex-col gap-8">
-      <DetailSectionCard
-        title={t("detail.overview.definition")}
-        icon={FileText}
-        bodyClassName="p-0"
-        headerAction={sheetLink.headerAction}
+      <DefinitionCard
+        packageId={scope && name ? `${scope}/${name}` : undefined}
+        description={<StatValueSkeleton size="sm" />}
       >
-        <dl className="divide-y">
-          <OperationalStat
-            size="sm"
-            label={t("detail.overview.description")}
-            value={<StatValueSkeleton size="sm" />}
-          />
-          <OperationalStat
-            size="sm"
-            label={t("common:nav.skills")}
-            value={<StatValueSkeleton size="sm" />}
-          />
-          <OperationalStat
-            size="sm"
-            label={t("common:nav.integrations")}
-            value={<StatValueSkeleton size="sm" />}
-          />
-        </dl>
-        {sheetLink.refusal}
-      </DetailSectionCard>
+        <OperationalStat
+          size="sm"
+          label={t("common:nav.skills")}
+          value={<StatValueSkeleton size="sm" />}
+        />
+        <OperationalStat
+          size="sm"
+          label={t("common:nav.integrations")}
+          value={<StatValueSkeleton size="sm" />}
+        />
+      </DefinitionCard>
       <div className="flex flex-col gap-8">
         {/* Drawn out of « Tous les espaces », where the card exists. */}
         {!spanning && <AvailabilityCardSkeleton />}

@@ -43,10 +43,7 @@ import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
 
-/**
- * Persists the editor layer of input resolution, in the page's space; both members are FULL
- * replacements (an omitted key is cleared), so always send the pair.
- */
+/** Both members are FULL replacements (an omitted key is cleared): always send the pair. */
 export function useSaveInputSettings(packageId: string) {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();
@@ -65,7 +62,6 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
-/** Launches `packageId` in the space each launch names (`runAgentRequest`). */
 function useRunAgent(packageId: string) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
@@ -85,11 +81,7 @@ function useRunAgent(packageId: string) {
   });
 }
 
-/**
- * The space a launched run's page opens in: under « Tous les espaces » none, the page staying
- * there (spec §5.1); anywhere else the run's own space, never the scope a package sheet's links
- * remember.
- */
+/** Under « Tous les espaces » none (the page stays there); else the run's own space. */
 export function launchedRunSpace(
   allSpaces: boolean,
   runSpaceId: string | null | undefined,
@@ -98,15 +90,12 @@ export function launchedRunSpace(
 }
 
 /**
- * The one way the SPA launches a run, each launch in the space it names (`spaceId`: the run's,
- * the one an action acts in). A `409 missing_integration_connection` is a question: the launcher
- * keeps the refused launch, its space and errors for `RunLaunchRecovery`, and `retry` replays it
- * there without its own connection pick for the refused integrations (`retryLaunch`).
+ * The one way the SPA launches a run, in the space each launch names. A `409
+ * missing_integration_connection` is a question: the refused launch is kept for
+ * `RunLaunchRecovery`, and `retry` replays it there.
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
- *
- * A launch leaves for the run's page, in `launchedRunSpace`.
  */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
@@ -118,7 +107,6 @@ export function useRunLauncher(packageId: string) {
         attempt: number;
         beforeLaunch: boolean;
         resumes: boolean;
-        /** The space the refused launch was sent to, where its recovery connects. */
         spaceId: string | null;
       })
     | null
@@ -227,10 +215,7 @@ export function refreshPackageLists(qc: QueryClient, type?: string) {
   void invalidateLibraries(qc);
 }
 
-/**
- * `meta`: the import modal answers a refusal itself (overwrite and integrity prompts). Into the
- * space each import names, the one its dialog was opened for.
- */
+/** `meta`: the import modal answers a refusal itself (overwrite and integrity prompts). */
 export function useImportPackage(meta?: MutationMeta) {
   const qc = useQueryClient();
   return useMutation({
@@ -281,7 +266,6 @@ export function useImportPackage(meta?: MutationMeta) {
   });
 }
 
-/** Into the space each import names, the one its dialog was opened for. */
 export function useImportFromGithub() {
   const qc = useQueryClient();
   return useMutation({
@@ -353,7 +337,6 @@ type CreatePackageBody<T extends PackageType> = T extends "integration"
   ? { manifest: Record<string, unknown>; content?: string; publish?: false }
   : { manifest: Record<string, unknown>; content: string };
 
-/** Creates a package of `type` in `spaceId`, the space its dialog names. */
 export function useCreatePackage<T extends PackageType>(type: T, spaceId: string | null) {
   const qc = useQueryClient();
   return useMutation({
@@ -400,7 +383,7 @@ export function useCreatePackage<T extends PackageType>(type: T, spaceId: string
   });
 }
 
-/** What a package's creation changes: its kind's lists, and the library its sheet finds it in. */
+/** Its kind's lists, and the library its sheet finds it in. */
 export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): void {
   qc.invalidateQueries({ queryKey: packageKeys.all });
   void invalidateLibraries(qc);
@@ -408,7 +391,6 @@ export function invalidateCreatedPackage(qc: QueryClient, type: PackageType): vo
   if (type === "integration") void invalidateIntegrationQueries(qc);
 }
 
-/** Saves the draft in the page's space (under « Tous les espaces », the one its page reads in). */
 export function useUpdatePackage(type: PackageType, packageId: string) {
   const qc = useQueryClient();
   const spaceId = useCurrentSpaceId();

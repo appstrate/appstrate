@@ -14,12 +14,8 @@ import { useOrgSlug } from "./use-scope";
 import { useSpaceAction, useSpacesFor } from "./use-space-action";
 
 /**
- * A package index's deeds: browse the catalogue (the page's primary deed), import, create —
- * each a write on the type, offered where a space grants it and opened in the space the action
- * acts in. `space`: that space, the destination the page hands the chooser and the dialogs it
- * leads to: the working one, in « Tous les espaces » the page's when it grants the write (what
- * `create.run` acts in), else `null` (nothing to open). Derived, never remembered: a chooser
- * opened from its address (`?create=`) acts in it too, and no opening inherits an earlier one's.
+ * A package index's deeds (browse, import, create), each opened in the space the action acts in
+ * (`space`). Derived, never remembered: no opening inherits an earlier one's.
  */
 export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const { t } = useTranslation(["settings", "common"]);

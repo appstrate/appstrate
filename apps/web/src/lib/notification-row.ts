@@ -34,11 +34,8 @@ interface NotificationRow {
 }
 
 /**
- * One row per kind — the notification's page reads it too. Notifications follow
- * the session's ceiling, not the space's reads, so each target is asked of `canReach`.
- * `scope` is the page's Work scope: a run stays in it, under « Tous les espaces » included (spec
- * §5.1); a package page is a space's (its connections, its tools), so it opens in the
- * notification's own space.
+ * One row per kind; each target is asked of `canReach` (the session's ceiling, not the space's
+ * reads). A run stays in the page's scope; a package page opens in the notification's space.
  */
 export function notificationRow(
   notification: NotificationItem,
@@ -47,7 +44,6 @@ export function notificationRow(
   t: TFunction<["common", "agents"]>,
   scope: StudioScope,
 ): NotificationRow {
-  // The caller's own connections, in every organization, where a dead one is reconnected.
   const reconnectPath = accountPath("connections");
   const date = formatDateField(notification.createdAt);
   const ownScope: StudioScope = isSpaceId(notification.spaceId)
@@ -160,12 +156,7 @@ export function notificationRow(
   };
 }
 
-/**
- * Where a row leads: a failed run opens its run, every other kind its own page; either reads it.
- * Built in the page's Work scope `scope`: under « Tous les espaces » it stays there, naming no
- * space (spec §5.1); in another space than the notification's, it is retargeted to that space
- * (`linkedSpacePath`).
- */
+/** A failed run opens its run, other kinds their own page, retargeted by `linkedSpacePath`. */
 export function notificationHref(
   notification: NotificationItem,
   target: string | null,

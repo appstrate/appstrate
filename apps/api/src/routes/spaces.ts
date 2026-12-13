@@ -221,10 +221,7 @@ export const updateSpaceSchema = z
   })
   .strict();
 
-/**
- * A converted space takes a team name in the same act: a personal space's stored name is a datum
- * nobody reads (the SPA labels it by the reader's own words), so it cannot become the team's.
- */
+/** A converted space takes a team name: a personal space's stored name is never shown. */
 export const convertSpaceToTeamSchema = z.object({ name: teamSpaceNameSchema }).strict();
 
 /** Exactly one user reference and one role assignment. */

@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The file reader's address is the file's Studio address (`/o/<org>/s/<space|all>/files/<id>`): the
- * scope is the route's, so a link carries no context of its own. A file of another space than the
- * reader's working one (a list spanning spaces, the chat) is read through an explicit
- * {@link FileContext} on the request.
- */
+/** A file of another space than the working one is read through an explicit {@link FileContext}. */
 
 import { fileRest, studioPath, type StudioScope } from "./addresses";
 
@@ -23,11 +18,7 @@ export function fileReaderUrl(scope: StudioScope, fileId: string): string {
   return `${window.location.origin}${fileReaderPath(scope, fileId)}`;
 }
 
-/**
- * The context a file of `spaceId` is read in: its own space when the reader stands in another or
- * in none (a list spanning spaces, « Tous les espaces », whose address names no space); none for
- * a file of the current space.
- */
+/** Its own space when the reader stands in another or in none; none for the current space's. */
 export function otherSpaceFileContext(
   spaceId: string | undefined,
   orgId: string | null,

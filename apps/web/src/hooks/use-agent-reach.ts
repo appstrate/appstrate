@@ -5,14 +5,7 @@ import { usePermissions } from "./use-permissions";
 import { useAdmittingSpaces, useSpansSpaces } from "./use-spans-spaces";
 import { useSpacesFor } from "./use-space-action";
 
-/**
- * What an agent's page opens to its reader, and so the tab it opens on: its runs where a space
- * admits their list, its content (`agents:read`) where a readable placement grants it. Without
- * `agents:read` a runner launches the agent and follows its own runs, but does not see what it is
- * made of: such a reader who reads runs lands on Runs. The page and its skeleton ask the same,
- * the skeleton before the agent's placements (`readSpaceIds`) are known, which in a space changes
- * nothing (the space's own grant answers).
- */
+/** Its first tab: a runner without `agents:read` who reads runs lands on Runs. */
 export function useAgentReach(readSpaceIds?: readonly string[]) {
   const { can } = usePermissions();
   const spanning = useSpansSpaces();

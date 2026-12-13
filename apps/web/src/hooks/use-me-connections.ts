@@ -11,11 +11,7 @@ import { useCurrentOrgId } from "./use-scope";
 import { invalidateSchedules } from "./use-schedules";
 import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 
-/**
- * The caller's connections across every org/space, grouped by source package. A page of a previewed
- * organization reads them as the persona, the Account shell as the reader: two keys
- * (`personaInit`), so neither is ever served the other's answer.
- */
+/** Read as the persona in a previewed organization, as the reader elsewhere: two keys (`personaInit`). */
 export function useMyConnections(enabled = true) {
   const orgId = useCurrentOrgId();
   const init = personaInit(orgId, useViewAsHeaderFor(orgId));

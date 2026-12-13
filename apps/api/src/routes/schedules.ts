@@ -268,12 +268,8 @@ async function scheduledDefinition(
 }
 
 /**
- * Load a schedule in the caller's scope for the two write routes, or 404 with the
- * message every `/schedules/:id` route answers (the read is {@link respondSchedule}).
- *
- * The bare row: a write diffs against the stored fields and never serves the
- * per-caller run counters, so it does not compute them. Who may act on the row
- * is the route's `assertMayGovern`, not this read.
+ * The bare schedule row for the two write routes (no per-caller counters), or the 404 every
+ * `/schedules/:id` route answers. Who may act on it is the route's `assertMayGovern`.
  */
 async function loadScheduleOr404(id: string, scope: SpaceScope) {
   const schedule = await loadSchedule(id, scope);
@@ -481,8 +477,7 @@ export async function respondScheduleList(c: Context<AppEnv>, orgId: string, gra
 
 /**
  * One schedule of the spaces of `grants`: `GET /api/schedules/{id}` (one grant) and
- * `GET /api/orgs/{orgId}/schedules/{id}` (one grant per space), its counters read under the grant
- * of its own space.
+ * `GET /api/orgs/{orgId}/schedules/{id}` (one per space).
  */
 export async function respondSchedule(c: Context<AppEnv>, orgId: string, grants: SpaceGrant[]) {
   const id = c.req.param("id")!;

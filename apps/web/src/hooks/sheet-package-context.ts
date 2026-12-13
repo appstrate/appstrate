@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The package a package sheet is of. Its address names no type (`/o/<org>/packages/@scope/name`):
- * the sheet learns it from the organization library and provides it (`SheetPackageProvider`), for
- * what reads the page's package (`usePageSpace`).
- */
+/** The package a sheet is of: its address names no type, so the sheet provides it from the library. */
 
 import { createContext, useContext } from "react";
 import type { PackageType } from "@appstrate/core/validation";

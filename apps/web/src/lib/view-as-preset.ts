@@ -63,11 +63,7 @@ export function viewAsRoleValue(
   return presetRole ? catalogRoleValue(presetRole) : "";
 }
 
-/**
- * Where entering a preview lands: the persona's space (a persona is previewed in one space), in
- * the chat when it is entered from the chat, else on the Studio's dashboard; `null` when it names
- * none or the address names no organization.
- */
+/** The persona's space, in the chat when entered from it; `null` outside an organization. */
 export function viewAsEntryPath(
   orgSlug: string | null,
   persona: { space: { spaceId: string } | null },

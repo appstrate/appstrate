@@ -5,11 +5,10 @@
  * as its layout. Access: `./access/account.ts`.
  */
 
-import { Suspense, type ReactNode } from "react";
+import { Suspense } from "react";
 import { lazyPage } from "../lib/lazy-chunk";
-import type { RoutePath } from "../lib/route-access";
 import { ACCOUNT_ROUTES } from "./access/account";
-import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
+import { layoutRoute, pageRoutes, SHELL_ROUTE_ID, type PageEntry } from "./page-route";
 import { Route } from "react-router-dom";
 import { NotFoundPage } from "../components/route-gate";
 import {
@@ -41,7 +40,7 @@ const AccountDevicesPage = lazyPage(() => import("../pages/account/devices"), "A
 
 type AccountPath = Exclude<keyof typeof ACCOUNT_ROUTES, "/account">;
 
-const PAGES: Record<AccountPath, { page: ReactNode; skeleton: ReactNode }> = {
+const PAGES: Record<AccountPath, PageEntry> = {
   "/account/general": { page: <AccountGeneralPage />, skeleton: <SettingsSkeleton /> },
   "/account/appearance": { page: <AccountAppearancePage />, skeleton: <SettingsSkeleton /> },
   "/account/security": { page: <AccountSecurityPage />, skeleton: <SettingsSkeleton /> },
@@ -65,9 +64,7 @@ export const accountRoutes = layoutRoute(
     <SettingsIndexRedirect scope="account" />
   </Suspense>,
   <>
-    {(Object.keys(PAGES) as AccountPath[]).map((path: RoutePath & AccountPath) =>
-      pageRoute(path, PAGES[path].page, PAGES[path].skeleton),
-    )}
+    {pageRoutes(PAGES)}
     {/* An address of the account that does not exist: said inside the shell. */}
     <Route path="/account/*" element={<NotFoundPage />} />
   </>,

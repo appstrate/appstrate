@@ -10,12 +10,8 @@ import { learnOrgSlugs } from "./request-scope";
 import { rememberSignedIn } from "./session-read";
 
 /**
- * Session teardown: nothing of the ended session (user, cached answers,
- * last organization, organization slugs, persona) may ride the next one's requests, and the emptied
- * cache answers for no organization.
- * `onPurpose`: the reader signed out. The address they were reading is then not one to come back
- * to (the next sign-in may be another account); a session lost on its own (expiry, the boot
- * resync) keeps it.
+ * Nothing of the ended session may ride the next one's requests. `onPurpose`: the reader signed
+ * out, so the address they were reading is not one to come back to (another account may sign in).
  */
 export function clearSession({ onPurpose = false }: { onPurpose?: boolean } = {}): void {
   rememberSignedIn(false);
@@ -23,7 +19,6 @@ export function clearSession({ onPurpose = false }: { onPurpose?: boolean } = {}
   queryClient.clear();
   cacheOrgStore.setState({ orgId: null });
   forgetScopeMemory();
-  // The ended session's organizations: their slugs must not resolve for the next account.
   learnOrgSlugs([]);
   clearPendingPairings();
   // Here rather than at the sign-out button: the OIDC branch navigates away

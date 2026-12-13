@@ -113,10 +113,7 @@ export function invalidateNotificationQueries(
   }
 }
 
-/**
- * One notification of the caller — the notification's page. Under « Tous les espaces » it is read
- * through the organization, which finds its space; in a space, in that space.
- */
+/** Under « Tous les espaces » read through the organization, which finds its space. */
 export function useNotification(id: string | undefined) {
   const scope = useOrgScope();
   const spaceId = useCurrentSpaceId();

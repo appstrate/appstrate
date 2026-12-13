@@ -17,6 +17,8 @@ interface PackageDetailBarDetail {
   type: PackageType;
   /** Raw image URL or Iconify id for integrations. */
   icon?: string | null;
+  /** An agent's chosen colour. */
+  color?: string | null;
   /**
    * Who the package belongs to (`packageOwner`): its home space decides who may edit it. Absent
    * for the org catalog and for a home the reader cannot enter.
@@ -29,10 +31,9 @@ interface PackageDetailBarDetail {
 }
 
 /**
- * The page header of every package type but the agent, whose is `AgentDetailBar`:
- * title, its availability pill, trail, the spaces the package is active in and its id, actions
- * and tabs, in the shell header. The package's description is in its overview tab; its versions
- * are its sheet's (spec §6.1).
+ * A Studio page's header: title, its availability pill, trail, the spaces the package is active in
+ * and its id, actions and tabs, in the shell header. Its description is in its overview tab; its
+ * versions are its sheet's (spec §6.1).
  */
 export function PackageDetailBar<T extends string>({
   detail,
@@ -56,6 +57,7 @@ export function PackageDetailBar<T extends string>({
           id={detail.id}
           name={detail.displayName}
           icon={detail.icon}
+          color={detail.color}
         />
       }
       title={detail.displayName}

@@ -4,10 +4,7 @@ import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
 
-/**
- * Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the
- * space's deactivation grant. Named from `actSpace` (`usePackageActSpaceOf`).
- */
+/** The home's share or the space's deactivation grant, named from `actSpace`. */
 export async function removePackageFromSpace(
   packageId: string,
   spaceId: string,

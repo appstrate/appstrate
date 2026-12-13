@@ -27,8 +27,7 @@ import {
 } from "./sessions.ts";
 
 // Re-exported for the app shell: the SSE dispatcher invalidates this PREFIX on
-// `chat_session_update` frames (the live keys carry the organization and the space filter after
-// it), and this module's `"./unread"` entry is the shell's single import surface into the chat UI.
+// `chat_session_update` frames, and `"./unread"` is the shell's single import surface into the chat UI.
 export { orgSessionsQueryKey, SESSIONS_QUERY_KEY } from "./sessions.ts";
 
 /** Reconciliation-only refetch — SSE is the primary freshness signal. */
@@ -67,8 +66,7 @@ function sessionsQuery(transport: ChatTransport | null | undefined, enabled: boo
     queryFn: ({ pageParam }) => fetchSessionsPage(transport!, pageParam, q || undefined),
     ...keysetPaging,
     select: flattenSessions,
-    // The host hands over a transport once it knows the organization and the filter; the key
-    // carries both, so another organization or filter reads its own list.
+    // The key carries the transport's organization and filter: each reads its own list.
     enabled: enabled && !!transport,
     refetchInterval: sessionsRefetchInterval,
     refetchIntervalInBackground: false,
@@ -134,8 +132,7 @@ export function useActiveSession(
 
 /**
  * {@link useActiveSession} with the read's outcome: `session` is `null` once the server answered
- * that it holds no such conversation, `undefined` while unknown; `error` is the conversation's own
- * failed read.
+ * it holds no such conversation, `undefined` while unknown.
  */
 export function useActiveSessionRead(
   transport: ChatTransport | undefined,

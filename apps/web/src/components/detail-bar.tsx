@@ -4,19 +4,10 @@
  * A detail page's identity and controls, drawn in the shell header under the
  * trail: the title with its pill and a line of meta under it, the page's actions
  * at the right end, and the tab bar (`HeaderTabBar` in `detail-tabs.tsx`) on the
- * band's own rule. The trail and the bell stay in the header's first row, as on
- * every other page: the bar publishes the page's trail (its ancestors, then its
- * own title) like any page does.
+ * band's own rule. It publishes the page's trail (its ancestors, then its own title).
  *
  * Like every piece of the shell's slots it is a portal, so what it renders keeps
  * the page's context and leaves with the page.
- *
- * The line under the title opens with the package a page is about (`packageId`), then « dans »
- * and its spaces, then the page's other meta. In « Tous les espaces » a row's page (`isListRow`:
- * a run, an agent, a schedule, a file…) reads in its resource's own space (its read space), which
- * the switcher does not name: the line names it. In one space, or on a page of no space,
- * nothing is added. A page naming the spaces of its resource (`spaces`) names them instead, in
- * both modes.
  */
 
 import type { ReactNode } from "react";
@@ -43,8 +34,9 @@ import { isListRow } from "@/lib/space-lists";
 import { WorkingSpaceName } from "@/components/space-name";
 
 /**
- * The space part of the line: the page's own `spaces` when it names them, else the space a row's
- * page acts in while « Tous les espaces » is on; nothing otherwise.
+ * The space part of the line: the page's own `spaces` when it names them, else, in « Tous les
+ * espaces », the space a row's page (`isListRow`: a run, an agent, a file…) reads in, which the
+ * switcher does not name; nothing otherwise.
  */
 function useLineSpace(spaces: ReactNode): ReactNode {
   const spanning = useSpansSpaces();
@@ -55,11 +47,7 @@ function useLineSpace(spaces: ReactNode): ReactNode {
   return null;
 }
 
-/**
- * The line under the title, in one order: the package's id (`id`), « · dans » and the
- * spaces when both are drawn, then the page's own `meta`. A page with no package opens with its
- * spaces, a dot between them and `meta`.
- */
+/** The line under the title: the package's id, « · dans » and the spaces, then the page's `meta`. */
 export function DetailBarLine({
   id,
   spaces,
@@ -88,11 +76,7 @@ export function DetailBarLine({
   );
 }
 
-/**
- * A package's id, then its copy button. For a reader the sheet opens for (`useSheetOpens`) the id
- * is a chip linking to the package's sheet in the catalogue, the copy button beside it and never
- * inside the link; for anyone else, the id as text.
- */
+/** A package's id, a link to its sheet where it opens for the reader, and its copy button (never inside the link). */
 export function DetailBarId({ id }: { id: string }) {
   const { t } = useTranslation("common");
   const { opens } = useSheetOpens();
@@ -233,7 +217,7 @@ export function DetailBarSkeleton({
               {title ? (
                 <h1 className={SHELL_TITLE_CLASS}>{title}</h1>
               ) : (
-                <SkeletonLine className="w-44 text-base leading-6 font-semibold md:text-[17px]" />
+                <SkeletonLine className={`w-44 ${SHELL_TITLE_CLASS}`} />
               )}
               {badges > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">

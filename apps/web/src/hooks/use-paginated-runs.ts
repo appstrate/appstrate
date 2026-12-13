@@ -75,9 +75,7 @@ export function useRuns({
   const spaceIdsQuery =
     spaces?.spaceIds && spaces.spaceIds.length > 0 ? spaces.spaceIds : undefined;
 
-  // A cache-key discriminator naming the list's scope; never requested, shown or logged (the
-  // page is fetched by `fetchRunPage` from the options). The SSE patcher and `keepsRunRows` only
-  // compare it, so it must stay stable per scope.
+  // A key discriminator, never requested: the SSE patcher compares it, so it stays stable per scope.
   const endpoint = scheduleId
     ? `/schedules/${scheduleId}/runs`
     : packageId
@@ -162,10 +160,7 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
   };
 }
 
-/**
- * One page's request: the filters, the cursor, and the org when it spans its spaces, else the
- * space it is read in (named on the request: under « Tous les espaces » the address names none).
- */
+/** The org when it spans its spaces, else the space it is read in, named on the request. */
 type RunPageRequest = Omit<UseRunsOptions, "spanning" | "enabled"> & {
   limit: number;
   startingAfter?: string;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Utilisé par »: the package's dependents the reader's index lists, and how many others of the
- * organization's it does not, counted from the dependents themselves (the package detail's
- * `agents`), never from the library's `used_by_agents`, which counts declarations.
+ * « Utilisé par »: the agents among the package's dependents the reader's index lists, and how many
+ * of the organization's agents declaring it (`used_by_agents`) it does not. A dependent skill is no
+ * agent.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -33,10 +33,10 @@ const agent = (id: string) => ({
   inactive_required_integrations: [],
 });
 
-function renderUsage(agentIds: string[], listed: string[]): string {
+function renderUsage(agentIds: string[], agentCount: number, listed: string[]): string {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read"], "Studio")]);
   queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), listed.map(agent));
-  return renderInSpace(<PackageUsage agentIds={agentIds} />, {
+  return renderInSpace(<PackageUsage agentIds={agentIds} agentCount={agentCount} />, {
     spanning: false,
     queryClient,
     rest: "dashboard",
@@ -48,12 +48,22 @@ const unlistedNote = (count: number) =>
 
 describe("« Utilisé par »", () => {
   it("says how many dependents the reader's index does not list", () => {
-    const html = renderUsage(["@acme/a", "@acme/b", "@acme/c"], ["@acme/a", "@acme/b", "@acme/x"]);
+    const html = renderUsage(["@acme/a", "@acme/b", "@acme/c"], 3, [
+      "@acme/a",
+      "@acme/b",
+      "@acme/x",
+    ]);
     expect(html).toContain(unlistedNote(1));
   });
 
   it("says nothing more when every dependent is listed", () => {
-    const html = renderUsage(["@acme/a"], ["@acme/a"]);
+    const html = renderUsage(["@acme/a"], 1, ["@acme/a"]);
     expect(html).not.toContain('data-testid="package-usage-unlisted"');
+  });
+
+  it("counts no dependent skill as an agent the reader cannot open", () => {
+    const html = renderUsage(["@acme/wrapper-skill"], 0, []);
+    expect(html).not.toContain(unlistedNote(1));
+    expect(html).toContain(i18nModule.default.t("packages.noAgents", { ns: "agents" }));
   });
 });

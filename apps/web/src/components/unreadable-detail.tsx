@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A detail page whose resource the space it reads in cannot read. Out of « Tous les espaces » and
- * a package sheet it says so (`ResourceErrorState`). Spanning spaces the address names no space, so
- * nothing is said about « cet espace »: a run's, a schedule's or a notification's page already reads
- * in the one space the organization finds holding it (`ResourceReadSpace`), so a refusal there
- * means no reached space reads it; a package's page looks the package up once across the reader's
- * spaces and rereads it in the next space holding it (the page's pick, `nextReadSpace`), the
- * address unchanged, and says it is unavailable only when no reached space reads it. The look-up is
- * a one-off read: once it has answered, nothing polls.
+ * A detail page whose resource the space it reads in cannot read. In one space it says so
+ * (`ResourceErrorState`). Spanning spaces nothing is said about « cet espace »: a run's, a
+ * schedule's or a notification's page already reads in the space holding it (`ResourceReadSpace`),
+ * so a refusal means no reached space reads it; a package's page looks the package up once across
+ * the reader's spaces and rereads it in the next space holding it (`nextReadSpace`), the address
+ * unchanged, saying it is unavailable only when none reads it.
  */
 
 import { useEffect, type ReactNode } from "react";
