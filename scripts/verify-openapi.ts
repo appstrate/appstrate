@@ -104,8 +104,8 @@ let exitCode = 0;
 // produced by something that derives the answer instead of restating it.
 //   - "registered in code but undocumented" → §5 (Code ⊆ Spec).
 //   - "documented but registered by no router" → §5b (Spec ⊆ Code).
-//   - "endpoint dropped from the published contract" → `Endpoint removed` in
-//     scripts/detect-breaking-changes.ts, against the committed baseline.
+//   - "endpoint dropped from the published contract" → `detect:breaking`
+//     (oasdiff's `api-path-removed-*` checks), against the committed baseline.
 // So adding or removing an endpoint, core or module, requires no update here.
 
 const specEndpoints = new Set<string>();
