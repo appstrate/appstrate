@@ -527,7 +527,10 @@ describe("createConnectRunExecutor.run", () => {
   }
 
   it("stops the sandbox a start that failed half-way left", async () => {
-    const { fake } = sandbox({ holdStart: Promise.reject(new Error("network create failed")) });
+    // Handled here: the fake awaits it only once the start is called.
+    const failedStart = Promise.reject(new Error("network create failed"));
+    failedStart.catch(() => {});
+    const { fake } = sandbox({ holdStart: failedStart });
     await expect(
       createConnectRunExecutor({ backend: fake.backend }).run(execution()),
     ).rejects.toThrow(/network create failed/);

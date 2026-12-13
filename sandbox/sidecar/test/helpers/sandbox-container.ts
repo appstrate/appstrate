@@ -8,6 +8,11 @@
  * engine socket, its control port published on 127.0.0.1, and the platform's memory limit (no
  * swap). A mock platform on the host serves the `@appstrate/sandbox` archive. Every resource
  * carries the suite's own label or `appstrate.run=<runId>` like the backend's.
+ *
+ * The holder is created through the platform's Docker client and everything else through the
+ * `docker` CLI: both must reach the same engine. Run these suites at `TEST_TIER=0`, which leaves
+ * the client on the local socket; at any other tier the root preload points it at the test
+ * stack's DinD.
  */
 
 import { expect } from "bun:test";

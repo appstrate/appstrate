@@ -438,16 +438,18 @@ jobs:
       - name: Build appstrate-mcp-runner-binary image
         run: docker build -t appstrate-mcp-runner-binary:latest -f sandbox/runners/binary/Dockerfile sandbox/runners/binary
 
-      # The root bunfig preload boots the test docker-compose stack
-      # unconditionally; start it so the preload is satisfied (the e2e itself
-      # uses only its own in-process mock sink, not the DB).
-      - name: Start test infrastructure
-        run: docker compose -f test/setup/docker-compose.test.yml up -d --wait
-
       - name: Run runtime container e2e suites
         # The glob expands to `./`-prefixed paths: bun reads each as a file,
         # never as a name filter.
         run: bun test --timeout=15000 ./sandbox/sidecar/test/*.e2e.test.ts
+        env:
+          # The suites drive the runner's engine with the `docker` CLI, and
+          # create the workspace holder with the platform's own Docker client.
+          # Tier 0 leaves that client on the runner's socket; at any other
+          # tier the root preload points it at the test stack's DinD, another
+          # engine, where the CLI finds no holder. Tier 0 also needs no test
+          # stack: the suites use a mock platform and no database.
+          TEST_TIER: "0"
 
   # Decides whether a PR touches what the Playwright suite exercises. `E2E tests`
   # is a required check, and a job skipped by its own `if:` satisfies it, so the

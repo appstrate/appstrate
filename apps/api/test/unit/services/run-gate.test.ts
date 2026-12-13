@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, afterEach } from "bun:test";
 import { createRunGate } from "../../../src/services/run-loop/run-gate.ts";
 import {
   PLATFORM_STOPPED_RUN_ERROR,
@@ -33,13 +33,30 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const signal = () => new AbortController().signal;
 
+/**
+ * The signal of a run a test leaves queued. Its wait ends with the test: left alone it would run
+ * into the gate's bound and reject inside a later test.
+ */
+const leftQueued: AbortController[] = [];
+function queuedUntilTestEnds(): AbortSignal {
+  const controller = new AbortController();
+  leftQueued.push(controller);
+  return controller.signal;
+}
+afterEach(() => {
+  for (const controller of leftQueued.splice(0)) controller.abort(new Error("test over"));
+});
+
 describe("run gate", () => {
   it("grants up to the ceiling, then queues", async () => {
     const { gate } = gateWith(2);
     await gate.acquire("run_a", signal());
     await gate.acquire("run_b", signal());
     let granted = false;
-    void gate.acquire("run_c", signal()).then(() => (granted = true));
+    void gate.acquire("run_c", queuedUntilTestEnds()).then(
+      () => (granted = true),
+      () => {},
+    );
     await flush();
 
     expect(granted).toBe(false);
@@ -98,7 +115,10 @@ describe("run gate", () => {
     const controller = new AbortController();
     const queued = gate.acquire("run_b", controller.signal);
     let nextGranted = false;
-    void gate.acquire("run_c", signal()).then(() => (nextGranted = true));
+    void gate.acquire("run_c", queuedUntilTestEnds()).then(
+      () => (nextGranted = true),
+      () => {},
+    );
     await flush();
 
     const reason = new Error("cancelled");
@@ -141,7 +161,10 @@ describe("run gate — closed at shutdown", () => {
     const { gate } = gateWith(1);
     const running = await gate.acquire("run_a", signal());
     let granted = false;
-    void gate.acquire("run_b", signal()).then(() => (granted = true));
+    void gate.acquire("run_b", queuedUntilTestEnds()).then(
+      () => (granted = true),
+      () => {},
+    );
     await flush();
 
     gate.close();
@@ -157,7 +180,10 @@ describe("run gate — closed at shutdown", () => {
     const { gate } = gateWith(2);
     gate.close();
     let granted = false;
-    void gate.acquire("run_new", signal()).then(() => (granted = true));
+    void gate.acquire("run_new", queuedUntilTestEnds()).then(
+      () => (granted = true),
+      () => {},
+    );
     await wait(20);
 
     expect(granted).toBe(false);
