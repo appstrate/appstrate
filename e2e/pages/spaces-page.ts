@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, type Page } from "@playwright/test";
-import { orgPath } from "../helpers/addresses.ts";
+import { orgSettingsPath } from "../helpers/addresses.ts";
 
 /**
  * Page Object for the Spaces management page (`/o/<org>/settings/spaces`).
@@ -13,7 +13,7 @@ export class SpacesPage {
   ) {}
 
   async goto() {
-    await this.page.goto(orgPath(this.orgSlug, "settings/spaces"));
+    await this.page.goto(orgSettingsPath(this.orgSlug, "spaces"));
   }
 
   /**

@@ -24,14 +24,9 @@ export class PackageEditorPage {
     private name: string,
   ) {}
 
-  /** The saved package's « Fichiers » tab, on its sheet in the Organization shell. */
-  get filesUrl(): string {
-    return this.at.packageSheet(`${this.scope}/${this.name}`, "files");
-  }
-
   /** Open the saved package's « Fichiers » tab and wait for the tree to render. */
   async goto() {
-    await this.page.goto(this.filesUrl);
+    await this.page.goto(this.at.packageSheet(`${this.scope}/${this.name}`, "files"));
     await expect(this.tree).toBeVisible();
   }
 

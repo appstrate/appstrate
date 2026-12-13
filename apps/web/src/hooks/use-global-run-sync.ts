@@ -310,8 +310,8 @@ interface SyncSpace {
 
 /**
  * The space the global stream listens in (the server requires one): the page's, else under « Tous
- * les espaces » an enterable one, the last worked in first, then the personal one. Other spaces'
- * runs reach the lists spanning spaces by their polls only.
+ * les espaces » an enterable one: the last worked in, the personal one, then the first listed; none
+ * before the listing answers. Other spaces' runs reach the lists spanning spaces by their polls only.
  */
 export function globalSyncSpace(
   page: { spaceId: string | null; all: boolean; lastSpaceId: string | null },

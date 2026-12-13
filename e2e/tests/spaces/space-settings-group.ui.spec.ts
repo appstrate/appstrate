@@ -2,8 +2,7 @@
 
 /**
  * A space's settings are the Studio sidebar's third group, « Espace de travail » (Général, Membres,
- * Clés API, Webhooks, Utilisateurs finaux), not a secondary rail inside the page. The group is the
- * space's: absent under « Tous les espaces » and in the chat.
+ * Clés API, Webhooks, Utilisateurs finaux). The group is the space's: absent under « Tous les espaces » and in the chat.
  */
 
 import type { Page } from "@playwright/test";
@@ -24,7 +23,7 @@ test("in a space the sidebar carries its settings; under « Tous les espaces » 
     await expect(sidebar(page).getByRole("link", { name, exact: true }), name).toBeVisible();
   }
 
-  // An entry opens the page, which takes the full width: no rail of its own beside it.
+  // An entry opens the page, its entry marked current, with no settings rail of its own beside it.
   await sidebar(page).getByRole("link", { name: "Membres", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.spaceSettings("members")));
   await expect(sidebar(page).getByRole("link", { name: "Membres", exact: true })).toHaveAttribute(

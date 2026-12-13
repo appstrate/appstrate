@@ -3,8 +3,8 @@
 /**
  * The Organization shell draws its layouts on one rail: the catalogue (its kinds, and a package's
  * sheet), the settings (« Paramètres de l'organisation », then « Moi ici ») and the onboarding's
- * steps. Its rail, and the Account shell's, open on the same header: « Retour » as a chevron, then the tile and the name of
- * who the rail is about.
+ * steps. Its rail, and the Account shell's, open on the same header: « Retour » as a chevron, then
+ * the tile and the name of who the rail is about.
  */
 
 import type { Page } from "@playwright/test";
@@ -12,6 +12,7 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { accountPath, addressesOf, atPath, underPath } from "../../helpers/addresses.ts";
 
 const group = (page: Page, name: string) => page.getByRole("navigation", { name, exact: true });
+const back = (page: Page) => page.getByRole("link", { name: "Retour", exact: true }).first();
 
 test("the catalogue's rail lists its kinds; the settings' rail the organization, then « Moi ici »", async ({
   authedPage: page,
@@ -28,7 +29,7 @@ test("the catalogue's rail lists its kinds; the settings' rail the organization,
     await expect(catalogue(page).getByRole("link"), path).toHaveCount(3);
     await expect(organization(page), path).toHaveCount(0);
     await expect(mine(page), path).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Retour", exact: true }).first()).toBeVisible();
+    await expect(back(page)).toBeVisible();
     await expect(page.getByText(browserCtx.org.orgName, { exact: true }).first()).toBeVisible();
   }
 
@@ -41,7 +42,7 @@ test("the catalogue's rail lists its kinds; the settings' rail the organization,
     const above = (await organization(page).boundingBox())!.y;
     const below = (await mine(page).boundingBox())!.y;
     expect(above, path).toBeLessThan(below);
-    await expect(page.getByRole("link", { name: "Retour", exact: true }).first()).toBeVisible();
+    await expect(back(page)).toBeVisible();
     await expect(page.getByText(browserCtx.org.orgName, { exact: true }).first()).toBeVisible();
   }
 });
@@ -57,7 +58,7 @@ test("the Account shell's rail opens on the same header, its name the reader's",
   await expect(page).toHaveURL(underPath(accountPath()));
 
   await page.goto(accountPath("general"));
-  await expect(page.getByRole("link", { name: "Retour", exact: true }).first()).toBeVisible();
+  await expect(back(page)).toBeVisible();
   await expect(page.getByText(browserCtx.auth.name, { exact: true }).first()).toBeVisible();
   // The person's own entries, « Mes connexions » among them (across their organizations).
   await expect(group(page, "Compte").getByRole("link")).toHaveText([

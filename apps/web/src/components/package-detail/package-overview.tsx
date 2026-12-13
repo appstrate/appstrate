@@ -22,8 +22,7 @@ export function PackageOverview({
   historical: boolean;
   /**
    * The agents of the organization that declare the package, over every space (the library row's
-   * `used_by_agents`, the count a deletion is refused on): « Utilisé par » lists those the reader
-   * can open and says how many it cannot.
+   * `used_by_agents`): « Utilisé par » lists those the reader can open and says how many it cannot.
    */
   agentCount: number;
   onOpenFiles: () => void;

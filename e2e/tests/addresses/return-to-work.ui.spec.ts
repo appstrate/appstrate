@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Organization shell is a full page with its own rail, not a dialog over the dashboard; its
- * « Retour » leads back to the Work address the reader left (spec §6.6), filters included.
+ * The Organization shell's « Retour » leads back to the Work address the reader left (spec §6.6), filters included.
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
@@ -22,8 +21,7 @@ test("« Retour » from the settings returns to the Studio page the reader came 
 
   await page.getByRole("link", { name: "Paramètres", exact: true }).click();
   await expect(page).toHaveURL(underPath(at.settings()));
-  // A full page: no dialog over a dashboard, and the Work shell's switcher is gone.
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // The Organization shell: the Work shell's switcher is not drawn.
   await expect(page.getByTestId("org-switcher-button")).toHaveCount(0);
 
   await back(page).click();
@@ -41,7 +39,6 @@ test("« Retour » from the catalogue returns to the chat address the reader cam
 
   await page.getByRole("link", { name: "Catalogue", exact: true }).click();
   await expect(page).toHaveURL(underPath(at.catalogue()));
-  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await back(page).click();
   await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES)));

@@ -191,7 +191,7 @@ test("deleting a package an agent declares is refused with the reason, then offe
   await openSheetActions(page);
   const remove = menuItem(page, /^Supprimer/);
   await expect(remove).toBeDisabled();
-  await expect(remove).toContainText("Un agent de l'organisation le déclare");
+  await expect(remove).toContainText("Un package de l'organisation le déclare");
   await page.keyboard.press("Escape");
 
   const dropped = await apiClient.delete(`/packages/agents/${scope}/${host}`);

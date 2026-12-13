@@ -288,7 +288,7 @@ id), its actions (« Lancer dans… » for an agent, « Actions ») and its tabs
 only the open tab's panel.
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
-   in the shell header (section 2). What the old header said under the title
+   in the shell header (section 2). What would sit under the title
    opens the overview tab: an agent's description, home space and origin
    (`AgentIdentity`), a package's description, a run's trigger, start, cost and
    duration (`RunHeaderSummary`). A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page with `UnderlineTabList`.
@@ -310,7 +310,7 @@ only the open tab's panel.
    `className` (`text-primary`, `text-destructive`). A link that loses its label
    under `lg` becomes a square icon (`max-lg:w-8 max-lg:px-0`).
    The line under the title (`DetailBarLine`) has one order on every package page
-   (`AgentDetailBar`, `PackageDetailBar`): the package's id (`packageId`), « · dans » and the
+   (`PackageDetailBar`): the package's id (`packageId`), « · dans » and the
    resource's `spaces` (only when spaces follow), then the rest of `meta` (« Intégré »,
    « Appartient à … »). The id is the door to the package's sheet: for a reader the
    sheet opens for (`useSheetOpens`), `DetailBarId` draws it as a chip linking to

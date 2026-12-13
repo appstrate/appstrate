@@ -118,7 +118,6 @@ export const configurationRest = (
 export function addressesOf(org: OrgAddressRef) {
   const slug = org.orgSlug;
   return {
-    slug,
     home: () => orgHomePath(slug),
     /** A Studio page in `space` (the default space unless named). */
     studio: (rest = "dashboard", space: string = org.defaultSpaceId) =>
