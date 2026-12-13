@@ -1,38 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Detect breaking changes in the OpenAPI spec by comparing against a baseline.
+ * Detect breaking changes in the OpenAPI spec by comparing it against a baseline, with
+ * oasdiff (`scripts/lib/oasdiff.ts`). A change oasdiff rates `ERR` exits 1; every change
+ * is printed.
  *
- * Breaking changes (exit code 1):
- *   - Removed endpoints (path+method gone)
- *   - Removed response fields (property removed from response schema)
- *   - Added required fields to request bodies (every media type, not only JSON)
- *   - A required request body added to an operation that had none, or a
- *     request body changed from optional to required (`requestBody.required`)
- *   - Changed field types (string → number, etc.)
- *   - Removed enum values
- *   - Changed response status codes (removed status code)
- *
- * Non-breaking changes (info only):
- *   - New endpoints
- *   - New optional request/response fields
- *   - An optional request body added, a request body removed or made optional
- *   - New enum values
- *   - New response status codes
+ * A deliberate break is acknowledged by regenerating the baseline in the same PR
+ * (`bun run openapi:baseline`) and declaring it in the CHANGELOG.
  *
  * Usage:
  *   bun scripts/detect-breaking-changes.ts                  # Compare against baseline
  *   bun scripts/detect-breaking-changes.ts --update-baseline # Save current spec as baseline
  *   bun scripts/detect-breaking-changes.ts --against <ref>  # Compare against the baseline at a git ref
  *                                                            # (e.g. the last release tag); writes nothing
- *
- * The comparison rules live in `scripts/lib/openapi-breaking-changes.ts`, where
- * `scripts/test/openapi-breaking-changes.test.ts` exercises each of them.
  */
 import { resolve } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { collectModuleOpenApi, stripModuleContributions } from "./lib/module-openapi.ts";
-import { compareSpecs } from "./lib/openapi-breaking-changes.ts";
+import { compareWithOasdiff } from "./lib/oasdiff.ts";
 import { format, resolveConfig } from "prettier";
 
 const BASELINE_PATH = resolve(import.meta.dir, "../apps/api/src/openapi/baseline.json");
@@ -128,36 +113,13 @@ if (againstRef != null) {
 // Also strip from the baseline in case an older baseline still contains
 // module-owned contributions — the comparison must be symmetric.
 const baseline = stripModuleContributions(JSON.parse(baselineText), ownedContributions);
-const changes = compareSpecs(baseline, currentSpec);
-
-const breaking = changes.filter((c) => c.level === "breaking");
-const info = changes.filter((c) => c.level === "info");
+const { breaking, report } = await compareWithOasdiff(baseline, currentSpec);
 
 console.log(`\n  OpenAPI Breaking Change Detection${againstRef ? ` (against ${againstRef})` : ""}`);
-console.log(`  ${"=".repeat(40)}`);
-
-if (breaking.length > 0) {
-  console.log(`\n  BREAKING CHANGES (${breaking.length}):\n`);
-  for (const c of breaking) {
-    console.log(`  ERROR  ${c.message}`);
-  }
-}
-
-if (info.length > 0) {
-  console.log(`\n  Non-breaking changes (${info.length}):\n`);
-  for (const c of info) {
-    console.log(`  INFO   ${c.message}`);
-  }
-}
-
-if (breaking.length === 0 && info.length === 0) {
-  console.log(`\n  No changes detected against baseline.`);
-}
-
+console.log(`  ${"=".repeat(40)}\n`);
+console.log(report);
 console.log(`\n  ${"=".repeat(40)}`);
-console.log(
-  `  ${breaking.length === 0 ? "PASSED" : "FAILED"} — ${breaking.length} breaking, ${info.length} non-breaking`,
-);
+console.log(`  ${breaking ? "FAILED — breaking changes (error) above" : "PASSED"}`);
 console.log(`  ${"=".repeat(40)}\n`);
 
-process.exit(breaking.length > 0 ? 1 : 0);
+process.exit(breaking ? 1 : 0);
