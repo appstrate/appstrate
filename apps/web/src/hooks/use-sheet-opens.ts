@@ -30,15 +30,17 @@ export function useSheetOpens(): { opens: (packageId: string) => boolean; settle
 }
 
 /**
- * Where a link to a package leads (`usePackageAddress`), or `null` when it would lead to a sheet
- * that does not open for the reader (`useSheetOpens`, `null` too while the library loads): the
- * caller then draws no link.
+ * Where a link to a package leads: its Studio page (`usePackageAddress`), or `null` where that
+ * page does not open for the reader (`useCanReach`): the caller then draws no link.
  */
 export function usePackagePagePath(): (type: string, packageId: string) => string | null {
   const address = usePackageAddress();
-  const { opens } = useSheetOpens();
+  const canReach = useCanReach();
   return useCallback(
-    (type, packageId) => (type === "skill" && !opens(packageId) ? null : address(type, packageId)),
-    [address, opens],
+    (type, packageId) => {
+      const page = address(type, packageId);
+      return canReach(page) ? page : null;
+    },
+    [address, canReach],
   );
 }

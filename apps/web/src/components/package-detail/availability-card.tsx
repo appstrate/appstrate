@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Share2 } from "lucide-react";
@@ -29,10 +30,13 @@ export function AvailabilityCard({
   type,
   packageId,
   availability,
+  note,
 }: {
   type: PackageType;
   packageId: string;
   availability: PackageAvailability;
+  /** What the availability means for the type (a skill: who it is offered to), under the row. */
+  note?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const sheet = useSheetPath();
@@ -57,6 +61,7 @@ export function AvailabilityCard({
       <dl className="divide-y">
         <OperationalStat label={t("packages.availability.here")} value={t(key, params)} size="sm" />
       </dl>
+      {note && <AvailabilityNote>{note}</AvailabilityNote>}
       {(row || audienceLoading || manages) && (
         <div className="flex flex-col gap-3 border-t p-4">
           {audienceLoading && <OrgOfferRowSkeleton />}
@@ -101,10 +106,10 @@ export function AvailabilityBadge({
 
 /**
  * {@link AvailabilityCard} while its page loads: the title and the « Dans cet espace » row, the
- * part every card draws. The audience line stands only where the library row says so, which the
- * skeleton cannot know.
+ * part every card draws, and its `note` when the type has one. The audience line stands only where
+ * the library row says so, which the skeleton cannot know.
  */
-export function AvailabilityCardSkeleton() {
+export function AvailabilityCardSkeleton({ note }: { note?: ReactNode }) {
   const { t } = useTranslation("settings");
   return (
     <DetailSectionCard title={t("packages.availability.title")} icon={Share2} bodyClassName="p-0">
@@ -115,6 +120,16 @@ export function AvailabilityCardSkeleton() {
           size="sm"
         />
       </dl>
+      {note && <AvailabilityNote>{note}</AvailabilityNote>}
     </DetailSectionCard>
+  );
+}
+
+/** {@link AvailabilityCard}'s `note`: muted text under its rows. */
+export function AvailabilityNote({ children }: { children: ReactNode }) {
+  return (
+    <div className="text-muted-foreground flex flex-col gap-1 border-t px-4 py-3 text-sm">
+      {children}
+    </div>
   );
 }

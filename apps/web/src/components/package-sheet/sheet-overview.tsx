@@ -3,7 +3,7 @@
 /**
  * A package sheet's Aperçu: what it is, what it needs, where it is placed. What a space does with
  * it (its activation, its configuration, its runs) is that space's Studio page, linked from each
- * placement for an agent or an integration; a skill has no Studio page, its spaces are named.
+ * placement.
  */
 
 import { Link } from "react-router-dom";
@@ -109,7 +109,6 @@ export function SheetOverview({
     const space = listed?.find((entry) => entry.id === placement.space_id);
     return placement.state !== "none" && space ? [{ placement, space }] : [];
   });
-  const studioType = type === "skill" ? null : type;
 
   return (
     <div className="flex flex-col">
@@ -187,9 +186,9 @@ export function SheetOverview({
                     {spaceLabel(space, t)}
                   </span>
                   <span className="text-muted-foreground shrink-0 text-xs">{t(key, params)}</span>
-                  {studioType && isSpaceEnterable(space) && isSpaceId(space.id) && (
+                  {isSpaceEnterable(space) && isSpaceId(space.id) && (
                     <Link
-                      to={studio(packageRest(studioType, row.id), space.id)}
+                      to={studio(packageRest(type, row.id), space.id)}
                       // One link per space: its accessible name says which.
                       aria-label={t("agents:sheet.openInStudioOf", { space: spaceLabel(space, t) })}
                       className="text-primary shrink-0 text-xs hover:underline"

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The overview's links to the package's sheet (« Voir le package », the skills it uses) are drawn
- * for a reader the sheet opens for. Where the Studio page reads the agent but the sheet does not
- * open for the reader, the links are gone and the Studio says what the role refuses, in the
- * refusal note the page's sections always used.
+ * The overview's link to the package's sheet (« Voir le package ») is drawn for a reader the sheet
+ * opens for, and its skills link to their Studio pages for a reader their route admits. Where the
+ * Studio page reads the agent but the sheet does not open for the reader, the sheet's link is gone
+ * and the Studio says what the role refuses, in the refusal note the page's sections always used.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -85,7 +85,7 @@ function render(
 }
 
 const SHEET = '/o/acme/packages/@acme/reporter"';
-const SKILL_SHEET = '/o/acme/packages/@acme/notes"';
+const SKILL_PAGE = '/o/acme/s/spc_a/skills/@acme/notes"';
 const REFUSED = i18n.t("detail.roleLimit.section", { ns: "agents" }).split("{{role}} ")[1]!;
 const NOTE = 'role="note"';
 
@@ -95,10 +95,10 @@ describe("the overview's links to the sheet", () => {
     libraryItem({ id: "@acme/notes", type: "skill" }),
   ];
 
-  it("link the package and its skills for a reader the sheet opens for", () => {
+  it("link the package's sheet and its skills' Studio pages for a reader both open for", () => {
     const html = render(["agents:read", "skills:read", "spaces:read"], listed);
     expect(html).toContain(SHEET);
-    expect(html).toContain(SKILL_SHEET);
+    expect(html).toContain(SKILL_PAGE);
     expect(html).not.toContain(NOTE);
   });
 
@@ -112,10 +112,10 @@ describe("the overview's links to the sheet", () => {
     expect(html).toContain(REFUSED);
   });
 
-  it("keep the skill as text where only the skill is unlisted (no `skills:read`)", () => {
+  it("keep the skill as text where its Studio page refuses the reader (no `skills:read`)", () => {
     const html = render(["agents:read", "spaces:read"], [listed[0]!]);
     expect(html).toContain(SHEET);
-    expect(html).not.toContain(SKILL_SHEET);
+    expect(html).not.toContain(SKILL_PAGE);
     expect(html).toContain("Notes");
   });
 

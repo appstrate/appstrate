@@ -131,6 +131,14 @@ describe("routeVerdict", () => {
     expect(routeVerdict(runs, holding(), true, {}, false)).toBe("denied");
   });
 
+  it("opens a skill's Studio page on `skills:read`, as its list", () => {
+    const page: RoutePath = "/o/:org/s/:space/skills/:scope/:name";
+    expect(routeVerdict(page, holding("skills:read"), true, {}, false)).toBe("granted");
+    expect(routeVerdict(page, holding("agents:read", "skills:write"), true, {}, false)).toBe(
+      "denied",
+    );
+  });
+
   it("opens none of the Studio's screens without the Studio, whatever else is granted", () => {
     const all = () => true;
     expect(routeVerdict("/o/:org/s/:space/runs", all, false, {}, false)).toBe("denied");
@@ -225,8 +233,13 @@ describe("routeOf", () => {
     );
   });
 
-  it("covers no Studio page of a skill nor a version page: a package's versions are on its sheet", () => {
-    expect(routeOf("/o/acme/s/spc_1/skills/@acme/notes")).toBeUndefined();
+  it("covers a skill's Studio page, and no version page: a package's versions are on its sheet", () => {
+    expect(routeOf("/o/acme/s/spc_1/skills/@acme/notes")).toBe(
+      "/o/:org/s/:space/skills/:scope/:name",
+    );
+    expect(routeOf("/o/acme/s/all/skills/@acme/notes")).toBe(
+      "/o/:org/s/:space/skills/:scope/:name",
+    );
     expect(routeOf("/o/acme/s/all/skills/@acme/notes/1.0.0")).toBeUndefined();
     expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/1.2.0")).toBeUndefined();
   });

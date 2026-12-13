@@ -66,6 +66,7 @@ const NotificationDetailPage = lazyPage(
   () => import("../pages/notification-detail"),
   "NotificationDetailPage",
 );
+const SkillDetailPage = lazyPage(() => import("../pages/skill-detail"), "SkillDetailPage");
 const IntegrationsPage = lazyPage(() => import("../pages/integrations-page"), "IntegrationsPage");
 const IntegrationDetailPage = lazyPage(
   () => import("../pages/integration-detail"),
@@ -102,7 +103,7 @@ type StudioPath = keyof typeof STUDIO_ROUTES;
 type SpaceSettingsPath = Extract<StudioPath, `${typeof STUDIO_ROOT}/settings/${string}`>;
 type StudioPagePath = Exclude<StudioPath, SpaceSettingsPath | `${typeof STUDIO_ROOT}/settings`>;
 
-const detail = (type: "agent" | "integration") => <PackageDetailSkeleton type={type} />;
+const detail = (type: "agent" | "skill" | "integration") => <PackageDetailSkeleton type={type} />;
 
 /** The collection pages' skeletons: the same bar and rows their page draws for data. */
 const list = {
@@ -158,6 +159,14 @@ const STUDIO: Record<StudioPagePath, { page: ReactNode; skeleton: ReactNode }> =
     skeleton: <NotificationDetailSkeleton />,
   },
   "/o/:org/s/:space/skills": { page: <PackageIndexPage type="skill" />, skeleton: list.skills },
+  "/o/:org/s/:space/skills/:scope/:name": {
+    page: (
+      <PackageReadSpace pending={detail("skill")}>
+        <SkillDetailPage />
+      </PackageReadSpace>
+    ),
+    skeleton: detail("skill"),
+  },
   "/o/:org/s/:space/integrations": { page: <IntegrationsPage />, skeleton: list.integrations },
   "/o/:org/s/:space/integrations/new/mcp": {
     page: <IntegrationFromMcpUrlPage />,

@@ -3,7 +3,7 @@
 /**
  * Under « Tous les espaces », a row opens its page under `all` (the route accepts that scope); the
  * page derives its read space from the resource. A row never retargets the address to one space.
- * A skill has no Studio page: its row opens its sheet, in every scope.
+ * A skill's row opens its Studio page too, never its sheet.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -89,10 +89,11 @@ const skill = {
 
 describe("the skill index", () => {
   it.each([
-    ["« Tous les espaces »", true, ["packages", "skills", "org_1", "across-spaces"]],
-    ["one space", false, ["packages", "skills", "org_1", "spc_a"]],
-  ])("links a row to the skill's sheet in %s", (_scope, overview, key) => {
-    // The sheet opens for the reader (`useSheetOpens`): `spaces:read`, and the library lists it.
+    ["« Tous les espaces »", true, ["packages", "skills", "org_1", "across-spaces"], "all"],
+    ["one space", false, ["packages", "skills", "org_1", "spc_a"], "spc_a"],
+  ])("links a row to the skill's Studio page in %s", (_scope, overview, key, space) => {
+    // The sheet would open for the reader (`spaces:read`, and the library lists it): the row
+    // leads to the Studio page all the same.
     const queryClient = memberSpaceClient(
       SPACES.map((space) => ({ ...space, permissions: [...space.permissions, "spaces:read"] })),
     );
@@ -112,8 +113,8 @@ describe("the skill index", () => {
       </SidebarProvider>,
       { spanning: overview, readSpace: false, queryClient, rest: "skills" },
     );
-    expect(html).toContain('href="/o/acme/packages/@acme/notes"');
-    expect(html).not.toContain("/skills/@acme/notes");
+    expect(html).toContain(`href="/o/acme/s/${space}/skills/@acme/notes"`);
+    expect(html).not.toContain('href="/o/acme/packages/@acme/notes"');
     // The dependents counter counts the organization's agents, not this space's.
     expect(html.replace(/&#x27;/g, "'")).toContain("Utilisé par 2 agents de l'organisation");
   });

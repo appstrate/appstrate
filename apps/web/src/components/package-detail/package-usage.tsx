@@ -15,9 +15,9 @@ import { EmptyState, NoMatchState } from "../page-states";
 /**
  * The agents depending on a package (`agentIds`, every one of the organization's, the package
  * detail's `agents`), as listed where the reader stands: the working space's, or in « Tous les
- * espaces » every reached space's, each naming its space and opening there. Those the reader
- * cannot open (an agent active in no space they reach) are not listed, and the list says how many:
- * the dependents none of whose rows is listed, counted once each.
+ * espaces » (and on the package's sheet) every reached space's, each naming its space and opening
+ * there. Those not listed (another space's, or across spaces one active in no space the reader
+ * reaches) are counted, once each, and the list says how many.
  */
 export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
   const { t } = useTranslation("agents");
@@ -28,7 +28,11 @@ export function PackageUsage({ agentIds }: { agentIds: readonly string[] }) {
   const items: CardItem[] = (agents ?? []).map((agent) => agentCardItem(agent));
   const listed = new Set((agents ?? []).map((agent) => agent.id));
   const unlisted = agents ? agentIds.filter((id) => !listed.has(id)).length : 0;
-  const unlistedNote = t("packages.usageUnlisted", { count: unlisted });
+  // In one space the others may be the reader's own agents of another space; across spaces they are
+  // in spaces the reader does not open.
+  const unlistedNote = t(spanning ? "packages.usageUnlisted" : "packages.usageElsewhere", {
+    count: unlisted,
+  });
   return (
     <>
       <ListToolbar

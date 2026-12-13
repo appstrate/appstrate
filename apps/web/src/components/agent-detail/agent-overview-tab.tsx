@@ -13,8 +13,8 @@ import {
 } from "../../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
-import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
-import { usePackagePagePath, useSheetOpens } from "../../hooks/use-sheet-opens";
+import { useStudioPath } from "../../hooks/use-scope";
+import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
@@ -26,37 +26,9 @@ import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
-import { RoleLimitNotice } from "../role-limit-notice";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
-
-/** What the sheet asks of the role: the catalogue's floor. */
-const SHEET_READ = ["spaces:read"];
-
-/**
- * The Definition card's way to the sheet: « Voir le package » in its header for a reader the sheet
- * opens for, else, once that is known, what the role refuses where the link would be. The card and
- * its skeleton draw both from here.
- */
-function useDefinitionSheetLink(packageId: string | undefined) {
-  const { t } = useTranslation("agents");
-  const sheet = useSheetPath();
-  const { opens, settled } = useSheetOpens();
-  const open = !!packageId && opens(packageId);
-  return {
-    headerAction:
-      open && packageId
-        ? { label: t("detail.overview.viewPackage"), to: sheet(packageId) }
-        : undefined,
-    refusal: settled && !open && (
-      <div className="border-t p-4">
-        <RoleLimitNotice
-          refusal={{ refusal: "agents:detail.roleLimit.section", needs: SHEET_READ }}
-        />
-      </div>
-    ),
-  };
-}
+import { useDefinitionSheetLink } from "../package-detail/use-definition-sheet-link";
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
 function QueryValue({
@@ -115,7 +87,7 @@ function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail:
         ) : (
           <span className="flex flex-wrap gap-x-3 gap-y-1">
             {items.map((item) => {
-              // A skill has no Studio page: its sheet, named only to a reader it opens for.
+              // Its Studio page, named only to a reader it opens for.
               const to = packagePath(type, item.id);
               return to ? (
                 <Link key={item.id} to={to} className="text-primary hover:underline">

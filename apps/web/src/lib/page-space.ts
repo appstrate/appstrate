@@ -8,6 +8,7 @@ import type { RoutePath } from "./route-access";
 
 const PACKAGE_PAGES = [
   ["agent", "/o/:org/s/:space/agents/:scope/:name"],
+  ["skill", "/o/:org/s/:space/skills/:scope/:name"],
   ["integration", "/o/:org/s/:space/integrations/:scope/:name"],
 ] as const satisfies readonly (readonly [PackageType, RoutePath])[];
 

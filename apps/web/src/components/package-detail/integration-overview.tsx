@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Layers, Plug, Wrench } from "lucide-react";
 import { HealthCard, HealthCardItem, HealthAction, HealthIssueBadge } from "../health-card";
 import type { IntegrationDetailWire, IntegrationAuthStatus } from "../../hooks/use-integrations";
-import { useAgents } from "../../hooks/use-packages";
+import { useAgentsAmong } from "../../hooks/use-packages";
 import { useSpansSpaces, useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { useSpaceLink } from "../../hooks/use-current-space";
 import { useMyConnections } from "../../hooks/use-me-connections";
@@ -42,15 +42,14 @@ export function IntegrationOverview({
 }) {
   const { t } = useTranslation("settings");
   const location = useLocation();
-  // The agents of the working space, or in « Tous les espaces » of every space reached, each
-  // opening in its own: those of another space would answer 404 here.
   const spanning = useSpansSpaces();
   const linkInSpace = useSpaceLink();
   const studio = useStudioPath();
   const sheet = useSheetPath();
   const { opens } = useSheetOpens();
-  const { data: spaceAgents, isLoading: agentsLoading } = useAgents({ spanning });
-  const agents = dependentIds && spaceAgents?.filter((agent) => dependentIds.includes(agent.id));
+  // The agents of the working space, or in « Tous les espaces » of every space reached, each
+  // opening in its own: those of another space would answer 404 here.
+  const { data: agents, isLoading: agentsLoading } = useAgentsAmong(dependentIds, spanning);
   const previewAgent = agents?.[0];
   // In « Tous les espaces » the figures are the reader's own connections across the
   // integration's spaces, as its index card counts them; otherwise the working space's.

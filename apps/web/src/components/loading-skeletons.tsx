@@ -21,6 +21,7 @@ import { CardList } from "./card-list";
 import { PackageCardSkeleton } from "./package-card";
 import { AgentOverviewSkeleton } from "./agent-detail/agent-overview-tab";
 import { IntegrationOverviewSkeleton } from "./package-detail/integration-overview";
+import { SkillOverviewSkeleton } from "./skill-detail/skill-overview";
 import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
@@ -358,11 +359,13 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
   )?.name;
 }
 
+const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 3, skill: 1 };
+
 /**
  * A package's page while its detail loads (and its route's fallback): its
  * family's list as the parent, and its name when the list was read on the way here.
  */
-export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" }) {
+export function PackageDetailSkeleton({ type }: { type: PackageType }) {
   const { scope, name } = useParams();
   const packageId = scope && name ? `${scope}/${name}` : undefined;
   const listCrumb = usePackageListCrumb(type);
@@ -376,8 +379,9 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
     <DetailPageSkeleton
       title={title}
       trail={[listCrumb]}
-      // An agent offers four tabs (Aperçu, Runs, Mémoire, Configuration), an integration three.
-      tabCount={type === "agent" ? 4 : 3}
+      // An agent offers four tabs (Aperçu, Runs, Mémoire, Configuration), an integration three, a
+      // skill one (Aperçu).
+      tabCount={PACKAGE_TAB_COUNT[type]}
       // A package's line opens with its id, then the spaces it is active in where the reader
       // reaches one, as most do: a package active nowhere they reach draws none, which only its
       // detail says. Its origin is drawn only on wide screens, and only for some: not waited for.
@@ -397,6 +401,8 @@ export function PackageDetailSkeleton({ type }: { type: "agent" | "integration" 
           />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
+        ) : type === "skill" ? (
+          <SkillOverviewSkeleton packageId={packageId} usage={<ListTabBlocks />} />
         ) : (
           <IntegrationOverviewSkeleton />
         )

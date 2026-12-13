@@ -8,8 +8,8 @@ import { skillBody } from "../../lib/skill-frontmatter";
 
 /**
  * A skill's instructions, usage and files, on its sheet's Aperçu. What it is (description,
- * version, origin, manifest metadata) is the sheet's header and « À propos ». A skill has no
- * Studio page: whether a space runs it is said by the placements the Aperçu lists.
+ * version, origin, manifest metadata) is the sheet's header and « À propos ». Whether a space runs
+ * it is said by the placements the Aperçu lists, each opening the skill's Studio page there.
  */
 export function PackageOverview({
   content,

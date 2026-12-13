@@ -27,7 +27,7 @@ import { PackageEditorPage } from "../../pages/package-editor-page.ts";
 /** The sheet's tabs, in the order the header draws them (the shell's header, outside `main`). */
 const tabsOf = (page: Page) => page.getByRole("banner").getByRole("tab");
 
-test("a catalogue card and a Studio skills row open the package's sheet, titled after it", async ({
+test("a catalogue card opens the package's sheet, titled after it", async ({
   authedPage: page,
   apiClient,
   browserCtx,
@@ -35,9 +35,7 @@ test("a catalogue card and a Studio skills row open the package's sheet, titled 
   const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const agent = `sheet-agent-${Date.now()}`;
-  const skill = `sheet-skill-${Date.now()}`;
   await createAgent(apiClient, scope, agent);
-  await createSkill(apiClient, scope, skill);
 
   // Découvrir draws cards; a card is a link to the sheet. While the sheet is open, the
   // catalogue entry of its type is the current page.
@@ -50,16 +48,43 @@ test("a catalogue card and a Studio skills row open the package's sheet, titled 
   await expect(
     page.getByRole("navigation", { name: "Catalogue" }).getByRole("link", { name: /^Agents/ }),
   ).toHaveAttribute("aria-current", "page");
+});
+
+test("a Studio skills row opens the skill's Studio page, « Voir le package » its sheet", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const at = addressesOf(browserCtx.org);
+  const scope = `@${browserCtx.org.orgSlug}`;
+  const skill = `sheet-skill-${Date.now()}`;
+  const id = `${scope}/${skill}`;
+  await createSkill(apiClient, scope, skill);
 
   await page.goto(at.studio(packageListRest("skill")));
   await page
     .getByRole("row")
     .filter({ hasText: `Test Skill ${skill}` })
     .click();
-  await expect(page).toHaveURL(atPath(at.packageSheet(`${scope}/${skill}`)));
+  await expect(page).toHaveURL(atPath(at.studio(packageRest("skill", id))));
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
-  // The trail leads back to the list the sheet is a row of; the package itself is not a link.
+  // One tab, Aperçu, and its three blocks.
+  await expect(tabsOf(page)).toHaveText(["Aperçu"]);
+  const panel = page.getByRole("tabpanel", { name: "Aperçu" });
+  await expect(panel.getByRole("heading", { name: "Définition" })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Disponibilité" })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Agents ici" })).toBeVisible();
+  // The trail leads back to the Studio list the page is a row of.
   const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
+  await expect(trail.getByRole("link", { name: "Skills", exact: true })).toHaveAttribute(
+    "href",
+    at.studio(packageListRest("skill")),
+  );
+
+  await panel.getByRole("link", { name: "Voir le package", exact: true }).click();
+  await expect(page).toHaveURL(atPath(at.packageSheet(id)));
+  await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
+  // The sheet's trail leads back to the catalogue's list; the package itself is not a link.
   // The current page is drawn as a disabled link (`aria-disabled`, no `href`): one real link.
   await expect(trail.locator("a[href]")).toHaveCount(1);
   await expect(trail).toContainText(`Test Skill ${skill}`);
@@ -220,7 +245,7 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   ).toBeVisible();
 });
 
-test("the Studio skill page and the Studio version pages answer not-found", async ({
+test("the Studio version pages answer not-found", async ({
   authedPage: page,
   apiClient,
   browserCtx,
@@ -228,9 +253,7 @@ test("the Studio skill page and the Studio version pages answer not-found", asyn
   const at = addressesOf(browserCtx.org);
   const scope = `@${browserCtx.org.orgSlug}`;
   const agent = `ver-${Date.now()}`;
-  const skill = `gone-${Date.now()}`;
   await createAgent(apiClient, scope, agent);
-  await createSkill(apiClient, scope, skill);
   // Creating the agent published 0.1.0; a changed draft published as 0.2.0 makes 0.1.0 history
   // (the live version's own address leads back to the sheet).
   const agentPath = `/packages/agents/${scope}/${agent}`;
@@ -245,14 +268,10 @@ test("the Studio skill page and the Studio version pages answer not-found", asyn
   const published = await apiClient.post(`${agentPath}/versions`, { version: "0.2.0" });
   expect(published.status(), await published.text()).toBe(201);
 
-  for (const path of [
-    at.studio(packageRest("skill", `${scope}/${skill}`)),
-    at.studio(`${packageRest("agent", `${scope}/${agent}`)}/0.1.0`),
-  ]) {
-    await page.goto(path);
-    await expect(notFoundTitle(page)).toBeVisible();
-    await expect(page).toHaveURL(atPath(path));
-  }
+  const versionPath = at.studio(`${packageRest("agent", `${scope}/${agent}`)}/0.1.0`);
+  await page.goto(versionPath);
+  await expect(notFoundTitle(page)).toBeVisible();
+  await expect(page).toHaveURL(atPath(versionPath));
   // The version lives on the sheet.
   await page.goto(at.packageVersion(`${scope}/${agent}`, "0.1.0"));
   await expect(notFoundTitle(page)).toHaveCount(0);

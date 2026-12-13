@@ -35,6 +35,7 @@ describe("address builders", () => {
   it("keeps a package id's `@` and `/` literal, the segments `:scope/:name` match", () => {
     expect(packageRest("agent", "@acme/triage")).toBe("agents/@acme/triage");
     expect(packageRest("integration", "@acme/gmail")).toBe("integrations/@acme/gmail");
+    expect(packageRest("skill", "@acme/notes")).toBe("skills/@acme/notes");
     expect(sheetRest("@acme/notes")).toBe("packages/@acme/notes");
     expect(sheetRest("@acme/notes", "1.2.0-beta+1")).toBe(
       "packages/@acme/notes/versions/1.2.0-beta%2B1",

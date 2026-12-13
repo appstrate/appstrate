@@ -75,6 +75,12 @@ export const STUDIO_ROUTES = {
     anyOf: ["skills:read"],
     operations: ["listSkills"],
   },
+  // Whether the skill is active here and which agents of the scope declare it; the rest is its sheet's.
+  "/o/:org/s/:space/skills/:scope/:name": {
+    scopes: ANY_SCOPE,
+    anyOf: ["skills:read"],
+    operations: ["getSkill"],
+  },
 
   "/o/:org/s/:space/integrations": {
     scopes: ANY_SCOPE,

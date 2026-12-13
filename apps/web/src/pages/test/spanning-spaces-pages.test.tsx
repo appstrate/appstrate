@@ -29,7 +29,6 @@ const { SchedulesListPage } = await import("../schedules-list.tsx");
 const { RouteGate } = await import("../../components/route-gate.tsx");
 const { OrgSwitcher } = await import("../../components/org-switcher.tsx");
 const { memberSpaceClient, renderInSpace } = await import("../../test/space-context.ts");
-const { libraryItem } = await import("../../test/library-item.ts");
 const { DashboardPage } = await import("../dashboard.tsx");
 const { PackageIndexPage } = await import("../package-index.tsx");
 const { IntegrationsPage } = await import("../integrations-page.tsx");
@@ -366,20 +365,10 @@ describe("the skill index across spaces", () => {
         ["packages", "skills", "org_1", "across-spaces"],
         [packageRow(["spc_a", "spc_b"])],
       );
-      // The sheet opens for the reader (`useSheetOpens`): `spaces:read` in the organization's
-      // own set (no space is selected), and the library lists it.
-      qc.setQueryData(
-        ["orgs"],
-        [{ id: "org_1", name: "Acme", slug: "acme", role: "member", permissions: ["spaces:read"] }],
-      );
-      qc.setQueryData(["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }], {
-        spaces: [],
-        packages: { agent: [], skill: [libraryItem({ id: "@acme/crm" })], integration: [] },
-      });
     });
     expect(asked("packages")).toEqual([["packages", "skills", "org_1", "across-spaces"]]);
-    // A skill has no Studio page: its row opens its sheet, which names no space.
-    expect(html).toContain('href="/o/acme/packages/@acme/crm"');
+    // Its row opens its Studio page under `all`, which reads it in one of its spaces.
+    expect(html).toContain('href="/o/acme/s/all/skills/@acme/crm"');
     expect(html).toContain("1 élément");
     expect(html).toContain("data-page-actions-trigger");
   });

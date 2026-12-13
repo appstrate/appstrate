@@ -7,10 +7,9 @@
  * `spaces:read` and the type's own `:read` (`readPackageLibrary`, `services/package-library.ts`).
  * A runner (`agents:run` alone) reaches an agent in the Studio and has no sheet: its address is the
  * not-found page, so no link names it. Every link to a sheet asks this one verdict, through
- * `useSheetOpens` or `usePackagePagePath` (`hooks/use-sheet-opens.ts`). Two exceptions, by
- * construction: a link drawn on the sheet itself or on a catalogue row (the library lists the row),
- * and the navigation to a package the reader has just created (`usePackageAddress`), which the
- * cached library cannot list yet.
+ * `useSheetOpens` (`hooks/use-sheet-opens.ts`). Two exceptions, by construction: a link drawn on
+ * the sheet itself or on a catalogue row (the library lists the row), and the landing of a package
+ * the reader has just created (`createdPackageLanding`), which the cached library cannot list yet.
  */
 export function sheetOpens({
   routeGranted,

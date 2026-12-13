@@ -99,6 +99,7 @@ export type StudioRest =
   | "agents"
   | `agents/${PackageRef}`
   | "skills"
+  | `skills/${PackageRef}`
   | "integrations"
   | "integrations/new/mcp"
   | `integrations/${PackageRef}`
@@ -138,11 +139,11 @@ export const withSpaceSegment = (
 /** The plural segment each package type's Studio lists sit under (`PACKAGE_TYPE_ROUTE_SEGMENT`'s values). */
 const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
 
-/** The package types with a Studio page of their own; a skill has none, its rows open its sheet. */
-export type StudioPackageType = Exclude<PackageType, "skill">;
-
-/** A package's Studio page rest: what it does in a space (an agent's runs, an integration's connections). */
-export function packageRest(type: StudioPackageType, packageId: string): StudioRest {
+/**
+ * A package's Studio page rest: what it does in a space (an agent's runs, an integration's
+ * connections, whether a skill is active here and which agents use it).
+ */
+export function packageRest(type: PackageType, packageId: string): StudioRest {
   return `${PACKAGE_SEGMENT[type]}/${packageId as PackageRef}`;
 }
 

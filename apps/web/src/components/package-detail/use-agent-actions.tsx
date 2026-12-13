@@ -2,10 +2,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarPlus, PackageMinus, PackagePlus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
-import { libraryRow, useCatalogueLibrary, useSetPackageActive } from "../../hooks/use-library";
-import { activationGate, runsIn } from "../../lib/catalogue-gates";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
 import { useDeleteAgentRuns, useRunLauncher } from "../../hooks/use-mutations";
@@ -25,7 +23,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
-import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
+import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
@@ -73,31 +71,8 @@ export function useAgentActions(packageId: string) {
   const workingSpaceId = useCurrentSpaceId();
   const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
 
-  // « Activer » / « Désactiver » switch the placement of the space the page reads the agent in, as
-  // the served verdict there allows (`activation`, `agents:configure` or owning the space).
-  // Activating may ask « Accès » first (`usePackageActivationFlow`).
-  const activation = usePackageActivationFlow(packageId);
-  const { data: library } = useCatalogueLibrary();
-  const setActive = useSetPackageActive();
-  const row = libraryRow(library, packageId);
-  const mayDeactivate =
-    !!row &&
-    !!workingSpaceId &&
-    runsIn(row, workingSpaceId) &&
-    activationGate(row, workingSpaceId, false).allowed;
-
-  const activate: SpaceDeed = {
-    offered: activation.mayActivate,
-    disabled: activation.pending,
-    onSelect: () => activation.activate(),
-  };
-  const deactivate: SpaceDeed = {
-    offered: mayDeactivate,
-    disabled: setActive.isPending,
-    onSelect: () => {
-      if (workingSpaceId) setActive.mutate({ spaceId: workingSpaceId, packageId, active: false });
-    },
-  };
+  // « Activer » / « Désactiver » switch the placement of the space the page reads the agent in.
+  const placement = usePlacementDeeds(packageId);
 
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
@@ -170,8 +145,8 @@ export function useAgentActions(packageId: string) {
       setRunOptionsOpen(true);
     }),
     addSchedule: schedule.deed,
-    activate,
-    deactivate,
+    activate: placement.activate,
+    deactivate: placement.deactivate,
     clearRuns,
     clearMemories,
   } satisfies Record<string, SpaceDeed>;
@@ -191,20 +166,7 @@ export function useAgentActions(packageId: string) {
       label: t("schedule.titleNew"),
       ...deedEntry(deeds.addSchedule),
     },
-    {
-      id: "activate",
-      group: "administration",
-      icon: PackagePlus,
-      label: t("detail.activate"),
-      ...deedEntry(deeds.activate),
-    },
-    {
-      id: "deactivate",
-      group: "administration",
-      icon: PackageMinus,
-      label: t("detail.deactivate"),
-      ...deedEntry(deeds.deactivate),
-    },
+    ...placementEntries(deeds, t),
     {
       id: "clear-runs",
       group: "administration",
@@ -236,7 +198,7 @@ export function useAgentActions(packageId: string) {
         />
       </ReadSpaceProvider>
       {schedule.dialog}
-      {activation.dialog}
+      {placement.dialog}
       <RunLaunchRecovery
         launcher={launcher}
         packageId={packageId}

@@ -16,25 +16,13 @@ const { render } = await import("../../../test/render.tsx");
 const { PackageOwnershipNotice } = await import("../package-ownership.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
-const { libraryItem } = await import("../../../test/library-item.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-/** An owned fork of the skill `@acme/notes`, for a reader the library lists the origin to or not. */
-function forkOfSkill(listed: boolean) {
-  const queryClient = memberSpaceClient([testSpace("spc_a", ["skills:read", "spaces:read"])]);
-  queryClient.setQueryData(
-    ["get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } }],
-    {
-      spaces: [],
-      packages: {
-        agent: [],
-        skill: listed ? [libraryItem({ id: "@acme/notes", type: "skill" })] : [],
-        integration: [],
-      },
-    },
-  );
+/** An owned fork of the skill `@acme/notes`, for a reader holding `permissions`. */
+function forkOfSkill(permissions: string[]) {
+  const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
   return renderInSpace(
     <PackageOwnershipNotice type="skill" isOwned forkedFrom="@acme/notes" draftReadOnly={false} />,
     { spanning: false, queryClient, rest: "skills" },
@@ -67,11 +55,11 @@ describe("PackageOwnershipNotice", () => {
   });
 
   it("links a fork's origin to its page where it opens for the reader", () => {
-    expect(forkOfSkill(true)).toContain('href="/o/acme/packages/@acme/notes"');
+    expect(forkOfSkill(["skills:read"])).toContain('href="/o/acme/s/spc_a/skills/@acme/notes"');
   });
 
-  it("names a fork's origin as plain text where its sheet does not open for the reader", () => {
-    const html = forkOfSkill(false);
+  it("names a fork's origin as plain text where its page does not open for the reader", () => {
+    const html = forkOfSkill(["agents:read"]);
     expect(html).toContain("@acme/notes");
     expect(html).not.toContain("<a ");
   });
