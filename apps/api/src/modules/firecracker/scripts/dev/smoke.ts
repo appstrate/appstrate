@@ -689,13 +689,31 @@ try {
     startSpec(LIFETIME_SANDBOX_ID, SHORT_LIFETIME_SECONDS, [probeSpec]),
   );
   if (lifetimeStart.status !== 204) fail(`lifetime start answered ${lifetimeStart.status}`);
+  const lifetimeState = JSON.parse(await Bun.file(join(lifetimeRunDir, "state.json")).text()) as {
+    pid?: number;
+  };
+  if (!lifetimeState.pid) fail("the lifetime sandbox's state.json names no VMM pid");
+  // At the lifetime the engine kills the VMM and closes its relay. The record, its TAP and its
+  // run dir stay until a reap: the platform's orphan pass, or the daemon's own reaper later.
   await waitFor(
-    "the engine removing a sandbox past its lifetime",
+    "the engine killing a sandbox past its lifetime",
     (SHORT_LIFETIME_SECONDS + STOP_GRACE_SECONDS + 30) * 1000,
     async () =>
-      orch.controlUpstream(LIFETIME_SANDBOX_ID) === null && !(await exists(lifetimeRunDir)),
+      orch.controlUpstream(LIFETIME_SANDBOX_ID) === null &&
+      !(await exists(`/proc/${lifetimeState.pid}`)),
   );
-  console.log("    removed by the engine at its lifetime");
+  if (!(await exists(lifetimeRunDir))) fail("the lifetime sandbox's run dir went before any reap");
+  let reaped = 0;
+  await waitFor("the reap taking the sandbox killed at its lifetime", 15_000, async () => {
+    const res = await daemonPost(RUNNER_ROUTES.reapSandboxes, {});
+    if (res.status !== 200) fail(`reap answered ${res.status}`);
+    reaped += ((await res.json()) as { sandboxes: number }).sandboxes;
+    return reaped > 0;
+  });
+  if (reaped !== 1)
+    fail(`the reap took ${reaped} sandboxes, expected the one left to its lifetime`);
+  if (await exists(lifetimeRunDir)) fail("the reap left the lifetime sandbox's run dir");
+  console.log("    killed by the engine at its lifetime, reclaimed by the reap");
 } catch (err) {
   await dumpConsole(runDir, "sandbox exception");
   throw err;

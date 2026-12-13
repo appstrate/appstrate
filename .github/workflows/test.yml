@@ -441,7 +441,10 @@ jobs:
       - name: Run runtime container e2e suites
         # The glob expands to `./`-prefixed paths: bun reads each as a file,
         # never as a name filter.
-        run: bun test --timeout=15000 ./sandbox/sidecar/test/*.e2e.test.ts
+        run: |
+          # What the engine does with a link planted in a volume depends on its release.
+          docker version --format 'Docker Engine {{.Server.Version}}'
+          bun test --timeout=15000 ./sandbox/sidecar/test/*.e2e.test.ts
         env:
           # The suites drive the runner's engine with the `docker` CLI, and
           # create the workspace holder with the platform's own Docker client.
