@@ -9,8 +9,8 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import {
-  modelsSettingsPath,
   configRow,
   listConfigs,
   listConnections,
@@ -64,7 +64,7 @@ test.describe("Model configurations — UI", () => {
   }) => {
     const { configId, keyId, label } = await seedGateway(apiClient);
 
-    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).settings("models"));
     const row = configRow(page, label);
     await row.getByRole("button", { name: `Actions de « ${label} »` }).click();
     await page.getByRole("menuitem", { name: DELETE }).click();

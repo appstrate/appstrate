@@ -14,14 +14,41 @@ import { addressesOf, atPath, underPath } from "../../helpers/addresses.ts";
 /** The password `registerUser` gives every seeded user. */
 const PASSWORD = "TestPassword123!";
 
-/** Fills whichever sign-in form the address led to (hosted or native) and submits it. */
-async function signIn(page: Page, email: string) {
+/**
+ * The address the sign-in form will return to, `null` for none: the hosted page carries it in the
+ * OAuth `state` it echoes (base64url JSON, its `r`), the native form in the router's location
+ * state (`from`).
+ */
+function returnAddressOf(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    if (location.pathname.startsWith("/login")) {
+      const from = (history.state as { usr?: { from?: unknown } } | null)?.usr?.from;
+      return typeof from === "string" ? from : null;
+    }
+    const state = new URLSearchParams(location.search).get("state");
+    if (!state) return null;
+    const json = atob(state.replace(/-/g, "+").replace(/_/g, "/"));
+    const r = (JSON.parse(json) as { r?: unknown }).r;
+    return typeof r === "string" ? r : null;
+  });
+}
+
+/**
+ * Fills whichever sign-in form the address led to (hosted or native) and submits it; answers the
+ * address that form was going to return to.
+ */
+async function signIn(page: Page, email: string): Promise<string | null> {
   await page.waitForURL(
     (url) => url.pathname.startsWith("/api/") || url.pathname.startsWith("/login"),
   );
-  await page.locator('input[name="email"], #email').first().fill(email);
+  const emailField = page.locator('input[name="email"], #email').first();
+  // The form drawn: the page it settled on, past any hop on the way to the hosted one.
+  await emailField.waitFor();
+  const returnAddress = await returnAddressOf(page);
+  await emailField.fill(email);
   await page.locator('input[name="password"], #password').first().fill(PASSWORD);
   await page.getByRole("button", { name: "Se connecter", exact: true }).click();
+  return returnAddress;
 }
 
 test("a signed-out reader signs in and lands on the address they opened", async ({
@@ -34,7 +61,7 @@ test("a signed-out reader signs in and lands on the address they opened", async 
     const page = await context.newPage();
     const target = at.all("runs");
     await page.goto(target);
-    await signIn(page, browserCtx.auth.email);
+    expect(await signIn(page, browserCtx.auth.email)).toBe(target);
     await expect(page).toHaveURL(atPath(target), { timeout: 15_000 });
   } finally {
     await context.close();
@@ -47,7 +74,8 @@ test("a signed-out reader at the root signs in and lands home", async ({ browser
   try {
     const page = await context.newPage();
     await page.goto("/");
-    await signIn(page, browserCtx.auth.email);
+    // The root is home: the form carries no address to return to.
+    expect(await signIn(page, browserCtx.auth.email)).toBeNull();
     // Their one organization's home, wherever it then sends them.
     await expect(page).toHaveURL(underPath(at.home()), { timeout: 15_000 });
   } finally {
@@ -68,7 +96,7 @@ test("a reader who signs out on purpose lands on the bare login page, and the ne
     const left = at.studio("runs");
     // A cold deep link returns to its address…
     await page.goto(left);
-    await signIn(page, browserCtx.auth.email);
+    expect(await signIn(page, browserCtx.auth.email)).toBe(left);
     await expect(page).toHaveURL(atPath(left), { timeout: 15_000 });
     await page.getByRole("button", { name: "Menu utilisateur" }).click();
     await page.getByRole("menuitem", { name: "Déconnexion" }).click();
@@ -77,7 +105,7 @@ test("a reader who signs out on purpose lands on the bare login page, and the ne
     await page.waitForURL((url) => url.pathname === "/login" || url.pathname.startsWith("/api/"));
     await page.waitForLoadState("networkidle");
     // …the address signed out from is not one: the next sign-in may be another account's.
-    await signIn(page, browserCtx.auth.email);
+    expect(await signIn(page, browserCtx.auth.email)).toBeNull();
     await expect(page).toHaveURL(underPath(at.home()), { timeout: 15_000 });
     await expect(page).not.toHaveURL(atPath(left));
   } finally {

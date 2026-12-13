@@ -61,26 +61,33 @@ function file(
 
 const HTML_BODY = `<!doctype html><html><head><title>Rapport</title></head><body><h1 id="hello">Bonjour depuis le rapport</h1></body></html>`;
 
+/** Which door a single-file read went through: the space's, or the organization's (every space). */
+type FileDoor = "space" | "org";
+
 interface StubOptions {
   files: StubFile[];
-  /** Receives the `X-Space-Id` header of every single-file read. */
-  onFileRead?: (id: string, spaceId: string | undefined) => void;
+  /** Receives the `X-Space-Id` header and the door of every single-file read. */
+  onFileRead?: (id: string, spaceId: string | undefined, door: FileDoor) => void;
 }
+
+/** `/api/files[/<id>[/<sub>]]` and `/api/orgs/<org>/files[/<id>[/<sub>]]`. */
+const FILE_ROUTE = /^\/api\/(orgs\/[^/]+\/)?files(?:\/([^/]+)(?:\/(.+))?)?$/;
 
 async function stubFiles(context: BrowserContext, opts: StubOptions) {
   await context.route(/\/preview\/files\/[^/?]+/, (route) =>
     route.fulfill({ contentType: "text/html; charset=utf-8", body: HTML_BODY }),
   );
-  await context.route(/\/api\/files(?:[/?]|$)/, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/files") {
+  await context.route(/\/api\/(?:orgs\/[^/]+\/)?files(?:[/?]|$)/, async (route) => {
+    const match = FILE_ROUTE.exec(new URL(route.request().url()).pathname);
+    if (!match) return route.fallback();
+    const [, org, id, sub] = match;
+    if (id === undefined) {
       return route.fulfill({ json: { object: "list", data: opts.files, hasMore: false } });
     }
-    const [, , , id, sub] = url.pathname.split("/");
     const found = opts.files.find((f) => f.id === id);
     if (!found) return route.fulfill({ status: 404, json: { code: "not_found" } });
     if (sub === undefined) {
-      opts.onFileRead?.(id!, route.request().headers()["x-space-id"]);
+      opts.onFileRead?.(id, route.request().headers()["x-space-id"], org ? "org" : "space");
       return route.fulfill({ json: { ...found, preview_url: `/preview/files/${id}?token=e2e` } });
     }
     return route.fulfill({ status: 404, json: { code: "not_found" } });
@@ -152,6 +159,30 @@ test.describe("file reader page", () => {
     expect(reads.length).toBeGreaterThan(0);
     expect(new Set(reads)).toEqual(new Set([other.id]));
     await expect(sidebar.switcherButton).toContainText(other.name);
+  });
+
+  test("under « Tous les espaces » the reader finds the file through the organization, and stays there", async ({
+    authedPage: page,
+    browserCtx,
+    apiClient,
+  }) => {
+    const at = addressesOf(browserCtx.org);
+    const other = await createSpace(apiClient, "Autre espace");
+    const reads: Array<{ space: string | undefined; door: FileDoor }> = [];
+    await stubFiles(page.context(), {
+      files: [file("file_all", "partout.html", other.id, "text/html", "html")],
+      onFileRead: (_id, space, door) => reads.push({ space, door }),
+    });
+
+    const link = at.all(fileRest("file_all"));
+    await page.goto(link);
+    await expect(page.frameLocator("iframe[sandbox]").locator("#hello")).toBeVisible();
+    // The page names the file's space, the address keeps « Tous les espaces ».
+    await expect(page.getByText(other.name, { exact: true }).first()).toBeVisible();
+    await expect(page).toHaveURL(atPath(link));
+    // Every read went through the organization's door, naming no space.
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((read) => read.door === "org" && read.space === undefined)).toBe(true);
   });
 
   test("a file nobody can read shows « Fichier introuvable ou inaccessible »", async ({

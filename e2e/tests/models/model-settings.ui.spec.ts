@@ -13,9 +13,9 @@
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import {
   KEY_MODE,
-  modelsSettingsPath,
   SAVE,
   configRow,
   listModels,
@@ -26,7 +26,6 @@ import {
 } from "../../helpers/models.ts";
 import { createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
 import { registerUser } from "../../helpers/seed.ts";
-import { myModelsPath } from "../../helpers/pairing.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
 /** An id the catalog carries for Anthropic, beside the one `seedModel` adds. */
@@ -61,7 +60,7 @@ test.describe("Model settings — UI", () => {
     const target = before.find((m) => m.is_default !== true);
     expect(target, "a second model to choose").toBeDefined();
 
-    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).settings("models"));
     const picker = page.getByRole("group", { name: "Modèle par défaut" }).getByRole("combobox");
     await expect(picker).toBeVisible();
     await picker.click();
@@ -93,7 +92,7 @@ test.describe("Model settings — UI", () => {
     expect(own.status(), await own.text()).toBe(201);
     const ownId = (await own.json()).id as string;
 
-    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).settings("models"));
     const row = configRow(page, "Anthropic");
     await expect(row.getByText("Chaque membre", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Actions de « Anthropic »" }).click();
@@ -148,7 +147,7 @@ test.describe("Model settings — UI", () => {
     const context = await createAuthedContext(browser, member);
     try {
       const page = await context.newPage();
-      await page.goto(myModelsPath(browserCtx.org.orgSlug));
+      await page.goto(addressesOf(browserCtx.org).me("models"));
       const row = page.locator("[data-row]").filter({ hasText: "Anthropic" });
       await expect(row).toBeVisible();
       // Each member provides the connection: nothing serves this one until they bring theirs.

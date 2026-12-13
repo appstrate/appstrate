@@ -17,11 +17,9 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { orgPath } from "./addresses.ts";
+import { orgSettingsPath } from "./addresses.ts";
 import { selectOption } from "./select.ts";
 
-/** The organization's « Paramètres › Paramètres de l'organisation › Modèles » page. */
-export const modelsSettingsPath = (orgSlug: string): string => orgPath(orgSlug, "settings/models");
 /** The page action and the first dialog's title (`modelConfigs.add.*`). */
 const ADD_CONFIG = "Ajouter une configuration";
 /** The first dialog's button (`modelConfigs.add.submit`). */
@@ -39,7 +37,7 @@ export async function addConfiguration(
   service: string,
   endpoint?: { apiType: string; baseUrl: string },
 ): Promise<Locator> {
-  await page.goto(modelsSettingsPath(orgSlug));
+  await page.goto(orgSettingsPath(orgSlug, "models"));
   // The page action; an empty list repeats it under the same name.
   await page.getByRole("button", { name: ADD_CONFIG }).first().click();
   const dialog = page.getByRole("dialog", { name: ADD_CONFIG });
@@ -247,7 +245,7 @@ export async function seedGateway(
 
 /** « Paramètres › Paramètres de l'organisation › Modèles » with the row of the configuration `label` open; resolves to the row. */
 export async function openConfigRow(page: Page, orgSlug: string, label: string): Promise<Locator> {
-  await page.goto(modelsSettingsPath(orgSlug));
+  await page.goto(orgSettingsPath(orgSlug, "models"));
   const row = configRow(page, label);
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: `Ouvrir « ${label} »` }).click();

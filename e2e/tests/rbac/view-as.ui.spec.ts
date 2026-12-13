@@ -349,11 +349,8 @@ test.describe("View as role", () => {
     await page.addInitScript(
       ([key, orgId]) => {
         localStorage.setItem("appstrate:auth:signedIn", "1");
-        // A stored preview of another shape: `returnSpaceId`, a field since removed.
-        localStorage.setItem(
-          key,
-          JSON.stringify({ orgId, orgRole: "member", space: null, returnSpaceId: null }),
-        );
+        // A stored preview no persona can be: `owner` is not a role a preview takes.
+        localStorage.setItem(key, JSON.stringify({ orgId, orgRole: "owner", space: null }));
       },
       [PREVIEW_STORAGE_KEY, browserCtx.org.orgId] as const,
     );

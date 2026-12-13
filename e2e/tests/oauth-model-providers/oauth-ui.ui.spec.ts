@@ -19,14 +19,14 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { modelsSettingsPath } from "../../helpers/models.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 test.describe("OAuth Model Providers — UI smoke", () => {
   test("models settings page renders for an authenticated admin", async ({
     authedPage: page,
     browserCtx,
   }) => {
-    await page.goto(modelsSettingsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).settings("models"));
     // The default model's row and the configurations' heading prove the page
     // mounted and the guard let us through. The labels come from i18n
     // (`modelConfigs.default.label` / `modelConfigs.title`), rendered as French

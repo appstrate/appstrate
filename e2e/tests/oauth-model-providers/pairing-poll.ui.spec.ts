@@ -20,9 +20,9 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import type { Locator, Page } from "@playwright/test";
 import {
-  myModelsPath,
   STORAGE_KEY,
   SUCCESS_TOAST,
   closePairingModal,
@@ -94,7 +94,7 @@ async function answerStatusPolls(
 test.describe("OAuth Model Providers — pairing poll @smoke", () => {
   test("keeps polling through a 502", async ({ authedPage: page, apiClient, browserCtx }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -120,7 +120,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -157,7 +157,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     });
 
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const minted = await openPairingModal(page);
     await closePairingModal(page);
 
@@ -189,7 +189,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
     await helperRedeemRefused(page, token);
 
@@ -209,7 +209,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
     await closePairingModal(page);
     await helperRedeemRefused(page, token);
@@ -224,7 +224,7 @@ test.describe("OAuth Model Providers — pairing poll @smoke", () => {
     browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     await openPairingModal(page);
 
     // A refusal is not retried: one answer ends the poll.

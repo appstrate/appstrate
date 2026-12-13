@@ -32,8 +32,8 @@ export class Sidebar {
   }
 
   /**
-   * Open the switcher and click an organisation by name: it switches there, in « Tous les
-   * espaces », and the popover stays open on its workspaces.
+   * Open the switcher and click an organisation by name: it opens that organisation's home (the
+   * scope last worked in there), and the popover stays open on its workspaces.
    */
   async clickOrg(orgName: string) {
     await this.openSwitcher();

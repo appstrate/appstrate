@@ -44,6 +44,14 @@ export const studioPath = (org: string, space: string, rest = "dashboard"): stri
 /** `/o/<org>/<rest>`: an Organization page (catalogue, settings, « Moi ici », a package sheet). */
 export const orgPath = (org: string, rest: string): string => `/o/${org}/${rest}`;
 
+/** `/o/<org>/settings[/<section>]`: an organization settings page. */
+export const orgSettingsPath = (org: string, section?: string): string =>
+  orgPath(org, section ? `settings/${section}` : "settings");
+
+/** `/o/<org>/me[/<section>]`: « Moi ici ». */
+const orgMePath = (org: string, section?: OrgMeSection): string =>
+  orgPath(org, section ? `me/${section}` : "me");
+
 /** `/o/<org>`: the organization's home, which sends the reader on. */
 export const orgHomePath = (org: string): string => `/o/${org}`;
 
@@ -121,9 +129,9 @@ export function addressesOf(org: OrgAddressRef) {
     spaceSettings: (section = "general", space: string = org.defaultSpaceId) =>
       studioPath(slug, space, `settings/${section}`),
     /** An organization settings page (`settings/<section>`). */
-    settings: (section?: string) => orgPath(slug, section ? `settings/${section}` : "settings"),
+    settings: (section?: string) => orgSettingsPath(slug, section),
     /** « Moi ici »: `me/<section>`. */
-    me: (section?: OrgMeSection) => orgPath(slug, section ? `me/${section}` : "me"),
+    me: (section?: OrgMeSection) => orgMePath(slug, section),
     /** `catalogue` or `catalogue/<kind>`, with `?view=spaces` for the placement table. */
     catalogue: (kind?: PackageKind, view: CatalogueView = "discover") => {
       const base = orgPath(slug, kind ? `catalogue/${kind}` : "catalogue");

@@ -65,23 +65,24 @@ test("the Account shell's rail opens on the same header, its name the reader's",
     "Apparence",
     "Sécurité",
     "Mes connexions",
-    "Applications",
+    "Applications autorisées",
   ]);
   await group(page, "Compte").getByRole("link", { name: "Mes connexions" }).click();
   await expect(page).toHaveURL(atPath(accountPath("connections")));
 });
 
-test("« Applications » in « Moi ici » is one page, leading to the account's applications", async ({
+test("« Connecter une application » in « Moi ici » is one page, leading to the account's applications", async ({
   authedPage: page,
   browserCtx,
 }) => {
   const at = addressesOf(browserCtx.org);
   await page.goto(at.me("apps"));
-  await expect(group(page, "Moi ici").getByRole("link", { name: "Applications" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await expect(page.getByRole("heading", { name: "Applications", exact: true })).toBeVisible();
+  await expect(
+    group(page, "Moi ici").getByRole("link", { name: "Connecter une application" }),
+  ).toHaveAttribute("aria-current", "page");
+  await expect(
+    page.getByRole("heading", { name: "Connecter une application", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Voir toutes vos applications", exact: true }),
   ).toHaveAttribute("href", accountPath("devices"));

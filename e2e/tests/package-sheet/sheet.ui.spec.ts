@@ -2,8 +2,8 @@
 
 /**
  * A package's sheet in the Organization shell (`/o/<org>/packages/@scope/name`): what the package
- * IS for every space, its tabs per type, and the package-level actions that moved there from the
- * Studio. The Studio keeps what a space does with the package, one link away each way.
+ * IS for every space, its tabs per type, and the package-level actions. The Studio holds what a
+ * space does with the package, one link away each way.
  * @tags @critical
  */
 
@@ -282,6 +282,12 @@ test("the owner moves and the access changes from the sheet, each write naming i
   const beta = await orgOnlyClient.post("/spaces", { name: `Beta ${Date.now()}` });
   expect(beta.status()).toBe(201);
   const { id: betaId, name: betaName } = await beta.json();
+  // Work in Beta first: the last single space is then not the package's home, which the writes
+  // below name.
+  await page.goto(at.studio("dashboard", betaId));
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("appstrate:web:lastSpace") ?? ""))
+    .toContain(betaId);
 
   await page.goto(at.packageSheet(id));
   await sheetAction(page, "Gérer l'accès…");

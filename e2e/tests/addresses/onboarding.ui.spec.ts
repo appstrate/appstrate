@@ -37,6 +37,12 @@ base(
 
     await expect(page).toHaveURL(atPath(onboardingPath(slug, "model")));
     await expect(page.getByTestId("org-switcher-button")).toHaveCount(0);
+    // The Organization shell's rail, its group the steps; the organization, created, is no link.
+    const steps = page.getByRole("navigation", { name: "Configuration", exact: true });
+    await expect(steps.getByRole("link", { name: "Modèle IA", exact: true })).toBeVisible();
+    await expect(steps.getByRole("link", { name: "Utilisateurs", exact: true })).toBeVisible();
+    await expect(steps.getByText("Organisation", { exact: true })).toBeVisible();
+    await expect(steps.getByRole("link", { name: "Organisation", exact: true })).toHaveCount(0);
     await next.click();
     await expect(page).toHaveURL(atPath(onboardingPath(slug, "members")));
     await next.click();

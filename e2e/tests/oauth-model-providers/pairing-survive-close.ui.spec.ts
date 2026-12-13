@@ -15,8 +15,8 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import {
-  myModelsPath,
   SUCCESS_TOAST,
   closePairingModal,
   anthropicRow,
@@ -41,7 +41,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
     });
 
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
 
     const stored = await readStore(page);
@@ -82,7 +82,7 @@ test.describe("OAuth Model Providers — pairing survives modal close @smoke", (
     browserCtx,
   }) => {
     await provideModelByMembers(apiClient);
-    await page.goto(myModelsPath(browserCtx.org.orgSlug));
+    await page.goto(addressesOf(browserCtx.org).me("models"));
     const { token } = await openPairingModal(page);
     expect(await readStore(page)).not.toBeNull();
 

@@ -50,3 +50,49 @@ test("an agent declaring an input has « Entrées par défaut », still no « Co
   await expect(page.getByRole("textbox", { name: "Destination", exact: true })).toBeVisible();
   await expect(entry(page, "Connexions")).toHaveCount(0);
 });
+
+test("an agent declaring an integration has « Connexions », still no « Entrées par défaut »", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx,
+}) => {
+  const scope = `@${browserCtx.org.orgSlug}`;
+  const stamp = Date.now().toString(36);
+  const integration = `${scope}/calendar-${stamp}`;
+  const agent = `${scope}/connected-${stamp}`;
+  const created = await apiClient.post("/packages/integrations", {
+    publish: true,
+    manifest: {
+      schema_version: "0.1",
+      type: "integration",
+      name: integration,
+      version: "1.0.0",
+      display_name: "Calendar",
+      source: {
+        kind: "remote",
+        remote: { url: "https://calendar.example.com/mcp", transport: "streamable-http" },
+      },
+      tools_policy: { search: {} },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const declared = await apiClient.post("/packages/agents", {
+    manifest: {
+      schema_version: "0.1",
+      type: "agent",
+      name: agent,
+      version: "1.0.0",
+      display_name: "Calendar report",
+      dependencies: { integrations: { [integration]: "1.0.0" } },
+      integrations_configuration: { [integration]: { tools: ["search"] } },
+    },
+    content: "Report on the calendar.",
+  });
+  expect(declared.status(), await declared.text()).toBe(201);
+
+  await page.goto(
+    addressesOf(browserCtx.org).studio(configurationRest("agent", agent, "connections")),
+  );
+  await expect(entry(page, "Connexions")).toHaveAttribute("aria-current", "page");
+  await expect(entry(page, "Entrées par défaut")).toHaveCount(0);
+});

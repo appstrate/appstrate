@@ -8,15 +8,8 @@
 
 import { expect, type APIResponse, type Locator, type Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { orgPath } from "./addresses.ts";
 import { SUBSCRIPTION_MODE, cornerClose, pickConnectMode, rowConnect } from "./models.ts";
 
-/**
- * A personal subscription is added from « Paramètres › Moi ici › Mes clés de modèles » of the organization,
- * on the row of the configuration it joins (« Connecter », then the subscription among its ways to
- * connect).
- */
-export const myModelsPath = (orgSlug: string): string => orgPath(orgSlug, "me/models");
 export const STORAGE_KEY = "appstrate:web:pendingPairings";
 export const SUCCESS_TOAST = "Abonnement connecté avec succès";
 /** The label the simulated helper names the credential with. */

@@ -3,8 +3,8 @@
 /**
  * Shared browser fixture with pre-authenticated session.
  *
- * Provides a Page with cookies and localStorage already set,
- * plus API clients for seeding data.
+ * Provides a Page whose context carries the session cookie, plus API clients for seeding data.
+ * Nothing is stored in localStorage: a spec that needs an entry seeds it (`seedRolePreview`).
  */
 
 import { test as base, expect, type Page } from "@playwright/test";

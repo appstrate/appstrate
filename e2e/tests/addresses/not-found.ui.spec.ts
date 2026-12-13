@@ -3,13 +3,14 @@
 /**
  * What the router answers for an address it does not serve (spec §5.4, §7): a former address is
  * the bare not-found screen, with no redirect; an unknown page inside an organization the reader
- * opens says so inside the Work frame, its sidebar kept; space settings under `all` are such a
+ * opens says so inside the shell of its level (the Work frame, its sidebar kept; the Organization
+ * shell), an unknown account page inside the Account shell; space settings under `all` are such a
  * page.
  */
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import type { Page } from "@playwright/test";
-import { addressesOf, atPath, notFoundTitle } from "../../helpers/addresses.ts";
+import { accountPath, addressesOf, atPath, notFoundTitle } from "../../helpers/addresses.ts";
 import { createSpace, registerUser } from "../../helpers/seed.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
 
@@ -65,6 +66,27 @@ test("an unknown page of a space shows not-found inside the Work shell", async (
   // The sidebar still leads into the Studio of the same space.
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.studio("agents")));
+});
+
+test("an unknown settings page and an unknown account page show not-found in their own shell", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const at = addressesOf(browserCtx.org);
+  // A rail shell (Organization, Account) opens its rail on « Retour »; the Instance shell has none.
+  const back = page.getByRole("link", { name: "Retour", exact: true }).first();
+
+  await page.goto(at.settings("nope"));
+  await expect(page.getByRole("main").filter({ has: notFoundTitle(page) })).toBeVisible();
+  await expect(back).toBeVisible();
+  await expect(page.getByText(browserCtx.org.orgName, { exact: true }).first()).toBeVisible();
+  await expect(switcher(page)).toHaveCount(0);
+
+  await page.goto(`${accountPath()}/nope`);
+  await expect(page.getByRole("main").filter({ has: notFoundTitle(page) })).toBeVisible();
+  await expect(back).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Compte", exact: true })).toBeVisible();
+  await expect(switcher(page)).toHaveCount(0);
 });
 
 test("space settings under « Tous les espaces » are not found; the space's own open", async ({
