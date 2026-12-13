@@ -80,12 +80,14 @@ test("a nested dialog dims the one underneath, border included, and the margin c
   await expect(nested).toBeVisible();
 
   // A backdrop layer over the outer box, its border and its stacked content alike, and a margin
-  // as dark as with one dialog. The box is measured on every poll: the outer dialog may still be
-  // settling (its content loading) when the nested one opens.
+  // as dark as with one dialog. The boxes are measured on every poll: the outer dialog may still be
+  // settling (its content loading) when the nested one opens. Both share their width and centre,
+  // so the outer border shows only above the nested box: it is read there.
   const atOuterBorder = async () => {
     const box = await outer.boundingBox();
-    if (!box) throw new Error("No outer dialog box");
-    return dimAt(page, box.x + 0.5, box.y + box.height / 2);
+    const above = await nested.boundingBox();
+    if (!box || !above) throw new Error("No dialog box");
+    return dimAt(page, box.x + 0.5, (box.y + above.y) / 2);
   };
   await expect.poll(atOuterBorder).toBeCloseTo(0.5, 1);
   await expect.poll(() => dimAt(page, 10, 450)).toBeCloseTo(0.8, 1);
