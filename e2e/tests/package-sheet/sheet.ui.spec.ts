@@ -69,7 +69,8 @@ test("a Studio skills row opens the skill's Studio page, « Voir le package » i
   await expect(page).toHaveURL(atPath(at.studio(packageRest("skill", id))));
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
   // One tab, Aperçu, and its two cards; the agents using the skill are the sheet's « Utilisé par ».
-  await expect(tabsOf(page)).toHaveText(["Aperçu"]);
+  // The Studio's header sits in its `<main>`, so it is no banner: the page's tabs are its only ones.
+  await expect(page.getByRole("tab")).toHaveText(["Aperçu"]);
   const panel = page.getByRole("tabpanel", { name: "Aperçu" });
   await expect(panel.getByRole("heading", { name: "Définition" })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Disponibilité" })).toBeVisible();

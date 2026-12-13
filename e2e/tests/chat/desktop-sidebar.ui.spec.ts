@@ -37,13 +37,13 @@ test("the sidebar resizes by drag, keys and double-click, and keeps its width", 
 
   await handle.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(handle).toHaveAttribute("aria-valuenow", "280");
+  await expect(handle).toHaveAttribute("aria-valuenow", "272");
   await page.keyboard.press("Home");
-  await expect(handle).toHaveAttribute("aria-valuenow", "224");
-  // min(480, 30% of the 1440 px window).
+  await expect(handle).toHaveAttribute("aria-valuenow", "200");
+  // min(360, max(256, 30% of the 1440 px window)).
   await page.keyboard.press("End");
-  await expect(handle).toHaveAttribute("aria-valuenow", "432");
-  await expect.poll(() => widthOf(sidebar)).toBe(432);
+  await expect(handle).toHaveAttribute("aria-valuenow", "360");
+  await expect.poll(() => widthOf(sidebar)).toBe(360);
 });
 
 test("the Studio sidebar has the same resize handle", async ({ authedPage: page, browserCtx }) => {
