@@ -197,7 +197,7 @@ they start with `packages/` or `e2e/`.
   - **Work** (`shells/work-shell.tsx`): Studio and the chat, one sidebar, one space selector
     (`OrgSwitcher`), every address under `/o/<org>/s/<space|all>/…`, the chat's
     (`…/chat[/<conversation>]`). A space's settings live here, as the sidebar's group « Espace de
-    travail » (`components/nav-org.tsx`, built from `useSettingsSections(["workspace"])`; absent
+    travail » (`components/nav-org.tsx`, built from `useSettingsSections(SPACE_SETTINGS_SCOPES)`, the `workspace` scope; absent
     under « Tous les espaces », in the chat and when no entry is reachable): the page's heading and
     tabs in the header, the page in the settings column, no rail of its own
     (`pages/settings/space-layout.tsx`).
@@ -211,8 +211,9 @@ they start with `packages/` or `e2e/`.
   the account menu draws them). No name block under it.
   **The page column** is one rule (`lib/page-column.ts`): the same gutters (`px-gutter`), top
   spacing and bottom room everywhere; `PAGE_COLUMN` (`max-w-page`) for the catalogue, a sheet and
-  the Studio's pages, the settings column (`SETTINGS_PAGE_WIDTH`) inside it for settings and
-  forms, `NARROW_PAGE_COLUMN` (`max-w-md`) for the Instance shell's forms.
+  the Studio's pages, `NARROW_PAGE_COLUMN` (`max-w-md`) for the Instance shell's forms. Settings
+  and forms narrow it from inside: the settings column (`SETTINGS_PAGE_WIDTH`,
+  `components/settings/rail-shell.tsx`) sits within `PAGE_COLUMN`.
 
   The rail's sections are built in `pages/settings/navigation.ts` from what each route lets the
   caller reach, one group per scope. An entry may be split into tabs (`SETTINGS_TABS`,
@@ -222,7 +223,7 @@ they start with `packages/` or `e2e/`.
   (`ShellPageHeading`) and the entry's tabs in its tab row (`HeaderTabBar`, `href` per tab, so links
   activate on click, never on focus), even when only one is left, so the page always names where
   it is. The skeletons read the same table.
-  **Every page publishes its trail** (`usePageBreadcrumb`), on all four levels, and **the header
+  **Every page publishes its trail** (`useBreadcrumb`), on all four levels, and **the header
   names the tab** from it (`useDocumentTitle` in `ShellBreadcrumb`, never a page's own call):
   « Catalogue › Agents › agent-form », « Catalogue › Agents », « Paramètres › Utilisateurs »,
   « Moi ici › Mon accès », « Compte › Sécurité », « Connexion », « Configuration › Modèle IA ».
@@ -239,12 +240,12 @@ they start with `packages/` or `e2e/`.
   Connexions · Configuration. A skill has no Studio page: its rows open the sheet. **One place
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
   Aperçu shows the definition read-only with « Voir le package »), and nothing of a space is
-  editable from the sheet, except « Lancer dans… » and « Ajouter à… ». Links go through
+  editable from the sheet, except « Lancer dans… » and each space's « Activé » switch in « Gérer l'accès… ». Links go through
   `useSheetPath` (`hooks/use-scope.ts`) / `usePackagePagePath` (`hooks/use-sheet-opens.ts`: no
   address, so no link, to a sheet that does not open for the reader), never a hand-built path. The sheet
-  reads the package in the space derived from it (`usePackageReadSpace`: home, else the reader's
-  personal space, else the first holding it, a placement switched off included) and writes in that
-  space unless a deed names another.
+  reads the package in the space derived from it (`usePackageReadSpace`: the space picked on the
+  page, else its home, else the reader's personal space, else the first holding it, a placement
+  switched off included) and writes in that space unless a deed names another.
 - A detail page that draws its title in the header (the agent, run, schedule and integration
   pages of the Work shell, a package's sheet in the Organization shell, through `DetailBar`,
   `components/detail-bar.tsx`) fills three slots the header
@@ -344,8 +345,9 @@ only the open tab's panel.
    package runs in a space the reader sees), the check alone for a reader the dialog is not open
    to, and no footer row otherwise; never a split button nor a space picker. The table's
    « Installer la sélection » is its one deed that names a space: the picker starts empty, the
-   reader's pick is the target, and until then the button is disabled with the reason written
-   beside it (`components/catalogue-bulk-activate.tsx`).
+   reader's pick is the target (the only candidate space when there is no choice to make,
+   `catalogueBulkTarget`, `lib/catalogue-space.ts`), and until then the button is disabled with
+   the reason written beside it (`components/catalogue-bulk-activate.tsx`).
 
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`

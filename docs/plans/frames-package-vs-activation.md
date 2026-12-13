@@ -1,6 +1,6 @@
 # Four frames, the scope in the address, and a package separated from its activation
 
-Status: **implemented** (issue #2652). Read on `main` at `d26c0e6f1`.
+Status: **implemented** (issue #2652).
 
 ## 1. The problem
 
@@ -35,8 +35,8 @@ A package is **one** organization-level object; its **activation** in a space is
 - A fact is **edited** in exactly one place.
 - Elsewhere it is **shown** read-only, with a link to the place where it is edited.
 
-The address says **what is shown**. Storage only keeps **where the buttons lead** (last
-organization, last scope, last space: what `/` and `/o/<org>` open, what a split button offers first).
+The address says **what is shown**. Storage only keeps defaults that show nothing (last
+organization, last scope: what `/` and `/o/<org>` open; last space: §5.3).
 
 ## 3. The four frames
 
@@ -135,9 +135,8 @@ whole organization, and it blocks deletion whatever the space.
   « Tous les espaces » is no longer a mode kept in memory: it is the value `all` of the segment.
   Switching space replaces that segment, the rest of the address does not move.
 - **Studio addresses are built absolute**, never relative to the current route: `studioPath(scope,
-rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's own scope. This
-  issue first said relative. Three facts decided against it: many links to a Studio page are drawn
-  outside the Studio's routes (the Organization frame, a package sheet, the chat, the bell, a
+rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's own scope, for
+  three reasons: many links to a Studio page are drawn outside the Studio's routes (the Organization frame, a package sheet, the chat, the bell, a
   toast), where no Studio route is there to resolve against; a link often names another space than
   the page's (a row of « Tous les espaces » opened in its own space, « Lancer dans… »), which is the
   space segment replaced, not a path below the current one; and the routes are nested `<Routes>`
@@ -155,8 +154,9 @@ rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's ow
 - **Chat: a page of the address's scope, Work frame**, like the Studio:
   `/o/<org>/s/<all|space>/chat[/<conversation>]`. The space filters the conversation list and is
   the origin of a new conversation; under `all` the list holds every conversation. A conversation
-  opened under a space it does not belong to answers not found. The chat keeps no space of its own
-  in state.
+  opened under a space it does not belong to answers not found; one that stops belonging to it
+  while open (a turn acted in other spaces only) follows to `all`, its address replaced
+  (`chatScopeOutcome`, `lib/scope-switch.ts`). The chat keeps no space of its own in state.
 - The list filter stays a query parameter, under `all` only (`/s/all/agents?space=team`,
   `?space=a,b`): it narrows an organization view, it does not enter a space.
 - **Preferences split.** Five pages depend on no organization and live in the Account frame:
@@ -165,7 +165,8 @@ rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's ow
   Action sessions, which belong to no organization, and the MCP clients of every organization).
   Three depend on one and live under `/o/<org>/me/`: my access, apps (one page: how to connect an
   MCP client, the clients the reader authorized here, and, for a holder of `access-grants:read`,
-  every member's; it links to the account's apps), personal models.
+  every member's; it links to the account's apps), personal models. « Mon accès » is reached
+  there only (« Paramètres › Moi ici »): the organization and space switcher no longer carries it.
 - **A single-space resource opened from `all`** (run, schedule, file, notification) **stays under
   `all`, without naming its space** (`/s/all/agents/@a/b/runs/<id>`). The API finds the space that
   holds it; the page takes the space from the loaded resource for its logs and its actions. The
@@ -204,7 +205,9 @@ The route is the only source of `X-Org-Id`, and of `X-Space-Id` wherever the add
 space. Two tabs on two organizations each send their own. Storage keeps the last organization and,
 per account and organization, the last Studio scope (`all` or a space id) and the last single
 space. The remembered scope only picks which address `/o/<org>` opens (the chat or the Studio, in
-that scope); the last single space is what a button that must pick a space offers first.
+that scope). The last single space picks neither what a page shows nor where a button acts: under
+« Tous les espaces » it is the space the run stream listens in, and the one the role preview
+offers first.
 
 Where the address names no space (`all`, the Organization frame), a request that must
 name one names it explicitly, and **what a page shows never depends on a remembered space**:
@@ -220,7 +223,10 @@ name one names it explicitly, and **what a page shows never depends on a remembe
   page acts where it reads whenever the reader may act there;
 - an action runs in the space its button names: the action is handed that space and every request
   it sends names it (`X-Space-Id`), the address staying where it is; nothing holds it for the
-  requests that follow. The split buttons default to the last single space; a new conversation takes the space of its address as its origin.
+  requests that follow. A split button (« Lancer », « Actions ») starts from the space picked on
+  the page, else the space the page reads in (on a package sheet, the package's home), else the
+  reader's personal space; never from the last single space. A new conversation takes the space
+  of its address as its origin.
 
 ### 5.4 Old addresses
 
@@ -279,8 +285,9 @@ is no detail page on the Studio side.
 
 ### 6.4 Integration (Work frame, Studio)
 
-Tabs: Aperçu · Connexions · **Configuration** (authentication, access). Files, versions and
-definition move to the sheet.
+Tabs: Aperçu · Connexions · **Configuration** (authentication, access, and « Outils », the
+review of its tools, for an integration whose tools are reviewed). Files, versions and definition
+move to the sheet.
 
 ### 6.5 Studio sidebar
 
@@ -299,8 +306,9 @@ left. Filters in the address survive; the scroll position does not.
   the steps that follow configure that organization and name it:
   `/o/<org>/onboarding/{plan,model,members,done}`, Organization addresses drawn in the Organization
   shell, the steps as its rail's group.
-- **The catalogue names no space.** Its « Ajouter » is a split button with a choice of space, the
-  same control as « Lancer dans… », defaulting to the last single space.
+- **The catalogue names no space.** It has no « Ajouter » split button: a card offers « Gérer
+  l'accès… », where the reader says which spaces get the package. Activating a selection in bulk
+  starts with no space chosen, and picks the only candidate space when there is no choice to make.
 - **Not found.** Said in the shell of the address's level: an unknown page inside an organization
   the reader can open answers it in the Organization or Work shell, an unknown `/account/…` in the
   Account shell, any other address in the Instance shell, which also says it for an address whose

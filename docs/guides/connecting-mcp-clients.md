@@ -176,7 +176,7 @@ What happens under the hood:
 > organizations, nor the connections of integrations the space does not run.
 > Use the organization's URL for work across spaces or on the organization. The URL needs no other setup, and any
 > client can use it, a header-less one (a claude.ai connector) included.
-> The Settings › Here › Apps page builds both URLs ("Connection scope"). The MCP endpoint
+> The Settings › Me here › Apps page builds both URLs ("Connection scope"). The MCP endpoint
 > reads no `X-Space-Id`: a request carrying one is a `400` naming the URL form.
 > An API key is always pinned to its own space, and a URL naming another one is
 > a `403`.
