@@ -50,7 +50,7 @@ const DEEDS = ["agents:read", "agents:write", "agents:run", "runs:delete", "runs
 
 /** The working space (Atelier, hidden across spaces) and two others. */
 const SPACES = [
-  testSpace("spc_a", ["agents:read", "agents:run"]),
+  testSpace("spc_a", ["agents:read", "agents:run", "spaces:read"]),
   testSpace("spc_b", [...DEEDS, "schedules:write", "persistence:read", "persistence:delete"]),
   testSpace("spc_c", [...DEEDS, "persistence:read", "persistence:delete"]),
 ];
@@ -210,6 +210,22 @@ const probe = (
     },
     { picked },
   );
+
+/** The agent menu's first group: `group:entry ids`. */
+function FirstGroupProbe() {
+  const { sections } = useAgentActions(PACKAGE_ID);
+  const first = sections?.[0];
+  return <p>{first ? `${first.group}:${first.entries.map((e) => e.id).join(",")}` : "none"}</p>;
+}
+
+describe("« Voir le package » (the agent menu)", () => {
+  it("heads the menu, as on the skill's and the integration's pages", () => {
+    const html = renderIn(false, <FirstGroupProbe />, (qc) =>
+      qc.setQueryData(detailKey("spc_a"), reporter()),
+    );
+    expect(html).toContain("<p>build:view-package</p>");
+  });
+});
 
 describe("the agent's deeds across spaces", () => {
   it("act in the page's space, greyed where it does not grant them", () => {

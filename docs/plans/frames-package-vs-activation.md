@@ -275,7 +275,8 @@ level.
 
 Aperçu shows the definition read-only, with « Voir le package ».
 
-Actions: run with options, schedule, activate or deactivate here, clear runs, clear memory.
+Actions: « Voir le package », then run with options, schedule, activate or deactivate here, clear
+runs, clear memory. Every package's Studio page opens its menu with « Voir le package ».
 
 ### 6.3 Skill (Work frame, Studio)
 
@@ -301,7 +302,8 @@ it, so it stays on the sheet (« Utilisé par »). Files, versions and access st
 
 Tabs: Aperçu · Connexions · **Configuration** (authentication, access, and « Outils », the
 review of its tools, for an integration whose tools are reviewed). Files, versions and definition
-move to the sheet.
+move to the sheet. The header's one deed adds a connection where the integration is active, else
+switches it on; its Actions menu holds « Voir le package ».
 
 ### 6.5 Studio sidebar
 

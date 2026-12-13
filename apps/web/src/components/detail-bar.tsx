@@ -261,8 +261,13 @@ export function DetailBarSkeleton({
         <ShellHeaderActions>
           {typeof actions === "number" ? (
             <div className="flex flex-wrap items-center gap-2">
+              {/* The last control is « Actions », split with the page space picker when `split`. */}
               {Array.from({ length: actions }, (_, i) => (
-                <Skeleton key={i} className="h-8 w-28" />
+                <DeedSkeleton
+                  key={i}
+                  className="w-28"
+                  split={spanning && split && i === actions - 1}
+                />
               ))}
             </div>
           ) : (

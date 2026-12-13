@@ -188,8 +188,8 @@ export function DetailPageSkeleton({
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
   split?: boolean;
-  /** Whether the page draws an action at the bar's end (`DetailBarSkeleton`). */
-  actions?: boolean;
+  /** Whether the page draws an action at the bar's end, or how many (`DetailBarSkeleton`). */
+  actions?: boolean | number;
   /** Whether that line opens with a package's id (`DetailBarSkeleton`). */
   packageId?: boolean;
   /** Whether the page draws other meta on that line (`DetailBarSkeleton`). */
@@ -360,6 +360,12 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
 }
 
 const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 3, skill: 1 };
+/**
+ * The controls at a package page's bar end: an agent's « Lancer » and an integration's one deed in
+ * the space, then the « Actions » every type has. An integration's menu only leads to the sheet,
+ * so it is never split with the page space picker.
+ */
+const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integration: 2, skill: 1 };
 
 /**
  * A package's page while its detail loads (and its route's fallback): its
@@ -388,7 +394,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       packageId
       spaces
       meta={false}
-      split
+      actions={PACKAGE_HEADER_CONTROLS[type]}
+      split={type !== "integration"}
       panel={
         tab === CONFIGURATION_TAB ? (
           <RailPanelBlocks />

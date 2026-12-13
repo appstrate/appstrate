@@ -49,6 +49,7 @@ import { ConnectionRequestInvites } from "../components/integration-detail/conne
 import { ConnectionRequestsSection } from "../components/integration-detail/connection-requests-section";
 import { DefaultConnectionLine } from "../components/integration-detail/default-connection-section";
 import { IntegrationActivateButton } from "../components/integration-detail/integration-activate-button";
+import { IntegrationActions } from "../components/integration-detail/integration-actions";
 import { AddConnectionAction } from "../components/integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../components/integration-connect/use-integration-add-connection";
 import { usePermissions } from "../hooks/use-permissions";
@@ -412,12 +413,14 @@ export function IntegrationDetailPage() {
         actions={
           <>
             {/* One deed: add a connection where the integration is active, else switch it on. What
-                the integration IS (versions, export, deletion) is acted on from its sheet. */}
+                the integration IS (versions, export, deletion) is acted on from its sheet, which
+                the Actions menu leads to. */}
             {addsConnections ? (
               <AddConnectionAction flow={addConnection.flow} appearance="header" />
             ) : (
               <IntegrationActivateButton packageId={packageId} activeHere={active} />
             )}
+            <IntegrationActions packageId={packageId} />
           </>
         }
       />

@@ -24,6 +24,7 @@ import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
 import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
+import { useViewPackageEntry } from "./use-view-package-entry";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
@@ -44,9 +45,10 @@ const CLEAR_RUNS = ["runs:delete", "runs:read-all"] as const;
 const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
 /**
- * The agent Studio page's Actions menu and the dialogs its deeds open: what the agent does in a
- * space (run with options, schedule, activate or deactivate, clear its runs or memory; spec §6.2).
- * What it IS — its versions, export, fork, deletion — is acted on from its sheet. With a space
+ * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
+ * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
+ * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
+ * its sheet. With a space
  * selected every deed acts there; in « Tous les espaces » in the page's space: run and schedule
  * dialogs read and write there; « Activer » / « Désactiver » act in the space the page reads the
  * agent in, whose placement they switch. The menu is available once the agent detail has loaded.
@@ -57,6 +59,7 @@ export function useAgentActions(packageId: string) {
   const { can } = usePermissions();
   const spaceLabelOf = useSpaceLabelOf();
   const { data: detail } = usePackageDetail("agent", packageId);
+  const viewPackage = useViewPackageEntry(packageId);
   const spaceIds = detail?.space_ids ?? NO_SPACES;
   const deleteRuns = useDeleteAgentRuns(packageId);
   const deleteAllMemories = useDeleteAgentMemories(packageId);
@@ -151,6 +154,7 @@ export function useAgentActions(packageId: string) {
     clearMemories,
   } satisfies Record<string, SpaceDeed>;
   const entries: PackageMenuEntry[] = [
+    viewPackage,
     {
       id: "run-options",
       group: "execution",
