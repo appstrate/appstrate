@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { LibraryBig, Menu, PanelLeft, Settings, X, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -24,13 +24,7 @@ import { useSpansSpaces } from "@/hooks/use-spans-spaces";
 import { keepsDrawerOpen } from "@/lib/drawer-navigation";
 import { KEYBOARD_VIEWPORT_CLASS } from "@appstrate/ui/use-keyboard-viewport";
 import { cn } from "@appstrate/ui/cn";
-import { PanelResizeHandle } from "@/components/panel-resize";
-import {
-  SIDEBAR_WIDTH,
-  clampSidebarWidth,
-  sidebarMaxWidth,
-  useSidebarWidthStore,
-} from "@/stores/sidebar-store";
+import { ShellBarResizeHandle } from "@/components/shell-bar-resize-handle";
 import {
   Sidebar,
   SidebarContent,
@@ -165,50 +159,16 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
   );
 }
 
-function subscribeToResize(onChange: () => void) {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
-}
-
-const readWindowWidth = () => window.innerWidth;
-
-/** The window's width, live. */
-function useWindowWidth(): number {
-  // Also the server snapshot: the shell's tests render it to a string.
-  return useSyncExternalStore(subscribeToResize, readWindowWidth, readWindowWidth);
-}
-
 /**
- * The sidebar's edge, dragged to widen or narrow it on desktop, in both products: conversation
- * titles and space names are worth the room. Remembered per browser; double-click resets it. A
- * phone's drawer is the whole screen and a collapsed sidebar is off screen: neither has an edge to
- * drag, nor does a touch screen (the handle shows under a fine pointer only). It straddles the
- * border.
+ * The sidebar's edge (`ShellBarResizeHandle`), in both products: conversation titles and space
+ * names are worth the room. A phone's drawer is the whole screen and a collapsed sidebar is off
+ * screen: neither has an edge to drag. The collapse is the header's `SidebarTrigger` (and ⌘B), never
+ * this edge, so the two controls never compete for it.
  */
 function SidebarResizeHandle() {
-  const { t } = useTranslation();
   const { isMobile, state } = useSidebar();
-  const width = useSidebarWidthStore((store) => store.width);
-  const setLive = useSidebarWidthStore((store) => store.setLive);
-  const commit = useSidebarWidthStore((store) => store.commit);
-  const setDragging = useSidebarWidthStore((store) => store.setDragging);
-  const max = sidebarMaxWidth(useWindowWidth());
   if (isMobile || state === "collapsed") return null;
-  return (
-    <PanelResizeHandle
-      edge="right"
-      controls={APP_SIDEBAR_ID}
-      label={t("nav.resizeSidebar")}
-      width={Math.min(width ?? SIDEBAR_WIDTH.default, max)}
-      min={SIDEBAR_WIDTH.min}
-      max={max}
-      clamp={(next) => clampSidebarWidth(next, max)}
-      onLive={setLive}
-      onCommit={commit}
-      onDraggingChange={setDragging}
-      className="desktop-pointer:block -right-0.5 hidden"
-    />
-  );
+  return <ShellBarResizeHandle controls={APP_SIDEBAR_ID} />;
 }
 
 /**

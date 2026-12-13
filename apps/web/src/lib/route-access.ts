@@ -98,12 +98,18 @@ export function settingsScopeFromPath(pathname: string): SettingsScope | undefin
   }
 }
 
-/** A scope's index itself, not one of its pages: on a phone, the list of sections. */
-export function isSettingsIndex(pathname: string): boolean {
+/**
+ * A rail shell's index itself, not one of its pages: on a phone, the rail's list is its page. A
+ * settings scope's index (the organization's, « Moi ici », the account's) or the catalogue's.
+ */
+export function isSectionListIndex(pathname: string): boolean {
   const address = readAddress(pathname);
   if (address.level === "account") return address.rest === "";
   // A space's index is no list: its sections are the Studio sidebar's group.
-  return address.level === "organization" && (address.rest === "settings" || address.rest === "me");
+  return (
+    address.level === "organization" &&
+    (address.rest === "settings" || address.rest === "me" || address.rest === "catalogue")
+  );
 }
 
 /**

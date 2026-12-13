@@ -8,7 +8,6 @@
  * chat too: a chat turn runs agents.
  */
 
-import type { CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { cn } from "@appstrate/ui/cn";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -25,7 +24,7 @@ import { useAddress } from "../hooks/use-scope";
 import { isChatAddress } from "../lib/addresses";
 import { PAGE_COLUMN } from "../lib/page-column";
 import {
-  sidebarWidthCss,
+  sidebarWidthStyle,
   useChatSidebarStore,
   useSidebarStore,
   useSidebarWidthStore,
@@ -43,8 +42,8 @@ export function WorkShell() {
   // chat's navigation, the only one the reader has.
   const navProduct = product === "chat" || (home.kind === "chat" && !studio) ? "chat" : "studio";
   const sidebar = navProduct === "chat" ? chatSidebar : studioSidebar;
-  // The sidebar is resizable on desktop in both products (`SidebarResizeHandle`); a phone's drawer
-  // sets its own width over this one.
+  // The sidebar is resizable on desktop in both products (`SidebarResizeHandle`), at the width the
+  // Account and Organization rails share (`RailLayout`); a phone's drawer sets its own over this one.
   const sidebarWidth = useSidebarWidthStore((state) => state.width);
   const resizing = useSidebarWidthStore((state) => state.dragging);
   useWorkScope();
@@ -56,7 +55,7 @@ export function WorkShell() {
       <SidebarProvider
         open={sidebar.open}
         onOpenChange={sidebar.setOpen}
-        style={{ "--sidebar-width": sidebarWidthCss(sidebarWidth) } as CSSProperties}
+        style={sidebarWidthStyle(sidebarWidth)}
         className={cn(
           product === "chat" && `relative min-h-0 overflow-hidden ${KEYBOARD_VIEWPORT_CLASS}`,
           // While dragged, the sidebar's gap and frame (both `[data-side] > div`) follow the

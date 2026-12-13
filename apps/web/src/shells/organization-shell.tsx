@@ -8,6 +8,10 @@
  * organization: « Retour » to the last Work address the reader left here, its tile and name, then
  * the groups the address picks — the catalogue's kinds, the onboarding's steps, or the settings
  * then « Moi ici ». Its header is the shared `ShellHeader`.
+ *
+ * Below `md` the rail is a page, one rule for the settings and the catalogue: the index
+ * (`/o/<org>/settings`, `/o/<org>/me`, `/o/<org>/catalogue`) shows the rail's groups as its page,
+ * and a page under it leads back to that list from the header's way back.
  */
 import { useStore } from "zustand";
 import { useLocation } from "react-router-dom";
@@ -28,10 +32,10 @@ import {
   catalogueViewOf,
   CATALOGUE_KINDS,
 } from "../lib/catalogue-link";
-import { orgHomePath, readAddress } from "../lib/addresses";
+import { orgHomePath, orgPath, readAddress } from "../lib/addresses";
 import { orgTile } from "../lib/identity-tile-props";
 import {
-  isSettingsIndex,
+  isSectionListIndex,
   isUnder,
   organizationLayoutOf,
   settingsScopeFromPath,
@@ -120,21 +124,36 @@ export function OrganizationShell() {
   const { currentOrg } = useOrg();
   const slug = useOrgSlug();
   const orgId = useCurrentOrgId();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const returnTo = useStore(
     scopeMemoryStore,
     (s) => (orgId ? s.workReturn[orgId] : undefined) ?? (slug ? orgHomePath(slug) : "/"),
   );
-  const layout = organizationLayoutOf(restOf(pathname));
+  const rest = restOf(pathname);
+  const layout = organizationLayoutOf(rest);
   const scopes = layout === "settings" ? SCOPES : NO_SCOPES;
   const sections = useSettingsSections(scopes);
   const ready = useRailReady(scopes);
   const activeItem = activeSettingsItem(sections, pathname);
   const address = useSettingsAddress();
-  // A scope's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
-  const showsList = useSectionListIsPage() && layout === "settings" && isSettingsIndex(pathname);
+  const canReach = useCanReach();
+  // An index on a phone: the rail's groups are the page (`SettingsIndexRedirect` stays put; the
+  // catalogue's index is not followed to its first kind). A catalogue the reader is refused draws
+  // its gate's refusal instead, as from `md` up.
+  const showsList =
+    useSectionListIsPage() &&
+    isSectionListIndex(pathname) &&
+    (layout !== "catalogue" || !ready || canReach("/o/:org/catalogue"));
   const scope = layout === "settings" ? settingsScopeFromPath(pathname) : null;
-  const listTitle = t("nav.settings");
+  const listTitle = layout === "catalogue" ? t("nav.catalogue") : t("nav.settings");
+  // Below `md`: a settings page leads back to its scope's list of sections, a kind's list to the
+  // catalogue's list (the view and the filters riding along, as the list's links carry them);
+  // anything else (a list itself, a sheet, a step) out of the shell, to Work.
+  const listIndex = scope
+    ? address.index(scope)
+    : slug && rest.startsWith("catalogue/")
+      ? `${orgPath(slug, "catalogue")}${search}`
+      : null;
   const groups = (asList: boolean) => (
     <RailGroups
       scopes={scopes}
@@ -162,12 +181,10 @@ export function OrganizationShell() {
       }}
       returnTo={returnTo}
       rail={groups(false)}
-      // Below `md`: a settings page leads back to its scope's list of sections; anything else
-      // (the list itself, the catalogue, a sheet, a step) out of the shell, to Work.
       back={
-        scope && !showsList
+        listIndex && !showsList
           ? {
-              to: address.index(scope),
+              to: listIndex,
               label: t("settings:unifiedSettings.backTo", { title: listTitle }),
             }
           : { to: returnTo, label: t("btn.back") }

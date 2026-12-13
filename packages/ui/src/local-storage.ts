@@ -25,6 +25,7 @@ export const LOCAL_STORAGE_KEYS = {
   theme: { zone: "web", key: "theme" },
   sidebar: { zone: "web", key: "sidebar" },
   chatSidebar: { zone: "web", key: "chatSidebar" },
+  /** One width for every shell's bar: the Work sidebar and the Account and Organization rails. */
   sidebarWidth: { zone: "web", key: "sidebarWidth" },
   lastOrg: { zone: "web", key: "lastOrg" },
   /** Per account and organization: the last Studio scope, `all` or a space id. */

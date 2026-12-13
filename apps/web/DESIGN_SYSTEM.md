@@ -89,6 +89,17 @@ they start with `packages/` or `e2e/`.
   `WorkHeader` (`components/app-shell.tsx`) passes it the opener. **`AppSidebar`** is the Work
   shell's one sidebar for both products (it picks Studio's or the chat's navigation). Never copy a
   shell or the header: a page publishes its trail and fills the slots.
+- **Shell bars: one width, resizable.** The Work shell's sidebar and the Account and Organization
+  shells' rail are always the same width: both read `--sidebar-width`, which each shell sets on its
+  root with `sidebarWidthStyle(width)` (`stores/sidebar-store.ts`). The default is
+  `SIDEBAR_WIDTH_PX` (256 px, `@appstrate/ui/components/sidebar`), capped on narrow windows
+  (`min(w, max(256px, 30vw))`). From `md` up, under a fine pointer, the bar's right edge is
+  `ShellBarResizeHandle`: drag it (200–360 px), use ←/→ (16 px a step) or Home/End, or double-click
+  to go back to the default. One width is stored per browser for every shell
+  (`LOCAL_STORAGE_KEYS.sidebarWidth`) and read on the first paint. Below `md` nothing changes: the
+  sidebar is a full-screen sheet and the rail is not drawn. A collapsed sidebar has no handle;
+  collapsing is the header's trigger (⌘B), never the edge. Never give a bar a width of its own
+  (`w-56`, `16rem`): read `--sidebar-width`.
 - The sidebar head is the organisation and workspace switcher
   (`components/org-switcher.tsx`: organisations left, the workspaces of the one
   being explored right; a pick always ends on a workspace). The invitations
@@ -186,7 +197,8 @@ they start with `packages/` or `e2e/`.
     space, three layouts on one rail, the address picking one (`organizationLayoutOf`,
     `lib/route-access.ts`); the routes do not know. The **catalogue** (`/o/<org>/catalogue/…`,
     `/o/<org>/packages/…`): the catalogue's kinds with their counts, nothing of the settings; the
-    catalogue and a sheet take the page's width. The **onboarding** (`/o/<org>/onboarding/<step>`):
+    catalogue and a sheet take the page's width. Its index lands on the first kind from `md` up;
+    on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
     its steps as the rail's group. The **settings** (`/o/<org>/settings/…`, `/o/<org>/me/…`): the
     organization's settings, then « Moi ici »; a page reads as a column. « Moi ici » ›
     « Applications » (`/o/<org>/me/apps`) is one page for what the reader connected to this
@@ -1098,11 +1110,8 @@ surface that picks a model uses this component.
 The chat is `@appstrate/module-chat` (UI in `packages/module-chat/src/ui/`, built
 on assistant-ui). Its lightweight `@appstrate/module-chat/conversation-skeleton`
 is shared by the route fallback and the history wait. The chat sits inside the
-shared shell (its list: `modules/chat/chat-sidebar.tsx`). On desktop the shell's sidebar, the
-chat's and Studio's alike, resizes from 224 to 480 px, capped at 30% of the window and never below
-16rem, starts at 16rem (256 px) and keeps one width per browser for both products
-(`appstrate-sidebar-width`); the handle shows only under a fine pointer (a phone, a touch screen
-and a collapsed sidebar have no handle). The list's date groups fold from their heading, a button with
+shared shell (its list: `modules/chat/chat-sidebar.tsx`). Its sidebar's width and resizing are
+the shell bars' rule (§2, « Shell bars: one width, resizable »). The list's date groups fold from their heading, a button with
 `aria-expanded` whose chevron turns when folded and which fills on hover under a fine pointer; its
 text is 14 px on touch and 11 px under a fine pointer. A folded group holding the open
 conversation still shows that one row under its heading, the others hidden (as Slack does); folded groups are remembered per browser (`appstrate-chat-collapsed-groups`). Search results are
@@ -1253,10 +1262,14 @@ wraps under the title as a whole), a page's primary deed and its « Actions »
 trigger shrink to their icon below `sm` (the trigger's is « … », drawn beside its
 label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
 as the accessible name) so the title row stays one line, the sidebar becomes a
-sheet, and below `md` a rail shell's rail is not drawn: the one header stays, its leading
-« Retour » (`data-testid="shell-back"`) leading from a settings page back to the scope's index,
-which shows the list of sections, and from the index (or the catalogue, whose kinds are the
-page's own chips) back to Work. No page draws a phone bar of its own.
+sheet, and below `md` a rail shell's rail is not drawn, one rule for the settings and the
+catalogue: an index (`/o/<org>/settings`, `/o/<org>/me`, `/account`, `/o/<org>/catalogue`;
+`isSectionListIndex`) stays put and shows the rail's groups as its page (`SectionListPage`: the
+list of sections, the catalogue's kinds with their counts), and the one header's leading
+« Retour » (`data-testid="shell-back"`) leads from a page under it back to that list (« Retour à
+Paramètres », « Retour à Catalogue », a kind's view and filters riding along as the list's links
+carry them), and from a list, a package's sheet or an onboarding step back to Work. No page draws
+a phone bar or a row of kind chips of its own.
 Below `md` a page's title block takes the header's full width and its controls go to a row of
 their own under it, from its start and wrapping (`ShellHeader`); from `md` up they stand at the
 title's row end.

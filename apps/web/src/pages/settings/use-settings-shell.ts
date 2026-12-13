@@ -17,11 +17,12 @@ export function useSectionListIsPage(): boolean {
 
 /**
  * Whether the rail's entries wait on the caller's permissions: the Account shell's entries are
- * open to the signed-in person, so nothing there waits.
+ * open to the signed-in person, so nothing there waits. A rail with no settings scope (the
+ * catalogue's kinds) waits like the organization's.
  */
 export function useRailReady(scopes: readonly SettingsScope[]): boolean {
   const { ready } = usePermissions();
-  return ready || scopes.every((scope) => scope === "account");
+  return ready || (scopes.length > 0 && scopes.every((scope) => scope === "account"));
 }
 
 /** The scope the addresses of this page are filled with, and a scope's index in it. */

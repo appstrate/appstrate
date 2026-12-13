@@ -3,6 +3,8 @@
 // The Organization shell draws three layouts, picked by the address: the catalogue's (its kinds),
 // the onboarding's (its steps) and the settings' (the organization's, then « Moi ici »). Every
 // rail opens on « Retour », the organization's tile and its name, in a row as tall as the header.
+// Below `md` (these renders: no media query matches) the rail is a page: an index, the settings'
+// or the catalogue's, shows its groups as the page, and a page under it leads back to that list.
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -18,26 +20,34 @@ const { OrganizationShell } = await import("../organization-shell.tsx");
 const { memberSpaceClient } = await import("../../test/space-context.ts");
 const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const { scopeMemoryStore } = await import("../../stores/scope-memory-store.ts");
+const { QueryClient } = await import("@tanstack/react-query");
 await i18nReady;
 
 const t = i18n.getFixedT("fr");
 
-function shellAt(path: string) {
+// An owner's grants: every entry of both layouts is reachable.
+const OWNER = ["spaces:read", "org:read", "members:read", "models:read"];
+
+function shellAt(path: string, permissions: string[] = OWNER) {
   const qc = memberSpaceClient([]);
-  // An owner's grants: every entry of both layouts is reachable.
   qc.setQueryData(
     ["orgs"],
-    [
-      {
-        id: "org_1",
-        name: "Acme",
-        slug: "acme",
-        role: "owner",
-        permissions: ["spaces:read", "org:read", "members:read", "models:read"],
-      },
-    ],
+    [{ id: "org_1", name: "Acme", slug: "acme", role: "owner", permissions }],
   );
   return renderAtAddress(<OrganizationShell />, { path, queryClient: qc });
+}
+
+/** The page column, after the rail and the header. */
+const page = (html: string) => html.slice(html.indexOf("<main"));
+
+/** The header's way back below `md`: where it leads and what it says. */
+function phoneBack(html: string): { href?: string; label?: string } {
+  const at = html.indexOf('data-testid="shell-back"');
+  const tag = html.slice(html.lastIndexOf("<a ", at), html.indexOf(">", at));
+  return {
+    href: /href="([^"]*)"/.exec(tag)?.[1],
+    label: /aria-label="([^"]*)"/.exec(tag)?.[1],
+  };
 }
 
 const rail = (html: string) => html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
@@ -101,5 +111,55 @@ describe("the Organization shell", () => {
   it("leads « Retour » to the Work address last left here, else to the organization's home", () => {
     expect(backHref(shellReturningTo("/o/acme/s/spc_1/agents"))).toBe("/o/acme/s/spc_1/agents");
     expect(backHref(shellReturningTo(undefined))).toBe("/o/acme");
+  });
+
+  it("shows the catalogue's kinds as the page on its index, the view riding along their links", () => {
+    const html = shellAt("/o/acme/catalogue?view=spaces");
+    expect(page(html)).toContain(`>${t("common:nav.catalogue")}<`);
+    for (const kind of ["agent", "skill", "integration"]) {
+      expect(page(html)).toContain(`href="/o/acme/catalogue/${kind}?view=spaces"`);
+    }
+    // The list leads out of the shell, as a settings scope's list does.
+    expect(phoneBack(html)).toEqual({ href: "/o/acme", label: t("common:btn.back") });
+  });
+
+  it("shows the settings' sections as the page on a scope's index, and only there", () => {
+    expect(page(shellAt("/o/acme/settings"))).toContain('href="/o/acme/settings/general"');
+    expect(page(shellAt("/o/acme/catalogue/agent"))).not.toContain(
+      'href="/o/acme/catalogue/skill"',
+    );
+  });
+
+  it("draws the gate's refusal, not an empty list, on the index of a catalogue the reader is refused", () => {
+    const listPage = 'class="-mx-3 -mt-3 flex flex-col"';
+    expect(page(shellAt("/o/acme/catalogue"))).toContain(listPage);
+    // The page is the route's, whose gate says why.
+    expect(page(shellAt("/o/acme/catalogue", ["org:read"]))).not.toContain(listPage);
+  });
+
+  it("leads a kind's list back to the catalogue's list, with its view and filters", () => {
+    const back = phoneBack(shellAt("/o/acme/catalogue/agent?view=spaces&state=active"));
+    expect(back.href).toBe("/o/acme/catalogue?view=spaces&amp;state=active");
+    expect(back.label).toBe(
+      t("settings:unifiedSettings.backTo", { title: t("common:nav.catalogue") }),
+    );
+  });
+
+  it("leads a settings page back to its scope's list, and a sheet out of the shell", () => {
+    expect(phoneBack(shellAt("/o/acme/settings/general")).href).toBe("/o/acme/settings");
+    expect(phoneBack(shellAt("/o/acme/me/access")).href).toBe("/o/acme/me");
+    expect(phoneBack(shellAt("/o/acme/packages/@acme/notes")).href).toBe("/o/acme");
+  });
+
+  it("holds the catalogue's rows in place, on its rail and its phone list, until the permissions land", () => {
+    const qc = new QueryClient();
+    const html = renderAtAddress(<OrganizationShell />, {
+      path: "/o/acme/catalogue",
+      queryClient: qc,
+    });
+    const rows = (part: string, height: string) =>
+      part.split(`flex items-center gap-2 px-2 ${height}`).length - 1;
+    expect(rows(rail(html), "h-8")).toBe(3);
+    expect(rows(page(html), "h-11")).toBe(3);
   });
 });

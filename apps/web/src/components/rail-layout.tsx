@@ -8,6 +8,9 @@
  * (to a scope's list of sections, or out of the shell), and a scope's index shows the list of
  * sections as its page (`pages/settings/layout.tsx`).
  *
+ * The rail is as wide as the Work sidebar and resizable with it, from `md` up (`ShellBarResizeHandle`):
+ * one width for every shell, set here as the Work shell sets it.
+ *
  * Eager, unlike the shells themselves: their skeletons are drawn with it, so a shell's first paint
  * is its own structure.
  */
@@ -22,7 +25,9 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { IdentityTileProps } from "../lib/identity-tile-props";
 import { PAGE_COLUMN } from "../lib/page-column";
 import { AppVersion } from "./app-version";
+import { useSidebarWidthStore, sidebarWidthStyle } from "../stores/sidebar-store";
 import { RAIL_CLASS, RAIL_TOP_ROW_CLASS } from "./settings/rail-shell";
+import { ShellBarResizeHandle } from "./shell-bar-resize-handle";
 import { ShellFrameProvider } from "./shell-header-slots";
 import { ShellHeader } from "./shell-header";
 import { ViewAsBanner } from "./view-as-banner";
@@ -77,6 +82,9 @@ function RailHeader({
   );
 }
 
+/** The rail's frame, which its resize handle controls. */
+const RAIL_ID = "shell-rail";
+
 /** Where the header's way back leads below `md`, and what it says. */
 export interface RailBack {
   to: string;
@@ -117,15 +125,20 @@ export function RailLayout({
   /** The page column's content. */
   children: ReactNode;
 }) {
+  const railWidth = useSidebarWidthStore((state) => state.width);
   return (
     <ShellFrameProvider>
-      <div className="bg-canvas flex h-svh w-full">
-        <aside className={RAIL_CLASS}>
-          <RailHeader returnTo={returnTo} identity={identity} />
-          {rail}
-          <div className="px-4 py-3">
-            <AppVersion />
+      <div className="bg-canvas flex h-svh w-full" style={sidebarWidthStyle(railWidth)}>
+        <aside id={RAIL_ID} className={RAIL_CLASS}>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <RailHeader returnTo={returnTo} identity={identity} />
+            {rail}
+            <div className="px-4 py-3">
+              <AppVersion />
+            </div>
           </div>
+          {/* After the scroll column so the separator is not the rail's first tab stop. */}
+          <ShellBarResizeHandle controls={RAIL_ID} />
         </aside>
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <ShellHeader leading={back && <PhoneBack {...back} />} />

@@ -11,7 +11,7 @@ import { describe, expect, it } from "bun:test";
 import {
   acceptsScope,
   bypassesOrgGate,
-  isSettingsIndex,
+  isSectionListIndex,
   ROUTE_ACCESS,
   routeVerdict,
   settingsScopeFromPath,
@@ -109,12 +109,15 @@ describe("settings scopes", () => {
     expect(settingsScopeFromPath("/o/acme/s/all/agents")).toBeUndefined();
   });
 
-  it("tells a scope's index from its pages", () => {
-    expect(isSettingsIndex("/account")).toBe(true);
-    expect(isSettingsIndex("/o/acme/settings")).toBe(true);
-    expect(isSettingsIndex("/o/acme/me")).toBe(true);
-    expect(isSettingsIndex("/o/acme/s/spc_1/settings")).toBe(false);
-    expect(isSettingsIndex("/o/acme/settings/general")).toBe(false);
+  it("tells a rail shell's index, whose phone page is the list, from its pages", () => {
+    expect(isSectionListIndex("/account")).toBe(true);
+    expect(isSectionListIndex("/o/acme/settings")).toBe(true);
+    expect(isSectionListIndex("/o/acme/me")).toBe(true);
+    expect(isSectionListIndex("/o/acme/catalogue")).toBe(true);
+    expect(isSectionListIndex("/o/acme/s/spc_1/settings")).toBe(false);
+    expect(isSectionListIndex("/o/acme/settings/general")).toBe(false);
+    expect(isSectionListIndex("/o/acme/catalogue/agent")).toBe(false);
+    expect(isSectionListIndex("/o/acme/packages/@acme/notes")).toBe(false);
   });
 });
 

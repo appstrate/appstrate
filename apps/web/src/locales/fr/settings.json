@@ -1381,7 +1381,6 @@
   "catalogue.activateSelection_one": "Installer la sélection ({{count}})",
   "catalogue.activateSelection_other": "Installer la sélection ({{count}})",
   "catalogue.activateSelectionPickSpace": "Choisissez l'espace où l'installer",
-  "catalogue.kinds": "Types d'éléments",
   "packages.type.agents": "Agents",
   "catalogue.identifier": "Identifiant",
   "catalogue.activeSomewhere": "Activé dans au moins un espace",

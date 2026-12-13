@@ -19,7 +19,11 @@ import { catalogueTrail } from "../lib/catalogue-trail";
 import { useOrgSlug } from "../hooks/use-scope";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 
-/** `/o/<org>/catalogue` lands on the first kind, on Découvrir unless the query says otherwise; query and entry state ride along. */
+/**
+ * `/o/<org>/catalogue` lands on the first kind from `md` up, on Découvrir unless the query says
+ * otherwise; query and entry state ride along. On a phone the index stays: the shell draws the
+ * kinds as its page (`OrganizationShell`), as a settings scope's index draws its sections.
+ */
 export function CatalogueIndexRedirect() {
   const org = useOrgSlug();
   const { search, hash, state } = useLocation();

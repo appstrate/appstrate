@@ -112,19 +112,27 @@ describe("loading skeletons", () => {
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
   });
 
-  it("draws the catalogue's phone row of kind chips, one per kind", () => {
+  it("draws no kind chips on the catalogue's page: on a phone the kinds are the index's list", () => {
     const html = render(<CataloguePageSkeleton />, { initialEntries: ["/o/acme/catalogue/agent"] });
-    expect(html).toMatch(/class="[^"]*md:hidden" data-testid="catalogue-kind-chips-skeleton"/);
-    expect(count(html, "h-8 w-24 rounded-full")).toBe(CATALOGUE_KINDS.length);
+    expect(html).not.toContain("rounded-full");
+    expect(html).not.toContain("md:hidden");
   });
 
-  it("draws the shell's phone list of sections only on a scope's index", () => {
+  it("draws the shell's phone list only on an index, the settings' and the catalogue's", () => {
     const at = (path: string) => ({ initialEntries: [path] });
     const sectionList = /<div class="-mx-3 -mt-3 flex flex-col md:hidden"/;
-    // The catalogue: its kinds are the rail's group, no section list.
-    const catalogue = render(<OrganizationShellSkeleton />, at("/o/acme/catalogue/agent"));
-    expect(catalogue).not.toMatch(sectionList);
-    expect(catalogue).toContain("<aside");
+    // A kind's list and a sheet: their kinds are the rail's group, the page alone on a phone.
+    for (const path of ["/o/acme/catalogue/agent", "/o/acme/packages/@acme/notes"]) {
+      const html = render(<OrganizationShellSkeleton />, at(path));
+      expect(html, path).not.toMatch(sectionList);
+      expect(html, path).toContain("<aside");
+    }
+    // The catalogue's index: its kinds as the list's rows on a phone, a kind's page from `md` up.
+    const catalogue = render(<OrganizationShellSkeleton />, at("/o/acme/catalogue"));
+    expect(catalogue).toMatch(sectionList);
+    // One touch-sized row per kind in the list, the rail's own rows beside it.
+    expect(count(catalogue, "flex items-center gap-2 px-2 h-11")).toBe(CATALOGUE_KINDS.length);
+    expect(catalogue).toMatch(/<div class="max-md:hidden[ "]/);
     // A settings scope's index: the list's touch-sized rows on a phone, the page from `md` up.
     const index = render(<OrganizationShellSkeleton />, at("/o/acme/settings"));
     expect(index).toMatch(sectionList);

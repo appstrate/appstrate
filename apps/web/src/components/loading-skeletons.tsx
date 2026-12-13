@@ -41,7 +41,7 @@ import { catalogueTrail } from "../lib/catalogue-trail";
 import { onboardingSteps } from "../lib/onboarding-entry";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
-import { isSettingsIndex, organizationLayoutOf } from "../lib/route-access";
+import { isSectionListIndex, organizationLayoutOf } from "../lib/route-access";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
@@ -1172,8 +1172,9 @@ function SettingsPageSkeleton({ children }: { children?: ReactNode }) {
 /**
  * A rail shell (Account, Organization) whose code is not loaded yet, drawn with the shells' own
  * `RailLayout`: its rail's groups (`rails`, their rows in order) beside the shared header and the
- * page's column, which holds `page`. On a scope's index (`sectionList`) a phone's page is the list
- * of sections; from `md` up the index lands on its first entry, whose page `page` is.
+ * page's column, which holds `page`. On an index (`sectionList`: a settings scope's, the
+ * catalogue's) a phone's page is the rail's list; from `md` up the index lands on its first entry,
+ * whose page `page` is.
  */
 function RailShellSkeleton({
   rails,
@@ -1214,17 +1215,6 @@ export function CataloguePageSkeleton() {
   useBreadcrumb(catalogueTrail(t, useParams().type));
   return (
     <Waiting>
-      {/* Below `md` the kinds are chips above the list (`OrgCatalogue`), the rail being hidden. */}
-      <div
-        className="-mx-4 mb-4 flex gap-1.5 overflow-hidden px-4 md:hidden"
-        data-testid="catalogue-kind-chips-skeleton"
-      >
-        {CATALOGUE_KINDS.map((kind) => (
-          <div key={kind} className="flex h-11 shrink-0 items-center">
-            <Skeleton className="h-8 w-24 rounded-full" />
-          </div>
-        ))}
-      </div>
       <SkeletonLine className="mb-4 w-32 text-xl font-semibold" />
       <CollectionBlocks frameless columns />
     </Waiting>
@@ -1245,7 +1235,7 @@ export function OrganizationShellSkeleton({ children }: { children?: ReactNode }
     return (
       <RailShellSkeleton
         rails={[CATALOGUE_KINDS.length]}
-        sectionList={false}
+        sectionList={isSectionListIndex(pathname)}
         page={children ?? <CataloguePageSkeleton />}
       />
     );
@@ -1262,7 +1252,7 @@ export function OrganizationShellSkeleton({ children }: { children?: ReactNode }
   return (
     <RailShellSkeleton
       rails={[SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]}
-      sectionList={isSettingsIndex(pathname)}
+      sectionList={isSectionListIndex(pathname)}
       page={<SettingsPageSkeleton>{children}</SettingsPageSkeleton>}
     />
   );
@@ -1273,7 +1263,7 @@ export function AccountShellSkeleton({ children }: { children?: ReactNode }) {
   return (
     <RailShellSkeleton
       rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}
-      sectionList={isSettingsIndex(useLocation().pathname)}
+      sectionList={isSectionListIndex(useLocation().pathname)}
       page={<SettingsPageSkeleton>{children}</SettingsPageSkeleton>}
     />
   );

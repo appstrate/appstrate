@@ -6,10 +6,12 @@ import { cn } from "@appstrate/ui/cn";
 
 /**
  * The rail of the Account and Organization shells, beside the page from `md` up; below it the rail
- * is a page (the list of sections).
+ * is a page (the list of sections). As wide as the Work sidebar: both read `--sidebar-width`, which
+ * the shell sets from the one stored width (`sidebarWidthStyle`). The frame never scrolls (its
+ * column does): it is the resize handle's containing block.
  */
 export const RAIL_CLASS =
-  "bg-sidebar border-sidebar-border hidden w-56 shrink-0 flex-col overflow-y-auto border-r md:flex";
+  "bg-sidebar border-sidebar-border relative hidden w-(--sidebar-width) shrink-0 flex-col border-r md:flex";
 
 /**
  * The rail's top row: the header's height (`h-header`), its rule drawn inside the height as the

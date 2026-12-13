@@ -2,7 +2,8 @@
 
 /**
  * The catalogue page's body: what the organization's spaces could be given, and what it already has, with
- * the kinds in the shell's rail and each package's placement per space in the table.
+ * the kinds in the shell's rail (on a phone, the catalogue's index, a list page of its own) and each
+ * package's placement per space in the table.
  *
  * Each package's placement per space is the library's (`cataloguePlacement`).
  *
@@ -14,12 +15,10 @@
  * bulk activation installs into the space the reader picks (`useCatalogueSpace`), the request
  * naming it.
  */
-import { useEffect, useRef, useState } from "react";
-import type { LucideIcon } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
 import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
@@ -66,7 +65,6 @@ import {
   useCatalogueSpaceColumns,
   useCatalogueSelectColumn,
 } from "./catalogue-columns";
-import { RailCount } from "./settings/rail-link";
 import { SettingsHeading } from "./settings/settings-heading";
 import { teamSpacePredicate } from "../lib/org-offer-change";
 import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
@@ -399,40 +397,8 @@ export function OrgCatalogue({
       options={views.map(({ id, label }) => ({ value: id, label }))}
     />
   );
-  // The kinds are the shell's rail from `md` up (`OrganizationShell`); below it the rail is not
-  // drawn and they are chips above the list.
-  const kinds = CATALOGUE_KINDS.map((type) => ({
-    type,
-    to: catalogueListAddress(org, type, view, location.search),
-    icon: PACKAGE_TYPE_ICON[type],
-    label: t(CATALOGUE_KIND_TITLE_KEY[type]),
-    count: library?.packages[type]?.length,
-    current: type === active,
-  }));
-  // The current kind's chip in view, on arrival and once the counts land (they widen the chips
-  // before it) — not on every refetch, which would undo the reader's own scroll.
-  const kindChipsRef = useRef<HTMLElement>(null);
-  const countsLoaded = library !== undefined;
-  useEffect(() => {
-    kindChipsRef.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, countsLoaded]);
-  // `-mx-4 px-4` lets the chips scroll out faded under the page's padding.
-  const kindChips = (
-    <nav
-      ref={kindChipsRef}
-      aria-label={t("catalogue.kinds")}
-      className="no-scrollbar scroll-fade-x -mx-4 mb-4 flex min-w-0 scroll-px-4 gap-1.5 overflow-x-auto px-4 md:hidden"
-    >
-      {kinds.map((kind) => (
-        <KindChip key={kind.type} {...kind} />
-      ))}
-    </nav>
-  );
   return (
     <>
-      {kindChips}
       <PackageCollection
         columnMenu={columnMenu}
         items={offered}
@@ -532,49 +498,5 @@ export function OrgCatalogue({
         />
       )}
     </>
-  );
-}
-
-/**
- * One of the catalogue's kinds on a phone, a link like the rail's row it stands for. The pill is
- * drawn at the view switcher's height (32 px) inside a 44 px touch target.
- */
-function KindChip({
-  to,
-  icon: Icon,
-  label,
-  current,
-  count,
-}: {
-  to: string;
-  icon: LucideIcon;
-  label: string;
-  current: boolean;
-  count?: number;
-}) {
-  return (
-    <Link
-      to={to}
-      aria-current={current ? "page" : undefined}
-      className="group flex h-11 shrink-0 items-center focus-visible:outline-none"
-    >
-      <span
-        className={cn(
-          "group-focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors group-focus-visible:ring-2",
-          current
-            ? "bg-primary text-primary-foreground border-primary font-medium"
-            : "text-muted-foreground group-hover:bg-accent group-hover:text-foreground",
-        )}
-      >
-        <Icon className="size-3.5 shrink-0" aria-hidden />
-        {label}
-        {count !== undefined && (
-          <RailCount
-            count={count}
-            className={cn(current && "bg-primary-foreground/20 text-primary-foreground")}
-          />
-        )}
-      </span>
-    </Link>
   );
 }
