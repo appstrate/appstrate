@@ -186,17 +186,23 @@ jobs:
 
           # An escaped VMM (a jail uid in the host netns) sends no IP packet,
           # IPv4 or IPv6, internet or loopback; a uid outside the range does.
+          # The output chain drops the SYN, and a TCP connect gets no error
+          # from that (the kernel retransmits): the dial runs into its bound,
+          # reported as `dropped`. A connection or a refusal means a packet
+          # left.
           dial() {
-            sudo setpriv --reuid="$1" --regid="$1" --clear-groups -- \
-              timeout 10 bash -c "exec 3<>/dev/tcp/$2/$3 && echo connected" 2>&1 || true
+            local rc=0 out
+            out="$(sudo setpriv --reuid="$1" --regid="$1" --clear-groups -- \
+              timeout 5 bash -c "exec 3<>/dev/tcp/$2/$3 && echo connected" 2>&1)" || rc=$?
+            if [ "${rc}" -eq 124 ]; then echo "dropped"; else echo "${out}"; fi
           }
           [ "$(dial 60011 127.0.0.1 18080)" = "connected" ] || { echo "control dial failed"; exit 1; }
           for target in "1.1.1.1 443" "127.0.0.1 18080" "::1 18080"; do
             # ${target} unquoted: host and port are two arguments.
             out="$(dial 60000 ${target})"
             case "${out}" in
-              *"Operation not permitted"*) echo "jail uid → ${target}: EPERM" ;;
-              *) echo "jail uid → ${target}: ${out}"; exit 1 ;;
+              dropped | *"Operation not permitted"*) echo "jail uid → ${target}: ${out}" ;;
+              *) echo "jail uid → ${target}: a packet left (${out})"; exit 1 ;;
             esac
           done
 

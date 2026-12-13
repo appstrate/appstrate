@@ -245,8 +245,11 @@ async function assertJailedVmm(runDir: string): Promise<string> {
 }
 
 /**
- * One TCP connect from the host as `uid` (bash's /dev/tcp, 10 s bound):
- * `connected`, `EPERM` (a host output chain dropped it), or the raw output.
+ * One TCP connect from the host as `uid` (bash's /dev/tcp, 5 s bound):
+ * `connected`, `dropped`, or the raw output. A host output chain that drops
+ * the SYN gives a TCP connect no error (the kernel retransmits), so the dial
+ * runs into its bound; an `Operation not permitted` counts the same. A
+ * refusal or a connection means a packet left.
  */
 async function dialAs(uid: number, host: string, port: number): Promise<string> {
   const proc = Bun.spawn(
@@ -257,7 +260,7 @@ async function dialAs(uid: number, host: string, port: number): Promise<string> 
       "--clear-groups",
       "--",
       "timeout",
-      "10",
+      "5",
       "bash",
       "-c",
       `exec 3<>/dev/tcp/${host}/${port} && echo connected`,
@@ -270,7 +273,7 @@ async function dialAs(uid: number, host: string, port: number): Promise<string> 
   ]);
   await proc.exited;
   if (out.includes("connected")) return "connected";
-  if (err.includes("Operation not permitted")) return "EPERM";
+  if (proc.exitCode === 124 || err.includes("Operation not permitted")) return "dropped";
   return JSON.stringify((out + err).trim() || `exit ${proc.exitCode}`);
 }
 
@@ -500,13 +503,13 @@ try {
   if (!guestOrigin) fail("the engine names no control upstream for the running sandbox");
   const guest = new URL(guestOrigin);
   const otherUid = await dialAs(65534, guest.hostname, Number(guest.port));
-  if (otherUid !== "EPERM") {
+  if (otherUid !== "dropped") {
     fail(
       `uid 65534 on the host dialing the guest's control port got ${otherUid}, ` +
-        "expected EPERM from the host output chain",
+        "expected the host output chain to drop it",
     );
   }
-  console.log("    uid 65534 refused (EPERM)");
+  console.log("    uid 65534 dropped");
 
   // No IPv6 crosses a TAP: the device has IPv6 off and no address, and the
   // ip6 table is loaded (host-net.ts). A host whose kernel has no IPv6 stack
@@ -551,15 +554,15 @@ try {
     ];
     for (const [host, port] of targets) {
       const verdict = await dialAs(jailUid, host, port);
-      if (verdict !== "EPERM") {
+      if (verdict !== "dropped") {
         fail(
-          `jail uid ${jailUid} dialing ${host}:${port} got ${verdict}, expected EPERM from ` +
-            "the host output chains (escaped-VMM guard)",
+          `jail uid ${jailUid} dialing ${host}:${port} got ${verdict}, expected the host ` +
+            "output chains to drop it (escaped-VMM guard)",
         );
       }
     }
     console.log(
-      `    jail uid ${jailUid} refused (EPERM) to the internet and the ${hostIpv6 ? "IPv4 and IPv6" : "IPv4"} loopback`,
+      `    jail uid ${jailUid} dropped to the internet and the ${hostIpv6 ? "IPv4 and IPv6" : "IPv4"} loopback`,
     );
   }
 
