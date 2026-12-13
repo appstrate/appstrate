@@ -12,7 +12,7 @@ import { installFakeStorage } from "../../../test/fake-storage.ts";
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { PackageUsage } = await import("../package-usage.tsx");
-const { ACROSS_SPACES, agentsKeys } = await import("../../../lib/query-keys.ts");
+const { agentsKeys } = await import("../../../lib/query-keys.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const i18nModule = await import("../../../i18n.ts");
@@ -33,31 +33,23 @@ const agent = (id: string) => ({
   inactive_required_integrations: [],
 });
 
-function renderUsage(agentIds: string[], listed: string[], spanning = false): string {
+function renderUsage(agentIds: string[], listed: string[]): string {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read"], "Studio")]);
-  queryClient.setQueryData(
-    agentsKeys.list("org_1", spanning ? ACROSS_SPACES : "spc_a"),
-    listed.map(agent),
-  );
+  queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), listed.map(agent));
   return renderInSpace(<PackageUsage agentIds={agentIds} />, {
-    spanning,
+    spanning: false,
     queryClient,
     rest: "dashboard",
-    readSpace: false,
   });
 }
 
-const note = (key: string, count: number) => i18nModule.default.t(key, { ns: "agents", count });
+const unlistedNote = (count: number) =>
+  i18nModule.default.t("packages.usageUnlisted", { ns: "agents", count });
 
 describe("« Utilisé par »", () => {
-  it("says how many dependents the space's index does not list: they are in other spaces", () => {
+  it("says how many dependents the reader's index does not list", () => {
     const html = renderUsage(["@acme/a", "@acme/b", "@acme/c"], ["@acme/a", "@acme/b", "@acme/x"]);
-    expect(html).toContain(note("packages.usageElsewhere", 1));
-  });
-
-  it("across spaces, says how many are in spaces the reader does not open", () => {
-    const html = renderUsage(["@acme/a", "@acme/b"], ["@acme/a"], true);
-    expect(html).toContain(note("packages.usageUnlisted", 1));
+    expect(html).toContain(unlistedNote(1));
   });
 
   it("says nothing more when every dependent is listed", () => {

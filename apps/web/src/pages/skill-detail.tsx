@@ -2,9 +2,9 @@
 
 /**
  * A skill's Studio page (spec §6.3): what a space does with it, in one tab, Aperçu — whether the
- * space runs it, what that offers its chat and MCP clients, and the agents here that declare it.
- * Everything a skill IS (files, versions, access) is its package sheet's: a space holds only
- * « active here », which the Actions menu switches.
+ * space runs it and what that offers its chat and MCP clients. Everything a skill IS (files,
+ * versions, access, the agents declaring it) is its package sheet's: a space holds only « active
+ * here », which the Actions menu switches.
  */
 
 import { Link, useParams } from "react-router-dom";

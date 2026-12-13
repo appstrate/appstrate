@@ -279,8 +279,7 @@ Actions: run with options, schedule, activate or deactivate here, clear runs, cl
 
 ### 6.3 Skill (Work frame, Studio)
 
-The list stays in the sidebar and shows the skills active here, with the switch and a « N agents
-ici » counter. A row opens the skill's Studio page, `/o/:org/s/:space/skills/:scope/:name`, as an
+The list stays in the sidebar and shows the skills active here, with the switch. A row opens the skill's Studio page, `/o/:org/s/:space/skills/:scope/:name`, as an
 agent's or an integration's row opens theirs; under `all` it reads the skill in the space derived
 from it (§5.3).
 
@@ -293,10 +292,10 @@ so the page has one tab, Aperçu, drawn as a tab so the bar always names where t
 - **Disponibilité**: whether the space runs it, and what that means — an active skill is offered to
   the space's chat (pinned or discovered) and to the MCP clients connected to it; an agent
   declaring it carries it into its runs either way. Under `all`, the spaces it is active in.
-- **Agents ici**: the agents of the space that declare it, each opening its Studio page (under
-  `all`, those of every reached space), and how many others of the organization declare it.
 
-No configuration, runs or memory. Files, versions and access stay on the sheet.
+No configuration, runs or memory, and no list of agents: which agents declare a skill is a fact of
+their definitions, at the organization level, and activating the skill in a space does not change
+it, so it stays on the sheet (« Utilisé par »). Files, versions and access stay on the sheet too.
 
 ### 6.4 Integration (Work frame, Studio)
 

@@ -238,8 +238,9 @@ they start with `packages/` or `e2e/`.
   dans… » for an agent). Its **Studio page** (Work shell) holds what it does HERE: an agent's
   Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
   Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
-  whether the space runs it and what that offers its chat and MCP clients, the agents here that
-  declare it; one tab still draws its bar). Every Studio row opens the Studio page. **One place
+  whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
+  bar). The agents declaring a skill are a fact of their definitions, not of a space: the sheet's
+  « Utilisé par » lists them, the Studio page does not. Every Studio row opens the Studio page. **One place
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
   Aperçu shows the definition read-only with « Voir le package »), and nothing of a space is
   editable from the sheet, except « Lancer dans… » and each space's « Activé » switch in « Gérer l'accès… ». Links go through

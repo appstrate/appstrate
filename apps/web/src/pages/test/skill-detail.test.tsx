@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A skill's Studio page (spec §6.3): one tab, Aperçu, in three blocks — its definition read-only
- * with the way to its sheet, whether the space runs it and what that offers, the agents here that
- * declare it. Its Actions menu switches the read space's placement as the agent's does, and leads
- * to the sheet. The page skeleton draws the same blocks behind one tab.
+ * A skill's Studio page (spec §6.3): one tab, Aperçu, in two cards — its definition read-only
+ * with the way to its sheet, whether the space runs it and what that offers. The agents declaring
+ * it are the sheet's (« Utilisé par »), never this page's. Its Actions menu switches the read
+ * space's placement as the agent's does, and leads to the sheet. The page skeleton draws the same
+ * cards behind one tab.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -105,6 +106,15 @@ const agentRow = (id: string, name: string, spaceIds: string[]) => ({
   inactive_required_integrations: [],
 });
 
+/** What the agents' block drew: its heading, its table, its empty state. Absent from the page. */
+function expectNoAgentsBlock(html: string) {
+  expect(html).not.toContain("Agents ici");
+  expect(html).not.toContain("Agents de vos espaces");
+  expect(html).not.toContain(t("packages.usedBy"));
+  expect(html).not.toContain(t("packages.noAgents"));
+  expect(html).not.toContain("/agents/@acme/");
+}
+
 /** The page at its address in `spc_a`, or under « Tous les espaces » reading it in `spc_a`. */
 function renderPage(
   spanning: boolean,
@@ -148,11 +158,11 @@ const seedLibrary = (qc: QueryClient, row = libraryItem()) => {
 };
 
 describe("the skill's Studio page", () => {
-  it("draws its definition, what being active here offers, and the agents here declaring it", () => {
+  it("draws its definition and what being active here offers, never the agents declaring it", () => {
     const html = renderPage(false, <SkillDetailPage />, (qc) => {
       seedDetail(qc);
       seedLibrary(qc);
-      // The space's agents: one declares the skill, one does not; the other dependent is elsewhere.
+      // The space's agents, one declaring the skill: the page lists none of them.
       qc.setQueryData(agentsKeys.list("org_1", "spc_a"), [
         agentRow("@acme/reporter", "Rapporteur", ["spc_a"]),
         agentRow("@acme/other", "Autre", ["spc_a"]),
@@ -166,11 +176,8 @@ describe("the skill's Studio page", () => {
     expect(html).toContain(i18n.t("settings:packages.availability.here"));
     expect(html).toContain(t("skillPage.availability.served"));
     expect(html).toContain(t("skillPage.availability.runs"));
-    // Agents ici: the declaring agent, opening its Studio page; the other dependent counted.
-    expect(html).toContain(t("skillPage.agents.title"));
-    expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter"');
-    expect(html).not.toContain("@acme/other");
-    expect(html).toContain(t("packages.usageElsewhere", { count: 1 }));
+    // The agents declaring it are the sheet's « Utilisé par ».
+    expectNoAgentsBlock(html);
     // Nothing of a space's runs, memory or configuration.
     expect(html).not.toContain(t("detail.tabRuns"));
     expect(html).not.toContain(t("detail.tabConfiguration"));
@@ -188,17 +195,7 @@ describe("the skill's Studio page", () => {
     expect(html).not.toContain(t("skillPage.availability.served"));
   });
 
-  it("names an empty list when no agent here declares it", () => {
-    const html = renderPage(false, <SkillDetailPage />, (qc) => {
-      seedDetail(qc, skillDetail({ agents: [] }));
-      qc.setQueryData(agentsKeys.list("org_1", "spc_a"), [
-        agentRow("@acme/other", "Autre", ["spc_a"]),
-      ]);
-    });
-    expect(html).toContain(t("packages.noAgents"));
-  });
-
-  it("names, in « Tous les espaces », the spaces it is active in and the agents of every space", () => {
+  it("names, in « Tous les espaces », the spaces it is active in, never the agents", () => {
     const html = renderPage(true, <SkillDetailPage />, (qc) => {
       seedDetail(qc);
       qc.setQueryData(agentsKeys.list("org_1", ACROSS_SPACES), [
@@ -210,9 +207,7 @@ describe("the skill's Studio page", () => {
     expect(html).toContain("Atelier, Studio");
     expect(html).toContain(t("skillPage.availability.servedAcross"));
     expect(html).not.toContain(i18n.t("settings:packages.availability.here"));
-    expect(html).toContain(t("skillPage.agents.titleAcross"));
-    expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter"');
-    expect(html).toContain('href="/o/acme/s/all/agents/@acme/elsewhere"');
+    expectNoAgentsBlock(html);
   });
 
   it("answers the unreadable page where the space does not hold the skill", () => {
@@ -289,17 +284,17 @@ describe("the skill page's Actions", () => {
 });
 
 describe("the skill page's skeleton", () => {
-  it("draws one tab's blocks, labels included", () => {
+  it("draws one tab's two cards, labels included", () => {
     const html = renderPage(false, <PackageDetailSkeleton type="skill" />);
     expect(html).toContain(t("detail.overview.definition"));
     expect(html).toContain(i18n.t("settings:packages.availability.here"));
-    expect(html).toContain(t("skillPage.agents.title"));
+    expect(html).not.toContain("Agents ici");
     expect(html).not.toContain(t("detail.overview.runs"));
   });
 
   it("draws the spaces it is active in under « Tous les espaces »", () => {
     const html = renderPage(true, <PackageDetailSkeleton type="skill" />);
     expect(html).toContain(t("skillPage.availability.activeIn"));
-    expect(html).toContain(t("skillPage.agents.titleAcross"));
+    expect(html).not.toContain("Agents de vos espaces");
   });
 });

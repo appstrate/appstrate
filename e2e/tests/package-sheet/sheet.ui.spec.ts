@@ -68,12 +68,11 @@ test("a Studio skills row opens the skill's Studio page, « Voir le package » i
     .click();
   await expect(page).toHaveURL(atPath(at.studio(packageRest("skill", id))));
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
-  // One tab, Aperçu, and its three blocks.
+  // One tab, Aperçu, and its two cards; the agents using the skill are the sheet's « Utilisé par ».
   await expect(tabsOf(page)).toHaveText(["Aperçu"]);
   const panel = page.getByRole("tabpanel", { name: "Aperçu" });
   await expect(panel.getByRole("heading", { name: "Définition" })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "Disponibilité" })).toBeVisible();
-  await expect(panel.getByRole("heading", { name: "Agents ici" })).toBeVisible();
   // The trail leads back to the Studio list the page is a row of.
   const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
   await expect(trail.getByRole("link", { name: "Skills", exact: true })).toHaveAttribute(

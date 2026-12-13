@@ -277,6 +277,7 @@ const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   { path: "apps/web/src/lib/package-card-item.ts", keys: ["displayName"], reason: WIRE_DTO },
   { path: "apps/web/src/components/org-catalogue.tsx", keys: ["displayName"], reason: WIRE_DTO },
   { path: "apps/web/src/pages/integration-detail.tsx", keys: ["displayName"], reason: WIRE_DTO },
+  { path: "apps/web/src/pages/skill-detail.tsx", keys: ["displayName"], reason: WIRE_DTO },
 
   // ── Group 4: `maxSize` as a byte cap ──
   { path: "apps/api/src/middleware/body-limit.ts", keys: ["maxSize"], reason: BYTE_LIMIT },

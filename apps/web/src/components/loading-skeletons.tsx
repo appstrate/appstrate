@@ -402,7 +402,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
         ) : type === "skill" ? (
-          <SkillOverviewSkeleton packageId={packageId} usage={<ListTabBlocks />} />
+          <SkillOverviewSkeleton packageId={packageId} />
         ) : (
           <IntegrationOverviewSkeleton />
         )
