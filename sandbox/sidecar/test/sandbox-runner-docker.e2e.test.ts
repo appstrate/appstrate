@@ -30,6 +30,7 @@ import {
   startSandboxContainers,
   type SandboxContainers,
 } from "./helpers/sandbox-container.ts";
+import { probeArchiveConfinement } from "../../../apps/api/src/services/orchestrator/engine-confinement-probe.ts";
 
 const IMAGES = {
   sidecar: process.env.SIDECAR_E2E_IMAGE ?? "appstrate-sidecar:latest",
@@ -510,6 +511,12 @@ describe.skipIf(!RUN)("@appstrate/sandbox through the sidecar container (docker)
     expect([...statuses].filter((s) => ![200, 403, 404].includes(s))).toEqual([]);
     expect(listedInside).toBeGreaterThan(0);
   }, 60_000);
+
+  // The platform refuses an engine that does not (the Docker sandbox backend's `initialize()`),
+  // and the test below holds only on one that does.
+  it("runs on an engine that confines an archive to its destination", async () => {
+    expect(await probeArchiveConfinement()).toEqual({ confines: true, escaped: [] });
+  });
 
   it("a write through a parent swapped for a symlink lands nowhere outside the volume", async () => {
     asRunner("rm -rf /workspace/wp");

@@ -12,7 +12,7 @@
  */
 
 import { mkdtemp, mkdir, writeFile, chmod, rm, readdir, readFile, lstat } from "node:fs/promises";
-import { buildUstar, type UstarEntry } from "./ustar.ts";
+import { buildUstar, type UstarEntry } from "@appstrate/core/ustar";
 import { tmpdir, hostname } from "node:os";
 import { posix, join, dirname, relative, resolve, sep } from "node:path";
 

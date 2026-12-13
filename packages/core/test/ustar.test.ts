@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { buildUstar, splitUstarPath, type UstarEntry } from "../ustar.ts";
+import { buildUstar, splitUstarPath, type UstarEntry } from "../src/ustar.ts";
 
 const BLOCK = 512;
 
@@ -18,7 +18,8 @@ interface ParsedEntry {
   mode: number;
   uid: number;
   gid: number;
-  type: "file" | "directory";
+  type: "file" | "directory" | "symlink";
+  linkTarget: string;
   content: string;
 }
 
@@ -54,7 +55,8 @@ function parse(bytes: Uint8Array): Map<string, ParsedEntry> {
       mode: parseInt(field(off, 100, 8) || "0", 8),
       uid: parseInt(field(off, 108, 8) || "0", 8),
       gid: parseInt(field(off, 116, 8) || "0", 8),
-      type: typeflag === "5" ? "directory" : "file",
+      type: typeflag === "5" ? "directory" : typeflag === "2" ? "symlink" : "file",
+      linkTarget: field(off, 157, 100),
       content: dec.decode(bytes.subarray(off + BLOCK, off + BLOCK + size)),
     });
     off += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
@@ -86,6 +88,27 @@ describe("buildUstar", () => {
       buildUstar([{ path: "run/secrets", mode: 0o755, uid: 1001, gid: 1001, type: "directory" }]),
     );
     expect(parsed.get("run/secrets")!.type).toBe("directory");
+  });
+
+  it("marks a symbolic link with typeflag 2 and its target, with no content", () => {
+    const parsed = parse(
+      buildUstar([
+        { path: "link", mode: 0o777, uid: 0, gid: 0, type: "symlink", linkTarget: "../target" },
+        file("after", "z"),
+      ]),
+    );
+    expect(parsed.get("link")).toMatchObject({
+      type: "symlink",
+      linkTarget: "../target",
+      content: "",
+    });
+    expect(parsed.get("after")!.content).toBe("z");
+  });
+
+  it("refuses a symbolic link without a target", () => {
+    expect(() =>
+      buildUstar([{ path: "link", mode: 0o777, uid: 0, gid: 0, type: "symlink" }]),
+    ).toThrow(/no target/);
   });
 
   it("pads content to a block boundary so the next header is aligned", () => {

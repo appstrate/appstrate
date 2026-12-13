@@ -1,0 +1,58 @@
+name: Install a pinned Docker Engine
+description: >
+  Replace the runner's Docker Engine with a fixed release from Docker's apt
+  repository. The Docker sandbox backend refuses an engine older than 29.7,
+  which writes an archive entry through a link out of its destination, so a job
+  that initialises it, or drives the workspace gateway, runs on a pinned engine
+  rather than on whatever the runner image ships. Fails when the engine after
+  the install is not the pinned release or is older than the floor.
+
+inputs:
+  version:
+    description: The Docker Engine release to install (a docker-ce package of Docker's apt repository).
+    default: "29.10.2"
+
+runs:
+  using: composite
+  steps:
+    - name: Install Docker Engine ${{ inputs.version }}
+      shell: bash
+      env:
+        ENGINE_VERSION: ${{ inputs.version }}
+        # The first release measured to confine an archive to its destination.
+        ENGINE_FLOOR: "29.7"
+        # Docker's release signing key, as https://docs.docker.com/engine/install/ubuntu/ states it.
+        DOCKER_APT_KEY_FINGERPRINT: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        key=$(mktemp)
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$key"
+        fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+        if [ "$fingerprint" != "$DOCKER_APT_KEY_FINGERPRINT" ]; then
+          echo "::error::Docker's apt signing key has fingerprint ${fingerprint}, expected ${DOCKER_APT_KEY_FINGERPRINT}."
+          exit 1
+        fi
+        sudo install -m 0755 -d /etc/apt/keyrings
+        sudo gpg --dearmor --yes -o /etc/apt/keyrings/docker-engine-pin.gpg "$key"
+        # One entry for Docker's repository: two with different keyrings make apt refuse both.
+        for entry in $(grep -rl download.docker.com /etc/apt/sources.list.d/ || true); do
+          sudo rm -f "$entry"
+        done
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker-engine-pin.gpg] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
+          | sudo tee /etc/apt/sources.list.d/docker-engine-pin.list >/dev/null
+        sudo apt-get update -q
+        package="5:${ENGINE_VERSION}-1~ubuntu.${VERSION_ID}~${VERSION_CODENAME}"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades \
+          "docker-ce=${package}" "docker-ce-cli=${package}"
+        sudo systemctl restart docker
+        actual=$(docker version --format '{{.Server.Version}}')
+        echo "Docker Engine ${actual}"
+        if [ "$(printf '%s\n%s\n' "$ENGINE_FLOOR" "$actual" | sort -V | head -n 1)" != "$ENGINE_FLOOR" ]; then
+          echo "::error::Docker Engine ${actual} is older than ${ENGINE_FLOOR}: the Docker sandbox backend refuses it."
+          exit 1
+        fi
+        if [ "$actual" != "$ENGINE_VERSION" ]; then
+          echo "::error::Docker Engine ${actual} runs, not the pinned ${ENGINE_VERSION}."
+          exit 1
+        fi

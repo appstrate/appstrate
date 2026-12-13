@@ -16,6 +16,17 @@
  * an expiry pass ({@link DockerSandboxBackend.expireSandboxes}) stops every
  * sandbox on the engine past it, every {@link EXPIRY_INTERVAL_MS} while the
  * backend is up and once in {@link DockerSandboxBackend.cleanupOrphans}.
+ *
+ * The engine must confine an archive to its destination (Docker Engine 29.7
+ * or newer): the workspace gateway writes a run's files through the engine's
+ * archive API, into a workspace the runner changes concurrently. `initialize()`
+ * asks the engine ({@link probeArchiveConfinement}) and fails on one that does
+ * not. No sandbox starts until a probe has found the engine confining: the
+ * engine is `unchecked` until a probe answers, then `confining` or `refused`
+ * by the last answer. A probe that fails without answering (an engine call
+ * that errors) changes nothing: before any answer the engine stays unchecked,
+ * and an answer already given stands, since the engine cannot change under a
+ * running daemon without its socket going away with it.
  */
 
 import { getEnv } from "@appstrate/env";
@@ -44,6 +55,17 @@ import {
   sidecarSocketOverrides,
 } from "./docker-run-resources.ts";
 import { warnOnRuntimeImageRevisionDrift } from "./runtime-image-pair.ts";
+import {
+  dockerProbeEngine,
+  probeArchiveConfinement,
+  type ConfinementProbeEngine,
+} from "./engine-confinement-probe.ts";
+
+/** What the last probe that answered said of the engine, or that none has. */
+type EngineCheck =
+  | { readonly state: "unchecked" }
+  | { readonly state: "confining" }
+  | { readonly state: "refused"; readonly error: Error };
 
 /**
  * A sandbox id names containers, a network and a volume, and is a label value
@@ -150,18 +172,28 @@ export class DockerSandboxBackend implements SandboxBackend {
     stopped: boolean;
   } | null = null;
 
+  /** The engine's confinement as the probes found it; `startSandbox` runs only when `confining`. */
+  private engineCheck: EngineCheck = { state: "unchecked" };
+
   /**
    * @param options.expiryIntervalMs Time between expiry passes (tests shorten it).
    * @param options.expiryCallTimeoutMs Bound on each engine step of a pass (tests shorten it).
+   * @param options.probeEngine The engine calls of the confinement probe (tests replace them).
    */
   constructor(
-    private readonly options: { expiryIntervalMs?: number; expiryCallTimeoutMs?: number } = {},
+    private readonly options: {
+      expiryIntervalMs?: number;
+      expiryCallTimeoutMs?: number;
+      probeEngine?: ConfinementProbeEngine;
+    } = {},
   ) {}
 
   async initialize(): Promise<void> {
     // First, so the lifetimes are enforced even while an image pull fails.
     this.startExpiryPasses();
     const env = getEnv();
+    // Before the pulls: a refused engine costs one probe per attempt, nothing more.
+    await this.checkEngineConfinement(env.DOCKER_SOCKET);
     // The sidecar, the runner of the `pi` runtime (the sidecar starts it on
     // this same engine) and the init image of a disk-backed workspace, pulled
     // once off the first sandbox's critical path; the holder's empty image is
@@ -181,6 +213,36 @@ export class DockerSandboxBackend implements SandboxBackend {
       sidecarImage: env.SIDECAR_IMAGE,
       runnerImage: env.RUNNER_IMAGE_PI,
     });
+  }
+
+  /** Probe the engine and record its answer; throw the refusal of one that does not confine. */
+  private async checkEngineConfinement(socket: string): Promise<void> {
+    const engine = this.options.probeEngine ?? dockerProbeEngine;
+    const { confines, escaped } = await probeArchiveConfinement(engine);
+    if (confines) {
+      this.engineCheck = { state: "confining" };
+      return;
+    }
+    const version = await engine.readVersion().catch(() => "unknown");
+    const error = new Error(
+      `The Docker engine at ${socket} (Docker Engine ${version}) writes an archive entry through ` +
+        `a link out of its destination (${escaped.join(", ")}); the Docker sandbox backend needs ` +
+        `Docker Engine 29.7 or newer.`,
+    );
+    this.engineCheck = { state: "refused", error };
+    throw error;
+  }
+
+  /** Throw unless a probe has found the engine confining. */
+  private assertEngineConfines(): void {
+    const check = this.engineCheck;
+    if (check.state === "confining") return;
+    if (check.state === "refused") throw check.error;
+    throw new Error(
+      `The Docker engine at ${getEnv().DOCKER_SOCKET} has not been checked yet: no sandbox starts ` +
+        `until the Docker sandbox backend's initialize succeeds (see the "Sandbox backend ` +
+        `initialize failed" log).`,
+    );
   }
 
   async shutdown(): Promise<void> {
@@ -315,6 +377,7 @@ export class DockerSandboxBackend implements SandboxBackend {
   }
 
   async startSandbox(spec: SandboxStartSpec): Promise<SandboxHandle> {
+    this.assertEngineConfines();
     assertSandboxId(spec.id);
     const resources = spec.resources === null ? null : checkedResources(spec.resources);
     const lifetime = checkedLifetime(spec.maxLifetimeSeconds);

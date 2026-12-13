@@ -591,6 +591,61 @@ export async function createWorkspaceHolder(
   return data.Id;
 }
 
+/** The engine's release (`Version` of `GET /version`), as it reports it. */
+export async function readEngineVersion(): Promise<string> {
+  const res = await dockerFetch("/version");
+  await assertDockerOk(res, "read engine version");
+  const body = (await res.json()) as { Version?: unknown };
+  return typeof body.Version === "string" ? body.Version : "unknown";
+}
+
+/**
+ * Extract `archive` (a tar) at `path` of a container through the engine's
+ * archive API, with `noOverwriteDirNonDir` as the workspace gateway writes.
+ * Throws on any answer but a success.
+ */
+export async function putContainerArchive(
+  containerId: string,
+  path: string,
+  archive: Uint8Array,
+): Promise<void> {
+  const res = await dockerFetch(
+    `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(path)}&noOverwriteDirNonDir=true`,
+    { method: "PUT", headers: { "Content-Type": "application/x-tar" }, body: archive },
+  );
+  await assertDockerOk(res, `extract an archive at ${path}`);
+  await res.body?.cancel();
+}
+
+/**
+ * The target of the symbolic link at `path` of a container, as the engine's
+ * archive API states it without following the last component (`HEAD`):
+ * `null` when nothing is there, `""` when it is not a link.
+ */
+export async function readContainerLinkTarget(
+  containerId: string,
+  path: string,
+): Promise<string | null> {
+  const res = await dockerFetch(
+    `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(path)}`,
+    { method: "HEAD" },
+  );
+  if (res.status === 404) return null;
+  await assertDockerOk(res, `stat ${path}`);
+  const stat = res.headers.get("X-Docker-Container-Path-Stat");
+  if (stat === null) throw new Error(`Docker stat ${path}: no path stat in the answer`);
+  const { linkTarget } = JSON.parse(atob(stat)) as { linkTarget?: unknown };
+  return typeof linkTarget === "string" ? linkTarget : "";
+}
+
+/** The paths of a container's filesystem changes (`GET /containers/{id}/changes`). */
+export async function listContainerChanges(containerId: string): Promise<string[]> {
+  const res = await dockerFetch(`/containers/${encodeURIComponent(containerId)}/changes`);
+  await assertDockerOk(res, "list container changes");
+  const changes = (await res.json()) as Array<{ Path: string }> | null;
+  return (changes ?? []).map((change) => change.Path);
+}
+
 export async function waitForExit(containerId: string): Promise<number> {
   // PATCH (local) — bypass Docker's POST /wait which is blocking long-running.
   // Bun's fetch with unix: option has an internal headers timeout (~5 min) that

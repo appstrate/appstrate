@@ -50,7 +50,7 @@ import {
   type WorkspaceBackend,
   type WriteBody,
 } from "../workspace-gateway.ts";
-import { buildUstar, ustarHeader, type UstarEntry } from "../ustar.ts";
+import { buildUstar, ustarHeader, type UstarEntry } from "@appstrate/core/ustar";
 import { paxRecords, TarStreamReader } from "../tar-reader.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
 

@@ -14,6 +14,7 @@ import { hostname } from "node:os";
 import type { SandboxStartSpec } from "@appstrate/core/platform-types";
 import { _resetCacheForTesting, getEnv } from "@appstrate/env";
 import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
+import type { ConfinementProbeEngine } from "../../../src/services/orchestrator/engine-confinement-probe.ts";
 import {
   EMPTY_ROOTFS_IMAGE,
   _resetPlatformNetworkCacheForTesting,
@@ -41,6 +42,10 @@ interface CreatedContainer {
   state: "created" | "running" | "exited";
   /** Creation time, epoch seconds. */
   created: number;
+  /** Whether an archive planted a symbolic link in it. */
+  linkPlanted?: boolean;
+  /** Its filesystem changes, as `GET /containers/{id}/changes` lists them. */
+  changes?: string[];
 }
 
 interface Engine {
@@ -66,6 +71,10 @@ interface Engine {
   hasEmptyImage: boolean;
   /** Bodies of the image imports the engine received, in order. */
   imports: Array<{ contentType: string | null; bytes: Uint8Array }>;
+  /** Whether an archive entry through a planted link stays in its destination. */
+  confinesArchives: boolean;
+  /** The release `GET /version` reports. */
+  version: string;
 }
 
 const realFetch = globalThis.fetch;
@@ -109,6 +118,8 @@ function stubEngine(): void {
       return json({ Config: { Labels: {} } });
     }
     if (path.startsWith("/images/")) return json({ Config: { Labels: {} } });
+
+    if (method === "GET" && path === "/version") return json({ Version: engine.version });
 
     if (method === "GET" && path === `/containers/${hostname()}/json`) {
       if (!engine.platformInContainer) return new Response("no such container", { status: 404 });
@@ -243,6 +254,22 @@ function stubEngine(): void {
         engine.containers = engine.containers.filter((c) => c !== found);
         return new Response(null, { status: 204 });
       }
+      // The engine probe's archives: one symbolic link, then one file through it.
+      if (method === "PUT" && action === "/archive") {
+        const typeflag = String.fromCharCode(new Uint8Array(init!.body as Uint8Array)[156]!);
+        found.changes = [...(found.changes ?? []), "/workspace"];
+        if (typeflag === "2") found.linkPlanted = true;
+        else if (!engine.confinesArchives) found.changes.push("/appstrate-engine-probe.txt");
+        return new Response(null, { status: 200 });
+      }
+      if (method === "HEAD" && action === "/archive") {
+        if (!found.linkPlanted) return new Response(null, { status: 404 });
+        const stat = btoa(JSON.stringify({ name: "appstrate-engine-probe", linkTarget: "/" }));
+        return new Response(null, { headers: { "X-Docker-Container-Path-Stat": stat } });
+      }
+      if (method === "GET" && action === "/changes") {
+        return json(found.changes?.map((Path) => ({ Path, Kind: 1 })) ?? null);
+      }
     }
     throw new Error(`unstubbed Docker call: ${method} ${path}`);
   }) as typeof fetch;
@@ -278,6 +305,44 @@ function envOf(container: CreatedContainer): Record<string, string> {
   );
 }
 
+/**
+ * Probe calls that find the engine confining, or fail with `failure()` when it
+ * returns an error: the probe's own requests to the stub are read in the
+ * describe block about it, not in every start.
+ */
+function fakeProbe(failure: () => Error | null = () => null): ConfinementProbeEngine {
+  const step = async <T>(answer: T): Promise<T> => {
+    const error = failure();
+    if (error) throw error;
+    return answer;
+  };
+  return {
+    readVersion: () => step("29.10.2"),
+    createVolume: () => step(undefined),
+    createHolder: () => step("probe-holder"),
+    putArchive: () => step(undefined),
+    readLinkTarget: () => step("/"),
+    listChanges: () => step(["/workspace"]),
+    removeContainer: async () => {},
+    removeVolume: async () => {},
+  };
+}
+
+/**
+ * A backend as boot leaves it: through `initialize()`, its engine found
+ * confining, the expiry passes stopped, and the engine's call log cleared so a
+ * test reads only its own calls.
+ */
+async function initializedBackend(
+  options: ConstructorParameters<typeof DockerSandboxBackend>[0] = {},
+): Promise<DockerSandboxBackend> {
+  const backend = new DockerSandboxBackend({ ...options, probeEngine: fakeProbe() });
+  await backend.initialize();
+  await backend.shutdown();
+  engine.calls = [];
+  return backend;
+}
+
 beforeEach(() => {
   engine = {
     platformInContainer: false,
@@ -294,6 +359,8 @@ beforeEach(() => {
     volumeDriverOpts: new Map(),
     hasEmptyImage: true,
     imports: [],
+    confinesArchives: true,
+    version: "29.10.2",
   };
   _resetPlatformNetworkCacheForTesting();
   stubEngine();
@@ -306,7 +373,7 @@ afterEach(() => {
 
 describe("DockerSandboxBackend.startSandbox — platform on the host", () => {
   it("publishes the control port on 127.0.0.1 only and returns that URL", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec());
 
     expect(handle.controlUrl).toBe("http://127.0.0.1:49153");
@@ -320,7 +387,7 @@ describe("DockerSandboxBackend.startSandbox — platform on the host", () => {
 
   it("fails the start when the engine reports no published port, and leaves nothing", async () => {
     engine.controlPortBindings = [];
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
 
     await expect(backend.startSandbox(spec({ workspace: true }))).rejects.toThrow(
       /no port published on 127\.0\.0\.1 for the sidecar's control port 8080\/tcp/,
@@ -332,7 +399,7 @@ describe("DockerSandboxBackend.startSandbox — platform on the host", () => {
 
   it("fails the start when the engine reports a binding off the loopback interface", async () => {
     engine.controlPortBindings = [{ HostIp: "0.0.0.0", HostPort: "49153" }];
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
 
     await expect(backend.startSandbox(spec())).rejects.toThrow(/no port published on 127\.0\.0\.1/);
     expect(engine.containers).toEqual([]);
@@ -343,7 +410,7 @@ describe("DockerSandboxBackend.startSandbox — platform on the host", () => {
       { HostIp: "127.0.0.1", HostPort: "49153" },
       { HostIp: "0.0.0.0", HostPort: "49153" },
     ];
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
 
     await expect(backend.startSandbox(spec())).rejects.toThrow(/no port published on 127\.0\.0\.1/);
     expect(engine.containers).toEqual([]);
@@ -353,7 +420,7 @@ describe("DockerSandboxBackend.startSandbox — platform on the host", () => {
 describe("DockerSandboxBackend.startSandbox — platform in a container", () => {
   it("publishes nothing and returns the sidecar's name on the platform network", async () => {
     engine.platformInContainer = true;
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec());
 
     expect(handle.controlUrl).toBe(`http://appstrate-sidecar-${handle.id}:8080`);
@@ -371,7 +438,7 @@ describe("DockerSandboxBackend.startSandbox — platform in a container", () => 
 
 describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
   it("without a workspace: a run network and a sidecar, no volume, no holder, no socket", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec());
 
     expect([...engine.networks]).toEqual([`appstrate-exec-${handle.id}`]);
@@ -388,7 +455,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
   });
 
   it("with a workspace: a holder that mounts only the volume, with no secret, socket or network", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec({ workspace: true }));
     const volume = `appstrate-ws-${handle.id}`;
 
@@ -433,7 +500,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
   });
 
   it("hands the run size to the sidecar as checked integers", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(
       spec({ resources: { memoryBytes: 2 * 1024 ** 3, nanoCpus: 2_000_000_000 } }),
     );
@@ -444,7 +511,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
   });
 
   it("hands the sidecar the start spec's lifetime, never the launch spec's", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(
       spec({
         maxLifetimeSeconds: 900,
@@ -455,7 +522,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
   });
 
   it("discards a workspace or run size the caller put in the launch spec", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(
       spec({
         sidecar: {
@@ -484,7 +551,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
     "run\u00001",
   ]) {
     it(`refuses the id ${JSON.stringify(id)} before any engine call`, async () => {
-      const backend = new DockerSandboxBackend();
+      const backend = await initializedBackend();
       await expect(backend.startSandbox(spec({ id }))).rejects.toThrow(/Invalid sandbox id/);
       await expect(backend.stopSandbox(id)).rejects.toThrow(/Invalid sandbox id/);
       expect(engine.calls).toEqual([]);
@@ -498,7 +565,7 @@ describe("DockerSandboxBackend.startSandbox — the sandbox's parts", () => {
     { memoryBytes: 1, nanoCpus: Number.POSITIVE_INFINITY },
   ]) {
     it(`refuses the run size ${JSON.stringify(resources)} before any engine call`, async () => {
-      const backend = new DockerSandboxBackend();
+      const backend = await initializedBackend();
       await expect(backend.startSandbox(spec({ resources }))).rejects.toThrow(
         /Invalid sandbox resources/,
       );
@@ -519,7 +586,7 @@ describe("DockerSandboxBackend — the workspace volume's mount options", () => 
   it("a memory-backed volume is mounted nosuid and nodev, and still allows exec", async () => {
     process.env.WORKSPACE_TMPFS_SIZE_MB = "64";
     _resetCacheForTesting();
-    const handle = await new DockerSandboxBackend().startSandbox(spec({ workspace: true }));
+    const handle = await (await initializedBackend()).startSandbox(spec({ workspace: true }));
 
     const opts = engine.volumeDriverOpts.get(`appstrate-ws-${handle.id}`)!;
     expect(opts.type).toBe("tmpfs");
@@ -533,7 +600,9 @@ describe("DockerSandboxBackend — the workspace volume's mount options", () => 
     _resetCacheForTesting();
     // The disk path's ownership init container is not served by this fake
     // engine: the start fails after the volume was created, which is all this reads.
-    await new DockerSandboxBackend()
+    await (
+      await initializedBackend()
+    )
       .startSandbox(spec({ id: "run_disk", workspace: true }))
       .catch(() => undefined);
 
@@ -555,9 +624,81 @@ describe("DockerSandboxBackend — the runner image of the sidecar", () => {
   it("hands the sidecar the configured RUNNER_IMAGE_PI", async () => {
     process.env.RUNNER_IMAGE_PI = configured;
     _resetCacheForTesting();
-    const handle = await new DockerSandboxBackend().startSandbox(spec());
+    const handle = await (await initializedBackend()).startSandbox(spec());
 
     expect(envOf(sidecarOf(handle.id)).RUNNER_IMAGE_PI).toBe(configured);
+  });
+});
+
+describe("DockerSandboxBackend — the engine must confine an archive to its destination", () => {
+  it("initialize asks the engine, and removes the probe's holder and volume", async () => {
+    const backend = new DockerSandboxBackend();
+
+    await backend.initialize();
+    await backend.shutdown();
+
+    const archiveCalls = engine.calls.filter((call) => /\/archive$/.test(call));
+    expect(archiveCalls.map((call) => call.split(" ")[0])).toEqual(["PUT", "HEAD", "PUT"]);
+    expect(engine.calls.some((call) => /^GET \/containers\/.+\/changes$/.test(call))).toBe(true);
+    expect(engine.containers).toEqual([]);
+    expect([...engine.volumes]).toEqual([]);
+  });
+
+  it("on an engine that does not, initialize throws naming it, and no sandbox starts until one does", async () => {
+    engine.confinesArchives = false;
+    engine.version = "29.6.2";
+    const backend = new DockerSandboxBackend();
+
+    const refusal = new RegExp(
+      `^The Docker engine at ${getEnv().DOCKER_SOCKET.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(Docker Engine 29\\.6\\.2\\) writes an ` +
+        `archive entry through a link out of its destination .*; the Docker sandbox backend ` +
+        `needs Docker Engine 29\\.7 or newer\\.$`,
+    );
+    await expect(backend.initialize()).rejects.toThrow(refusal);
+    await expect(backend.startSandbox(spec())).rejects.toThrow(refusal);
+    expect(engine.networks.size).toBe(0);
+    expect(engine.containers).toEqual([]);
+    expect([...engine.volumes]).toEqual([]);
+
+    engine.confinesArchives = true;
+    await backend.initialize();
+    await backend.shutdown();
+    expect((await backend.startSandbox(spec())).id).toBe(spec().id);
+  });
+
+  const unchecked =
+    /has not been checked yet: no sandbox starts until the Docker sandbox backend's initialize succeeds/;
+
+  it("refuses a start before any initialize, and touches nothing", async () => {
+    const backend = new DockerSandboxBackend({ probeEngine: fakeProbe() });
+
+    await expect(backend.startSandbox(spec({ workspace: true }))).rejects.toThrow(unchecked);
+    expect(engine.calls).toEqual([]);
+  });
+
+  it("refuses a start after a probe that failed without an answer, until one answers", async () => {
+    let failure: Error | null = new Error("engine: no answer");
+    const backend = new DockerSandboxBackend({ probeEngine: fakeProbe(() => failure) });
+
+    await expect(backend.initialize()).rejects.toThrow("engine: no answer");
+    await expect(backend.startSandbox(spec())).rejects.toThrow(unchecked);
+    expect(engine.networks.size).toBe(0);
+
+    failure = null;
+    await backend.initialize();
+    await backend.shutdown();
+    expect((await backend.startSandbox(spec())).id).toBe(spec().id);
+  });
+
+  it("starts after a confining answer, and a later probe that fails without an answer keeps it", async () => {
+    let failure: Error | null = null;
+    const backend = new DockerSandboxBackend({ probeEngine: fakeProbe(() => failure) });
+    await backend.initialize();
+
+    failure = new Error("engine: no answer");
+    await expect(backend.initialize()).rejects.toThrow("engine: no answer");
+    await backend.shutdown();
+    expect((await backend.startSandbox(spec())).id).toBe(spec().id);
   });
 });
 
@@ -583,7 +724,7 @@ describe("DockerSandboxBackend — the holders' empty image", () => {
   });
 
   it("concurrent starts that find it gone import it once, and every holder uses it", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     engine.hasEmptyImage = false;
 
     const ids = ["run_a", "run_b", "run_c"];
@@ -594,7 +735,7 @@ describe("DockerSandboxBackend — the holders' empty image", () => {
   });
 
   it("a start after it disappeared imports it again", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     await backend.startSandbox(spec({ id: "run_before", workspace: true }));
     expect(engine.imports).toHaveLength(0);
 
@@ -609,7 +750,7 @@ describe("DockerSandboxBackend — the holders' empty image", () => {
 
 describe("DockerSandboxBackend.stopSandbox", () => {
   it("removes every container of the sandbox, its network and its volume, and is idempotent", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec({ workspace: true }));
     // A runner the sidecar started, labelled with the sandbox id like it does.
     engine.containers.push({
@@ -682,7 +823,7 @@ describe("DockerSandboxBackend.cleanupOrphans", () => {
   }
 
   it("never touches a running sandbox nobody asked to stop, however old", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec({ workspace: true }));
     runnerOf(handle.id, "running");
     age(handle.id);
@@ -697,7 +838,7 @@ describe("DockerSandboxBackend.cleanupOrphans", () => {
   });
 
   it("reclaims what a sandbox whose sidecar exited left behind", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const handle = await backend.startSandbox(spec({ workspace: true }));
     runnerOf(handle.id, "exited");
     // The sidecar exited on its own; its holder was never started.
@@ -731,7 +872,7 @@ describe("DockerSandboxBackend.listSandboxes", () => {
   }
 
   it("lists each sandbox with a running container once, whoever started it", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const mine = await backend.startSandbox(spec({ workspace: true }));
     containerOf(mine.id, "runner-mine", "running");
     // Another instance's sandbox on the same engine: only its labels are read.
@@ -741,7 +882,7 @@ describe("DockerSandboxBackend.listSandboxes", () => {
   });
 
   it("lists a sandbox whose runner outlived its sidecar, and not one with nothing running", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const orphanRunner = await backend.startSandbox(spec({ id: "run_runner_left" }));
     sidecarOf(orphanRunner.id).state = "exited";
     containerOf(orphanRunner.id, "runner-left", "running");
@@ -752,7 +893,7 @@ describe("DockerSandboxBackend.listSandboxes", () => {
   });
 
   it("lists nothing on an empty engine, and nothing after a stop", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     expect(await backend.listSandboxes()).toEqual([]);
     const handle = await backend.startSandbox(spec());
     await backend.stopSandbox(handle.id);
@@ -818,9 +959,9 @@ describe("DockerSandboxBackend — the lifetime, enforced from the host", () => 
 
   it("records the sandbox's deadline on its run network", async () => {
     const before = Math.floor(Date.now() / 1000);
-    const handle = await new DockerSandboxBackend().startSandbox(
-      spec({ maxLifetimeSeconds: LIFETIME }),
-    );
+    const handle = await (
+      await initializedBackend()
+    ).startSandbox(spec({ maxLifetimeSeconds: LIFETIME }));
     const after = Math.floor(Date.now() / 1000);
 
     const labels = labelsOf(`appstrate-exec-${handle.id}`);
@@ -834,14 +975,14 @@ describe("DockerSandboxBackend — the lifetime, enforced from the host", () => 
   it("refuses a lifetime that is not a positive whole number of seconds", async () => {
     for (const maxLifetimeSeconds of [0, -1, 1.5, Number.NaN]) {
       await expect(
-        new DockerSandboxBackend().startSandbox(spec({ maxLifetimeSeconds })),
+        (await initializedBackend()).startSandbox(spec({ maxLifetimeSeconds })),
       ).rejects.toThrow(/maxLifetimeSeconds/);
     }
     expect(engine.calls).toEqual([]);
   });
 
   it("stops a sandbox past its deadline and the margin, and leaves one before", async () => {
-    const backend = new DockerSandboxBackend();
+    const backend = await initializedBackend();
     const start = Date.now();
     const expired = await backend.startSandbox(
       spec({ id: "run_expired", workspace: true, maxLifetimeSeconds: LIFETIME }),

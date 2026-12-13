@@ -6,9 +6,12 @@
  * platform on the host, so it reaches the sidecar through the loopback port.
  *
  * Opt-in like the other Docker suites (`TEST_DOCKER=1`, always on in CI), and
- * it needs `SIDECAR_IMAGE` and `WORKSPACE_INIT_IMAGE` already present on that
- * engine: it pulls and builds nothing, and skips with a warning otherwise. The
- * holders' empty image is imported when the engine lacks it, and left in place.
+ * it needs `SIDECAR_IMAGE`, `RUNNER_IMAGE_PI` and `WORKSPACE_INIT_IMAGE` already
+ * present on that engine: it pulls and builds nothing, and skips with a warning
+ * otherwise. The holders' empty image is imported when the engine lacks it, and
+ * left in place. The backend goes through `initialize()` first, as at boot: no
+ * sandbox starts on an engine its probe has not found confining an archive to
+ * its destination.
  *
  * Every engine call it makes is scoped to the sandbox ids it creates (unique
  * per run of the suite): the engine may be shared, so the orphan pass is
@@ -19,7 +22,7 @@
  * finished: the ones it seeds.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { _resetCacheForTesting, getEnv } from "@appstrate/env";
 import type { SandboxStartSpec } from "@appstrate/core/platform-types";
 import { DockerSandboxBackend } from "../../../src/services/orchestrator/docker-sandbox-backend.ts";
@@ -60,7 +63,7 @@ async function engineHasImage(image: string): Promise<boolean> {
 }
 
 const enabled = process.env.TEST_DOCKER === "1" || process.env.CI === "true";
-const images = [getEnv().SIDECAR_IMAGE, getEnv().WORKSPACE_INIT_IMAGE];
+const images = [getEnv().SIDECAR_IMAGE, getEnv().RUNNER_IMAGE_PI, getEnv().WORKSPACE_INIT_IMAGE];
 const present = enabled ? await Promise.all(images.map(engineHasImage)) : [];
 const RUN = enabled && present.every(Boolean);
 if (enabled && !RUN) {
@@ -202,6 +205,12 @@ async function waitForHealth(controlUrl: string): Promise<Response> {
   }
   throw new Error(`sidecar at ${controlUrl} never answered /health: ${String(lastError)}`);
 }
+
+beforeAll(async () => {
+  if (RUN) await backend.initialize();
+}, TIMEOUT);
+
+afterAll(() => backend.shutdown());
 
 // After each test, not at the end: a shared engine's address pool holds few
 // networks. A running sidecar gets its SIGTERM grace before removal: past the

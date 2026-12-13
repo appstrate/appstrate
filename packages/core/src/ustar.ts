@@ -17,17 +17,25 @@
  * — the alternative fix, relaxing `0400` to something world-readable, would
  * have traded a real permission bit for a workaround.
  *
- * Deliberately minimal: regular files and directories, no symlinks, no PAX
- * extensions. Paths use the USTAR `name` + `prefix` pair, so up to 255 bytes
- * split on a `/` boundary. Beyond that the format itself has no answer without
- * PAX, and {@link buildUstar} throws rather than truncate — nothing upstream
- * bounds a `delivery.files` path, so this limit is real and must be loud.
- * Everything this writer emits is reproducible byte-for-byte from its inputs.
+ * Deliberately minimal: regular files, directories and symbolic links. Paths
+ * use the USTAR `name` + `prefix` pair, so up to 255 bytes split on a `/`
+ * boundary. Beyond that the format itself has no answer without PAX, and
+ * {@link buildUstar} throws rather than truncate (nothing upstream bounds a
+ * `delivery.files` path, so this limit is real and must be loud), unless the
+ * caller asks for a PAX path record. A link target is the USTAR `linkname`
+ * field: 100 bytes at most, never extended. Everything this writer emits is
+ * reproducible byte-for-byte from its inputs.
+ *
+ * The sidecar writes the run's files with it; the platform writes the archives
+ * of the Docker sandbox backend's engine check with it.
  */
 
 const BLOCK_SIZE = 512;
 const NAME_FIELD = 100;
 const PREFIX_FIELD = 155;
+const LINKNAME_FIELD = 100;
+
+const TYPEFLAGS: Record<UstarEntry["type"], string> = { file: "0", directory: "5", symlink: "2" };
 
 export interface UstarEntry {
   /** Archive-relative path, no leading `/`. Max 255 bytes (UTF-8, see above). */
@@ -36,9 +44,11 @@ export interface UstarEntry {
   mode: number;
   uid: number;
   gid: number;
-  /** Omitted for directories. */
+  /** Omitted for directories and symbolic links. */
   content?: Uint8Array;
-  type: "file" | "directory";
+  type: "file" | "directory" | "symlink";
+  /** The target of a symbolic link (required for one, ignored otherwise). Max 100 bytes. */
+  linkTarget?: string;
   /** Modification time, seconds since the epoch. Default 0 (see {@link buildHeader}). */
   mtime?: number;
 }
@@ -109,7 +119,11 @@ function buildHeader(
   // Checksum is computed over a header whose own checksum field reads as
   // spaces — fill it now, sum, then overwrite.
   block.fill(0x20, 148, 156);
-  writeAscii(block, 156, typeflag ?? (entry.type === "directory" ? "5" : "0"), 1);
+  writeAscii(block, 156, typeflag ?? TYPEFLAGS[entry.type], 1);
+  if (typeflag === undefined && entry.type === "symlink") {
+    if (!entry.linkTarget) throw new Error(`ustar: symbolic link ${entry.path} has no target`);
+    writeAscii(block, 157, entry.linkTarget, LINKNAME_FIELD);
+  }
   writeAscii(block, 257, "ustar\0", 6);
   writeAscii(block, 263, "00", 2);
   // `prefix` sits AFTER the checksum field, so it must be written before the

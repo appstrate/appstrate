@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { TarStreamReader } from "../tar-reader.ts";
-import { ustarHeader, ustarPadding } from "../ustar.ts";
+import { ustarHeader, ustarPadding } from "@appstrate/core/ustar";
 
 const BLOCK = 512;
 

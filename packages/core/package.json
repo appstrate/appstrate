@@ -92,6 +92,7 @@
     "./token-usage": "./src/token-usage.ts",
     "./token-budget": "./src/token-budget.ts",
     "./sidecar-types": "./src/sidecar-types.ts",
+    "./ustar": "./src/ustar.ts",
     "./model-swap": "./src/model-swap.ts",
     "./model-generation": "./src/model-generation.ts",
     "./pairing-token": "./src/pairing-token.ts",

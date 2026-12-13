@@ -10,9 +10,11 @@
  *
  * - `docker-archive`: reads and writes through the engine's archive API on the holder container;
  *   the sidecar never opens a file of the workspace. A final symlink comes back as a symlink entry
- *   and is refused. A path that crosses a link planted in the volume is resolved by the engine
- *   inside the volume: never outside it, possibly at another path of the volume, which the runner
- *   could have written anyway. Listings walk the sidecar's read-only mount of the volume
+ *   and is refused. A path that crosses a link planted in the volume is confined by the engine:
+ *   Docker Engine 29.7 and newer resolve it inside the volume, possibly at another path of the
+ *   volume, which the runner could have written anyway; an older engine writes an archive entry
+ *   through a link out of its destination, and the platform refuses to initialise the Docker
+ *   sandbox backend on one (`engine-confinement-probe.ts`). Listings walk the sidecar's read-only mount of the volume
  *   ({@link SIDECAR_WORKSPACE_PIN_PATH}) as the `local` backend walks its root: names, types and
  *   sizes, never a file's content, so a listing costs what the entries it answers cost, whatever
  *   the size of a file beside them.
@@ -61,7 +63,12 @@ import {
   type WorkspaceListResponse,
   type WorkspaceWriteResponse,
 } from "@appstrate/core/sidecar-types";
-import { ustarHeader, ustarPadding, USTAR_END_OF_ARCHIVE_BYTES, type UstarEntry } from "./ustar.ts";
+import {
+  ustarHeader,
+  ustarPadding,
+  USTAR_END_OF_ARCHIVE_BYTES,
+  type UstarEntry,
+} from "@appstrate/core/ustar";
 import { TarStreamReader } from "./tar-reader.ts";
 import { dockerEngineFetch, type EngineFetch } from "./docker-engine.ts";
 import { logger } from "./logger.ts";
@@ -267,8 +274,10 @@ function trimRoot(root: string): string {
  * A write emits, before the file, only the parent directories that do not exist, each parent
  * checked from the top with a `HEAD` on the archive path: an existing directory keeps its owner,
  * mode and times, and a parent that is a symlink is refused (`HEAD` states the last component
- * without following it). A link swapped in between that check and the write is followed by the
- * engine inside the volume. What it creates is owned by {@link RUNNER_USER}, a file `0644` and a
+ * without following it). That check refuses what it can see and is not the guarantee: a link
+ * swapped in between it and the write is the engine's to confine, which Docker Engine 29.7 and
+ * newer do, and the platform refuses an engine that does not when it initialises the Docker sandbox
+ * backend. What it creates is owned by {@link RUNNER_USER}, a file `0644` and a
  * directory `0755`, dated now. An overwrite resets the file's mode to `0644`: the archive states
  * the mode it extracts, and carrying the old one over would need a stat that a concurrent `chmod`
  * can race.
