@@ -36,7 +36,7 @@ describe("route declarations", () => {
     for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
   });
 
-  it("grants « Applications » to any member when OIDC is on", () => {
+  it("grants « Connecter une application » to any member when OIDC is on", () => {
     expect(routeVerdict("/o/:org/me/apps", () => false, false, { oidc: true }, false)).toBe(
       "granted",
     );
@@ -160,7 +160,7 @@ describe("routeVerdict", () => {
     expect(routeVerdict("/account/devices", none, true, { oidc: true }, false)).toBe("granted");
   });
 
-  it("opens « Moi ici › Applications » while one of the modules filling it loads, never empty", () => {
+  it("opens « Moi ici › Connecter une application » while one of the modules filling it loads, never empty", () => {
     const all = () => true;
     expect(routeVerdict("/o/:org/me/apps", all, true, {}, false)).toBe("absent");
     expect(routeVerdict("/o/:org/me/apps", none, true, { oidc: true }, false)).toBe("granted");

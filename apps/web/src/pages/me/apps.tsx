@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * « Applications » in « Moi ici »: how to connect a client (MCP) to this organization, the ones the
+ * « Connecter une application » in « Moi ici »: how to connect a client (MCP) to this organization, the ones the
  * reader authorized here, and, for a holder of `access-grants:read`, those of every member.
  * Connecting is not administration: what the client may do is decided by the user's own permissions,
  * server-side.

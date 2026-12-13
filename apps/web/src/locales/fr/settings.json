@@ -1630,7 +1630,7 @@
   "accessGrants.mcpTitle": "Clients MCP",
   "accessGrants.cliTitle": "CLI et GitHub Action",
   "accessGrants.mcpEmptyTitle": "Aucun client MCP connecté",
-  "accessGrants.mcpEmptyHint": "Connectez un client MCP depuis « Applications », dans « Moi ici » d’une organisation, pour le voir ici.",
+  "accessGrants.mcpEmptyHint": "Connectez un client MCP depuis « Connecter une application », dans « Moi ici » d’une organisation, pour le voir ici.",
   "accessGrants.clientColumn": "Application",
   "accessGrants.targetColumn": "Accès à",
   "accessGrants.authorizedAtLabel": "Autorisé le",

@@ -57,7 +57,7 @@ function renderPage(org: Org): string {
   }
 }
 
-describe("« Applications » page", () => {
+describe("« Connecter une application » page", () => {
   it("explains how to connect, then lists the reader's own apps here, for every member", () => {
     const html = renderPage(orgFixture([]));
     expect(html).toContain(i18n.t("settings:orgSettings.mcpTitle"));

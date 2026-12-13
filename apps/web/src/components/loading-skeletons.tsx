@@ -808,7 +808,7 @@ export function SettingsTableSkeleton({
 }
 
 /**
- * Moi ici › Applications: how to connect a client, the table of the reader's apps here, then, for a
+ * Moi ici › Connecter une application: how to connect a client, the table of the reader's apps here, then, for a
  * holder of `access-grants:read`, every member's.
  */
 export function AppsPageSkeleton() {
