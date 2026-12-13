@@ -53,7 +53,7 @@ describe("SidebarTips", () => {
     const html = tips(["spaces:read"]);
     expect(stack(html)).toEqual(["catalogue:0"]);
     expect(html).toContain("Explorez le catalogue");
-    expect(html).toContain('href="/o/acme/catalogue/agent"');
+    expect(html).toContain('href="/o/acme/catalogue"');
     // One card: nothing to turn to.
     expect(html).not.toContain("Carte suivante");
   });

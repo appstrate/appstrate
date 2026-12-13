@@ -143,7 +143,7 @@ function useTipTargets(): Record<SidebarTipId, string> {
     chat: chatPath(),
     invite: orgPath("settings/members"),
     schedule: studioPath("schedules"),
-    catalogue: orgPath("catalogue/agent"),
+    catalogue: orgPath("catalogue"),
   };
 }
 

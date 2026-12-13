@@ -139,11 +139,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
           {/* Desktop only: a phone's drawer keeps its whole height for the navigation. */}
           {!isMobile && <SidebarTips />}
           <SidebarMenu className="px-2 pb-2" hidden={!catalogueReachable}>
-            <FooterEntry
-              to={orgPath("catalogue/agent")}
-              icon={LibraryBig}
-              label={t("nav.catalogue")}
-            />
+            <FooterEntry to={orgPath("catalogue")} icon={LibraryBig} label={t("nav.catalogue")} />
           </SidebarMenu>
           <SidebarMenu className="px-2 pb-2">
             <FooterEntry to={orgPath("settings")} icon={Settings} label={t("nav.settings")} />

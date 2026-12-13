@@ -103,7 +103,7 @@ describe("the sidebar in « Tous les espaces »", () => {
   });
 
   it("links it straight to the catalogue: no space is asked for", () => {
-    expect(sidebar(true, true)).toContain('href="/o/acme/catalogue/agent"');
+    expect(sidebar(true, true)).toContain('href="/o/acme/catalogue"');
   });
 });
 
