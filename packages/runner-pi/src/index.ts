@@ -96,6 +96,7 @@ export {
   type ToolDefinitionVerdict,
   type ToolSource,
   type ToolSourceDefinition,
+  type ToolSourceFinishContext,
   type ToolSourceHostOptions,
 } from "./tool-source.ts";
 

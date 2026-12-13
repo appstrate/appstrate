@@ -6,6 +6,10 @@
  * the credential proxy's core (`proxyCall`, over `runApiCall`) on the run's bound connection, and
  * journaled as one connection call of the run.
  *
+ * The run's calls keep one sticky-cookie jar per connection (`runCookieJar`): a cookie an upstream
+ * sets on one call goes back on the next call of the same run through the same connection, never
+ * through another connection, another run, or a REST caller's session.
+ *
  * A run whose sandbox gives it a workspace also gets each auth's `{ns}__api_upload` when the auth
  * declares an upload protocol: the file is read from the workspace through its port and sent in
  * chunks, each one an `api_call` of this source. The credential stays here and the bytes never
@@ -21,6 +25,7 @@ import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-hea
 import {
   decodeStrictBase64,
   inlineApiCallRequestSchema,
+  type CookieJar,
   invalidApiCallArguments,
   templateHost,
 } from "@appstrate/afps-runtime/resolvers";
@@ -50,7 +55,12 @@ import type { Actor } from "../../../lib/actor.ts";
 import { ApiError } from "../../../lib/errors.ts";
 import { trackAudit } from "../../audit.ts";
 import { recordConnectionCalls } from "../../credential-proxy/call-journal.ts";
-import { bodyReadError, proxyCall, ProxyCallError } from "../../credential-proxy/core.ts";
+import {
+  bodyReadError,
+  proxyCall,
+  ProxyCallError,
+  type CookieJarAdapter,
+} from "../../credential-proxy/core.ts";
 import { platformRunSelection } from "../../credential-proxy/integration-resolver.ts";
 import { requireRunActor } from "../../integration-credentials-resolver.ts";
 import { getCredentialProxyLimits } from "../../proxy-limits.ts";
@@ -137,11 +147,41 @@ function apiToolsSpec(spec: IntegrationSpawnSpec): IntegrationSpawnSpec {
   return { ...rest, ...(hidden.size > 0 ? { hiddenTools: [...hidden] } : {}) };
 }
 
+/** A run's sticky cookies: the proxy's jar store, and the release of every jar it holds. */
+export interface RunCookieJar {
+  store: CookieJarAdapter;
+  clear(): void;
+}
+
+/**
+ * The cookie jars of one run, one per connection, in this process's memory: a run's `api_call`s are
+ * all served by the process hosting its loop. Nothing outlives the run: `clear` releases them when
+ * its sources close, and a cookie's own expiry still applies inside the jar.
+ */
+export function runCookieJar(): RunCookieJar {
+  const jars = new Map<string, CookieJar>();
+  return {
+    store: {
+      get: async (_runId, connectionId) => {
+        let jar = jars.get(connectionId);
+        if (!jar) jars.set(connectionId, (jar = new Map()));
+        return jar;
+      },
+      set: async (_runId, connectionId, jar) => {
+        jars.set(connectionId, jar);
+      },
+    },
+    clear: () => jars.clear(),
+  };
+}
+
 export function apiToolSource(input: {
   spec: IntegrationSpawnSpec;
   run: ApiCallRun;
   required: boolean;
   signal: AbortSignal;
+  /** The run's sticky cookies, shared by every `api_call` source of the run. */
+  cookies: RunCookieJar;
   /** The run's ceiling on calls in flight, shared by every `api_call` source of the run. */
   inFlight: RunCallGate;
   /** The run's outbound proxy: every `api_call` leaves through it. */
@@ -191,7 +231,7 @@ export function apiToolSource(input: {
     const slot = await input.inFlight.acquire(callSignal);
     let result: CallToolResult;
     try {
-      result = await callApi(spec, run, parsed.data, input.proxyUrl, callSignal);
+      result = await callApi(spec, run, parsed.data, input.proxyUrl, input.cookies, callSignal);
     } finally {
       slot.release();
     }
@@ -283,6 +323,7 @@ async function callApi(
   run: ApiCallRun,
   args: ApiCallArgs,
   proxyUrl: string | null,
+  cookies: RunCookieJar,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
   const integrationId = spec.integrationId;
@@ -342,6 +383,11 @@ async function callApi(
       substituteBody: args.substituteBody === true,
       maxResponseBytes: getCredentialProxyLimits().max_response_bytes,
       ...(proxyUrl ? { proxyUrl } : {}),
+      // The run's own jar, keyed by its id: the proxy writes only with a positive TTL, which this
+      // in-memory store does not apply (the run's lifetime bounds the jar).
+      cookieJar: cookies.store,
+      jarSessionId: run.id,
+      cookieJarTtlSeconds: getCredentialProxyLimits().session_ttl_seconds,
       signal,
       run: platformRunSelection({
         orgId: run.orgId,

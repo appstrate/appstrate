@@ -7,8 +7,10 @@ import {
   type ToolDefinitionVerdict,
   type ToolSource,
   type ToolSourceDefinition,
+  type ToolSourceFinishContext,
   type ToolSourceHostOptions,
 } from "../src/tool-source.ts";
+import type { PiToolResult } from "../src/pi-tool-result.ts";
 
 interface Registered {
   name: string;
@@ -55,7 +57,7 @@ function host(sources: ToolSource[], opts: Partial<ToolSourceHostOptions> = {}) 
   const verdicts: string[] = [];
   const tools = new Map<string, Registered>();
   const factories = toolSourceFactories(sources, {
-    runId: "run_1",
+    loopId: "run_1",
     emit: () => {},
     readinessDeadlineMs: 1_000,
     verdict: async (_source, definition): Promise<ToolDefinitionVerdict> => {
@@ -172,7 +174,7 @@ describe("toolSourceFactories", () => {
     await expect(tool.execute("c1", {})).rejects.toThrow("could not be checked");
     await Bun.sleep(1);
     expect(calls).toEqual([]);
-    await expect(tool.execute("c2", {})).rejects.toThrow("changed since the run started");
+    await expect(tool.execute("c2", {})).rejects.toThrow("changed since it was announced");
     expect(textOf(await tool.execute("c3", {}))).toBe("ran docs__search");
     expect(asked).toBe(2);
   });
@@ -278,5 +280,75 @@ describe("several connections of one integration", () => {
     const { tools, warnings } = host([a.source, b.source]);
     expect([...tools.keys()]).toEqual(["docs__search"]);
     expect(warnings.map((w) => w.data.reason)).toEqual(["name_collision"]);
+  });
+});
+
+describe("a host with no run", () => {
+  it("finishes a call knowing the exposed name and the model's arguments", async () => {
+    const plain = fakeSource([def("docs__search")]);
+    const work = fakeSource([def("mail__send")], {
+      integrationId: "@acme/mail",
+      connection: { label: "work", accountId: null },
+    });
+    const home = fakeSource([def("mail__send")], {
+      integrationId: "@acme/mail",
+      connection: { label: "home", accountId: null },
+    });
+    const finished: Array<Omit<ToolSourceFinishContext, "signal">> = [];
+    const { tools } = host([plain.source, work.source, home.source], {
+      finishResult: async (_result, { signal: _signal, ...ctx }) => {
+        finished.push(ctx);
+        return { content: [{ type: "text", text: "finished" }], details: undefined };
+      },
+    });
+    for (const { source, ready } of [plain, work, home]) ready.resolve(source.announced);
+    await tools.get("docs__search")!.execute("c1", { q: "x" });
+    await tools.get("mail__send")!.execute("c2", { to: "a@b.c", connection: "home" });
+    expect(finished).toEqual([
+      { toolCallId: "c1", integrationId: "@acme/docs", toolName: "docs__search", args: { q: "x" } },
+      {
+        toolCallId: "c2",
+        integrationId: "@acme/mail",
+        toolName: "mail__send",
+        args: { to: "a@b.c", connection: "home" },
+      },
+    ]);
+  });
+
+  it("emits nothing without an emitter, and hands Pi the fields its finish adds", async () => {
+    const { source, ready } = fakeSource([def("docs__search")]);
+    ready.resolve([def("docs__search")]);
+    const tools = new Map<string, Registered>();
+    const factories = toolSourceFactories<PiToolResult & { actedSpaceIds: string[] }>([source], {
+      loopId: "turn_1",
+      readinessDeadlineMs: 1_000,
+      verdict: async () => "approved",
+      finishResult: async () => ({
+        content: [{ type: "text", text: "ok" }],
+        details: undefined,
+        actedSpaceIds: ["spc_1"],
+      }),
+      onRequiredFailure: () => {},
+      log: { warn: () => {} },
+    });
+    for (const factory of factories) {
+      void factory({ registerTool: (tool: Registered) => tools.set(tool.name, tool) } as never);
+    }
+    expect(await tools.get("docs__search")!.execute("c1", {})).toEqual({
+      content: [{ type: "text", text: "ok" }],
+      details: undefined,
+      actedSpaceIds: ["spc_1"],
+    });
+  });
+
+  it("asks no verdict and logs nothing when the source serves what it announced", async () => {
+    const { source, ready, calls } = fakeSource([def("docs__search"), def("docs__read")]);
+    const { tools, verdicts, warnings } = host([source]);
+    ready.resolve(source.announced);
+    expect(textOf(await tools.get("docs__search")!.execute("c1", {}))).toBe("ran docs__search");
+    expect(textOf(await tools.get("docs__read")!.execute("c2", {}))).toBe("ran docs__read");
+    expect(calls.map((c) => c.name)).toEqual(["docs__search", "docs__read"]);
+    expect(verdicts).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 });

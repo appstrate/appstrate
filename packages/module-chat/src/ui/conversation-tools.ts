@@ -11,7 +11,12 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { readAppstrateToolPartMetadata } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { deriveToolPhase, extractErrorMessage, unwrapToolResult } from "./tool-result.ts";
+import {
+  deriveToolPhase,
+  extractErrorMessage,
+  outcomePayloadOf,
+  unwrapToolResult,
+} from "./tool-result.ts";
 import { callOutcome, callPresentation, presentationMethod } from "./tool-presentation.ts";
 import { callSpaceOf } from "./conversation-scope.ts";
 import { extractRunId } from "./run-events.ts";
@@ -210,7 +215,11 @@ function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): Conv
     const error =
       status !== "error"
         ? undefined
-        : extractErrorMessage(part.state === "output-error" ? part.errorText : output);
+        : extractErrorMessage(
+            part.state === "output-error"
+              ? part.errorText
+              : outcomePayloadOf("output" in part ? part.output : undefined),
+          );
     const presentation = callPresentation(part);
     const durationMs = callOutcome(part)?.durationMs;
     const runId = "output" in part ? extractRunId(part.output) : undefined;

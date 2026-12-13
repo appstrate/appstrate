@@ -72,6 +72,7 @@ import {
   resolveSummaryCheckpoint,
 } from "./structured-session.ts";
 import { PI_CHAT_AGENT_DIR, PI_CHAT_CWD } from "./resource-loader.ts";
+import { openTurnLargeResults, type TurnLargeResults } from "./large-results.ts";
 
 export interface PiChatInput {
   /** Capacity reserved by the route before it persists the user turn. */
@@ -234,10 +235,38 @@ function settledWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
  * Drive one admitted Pi chat turn and return the UI-message-stream `Response`.
  */
 export function runPiChat(input: PiChatInput): Response {
+  const { model, windowAssumed } = input.modelBinding;
+  const startedAt = Date.now();
+  // The turn's large tool results, sized on the model's window when it is known (the token
+  // budget refuses any other value). Opening is synchronous. They are released where the turn
+  // ends: when its producer returns (`execute`'s `finally`, which every turn reaches, its body
+  // read or not), or here when the stream cannot be built. Not when the response closes: the
+  // producer outlives a reader that cancels, and its tools would lose their links mid-turn.
+  const knownWindow =
+    !windowAssumed && Number.isInteger(model.contextWindow) && model.contextWindow > 0;
+  const largeResults = openTurnLargeResults(
+    { orgId: input.orgId, userId: input.userId },
+    knownWindow
+      ? { budget: { contextWindowTokens: model.contextWindow, reserveTokens: model.maxTokens } }
+      : {},
+  );
+  try {
+    return streamPiChat(input, largeResults, startedAt);
+  } catch (err) {
+    largeResults.release();
+    throw err;
+  }
+}
+
+/** {@link runPiChat} once the turn's large results are open. */
+function streamPiChat(
+  input: PiChatInput,
+  largeResults: TurnLargeResults,
+  startedAt: number,
+): Response {
   const windDownGraceMs = input.windDownGraceMs ?? SESSION_ABORT_GRACE_MS;
   const { modelBinding, platformMcp, abortSignal, onError } = input;
   const model = modelBinding.model;
-  const startedAt = Date.now();
   const timings: TurnConstructionTimings = {
     mcpHandshakeMs: null,
     sdkLoadMs: null,
@@ -388,6 +417,7 @@ export function runPiChat(input: PiChatInput): Response {
               ...platformMcp,
               fileDelivery: delivery,
               pdfInput,
+              largeResults,
               writeChunk: write,
               signal: turnAbort.signal,
               // Budget seam: the turn deadline bounds every run_and_wait, and the
@@ -796,6 +826,8 @@ export function runPiChat(input: PiChatInput): Response {
           for (const chunk of closing.chunks) write(chunk);
         }
       } finally {
+        // The turn is over: its links go, and a tool still finishing past this point is refused one.
+        largeResults.release();
         clearTimeout(deadline);
         abortSignal.removeEventListener("abort", forwardAbort);
         unsubscribe?.();

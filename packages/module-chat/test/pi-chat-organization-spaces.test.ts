@@ -18,6 +18,7 @@ import { ACTIVE_SPACES_META_KEY, OPERATION_SPACES_META_KEY } from "@appstrate/co
 import { TOOL_PRESENTATION_META_KEY } from "@appstrate/core/mcp-presentation";
 import { platformMcpUrl } from "../src/platform-mcp.ts";
 import { buildPlatformMcpTools, type TurnSpaces } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import { buildStructuredPiTurn, type PiHistoryModel } from "../src/pi-chat/structured-session.ts";
 import { streamedMessage, toolCallEvents } from "./pi-turn.ts";
 import { discoverResult, modernMcpFake, RpcError } from "./modern-mcp-wire.ts";
@@ -243,6 +244,7 @@ async function tools(
   scope: Partial<Pick<TurnSpaces, "originSpaceId" | "spaces">> = {},
 ) {
   const built = await buildPlatformMcpTools({
+    largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
     url: platformMcpUrl(ORIGIN, "org_1"),
     headers: { authorization: "Bearer loopback", "x-org-id": "org_1" },
     organization: { ...organizationOf(transport, failingTouch), ...scope },
@@ -258,7 +260,11 @@ async function tools(
   const registered: RegisteredTool[] = [];
   const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as ExtensionAPI;
   for (const factory of built.extensionFactories) factory(pi);
-  return { built, tool: (name: string) => registered.find((tool) => tool.name === name)! };
+  return {
+    built,
+    names: registered.map((tool) => tool.name),
+    tool: (name: string) => registered.find((tool) => tool.name === name)!,
+  };
 }
 
 const text = (result: { content: Array<{ text: string }> }) => result.content[0]!.text;
@@ -271,6 +277,21 @@ const REPLAY_MODEL: PiHistoryModel = {
 };
 
 describe("a forwarded tool", () => {
+  it("is offered in the server's order, run_and_wait in its place, read_resource last", async () => {
+    const { built, names } = await tools(transcript());
+    try {
+      expect(names).toEqual([
+        "run_and_wait",
+        "read",
+        "search",
+        "invoke_operation",
+        "read_resource",
+      ]);
+    } finally {
+      await built.close();
+    }
+  });
+
   const remote = (meta: Record<string, unknown>, isError = false) => ({
     content: [{ type: "text", text: "platform response" }],
     _meta: meta,
@@ -545,6 +566,29 @@ describe("the conversation's forwarded tools and resources", () => {
       transport.events.length = 0;
       await tool("invoke_operation").execute("c4", { operation_id: "listAgents" });
       expect(transport.events).toEqual(["tools/call"]);
+    } finally {
+      await built.close();
+    }
+  });
+
+  it("records the spaces a result read from what the server sent, though the model's copy drops them", async () => {
+    const transport = transcript();
+    const found = { operations: { total: 0, items: [] }, searched_spaces: ["spc_alpha"] };
+    // A block kept from the model: its projection drops the structured payload beside it.
+    transport.answers.remote = {
+      content: [
+        { type: "text", text: JSON.stringify(found) },
+        { type: "text", text: "For the user only.", annotations: { audience: ["user"] } },
+      ],
+      structuredContent: found,
+    };
+    const { built, tool } = await tools(transport);
+    try {
+      const result = await tool("search").execute("c1", { query: "x" });
+      expect(transport.events).toEqual(["tools/call", "touch spc_alpha"]);
+      expect(result.content.map((block) => block.text).join("\n")).not.toContain(
+        "For the user only.",
+      );
     } finally {
       await built.close();
     }

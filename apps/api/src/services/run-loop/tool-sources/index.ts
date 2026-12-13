@@ -39,7 +39,7 @@ import {
   type ResolvedIntegrationVersion,
 } from "../../integration-service.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "../../system-packages.ts";
-import { apiToolSource, type ApiCallRun } from "./api-source.ts";
+import { apiToolSource, runCookieJar, type ApiCallRun } from "./api-source.ts";
 import { platformToolSource } from "./platform-source.ts";
 import { remoteMcpToolSource, type RemoteMcpToolSource } from "./remote-mcp-source.ts";
 import { localToolSource } from "./local-source.ts";
@@ -91,7 +91,7 @@ export interface RunToolSources {
   toolNames: ReadonlySet<string>;
   /** The definitions announced to the model, by the integration serving each. */
   announced: ReadonlyArray<{ integrationId: string; definition: ToolSourceDefinition }>;
-  /** Closes the remote sessions. Idempotent. */
+  /** Closes the remote sessions and releases the run's cookie jars. Idempotent. */
   close(): Promise<void>;
 }
 
@@ -128,6 +128,7 @@ async function openSources(
   const { host } = input;
   // One ceiling for the run, whichever integration a call goes through.
   const inFlight = runCallGate();
+  const cookies = runCookieJar();
   const proxyUrl = input.proxyUrl ?? null;
   let sandbox: Promise<SandboxSession> | undefined;
   const openSpec = async (spec: IntegrationSpawnSpec): Promise<OpenedSpec> => {
@@ -143,6 +144,7 @@ async function openSources(
           ...common,
           run: host,
           inFlight,
+          cookies,
           proxyUrl,
           workspace: input.workspace ?? null,
           emit: input.emit,
@@ -275,7 +277,7 @@ async function openSources(
   const factories = toolSourceFactories(
     hosted.map((h) => h.source),
     {
-      runId: host.id,
+      loopId: host.id,
       emit: input.emit,
       readinessDeadlineMs: input.connectDeadlineMs,
       verdict: (source, definition) => {
@@ -302,7 +304,8 @@ async function openSources(
     announced: hosted.flatMap(({ source }) =>
       source.announced.map((definition) => ({ integrationId: source.integrationId, definition })),
     ),
-    close: () => (closed ??= Promise.all(remotes.map((r) => r.close())).then(() => {})),
+    close: () =>
+      (closed ??= Promise.all(remotes.map((r) => r.close())).then(() => cookies.clear())),
   };
 }
 

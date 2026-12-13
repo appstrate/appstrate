@@ -217,6 +217,13 @@ export function chatActsIn(permissions: readonly string[]): boolean {
 export const CHAT_LOOPBACK_AUTH_METHOD = "chat-loopback";
 
 /**
+ * The `_meta` key of an MCP tool result under which the platform states, in one sentence for the
+ * model, what its text left out (a body cut at a byte limit). The chat keeps that sentence beside
+ * the link when the text itself is kept out of the model's context.
+ */
+export const RESULT_NOTE_META_KEY = "dev.appstrate/result-note";
+
+/**
  * The web shell's query parameter that enters a space when an in-app link opens
  * (`?enterSpace=<space id>`). One definition for the two writers of such links: the shell's own
  * lists, and the chat, which persists run links into a conversation (the notice of a run that

@@ -13,7 +13,9 @@
 import type { CallToolResult } from "@appstrate/mcp-transport";
 import {
   CHUNK_REQUEST_PROPERTIES,
+  ChunkRequestError,
   chunkSummary,
+  isChunkRequested,
   parseChunkRequest,
   readChunk,
   type ResourceText,
@@ -39,6 +41,18 @@ type ResourceResolver = (uri: string, signal?: AbortSignal) => Promise<ResourceT
 type ToolDefinition = Parameters<ExtensionAPI["registerTool"]>[0];
 type ToolExecuteResult = Awaited<ReturnType<ToolDefinition["execute"]>>;
 
+/** A whole read whose result the caller renders itself. */
+type ResourceRenderer = (
+  uri: string,
+  toolCallId: string,
+  signal?: AbortSignal,
+) => Promise<ToolExecuteResult>;
+
+/**
+ * What the tool reads, in three modes: `resolve` alone (text, by range and by pattern), `render`
+ * alone (a whole read, no range), or both: `resolve` first, and `render` for a URI it does not
+ * serve, which is read whole (a range or a pattern on it is refused).
+ */
 export type ReadResourceToolOptions =
   | {
       /** What the loop's resolver serves, and only that: the model reads no other URI. */
@@ -50,8 +64,13 @@ export type ReadResourceToolOptions =
   | {
       description: string;
       uriDescription: string;
-      /** A whole read whose result the caller renders itself; the tool takes no range. */
-      render: (uri: string, toolCallId: string, signal?: AbortSignal) => Promise<ToolExecuteResult>;
+      render: ResourceRenderer;
+    }
+  | {
+      description: string;
+      uriDescription: string;
+      resolve: ResourceResolver;
+      render: ResourceRenderer;
     };
 
 export function readResourceToolFactory(options: ReadResourceToolOptions): ExtensionFactory {
@@ -82,7 +101,16 @@ export function readResourceToolFactory(options: ReadResourceToolOptions): Exten
         if (!("resolve" in options)) return options.render(uri, toolCallId, signal);
         const request = parseChunkRequest(args);
         const source = await options.resolve(uri, signal);
-        if (!source) throw new Error(`Resource not found: ${uri}`);
+        if (!source) {
+          if (!("render" in options)) throw new Error(`Resource not found: ${uri}`);
+          if (isChunkRequested(request)) {
+            throw new ChunkRequestError(
+              `${uri} is read whole: \`offset\`, \`limit\` and \`pattern\` do not apply to it. ` +
+                `Call ${READ_RESOURCE_TOOL} again with its \`uri\` alone.`,
+            );
+          }
+          return options.render(uri, toolCallId, signal);
+        }
         const chunk = readChunk(source, request);
         const summary = chunkSummary(uri, chunk);
         return {
@@ -118,10 +146,7 @@ interface FinisherWorkspace {
  * - with a `workspace`, everything kept and every embedded resource or image is
  *   copied into the workspace under `resources/<file>` and the model is given
  *   its path (`spillResourcesToWorkspace`);
- * - without one, a kept text is replaced by a link the model reads with
- *   {@link READ_RESOURCE_TOOL}, embedded text resources are budgeted like text,
- *   an embedded binary one is named, never shown, and an error result is never
- *   spilled (the model must read its failure), only cut.
+ * - without one, {@link linkLargeToolResult}.
  *
  * Images keep the inline-image policy.
  */
@@ -131,44 +156,58 @@ export function largeResultFinisher(
 ): LargeResultFinish {
   const { workspace } = opts;
   return async (result, { toolCallId, integrationId }) => {
+    if (!workspace) return callToolResultToPi(linkLargeToolResult(result, budget, integrationId));
     const budgeted = budgetMcpToolResult(result, budget, integrationId);
-    if (workspace) {
-      const spilled = await spillResourcesToWorkspace(budgeted, {
-        workspace: workspace.port,
-        toolCallId,
-        runId: workspace.runId,
-        emit: workspace.emit,
-        readResource: async (uri) => {
-          const kept = budget.blobStore.read(uri);
-          if (!kept) throw new Error(`${uri} is not kept by this loop`);
-          return {
-            contents: [
-              { uri, mimeType: kept.mimeType, blob: Buffer.from(kept.bytes).toString("base64") },
-            ],
-          };
-        },
-      });
-      return callToolResultToPi(spilled);
-    }
-    const content = budgeted.content.map((block) => {
-      if (block.type === "resource" && "blob" in block.resource)
-        return binaryNotice(block.resource);
-      if (
-        !budgeted.isError &&
-        block.type === "resource" &&
-        "text" in block.resource &&
-        typeof block.resource.text === "string"
-      ) {
-        const replacement = spillTextIfOverBudget(block.resource.text, budget, {
-          mimeType: block.resource.mimeType ?? "text/plain",
-          source: integrationId,
-        });
-        if (replacement) return linkNotice(replacement);
-      }
-      return linkNotice(block);
+    const spilled = await spillResourcesToWorkspace(budgeted, {
+      workspace: workspace.port,
+      toolCallId,
+      runId: workspace.runId,
+      emit: workspace.emit,
+      readResource: async (uri) => {
+        const kept = budget.blobStore.read(uri);
+        if (!kept) throw new Error(`${uri} is not kept by this loop`);
+        return {
+          contents: [
+            { uri, mimeType: kept.mimeType, blob: Buffer.from(kept.bytes).toString("base64") },
+          ],
+        };
+      },
     });
-    return callToolResultToPi({ ...budgeted, content });
+    return callToolResultToPi(spilled);
   };
+}
+
+/**
+ * The budget step of a tool result in a loop with no workspace, still an MCP result: text over
+ * `budget` is kept in its store and replaced by a link notice naming {@link READ_RESOURCE_TOOL},
+ * embedded text resources are budgeted like text, an embedded binary one is named, never shown,
+ * and an error result is never kept (the model must read its failure), only cut. `source` names
+ * what produced the result in the store and its logs. The caller turns it into a Pi result with
+ * its own image and resource policy.
+ */
+export function linkLargeToolResult(
+  result: CallToolResult,
+  budget: ToolOutputBudgetDeps,
+  source: string,
+): CallToolResult {
+  const budgeted = budgetMcpToolResult(result, budget, source);
+  const content = budgeted.content.map((block) => {
+    if (block.type === "resource" && "blob" in block.resource) return binaryNotice(block.resource);
+    if (
+      !budgeted.isError &&
+      block.type === "resource" &&
+      "text" in block.resource &&
+      typeof block.resource.text === "string"
+    ) {
+      const replacement = spillTextIfOverBudget(block.resource.text, budget, {
+        mimeType: block.resource.mimeType ?? "text/plain",
+        source,
+      });
+      if (replacement) return linkNotice(replacement);
+    }
+    return linkNotice(block);
+  });
+  return { ...budgeted, content };
 }
 
 type ContentBlock = CallToolResult["content"][number];
@@ -184,7 +223,8 @@ function binaryNotice(resource: { blob: string; mimeType?: string }): ContentBlo
     type: "text",
     text:
       `[Binary content (${resource.mimeType ?? "application/octet-stream"}, ${bytes} bytes) not ` +
-      `shown: this run has no workspace to keep it.]`,
+      `shown, as there is no workspace here to keep it; ask for a text format if the source ` +
+      `has one.]`,
   };
 }
 

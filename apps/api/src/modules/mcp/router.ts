@@ -66,7 +66,7 @@ import { CHAT_LOOPBACK_AUTH_METHOD, OPERATION_INDEX_HEADING } from "@appstrate/c
 import { RUN_AND_WAIT_RESUME_INSTRUCTION } from "@appstrate/core/run-and-wait-client";
 import { requireModulePermission } from "@appstrate/core/permissions";
 import { forbidden, invalidRequest, methodNotAllowed, notFound } from "../../lib/errors.ts";
-import { getActor } from "../../lib/actor.ts";
+import { getActor, issuingChatSessionId } from "../../lib/actor.ts";
 import { bearerCaller, isBearerOnlyCaller } from "../../lib/bearer-only.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { enterSpaceById } from "../../middleware/space-context.ts";
@@ -105,6 +105,7 @@ import {
 } from "./tools.ts";
 import { buildOperationIndex, buildOrgWideOperationIndex, operationIdGranted } from "./catalog.ts";
 import { buildSkillServer } from "./skills.ts";
+import { chatCallerKey } from "./result-bounds.ts";
 import { servedSkillsContext } from "../../services/served-skills.ts";
 import { SKILL_URI_PREFIX } from "@appstrate/core/skill-address";
 import { SPACE_LIST_INLINE_MAX } from "@appstrate/core/mcp-spaces";
@@ -804,6 +805,12 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       },
       // `search`, `describe` and `read` reach skills through the Skills extension's own reader.
       skills,
+      // The authenticated method, a bearer only this process mints; never `renders_cards`, which
+      // any client may send. Its large calls are counted per conversation (a claim the bearer
+      // signs), else per user.
+      ...(c.get("authMethod") === CHAT_LOOPBACK_AUTH_METHOD
+        ? { chatCaller: chatCallerKey(issuingChatSessionId(c), actor) }
+        : {}),
     };
     const surface = orgSpaces
       ? unionSurface(orgSpaces.reachable)

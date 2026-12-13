@@ -28,6 +28,7 @@ import {
 import { mcpRpc } from "../../../apps/api/test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
 import { buildPlatformMcpTools, connectPlatformMcp } from "../src/pi-chat/mcp-tools.ts";
+import { openTurnLargeResults } from "../src/pi-chat/large-results.ts";
 import type { ExtensionAPI } from "@appstrate/runner-pi";
 import { MODERN_PROTOCOL_VERSION } from "@appstrate/mcp-transport/testing";
 import { db } from "@appstrate/db/client";
@@ -313,6 +314,7 @@ describe("`read_resource` in a discovery turn, over the turn's own bearer", () =
       { skillDiscovery: true },
     );
     const turn = await buildPlatformMcpTools({
+      largeResults: openTurnLargeResults({ orgId: "org_test", userId: "user_test" }),
       url: platformMcpUrl("http://localhost", owner.orgId),
       headers: {
         Authorization: `Bearer ${mintMcpLoopbackToken({

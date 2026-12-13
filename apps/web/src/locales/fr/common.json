@@ -323,7 +323,7 @@
   "apiError.tool_blocks_limit": "Un espace bloquerait plus que le nombre maximal d’outils de cette intégration, ses blocages et ceux de l’organisation ensemble : levez un blocage avant d’en ajouter un autre.",
   "apiError.tool_governed_by_organization": "L’organisation décide de cet outil : un espace ne peut ni approuver un outil que l’organisation a approuvé, ni lever un blocage posé par l’organisation. Adressez-vous à un administrateur de l’organisation.",
   "apiError.tool_hidden": "La plateforme masque cet outil dans tous les espaces : il ne peut pas être approuvé.",
-  "apiError.tool_definition_not_approved": "La définition de cet outil n’est pas une définition approuvée : vérifiez-la dans les réglages de l’intégration.",
+  "apiError.tool_definition_not_approved": "Cet outil n’a pas été appelé, rien n’a été envoyé : sa définition n’est pas une de celles que l’espace a approuvées (vérifiez-la dans les réglages de l’intégration), son serveur ne le propose plus, ou la liste d’outils du serveur a été coupée avant de l’atteindre.",
   "apiError.upstream_credential_rejected": "Le serveur MCP de l'intégration a refusé l'identifiant de la connexion : reconnectez l'intégration, ou vérifiez que son compte a la permission dont l'outil a besoin.",
   "apiError.tool_catalog_unavailable": "Le catalogue d'outils du serveur MCP de l'intégration n'a pas pu être lu à temps ; rien n'a été envoyé. Réessayez.",
   "apiError.upstream_invalid_params": "Le serveur MCP de l'intégration a refusé les arguments ou le nom de l'outil appelé.",

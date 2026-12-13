@@ -45,7 +45,7 @@ describe("createLargeResultStore", () => {
       { ...run, id: "run_2" },
       { ...run, spaceId: "spc_b" },
       { ...run, orgId: "org_b" },
-      { ...run, kind: "chat" },
+      { kind: "chat", orgId: run.orgId, userId: "usr_a", id: run.id },
     ];
     for (const owner of strangers) {
       // Even a stranger that opened its own scope reads nothing of another's.
@@ -56,6 +56,36 @@ describe("createLargeResultStore", () => {
     const forged = record.uri.replace("run_1", "run_2");
     expect(store.read({ ...run, id: "run_2" }, forged)).toBeNull();
     expect(store.read(run, record.uri)?.text).toBe("secret");
+  });
+
+  it("refuses a chat turn's link to another user, another turn and a run of the same id", () => {
+    const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 22 });
+    const turn: LargeResultOwner = { kind: "chat", orgId: "org_a", userId: "usr_a", id: "turn_1" };
+    const record = store.open(turn).blobStore.put(new TextEncoder().encode("user A's result"));
+    const strangers: LargeResultOwner[] = [
+      { ...turn, userId: "usr_b" },
+      { ...turn, id: "turn_2" },
+      { ...turn, orgId: "org_b" },
+      { kind: "run", orgId: "org_a", spaceId: "usr_a", id: "turn_1" },
+    ];
+    for (const owner of strangers) {
+      store.open(owner);
+      expect(store.read(owner, record.uri)).toBeNull();
+    }
+    expect(store.read({ ...turn }, record.uri)?.text).toBe("user A's result");
+  });
+
+  it("bounds each store on its own: a full one never refuses another's write", () => {
+    const runs = createLargeResultStore({ maxBytesPerOwner: 100, maxTotalBytes: 100 });
+    const chat = createLargeResultStore({ maxBytesPerOwner: 100, maxTotalBytes: 100 });
+    runs.open(run).blobStore.put(bytes(100));
+    expect(() => runs.open({ ...run, id: "run_2" }).blobStore.put(bytes(1))).toThrow(
+      /every scope together/,
+    );
+    const turn: LargeResultOwner = { kind: "chat", orgId: "org_a", userId: "usr_a", id: "turn_1" };
+    chat.open(turn).blobStore.put(bytes(100));
+    expect(chat.bytesUsed()).toBe(100);
+    expect(runs.bytesUsed()).toBe(100);
   });
 
   it("evicts an owner's least recently used blobs to stay under its own bound", () => {

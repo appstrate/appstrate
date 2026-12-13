@@ -323,7 +323,7 @@
   "apiError.tool_blocks_limit": "A space would block more than the maximum number of tools of this integration, its own blocks and the organization's together: lift a block before adding another.",
   "apiError.tool_governed_by_organization": "The organization decides this tool: a space cannot approve a tool the organization approved, nor lift a block the organization set. Ask an organization administrator.",
   "apiError.tool_hidden": "The platform hides this tool in every space: it cannot be approved.",
-  "apiError.tool_definition_not_approved": "This tool's definition is not an approved one: review it in the integration's settings.",
+  "apiError.tool_definition_not_approved": "This tool was not called, nothing was sent: its definition is not one this space approved (review it in the integration's settings), its server no longer offers it, or the server's tool list was cut before reaching it.",
   "apiError.upstream_credential_rejected": "The integration's MCP server refused the connection's credential: reconnect the integration, or check that its account has the permission the tool needs.",
   "apiError.tool_catalog_unavailable": "The integration's MCP server tool catalog could not be read in time; nothing was sent. Retry.",
   "apiError.upstream_invalid_params": "The integration's MCP server refused the tool call's arguments or tool name.",

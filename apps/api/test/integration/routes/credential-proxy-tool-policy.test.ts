@@ -5,7 +5,7 @@
  * approval, declared or not, on a closed or an open catalog, is offered and callable only at an
  * approved definition; on a closed catalog an undeclared tool needs one to be offered at all.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { integrationToolSnapshots } from "@appstrate/db/schema";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
@@ -17,10 +17,12 @@ import {
   insertToolApprovals,
   insertToolBlocks,
   orgPolicyTarget,
+  oversizedListing,
   policyTarget,
   toolFingerprint,
 } from "../../helpers/tool-policy.ts";
 import { getTestApp } from "../../helpers/app.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
 import { flushRedis } from "../../helpers/redis.ts";
@@ -97,7 +99,10 @@ describe("the space tool policy over a remote integration's typed tools", () => 
       headers: { ...headers(), "Content-Type": "application/json" },
       body: JSON.stringify({ integration_package_id: ID, name, arguments: {} }),
     });
-    return { status: res.status, body: (await res.json()) as { code?: string } };
+    return {
+      status: res.status,
+      body: (await res.json()) as { code?: string; detail?: string },
+    };
   };
   const liveFingerprint = async (tool: string) => {
     const [row] = await db.select().from(integrationToolSnapshots);
@@ -198,6 +203,126 @@ describe("the space tool policy over a remote integration's typed tools", () => 
     clearAllCachesLocally();
     expect(await listNames()).toContain(`acme_files__${tool}`);
     expect((await call(tool)).status).toBe(200);
+  });
+
+  it("logs one line per refusal of a drifted definition, naming the tool and never its arguments", async () => {
+    const server = serve("Writes a file.");
+    await seedProxyIntegration(ctx, closed(server.url));
+    await approve("write_file", toolFingerprint("write_file", "A definition no longer listed."));
+    clearAllCachesLocally();
+    const warn = spyOn(logger, "warn");
+    try {
+      const refuse = async () => {
+        const res = await getTestApp().request("/api/credential-proxy/tools/call", {
+          method: "POST",
+          headers: { ...headers(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            integration_package_id: ID,
+            name: "write_file",
+            arguments: { path: "secret-argument-value" },
+          }),
+        });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({
+          code: "tool_definition_not_approved",
+          detail: `The definition of tool 'write_file' on integration '${ID}' is not one this space approved; review it in the integration's settings.`,
+        });
+      };
+      const drifts = () =>
+        warn.mock.calls.filter(
+          ([message]) => message === "integration tool drifted from its announced definition",
+        );
+
+      await refuse();
+      expect(drifts()).toEqual([
+        [
+          "integration tool drifted from its announced definition",
+          {
+            integrationId: ID,
+            tool: "write_file",
+            reason: "definition_not_approved",
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+          },
+        ],
+      ]);
+      await refuse();
+      expect(drifts()).toHaveLength(2);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-argument-value");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(apiKey);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  /** The drift lines logged while `run` ran. */
+  const driftLines = async (run: () => Promise<void>) => {
+    const warn = spyOn(logger, "warn");
+    try {
+      await run();
+      return warn.mock.calls.filter(
+        ([message]) => message === "integration tool drifted from its announced definition",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  };
+
+  it("logs `not_listed`, not a refused definition, for an approved tool the server no longer lists", async () => {
+    const server = serve("Writes a file.");
+    await seedProxyIntegration(ctx, closed(server.url));
+    // Approved once; the server lists `read_file` and `write_file`, never `delete_file`.
+    await approve("delete_file", toolFingerprint("delete_file", "Deletes a file."));
+    clearAllCachesLocally();
+    server.requests.length = 0;
+
+    const lines = await driftLines(async () => {
+      const refused = await call("delete_file");
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("tool_definition_not_approved");
+      expect(refused.body.detail).toBe(
+        `Tool 'delete_file' holds an approval, but the MCP server of integration '${ID}' no ` +
+          "longer offers a tool under that name; nothing was sent.",
+      );
+    });
+    expect(lines).toEqual([
+      [
+        "integration tool drifted from its announced definition",
+        {
+          integrationId: ID,
+          tool: "delete_file",
+          reason: "not_listed",
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+        },
+      ],
+    ]);
+    expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
+  });
+
+  it("logs no drift for an approved tool past a truncated listing, and calls nothing", async () => {
+    // More descriptors than one catalog keeps: the listing stops before the last ones.
+    const listing = oversizedListing();
+    const server = startFakeMcpServer({ tools: listing });
+    servers.push(server);
+    const last = listing.at(-1)!;
+    await seedProxyIntegration(ctx, closed(server.url));
+    await approve(last.name, toolFingerprint(last.name, last.description));
+    clearAllCachesLocally();
+    server.requests.length = 0;
+
+    const lines = await driftLines(async () => {
+      const refused = await call(last.name);
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("tool_definition_not_approved");
+      expect(refused.body.detail).toBe(
+        `The tool list of integration '${ID}''s MCP server was cut before reaching tool ` +
+          `'${last.name}', so its definition could not be checked against the approved one; ` +
+          "nothing was sent.",
+      );
+    });
+    expect(lines).toEqual([]);
+    expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
   });
 
   describe("a tool the organization approved", () => {

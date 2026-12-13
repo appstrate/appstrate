@@ -280,6 +280,13 @@ export interface McpToolContext {
   orgSpaces?: OrgWideToolSpaces;
   /** The skills the connection reaches, through the Skills extension's reader (`./skills.ts`). */
   skills: McpSkillReader;
+  /**
+   * Set when the request authenticated with the chat's loopback bearer (`CHAT_LOOPBACK_AUTH_METHOD`),
+   * by the router from the auth method and the bearer's own claims alone: the chat caller whose
+   * integration tool results are bounded by the chat's limits (`result-bounds.ts`). Absent, an
+   * external client.
+   */
+  chatCaller?: string;
 }
 
 /** Never let an observer error affect the tool result. */
@@ -2911,6 +2918,7 @@ export function buildMcpTools(ctx: McpToolContext, surface: McpSurface): Appstra
     origin: ctx.origin,
     authHeaders: ctx.authHeaders,
     dispatch: ctx.dispatch,
+    ...(ctx.chatCaller !== undefined ? { chatCaller: ctx.chatCaller } : {}),
     observe: (event) => emit(ctx, event),
     runs: surface.runs,
   };

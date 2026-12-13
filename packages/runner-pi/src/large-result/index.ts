@@ -24,6 +24,7 @@ export { setLargeResultLogger } from "./log.ts";
 export { boundedSourceRead } from "./bounded-read.ts";
 export {
   API_CALLS_IN_FLIGHT_PER_RUN,
+  largeBodyGate,
   largeBodyStats,
   runCallGate,
   withBufferedBody,

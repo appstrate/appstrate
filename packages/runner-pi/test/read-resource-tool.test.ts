@@ -5,6 +5,7 @@ import type { CallToolResult } from "@appstrate/mcp-transport";
 import {
   READ_RESOURCE_TOOL,
   largeResultFinisher,
+  linkLargeToolResult,
   readResourceToolFactory,
   type ReadResourceToolOptions,
 } from "../src/read-resource-tool.ts";
@@ -101,6 +102,82 @@ describe("readResourceToolFactory with a renderer", () => {
   });
 });
 
+describe("readResourceToolFactory with a resolver and a renderer", () => {
+  const turn: LargeResultOwner = { kind: "chat", orgId: "org_1", userId: "usr_1", id: "turn_1" };
+  const lines = Array.from({ length: 4000 }, (_, i) => `row ${i}`).join("\n");
+  const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
+  const linked = linkLargeToolResult(
+    { content: [{ type: "text", text: lines }] },
+    store.open(turn),
+    "@acme/api",
+  );
+  const notice = (linked.content[0] as { text: string }).text;
+  const uri = /kept at (\S+?)\./.exec(notice)![1]!;
+  const rendered: string[] = [];
+  const tool = register({
+    description: "Read it.",
+    uriDescription: "The URI.",
+    resolve: async (asked) => store.read(turn, asked),
+    render: async (asked) => {
+      rendered.push(asked);
+      return { content: [{ type: "text", text: `rendered ${asked}` }], details: { uri: asked } };
+    },
+  });
+  const texts = (result: unknown) =>
+    (result as { content: Array<{ text: string }> }).content.map((c) => c.text);
+
+  it("takes a range and a pattern", () => {
+    expect(Object.keys(tool.parameters.properties)).toEqual(["uri", "offset", "limit", "pattern"]);
+  });
+
+  it("reads a kept result by range and by pattern, without rendering it", async () => {
+    expect(notice).toContain(`Read it with ${READ_RESOURCE_TOOL}`);
+    const range = texts(await tool.execute("c1", { uri, offset: 0, limit: 12 }));
+    expect(JSON.parse(range[0]!)).toMatchObject({ uri, offset: 0, total_size: lines.length });
+    expect(range[1]).toBe("row 0\nrow 1\n");
+    const found = texts(await tool.execute("c2", { uri, pattern: "row 3999" }));
+    expect(JSON.parse(found[0]!)).toMatchObject({ match_count: 1 });
+    expect(found[1]).toContain("row 3999");
+    expect(rendered).toEqual([]);
+  });
+
+  it("renders a URI the resolver does not serve, read whole", async () => {
+    expect(texts(await tool.execute("c3", { uri: "skill://doc/SKILL.md" }))).toEqual([
+      "rendered skill://doc/SKILL.md",
+    ]);
+    expect(rendered).toEqual(["skill://doc/SKILL.md"]);
+  });
+
+  it("refuses a range or a pattern on a URI it renders, without rendering it", async () => {
+    rendered.length = 0;
+    for (const range of [{ offset: 0 }, { limit: 10 }, { pattern: "x" }]) {
+      await expect(tool.execute("c4", { uri: "skill://doc/SKILL.md", ...range })).rejects.toThrow(
+        "skill://doc/SKILL.md is read whole",
+      );
+    }
+    expect(rendered).toEqual([]);
+  });
+});
+
+describe("linkLargeToolResult", () => {
+  it("keeps a large text and gives the same link notice the finisher gives", async () => {
+    const large = "y".repeat(DEFAULT_INLINE_OUTPUT_TOKENS * 8);
+    const result: CallToolResult = { content: [{ type: "text", text: large }] };
+    const linkStore = createLargeResultStore({ maxBytesPerOwner: 1 << 22, maxTotalBytes: 1 << 22 });
+    const linked = linkLargeToolResult(result, linkStore.open(owner), "@acme/api");
+    const finishStore = createLargeResultStore({
+      maxBytesPerOwner: 1 << 22,
+      maxTotalBytes: 1 << 22,
+    });
+    const finished = await largeResultFinisher(finishStore.open(owner))(result, ctx);
+    const linkText = (linked.content[0] as { text: string }).text;
+    expect(linked.content).toHaveLength(1);
+    expect(linkText).toMatch(/^\[Result too large to show inline, kept at appstrate:\/\//);
+    const withoutUri = (text: string) => text.replaceAll(/appstrate:\/\/\S+?(?=[."])/g, "<uri>");
+    expect(withoutUri(linkText)).toBe(withoutUri((finished.content[0] as { text: string }).text));
+  });
+});
+
 describe("largeResultFinisher", () => {
   it("names a 2 MB binary resource by media type and size, never its bytes", async () => {
     const store = createLargeResultStore({ maxBytesPerOwner: 1 << 20, maxTotalBytes: 1 << 20 });
@@ -123,8 +200,8 @@ describe("largeResultFinisher", () => {
       {
         type: "text",
         text:
-          "[Binary content (application/octet-stream, 2097152 bytes) not shown: this run has no " +
-          "workspace to keep it.]",
+          "[Binary content (application/octet-stream, 2097152 bytes) not shown, as there is no " +
+          "workspace here to keep it; ask for a text format if the source has one.]",
       },
     ]);
   });

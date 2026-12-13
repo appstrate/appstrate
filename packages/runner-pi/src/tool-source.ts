@@ -2,12 +2,12 @@
 // Copyright 2026 Appstrate
 
 /**
- * Where a run's integration tools come from when the loop runs outside the sandbox: one
- * {@link ToolSource} per integration bound to the run, and {@link toolSourceFactories}, which turns
- * sources into Pi tools under rules that hold whatever the source is. The model is given the tools
- * announced before anything started, and that list never changes during the run; a call waits for
- * the source's real definitions, and is refused when its tool is absent from them or changed into
- * a definition nobody approved.
+ * Where a loop's integration tools come from when it runs outside the sandbox (a run's, or a chat
+ * turn's): one {@link ToolSource} per integration bound to it, and {@link toolSourceFactories},
+ * which turns sources into Pi tools under rules that hold whatever the source is. The model is
+ * given the tools announced before anything started, and that list never changes during the
+ * loop; a call waits for the source's real definitions, and is refused when its tool is absent
+ * from them or changed into a definition nobody approved.
  */
 
 import {
@@ -33,44 +33,58 @@ export interface ToolSourceDefinition {
   fingerprint: string;
 }
 
-/** One integration's tools for one run. */
+/** One integration's tools for one loop. */
 export interface ToolSource {
   readonly integrationId: string;
-  /** A source the run cannot go without: its failure to start stops the run. */
+  /** A source the loop cannot go without: its failure to start stops the loop. */
   readonly required: boolean;
   /**
-   * The connection the source acts on. When several connections of one integration serve a run,
+   * The connection the source acts on. When several connections of one integration serve a loop,
    * each of its tools is exposed once with a `connection` selector routing to their sources.
    */
   readonly connection?: { label: string; accountId: string | null };
   /** The definitions announced to the model, known without starting anything. */
   readonly announced: readonly ToolSourceDefinition[];
-  /** Started with the run: the definitions the source really serves. */
+  /** Started with the loop: the definitions the source really serves. */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
   /** Calls the tool exposed as `name`. A failure throws a message safe to show the model. */
   call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult>;
 }
 
-/** Whether a definition that differs from the announced one may run. */
+/** Whether a definition that differs from the announced one may be called. */
 export type ToolDefinitionVerdict = "approved" | "pending";
 
 interface ToolSourceLog {
   warn(message: string, data: Record<string, unknown>): void;
 }
 
-export interface ToolSourceHostOptions {
-  runId: string;
-  emit: RuntimeEventEmitter;
+/** What {@link ToolSourceHostOptions.finishResult} knows of the call it finishes. */
+export interface ToolSourceFinishContext {
+  toolCallId: string;
+  integrationId: string;
+  /** The tool's exposed name, as the model called it. */
+  toolName: string;
+  /** The arguments as the model sent them, a `connection` selector included. */
+  args: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+/**
+ * How {@link toolSourceFactories} hosts its sources. `R`: what `finishResult` returns, a Pi tool
+ * result a host may extend with fields of its own; Pi receives it as returned.
+ */
+export interface ToolSourceHostOptions<R extends PiToolResult = PiToolResult> {
+  /** The loop the tools serve (a run's id, a chat turn's): `runId` of `integration_tool.*`. */
+  loopId: string;
+  /** Receives `integration_tool.called` and `.completed`. Absent: they are not emitted. */
+  emit?: RuntimeEventEmitter;
   /** How long a call waits for its source to be ready. */
   readinessDeadlineMs: number;
   /** Judges a real definition whose fingerprint differs from the announced one. */
   verdict: (source: ToolSource, definition: ToolSourceDefinition) => Promise<ToolDefinitionVerdict>;
   /** Shapes a call's result for the model. */
-  finishResult: (
-    result: CallToolResult,
-    ctx: { toolCallId: string; integrationId: string; signal?: AbortSignal },
-  ) => Promise<PiToolResult>;
-  /** A required source failed to start: the caller stops the run. */
+  finishResult: (result: CallToolResult, ctx: ToolSourceFinishContext) => Promise<R>;
+  /** A required source failed to start: the caller stops the loop. */
   onRequiredFailure: (source: ToolSource, error: unknown) => void;
   log: ToolSourceLog;
 }
@@ -92,9 +106,9 @@ interface Route {
  * sources of an integration bound to several connections share their names: one tool each, whose
  * `connection` argument picks the source (the sidecar's McpHost does the same).
  */
-export function toolSourceFactories(
+export function toolSourceFactories<R extends PiToolResult = PiToolResult>(
   sources: readonly ToolSource[],
-  opts: ToolSourceHostOptions,
+  opts: ToolSourceHostOptions<R>,
 ): ExtensionFactory[] {
   const labels = new Map<string, Set<string>>();
   for (const { integrationId, connection } of sources) {
@@ -139,7 +153,10 @@ export function toolSourceFactories(
 }
 
 /** The Pi tool of one source's definition. */
-function routeTool(route: Route, opts: ToolSourceHostOptions): ExtensionFactory {
+function routeTool<R extends PiToolResult>(
+  route: Route,
+  opts: ToolSourceHostOptions<R>,
+): ExtensionFactory {
   return forwardTool(route.definition.descriptor, opts, {
     selector: false,
     call: (name, args, signal) => route.source.call(name, args, signal),
@@ -148,7 +165,10 @@ function routeTool(route: Route, opts: ToolSourceHostOptions): ExtensionFactory 
 }
 
 /** The Pi tool of one name several connections serve: `connection` names the route. */
-function selectorTool(routes: readonly Route[], opts: ToolSourceHostOptions): ExtensionFactory {
+function selectorTool<R extends PiToolResult>(
+  routes: readonly Route[],
+  opts: ToolSourceHostOptions<R>,
+): ExtensionFactory {
   const byLabel = new Map(routes.map((r) => [r.source.connection!.label, r]));
   const descriptor = withConnectionParam(
     routes[0]!.definition.descriptor,
@@ -175,9 +195,9 @@ function selectorTool(routes: readonly Route[], opts: ToolSourceHostOptions): Ex
 }
 
 /** A Pi tool forwarding to the route its arguments pick, once that route's source admits the call. */
-function forwardTool(
+function forwardTool<R extends PiToolResult>(
   descriptor: Tool,
-  opts: ToolSourceHostOptions,
+  opts: ToolSourceHostOptions<R>,
   dispatch: {
     /** The tool carries a `connection` selector. */
     selector: boolean;
@@ -193,10 +213,10 @@ function forwardTool(
       readResource: () => Promise.reject(new Error("a tool source serves no resource")),
     } as McpToolForwardOptions["mcp"],
     tool: descriptor,
-    runId: opts.runId,
+    runId: opts.loopId,
     // Never read: every call finishes through `finishResult`, which spills nothing.
     workspace: "",
-    emit: opts.emit,
+    emit: opts.emit ?? (() => {}),
     plan: async (args) => {
       const route = dispatch.route(args);
       if (typeof route === "string") return { error: route };
@@ -208,6 +228,8 @@ function forwardTool(
           opts.finishResult(result, {
             toolCallId,
             integrationId: route.source.integrationId,
+            toolName: descriptor.name,
+            args,
             ...(signal ? { signal } : {}),
           }),
       };
@@ -215,8 +237,14 @@ function forwardTool(
   });
 }
 
-/** A source's readiness and drift memory for the run, and the refusal a call meets. */
-function hostSource(source: ToolSource, opts: ToolSourceHostOptions) {
+/** A source's readiness and drift memory for the loop, and the refusal a call meets. */
+function hostSource(
+  source: ToolSource,
+  opts: Pick<
+    ToolSourceHostOptions,
+    "readinessDeadlineMs" | "verdict" | "onRequiredFailure" | "log"
+  >,
+) {
   const { integrationId } = source;
   let readiness: Readiness = { state: "pending" };
   const settled = source.ready.then(
@@ -262,7 +290,7 @@ function hostSource(source: ToolSource, opts: ToolSourceHostOptions) {
   };
 
   return {
-    /** Why a call of `announced` is refused, or `null` when it runs. */
+    /** Why a call of `announced` is refused, or `null` when it goes through. */
     /** `selected`: the call reached `announced` through a `connection` selector. */
     async refusal(announced: ToolSourceDefinition, selected = false): Promise<string | null> {
       const name = announced.descriptor.name;
@@ -315,7 +343,7 @@ function hostSource(source: ToolSource, opts: ToolSourceHostOptions) {
           error: getErrorMessage(error),
         });
         return (
-          `Tool '${name}' of integration '${integrationId}' changed since the run started, and ` +
+          `Tool '${name}' of integration '${integrationId}' changed since it was announced, and ` +
           `its new definition could not be checked; it was not called.`
         );
       }
@@ -327,7 +355,7 @@ function hostSource(source: ToolSource, opts: ToolSourceHostOptions) {
       seen.add(key);
       drift(name, "definition_changed");
       return (
-        `Tool '${name}' of integration '${integrationId}' changed since the run started and ` +
+        `Tool '${name}' of integration '${integrationId}' changed since it was announced and ` +
         `was not called. Its definition is now: ${JSON.stringify(real.descriptor)}. ` +
         `Call it again with arguments that match this definition.`
       );

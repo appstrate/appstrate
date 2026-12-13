@@ -18,10 +18,17 @@
  * decides it is that no such value can reach `part.result`:
  *
  *   - every tool the chat exposes is registered by `pi-chat/mcp-tools.ts`, and
- *     BOTH constructors there (`toPiToolResult`, `mcpResultToPi`) return Pi's
- *     `{ content: [{type:"text",…}], details? }` shape. An arbitrary server's
- *     `CallToolResult` is normalized by `mcpResultToPi` — every block becomes a
- *     text block — before it is ever handed to the UI-stream mapper;
+ *     each returns Pi's `{ content: [{type:"text",…}], details? }` shape:
+ *     `run_and_wait` and the chat's own refusals through `toPiToolResult` /
+ *     `mcpResultToPi`; the platform's forwarded tools through runner-pi's
+ *     `toolSourceFactories`, whose result the chat finishes itself
+ *     (`finishPlatformResult`, ending in `projectedToPi`); `read_resource`
+ *     through runner-pi's `readResourceToolFactory`, a chunk read as text
+ *     blocks and any other read through the same projection. An arbitrary
+ *     server's `CallToolResult` is normalized on those paths — every block
+ *     becomes a text block, and an image read for the turn is stored as its
+ *     text receipt (`persistedContent`) — before it is ever handed to the
+ *     UI-stream mapper;
  *   - that platform MCP client is the ONLY tool source: the engine builds the
  *     session with `noTools: "builtin"` and a resource loader that disables
  *     extension, skill and prompt discovery, so nothing else can register a
@@ -81,6 +88,48 @@ export function unwrapToolResult(result: unknown): unknown {
 }
 
 /**
+ * The output field of a tool result whose payload the turn kept out of the model's context, behind
+ * a link: what {@link outcomePayloadOf} reads in place of its text, the link notice. Neither the
+ * model (pi-ai serializes `content` alone) nor the replay (`structured-session.ts`) reads it.
+ */
+export const LINKED_SUMMARY_FIELD = "linkedSummary";
+
+/** What a call's outcome readers need of a linked payload: the bytes stay behind the link. */
+export interface LinkedResultSummary {
+  status?: number;
+  error?: string;
+}
+
+const LINKED_SUMMARY_ERROR_MAX_CHARS = 500;
+
+/**
+ * The {@link LinkedResultSummary} of an unwrapped payload, read before it is linked: its HTTP status
+ * and, when it failed, its message, bounded. `undefined` when it carries neither.
+ */
+export function linkedResultSummary(unwrapped: unknown): LinkedResultSummary | undefined {
+  const status = httpStatusOf(unwrapped);
+  const error = isErrorPayload(unwrapped) ? extractErrorMessage(unwrapped) : undefined;
+  const summary: LinkedResultSummary = {
+    ...(status !== undefined && { status }),
+    ...(error && {
+      error:
+        error.length > LINKED_SUMMARY_ERROR_MAX_CHARS
+          ? `${error.slice(0, LINKED_SUMMARY_ERROR_MAX_CHARS)}…`
+          : error,
+    }),
+  };
+  return Object.keys(summary).length > 0 ? summary : undefined;
+}
+
+/**
+ * The payload a call's outcome (its phase, HTTP status, error message) is read from: a linked
+ * result's {@link LinkedResultSummary}, else the result's own payload ({@link unwrapToolResult}).
+ */
+export function outcomePayloadOf(result: unknown): unknown {
+  return asRecordOrNull(asRecordOrNull(result)?.[LINKED_SUMMARY_FIELD]) ?? unwrapToolResult(result);
+}
+
+/**
  * Single source of truth for a tool call's phase. Combines assistant-ui status,
  * the part's `isError` flag, and the unwrapped payload (HTTP ≥ 400, embedded
  * `error`) so a failed call can never read as a success.
@@ -91,7 +140,7 @@ export function deriveToolPhase(part: ToolPhaseInput): ToolPhase {
   if (type === "requires-action") return "pending";
   if (part.isError === true) return "error";
   if (type === "incomplete") return "error";
-  if (isErrorPayload(unwrapToolResult(part.result))) return "error";
+  if (isErrorPayload(outcomePayloadOf(part.result))) return "error";
   if (part.result === undefined) return type === "complete" ? "success" : "pending";
   return "success";
 }

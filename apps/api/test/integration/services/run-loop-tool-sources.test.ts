@@ -378,7 +378,7 @@ describe("remote MCP tool source", () => {
     const { sources, tools } = await open([remoteSpec()]);
     expect([...sources.toolNames]).toEqual(["docs__search"]);
     const search = tools.get("docs__search")!;
-    await expect(search.execute("c1", {})).rejects.toThrow("changed since the run started");
+    await expect(search.execute("c1", {})).rejects.toThrow("changed since it was announced");
     expect(rpc().filter((m) => m === "tools/call")).toHaveLength(0);
     await search.execute("c2", {});
     expect(rpc().filter((m) => m === "tools/call")).toHaveLength(1);
@@ -685,6 +685,8 @@ describe("api_call tool source", () => {
   const REST = "@acme/rest";
   let upstream: ReturnType<typeof Bun.serve>;
   const received: { authorization: string | null; body: string }[] = [];
+  /** The Cookie header of each call to `/items`, `null` when none. */
+  const cookiesSent: (string | null)[] = [];
   let inFlight = 0;
   let peakInFlight = 0;
   let releaseUpstream: () => void = () => {};
@@ -697,6 +699,15 @@ describe("api_call tool source", () => {
       hostname: "127.0.0.1",
       fetch: async (req) => {
         received.push({ authorization: req.headers.get("authorization"), body: await req.text() });
+        const url = new URL(req.url);
+        if (url.pathname === "/login") {
+          // A session cookie, as an upstream that authenticates a session would set it.
+          return Response.json(
+            { logged_in: true },
+            { headers: { "set-cookie": `sid=${url.searchParams.get("sid")}; Path=/` } },
+          );
+        }
+        if (url.pathname === "/items") cookiesSent.push(req.headers.get("cookie"));
         if (new URL(req.url).pathname === "/broken") {
           return new Response(
             new ReadableStream({
@@ -929,8 +940,8 @@ describe("api_call tool source", () => {
       {
         type: "text",
         text:
-          "[Binary content (application/octet-stream, 2097152 bytes) not shown: this run has " +
-          "no workspace to keep it.]",
+          "[Binary content (application/octet-stream, 2097152 bytes) not shown, as there is no " +
+          "workspace here to keep it; ask for a text format if the source has one.]",
       },
     ]);
   });
@@ -992,6 +1003,90 @@ describe("api_call tool source", () => {
     releaseUpstream();
     await Bun.sleep(50);
     expect(received).toHaveLength(API_CALLS_IN_FLIGHT_PER_RUN);
+  });
+
+  describe("the run's sticky cookies", () => {
+    const login = (call: Registered, sid: string, extra: Record<string, unknown> = {}) =>
+      call.execute("login", {
+        method: "POST",
+        target: `http://127.0.0.1:${upstream.port}/login?sid=${sid}`,
+        ...extra,
+      });
+    const items = (call: Registered, extra: Record<string, unknown> = {}) =>
+      call.execute("items", {
+        method: "GET",
+        target: `http://127.0.0.1:${upstream.port}/items`,
+        ...extra,
+      });
+
+    it("sends back on the next call of the run, through the same connection, a cookie the upstream set", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const { tools } = await open([spec]);
+      cookiesSent.length = 0;
+      const call = tools.get("rest__api_call")!;
+      await login(call, "first-session");
+      await items(call);
+      await items(call);
+      expect(cookiesSent).toEqual(["sid=first-session", "sid=first-session"]);
+    });
+
+    it("never sends one connection's cookie through another connection of the integration", async () => {
+      const { spec } = await seedRest();
+      const other = await seedProxyConnection(
+        ctx,
+        REST,
+        "api_key",
+        { token: "tok-second-SECRET" },
+        "acct-2",
+      );
+      const first = spec.connection!.id;
+      await seedRunFor([REST], "platform", { [REST]: first });
+      host.resolvedConnections = {
+        [REST]: [
+          { connectionId: first, source: "member_pin", label: "acct-1", accountId: "acct-1" },
+          { connectionId: other, source: "member_pin", label: "acct-2", accountId: "acct-2" },
+        ],
+      };
+      await db
+        .update(runs)
+        .set({ resolvedConnections: host.resolvedConnections })
+        .where(eq(runs.id, host.id));
+      const { tools } = await open([
+        spec,
+        { ...spec, connection: { id: other, label: "acct-2", accountId: "acct-2" } },
+      ]);
+      cookiesSent.length = 0;
+      const call = tools.get("rest__api_call")!;
+      await login(call, "acct-1-session", { connection: "acct-1" });
+      await items(call, { connection: "acct-2" });
+      await items(call, { connection: "acct-1" });
+      expect(cookiesSent).toEqual([null, "sid=acct-1-session"]);
+    });
+
+    it("keeps each run's cookies to that run, and releases them when its sources close", async () => {
+      const { spec } = await seedRest();
+      await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+      const firstRun = host;
+      const second = await seedRun({
+        packageId: AGENT,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        status: "running",
+        runOrigin: "platform",
+        resolvedConnections: firstRun.resolvedConnections,
+      });
+      const a = await open([spec], { host: firstRun });
+      const b = await open([spec], { host: { ...firstRun, id: second.id } });
+      cookiesSent.length = 0;
+      await login(a.tools.get("rest__api_call")!, "run-a-session");
+      await items(b.tools.get("rest__api_call")!);
+      await items(a.tools.get("rest__api_call")!);
+      await a.sources.close();
+      await items(a.tools.get("rest__api_call")!);
+      expect(cookiesSent).toEqual([null, "sid=run-a-session", null]);
+    });
   });
 
   describe("through the run's outbound proxy", () => {

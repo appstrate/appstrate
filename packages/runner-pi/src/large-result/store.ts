@@ -5,17 +5,19 @@
  * Large results of every loop a platform process hosts, one {@link BlobStore}
  * and one {@link TokenBudget} per loop.
  *
- * Tenancy: a scope is keyed by its whole owner (organization, space, kind and
- * id), and a read names the owner it reads for. The URI carries only the
- * owner's id; the scope's {@link BlobStore} refuses any other id, and the key
- * refuses another organization, space or kind holding the same id. A refused
- * read and an unknown link are the same `null`.
+ * Tenancy: a scope is keyed by its whole owner (kind, organization, space or
+ * user, and id), and a read names the owner it reads for. The URI carries only
+ * the owner's id; the scope's {@link BlobStore} refuses any other id, and the
+ * key refuses another kind, organization, space or user holding the same id. A
+ * refused read and an unknown link are the same `null`.
  *
  * Memory: each scope is bounded and evicts its own least-recently-used blobs
  * (the sidecar's rule); all scopes together are bounded too, and a write that
- * could pass that bound is refused, which the spill turns into a cut text. A
- * scope lives until {@link LargeResultStore.dispose}: its owner disposes it
- * when the loop ends.
+ * could pass that bound is refused, which the spill turns into a cut text
+ * (`spillTextIfOverBudget`), never an error. A scope lives until
+ * {@link LargeResultStore.dispose}: its owner disposes it when the loop ends.
+ * Each {@link createLargeResultStore} has its own bounds: a surface that must
+ * not be crowded out by another gets an instance of its own.
  */
 
 import { BlobStore } from "./blob-store.ts";
@@ -23,13 +25,17 @@ import { TokenBudget } from "./token-budget.ts";
 import type { ToolOutputBudgetDeps } from "./tool-output-spill.ts";
 import type { ResourceText } from "./reader.ts";
 
-export interface LargeResultOwner {
-  orgId: string;
-  spaceId: string;
-  kind: "run" | "chat";
-  /** The run id or chat session id: the owner segment of its links. */
-  id: string;
-}
+/** Who produced a large result, and alone may read it. `id` is the owner segment of its links. */
+export type LargeResultOwner =
+  | { kind: "run"; orgId: string; spaceId: string; /** The run's id. */ id: string }
+  | {
+      kind: "chat";
+      orgId: string;
+      /** A chat turn reaches several spaces: it belongs to its user. */
+      userId: string;
+      /** The turn's id. */
+      id: string;
+    };
 
 export type LargeResultBudgetOptions = ConstructorParameters<typeof TokenBudget>[0];
 
@@ -51,7 +57,11 @@ export function createLargeResultStore(options: {
   const pool = { used: 0, max: options.maxTotalBytes };
   const scopes = new Map<string, { blobStore: PooledBlobStore; tokenBudget: TokenBudget }>();
   const keyOf = (owner: LargeResultOwner) =>
-    JSON.stringify([owner.orgId, owner.spaceId, owner.kind, owner.id]);
+    JSON.stringify(
+      owner.kind === "run"
+        ? [owner.kind, owner.orgId, owner.spaceId, owner.id]
+        : [owner.kind, owner.orgId, owner.userId, owner.id],
+    );
   return {
     open(owner, budget) {
       const key = keyOf(owner);

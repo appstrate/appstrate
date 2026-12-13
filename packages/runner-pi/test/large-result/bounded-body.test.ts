@@ -9,6 +9,7 @@ import {
   runCallGate,
   withBufferedBody,
 } from "../../src/large-result/bounded-body.ts";
+import { largeBodyGate } from "../../src/large-result/index.ts";
 
 const LARGE = RESOURCE_TEXT_MAX_BYTES + 1;
 
@@ -88,6 +89,42 @@ describe("withBufferedBody", () => {
     while (largeBodyStats().active === 0) await Bun.sleep(1);
     abort.abort(new Error("run stopped"));
     await expect(reading).rejects.toThrow("run stopped");
+    expect(largeBodyStats().active).toBe(0);
+  });
+});
+
+describe("withBufferedBody with a gate of its own", () => {
+  it("holds a slot of the gate it is given, none of the process's", async () => {
+    const gate = largeBodyGate();
+    const seen = await withBufferedBody(
+      body(LARGE),
+      LARGE,
+      undefined,
+      () => ({ own: gate.stats().active, process: largeBodyStats().active }),
+      { gate },
+    );
+    expect(seen).toEqual({ own: 1, process: 0 });
+    expect(gate.stats().active).toBe(0);
+  });
+
+  it("is not held back by a full process gate", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const holders = Array.from({ length: MAX_CONCURRENT_LARGE_BODIES }, () =>
+      withBufferedBody(body(LARGE), LARGE, undefined, () => held),
+    );
+    await Bun.sleep(0);
+    expect(largeBodyStats().active).toBe(MAX_CONCURRENT_LARGE_BODIES);
+
+    const gate = largeBodyGate();
+    const size = await withBufferedBody(body(LARGE), LARGE, undefined, (b) => b.byteLength, {
+      gate,
+    });
+    expect(size).toBe(LARGE);
+    expect(largeBodyStats().waiting).toBe(0);
+
+    release();
+    await Promise.all(holders);
     expect(largeBodyStats().active).toBe(0);
   });
 });

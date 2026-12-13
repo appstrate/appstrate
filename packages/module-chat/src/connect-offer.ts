@@ -312,8 +312,8 @@ export function offerScopeOf(
 /**
  * Concatenate offer lists in order, keeping the first entry per normalized
  * `connect_url`. The ONE dedupe rule: a single walk's offers pass through here
- * too ({@link scopeOf}), and `mcpResultToPi` uses it to merge across a
- * result's text blocks.
+ * too ({@link scopeOf}), and `redactMcpResult` (`pi-chat/mcp-tools.ts`) uses
+ * it to merge across a result's text blocks.
  */
 export function mergeConnectOffers(lists: readonly ConnectOffer[][]): ConnectOffer[] {
   const seen = new Set<string>();

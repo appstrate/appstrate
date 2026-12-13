@@ -68,7 +68,7 @@ import { requiredScopesFromChallenge } from "@appstrate/core/www-authenticate";
  * store implementation lives in `infra/cookie-jar/`; we only depend on the
  * narrow contract here so the core stays free of infra imports.
  */
-interface CookieJarAdapter {
+export interface CookieJarAdapter {
   get(sessionId: string, connectionId: string): Promise<CookieJar>;
   set(sessionId: string, connectionId: string, jar: CookieJar, ttlSeconds: number): Promise<void>;
 }
