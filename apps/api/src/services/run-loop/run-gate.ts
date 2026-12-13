@@ -151,10 +151,15 @@ export function createRunGate(options: RunGateOptions): RunGate {
         intervalMs: options.beatIntervalMs,
         record: (id) => hold(id, deadlineAt),
       });
+      // Every exit stops the beat and waits out its write in flight first, so no queued deadline
+      // lands after the grant's re-base or the cut's finalisation.
       try {
         if (!closed) {
           const slot = await gate.acquire(wait);
-          if (!closed) return await granted(runId, slot);
+          if (!closed) {
+            await beat.stop();
+            return await granted(runId, slot);
+          }
           // Granted after the gate closed: hand it on, so every waiter ends up here too.
           slot.release();
         }
@@ -166,12 +171,13 @@ export function createRunGate(options: RunGateOptions): RunGate {
             runId,
             boundMs,
           });
+          await beat.stop();
           return await cut(runId, signal, RUN_CAPACITY_TIMEOUT_ERROR);
         }
         throw err;
       } finally {
         clearTimeout(timer);
-        beat.stop();
+        await beat.stop();
         waiting.delete(runId);
       }
     },

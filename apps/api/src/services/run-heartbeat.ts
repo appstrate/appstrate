@@ -35,8 +35,11 @@ interface RunHeartbeatOptions {
 }
 
 export interface RunHeartbeatHandle {
-  /** Idempotent; no tick is scheduled after it. */
-  stop(): void;
+  /**
+   * Idempotent; no tick is scheduled after it. Resolves once the write in flight, if any, has
+   * settled: awaited, no write of this pump lands after it.
+   */
+  stop(): Promise<void>;
 }
 
 /**
@@ -54,32 +57,34 @@ export function startRunHeartbeat(
   const record = options.record ?? recordRunHeartbeat;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // The current beat; the next is scheduled only from inside it, so beats never overlap.
+  let inFlight: Promise<void> = Promise.resolve();
 
   const schedule = (): void => {
     if (!stopped) timer = setTimeout(tick, intervalMs);
   };
-  const tick = (): void => {
-    void (async () => {
+  const beat = async (): Promise<void> => {
+    let open: boolean;
+    try {
+      open = await record(runId);
+    } catch (err) {
+      logger.warn("run heartbeat write failed — retrying", {
+        runId,
+        error: getErrorMessage(err),
+      });
+      return schedule();
+    }
+    if (!open) {
       if (stopped) return;
-      let open: boolean;
-      try {
-        open = await record(runId);
-      } catch (err) {
-        logger.warn("run heartbeat write failed — retrying", {
-          runId,
-          error: getErrorMessage(err),
-        });
-        return schedule();
-      }
-      if (!open) {
-        if (stopped) return;
-        stopped = true;
-        logger.warn("hosted run closed elsewhere — aborting its loop", { runId });
-        abortLocalRun(runId);
-        return;
-      }
-      schedule();
-    })();
+      stopped = true;
+      logger.warn("hosted run closed elsewhere — aborting its loop", { runId });
+      abortLocalRun(runId);
+      return;
+    }
+    schedule();
+  };
+  const tick = (): void => {
+    if (!stopped) inFlight = beat();
   };
 
   schedule();
@@ -88,6 +93,7 @@ export function startRunHeartbeat(
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = undefined;
+      return inFlight;
     },
   };
 }

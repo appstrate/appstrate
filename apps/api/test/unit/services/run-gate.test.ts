@@ -272,6 +272,86 @@ describe("run gate — bounded wait", () => {
   });
 });
 
+describe("run gate — no queued deadline lands after the run leaves the queue", () => {
+  /**
+   * A gate whose first queued write for `run_b` stays open until `release()`; every write is
+   * logged when it lands, as the store would see it, beside the finalisations.
+   */
+  function gateWithHeldBeat(bootBudgetMs: number) {
+    const landed: Array<{ runId: string; deadlineAt: number } | { finalized: string }> = [];
+    let release: (() => void) | undefined;
+    const gate = createRunGate({
+      max: () => 1,
+      bootBudgetMs: () => bootBudgetMs,
+      beatIntervalMs: 1,
+      holdDeadline: (runId, deadlineAt) => {
+        const land = () => landed.push({ runId, deadlineAt: deadlineAt.getTime() });
+        if (runId !== "run_b" || release) {
+          land();
+          return Promise.resolve(true);
+        }
+        return new Promise<boolean>((resolve) => {
+          release = () => {
+            land();
+            resolve(true);
+          };
+        });
+      },
+      finalize: async (runId) => {
+        landed.push({ finalized: runId });
+      },
+      abort: () => {},
+    });
+    const beatHeld = async () => {
+      for (let i = 0; i < 200 && !release; i++) await wait(1);
+      expect(release).toBeDefined();
+    };
+    return { gate, landed, beatHeld, release: () => release!() };
+  }
+
+  it("the grant's write lands after a beat write in flight when the slot frees", async () => {
+    const budgetMs = 60_000;
+    const { gate, landed, beatHeld, release } = gateWithHeldBeat(budgetMs);
+    const running = await gate.acquire("run_a", signal());
+    const queued = gate.acquire("run_b", signal());
+    await beatHeld();
+
+    running.release();
+    for (let i = 0; i < 5; i++) await flush();
+    release();
+    (await queued).release();
+
+    const writesB = landed.filter((w) => "runId" in w && w.runId === "run_b") as Array<{
+      deadlineAt: number;
+    }>;
+    expect(writesB).toHaveLength(2);
+    const [queuedWrite, grantWrite] = writesB;
+    expect(grantWrite!.deadlineAt).toBeLessThanOrEqual(Date.now() + budgetMs);
+    expect(queuedWrite!.deadlineAt).toBeGreaterThan(grantWrite!.deadlineAt);
+  });
+
+  it("the finalisation of a run cut at the bound lands after a beat write in flight", async () => {
+    const { gate, landed, beatHeld, release } = gateWithHeldBeat(20);
+    await gate.acquire("run_a", signal());
+    const queued = gate.acquire("run_b", signal());
+    const outcome = queued.then(
+      () => "granted",
+      (err: Error) => err.message,
+    );
+    await beatHeld();
+
+    await wait(40);
+    release();
+
+    expect(await outcome).toBe(RUN_CAPACITY_TIMEOUT_ERROR);
+    const ofB = landed.filter((w) => ("runId" in w ? w.runId : w.finalized) === "run_b");
+    expect(ofB.map((w) => ("finalized" in w ? "finalized" : "held"))).toEqual([
+      "held",
+      "finalized",
+    ]);
+  });
+});
+
 describe("run gate — sealed by the platform stop", () => {
   it("hands over the runs it holds, then finalises a later run at once instead of queueing it", async () => {
     const { gate, finalized, aborted } = gateWith(2);
