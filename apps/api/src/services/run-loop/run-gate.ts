@@ -28,7 +28,7 @@ import { createConcurrencyGate, type ConcurrencySlot } from "@appstrate/runner-p
 import { getEnv } from "@appstrate/env";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
-import { startRunHeartbeat } from "../run-heartbeat.ts";
+import { startRunHeartbeat, type RunHeartbeatHandle } from "../run-heartbeat.ts";
 import { abortLocalRun } from "../run-tracker.ts";
 import {
   PLATFORM_STOPPED_RUN_ERROR,
@@ -107,14 +107,28 @@ export function createRunGate(options: RunGateOptions): RunGate {
   let closed = false;
   let sealed = false;
 
-  const granted = async (runId: string, slot: ConcurrencySlot): Promise<ConcurrencySlot> => {
-    await hold(runId, new Date(Date.now() + budgetMs())).catch((err) => {
-      logger.warn("run gate: could not re-base the boot deadline at grant", {
-        runId,
-        error: getErrorMessage(err),
+  /**
+   * Re-bases the boot deadline on the grant, once the queued beat (if any) is stopped and its
+   * write settled. A throw on the way releases the slot before it propagates.
+   */
+  const granted = async (
+    runId: string,
+    slot: ConcurrencySlot,
+    beat?: RunHeartbeatHandle,
+  ): Promise<ConcurrencySlot> => {
+    try {
+      await beat?.stop();
+      await hold(runId, new Date(Date.now() + budgetMs())).catch((err) => {
+        logger.warn("run gate: could not re-base the boot deadline at grant", {
+          runId,
+          error: getErrorMessage(err),
+        });
       });
-    });
-    return slot;
+      return slot;
+    } catch (err) {
+      slot.release();
+      throw err;
+    }
   };
 
   /** Finalises a run the gate will never start, then ends its wait as a cancel would. */
@@ -152,13 +166,15 @@ export function createRunGate(options: RunGateOptions): RunGate {
         record: (id) => hold(id, deadlineAt),
       });
       // Every exit stops the beat and waits out its write in flight first, so no queued deadline
-      // lands after the grant's re-base or the cut's finalisation.
+      // lands after the grant's re-base or the cut's finalisation. A run leaves `waiting` when it
+      // is granted, or once its cut is about to finalise it: never unnamed before either.
       try {
         if (!closed) {
           const slot = await gate.acquire(wait);
           if (!closed) {
-            await beat.stop();
-            return await granted(runId, slot);
+            clearTimeout(timer);
+            waiting.delete(runId);
+            return await granted(runId, slot, beat);
           }
           // Granted after the gate closed: hand it on, so every waiter ends up here too.
           slot.release();
@@ -166,12 +182,12 @@ export function createRunGate(options: RunGateOptions): RunGate {
         return await untilAborted(wait);
       } catch (err) {
         if (expiry.signal.aborted && !signal.aborted) {
-          waiting.delete(runId);
           logger.warn("run gate: no capacity within the bound — run failed", {
             runId,
             boundMs,
           });
           await beat.stop();
+          waiting.delete(runId);
           return await cut(runId, signal, RUN_CAPACITY_TIMEOUT_ERROR);
         }
         throw err;

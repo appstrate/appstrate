@@ -37,7 +37,8 @@ interface RunHeartbeatOptions {
 export interface RunHeartbeatHandle {
   /**
    * Idempotent; no tick is scheduled after it. Resolves once the write in flight, if any, has
-   * settled: awaited, no write of this pump lands after it.
+   * settled: awaited, no write of this pump lands after it. Never rejects: what a beat throws is
+   * logged by the pump.
    */
   stop(): Promise<void>;
 }
@@ -84,7 +85,10 @@ export function startRunHeartbeat(
     schedule();
   };
   const tick = (): void => {
-    if (!stopped) inFlight = beat();
+    if (stopped) return;
+    inFlight = beat().catch((err: unknown) => {
+      logger.error("run heartbeat beat failed", { runId, error: getErrorMessage(err) });
+    });
   };
 
   schedule();
@@ -93,7 +97,7 @@ export function startRunHeartbeat(
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = undefined;
-      return inFlight;
+      return inFlight.catch(() => undefined);
     },
   };
 }

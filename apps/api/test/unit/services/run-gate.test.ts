@@ -350,6 +350,70 @@ describe("run gate — no queued deadline lands after the run leaves the queue",
       "finalized",
     ]);
   });
+
+  it("a run cut at the bound stays named to the platform stop until its cut finalises it", async () => {
+    const { gate, beatHeld, release } = gateWithHeldBeat(20);
+    await gate.acquire("run_a", signal());
+    const queued = gate.acquire("run_b", signal()).catch(() => {});
+    await beatHeld();
+
+    await wait(40);
+    expect(gate.seal()).toEqual(["run_b"]);
+    release();
+    await queued;
+    expect(gate.queuedRuns()).toEqual([]);
+  });
+
+  it("a run granted is no longer named to the platform stop while its grant writes", async () => {
+    const { gate, beatHeld, release } = gateWithHeldBeat(60_000);
+    const running = await gate.acquire("run_a", signal());
+    const queued = gate.acquire("run_b", signal());
+    await beatHeld();
+
+    running.release();
+    for (let i = 0; i < 5; i++) await flush();
+    expect(gate.seal()).toEqual([]);
+    release();
+    (await queued).release();
+  });
+});
+
+describe("run gate — a grant that throws", () => {
+  /** A gate whose grant write for `run_b` throws before returning a promise. */
+  function gateWithFailingGrant() {
+    const budgetMs = 60_000;
+    return createRunGate({
+      max: () => 1,
+      bootBudgetMs: () => budgetMs,
+      beatIntervalMs: 5,
+      holdDeadline: (runId, deadlineAt) => {
+        if (runId === "run_b" && deadlineAt.getTime() <= Date.now() + budgetMs) {
+          throw new Error("grant write failed");
+        }
+        return Promise.resolve(true);
+      },
+      finalize: async () => {},
+      abort: () => {},
+    });
+  }
+
+  it("releases the slot of a queued run", async () => {
+    const gate = gateWithFailingGrant();
+    const running = await gate.acquire("run_a", signal());
+    const queued = gate.acquire("run_b", signal());
+    await flush();
+
+    running.release();
+    await expect(queued).rejects.toThrow("grant write failed");
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+    (await gate.acquire("run_c", signal())).release();
+  });
+
+  it("releases the slot of a run granted at once", async () => {
+    const gate = gateWithFailingGrant();
+    await expect(gate.acquire("run_b", signal())).rejects.toThrow("grant write failed");
+    expect(gate.stats()).toMatchObject({ active: 0, waiting: 0 });
+  });
 });
 
 describe("run gate — sealed by the platform stop", () => {
