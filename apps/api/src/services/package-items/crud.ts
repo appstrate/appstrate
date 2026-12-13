@@ -76,8 +76,12 @@ const displayNameSql = sql<string>`(case
   else ${packages.id}
 end)`;
 
+/** A package of the organization declaring another one, of any type. */
+type DependentPackage = { id: string; display_name: string; type: Package["type"] };
+
 /**
- * Find packages that depend on the target package (via manifest dependencies).
+ * Find packages that depend on the target package (via manifest dependencies), whatever their
+ * type: an agent, or a skill declaring a skill or an integration.
  *
  * Evaluated in SQL: the previous implementation pulled EVERY org package's
  * `draft_manifest` jsonb into the process to answer a boolean question, on
@@ -86,7 +90,7 @@ end)`;
 async function findDependentPackages(
   orgId: string,
   targetPackageId: string,
-): Promise<{ id: string; display_name: string }[]> {
+): Promise<DependentPackage[]> {
   const declaresTarget = or(
     ...DEPENDENCY_MAPS.map(
       (map) => sql`jsonb_exists(${dependencyMapSql(map)}, ${targetPackageId})`,
@@ -94,7 +98,7 @@ async function findDependentPackages(
   )!;
 
   return db
-    .select({ id: packages.id, display_name: displayNameSql })
+    .select({ id: packages.id, display_name: displayNameSql, type: packages.type })
     .from(packages)
     .where(
       and(
@@ -365,7 +369,7 @@ export async function listOrgItems(
   });
 }
 
-/** Get a single item with content and list of agents referencing it. */
+/** Get a single item with content and the packages of the organization declaring it. */
 export async function getOrgItem(orgId: string, itemId: string, cfg: PackageTypeConfig) {
   const orgFilter = orgOrSystemFilter(orgId);
 
@@ -402,7 +406,7 @@ export async function getOrgItem(orgId: string, itemId: string, cfg: PackageType
     // camelCase and NOT on the wire: it is the draft's `ETag` (`sendPackageDetail`).
     lockVersion: data.lockVersion,
     forked_from: data.forkedFrom ?? null,
-    agents: dependents,
+    dependents,
   };
 }
 
@@ -414,7 +418,7 @@ export async function deleteOrgItem(
 ): Promise<{
   ok: boolean;
   error?: string;
-  dependents?: { id: string; display_name: string }[];
+  dependents?: DependentPackage[];
 }> {
   const dependents = await findDependentPackages(orgId, itemId);
   if (dependents.length > 0) {

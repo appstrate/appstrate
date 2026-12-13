@@ -130,7 +130,8 @@ function PackageSheetBody({
         agent ? agent.prompt : (other?.content ?? null),
       ));
 
-  const usedByIds = type === "agent" ? undefined : other?.agents.map((entry) => entry.id);
+  // « Utilisé par »: the packages declaring it, the agents apart (no package declares an agent).
+  const dependents = type === "agent" ? undefined : other?.dependents;
   const download = usePackageDownload(scope, name);
   const downloadBundle = useAgentBundleExport(scope, name);
 
@@ -321,9 +322,14 @@ function PackageSheetBody({
           </DetailTabPanel>
         )}
 
-        {usedByIds && (
+        {dependents && (
           <DetailTabPanel value="used-by">
-            <PackageUsage agentIds={usedByIds} agentCount={row.used_by_agents} />
+            <PackageUsage
+              agentIds={dependents
+                .filter((dependent) => dependent.type === "agent")
+                .map((dependent) => dependent.id)}
+              packages={dependents.filter((dependent) => dependent.type !== "agent")}
+            />
           </DetailTabPanel>
         )}
 

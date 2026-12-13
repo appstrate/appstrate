@@ -85,9 +85,9 @@ function skillDetail(overrides: Partial<OrgPackageItemDetail> = {}): OrgPackageI
       active_by_default: false,
     },
     content: null,
-    agents: [
-      { id: "@acme/reporter", display_name: "Rapporteur" },
-      { id: "@acme/elsewhere", display_name: "Ailleurs" },
+    dependents: [
+      { id: "@acme/reporter", display_name: "Rapporteur", type: "agent" },
+      { id: "@acme/elsewhere", display_name: "Ailleurs", type: "agent" },
     ],
     ...overrides,
   };

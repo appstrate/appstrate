@@ -252,7 +252,8 @@ they start with `packages/` or `e2e/`.
   Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
   whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
   bar). The agents declaring a skill are a fact of their definitions, not of a space: the sheet's
-  « Utilisé par » lists them, the Studio page does not. Every Studio row opens the Studio page. **One place
+  « Utilisé par » lists them, then the other packages declaring it (each to its own sheet), the
+  Studio page does not. Every Studio row opens the Studio page. **One place
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
   Aperçu shows the definition read-only with « Voir le package », and its Actions menu opens with
   « Voir le package » whatever the type), and nothing of a space is

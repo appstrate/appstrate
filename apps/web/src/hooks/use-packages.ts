@@ -108,7 +108,7 @@ function normalizePackageItemDetail(
     auto_installed: d.auto_installed,
     content: d.content,
     manifest: d.manifest,
-    agents: d.agents,
+    dependents: d.dependents,
   };
 }
 

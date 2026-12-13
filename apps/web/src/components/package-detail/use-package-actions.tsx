@@ -32,7 +32,7 @@ type PackageActionsDetail = Pick<
   "source" | "display_name" | "home_writable" | "home_deletable" | "read_space_ids" | "space_ids"
 > &
   Partial<Pick<AgentDetail, "version_count">> &
-  Partial<Pick<OrgPackageItemDetail, "name" | "agents">>;
+  Partial<Pick<OrgPackageItemDetail, "name" | "dependents">>;
 
 export interface PackageActionsProps {
   packageId: string;
@@ -108,8 +108,8 @@ export function usePackageActions({
   const runsHold = type === "agent" && !inFlight.isError && inFlight.total !== 0;
   const runsInFlight = runsHold && inFlight.total !== undefined;
   // The server refuses the deletion (409 `in_use`) while any package of the organization declares
-  // it, whatever the reader sees: the detail's `agents` lists exactly those.
-  const dependents = detail?.agents?.length ?? 0;
+  // it, whatever the reader sees: the detail's `dependents` lists exactly those.
+  const dependents = detail?.dependents?.length ?? 0;
 
   const useInAgentEntry = deedEntry(
     deedOfAction(useInAgent, (spaceId) =>

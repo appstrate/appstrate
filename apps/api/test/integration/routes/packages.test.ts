@@ -407,6 +407,62 @@ describe("Packages API", () => {
       expect(body.id).toBe("@pkgorg/detail-skill");
     });
 
+    it("names every package declaring it in `dependents`, with its type", async () => {
+      await seedPackage({
+        id: "@pkgorg/base-skill",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "skill",
+        createdBy: ctx.user.id,
+        draftManifest: { name: "@pkgorg/base-skill", version: "0.1.0", type: "skill" },
+        draftContent: "# Base",
+      });
+      await activatePackage(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        "@pkgorg/base-skill",
+      );
+      // A skill declaring it: no agent, yet it holds the deletion back as one does.
+      await seedPackage({
+        id: "@pkgorg/wrapper-skill",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "skill",
+        createdBy: ctx.user.id,
+        draftManifest: {
+          name: "@pkgorg/wrapper-skill",
+          version: "0.1.0",
+          type: "skill",
+          display_name: "Wrapper",
+          dependencies: { skills: { "@pkgorg/base-skill": "^0.1.0" } },
+        },
+      });
+      await seedPackage({
+        id: "@pkgorg/base-user",
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "agent",
+        createdBy: ctx.user.id,
+        draftManifest: {
+          name: "@pkgorg/base-user",
+          version: "0.1.0",
+          type: "agent",
+          dependencies: { skills: { "@pkgorg/base-skill": "^0.1.0" } },
+        },
+      });
+
+      const res = await app.request("/api/packages/skills/@pkgorg/base-skill", {
+        headers: authHeaders(ctx),
+      });
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.dependents).toEqual([
+        { id: "@pkgorg/base-user", display_name: "@pkgorg/base-user", type: "agent" },
+        { id: "@pkgorg/wrapper-skill", display_name: "Wrapper", type: "skill" },
+      ]);
+      expect(body).not.toHaveProperty("agents");
+    });
+
     it("returns 404 for non-existent skill", async () => {
       const res = await app.request("/api/packages/skills/@pkgorg/nope", {
         headers: authHeaders(ctx),

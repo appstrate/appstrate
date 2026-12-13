@@ -515,7 +515,9 @@ export function IntegrationDetailPage() {
           packageId={packageId}
           detail={detail}
           spaceIds={pkgLoading ? undefined : spaceIds}
-          dependentIds={pkg?.agents.map((agent) => agent.id)}
+          dependentIds={pkg?.dependents
+            .filter((dependent) => dependent.type === "agent")
+            .map((dependent) => dependent.id)}
           onOpenConnections={openConnections}
           onConfigureAuth={configures ? openAuthentication : undefined}
         />

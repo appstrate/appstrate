@@ -4,8 +4,9 @@
  * The dependency-graph reads of `services/package-items/crud.ts`.
  *
  * `used_by_agents` (list) counts the distinct AGENTS declaring a package, whichever dependency map
- * names it, never itself. `agents` (detail) and the deletion pre-check name every package
- * declaring it: a skill another package declares stays undeletable even when no agent uses it.
+ * names it, never itself. `dependents` (detail) and the deletion pre-check name every package
+ * declaring it, with its type: a skill another package declares stays undeletable even when no
+ * agent uses it.
  * Both are SQL aggregates; these tests pin tenant scoping, ephemeral exclusion, self-reference and
  * multi-map declarations.
  */
@@ -160,7 +161,7 @@ describe("package-items dependency counts", () => {
       expect(row?.used_by_agents).toBe(1);
       // The same package is deletable as far as its own manifest goes.
       const item = await getOrgItem(ctx.orgId, "@depcount/skill-one", CONFIG_BY_TYPE.skill);
-      expect(item?.agents.map((a) => a.id)).toEqual(["@depcount/agent-c"]);
+      expect(item?.dependents.map((a) => a.id)).toEqual(["@depcount/agent-c"]);
     });
 
     it("survives a manifest whose dependency map is not an object", async () => {
@@ -212,7 +213,9 @@ describe("package-items dependency counts", () => {
 
     it("reports the dependent with its manifest display_name", async () => {
       const item = await getOrgItem(ctx.orgId, "@depcount/used-skill", CONFIG_BY_TYPE.skill);
-      expect(item?.agents).toEqual([{ id: "@depcount/consumer", display_name: "Consumer Agent" }]);
+      expect(item?.dependents).toEqual([
+        { id: "@depcount/consumer", display_name: "Consumer Agent", type: "agent" },
+      ]);
     });
 
     it("falls back to the package id when display_name is not a string", async () => {
@@ -229,8 +232,8 @@ describe("package-items dependency counts", () => {
       });
 
       const item = await getOrgItem(ctx.orgId, "@depcount/free-skill", CONFIG_BY_TYPE.skill);
-      expect(item?.agents).toEqual([
-        { id: "@depcount/unnamed", display_name: "@depcount/unnamed" },
+      expect(item?.dependents).toEqual([
+        { id: "@depcount/unnamed", display_name: "@depcount/unnamed", type: "agent" },
       ]);
     });
 
@@ -265,7 +268,7 @@ describe("package-items dependency counts", () => {
       });
 
       const item = await getOrgItem(ctx.orgId, "@depcount/self-ref", CONFIG_BY_TYPE.skill);
-      expect(item?.agents).toEqual([]);
+      expect(item?.dependents).toEqual([]);
     });
   });
 });

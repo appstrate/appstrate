@@ -230,17 +230,18 @@ An address outside these shapes answers not found, with no redirect table
 
 One sheet per package, for the three types (`SHEET_TABS`, `lib/addresses.ts`).
 
-| Tab         | Content                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------- |
-| Aperçu      | what it is, what it needs, where it runs                                                                      |
-| Définition  | agent: identity, schema, skills, integrations · skill: identity · integration: identity, source, auth methods |
-| Fichiers    | tree and editor                                                                                               |
-| Versions    | publish, restore, compare; a version's detail (`…/versions/<version>`)                                        |
-| Utilisé par | a skill's or an integration's: every agent of the organization that depends on it, with its spaces            |
+| Tab         | Content                                                                                                                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aperçu      | what it is, what it needs, where it runs                                                                                                                                                                          |
+| Définition  | agent: identity, schema, skills, integrations · skill: identity · integration: identity, source, auth methods                                                                                                     |
+| Fichiers    | tree and editor                                                                                                                                                                                                   |
+| Versions    | publish, restore, compare; a version's detail (`…/versions/<version>`)                                                                                                                                            |
+| Utilisé par | a skill's or an integration's: every agent of the organization that depends on it, with its spaces; then the other packages declaring it (a skill declaring a skill or an integration), each linking to its sheet |
 
 Actions: manage access, create a version, duplicate, download, export the bundle, use in an agent,
 delete (disabled while any package of the organization declares it, as the server refuses it with
-`409 in_use`: the detail's `agents` lists them). « Lancer dans… » with a choice of space, to try an
+`409 in_use`: the detail's `dependents` lists them, each with its type, and « Utilisé par » shows
+them all). « Lancer dans… » with a choice of space, to try an
 agent without leaving the sheet.
 
 ### 6.2 Agent page (Work frame, Studio)

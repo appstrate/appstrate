@@ -83,7 +83,7 @@ function skillDetail(over: Partial<OrgPackageItemDetail> = {}): OrgPackageItemDe
     space_ids: ["spc_a"],
     read_space_ids: ["spc_a"],
     content: "Notez tout.",
-    agents: [],
+    dependents: [],
     manifest: { name: SKILL_ID, version: "1.1.0" },
     version_count: 2,
     has_unarchived_changes: false,
@@ -372,10 +372,10 @@ describe("the sheet's actions", () => {
   it("hold deleting back, saying why, while any package of the organization declares it", () => {
     // A skill declaring it counts, as it does for the server's 409: no agent does here.
     const dependents = [
-      { id: "@acme/wrapper-skill", display_name: "Wrapper" },
-      { id: "@acme/other-skill", display_name: "Other" },
+      { id: "@acme/wrapper-skill", display_name: "Wrapper", type: "skill" as const },
+      { id: "@acme/other-skill", display_name: "Other", type: "skill" as const },
     ];
-    const html = menu(skillRow({ used_by_agents: 0 }), skillDetail({ agents: dependents }));
+    const html = menu(skillRow({ used_by_agents: 0 }), skillDetail({ dependents }));
     expect(disabled(html, "delete")).toBe(true);
     expect(entryOf(html, "delete")).toContain(
       i18n.getFixedT("fr", "settings")("packages.deleteInUse", { count: 2 }),

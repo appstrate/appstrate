@@ -8130,9 +8130,13 @@ export interface components {
             read_space_ids: string[];
             /** @description The spaces the caller reaches where the package is ACTIVE (spc_ prefix), as its row of `GET /api/orgs/{orgId}/packages/{skills|integrations}` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted. */
             space_ids: string[];
-            agents: {
+            /** @description Every package of the organization whose draft manifest declares this one as a dependency, in any dependency map and whatever its type (an agent, or a skill declaring a skill or an integration), never the package itself, ordered by id. The same list whatever the caller may read: it names packages the caller may not open. While it is not empty, deleting the package answers `409 in_use`. The index's `used_by_agents` counts the distinct agents among them. */
+            dependents: {
                 id: string;
+                /** @description The dependent's draft manifest `display_name`, else its id. */
                 display_name: string;
+                /** @enum {string} */
+                type: "agent" | "skill" | "integration";
             }[];
             /** Format: date-time */
             createdAt: string;

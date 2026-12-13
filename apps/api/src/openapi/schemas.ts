@@ -2351,7 +2351,7 @@ export const schemas = {
       "home_shareable",
       "space_ids",
       "read_space_ids",
-      "agents",
+      "dependents",
       "definition",
     ],
     properties: {
@@ -2413,14 +2413,20 @@ export const schemas = {
         description:
           "The spaces the caller reaches where the package is ACTIVE (spc_ prefix), as its row of `GET /api/orgs/{orgId}/packages/{skills|integrations}` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted.",
       },
-      agents: {
+      dependents: {
         type: "array",
+        description:
+          "Every package of the organization whose draft manifest declares this one as a dependency, in any dependency map and whatever its type (an agent, or a skill declaring a skill or an integration), never the package itself, ordered by id. The same list whatever the caller may read: it names packages the caller may not open. While it is not empty, deleting the package answers `409 in_use`. The index's `used_by_agents` counts the distinct agents among them.",
         items: {
           type: "object",
-          required: ["id", "display_name"],
+          required: ["id", "display_name", "type"],
           properties: {
             id: { type: "string" },
-            display_name: { type: "string" },
+            display_name: {
+              type: "string",
+              description: "The dependent's draft manifest `display_name`, else its id.",
+            },
+            type: { type: "string", enum: [...packageTypeValues] },
           },
         },
       },
