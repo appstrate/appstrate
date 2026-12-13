@@ -626,10 +626,10 @@ interface CreateRunParams {
   /** Who serves the run's inference — see `runs.inference_route`. Null on a remote-origin run. */
   inferenceRoute: InferenceRoute | null;
   /**
-   * Per-1M-token rates the run is launched with (the `MODEL_COST` the container
-   * receives). Persisted so the runner's ledger row — whose `cost` the container
-   * computes — is classified against a platform-side fact rather than the
-   * container's word. Absent/null = the model resolved no pricing.
+   * Per-1M-token rates the run is launched with. Persisted so the runner's ledger
+   * row — whose `cost` the runner computes — is classified against a
+   * platform-side fact rather than the runner's word. Absent/null = the model
+   * resolved no pricing.
    */
   modelCost?: ModelCost | null;
   /** Effective generation controls and the raw invocation layer. */

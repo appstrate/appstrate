@@ -3,7 +3,7 @@ title: Runs
 description: "How an agent executes: lifecycle, ways to launch, inputs, results, logs and limits."
 ---
 
-A **run** is one execution of an agent in its own sandbox. A run has an id (`run_` followed by a UUID), a per-agent `runNumber`, a status, a result and an audit trail that records who or what launched it.
+A **run** is one execution of an agent. A run has an id (`run_` followed by a UUID), a per-agent `runNumber`, a status, a result and an audit trail that records who or what launched it.
 
 ## Lifecycle
 
@@ -13,7 +13,7 @@ pending → running → success | failed | timeout | cancelled
 
 | Status      | Meaning                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `pending`   | The run exists, the sandbox is being provisioned.                                                            |
+| `pending`   | The run exists and waits for a run slot, or for its sandbox to be provisioned.                               |
 | `running`   | The agent loop is executing.                                                                                 |
 | `success`   | The run finished and its output (if a schema is declared) is valid.                                          |
 | `failed`    | An error, an invalid output, a model failure, or a stall detected by the [watchdog](/features/run-liveness). |
@@ -161,7 +161,7 @@ curl -X POST https://your-instance/api/runs/run_0194.../cancel \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The call returns the updated run, already `cancelled`, once the sandbox has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`.
+The call returns the updated run, already `cancelled`, once its loop has stopped and its sandbox, if it had one, has been stopped. It requires `runs:cancel` and applies only to runs you may read. A run that is already terminal answers `409 not_cancellable`.
 
 ## Listing and deleting
 

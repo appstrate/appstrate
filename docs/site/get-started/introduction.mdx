@@ -45,22 +45,23 @@ Appstrate does not execute a predefined graph of steps. The agent receives a pro
 You → launch an agent (dashboard, chat, schedule, CLI, API)
             ↓
      ┌───────────────────────────┐
-     │   Isolated environment    │
-     │                           │
-     │  ┌─────────┐ ┌─────────┐  │
-     │  │ Sidecar │ │  Agent  │  │
-     │  │ (proxy) │ │  (Pi)   │  │
-     │  └─────────┘ └─────────┘  │
+     │  Agent loop (Pi), in the  │ ──→ models, APIs,
+     │  platform process         │     MCP servers
+     └─────────────┬─────────────┘
+                   │ terminal, files, local integrations
+     ┌─────────────▼─────────────┐
+     │  Sandbox: sidecar and     │
+     │  runners, isolated        │
      └───────────────────────────┘
             ↓
    Result, files, state, logs, cost
 ```
 
-Each run gets its own sidecar and agent process. The **sidecar** holds the credentials and the LLM access, and exposes them to the agent as MCP tools: the agent calls `api_call` on an integration, the sidecar injects the stored credential and checks the target URL against the integration's allowed URIs, and the agent never sees the secret. On Docker installs each run is a pair of containers on a private network. On a Tier 0 install the agent runs as a plain Bun subprocess, without container isolation. An opt-in Firecracker backend (early preview) runs each agent in its own microVM. See [Sandbox and Sidecar](/features/sandbox-and-sidecar).
+Each run's agent loop runs in the platform. The platform calls the model and serves the agent's tools: the agent calls `api_call` on an integration, the platform injects the stored credential and checks the target URL against the integration's allowed URIs, and the agent never sees the secret. When the agent declares a terminal and files (`@appstrate/sandbox`) or an integration that runs locally, the run also gets a **sandbox**: a **sidecar** and one runner per local integration, on a private network on Docker installs, or in a microVM with the opt-in Firecracker backend (early preview). An instance with no sandbox backend, which is what Tier 0 gives by default, runs only agents that need none. See [Sandbox and Sidecar](/features/sandbox-and-sidecar).
 
 ## What you get
 
-- **Isolated runs.** One sandbox per run, created and destroyed with it. Logs stream live and are kept for replay.
+- **Isolated runs.** A sandbox for each run that runs commands or local integrations, created and destroyed with it. Logs stream live and are kept for replay.
 - **Integrations.** Connect external services with OAuth 2.0 (with discovery and PKCE), API key, basic auth, mTLS or custom credentials. Appstrate ships a catalog of system integrations, and you can [write your own](/integrations/custom-integrations) as an AFPS package, backed by an MCP server or a plain HTTP API.
 - **Chat.** A conversational assistant in the dashboard that acts with your own permissions: it can run your agents, read your runs and files, and connect accounts. See [Chat](/using-appstrate/chat).
 - **Skills.** Reusable `SKILL.md` instructions that agents (and the chat) load on demand.

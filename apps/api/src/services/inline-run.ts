@@ -377,7 +377,7 @@ export async function triggerInlineRun(params: {
   /** Parsed run input (file fields resolved) from `parseRequestInput`. */
   parsed: ParsedInput;
   apiKeyId?: string;
-  /** W3C `traceparent` of the spawning request — forwarded to the runtime. */
+  /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
   traceparent?: string;
 }): Promise<{ runId: string; packageId: string }> {
   // Before the shadow package below: nothing may be written while run capacity is starting.

@@ -527,8 +527,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<void> {
   //     here rather than from `result.cost`. It rarely moves the number: the
   //     upsert is monotone, so the metric side-channel's own rows already hold
   //     this run's cost and a lower candidate cannot regress them. What it does
-  //     guarantee is a priced row where the container reported no cost at all —
-  //     an aliased run, which is never given `MODEL_COST`. See
+  //     guarantee is a priced row where the runner reported no cost at all. See
   //     `resolveRunnerCost`.
   const terminalCost = typeof result.cost === "number" ? result.cost : null;
   if (terminalCost !== null || tokenUsageIsNonZero(validatedUsage)) {

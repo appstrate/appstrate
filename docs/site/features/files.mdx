@@ -46,14 +46,14 @@ The agent's input schema marks a field as a file (`format: "uri"` with a `conten
 
 The byte count must match the declared `size`, and binary types are checked by magic-byte sniffing. Add `sha256` to the reservation to have the checksum enforced end to end. Each caller can hold 50 unused uploads at once (`UPLOAD_MAX_ACTIVE_PER_ACTOR`), and an organization 2 GiB of staged uploads (`UPLOAD_STAGING_MAX_BYTES_PER_ORG`).
 
-When the run starts, uploads are copied into durable files and the stored input is rewritten from `upload://` to `appfile://`. Files appear in the agent's workspace under `./files/` and are listed in its prompt. An [inline run](/features/runs#inline-runs) can also mount existing files with `context_files`.
+When the run starts, uploads are copied into durable files and the stored input is rewritten from `upload://` to `appfile://`. They are listed in the agent's prompt: under `./files/` in its workspace when the run has one, otherwise as URIs the agent reads with `read_resource`. An [inline run](/features/runs#inline-runs) can also mount existing files with `context_files`.
 
 ## Getting deliverables out
 
-An agent produces output files in two ways:
+An agent whose run has a workspace produces output files in two ways:
 
 - It writes them under **`./outputs/`**. At the end of the run, everything there is published automatically. Files and folders whose name starts with a dot are skipped.
-- It calls the **`publish_file`** [harness tool](/features/tools#harness-tools), present on every platform run, to publish a file immediately and get its `appfile://` URI back, for example to cite it in its output.
+- It calls the **`publish_file`** [harness tool](/features/tools#harness-tools), present on every platform run that has a workspace, to publish a file immediately and get its `appfile://` URI back, for example to cite it in its output.
 
 The platform prompt asks agents to use a concise, descriptive file name, which is the name you see. The run reports what was stored: `file_counts` and an `artifacts` summary that lists any file that could not be saved.
 

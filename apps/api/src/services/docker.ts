@@ -15,7 +15,7 @@ const DOCKER_SOCKET = getEnv().DOCKER_SOCKET;
 const DOCKER_API_TIMEOUT_MS = 30_000;
 
 /**
- * PID ceiling for agent/sidecar containers — a fork-bomb bound, not a tunable.
+ * PID ceiling for a run's sidecar container — a fork-bomb bound, not a tunable.
  *
  * It was reachable as a `createContainer` option fed by
  * `WorkloadResources.pidsLimit`, but nothing ever set that field
@@ -24,7 +24,7 @@ const DOCKER_API_TIMEOUT_MS = 30_000;
  * parameter with no producer. The image-pin holder containers use a much
  * tighter literal at their own call site — they run one `sleep`.
  */
-const AGENT_CONTAINER_PIDS_LIMIT = 256;
+const SIDECAR_CONTAINER_PIDS_LIMIT = 256;
 
 /**
  * Naming prefix for per-run isolation networks. The docker sandbox backend creates
@@ -61,7 +61,6 @@ export const EGRESS_NETWORK_NAME = "appstrate-egress";
 
 // Support both unix socket (/var/run/docker.sock) and TCP (http://host:port).
 // Bun supports fetch() with unix: option for Unix sockets.
-// Pass timeoutMs=false for long-running calls (streamLogs, waitForExit).
 const DOCKER_TCP = DOCKER_SOCKET.startsWith("http://") || DOCKER_SOCKET.startsWith("https://");
 
 async function assertDockerOk(
@@ -84,13 +83,13 @@ async function assertDockerOk(
 async function dockerFetch(
   path: string,
   options: RequestInit = {},
-  timeoutMs: number | false = DOCKER_API_TIMEOUT_MS,
+  timeoutMs: number = DOCKER_API_TIMEOUT_MS,
 ): Promise<Response> {
   const url = DOCKER_TCP ? `${DOCKER_SOCKET}${path}` : `http://localhost${path}`;
   return fetch(url, {
     ...options,
     ...(DOCKER_TCP ? {} : { unix: DOCKER_SOCKET }),
-    ...(timeoutMs !== false && { signal: AbortSignal.timeout(timeoutMs) }),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 
@@ -380,7 +379,6 @@ interface CreateContainerOptions {
   memory?: number;
   nanoCpus?: number;
   networkId?: string;
-  networkAlias?: string;
   extraHosts?: string[];
   labels?: Record<string, string>;
   /**
@@ -432,11 +430,7 @@ export async function createContainer(
   const published = options.loopbackPublishedPorts ?? [];
 
   const networkingConfig: Record<string, unknown> = {};
-  if (options.networkId && options.networkAlias) {
-    networkingConfig[options.networkId] = {
-      Aliases: [options.networkAlias],
-    };
-  } else if (options.networkId) {
+  if (options.networkId) {
     networkingConfig[options.networkId] = {};
   }
 
@@ -463,7 +457,7 @@ export async function createContainer(
       // could have overridden it never had a producer — `run-limits.ts` sets
       // only memory and cpu — so this default WAS the policy. It belongs next
       // to those two if the limits ever become per-plan; until then, one place.
-      PidsLimit: AGENT_CONTAINER_PIDS_LIMIT,
+      PidsLimit: SIDECAR_CONTAINER_PIDS_LIMIT,
       AutoRemove: false,
       NetworkMode: options.networkId ?? "bridge",
       ExtraHosts: options.extraHosts ?? [],
@@ -595,106 +589,6 @@ export async function createWorkspaceHolder(
   await assertDockerOk(res, "create workspace holder container");
   const data = (await res.json()) as { Id: string };
   return data.Id;
-}
-
-export async function* streamLogs(
-  containerId: string,
-  signal?: AbortSignal,
-): AsyncGenerator<string> {
-  // Do NOT pass `signal` to dockerFetch — Bun's unix-socket fetch does not
-  // handle AbortSignal reliably. We use Promise.race below instead.
-  const res = await dockerFetch(
-    `/containers/${containerId}/logs?follow=true&stdout=true&stderr=true&timestamps=false`,
-    { method: "GET" },
-    false, // Long-running streaming — no timeout
-  );
-
-  await assertDockerOk(res, "stream logs");
-
-  if (!res.body) return;
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let remainder = new Uint8Array(0);
-
-  // Race each reader.read() against an abort promise so the loop exits
-  // immediately on cancellation (Bun's reader.cancel() hangs on unix sockets).
-  type ReadResult = ReturnType<typeof reader.read> extends Promise<infer R> ? R : never;
-  const done = { done: true as const, value: undefined } as ReadResult;
-  const abortPromise = signal
-    ? new Promise<ReadResult>((resolve) => {
-        if (signal.aborted) return resolve(done);
-        signal.addEventListener("abort", () => resolve(done), { once: true });
-      })
-    : null;
-
-  try {
-    while (true) {
-      const { done: eof, value } = abortPromise
-        ? await Promise.race([reader.read(), abortPromise])
-        : await reader.read();
-
-      if (eof) break;
-
-      // Prepend any leftover bytes from the previous chunk
-      let raw: Uint8Array;
-      if (remainder.length > 0) {
-        const combined = new Uint8Array(remainder.length + value.length);
-        combined.set(remainder, 0);
-        combined.set(value, remainder.length);
-        raw = combined;
-        remainder = new Uint8Array(0);
-      } else {
-        raw = value;
-      }
-
-      // Docker multiplexed stream format:
-      // Each frame has an 8-byte header: [stream_type(1), 0, 0, 0, size(4)]
-      let offset = 0;
-
-      while (offset < raw.length) {
-        // Partial header — save for next chunk
-        if (offset + 8 > raw.length) {
-          remainder = raw.slice(offset);
-          break;
-        }
-
-        // Read frame header
-        const size =
-          (raw[offset + 4]! << 24) |
-          (raw[offset + 5]! << 16) |
-          (raw[offset + 6]! << 8) |
-          raw[offset + 7]!;
-
-        offset += 8;
-
-        // Partial body — save header + partial body for next chunk
-        if (offset + size > raw.length) {
-          remainder = raw.slice(offset - 8);
-          break;
-        }
-
-        buffer += decoder.decode(raw.slice(offset, offset + size), { stream: true });
-        offset += size;
-      }
-
-      // Yield complete lines
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (line.trim()) yield line;
-      }
-    }
-
-    // Yield remaining buffer
-    if (buffer.trim()) yield buffer;
-  } finally {
-    // On abort a reader.read() may still be in-flight — skip releaseLock
-    // (it throws if a read is pending). The reader/body will be GC'd.
-    if (!signal?.aborted) reader.releaseLock();
-  }
 }
 
 export async function waitForExit(containerId: string): Promise<number> {

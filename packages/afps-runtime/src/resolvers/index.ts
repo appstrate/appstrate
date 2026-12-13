@@ -69,7 +69,7 @@ export {
 // The caller half of an `api_call` (target, headers, body templates), one preparation for every path.
 export type { PreparedApiCallRequest } from "./api-call-request.ts";
 
-// The pre-send URL policy shared by the three `api_call` paths.
+// The pre-send URL policy of every `api_call`.
 export {
   beyondBoundReason,
   credentialStaysWithinBound,

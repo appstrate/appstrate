@@ -40,7 +40,7 @@ The audit references `docs/CASING_CONVENTIONS.md` as authoritative. It verifies:
    - AFPS bundle container (4q)
    - `ExecutionContext` (4r)
    - Firecracker runner-daemon protocol (4s)
-   - Sidecar / agent-container boot contracts (4t)
+   - Sidecar boot contract (4t)
 5. **Zone 5 — Documented asymmetries**: env-vars JSON split (5a), SSE vs REST (5b), model/proxy/credential ids, name-based (5c), Better Auth plugin management surfaces (5d)
 
 ## Automated gates (run these first)
@@ -319,7 +319,7 @@ For each carve-out:
 4q. AFPS bundle container (packages/afps-runtime/src/bundle/)
 4r. ExecutionContext (packages/afps-runtime/src/types/execution-context.ts)
 4s. Firecracker runner protocol (apps/api/src/modules/firecracker/runner/protocol.ts)
-4t. Sidecar / container boot contracts (packages/core/src/sidecar-types.ts, apps/api/src/services/orchestrator/sidecar-env.ts, packages/runner-pi/src/container-env.ts); the /internal/* HTTP endpoints are Zone 1
+4t. Sidecar boot contract (packages/core/src/sidecar-types.ts: SidecarConfig, SidecarLaunchSpec, IntegrationSpawnSpec; apps/api/src/services/orchestrator/sidecar-env.ts); the /internal/* HTTP endpoints are Zone 1
 5a–5d. Each asymmetry still exists exactly on the surfaces the doc names, and nowhere else
 
 Output: per-carve-out ✅/🔴 verdict + any violation found + any place the doc and the code disagree.

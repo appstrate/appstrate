@@ -10,11 +10,10 @@
 export interface InProcessRunTransport {
   /**
    * This process's run llm-proxy: the platform app re-entered in process. No socket is opened,
-   * so the run token and the prompt never meet an HTTP proxy of the environment
-   * (`HTTP_PROXY`), which a container's sidecar never inherited either.
+   * so the run token and the prompt never meet an HTTP proxy of the environment (`HTTP_PROXY`).
    */
   platform: typeof fetch;
-  /** A subscription's provider, which the loop calls directly as the sidecar would. */
+  /** A subscription's provider, which the loop calls directly. */
   provider: typeof fetch;
 }
 

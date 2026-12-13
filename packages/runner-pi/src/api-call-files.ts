@@ -16,7 +16,7 @@
  *   file-capable `api_call` and `api_upload` when the run has a workspace, the
  *   inline `api_call` alone when it has none.
  *
- * The status (and the proxy's code at status 0) is ALL that reaches the
+ * The status is ALL that reaches the
  * model of the `_meta`: allowlisted headers are read and dropped. A raw
  * upstream URL is credential-bearing (an authorize hop's `?code=`, an S3
  * redirect's `?X-Amz-Signature=`), so an agent cannot follow a redirect the
@@ -31,7 +31,6 @@
 
 import { sanitiseRequiredScopes } from "@appstrate/core/www-authenticate";
 import {
-  API_CALL_ERROR_META_KEY,
   UPSTREAM_HEADER_ALLOWLIST,
   UPSTREAM_META_KEY,
   apiCallStatusLine,
@@ -57,8 +56,7 @@ import { portFileReader, type WorkspacePort } from "./workspace-port.ts";
  * Read upstream `{ status, headers }` from an `api_call` result's `_meta`,
  * applying the header allowlist again (the second layer behind the credential
  * side's own filter, so a misbehaving proxy cannot slip a header through).
- * Throws on a missing or malformed payload: every `api_call` result carries
- * it, including the ones the proxy answered itself (`status: 0`).
+ * Throws on a missing or malformed payload: every `api_call` result carries it.
  */
 export function readUpstreamMeta(result: CallToolResult): UpstreamMeta {
   const meta = result._meta as Record<string, unknown> | undefined;
@@ -97,13 +95,6 @@ export function readUpstreamMeta(result: CallToolResult): UpstreamMeta {
     headers,
     ...(requiredScopes.length ? { required_scopes: requiredScopes } : {}),
   };
-}
-
-/** The code under {@link API_CALL_ERROR_META_KEY}; `null` if absent or malformed. */
-function readApiCallErrorCode(result: CallToolResult): string | null {
-  const raw = (result._meta as Record<string, unknown> | undefined)?.[API_CALL_ERROR_META_KEY];
-  const code = (raw as { code?: unknown } | null | undefined)?.code;
-  return typeof code === "string" && /^[a-z_]+$/.test(code) ? code : null;
 }
 
 type ReadResource = (uri: string) => Promise<{
@@ -171,9 +162,6 @@ export async function shapeApiCallResponse(
   opts.signal?.throwIfAborted();
   const upstream = safeUpstream(result);
   const status = upstream?.status ?? null;
-  // The code describes an exchange the proxy answered itself, so it is rendered only at
-  // status 0: next to a real upstream status it would contradict it.
-  const code = status === 0 ? readApiCallErrorCode(result) : null;
 
   if (opts.toFile) {
     const bytes = await extractBodyBytes(result, opts.readResource, opts.signal);
@@ -183,7 +171,6 @@ export async function shapeApiCallResponse(
       path: opts.toFile,
       size: bytes.byteLength,
       ...(status !== null ? { status } : {}),
-      ...(code !== null ? { code } : {}),
     };
     return {
       content: [{ type: "text", text: JSON.stringify(descriptor) }],
@@ -207,7 +194,7 @@ export async function shapeApiCallResponse(
     content: [
       {
         type: "text",
-        text: apiCallStatusLine(status, code ?? undefined, upstream?.required_scopes),
+        text: apiCallStatusLine(status, undefined, upstream?.required_scopes),
       },
       ...spilled.content,
     ],

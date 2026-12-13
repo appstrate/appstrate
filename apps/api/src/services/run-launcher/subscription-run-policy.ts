@@ -78,9 +78,9 @@ export function resolveCredentialDelivery(model: {
 export class OauthAliasedModelUnsupportedError extends Error {
   constructor(public readonly providerId: string) {
     super(
-      `Provider "${providerId}" uses an OAuth subscription credential, whose run path ` +
-        `is a pure bearer-swap and never rewrites the request body — a model alias ` +
-        `cannot be swapped there. Bind the alias to an API-key credential, or run ` +
+      `Provider "${providerId}" uses an OAuth subscription credential: its run calls the ` +
+        `upstream with the token alone and never rewrites the request body, so a model ` +
+        `alias cannot be swapped there. Bind the alias to an API-key credential, or run ` +
         `this agent on the un-aliased subscription model.`,
     );
     this.name = "OauthAliasedModelUnsupportedError";

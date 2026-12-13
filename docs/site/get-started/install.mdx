@@ -17,7 +17,7 @@ This downloads the `appstrate` CLI binary for your OS and architecture, verifies
 
 Then it depends on where you run it:
 
-- **In an interactive terminal**, the script stops after installing the CLI and tells you to run `appstrate install`. That command asks for the tier and the install directory, for another port only when the default one is taken, and, on Docker tiers, for an optional bootstrap email, the public URL and the agent execution backend (Docker, or Firecracker on a KVM host).
+- **In an interactive terminal**, the script stops after installing the CLI and tells you to run `appstrate install`. That command asks for the tier and the install directory, for another port only when the default one is taken, and, on Docker tiers, for an optional bootstrap email, the public URL and the sandbox backend (Docker, or Firecracker on a KVM host).
 - **Unattended** (you pass `--yes`, `CI=true` is set, or stdout is not a terminal), it goes on to run `appstrate install --yes` with the defaults below.
 
 ```bash
@@ -34,7 +34,7 @@ With `--yes` the tier is **Tier 2** (PostgreSQL + Redis) when Docker is reachabl
 | 2    | Same as Tier 1                                                                                    | PostgreSQL + Redis         | Filesystem         |
 | 3    | Same as Tier 1                                                                                    | PostgreSQL + Redis + MinIO | S3 (bundled MinIO) |
 
-Tier 2 is the recommended single-node production stack. The Docker tiers need at least 4 GB of available RAM, and every agent run is a separate container with its own limits, so size the host for your expected concurrency. See [Progressive Infrastructure](/self-hosting/progressive-infrastructure) for what each tier adds.
+Tier 2 is the recommended single-node production stack. The Docker tiers need at least 4 GB of available RAM, and every run that needs a sandbox starts its own containers with their own limits, so size the host for your expected concurrency. See [Progressive Infrastructure](/self-hosting/progressive-infrastructure) for what each tier adds.
 
 </Tab>
 

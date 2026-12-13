@@ -490,9 +490,6 @@
         "fflate": "^0.8.3",
         "hono": "^4.13.23",
       },
-      "devDependencies": {
-        "@earendil-works/pi-ai": "1.8.0",
-      },
     },
   },
   "overrides": {

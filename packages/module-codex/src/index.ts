@@ -23,8 +23,8 @@
  * presence of the `validateCredential` hook), and model discovery neither
  * probes nor persists — `modelDiscovery: { mode: "static" }` makes the served
  * set the provider's offer (Pi's `openai-codex` records), resolved on every
- * read. The user's subscription token is only ever spent via the
- * sidecar's verbatim bearer swap at run time — agent runs execute on the
+ * read. The user's subscription token is only ever spent by the run's loop on
+ * the platform, sent as is at run time — agent runs execute on the
  * single Pi engine, whose pi-ai SDK emits the codex-responses request
  * shape natively. See
  * `docs/architecture/SUBSCRIPTION_COMPLIANCE.md`.

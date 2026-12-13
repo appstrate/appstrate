@@ -151,9 +151,9 @@ interface RunPipelineParams {
    */
   launchOverrides?: LaunchOverrides | null;
   /**
-   * W3C `traceparent` to seed the run-execution trace tree with. Forwarded
-   * into the runtime so its outbound traffic becomes child spans of the
-   * platform's trace. Routes resolve this via `runTraceparent(c)`, which
+   * W3C `traceparent` to seed the run-execution trace tree with: the parent
+   * of the run's `appstrate.run.execute` span, which the run's loop runs
+   * inside. Routes resolve this via `runTraceparent(c)`, which
    * honors `OTEL_TRUST_INCOMING_TRACE`: the inbound header only when trusted,
    * otherwise the in-process SERVER span. Background runners (scheduler) leave
    * it unset.

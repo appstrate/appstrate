@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import {
+  CALL_JOURNAL_FLUSH_TIMEOUT_MS,
   SIDECAR_AUTH_HEADER,
   OBSERVED_TOOLS_MAX_BYTES,
   SIDECAR_LONG_POLL_MAX_MS,
@@ -31,6 +32,7 @@ import {
 import type { SandboxBackend } from "@appstrate/core/platform-types";
 import { providesWorkspace } from "@appstrate/core/integration";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { recordContainerSpawn } from "@appstrate/core/telemetry";
 import { createMcpHttpClient, type AppstrateMcpClient } from "@appstrate/mcp-transport";
 import {
   createConcurrencyGate,
@@ -281,8 +283,6 @@ export interface SandboxHealthWatch {
 const SANDBOX_LIFETIME_MARGIN_SECONDS = 600;
 /** Bound on one stop of a sandbox; past it the stop goes on in the background. */
 const SANDBOX_STOP_TIMEOUT_MS = 15_000;
-/** Bound on the best-effort flush of the sidecar's call journal before a stop. */
-const CALL_FLUSH_TIMEOUT_MS = 3_000;
 /**
  * A killed sidecar is seen within an interval and a recheck (about 6 s), sooner when a call
  * fails at connection level and checks at once. A silent one is given 60 s: its `/health` is a
@@ -371,10 +371,13 @@ export async function stopSandboxBounded(backend: SandboxBackend, id: string): P
 /**
  * Starts the run's sandbox and waits for its sidecar to answer. A start that fails half-way, an
  * abort during the start and a sidecar that never answers all stop the sandbox before rejecting.
+ * The time it takes is the run's spawn time, recorded on failure too: `boundary` when the backend
+ * did not start the sandbox, `workload` when its sidecar never answered.
  */
 export async function openSandboxSession(input: OpenSandboxSessionInput): Promise<SandboxSession> {
   const { runId, backend } = input;
   input.signal.throwIfAborted();
+  const spawnStart = Date.now();
   const token = mintSidecarAuthToken();
   const workspace = specsProvideWorkspace(input.plan.bundle, input.specs);
   let controlUrl: string;
@@ -389,6 +392,7 @@ export async function openSandboxSession(input: OpenSandboxSessionInput): Promis
     });
     controlUrl = handle.controlUrl.replace(/\/+$/, "");
   } catch (err) {
+    recordContainerSpawn(Date.now() - spawnStart, { errorType: "boundary" });
     await stopSandboxBounded(backend, runId);
     throw err;
   }
@@ -397,9 +401,11 @@ export async function openSandboxSession(input: OpenSandboxSessionInput): Promis
     await waitForHealth(runId, controlUrl, input.connectDeadlineMs, input.signal);
     input.signal.throwIfAborted();
   } catch (err) {
+    recordContainerSpawn(Date.now() - spawnStart, { errorType: "workload" });
     await stopSandboxBounded(backend, runId);
     throw err;
   }
+  recordContainerSpawn(Date.now() - spawnStart);
   return sandboxSession({
     runId,
     controlUrl,
@@ -662,9 +668,10 @@ function sandboxSession(o: {
           await bounded(
             request("/calls/flush", {
               method: "POST",
-              signal: AbortSignal.timeout(CALL_FLUSH_TIMEOUT_MS),
+              signal: AbortSignal.timeout(CALL_JOURNAL_FLUSH_TIMEOUT_MS),
             }).then((res) => res.body?.cancel()),
-            CALL_FLUSH_TIMEOUT_MS,
+            // Outlasts the sidecar's own drain deadline, so the stop never cuts a drain short.
+            CALL_JOURNAL_FLUSH_TIMEOUT_MS,
           ).catch(() => {});
         }
         const opened = client;

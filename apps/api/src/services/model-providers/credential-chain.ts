@@ -98,7 +98,7 @@ export function candidateServes(
   return (
     connectionFitsSide(query.providedBy, c.ownerUserId) &&
     (c.ownerUserId === null || c.ownerUserId === query.payerUserId) &&
-    // A subscription is a bearer swap: neither the proxy nor an alias's body rewrite runs on one.
+    // A subscription is sent with its token alone: neither the proxy nor an alias's body rewrite runs on one.
     !((query.viaProxy || query.aliased) && isOAuthModelProvider(c.providerId)) &&
     servesModel(c.providerId, query.configProviderId, query.modelId)
   );

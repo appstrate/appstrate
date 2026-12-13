@@ -529,7 +529,7 @@ and its start fails.
    which admits it under `FIRECRACKER_MAX_CONCURRENT_VMS` (a duplicate id is a
    409), allocates /30 + TAP and the run dir
    `FIRECRACKER_DATA_DIR/<sandboxId>/`, and builds the sidecar env
-   (mirroring the process orchestrator's, plus
+   (the base block the docker backend builds too, `buildBaseSidecarEnv`, plus
    `INTEGRATION_RUNTIME_ADAPTER=process`). A failed start removes everything it
    built.
 2. The daemon builds the guest config (snake_case

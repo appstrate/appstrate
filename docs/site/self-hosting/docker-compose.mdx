@@ -7,7 +7,7 @@ description: Run Appstrate with the shipped Docker Compose files, without the in
 
 | File                                                                                                                                                                  | What it is                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`docker-compose.yml`](https://github.com/appstrate/appstrate/blob/main/docker-compose.yml) (repository root)                                                         | The Tier 3 stack: PostgreSQL, Redis, bundled MinIO, Docker-isolated runs. Service names are `appstrate-postgres`, `appstrate-redis`, `appstrate-minio` and `appstrate`                                     |
+| [`docker-compose.yml`](https://github.com/appstrate/appstrate/blob/main/docker-compose.yml) (repository root)                                                         | The Tier 3 stack: PostgreSQL, Redis, bundled MinIO, Docker sandboxes. Service names are `appstrate-postgres`, `appstrate-redis`, `appstrate-minio` and `appstrate`                                         |
 | [`examples/self-hosting/docker-compose.tier1.yml`](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/docker-compose.tier1.yml), `tier2`, `tier3` | The templates the installer writes. Tier 2 (PostgreSQL and Redis, files on a persisted volume) is the recommended single-node stack. Service names are `postgres`, `redis`, `minio` and `appstrate`        |
 | [`examples/self-hosting/docker-compose.yml`](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/docker-compose.yml)                               | The same Tier 3 stack as the root file (PostgreSQL, Redis, bundled MinIO), with the tier templates' service names `postgres`, `redis`, `minio` and `appstrate`. It reads `.env` copied from `.env.example` |
 | [`examples/self-hosting/.env.example`](https://github.com/appstrate/appstrate/blob/main/examples/self-hosting/.env.example)                                           | The operator contract for the variables these files read                                                                                                                                                   |
@@ -54,6 +54,12 @@ EOF
 
 `CONNECTION_ENCRYPTION_KEY` must be 32 bytes, base64-encoded. `UPLOAD_SIGNING_SECRET`, `RUN_TOKEN_SECRET` and `CONNECT_SESSION_SECRET` must be at least 16 characters. Keep a copy of `CONNECTION_ENCRYPTION_KEY`: losing it makes every stored credential unreadable. The tier templates need only `POSTGRES_PASSWORD` and the five application secrets, plus `MINIO_ROOT_PASSWORD` on Tier 3 (`POSTGRES_USER` defaults to `appstrate`, and Tier 1 and 2 have no MinIO).
 
+Select the Docker sandbox backend, which runs the terminal and file tools and the integrations that run locally. The Compose files pass `SANDBOX_ADAPTER` through with no fallback: left unset, the instance runs only agents with no local integration and refuses the others at launch.
+
+```bash
+echo "SANDBOX_ADAPTER=docker" >> .env
+```
+
 All other variables are listed in [Environment Variables](/self-hosting/environment-variables).
 
 </Step>
@@ -85,7 +91,7 @@ You also need at least one LLM provider. Set `SYSTEM_PROVIDER_KEYS` (a JSON arra
 docker compose up -d
 ```
 
-The first start pulls the platform, the agent runtime, the sidecar and the five MCP runner images. Compose gates the platform on the agent runtime and sidecar pulls (the tier templates gate it on all seven pulls), so a slow first start is normal. The tier templates also run a one-shot `migrate` service before the platform. The root file migrates at boot only; the tier templates migrate in their `migrate` service and again at boot, which then finds nothing to apply. Only `deploy/docker-compose.yml` sets `MIGRATIONS_ON_BOOT=verify`.
+The first start pulls the platform, the sidecar and the six MCP runner images. Compose gates the platform on the sidecar pull (the tier templates gate it on all seven pulls), so a slow first start is normal. The tier templates also run a one-shot `migrate` service before the platform. The root file migrates at boot only; the tier templates migrate in their `migrate` service and again at boot, which then finds nothing to apply. Only `deploy/docker-compose.yml` sets `MIGRATIONS_ON_BOOT=verify`.
 
 </Step>
 
@@ -117,9 +123,9 @@ Image tags are the release version without a leading `v`, for example `1.0.0-bet
 echo "APPSTRATE_VERSION=1.0.0-beta.68" >> .env
 ```
 
-`APPSTRATE_VERSION` is read by Compose, not by the application. It applies to `appstrate`, `appstrate-pi`, `appstrate-sidecar` and the five `appstrate-mcp-runner-*` images. Do not rely on `latest`: GHCR only publishes it for non-prerelease versions, and every release so far is a prerelease.
+`APPSTRATE_VERSION` is read by Compose, not by the application. It applies to `appstrate`, `appstrate-sidecar` and the six `appstrate-mcp-runner-*` images. Do not rely on `latest`: GHCR only publishes it for non-prerelease versions, and every release so far is a prerelease.
 
-The platform, `PI_IMAGE` and `SIDECAR_IMAGE` form a version contract. When all three are release versions they must be equal, and boot fails if they are not. See the `PI_IMAGE` row in [Environment Variables](/self-hosting/environment-variables).
+The platform, `SIDECAR_IMAGE` and `RUNNER_IMAGE_PI` form a version contract. When all three are release versions they must be equal, and boot fails if they are not. See the `SIDECAR_IMAGE` row in [Environment Variables](/self-hosting/environment-variables).
 
 ## Verify
 

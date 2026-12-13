@@ -347,7 +347,7 @@ export interface AppstrateModule {
    * Collected once at load time, before any backend is instantiated. Two
    * modules (or a module and core) declaring the same id is a fatal boot
    * error. The registration's capabilities carry the trust of operator-installed
-   * code; an unknown id resolves to no backend (fail-closed).
+   * code; an instance selecting an id no module registers fails to boot.
    *
    * @example
    * ```ts

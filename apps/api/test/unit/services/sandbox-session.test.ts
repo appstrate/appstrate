@@ -8,8 +8,17 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { OBSERVED_TOOLS_MAX_BYTES, type IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import {
+  CALL_JOURNAL_DRAIN_DEADLINE_MS,
+  OBSERVED_TOOLS_MAX_BYTES,
+  type IntegrationSpawnSpec,
+} from "@appstrate/core/sidecar-types";
 import { withToolIntegration } from "@appstrate/mcp-transport";
+import {
+  _resetTelemetryForTesting,
+  installTelemetryProvider,
+  type TelemetryProvider,
+} from "@appstrate/core/telemetry";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import {
   deferredWorkspacePort,
@@ -274,6 +283,69 @@ describe("a workspace read's cap", () => {
     expect(String(await drain(res).catch((e: unknown) => e))).toContain("over 10 bytes");
     expect(sent).toBeLessThan(10);
   });
+});
+
+describe("a sandbox's spawn time", () => {
+  /** The spawn points recorded while `fn` runs: `errorType`, or `"ok"` for a spawn that succeeded. */
+  async function spawnsDuring(fn: () => Promise<unknown>): Promise<string[]> {
+    const spawns: string[] = [];
+    // Every other recorder is a no-op; a span runs its function.
+    const provider = new Proxy({} as TelemetryProvider, {
+      get: (_t, name) =>
+        name === "recordContainerSpawn"
+          ? (_ms: number, attrs?: { errorType?: string }) => spawns.push(attrs?.errorType ?? "ok")
+          : name === "runWithSpan"
+            ? (_n: string, _o: unknown, run: () => unknown) => run()
+            : () => undefined,
+    });
+    installTelemetryProvider(provider);
+    try {
+      await fn();
+    } finally {
+      _resetTelemetryForTesting();
+    }
+    return spawns;
+  }
+
+  it("is recorded once the sidecar answers", async () => {
+    expect(await spawnsDuring(() => open().opening)).toEqual(["ok"]);
+  });
+
+  it("is recorded as a boundary failure when the backend does not start the sandbox", async () => {
+    const refused = Promise.reject(new Error("no capacity"));
+    refused.catch(() => {});
+    const spawns = await spawnsDuring(() => open({ holdStart: refused }).opening.catch(() => {}));
+    expect(spawns).toEqual(["boundary"]);
+  });
+
+  it("is recorded as a workload failure when the sidecar never answers", async () => {
+    const target = redirectTarget();
+    const spawns = await spawnsDuring(() =>
+      open({
+        intercept: (_req, url) => (url.pathname === "/health" ? redirectTo(target.url) : undefined),
+      }).opening.catch(() => {}),
+    );
+    expect(spawns).toEqual(["workload"]);
+  });
+});
+
+describe("a sandbox's stop", () => {
+  it("waits out the sidecar's call-journal drain before stopping the sandbox", async () => {
+    const order: string[] = [];
+    const { fake, opening } = open({
+      intercept: async (_req, url) => {
+        if (url.pathname !== "/calls/flush") return undefined;
+        // The sidecar's drain, run to just under its own deadline.
+        await Bun.sleep(CALL_JOURNAL_DRAIN_DEADLINE_MS - 250);
+        order.push("flushed");
+        return new Response(null, { status: 204 });
+      },
+    });
+    const session = await opening;
+    await session.stop();
+    order.push(...fake.stops.map(() => "stopped"));
+    expect(order).toEqual(["flushed", "stopped"]);
+  }, 10_000);
 });
 
 describe("a sandbox released while it still starts", () => {

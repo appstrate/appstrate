@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Appstrate
 
-/** Credential-exfiltration guard of the three `api_call` paths: docs/architecture/SIDECAR.md. */
+/**
+ * Credential-exfiltration guard of every `api_call`, taken in `runApiCall` for the platform's
+ * credential proxy and for `appstrate run`'s local resolver: docs/architecture/SIDECAR.md.
+ */
 
 import {
   isHostUnboundedUriPattern,
@@ -35,7 +38,7 @@ export function credentialStaysWithinBound(
   );
 }
 
-/** The one pre-send decision of the three `api_call` paths; `fetchApiCall` gates the targets. */
+/** The one pre-send decision of an `api_call`; `fetchApiCall` gates the targets. */
 export function credentialUrlPolicy(input: {
   /** Rendered: a credential must stay inside the bound of what it matched. */
   target: string;
@@ -86,7 +89,7 @@ export function redactionFields(
   return policy.substitutesCredential ? fields : {};
 }
 
-/** The `credential_unusable` message of the three `api_call` doors; `problem` names no value. */
+/** The `credential_unusable` message of an `api_call`; `problem` names no value. */
 export function credentialUnusableMessage(integrationId: string, problem: string): string {
   return `Integration "${integrationId}": a value of the connection cannot be sent where the call places it (${problem}); nothing was sent.`;
 }

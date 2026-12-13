@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `PI_SDK_VERSION` is what an aliased run's container tells the sidecar it was
- * built against. A hardcoded string rots, and a repo whose two images pinned
- * DIFFERENT pi-ai versions would make the header lie about the pair. Both are
- * pinned here: every manifest declaring pi-ai agrees, and agrees with the
- * constant.
+ * `PI_SDK_VERSION` is what a Pi session tells the platform's LLM proxy it was
+ * built against. A hardcoded string rots, and a repo whose packages pinned
+ * DIFFERENT pi-ai versions would make the header lie. Both are pinned here:
+ * every manifest declaring pi-ai agrees, and agrees with the constant.
  */
 
 import { readdir } from "node:fs/promises";
@@ -50,7 +49,7 @@ it("pins `@earendil-works/pi-ai` to PI_SDK_VERSION in every manifest declaring i
   }
   // Walked, not listed: a new package pinning pi-ai joins this guard the day it
   // is added rather than the day someone remembers to extend an array.
-  expect(Object.keys(declared).length).toBeGreaterThanOrEqual(6);
+  expect(Object.keys(declared).length).toBeGreaterThanOrEqual(5);
   // One assertion, and the diff names which manifest disagrees.
   expect(declared).toEqual(
     Object.fromEntries(Object.keys(declared).map((key) => [key, PI_SDK_VERSION])),

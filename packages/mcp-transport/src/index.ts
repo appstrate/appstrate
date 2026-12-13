@@ -276,7 +276,6 @@ export { isMcpOperationExchange, mcpFetch } from "./mcp-fetch.ts";
 // serializer and the runner's parser (`readUpstreamMeta`, `@appstrate/runner-pi`). Hosted here so both sides agree without
 // duplicating constants.
 export {
-  API_CALL_ERROR_META_KEY,
   apiCallStatusLine,
   isRelayedResult,
   markRelayedResult,
@@ -288,12 +287,7 @@ export {
 // Tool-descriptor `_meta` first-party keys — stripped from every untrusted
 // descriptor (`sanitiseToolDescriptor`); `readToolIntegration` reads the
 // integration tool an exposed descriptor serves.
-export {
-  API_CALL_TOOL_META_KEY,
-  API_UPLOAD_TOOL_META_KEY,
-  readToolIntegration,
-  TOOL_INTEGRATION_META_KEY,
-} from "./tool-meta.ts";
+export { readToolIntegration, TOOL_INTEGRATION_META_KEY } from "./tool-meta.ts";
 
 // Agent launch prompt `_meta` — the agent's package id, space, icon, colour and integrations on `prompts/list`.
 export {

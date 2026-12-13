@@ -91,21 +91,13 @@ export const UPSTREAM_HEADER_ALLOWLIST = new Set<string>([
 ]);
 
 /**
- * Serialised upstream metadata. Always present on every
- * `api_call` `CallToolResult` regardless of success or failure:
- *
- * - On a real upstream exchange: `status` is the upstream HTTP code,
- *   `headers` is the allowlisted projection.
- * - When the platform answered itself (no upstream response reached the
- *   agent — a pre-flight refusal such as credential fetch failure, URL
- *   not in `authorizedUris` or body too large, or a failure after
- *   sending such as a timeout or unreachable upstream): the platform
- *   ships `status: 0`, `headers: {}` so the runtime can distinguish it
- *   from "upstream returned 5xx" without relying on the absence of
- *   `_meta`.
+ * Serialised upstream metadata, on every `api_call` `CallToolResult` the upstream answered:
+ * `status` is the upstream HTTP code, `headers` the allowlisted projection. A call the platform
+ * refuses or fails itself (a pre-flight refusal, a timeout, an unreachable upstream) has no result:
+ * the tool call fails with the platform's code and message.
  */
 export interface UpstreamMeta {
-  /** Upstream HTTP status code, or 0 when the platform answered itself. */
+  /** Upstream HTTP status code. */
   status: number;
   /** Lowercased, allowlisted upstream response headers. */
   headers: Record<string, string>;
@@ -116,12 +108,6 @@ export interface UpstreamMeta {
    */
   required_scopes?: string[];
 }
-
-/**
- * `_meta` key of the code of an `api_call` the platform answered itself (beside status 0):
- * `{ code }`, afps-runtime's `ApiCallFailureCode` or the kind of a request the preparation refused.
- */
-export const API_CALL_ERROR_META_KEY = "dev.appstrate/api-call-error";
 
 /**
  * The line that tells the model an `api_call`'s status, its failure code when it has one, and

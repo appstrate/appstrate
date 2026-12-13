@@ -65,17 +65,18 @@ See the [Progressive Infrastructure](./README.md#progressive-infrastructure) sec
 
 The `.env.example` ships with dev-ready defaults — no manual secret generation needed. For production, regenerate all secrets (see comments in `.env`).
 
-**If you modify `sandbox/` or `sandbox/sidecar/`**, rebuild the runtime images:
+**If you modify `sandbox/sidecar/` or `sandbox/runners/pi/`**, rebuild the runtime images:
 
 ```sh
-bun run build-runtime    # rebuilds BOTH appstrate-pi and appstrate-sidecar
+bun run build-runtime    # rebuilds BOTH appstrate-sidecar and appstrate-mcp-runner-pi
 ```
 
-There is deliberately no command that rebuilds one of the two. `PI_IMAGE` and
-`SIDECAR_IMAGE` are a version contract — the agent runtime and the sidecar speak
-a wire protocol that changes in the same commit — and a pair built from two
-different commits starts normally, passes every health check, then fails runs
-with an error that names neither image. Both images are stamped with the
+There is deliberately no command that rebuilds one of the two. `SIDECAR_IMAGE` and
+`RUNNER_IMAGE_PI` are a version contract — the sidecar starts the `pi` runner and
+speaks MCP to the sandbox server it executes, and both change in the same commit —
+and a pair built from two different commits starts normally, passes every health
+check, then fails sandbox runs with an error that names neither image. The other
+runner images are built by `bun run docker:build:runners`. Both images are stamped with the
 git revision they were built from, and the platform warns at boot when the two
 stamps disagree.
 

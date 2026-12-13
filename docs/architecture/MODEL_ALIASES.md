@@ -32,122 +32,31 @@ There are two threat models against that requirement.
   the gateway's own routing identifies the protocol family before any prompt is
   sent. Written out in full under
   "[Threat A — what alias masking actually buys](#threat-a--what-alias-masking-actually-buys)".
-- **Threat B — the agent runtime (adversarial code inside the container).** The
-  agent needs _some_ protocol information to format requests. It gets a
-  vendor-neutral dialect against the sidecar's own endpoint, with no rate card.
-  This is not merely a sandbox-escape concern — the agent's own logs are an
-  Appstrate surface, so an org member who prints the container env reads
-  whatever is in it from the dashboard.
+- **Threat B — the run.** An aliased run's loop runs in the platform process
+  and speaks the backing's own protocol to the platform LLM proxy, which holds
+  the binding. Agent-written code runs in a sandbox, whose launch spec carries
+  no model id, provider or credential. What remains is what the run's own
+  surfaces carry and what the model's behaviour gives away.
 
 Threat B splits in two, and keeping the halves apart is what makes the
-requirement writable at all: **what the platform discloses** to the container
-(closed, inventoried and CI-gated) versus **what an observer can infer** from
-the model's own behaviour (irreducible). Both are written out under
-"[Threat B in two tiers](#threat-b-in-two-tiers)" at the end of this page; the
-mechanism that closed the first half is the next three sections.
+requirement writable at all: **what the platform discloses** to a run versus
+**what an observer can infer** from the model's own behaviour (irreducible).
+Both are written out under
+"[Threat B in two tiers](#threat-b-in-two-tiers)" at the end of this page.
 
-## The canonical dialect
+## The run path
 
-pi-ai derives every vendor quirk **per request** from `model.compat` — which
-the platform reads off Pi's registry record for the real model and hands, as
-the model's dialect, to whatever builds the Model — else from
-`model.provider` + `model.baseUrl` (`getCompat` / `detectCompat`). A container
-handed the real provider id therefore emits that vendor's own request shape and
-reads its own response frames back — `reasoning_content` vs `reasoning`,
-`prompt_cache_hit_tokens` vs `prompt_tokens_details.cached_tokens`, and fields
-pi-ai never even reads (`system_fingerprint` appears nowhere in it) that still
-cross the wire. Renaming identifying fields would be a **blacklist over a set
-nobody can enumerate**: that set is a property of 14 live vendor APIs, not of
-our source.
-
-So the container speaks a different protocol. pi-ai ships one of its own —
-**`pi-messages`**, a first-class `KnownApi` its source documents as usable by
-any backend, not just the Radius gateway:
-
-- **Request**: `POST <baseUrl>/messages`, `authorization: Bearer <apiKey>`, body
-  `{ model, context, options }` — the model ID only, never the Model record.
-  Zero vendor vocabulary and zero provider/baseUrl branching in the whole
-  implementation.
-- **Response**: an SSE stream of `PiMessagesEvent`, a CLOSED union (`start` /
-  `text_*` / `thinking_*` / `toolcall_*` / `done` / `error`). Nothing
-  vendor-shaped can ride in it. The container reconstructs provider/api/model
-  from its own local Model, never from the wire.
-
-For an aliased run the launcher therefore emits `MODEL_API=pi-messages` and no
-`MODEL_PROVIDER`; the container's Pi model resolves its provider key from
-`PROVIDER_BY_API["pi-messages"]`, which is Appstrate's own `appstrate` — a key
-naming no vendor. Because pi has no builtin for it, the credential must go in
-through `ModelRuntime.registerProvider` rather than `setRuntimeApiKey` (an
-overlay on an EXISTING provider, which for an unknown id deletes the provider
-and fails at request time with `Unknown provider`); `setPiRuntimeCredential`
-registers every provider through that one door.
-
-The **sidecar** is the `pi-messages` backend. An aliased run's inference call is
-**terminated and re-originated, never proxied**: `POST /llm/messages` — inside
-the same `/llm/*` handler the surface allowlist already guards — deserialises `{model, context,
-options}`, rebuilds the REAL backing's pi-ai `Model` record from the private
-swap descriptor alone (`backing.providerId` is the Pi provider key, `null` for
-a gateway; `backing.dialect` is the record's dialect as the platform read it —
-the sidecar looks nothing up), streams it through pi-ai, and projects the resulting
-`AssistantMessageEvent`s down to `PiMessagesEvent`s. The call goes through pi-ai's built-in provider
-for `model.provider`, so provider-layer quirks such as OpenCode's `x-opencode-session` apply — but
-only when that provider's catalog serves the backing's API shape, since a single-API provider
-streams any shape through its one API. Otherwise it goes through the raw per-API `streamSimple`. Everything else in that
-handler (header swap, body forward, response passthrough) serves non-aliased
-runs only. **No quirk table is mirrored anywhere**: the record's dialect comes
-from the platform, and `detectCompat` and every per-vendor serializer keep
-running inside pi-ai, one process to the left of the container. The projection is a whitelist (each outbound event built
-field by field, never a spread) because pi-ai's `partial` carries `api`, `provider` and
-the real model id on every single event, and because a spread would ship the
-next pi-ai version's new field to the container silently.
-
-Three properties the backend must hold, each with a behavioral CI gate on the
-always-on unit job:
-
-- **`done` carries the real usage.** The platform prices `llm_usage.cost_usd`
-  from those counts. The two OPTIONAL `Usage` members are dropped instead —
-  `cacheWrite1h` is Anthropic-only and `reasoning` is reported only by providers
-  that expose a breakdown, so each is a vendor tell; neither is priced.
-  `usage.cost` is zeroed, and the rebuilt Model carries zero rates, so no rate
-  card can travel.
-- **Errors name nothing.** pi-ai's own error paths interpolate `model.provider`
-  (`No API key provided for provider "<x>"`). The `error` event's message is
-  REPLACED with `syntheticAliasClassifierMessage`, same whitelist posture as
-  every other alias error surface. That helper takes NO `ModelSwap`: the alias
-  is org-controlled text and this string is what a retry classifier matches on,
-  so an alias named `gpt-500-fast` would otherwise make every failure on it
-  retryable. The response stays `200 + SSE` even on failure:
-  pi-ai's `pi-messages` reader treats a non-2xx as a transport failure and never
-  reaches the terminal event, so a refusal must arrive as an error EVENT to read
-  as a failed turn rather than an opaque one.
-- **Re-origination is byte-identical to a native call.**
-  `sandbox/sidecar/test/pi-messages-backend.test.ts` captures the request the
-  sidecar originates through pi-ai's `onPayload` hook and compares it against
-  the payload a direct call for the same backing produces, per protocol family.
-  `sandbox/test/alias-dialect-opacity.test.ts` is its mirror on the other
-  side: it builds the container model from `buildRuntimePiEnv`'s ACTUAL output
-  and asserts the captured payload is identical across every backing vendor.
-  Both are behavioral — this design transcribes nothing from pi-ai, so it must
-  not acquire a source-text oracle that fires on cosmetic upstream
-  reformatting.
-
-One knob has to be restored on this side rather than forwarded: a classic
-Anthropic call needs a request-scoped thinking budget, and `PiMessagesOptions`
-models none. The rule lives in `anthropicThinkingBudgets`
-(`@appstrate/core/model-generation`) and is applied by the runner on the direct
-path and by the sidecar on the re-originated one.
-
-Two fields deliberately do NOT cross: `toolChoice` (its value space differs per
-vendor, so honouring it would mean the per-vendor mapping table this design
-exists to avoid) and `debug` (which asks a backend for routing metadata about
-itself — the one thing an alias boundary exists not to answer). Neither is
-dropped in silence: `warnOnDiscardedRequestFields` logs the **set difference**
-between what arrived and what this boundary forwards, so an option a future
-pi-ai adds is reported the day it appears rather than vanishing with the tool
-constraint the agent asked for. It warns rather than rejects — these fields are
-advisory in practice, and failing the request would break every aliased run on a
-pi upgrade. The log names fields only, never values or any model identifier:
-sidecar logs are operator-visible and the alias contract holds there too.
+An aliased run's loop (`apps/api/src/services/run-launcher/in-process.ts`)
+builds its Pi model under the **alias id**, in the backing's own protocol and
+dialect, and sends every inference call, in process, to the run mount of the
+platform LLM proxy (`/internal/llm-proxy/*`, `createRunLlmProxyRouter` in
+`apps/api/src/routes/llm-proxy.ts`). That mount answers only a request this
+process dispatched (`isInProcessDispatch`): the same path over a socket is a
+`404`, run token or not. It serves the model recorded on the run
+(`runs.model_id`, the alias) through the same core as the public gateway
+(`services/llm-proxy/core.ts`), so the alias is swapped exactly as described
+below for the gateway, and the call is metered there. The loop holds the
+backing's dialect in memory only; it is handed to no tool and to no sandbox.
 
 ## How resolution works
 
@@ -166,36 +75,19 @@ the alias never reaches upstream. Two layers hide the backing from users:
    against (`/api/models`, the loopback listing, `resolveModel`). The run
    clamps the chosen level to the backing's nearest with Pi's
    `clampThinkingLevel` (`clampToBackingLevel`, applied to the plan only — the
-   run row keeps the requested level) because the container never learns the
-   backing; the chat's Pi session clamps against the backing record it is
-   given. A backing Pi keeps no record of (a gateway model) takes no
+   run row keeps the requested level); the chat's Pi session clamps against
+   the backing record it is given. A backing Pi keeps no record of (a gateway model) takes no
    `minimal` (`buildPiModel`), so both send it `low`. Nor is `reasoning.off`
    (what level `off` puts on the wire) projected: like the level set, it would
    fingerprint the backing. The temperature/reasoning support bits still narrow
    the set of possible backing models, an accepted limitation of making aliases
    configurable without revealing their exact binding. The operator
    create/update responses keep the full shape.
-2. **Inference-path handling** (`@appstrate/core/model-swap`) — different on the
-   two paths, and the difference is the point:
-   - the **sidecar** (agent runs) TERMINATES the container's canonical dialect
-     and re-originates against the backing, so there is no alias left in a body
-     to rewrite; and
-   - the platform **LLM gateway** `/api/llm-proxy/*` (direct API/dashboard
-     calls) PROXIES — its caller already speaks the backing's protocol — so it
-     rewrites `model` alias→real on the request and real→alias on every
-     response branch, including the cached body.
-
-   For every alias (an API-key model by construction) the two paths chain: the sidecar re-originates in the
-   backing's protocol and sends that call to the gateway's run entry,
-   `/internal/llm-proxy/*`, which serves the run's pinned model and meters it.
-   The sidecar's Model keeps the backing's own base URL so pi-ai still derives
-   its dialect from it; only the transport points at the gateway.
-
-For an adaptive Anthropic backing, the sidecar's rebuilt Model takes
-`compat.forceAdaptiveThinking` and the effort mapping (`thinkingLevelMap`) from
-the dialect on the swap descriptor; the agent-side session, which sees only
-the public alias id, needs neither. Neither the backing id nor its dialect
-enters the agent container.
+2. **Inference-path handling** (`@appstrate/core/model-swap`) — one path. The
+   platform **LLM gateway** PROXIES — its caller, an API caller of
+   `/api/llm-proxy/*` or a run's loop on `/internal/llm-proxy/*`, already speaks
+   the backing's protocol — so it rewrites `model` alias→real on the request and
+   real→alias on every response branch, including the cached body.
 
 The usage ledger (`llm_usage`) keeps the real id privately in `real_model` for
 billing/audit; the module-facing service accessor (`listLlmUsage`, exposed as
@@ -235,8 +127,8 @@ When no candidate is live: a dead organization candidate makes the model unavail
 (`needs_reconnection: true`); otherwise the model resolves with no connection and
 `requireBoundModel` refuses the call (`409 model_credential_required`, its message
 worded after the configuration's side and whether the call has a payer). An alias and
-the LLM proxy (`viaProxy`) never take a subscription: an alias's body rewrite and the
-proxy cannot run on a bearer swap. Making a custom model of an `organization` configuration the organization
+the LLM proxy (`viaProxy`) never take a subscription: a subscription run's loop calls
+the provider itself with the token, and nothing there rewrites a body. Making a custom model of an `organization` configuration the organization
 default requires a live organization connection in it
 (`409 model_org_connection_required`, or `409 model_needs_reconnection` when the
 only one is dead); a model of a `members` configuration may be the default, served
@@ -253,8 +145,8 @@ door computes it once per request and passes it down.
   organization connection or refused;
 - a run: the payer its launch door computed, recorded as `runs.payer_user_id` at
   launch. It is the one fact every later door compares against: a run's personal
-  connection requires its owner to match it, on the LLM proxy and on the sidecar's
-  OAuth door alike. An organization connection has no owner to match: the OAuth door
+  connection requires its owner to match it, on the LLM proxy and on the run's
+  OAuth token door alike. An organization connection has no owner to match: the OAuth door
   serves an organization subscription to any run of the organization pinned to it
   (`runs.model_credential_id`).
 
@@ -272,13 +164,14 @@ model's configuration, serves the model and its configuration is still provided 
 (`provided_by`), makes `loadRunModel` return no model:
 the run ends instead of falling back to another payer. Any other run is served
 as the model is now. A payer changes mid-call only through an administrator's act on
-the configuration or its connections. The sidecar's token door (`/internal/oauth-token/{credentialId}`) gives a
-subscription's token only to a platform run pinned to it. A personal
+the configuration or its connections. The run's token door (`resolveRunOAuthToken` /
+`refreshRunOAuthToken`, `services/model-providers/token-resolver.ts`) gives a
+subscription's token only to a run pinned to it. A personal
 subscription also requires the run's recorded payer (`runs.payer_user_id`) to be
 its owner, so a run launched with an API key never gets it. An organization
 subscription serves any run of its organization pinned to it
-(`runs.model_credential_id`). A token the sidecar already holds lasts up to its
-30-second cache, as for a revocation.
+(`runs.model_credential_id`). A token the run's loop already holds is reused for up
+to 30 seconds (`OAUTH_TOKEN_REREAD_MS`, `@appstrate/runner-pi`), as for a revocation.
 
 A run resolves its model once, before the `beforeUsage` gate, and its context
 reuses that resolution. What a call costs the organization (`credential_source`)
@@ -323,7 +216,8 @@ disclosed — see the status table below.)
 This is a whitelist by construction — a scrub would be a blacklist where every
 forgotten surface is a new leak.
 
-On the **gateway** (`/api/llm-proxy/*`), which proxies a real upstream response:
+On the **gateway** (`/api/llm-proxy/*`, and a run's `/internal/llm-proxy/*`),
+which proxies a real upstream response:
 
 - **Non-2xx upstream bodies** → envelope at the upstream status; the original
   body goes to server logs (truncated).
@@ -339,37 +233,17 @@ On the **gateway** (`/api/llm-proxy/*`), which proxies a real upstream response:
   OAuth-subscription rejection, credential label fallback) name the alias only;
   the backing detail is server-log-only.
 
-On the **sidecar** there is no upstream response to sanitize — an aliased run
-never receives one. Its three surfaces are all locally synthesized: a `404` for
-a non-inference call on the narrowed `/llm/*` surface, a `400` for an unusable
-`pi-messages` body, and the terminal `error` event described above.
-
-**Retry survives the replacement, but the two boundaries preserve it
-differently — and neither does it by "letting the headers flow".**
-
-- On the **gateway**, the caller still gets an HTTP response: the upstream
-  status is the response's own status, and `retry-after` / `RateLimit*` survive
-  in `LLM_PASSTHROUGH_RESPONSE_HEADERS`. A client's normal retry logic works
-  unchanged.
-- On the **sidecar** nothing flows at all. `pi-messages` is a closed event union
-  with no status line and no header channel, so a container CANNOT be told
-  "429, retry in 12s" — there is no field for it. Retry is preserved in two
-  other ways instead. (1) The sidecar owns the header-driven retry itself: it is
-  the only side that can read `retry-after`, so it runs pi-ai's own bounded
-  provider retry against the backing before reporting anything. (2) What the
-  container is told is the STATUS, carried inside the synthesized message —
-  `Upstream model error (status 429)`. That is not cosmetic: pi's
-  `isRetryableAssistantError` classifies a failed turn by regex over exactly
-  that string, so a status-less message reads as permanent and the container's
-  turn-level retry budget never fires. See `syntheticAliasClassifierMessage`
-  for why disclosing the integer costs no opacity (a status describes the
-  transaction, not the vendor) — and why the ALIAS, which does not, is kept out
-  of that same string.
+**Retry survives the replacement.** The caller, an API caller or a run's loop,
+still gets an HTTP response: the upstream status is the response's own status,
+and `retry-after` / `RateLimit*` survive in `LLM_PASSTHROUGH_RESPONSE_HEADERS`. A
+client's normal retry logic works unchanged. See `syntheticAliasClassifierMessage`
+for why the message carries the status integer, which costs no opacity (a status
+describes the transaction, not the vendor), and why the ALIAS, which does not, is
+kept out of that same string.
 
 Non-aliased models keep the upstream's error bodies verbatim: relayed by the
-platform LLM proxy for an API-key run, which reaches only that proxy's inference
-endpoint, or passed through from the subscription provider for an OAuth run.
-Either way the sidecar cuts response headers to `LLM_PASSTHROUGH_RESPONSE_HEADERS`.
+platform LLM proxy for an API-key run, or received from the subscription provider
+by an OAuth run's loop, which calls it directly.
 The synthesized-error cost applies only to aliases, whose contract is precisely
 that opacity. The trade-off: aliased callers lose upstream error detail (e.g. a
 provider's "max_tokens too large" prose); the detail remains in server logs.
@@ -379,8 +253,7 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
 - **Body-`model` protocols only, and BACKING and CLIENT are separate sets.**
   An alias's backing shape is its credential's provider shape, and provider
   registration refuses `pi-messages` on any provider, so every backing is in
-  `AliasBackingApiShape`, which the sidecar re-checks on `PI_MODEL_SWAP_JSON` at
-  boot (`isAliasBackingShape`). It admits exactly `anthropic-messages`,
+  `AliasBackingApiShape` (`isAliasBackingShape`). It admits exactly `anthropic-messages`,
   `openai-completions`, `openai-responses`, `openai-codex-responses`,
   `mistral-conversations` (every `ModelApiShape` but the client dialect) — every vendor protocol the platform maps, each carrying the
   model id in the body. Of these, `openai-codex-responses` never backs an alias
@@ -388,12 +261,9 @@ provider's "max_tokens too large" prose); the detail remains in server logs.
   the platform LLM proxy does not serve it, so the real backing set is four.
   `pi-messages` is
   **not** a backing shape: it is the CLIENT dialect, matched by the separate
-  `isAliasClientShape` / `ALIAS_CLIENT_API_SHAPE`. Because sidecar boot pins
-  `clientApiShape` to that dialect, the inference allowlist is a single path
-  (`POST /messages`).
-- **API-key credentials only.** The oauth-subscription sidecar mode is a pure
-  bearer-swap and never rewrites the body (`LlmProxyOauthConfig` carries no
-  `modelSwap`), so an alias on an oauth-subscription credential is **rejected**
+  `isAliasClientShape` / `ALIAS_CLIENT_API_SHAPE`.
+- **API-key credentials only.** A subscription run's loop calls the provider
+  itself with the token and nothing rewrites its body, so an alias on an oauth-subscription credential is **rejected**
   at creation and at update (`oauth_provider` violation — the `POST` and `PUT`
   handlers of `/api/models` share the same invariant check), fail-closed at run launch
   (`assertOauthRunNotAliased`), and refused by the subscription chat resolver
@@ -449,62 +319,11 @@ round-trip — edit via the API or env).
 
 ## Deployment ordering
 
-The platform and the runtime images (`appstrate-pi`, the sidecar) implement two
-halves of one contract. A version-tag trio rule now refuses the disagreement
-outright: `findRuntimeImageTagMismatch` (`@appstrate/core/image-ref`, enforced by
-the `@appstrate/env` schema) **fails boot** unless `PI_IMAGE` and `SIDECAR_IMAGE`
-carry the same tag as each other and — whenever all three values are release
-versions — as the platform's own `APP_VERSION`. So the ordinary released
-deployment, the one pinned to `{{version}}` by the CLI, cannot reach either skew
-below in either direction: it does not start.
-
-The old-platform / new-images direction is safe on its own merits as well,
-which is what keeps the exempt cases below benign in that direction: the
-sidecar validates its private swap descriptor at boot and **fails closed**. An
-OLD platform that does not yet emit `clientApiShape` / `backingApiShape` against
-a NEW sidecar image gets its aliased runs refused, with the offending field
-named in an operator log (never its value). Aliased runs stop; nothing leaks.
-Non-aliased runs are unaffected — they carry no descriptor.
-
-The reverse direction fails too, and nothing but the tag rule detects it before
-a run does. A NEW platform against OLD runtime images means the container is
-told to speak `pi-messages` and the sidecar may have no `pi-messages` backend to
-terminate it. Such a sidecar predates the platform LLM proxy route as well, and
-its only other API-key upstream needed a vendor key the platform no longer
-ships to any sidecar — so it has no LLM upstream at all, and every run on an
-API-key model fails at its first inference call having reached nothing. The
-platform's own side of the contract looks entirely satisfied throughout, so
-there is no runtime signal to act on.
-
-**Where ordering is still the only control.** The tag rule reads configuration
-at boot, so it is blind wherever the tag stops identifying the build. Two of its
-carve-outs are deliberate, and one gap is structural:
-
-- **A digest-pinned `PI_IMAGE` or `SIDECAR_IMAGE`** silences the comparison
-  outright — an operator pinning digests has taken explicit control of image
-  identity, and takes this ordering rule with it.
-- **A platform with no build identity** — `APP_VERSION` unset, empty, `dev` (a
-  source run, a preview deployment) or any other non-release build stamp
-  (`health-container-e2e`, what the health-container e2e job builds with) —
-  drops out of the trio, degrading the rule to the pair rule. The two images are
-  then still checked against each other, but not against the platform, which is
-  precisely this section's direction.
-- **Images pinned to an alias tag family.** `release.yml` publishes `latest`,
-  `{{major}}.{{minor}}` and `sha-<sha>` for the same image as `{{version}}`, and
-  `APP_VERSION` is a git ref name that can only ever equal a `{{version}}` tag.
-  A deployment on any alias family is coherent, so the platform drops out there
-  too — and the rule cannot order it. `:latest` on both refs is the case that
-  matters: it is the documented compat fallback for consumers that skip the CLI,
-  and it is indistinguishable, from configuration alone, from a hand-edited
-  `.env` that floats the runtime images past a pinned platform.
-- **A floating tag rebuilt on one side** (`:latest`) passes the comparison by
-  construction: both tags are equal and only the bytes moved.
-  `services/orchestrator/runtime-image-pair.ts` catches that case — and the one
-  above with it — by comparing the images' `org.opencontainers.image.revision`
-  stamps after the pre-pull, but it only **warns**, and it compares the pair to
-  each other — never to the platform.
-
-In all four, **ship the platform before or with the runtime images.**
+An alias is served by the platform alone: the swap, the error synthesis and the
+metering all run in the LLM proxy, and a run's loop reaches it in process (§ The
+run path). No runtime image takes part, so aliases add nothing to the version
+contract between the platform and its sandbox images (`SIDECAR_IMAGE`,
+`RUNNER_IMAGE_PI`; `docs/ENV.md`).
 
 ## Threat A — what alias masking actually buys
 
@@ -549,11 +368,6 @@ otherwise appear in an Appstrate surface for free:
 | protocol family on the DTO | `projectAliasedModel` nulls `apiShape` (but see the oracle below)                |
 | provider error prose       | replaced wholesale by `syntheticAliasErrorBody` — never forwarded                |
 | vendor response headers    | reduced to `LLM_PASSTHROUGH_RESPONSE_HEADERS`                                    |
-| the agent container's env  | pinned as an exact set by `packages/runner-pi/test/alias-env-allowlist.test.ts`  |
-
-The env surface is the one item on this list with a **CI gate**, and that is why
-it is the one item that stays closed as the code moves: any new variable fails
-the test until someone adds it deliberately.
 
 Two surfaces were added to that list by the same change that made this page
 honest, both on `/api/models` and both reachable with `models:write` (an
@@ -609,8 +423,7 @@ Ordered by how cheap the attack is. The first item needs no prompt at all.
    the vendor with no statistics and no chosen prompts.
 
    Closing them is a **denylist over a set nobody can enumerate** — that set is
-   a property of the vendors' live APIs, not of this source — which is exactly
-   the argument the canonical-dialect section makes for the sidecar. It is worth
+   a property of the vendors' live APIs, not of this source. It is worth
    trimming the known gifts anyway; it is not worth believing the trim is a
    boundary. (The platform maps no Google shape, so Google's `modelVersion`,
    the textbook case of an identifying key not named `model`, is out of scope
@@ -630,7 +443,7 @@ Ordered by how cheap the attack is. The first item needs no prompt at all.
 5. **Tokenizer boundaries.** `usage.input` for a controlled probe string is a
    tokenizer fingerprint — a fixed probe tokenizes to a different integer under
    each vocabulary, and a handful of probes separates the families. The count is
-   load-bearing for billing on this path exactly as it is for the container
+   load-bearing for billing on this path exactly as it is for a run
    (see tier 2 below): it cannot be withheld.
 
 6. **Stylometry and direct interrogation.** The caller can ask the model who it
@@ -717,33 +530,28 @@ becomes a refusal test).
   no signal to difference.
 - **Breaks**: aliased models stop working through `/api/llm-proxy/*` entirely —
   the direct API path, `appstrate run` against a remote instance, and the
-  GitHub Action. Anything that is not an agent run in a container loses aliases.
-  That is a capability removal, not a hardening.
+  GitHub Action. A run's loop is served by the same core on
+  `/internal/llm-proxy/*`, so the check has to leave that mount out or runs lose
+  aliases too. That is a capability removal, not a hardening.
 
 **Option 2 — serve one closed client dialect on the gateway.** Mount a single
-alias route speaking `pi-messages` — the vendor-neutral dialect the sidecar
-already terminates and re-originates — and refuse aliases on the four
-vendor-shaped routes. Files: `apps/api/src/routes/llm-proxy.ts` (mount),
-a new gateway-side `pi-messages` backend mirroring
-`sandbox/sidecar/pi-messages-backend.ts`, plus the same three files as
-Option 1.
+alias route speaking `pi-messages` — pi-ai's own vendor-neutral protocol, a
+closed event union — and refuse aliases on the four vendor-shaped routes.
+Files: `apps/api/src/routes/llm-proxy.ts` (mount), a new gateway-side
+`pi-messages` backend that terminates the call and re-originates it against
+the backing, plus the same three files as Option 1.
 
 - Closes the oracle **and** items (2) and (3): a closed event union carries no
   vendor vocabulary and no vendor frame shape, by construction rather than by
-  denylist. It is the design this document already argues for on the sidecar
-  side, applied to the second inference path.
+  denylist.
 - **Breaks**: every existing gateway caller of an aliased model must change
   protocol — they currently speak the backing's own dialect and would have to
-  speak `pi-messages`. It also duplicates the sidecar's projection logic on the
-  platform, or requires extracting it into a shared module.
+  speak `pi-messages`.
 - Leaves items (4)–(6) untouched, as any design does.
 
 **Recommendation: Option 2, staged** — mount the `pi-messages` alias route
 first, migrate callers, and only then refuse aliases on the vendor-shaped
-routes, so the capability is never absent. Extract the projection from
-`sandbox/sidecar/pi-messages-backend.ts` into a shared module rather than
-mirroring it; two copies of a whitelist projection is precisely the drift this
-document warns about elsewhere.
+routes, so the capability is never absent.
 
 **Do not do either one silently.** Both change what an existing API caller can
 do, so both need the API-versioning and deprecation path, not a patch release.
@@ -754,105 +562,30 @@ Until then, this page says the oracle is open, because it is.
 
 Collapsing these two is what made the requirement unwritable in the first
 place, because they are different kinds of claim. The first is a property of
-this codebase, enumerable and CI-gated. The second is a property of talking to
-a language model at all, and no plumbing anywhere touches it.
+this codebase, enumerable from its source. The second is a property of talking
+to a language model at all, and no plumbing anywhere touches it.
 
-### Tier 1 — what the platform discloses (closed)
+### Tier 1 — what the platform discloses
 
-Everything an aliased run's container is handed, and nothing else:
+An aliased run's loop is the platform process itself (§ The run path). What it
+holds of the backing — the dialect its Pi model is built with, the real model id
+the LLM proxy swaps in — stays in that process. What leaves it toward the run:
 
-| reaches the container                       | example (aliased `Appstrate Flash`) | effect                                          |
-| ------------------------------------------- | ----------------------------------- | ----------------------------------------------- |
-| `MODEL_API`                                 | `pi-messages`                       | the same for every alias — names nothing        |
-| `MODEL_ID`                                  | `appstrate-flash`                   | the public alias the caller already chose       |
-| `MODEL_BASE_URL` / `MODEL_API_KEY`          | sidecar URL / placeholder           | neither reaches upstream                        |
-| `MODEL_CONTEXT_WINDOW` / `MODEL_MAX_TOKENS` | `200000` / `64000`                  | the backing's exact numbers — narrows it        |
-| `MODEL_INPUT`                               | `["text","image"]`                  | already published by the read projection        |
-| success response body                       | `text_delta`, `done`                | closed pi-messages union — no vendor vocabulary |
-| signature fields on that body               | `redacted: true`                    | opaque values, but not every backing emits them |
+| what                             | where                                                                                                         | effect                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| the alias id                     | `runs.model_id` (`run-pipeline.ts`), the model the loop names                                                 | the public alias the caller already chose        |
+| the response body the loop reads | the LLM proxy's answer, `model` rewritten to the alias                                                        | the same residuals as Threat A items (2) and (3) |
+| context window / output limit    | a sandbox's sidecar (`sidecarLaunchSpec`, `run-loop/sandbox-session.ts`), which sizes large results from them | the backing's exact numbers — narrows it         |
 
-`MODEL_PROVIDER`, `MODEL_DIALECT` and `MODEL_COST` are **not** emitted for an
-alias. The provider key names the vendor outright and the dialect's compat
-flags name its family; a published `{"input":0.28,"output":0.42}` is one catalog
-lookup from a vendor name. The container reports **no cost** in return, not a
-fabricated `0` — the ledger reads a null reported cost as "nothing to compare"
-and prices the row itself from `runs.model_cost` × the reported token counts, so
-what the sandbox knows does not determine what is billed.
-
-The narrowed `/llm/*` surface is what keeps the disclosure list to that table.
-An aliased run gets exactly ONE call — the inference endpoint its client
-protocol uses — `POST /messages` (`isAliasInferenceCall`). Everything
-else is refused with the neutral envelope at 404, before any upstream fetch, so
-no credential is spent on a request being rejected. Without that narrowing a single
-`GET /v1/models` returns the vendor's own catalogue in a **2xx** body, which
-neither the error synthesis (non-2xx only) nor any field rewrite looks at.
-A non-aliased run on the platform proxy is narrowed as well, to that proxy's
-one inference endpoint; only an OAuth-subscription run keeps the verbatim
-passthrough — its contract is reaching the provider, not hiding it.
-
-Three values are sent **exact** rather than masked or withheld, each because
-masking costs something real and buys nothing measurable:
-
-- the two token limits — the container sizes its compaction pass from them
-  (`derivePiCompactionSettings`), and an absent value lands on per-code-path
-  defaults that disagree. Rounding them would not close the tokenizer
-  fingerprint in `usage.input` (tier 2), which separates the vendor families
-  outright on its own;
-- `MODEL_INPUT` — dropping it does not degrade gracefully, it silently disables
-  image input for the whole run, and the modality vector is already disclosed on
-  purpose by the read projection.
-
-Five fields of the response body are **known residuals** — on the list because
-they must be, not because they are neutral. Each is measured against the four
-shapes that can actually back an alias (§ Constraints):
-
-| field                           | emitted by                                                                                      | narrows the backing to                |
-| ------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `thinking_end.redacted`         | the Anthropic adapter alone — it is how safety-filtered thinking travels as `redacted_thinking` | `anthropic-messages` (1 of 4)         |
-| `toolCall.thoughtSignature`     | `openai-completions`                                                                            | `openai-completions` (1 of 4)         |
-| `text_end.contentSignature`     | the shared openai-responses adapter                                                             | `openai-responses` (1 of 4)           |
-| `toolCall.namespace`            | the same adapter                                                                                | the same one (1 of 4)                 |
-| `thinking_end.contentSignature` | every backing shape but `mistral-conversations`                                                 | 3 of 4 — here the tell is its absence |
-
-Their VALUES are opaque blobs and nothing is read out of them; it is their mere
-PRESENCE that narrows the candidate vendor. That is the same argument by which
-`projectUsage` drops `Usage.cacheWrite1h` and `Usage.reasoning`, which are NOT
-kept. The difference is that these five round-trip: pi-ai's `pi-messages` reader
-writes each one back onto the container's own assistant message, the container
-replays that message in the next turn's context, and the sidecar re-originates it
-against the backing — where the Anthropic adapter reads `thinkingSignature` back
-out as `signature`, or as `redacted_thinking` when `redacted` is set. Dropping
-them does not mask the vendor, it fails multi-turn extended thinking upstream, at
-the vendor, with an error naming none of this.
-
-Closing this properly means relocating the fields rather than dropping them: the
-sidecar would hold each signature itself, keyed by `(sessionId, contentIndex)`,
-and hand the container an opaque handle in its place — swapping the real value
-back in when that content block returns in a later request. The container would
-then see one uniform handle shape whatever backs the alias, which is a real
-closure rather than a smaller leak. The cost is per-session sidecar state with a
-lifetime, an eviction policy, and a new failure mode — a handle the sidecar has
-forgotten — sitting on the path extended thinking depends on. It has not been
-done. This page says so rather than letting the closed union imply the reply
-carries nothing.
-
-What keeps tier 1 closed is not this page.
-`packages/runner-pi/test/alias-env-allowlist.test.ts` pins the COMPLETE set of
-variables an aliased container receives as an exact set, and pins the
-non-aliased set beside it so the assertion states the difference rather than one
-side of it. Any new variable fails it until someone adds it deliberately.
-
-`sandbox/sidecar/test/pi-messages-backend.test.ts` does the same for the
-reply: it pins the exact field set `projectAssistantEvent` emits for every member
-of the event union, in both directions. A new vendor-revealing field cannot join
-the residual list above without someone adding it there and answering for it, and
-a round-tripping one cannot silently vanish.
+A sandbox's launch spec carries no model id, provider, dialect or credential.
+Agent-written code runs in a runner the sidecar starts, and reaches the model
+only through what the model writes.
 
 ### Tier 2 — what an observer can infer (irreducible)
 
 None of the following is closed, and none of it will be. An organization
-running an agent controls the code inside the container and the prompt going to
-the model, so it can measure the model itself.
+running an agent controls the agent's prompt, its tools and the code it runs, so
+it can measure the model itself.
 
 - **Ask it.** An agent can simply ask the model who it is. It can also
   fingerprint the shape of a refusal, the house style of a system-prompt
@@ -860,21 +593,22 @@ the model, so it can measure the model itself.
 - **Time it.** Time-to-first-token and sustained throughput are stable enough
   per backing, at a given load, to separate candidates.
 - **Count its tokens.** This is the one that is easy to miss, because it looks
-  like accounting rather than identity. The terminal `done` event carries
-  `usage`, and `usage.input` for a controlled prompt _is_ a tokenizer
+  like accounting rather than identity. Every call reports its `usage`, and
+  `usage.input` for a controlled prompt _is_ a tokenizer
   fingerprint: a fixed probe string tokenizes to a different integer under each
   vocabulary, and a handful of probes separates the families outright. Nothing
   here touches it, and nothing should: the count is load-bearing
-  on both sides of the boundary — the container sizes its next compaction from
+  on both sides of the boundary — the loop sizes its next compaction from
   it, and the platform prices `llm_usage.cost_usd` from it. Withholding it
   would break compaction and billing to buy an inference the org can also get by
   asking the model to count.
-- **Read the limits.** `MODEL_CONTEXT_WINDOW` / `MODEL_MAX_TOKENS` are the
-  backing's real numbers, so a pair can be looked up in a public catalog. It
+- **Read the limits.** The context window and output limit are the backing's
+  real numbers: the loop compacts by them and a sandbox's sidecar receives
+  them, so a pair can be looked up in a public catalog. It
   narrows the candidate set. It does not close it, and it tells an observer
   nothing the token counts above do not already.
-- **Read the modality vector.** `MODEL_INPUT` / the read projection publish it
-  on purpose, and it narrows the set too.
+- **Read the modality vector.** The read projection publishes it on purpose,
+  and it narrows the set too.
 
 That is the honest boundary this page opened with, and it is the reason the
 requirement is stated the way it is: the platform does not disclose the backing.

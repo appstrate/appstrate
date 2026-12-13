@@ -125,10 +125,10 @@ export async function buildRunContext(params: {
    */
   resolvedIntegrationVersions: ResolvedIntegrationVersionMap;
   /**
-   * W3C `traceparent` of the spawning request — forwarded into the
-   * runtime so its outbound HTTP traffic becomes child spans of the
-   * platform's trace. Optional: callers from background workers
-   * (scheduler) leave it unset and the runtime mints a fresh trace.
+   * W3C `traceparent` of the spawning request: the parent of the run's
+   * `appstrate.run.execute` span, which the run's loop runs inside. Optional:
+   * callers from background workers (scheduler) leave it unset and the span
+   * starts a fresh trace.
    */
   traceparent?: string;
   resolvedConnections?: ResolvedConnectionMap | null;

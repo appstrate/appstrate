@@ -38,7 +38,7 @@ describe("checkAliasInvariants", () => {
     expect(checkAliasInvariants({ ...wellFormed, label: "" })).toBe("missing_label");
   });
 
-  it("rejects oauth-subscription providers (the oauth path is a pure bearer-swap)", () => {
+  it("rejects oauth-subscription providers (a subscription run sends the token alone, never a swapped body)", () => {
     expect(checkAliasInvariants({ ...wellFormed, authMode: "oauth2" })).toBe("oauth_provider");
   });
 

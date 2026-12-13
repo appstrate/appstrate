@@ -167,8 +167,8 @@ export interface SandboxResourceCapabilities {
 
 /**
  * Registration entry for a sandbox backend. Core registers its own (docker);
- * modules contribute more via `AppstrateModule.sandboxBackends()`. Unknown ids
- * degrade to "no sandbox" (fail-closed).
+ * modules contribute more via `AppstrateModule.sandboxBackends()`. An instance
+ * selecting an id no registration carries fails to boot.
  */
 export interface SandboxBackendRegistration {
   /** Resource semantics declared explicitly; absence fails closed. */

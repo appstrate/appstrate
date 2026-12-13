@@ -15,8 +15,8 @@
  * MODULES.
  *
  * When the module is not loaded the `claude-code` providerId is unknown
- * to the platform's registry — no credentials can be created, no sidecar
- * config carries `providerId="claude-code"`, and Anthropic OAuth traffic
+ * to the platform's registry — no credentials can be created, no run
+ * resolves `providerId="claude-code"`, and Anthropic OAuth traffic
  * is fully impossible end-to-end. Operators who want plain API-key
  * Anthropic stay on the `anthropic` provider in `core-providers`.
  *
@@ -25,8 +25,8 @@
  * and the chat execute on the single generic Pi engine
  * (`@earendil-works/pi-coding-agent` / `pi-ai`) — pi-ai emits the Anthropic OAuth
  * request shape natively from the token, including the `oauth-2025-04-20` beta
- * header; the sidecar (run) / in-process token resolution (chat) only swap the
- * bearer and add or modify no `anthropic-beta` header.
+ * header; the in-process token resolution (run and chat) only supplies the
+ * bearer and adds or modifies no `anthropic-beta` header.
  * The provider declares no `oauthWireFormat`; the module's only `hooks`
  * entry is `validateCredential`, an OFFLINE check (no network) that confirms
  * the bearer is well-formed and unexpired — its presence is what makes

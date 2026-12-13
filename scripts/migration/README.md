@@ -1894,8 +1894,8 @@ the schema it leaves, whether this script has run or not.
 
 ## Detail — declare the sandbox on every stored agent (script `0071`)
 
-**Run before the platform first serves on this release (the release adds no migration: the journal
-still ends at `0131`): the release refuses to boot while a manifest below is left (the `0071` entry
+**Run before the platform first serves on this release (after the release's migrations, through `0132`,
+which touches no table this script reads): the release refuses to boot while a manifest below is left (the `0071` entry
 of `PENDING_DATA_SCRIPTS`, named "on upgrading to this release"). Sequence: start the release (it
 refuses), run the script, restart.** Staging applies it unattended. Its order against `0070` does
 not matter: they touch different rows; the guard lists `0070` first.
