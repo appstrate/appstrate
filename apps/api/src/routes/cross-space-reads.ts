@@ -22,6 +22,7 @@ import { requireAnyCeiling } from "../middleware/require-permission.ts";
 import { reachAcrossSpaces, readableSpacesAcross } from "../lib/reachable-spaces.ts";
 import type { Permission, SpaceGrant } from "../lib/permissions.ts";
 import { parseEmptyQuery } from "../lib/list-query.ts";
+import { fileAccessWithGrants } from "../lib/file-access.ts";
 import type { SpacesScope } from "../lib/scope.ts";
 import { respondRun, respondRunList } from "./runs.ts";
 import { respondSchedule, respondScheduleList } from "./schedules.ts";
@@ -110,7 +111,9 @@ export function createCrossSpaceReadsRouter() {
   router.get(
     "/:orgId/files/:id",
     rateLimit(120),
-    ...readAcrossSpaces(["files:read"], (c, orgId, grants) => respondFile(c, orgId, { grants })),
+    ...readAcrossSpaces(["files:read"], (c, orgId, grants) =>
+      respondFile(c, orgId, fileAccessWithGrants(c, orgId, grants)),
+    ),
   );
   router.get(
     "/:orgId/agents",

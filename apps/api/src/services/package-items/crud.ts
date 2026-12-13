@@ -108,51 +108,43 @@ async function findDependentPackages(
 }
 
 /**
- * `used_by_agents` for every package of the org, computed in SQL.
+ * `used_by_agents` for every package of the org, computed in SQL: how many distinct agents declare
+ * it, whichever dependency map names it (an agent naming it in two maps counts once).
  *
- * One row per declared dependency edge (a short package id string) instead of
- * one full `draft_manifest` jsonb per org package — the counting loop only
- * ever needed the KEYS of the three dependency maps. Semantics are preserved
- * edge-for-edge, including a package that declares the same id under two maps
- * counting twice, and a package counting itself.
+ * One row per declared dependency edge of an agent (a short package id string) instead of one full
+ * `draft_manifest` jsonb per org package — the counting loop only ever needed the KEYS of the
+ * dependency maps. An agent never counts towards itself. Deletion is refused on a wider predicate,
+ * any package declaring the target ({@link findDependentPackages}).
  *
- * The one behavioral difference is a strict improvement: a malformed manifest
- * (invalid scoped name, non-string version range) used to make
- * `extractDependencies` throw and 500 the whole catalog read. Here such a key
- * is simply counted under an id no package can have, so it matches nothing.
+ * A malformed manifest (invalid scoped name, non-string version range) does not
+ * fail the catalog read: such a key is counted under an id no package can have,
+ * so it matches nothing.
  */
-export async function countDependencyEdges(
-  orgId: string,
-  /** Count only the edges to this package (one package's detail read), skipping every other manifest. */
-  dependencyId?: string,
-): Promise<Map<string, number>> {
+export async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
   const branches = DEPENDENCY_MAPS.map((map) =>
     db
       .select({
+        packageId: packages.id,
         depId: sql<string>`jsonb_object_keys(${dependencyMapSql(map)})`.as("dep_id"),
       })
       .from(packages)
       // Ephemeral shadow packages are transient and never referenced by other
       // packages, so filtering them out also skips their (empty) dependencies.
       .where(
-        and(
-          scopedWhere(packages, { orgId }),
-          notEphemeralFilter(),
-          dependencyId === undefined
-            ? undefined
-            : sql`jsonb_exists(${dependencyMapSql(map)}, ${dependencyId})`,
-        ),
+        and(scopedWhere(packages, { orgId }), eq(packages.type, "agent"), notEphemeralFilter()),
       ),
   );
 
   const rows = await unionAll(branches[0]!, branches[1]!, ...branches.slice(2));
 
-  const countMap = new Map<string, number>();
+  const agentsOf = new Map<string, Set<string>>();
   for (const row of rows) {
-    if (dependencyId !== undefined && row.depId !== dependencyId) continue;
-    countMap.set(row.depId, (countMap.get(row.depId) ?? 0) + 1);
+    if (row.depId === row.packageId) continue;
+    const agents = agentsOf.get(row.depId) ?? new Set<string>();
+    agents.add(row.packageId);
+    agentsOf.set(row.depId, agents);
   }
-  return countMap;
+  return new Map([...agentsOf].map(([depId, agents]) => [depId, agents.size]));
 }
 
 // ─────────────────────────────────────────────

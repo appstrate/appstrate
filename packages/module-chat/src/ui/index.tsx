@@ -154,7 +154,7 @@ const getVisible = () => document.visibilityState === "visible";
 function modelsQueryKey(orgId: string | undefined) {
   return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
 }
-/** A catalog change (credential added/revoked) is rare; re-entering `/o/:org/s/:space/chat` is not. */
+/** A catalog change (credential added/revoked) is rare; re-entering the chat page is not. */
 const MODELS_STALE_MS = 60_000;
 /** Stable empty list so the composer slot memo below does not miss on `undefined`. */
 const EMPTY_MODELS: OrgModelOption[] = [];
@@ -167,8 +167,8 @@ export interface ChatPageProps {
   transport?: ChatTransport;
   /**
    * Active conversation id (`chs_…`) from the host URL, or `null`/`undefined`
-   * for the "new conversation" state (bare `/o/:org/s/:space/chat`). The host wires this to a
-   * route param so a refresh restores the same conversation.
+   * for the "new conversation" state (the host's chat address with no conversation). The host
+   * wires this to a route param so a refresh restores the same conversation.
    */
   conversationId?: string | null;
   /**
@@ -265,7 +265,7 @@ export function ChatPage({
   useSpaceLabelOf,
 }: ChatPageProps) {
   // The conversation the runtime is bound to. A persisted conversation's id
-  // comes from the URL and wins; for a brand-new one (bare `/o/:org/s/:space/chat`) we mint an
+  // comes from the URL and wins; for a brand-new one (no conversation in the address) we mint an
   // id and keep it stable until the host signals a new-chat navigation
   // (`newChatKey` changes). The conversation is created lazily, server-side, on
   // its first message (ChatGPT-style) — at which point the URL adopts THIS id,
@@ -280,7 +280,7 @@ export function ChatPage({
   const isPersisted = conversationId != null;
 
   // The model catalog is a React Query, not a per-mount fetch: leaving and
-  // re-entering `/o/:org/s/:space/chat` within `staleTime` reuses the cached list instead of
+  // re-entering the chat page within `staleTime` reuses the cached list instead of
   // re-hitting `/api/models` at exactly the moment the composer is trying to
   // become usable. The key is the shell's own for `GET /api/models`, scoped by
   // the organization (`modelsQueryKey`): one entry per organization, shared

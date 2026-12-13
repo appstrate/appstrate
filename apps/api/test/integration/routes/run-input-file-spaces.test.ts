@@ -445,6 +445,27 @@ describe("run inputs across spaces", () => {
     expect((await app.request(`/api/files/${fileId}`, { headers: bearer })).status).toBe(200);
   });
 
+  it("a chat turn bound to space B reads its own personal upload through the organization door too", async () => {
+    const sessionId = `chs_${crypto.randomUUID()}`;
+    const fileId = (await chatUpload(ctx.user.id, sessionId)).replace("appfile://", "");
+    const bearer = (chatSessionId?: string) =>
+      loopbackHeaders(ctx, ctx.orgId, {
+        orgRole: "owner",
+        permissions: [...LAUNCHES_HERE, "models:read"],
+        spaceIds: [teamB],
+        chatSessionId,
+      });
+    const orgRead = (headers: Record<string, string>) =>
+      app.request(`/api/orgs/${ctx.orgId}/files/${fileId}`, { headers });
+
+    // `GET /api/files/{id}` without `X-Space-Id`: the same conversation reads the same file.
+    const res = await orgRead(bearer(sessionId));
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toMatchObject({ id: fileId, capabilities: { delete: false } });
+    // Another conversation of the same person does not: the upload is held by its own.
+    expect((await orgRead(bearer(`chs_${crypto.randomUUID()}`))).status).toBe(404);
+  });
+
   it("a run's file list shows a consumed input by its own space's rule", async () => {
     const uri = await chatUpload(ctx.user.id, `chs_${crypto.randomUUID()}`);
     const fileId = uri.replace("appfile://", "");

@@ -239,7 +239,7 @@ export async function resolvePresetModel(inputs: PresetResolutionInputs): Promis
 function deadPresetError(presetId: string): ModelResolutionError {
   return new ModelResolutionError(
     `Preset "${presetId}" can no longer be used for inference`,
-    "Its credential needs to be reconnected (Settings › Here › My model keys for your own, Settings › Organization settings › Models for the organization's). Pick another preset, or run with --model-source env.",
+    "Its credential needs to be reconnected (Settings › Me here › My model keys for your own, Settings › Organization settings › Models for the organization's). Pick another preset, or run with --model-source env.",
   );
 }
 

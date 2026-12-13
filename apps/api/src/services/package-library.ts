@@ -245,9 +245,9 @@ async function readPackageLibrary(
 
   const [offered, usedBy] = await Promise.all([
     listOfferedPackageIds(orgId, packageIds),
-    // Organization-wide in both reads, as the deletion it announces is refused; a detail read
-    // counts the edges to its one package only.
-    countDependencyEdges(orgId, detail?.packageId),
+    // Organization-wide, as the deletion it announces is refused. A detail read projects no
+    // count (`packageAvailabilityIn`), so it counts nothing.
+    detail ? new Map<string, number>() : countDependencyEdges(orgId),
   ]);
   const reachSpaceIds = new Set<string>();
   for (const set of readableSpaceIds.values()) for (const id of set) reachSpaceIds.add(id);

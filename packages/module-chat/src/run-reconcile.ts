@@ -178,18 +178,14 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: runs.packageId,
       status: runs.status,
       spaceId: runs.spaceId,
+      orgSlug: organizations.slug,
     })
     .from(runs)
+    .innerJoin(organizations, eq(organizations.id, runs.orgId))
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))
     .limit(1);
   const chatSessionId = run?.chatSessionId;
   if (!run || !chatSessionId) return false;
-  const [org] = await db
-    .select({ slug: organizations.slug })
-    .from(organizations)
-    .where(eq(organizations.id, input.orgId))
-    .limit(1);
-  if (!org) return false;
 
   const published = await db
     .select({ id: files.id, name: files.name, size: files.size })
@@ -213,7 +209,7 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: run.packageId,
       status: run.status,
       files: published,
-      runPage: { orgSlug: org.slug, spaceId: run.spaceId },
+      runPage: { orgSlug: run.orgSlug, spaceId: run.spaceId },
     }),
   });
   if (posted) {

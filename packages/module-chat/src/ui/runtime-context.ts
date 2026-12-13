@@ -32,14 +32,17 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { PackageType } from "@appstrate/core/validation";
+import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { ModelSizing } from "./model-fit.ts";
 
 /**
- * The organization pages the chat points an administrator or a member to. Named only inside
- * `ChatOrgHref`, whose callers pass a literal (`knip.config.ts` on `@typeContract`).
+ * The organization pages the chat points an administrator or a member to: a page of the
+ * organization's settings (the core grammar, `@appstrate/core/dashboard-addresses`), or the
+ * reader's own models. Named only inside `ChatOrgHref`, whose callers pass a literal
+ * (`knip.config.ts` on `@typeContract`).
  * @typeContract
  */
-export type ChatOrgRest = "settings/billing" | "settings/models" | "me/models";
+export type ChatOrgRest = `settings/${OrgSettingsSection}` | "me/models";
 
 /** The address of one of them (`ChatHost.orgHref`). */
 export type ChatOrgHref = (rest: ChatOrgRest) => string;
@@ -115,8 +118,9 @@ export function jsonInit(method: string, body: unknown): RequestInit {
 /**
  * Selecting a conversation = changing the host URL (the single source of truth).
  * The list (`thread-list.tsx`) calls this on click; the host navigates and the
- * keyed `<Conversation>` remounts on the new id. `null` means "new conversation"
- * (`/o/:org/s/:space/chat`). Carried through context so module-chat never imports a router.
+ * keyed `<Conversation>` remounts on the new id. `null` means "new conversation" (the host's
+ * chat address with no conversation). Carried through context so module-chat never imports a
+ * router.
  *
  * A conversation opens in place, in the scope the list shows.
  */

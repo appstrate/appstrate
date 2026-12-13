@@ -17,7 +17,7 @@ import {
   type PlanDefinition,
 } from "../config.ts";
 import { getBillingEnv } from "../env.ts";
-import { orgBillingSettingsUrl, sendBillingEmail } from "../emails/send.ts";
+import { sendBillingEmail, sendBillingEmailToBillingPage } from "../emails/send.ts";
 import { syncOrgStorageEntitlement } from "../billing/storage-entitlement.ts";
 
 type BillingUpdate = Partial<typeof billingAccounts.$inferInsert>;
@@ -768,12 +768,12 @@ async function processEvent(
       afterCommit.push(() => syncOrgStorageEntitlement(orgId));
 
       // Email: subscription expired
-      afterCommit.push(async () => {
-        const resubscribeUrl = await orgBillingSettingsUrl(orgId);
-        if (resubscribeUrl) {
-          sendBillingEmail(orgId, "subscription-expired", { resubscribeUrl, locale: "fr" });
-        }
-      });
+      afterCommit.push(() =>
+        sendBillingEmailToBillingPage(orgId, "subscription-expired", (resubscribeUrl) => ({
+          resubscribeUrl,
+          locale: "fr",
+        })),
+      );
       break;
     }
 
@@ -818,17 +818,15 @@ async function processEvent(
           const amountDue = (invoice.amount_due ?? 0) / 100;
           const attemptCount = invoice.attempt_count ?? 1;
 
-          afterCommit.push(async () => {
-            const updateUrl = await orgBillingSettingsUrl(failedAccount.orgId);
-            if (!updateUrl) return;
-            sendBillingEmail(failedAccount.orgId, "payment-failed", {
+          afterCommit.push(() =>
+            sendBillingEmailToBillingPage(failedAccount.orgId, "payment-failed", (updateUrl) => ({
               planName: plan?.name ?? failedAccount.planId,
               amount: amountDue,
               attemptNumber: attemptCount,
               updateUrl,
               locale: "fr",
-            });
-          });
+            })),
+          );
         }
       }
       break;
@@ -856,16 +854,14 @@ async function processEvent(
           .where(eq(billingAccounts.stripeCustomerId, expiringCustomerId));
 
         if (expiringAccount) {
-          afterCommit.push(async () => {
-            const updateUrl = await orgBillingSettingsUrl(expiringAccount.orgId);
-            if (!updateUrl) return;
-            sendBillingEmail(expiringAccount.orgId, "card-expiring", {
+          afterCommit.push(() =>
+            sendBillingEmailToBillingPage(expiringAccount.orgId, "card-expiring", (updateUrl) => ({
               cardLast4: source.last4,
               expiryMonth: `${String(source.exp_month).padStart(2, "0")}/${String(source.exp_year).slice(-2)}`,
               updateUrl,
               locale: "fr",
-            });
-          });
+            })),
+          );
         }
       }
       break;

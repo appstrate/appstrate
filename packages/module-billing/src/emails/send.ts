@@ -34,9 +34,9 @@ export function initBillingEmail(deps: {
 /**
  * The absolute address of an org's billing page, for an email's call to action, or `null` when
  * the org no longer exists (or the transport is not initialized): no page to send anyone to.
- * Every caller drops its email on `null`, so the drop is logged here, once for all of them.
+ * {@link sendBillingEmailToBillingPage} drops its email on `null`; the drop is logged here.
  */
-export async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
+async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
   if (!_getOrgSlug) {
     logger.warn("Billing email dropped: the email transport is not initialized", { orgId });
     return null;
@@ -121,4 +121,21 @@ export function sendBillingEmail<T extends BillingEmailType>(
       });
     }
   })();
+}
+
+/**
+ * {@link sendBillingEmail} for an email whose call to action is the org's billing page: `props`
+ * receives that page's absolute address. An org with no billing page gets no email (the drop is
+ * logged). Fire-and-forget like {@link sendBillingEmail} — errors are logged, never thrown.
+ */
+export function sendBillingEmailToBillingPage<T extends BillingEmailType>(
+  orgId: string,
+  type: T,
+  props: (billingUrl: string) => BillingEmailPropsMap[T],
+): void {
+  void orgBillingSettingsUrl(orgId)
+    .then((billingUrl) => {
+      if (billingUrl) sendBillingEmail(orgId, type, props(billingUrl));
+    })
+    .catch((err) => logger.error("Failed to send billing email", { err, type, orgId }));
 }

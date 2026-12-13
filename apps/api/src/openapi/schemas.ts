@@ -3657,7 +3657,7 @@ export const schemas = {
           type: "integer",
           minimum: 0,
           description:
-            "How many dependency declarations of the organization's packages name this one, counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While another package declares it, its deletion is refused (`409 in_use`).",
+            "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`).",
         },
         activation: {
           type: "array",

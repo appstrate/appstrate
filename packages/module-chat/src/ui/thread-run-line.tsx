@@ -230,7 +230,7 @@ export function ThreadRunLine({
     () => runSteps(visibleLogEntries(logs), effectiveStatus, launchFailed),
     [logs, effectiveStatus, launchFailed],
   );
-  const { openFile, openThreadItem, t, runHref: runPageHref } = useChatHost();
+  const { openFile, openThreadItem, t, runHref } = useChatHost();
   // A line that mounted already complete belongs to history: never let N old
   // runs fight over the panel. A line mounted for a live call presents through
   // the exact same host opener as a direct file click.
@@ -277,8 +277,7 @@ export function ThreadRunLine({
         ? t("run.noAccess")
         : "";
   // The run's page, in the space its call named (the host owns the address).
-  const runHref =
-    runId && packageId && !runDenied ? runPageHref(packageId, runId, spaceId) : undefined;
+  const runLink = runId && packageId && !runDenied ? runHref(packageId, runId, spaceId) : undefined;
   const agent = useKnownAgent(packageId ? { packageId, spaceId } : undefined);
   const label = agent?.title ?? agentLabel ?? t("run.fallbackLabel");
   // The name, then the agent's glyph where a group stacks its subjects.
@@ -293,9 +292,9 @@ export function ThreadRunLine({
     </>
   );
   const lead = holdsTurnStatus ? <ThinkingStatus label={label} /> : null;
-  const link = runHref ? (
+  const link = runLink ? (
     <a
-      href={runHref}
+      href={runLink}
       className="hover:text-foreground flex h-full shrink-0 items-center"
       title={t("run.openPage")}
       aria-label={t("run.openPage")}

@@ -95,7 +95,7 @@ export function pickModel(models: OrgModel[], modelId?: string): OrgModel {
       : usable.length > 0;
     if (dead) {
       throw invalidRequest(
-        "The selected model can no longer serve inference: its credential must be reconnected (Settings › Here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
+        "The selected model can no longer serve inference: its credential must be reconnected (Settings › Me here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
       );
     }
     throw invalidRequest(

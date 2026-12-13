@@ -29,6 +29,7 @@ export const LOCAL_STORAGE_KEYS = {
   lastOrg: { zone: "web", key: "lastOrg" },
   /** Per account and organization: the last Studio scope, `all` or a space id. */
   lastScope: { zone: "web", key: "lastScope" },
+  /** Per account and organization: the last single space worked in, never `all`. */
   lastSpace: { zone: "web", key: "lastSpace" },
   viewAs: { zone: "web", key: "viewAs" },
   pendingPairings: { zone: "web", key: "pendingPairings" },
