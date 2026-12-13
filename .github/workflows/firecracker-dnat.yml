@@ -116,7 +116,17 @@ jobs:
             sleep 0.5
           done
           [ -n "${HOST_LL}" ] || { echo "no link-local address on afcprobe0"; exit 1; }
-          sudo ip netns exec guest ping -6 -c 1 -W 3 "${HOST_LL}%afcprobe0p" >/dev/null
+          # Retried: the guest end's own address leaves duplicate detection a
+          # moment after the host's, and a ping sent before that gets no reply.
+          reached=0
+          for _ in $(seq 1 10); do
+            if sudo ip netns exec guest ping -6 -c 1 -W 2 "${HOST_LL}%afcprobe0p" >/dev/null 2>&1; then
+              reached=1
+              break
+            fi
+            sleep 0.5
+          done
+          [ "${reached}" = "1" ] || { echo "IPv6 control failed: the guest does not reach ${HOST_LL} without the policy"; exit 1; }
           echo "IPv6 control: guest reaches ${HOST_LL} without the policy"
 
           # Render the DAEMON'S nft policy with the published port as the

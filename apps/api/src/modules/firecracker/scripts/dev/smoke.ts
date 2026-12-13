@@ -112,6 +112,7 @@ function fail(msg: string): never {
  */
 const PROBE_SERVER_JS = `
 const fs = require("node:fs");
+const net = require("node:net");
 const env = process.env;
 const BLOCKED_MS = Number(env.PROBE_BLOCKED_MS);
 const ALLOWED_MS = Number(env.PROBE_ALLOWED_MS);
@@ -123,6 +124,18 @@ async function status(url, ms, init = {}) {
     return "error:" + (err && (err.code || err.name) || "unknown");
   }
 }
+// One TCP connect of the runner's own, which no proxy setting reroutes: a fetch
+// follows HTTP(S)_PROXY to the egress listener, whose refusal says nothing of
+// what the runner reaches by itself. Sends \`payload\` once connected.
+function dial(host, port, ms, payload) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port: Number(port) });
+    const fail = (code) => { socket.destroy(); resolve("error:" + code); };
+    socket.setTimeout(ms, () => fail("timeout"));
+    socket.once("error", (err) => fail(err.code || "unknown"));
+    socket.once("connect", () => socket.end(payload || "", () => resolve("connected")));
+  });
+}
 function readable(path) {
   try { fs.readFileSync(path); return "readable"; } catch (err) { return "error:" + (err.code || "unknown"); }
 }
@@ -132,17 +145,17 @@ function statusField(name) {
 }
 async function probe() {
   const proxy = env.HTTPS_PROXY || env.https_proxy || "";
+  const platform = new URL("http://" + env.PROBE_PLATFORM);
   return {
     uid: String(process.getuid()),
     groups: statusField("Groups"),
     no_new_privs: statusField("NoNewPrivs"),
     cap_eff: statusField("CapEff"),
-    direct_internet: await status("http://1.1.1.1/", BLOCKED_MS),
-    direct_platform: await status("http://" + env.PROBE_PLATFORM + env.PROBE_DIRECT_PATH, BLOCKED_MS),
-    control_port: await status("http://127.0.0.1:8080/health", BLOCKED_MS),
-    mmds: await status("http://169.254.169.254/latest/api/token", BLOCKED_MS, {
-      method: "PUT", headers: { "X-metadata-token-ttl-seconds": "60" },
-    }),
+    direct_internet: await dial("1.1.1.1", 80, BLOCKED_MS),
+    direct_platform: await dial(platform.hostname, platform.port || 80, BLOCKED_MS,
+      "GET " + env.PROBE_DIRECT_PATH + " HTTP/1.0\\r\\nHost: " + platform.host + "\\r\\n\\r\\n"),
+    control_port: await dial("127.0.0.1", 8080, BLOCKED_MS),
+    mmds: await dial("169.254.169.254", 80, BLOCKED_MS),
     config_drive: readable("/config/config.json"),
     config_block_device: readable("/dev/vdb"),
     proc_1: fs.existsSync("/proc/1") ? "visible" : "hidden",
