@@ -19,7 +19,7 @@ import { useAgents } from "../hooks/use-packages";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaces } from "../hooks/use-spaces";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
-import { useStudioScope } from "../hooks/use-scope";
+import { useCurrentSpaceId, useStudioScope } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { SpaceNameOf } from "./space-name";
 
@@ -174,8 +174,10 @@ export function NotificationContent({
  */
 export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
-  // « Tous les espaces »: every space the caller holds a role in, as the org routes read them.
-  const spanning = useSpansSpaces();
+  // « Tous les espaces », and any address naming no space (the catalogue, the settings): every
+  // space the caller holds a role in, as the org routes read them. A space's feed needs a space.
+  const spaceId = useCurrentSpaceId();
+  const spanning = useSpansSpaces() || spaceId === null;
   const { data: spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   // Only the badge's count is read on every page; the rows and the agent names they show are
