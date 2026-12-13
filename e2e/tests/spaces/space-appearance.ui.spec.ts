@@ -3,12 +3,12 @@
 /**
  * A space's appearance, end to end: a team space takes a Lucide icon and a
  * colour in its settings and wears them in the switcher; a personal space has
- * no appearance of its own — the editor is not drawn and the route refuses it.
+ * no appearance nor name of its own — it has no General page and the route refuses both.
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
-import { addressesOf } from "../../helpers/addresses.ts";
+import { addressesOf, notFoundTitle } from "../../helpers/addresses.ts";
 
 test("a team space's icon and colour, set in its settings, show in the switcher", async ({
   authedPage: page,
@@ -48,7 +48,7 @@ test("a team space's icon and colour, set in its settings, show in the switcher"
   await expect(tile).toHaveText("");
 });
 
-test("a personal space draws no appearance editor, and the route refuses one", async ({
+test("a personal space has no General page, and the route refuses an appearance or a name", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
@@ -61,9 +61,11 @@ test("a personal space draws no appearance editor, and the route refuses one", a
   )!;
   expect(personal).toBeDefined();
 
-  const refused = await orgOnlyClient.patch(`/spaces/${personal.id}`, { icon: "lucide:rocket" });
-  expect(refused.status()).toBe(409);
-  expect((await refused.json()).code).toBe("personal_space_immutable");
+  for (const body of [{ icon: "lucide:rocket" }, { name: "Mes brouillons" }]) {
+    const refused = await orgOnlyClient.patch(`/spaces/${personal.id}`, body);
+    expect(refused.status()).toBe(409);
+    expect((await refused.json()).code).toBe("personal_space_immutable");
+  }
 
   // The default space's settings first, then the selector moves the same page to the personal space.
   await page.goto(at.spaceSettings("general"));
@@ -73,7 +75,7 @@ test("a personal space draws no appearance editor, and the route refuses one", a
   await expect(colours).toBeVisible();
   await new Sidebar(page).switchSpace("Mon espace");
   await expect(page).toHaveURL(at.spaceSettings("general", personal.id));
-  // The personal page is the one on screen: its one sentence says so.
-  await expect(settings.getByText(/toujours privé/)).toBeVisible();
+  // The page does not exist in a personal space, like its members and API keys.
+  await expect(notFoundTitle(page)).toBeVisible();
   await expect(colours).toHaveCount(0);
 });

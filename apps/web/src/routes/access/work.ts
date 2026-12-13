@@ -98,8 +98,10 @@ export const STUDIO_ROUTES = {
     scopes: SPACE_SCOPE,
     open: "layout only: the index opens the first entry the sidebar lists, every tab gates itself",
   },
+  // A personal space has no field to write: drawn and named as its owner, always private.
   "/o/:org/s/:space/settings/general": {
     scopes: SPACE_SCOPE,
+    teamSpaceOnly: true,
     anyOf: ["space-settings:write"],
     operations: ["updateSpace"],
   },

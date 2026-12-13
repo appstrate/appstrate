@@ -467,9 +467,10 @@ only the open tab's panel.
 - A linked object (a schedule's agent) is shown as its preview card (identity
   tile, name, description, arrow), never as a bare link.
 - **What does not apply to an object is not shown**, not shown disabled: one sentence says
-  why, once, where the rows would have been (a personal workspace keeps its name and the line
-  « toujours privé, vous seul pour membre »: no visibility, default role, redirect domains or
-  deletion). A control that stays visible but dead is for a right the person lacks, with its
+  why, once, where the rows would have been. A page none of whose settings applies is not drawn
+  at all: a personal workspace has no Général page (its name is each reader's own words, its
+  appearance its owner's, and it is always private), as it has no Membres or Clés API page.
+  A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
   (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,

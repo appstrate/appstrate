@@ -174,6 +174,7 @@ describe("routeVerdict", () => {
   it("treats a team-space route as absent in a personal space, whatever the grants", () => {
     const all = () => true;
     const teamSpaceOnly: RoutePath[] = [
+      "/o/:org/s/:space/settings/general",
       "/o/:org/s/:space/settings/members",
       "/o/:org/s/:space/settings/api-keys",
       "/o/:org/s/:space/settings/end-users/sso",
@@ -183,7 +184,6 @@ describe("routeVerdict", () => {
       expect(routeVerdict(path, all, true, { oidc: true }, true)).toBe("absent");
       expect(routeVerdict(path, all, true, { oidc: true }, false)).toBe("granted");
     }
-    expect(routeVerdict("/o/:org/s/:space/settings/general", all, true, {}, true)).toBe("granted");
     expect(
       routeVerdict(
         "/o/:org/s/:space/settings/end-users/sign-in-methods",

@@ -183,10 +183,14 @@ export function useDeleteSpace() {
   });
 }
 
-/** The transfer: an orphaned personal space becomes a team space. */
+/** The transfer: an orphaned personal space becomes the team space its body names. */
 export function useConvertSpaceToTeam() {
   const invalidate = useInvalidateSpaces();
-  return $api.useMutation("post", "/api/spaces/{id}/convert-to-team", { onSuccess: invalidate });
+  return $api.useMutation("post", "/api/spaces/{id}/convert-to-team", {
+    // Its one caller, the convert dialog, shows the refusal under the name it refuses.
+    meta: { errorHandledByCaller: true },
+    onSuccess: invalidate,
+  });
 }
 
 /** Run the offboarding routine on one orphaned personal space immediately. */

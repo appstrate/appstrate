@@ -33,21 +33,21 @@ const ORG: components["schemas"]["Organization"] = {
   createdAt: "2026-09-05T00:00:00Z",
 };
 
-function spaceFixture(personal: boolean, domains: string[] = []): Space {
+function spaceFixture(domains: string[] = []): Space {
   return {
     object: "space",
     shows_studio: true,
     id: "spc_general",
     orgId: ORG.id,
-    name: personal ? "Mon espace" : "Equipe",
+    name: "Equipe",
     icon: null,
     color: null,
     isDefault: false,
     settings: { allowedRedirectDomains: domains },
-    visibility: personal ? "private" : "open",
+    visibility: "open",
     default_role: "viewer",
     credential_proxy_open: true,
-    personal,
+    personal: false,
     access: "member",
     role: null,
     permissions: ORG.permissions,
@@ -87,12 +87,8 @@ function newQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
 }
 
-function generalPage(personal: boolean, domains: string[] = []): string {
-  return renderPage(
-    spaceFixture(personal, domains),
-    <WorkspaceSettingsGeneralPage />,
-    newQueryClient(),
-  );
+function generalPage(domains: string[] = []): string {
+  return renderPage(spaceFixture(domains), <WorkspaceSettingsGeneralPage />, newQueryClient());
 }
 
 const SWITCH_ID = "space-credential-proxy-open";
@@ -139,7 +135,7 @@ function toggledPage(toggleTo: boolean, queryClient: QueryClient) {
     if (draws.length === 1) toggle?.onCheckedChange(toggleTo);
     return tree;
   }
-  const html = renderPage(spaceFixture(false), <Probe />, queryClient);
+  const html = renderPage(spaceFixture(), <Probe />, queryClient);
   return { html, draws };
 }
 
@@ -153,30 +149,27 @@ function switchTag(html: string): string {
 type PatchCall = [string, { params: { path: { id: string } }; body: unknown }];
 
 describe("a workspace's general settings", () => {
-  it("keeps only the name, one sentence and the direct access state for a personal workspace", () => {
-    const html = generalPage(true);
-    expect(html).toContain("Nom");
-    expect(html).toContain("toujours privé");
-    expect(html).not.toContain("Visibilité");
-    expect(html).not.toContain("Domaines de redirection");
-    expect(html).not.toContain("Zone de danger");
-    expect(html).not.toContain('role="radiogroup"');
-    // The server refuses an icon or a colour on a personal space: it is drawn as its owner.
-    expect(html).not.toContain("Icône et couleur");
+  it("does not exist in a personal workspace, whatever the grants", () => {
+    // The server refuses every field there (409 `personal_space_immutable`): its name is the
+    // reader's own words, its appearance its owner's.
+    const all = () => true;
+    const route = "/o/:org/s/:space/settings/general";
+    expect(routeVerdict(route, all, true, {}, true)).toBe("absent");
+    expect(routeVerdict(route, all, true, {}, false)).toBe("granted");
   });
 
   it("shows every setting of a team workspace", () => {
-    const html = generalPage(false);
+    const html = generalPage();
+    expect(html).toContain("Nom");
     expect(html).toContain("Visibilité");
     expect(html).toContain("Domaines de redirection");
     expect(html).toContain("Rôle des accès automatiques");
     expect(html).toContain("Zone de danger");
     expect(html).toContain("Icône et couleur");
-    expect(html).not.toContain("toujours privé");
   });
 
   it("labels each redirect domain and its remove button", () => {
-    const html = generalPage(false, ["a.example", "b.example"]);
+    const html = generalPage(["a.example", "b.example"]);
     expect(html).toContain('aria-label="Domaine de redirection 1"');
     expect(html).toContain('aria-label="Domaine de redirection 2"');
     expect(html.split('aria-label="Retirer ce domaine"')).toHaveLength(3);
@@ -186,7 +179,7 @@ describe("a workspace's general settings", () => {
 describe("the direct access switch of a workspace", () => {
   it("writes { credential_proxy_open: false } at once and shows the switch off", async () => {
     const patch = spyOn(client, "PATCH").mockResolvedValue({
-      data: { ...spaceFixture(false), credential_proxy_open: false },
+      data: { ...spaceFixture(), credential_proxy_open: false },
       response: new Response(null, { status: 200 }),
     });
     try {
@@ -237,19 +230,9 @@ describe("the direct access switch of a workspace", () => {
     }
   });
 
-  it("is drawn on and read-only in a personal workspace, which the server never closes", () => {
-    const html = generalPage(true);
-    const tag = switchTag(html);
-    expect(tag).toContain('data-checked=""');
-    expect(tag).toContain(' disabled=""');
-    expect(html).toContain("Toujours activé dans un espace personnel");
-    // The team workspace's hint and its note on inline runs describe a switch that can close.
-    expect(html).not.toContain("Le désactiver ferme seulement");
-  });
-
   it("is gated by the route, not by the page: the page draws it enabled for any caller", () => {
     // The fixture grants neither `space-settings:write` nor any space permission.
-    const tag = switchTag(generalPage(false));
+    const tag = switchTag(generalPage());
     expect(tag).toContain('data-checked=""');
     expect(tag).not.toContain(' disabled=""');
     // The route itself is refused to that caller.

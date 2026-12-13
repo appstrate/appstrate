@@ -169,12 +169,12 @@ describe("the space's settings group", () => {
     expect(html).toContain('href="/o/acme/s/spc_a/settings/end-users"');
   });
 
-  it("holds neither members nor API keys in a personal space", () => {
+  it("holds neither general, members nor API keys in a personal space", () => {
     const personal = { ...testSpace("spc_a", ADMIN), personal: true };
     const html = navFor(ADMIN, [personal]);
     expect(html).toContain("Espace de travail");
-    expect(at(html, "Général")).toBeGreaterThan(-1);
     expect(at(html, "Webhooks")).toBeGreaterThan(-1);
+    expect(html).not.toContain('href="/o/acme/s/spc_a/settings/general"');
     for (const label of ["Membres", "Clés API", "Utilisateurs finaux"]) {
       expect(at(html, label)).toBe(-1);
     }

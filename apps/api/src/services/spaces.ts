@@ -137,18 +137,16 @@ export async function updateSpace(
   judged: Pick<SpaceRow, "visibility" | "defaultRole" | "ownerUserId" | "isDefault">,
 ) {
   const changesAccess = params.visibility !== undefined || params.defaultRole !== undefined;
-  const changesAppearance = params.icon !== undefined || params.color !== undefined;
-  const changesProxy = params.credentialProxyOpen !== undefined;
-  // A personal space is `private` with one member by construction; there is no
-  // visibility to choose and no implicit member to give a default role to
-  // (RBAC spec §3.6), nor an icon or colour to set, nor a credential proxy to close
-  // against its one member, who decides alone what they call. `name` stays editable, and
-  // `is_default` is not a field of this route at all. The access rules are DB
-  // CHECKs too, but a named 4xx beats a 23514.
-  if ((changesAccess || changesAppearance || changesProxy) && judged.ownerUserId !== null) {
+  // A personal space has no field to write (RBAC spec §3.6): it is `private` with one member by
+  // construction, so no visibility to choose and no implicit member to give a default role to; it
+  // is drawn as its owner, so no icon or colour; its one member decides alone what they call, so
+  // no credential proxy to close; it serves no end-user, so no redirect domain; and it is labelled
+  // by the reader's own words, so its stored name is fixed. An empty body writes nothing and
+  // stays a 200, as on any space. The access rules are DB CHECKs too, but a named 4xx beats a 23514.
+  if (judged.ownerUserId !== null && Object.values(params).some((value) => value !== undefined)) {
     throw conflict(
       "personal_space_immutable",
-      "A personal space is always private, has no implicit members, no icon or colour of its own and keeps its credential proxy open: only its name can be changed.",
+      "A personal space has nothing to change: it is always private, has no implicit members, is drawn and named as its owner, serves no end-user and keeps its credential proxy open.",
     );
   }
   if (params.visibility !== undefined && params.visibility !== "open" && judged.isDefault) {
@@ -525,6 +523,9 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
+ * The team space takes `name` in the same write: a personal space's stored name is never shown
+ * (each reader sees their own words for it), so it is no name to keep.
+ *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
  * space's own, as in any team space. The organization's admin pins and defaults it sets none of
  * come in force with the transition of their write ({@link applyDefaultTransition},
@@ -540,6 +541,7 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
+  name: string,
 ): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[] }> {
   return db.transaction(async (tx) => {
     await lockGovernanceEnteringTeam(tx, orgId, spaceId);
@@ -568,7 +570,7 @@ export async function convertPersonalSpaceToTeam(
 
     const [space] = await tx
       .update(spaces)
-      .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
+      .set({ name, ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
     await tx

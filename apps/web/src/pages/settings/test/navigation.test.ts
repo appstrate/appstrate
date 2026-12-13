@@ -141,6 +141,7 @@ describe("unified settings navigation", () => {
   it("drops the team-space entries in a personal space, whatever the grants", () => {
     const shown = destinations(ALL_FEATURES, SPACE_ADMIN, true);
     for (const path of [
+      `${SPACE}/general`,
       `${SPACE}/members`,
       `${SPACE}/api-keys`,
       `${SPACE}/end-users/sso`,
@@ -148,7 +149,6 @@ describe("unified settings navigation", () => {
     ]) {
       expect(shown).not.toContain(path);
     }
-    expect(shown).toContain(`${SPACE}/general`);
     // Its deletes stay open there, so a row the space holds can always be removed.
     expect(shown).toContain(`${SPACE}/end-users/sign-in-methods`);
     // A webhook pinned to a personal space is accepted (201), so its page stays.
@@ -263,6 +263,19 @@ describe("settings index", () => {
     // The first entry the scope lists, not its General page.
     const reader = sectionsFor(ALL_FEATURES, ["api-keys:read"]);
     expect(firstSettingsPath(reader, "workspace", ADDRESS)).toBe(`${SPACE}/api-keys`);
+  });
+
+  it("opens a personal space's settings on the first entry it keeps", () => {
+    const personal = sectionsFor(ALL_FEATURES, SPACE_ADMIN, true);
+    expect(firstSettingsPath(personal, "workspace", ADDRESS)).toBe(`${SPACE}/webhooks`);
+    // Without the webhooks module: the sign-in methods, the end users' one tab left there.
+    const noWebhooks = sectionsFor({ ...ALL_FEATURES, webhooks: false }, SPACE_ADMIN, true);
+    expect(firstSettingsPath(noWebhooks, "workspace", ADDRESS)).toBe(
+      `${SPACE}/end-users/sign-in-methods`,
+    );
+    // Nothing left: no « Espace de travail » group at all, not an empty one.
+    const nothing = sectionsFor(NO_FEATURES, SPACE_ADMIN, true, ["workspace"]);
+    expect(nothing).toEqual([]);
   });
 
   it("stays in its scope when the scope lists nothing: its General page says why", () => {
