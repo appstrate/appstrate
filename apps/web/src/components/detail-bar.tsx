@@ -25,7 +25,7 @@ import { Link, useLocation } from "react-router-dom";
 import { BookOpen, ChevronRight } from "lucide-react";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { DeedSkeleton, SkeletonLine } from "@/components/skeleton-line";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
 import {
@@ -155,7 +155,7 @@ export function DetailBar<T extends string = string>({
   /** The tab bar, on the band's rule. Needs the page's `DetailTabs` above. */
   tabs?: readonly DetailTab<T>[];
 }) {
-  usePageBreadcrumb([...(trail ?? []), { label: current ?? title }]);
+  useBreadcrumb([...(trail ?? []), { label: current ?? title }]);
 
   return (
     <>
@@ -220,7 +220,7 @@ export function DetailBarSkeleton({
   badges?: number;
   split?: boolean;
 }) {
-  usePageBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
+  useBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
   const spanning = useSpansSpaces();
 
   return (

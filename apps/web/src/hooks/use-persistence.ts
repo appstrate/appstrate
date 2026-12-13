@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentMemoryItem, AgentPinnedSlotItem } from "@appstrate/shared-types";
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { persistenceKeys } from "../lib/query-keys";
@@ -34,8 +34,7 @@ export async function fetchAgentPersistence(
         params: { path: { orgId: acrossOrgId, scope, name }, query },
       })
     : await client.GET("/api/agents/{scope}/{name}/persistence", {
-        params: { path: { scope, name }, query },
-        ...spaceHeader(spaceId),
+        params: { path: { scope, name }, query, header: scopeHeader({ spaceId }) },
       });
   return data ?? {};
 }
@@ -127,13 +126,11 @@ export function useDeletePersistenceRow(packageId: string) {
       const { scope, name } = splitPackageRef(packageId);
       if (kind === "pinned") {
         await client.DELETE("/api/agents/{scope}/{name}/persistence/pinned/{id}", {
-          params: { path: { scope, name, id } },
-          ...spaceHeader(spaceId),
+          params: { path: { scope, name, id }, header: scopeHeader({ spaceId }) },
         });
       } else {
         await client.DELETE("/api/agents/{scope}/{name}/persistence/memories/{id}", {
-          params: { path: { scope, name, id } },
-          ...spaceHeader(spaceId),
+          params: { path: { scope, name, id }, header: scopeHeader({ spaceId }) },
         });
       }
     },
@@ -152,8 +149,11 @@ export function useDeleteAgentMemories(packageId: string) {
   return useMutation({
     mutationFn: async (spaceId: string) => {
       const { data } = await client.DELETE("/api/agents/{scope}/{name}/persistence", {
-        params: { path: splitPackageRef(packageId), query: { kind: "memory" } },
-        ...spaceHeader(spaceId),
+        params: {
+          path: splitPackageRef(packageId),
+          query: { kind: "memory" },
+          header: scopeHeader({ spaceId }),
+        },
       });
       return data!;
     },

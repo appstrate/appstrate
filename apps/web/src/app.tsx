@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
-import { HomeSkeleton } from "./pages/home-page";
 import { BootScreen } from "./components/boot-screen";
 import { ErrorBoundary } from "./components/error-boundary";
 import { PendingPairingsWatcher } from "./components/pending-pairings-watcher";
@@ -11,6 +10,7 @@ import { orgLessEntry } from "./lib/onboarding-entry";
 import { useAppConfig } from "./hooks/use-app-config";
 import { useOrg } from "./hooks/use-org";
 import { NotFoundPage, OrgScopeGate } from "./components/route-gate";
+import { bypassesOrgGate } from "./lib/route-access";
 import { InstanceShell } from "./shells/instance-shell";
 import { HostedConnectPage } from "./pages/hosted-connect";
 import { AppToaster } from "./components/app-toaster";
@@ -25,22 +25,12 @@ import {
   verifyEmailRoutes,
 } from "./routes/instance";
 
-/**
- * Routes that don't require an org to be selected. `/onboarding/*` here is the org-less steps
- * (create, waiting); `/o/<org>/onboarding/*` goes through the gate like any organization address.
- */
-const ORG_GATE_BYPASS = ["/welcome", "/onboarding", "/invite", "/auth/callback"];
-
 function OrgGate({ children }: { children: React.ReactNode }) {
   const { orgs, loading } = useOrg();
   const canCreateOrg = useCanCreateOrg();
   const location = useLocation();
 
-  if (
-    ORG_GATE_BYPASS.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
-  ) {
-    return <>{children}</>;
-  }
+  if (bypassesOrgGate(location.pathname)) return <>{children}</>;
 
   if (loading) {
     return <BootScreen />;
@@ -156,7 +146,6 @@ export function App() {
             path="/o/:org"
             element={
               <OrgScopeGate
-                pending={<HomeSkeleton />}
                 unknown={
                   <InstanceShell>
                     <NotFoundPage />

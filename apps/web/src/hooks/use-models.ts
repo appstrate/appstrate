@@ -22,7 +22,7 @@ import {
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useCurrentSpaceId } from "./use-scope";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 /** Wire shape from the OpenAPI spec (components.schemas.OrgModel). */
 export type OrgModelInfo = components["schemas"]["OrgModel"];
@@ -131,8 +131,7 @@ export function useSetAgentModel(packageId: string) {
     ) => {
       const body = typeof input === "object" && input !== null ? input : { modelId: input };
       const { data } = await client.PATCH("/api/agents/{scope}/{name}/model", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body,
       });
       return data;

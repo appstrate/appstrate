@@ -12,7 +12,7 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { Navigate, Route } from "react-router-dom";
+import { Route } from "react-router-dom";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import {
@@ -37,6 +37,7 @@ import { WorkShell } from "../shells/work-shell";
 import { DashboardRoute, OrgHomeRedirect } from "../pages/home-page";
 import { CHAT_ROUTES, STUDIO_ROOT, STUDIO_ROUTES } from "./access/work";
 import { layoutRoute, pageRoute, SHELL_ROUTE_ID } from "./page-route";
+import { ScopeDashboardRedirect } from "./scope-dashboard-redirect";
 
 // Module pages are lazy-loaded so a disabled module's bundle is never fetched (zero-footprint):
 // `RouteGate` renders its unavailable state when the `feature` is off.
@@ -216,7 +217,7 @@ export const workRoutes = (
     <Route index element={<OrgHomeRedirect />} />
     <Route path={STUDIO_ROOT} element={<SpaceScopeGate pending={<WorkScopeSkeleton />} />}>
       {/* The bare scope opens its dashboard. */}
-      <Route index element={<Navigate to="dashboard" replace />} />
+      <Route index element={<ScopeDashboardRedirect />} />
       {(Object.keys(CHAT) as (keyof typeof CHAT_ROUTES)[]).map((path) =>
         pageRoute(path, <ChatModulePage />, CHAT[path]),
       )}

@@ -125,10 +125,7 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
     try {
       return render(
         <Routes>
-          <Route
-            path="/o/:org"
-            element={<OrgScopeGate pending={<p>pending</p>} unknown={<p>unknown</p>} />}
-          >
+          <Route path="/o/:org" element={<OrgScopeGate unknown={<p>unknown</p>} />}>
             <Route
               element={
                 <>

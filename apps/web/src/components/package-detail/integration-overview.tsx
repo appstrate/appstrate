@@ -9,7 +9,6 @@ import { useAgents } from "../../hooks/use-packages";
 import { useSpansSpaces, useWorkingSpaceWording } from "../../hooks/use-spans-spaces";
 import { useSpaceLink } from "../../hooks/use-current-space";
 import { useMyConnections } from "../../hooks/use-me-connections";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import { connectionsInSpaces } from "../../lib/connection-count";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { packageRest } from "../../lib/addresses";
@@ -20,7 +19,7 @@ import { SkeletonLine } from "../skeleton-line";
 import { OperationalStat } from "../operational-stat";
 import { isUsableToolStatus } from "../../lib/integration-tool-policy";
 import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card";
-import { useSheetPath, useStudioPath } from "../../hooks/use-scope";
+import { useSheetPath, useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
 import { useSheetOpens } from "../../hooks/use-sheet-opens";
 
 export function IntegrationOverview({

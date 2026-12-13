@@ -23,6 +23,7 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
 import { renderAtAddress } from "../../test/render-at-address.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
+import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
 
 // The rail shells' skeletons draw the shared header, which reads the window as it renders.
 installSpaStorage({
@@ -109,6 +110,12 @@ describe("loading skeletons", () => {
       "bg-card",
     );
     expect(render(<ListPageSkeleton />)).toContain("bg-card");
+  });
+
+  it("draws the catalogue's phone row of kind chips, one per kind", () => {
+    const html = render(<CataloguePageSkeleton />, { initialEntries: ["/o/acme/catalogue/agent"] });
+    expect(html).toMatch(/class="[^"]*md:hidden" data-testid="catalogue-kind-chips-skeleton"/);
+    expect(count(html, "h-8 w-24 rounded-full")).toBe(CATALOGUE_KINDS.length);
   });
 
   it("draws the shell's phone list of sections only on a scope's index", () => {

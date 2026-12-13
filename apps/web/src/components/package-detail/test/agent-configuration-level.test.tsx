@@ -56,7 +56,7 @@ const model = (id: string, label: string, is_default = false) =>
 function renderSection(
   section: Section,
   {
-    overview,
+    spanning,
     permissions = CONFIGURES,
     organization = {},
     space = {},
@@ -64,7 +64,7 @@ function renderSection(
     overrides = {},
     noModels = false,
   }: {
-    overview: boolean;
+    spanning: boolean;
     /** The organization has no model. */
     noModels?: boolean;
     permissions?: string[];
@@ -218,7 +218,7 @@ function renderSection(
     }),
   );
   return renderInSpace(<AgentConfigurationTab packageId={PACKAGE_ID} section={section} />, {
-    spanning: overview,
+    spanning,
     queryClient: qc,
   });
 }
@@ -235,31 +235,31 @@ describe("the inherit option", () => {
     [
       "in a space, names the organization's choice",
       "proxy",
-      { overview: false, space: { orgProxyId: "prx_us" } },
+      { spanning: false, space: { orgProxyId: "prx_us" } },
       "Hériter de l’organisation (Proxy US)",
     ],
     [
       "in a space, names the organization's default when it chose nothing for the agent",
       "proxy",
-      { overview: false },
+      { spanning: false },
       "Hériter de l’organisation (Proxy EU)",
     ],
     [
       "in a space, names the organization's model",
       "model",
-      { overview: false, organization: { modelId: "m_x" } },
+      { spanning: false, organization: { modelId: "m_x" } },
       "Hériter de l’organisation (Mistral Large)",
     ],
     [
       "in « Tous les espaces », names the default alone",
       "proxy",
-      { overview: true, permissions: ORG_CONFIGURES, space: { orgProxyId: "prx_us" } },
+      { spanning: true, permissions: ORG_CONFIGURES, space: { orgProxyId: "prx_us" } },
       "Hériter (Proxy EU)",
     ],
     [
       "in « Tous les espaces », names the default model alone",
       "model",
-      { overview: true, permissions: ORG_CONFIGURES },
+      { spanning: true, permissions: ORG_CONFIGURES },
       "Hériter (Modèle par défaut)",
     ],
   ];
@@ -267,22 +267,22 @@ describe("the inherit option", () => {
     it(name, () => {
       const html = renderSection(section, options);
       expect(html).toContain(label);
-      if (options.overview) expect(html).not.toContain("Hériter de l’organisation");
+      if (options.spanning) expect(html).not.toContain("Hériter de l’organisation");
     });
   }
 });
 
 describe("in « Tous les espaces »", () => {
   it("edits the organization's value", () => {
-    expect(renderSection("proxy", { overview: true, permissions: ORG_CONFIGURES })).toMatch(SELECT);
-    expect(renderSection("model", { overview: true, permissions: ORG_CONFIGURES })).toMatch(
+    expect(renderSection("proxy", { spanning: true, permissions: ORG_CONFIGURES })).toMatch(SELECT);
+    expect(renderSection("model", { spanning: true, permissions: ORG_CONFIGURES })).toMatch(
       MODEL_SELECT,
     );
   });
 
   it("shows the organization's stored choice, not the space's", () => {
     const html = renderSection("size", {
-      overview: true,
+      spanning: true,
       permissions: ORG_CONFIGURES,
       organization: { run_size: "m" },
     });
@@ -296,7 +296,7 @@ describe("in « Tous les espaces »", () => {
       ["model", "Mistral Large", MODEL_SELECT],
     ] as const) {
       const html = renderSection(section, {
-        overview: true,
+        spanning: true,
         organization: { modelId: "m_x", proxyId: "prx_us" },
       });
       expect(html).not.toMatch(select);
@@ -309,7 +309,7 @@ describe("in « Tous les espaces »", () => {
 
   it("draws nothing for an agent declaring no input, without reading the organization's settings", () => {
     const html = renderSection("inputs", {
-      overview: true,
+      spanning: true,
       permissions: ORG_CONFIGURES,
       input: { none: true },
     });
@@ -318,7 +318,7 @@ describe("in « Tous les espaces »", () => {
   });
 
   it("an input has no lock: locks are each space's", () => {
-    const html = renderSection("inputs", { overview: true, permissions: ORG_CONFIGURES });
+    const html = renderSection("inputs", { spanning: true, permissions: ORG_CONFIGURES });
     expect(html).toContain('data-testid="input-setting-city"');
     expect(html).not.toContain('id="lock-city"');
   });
@@ -327,7 +327,7 @@ describe("in « Tous les espaces »", () => {
 describe("the model's generation settings in a space", () => {
   it("inheriting the organization's model, are the organization's, disabled", () => {
     const html = renderSection("model", {
-      overview: false,
+      spanning: false,
       organization: { modelId: "m_x", generation: { temperature: 0.3 } },
       space: { generation: { temperature: 0.9 } },
     });
@@ -339,7 +339,7 @@ describe("the model's generation settings in a space", () => {
 
   it("naming its own model, are its own", () => {
     const html = renderSection("model", {
-      overview: false,
+      spanning: false,
       organization: { modelId: "m_x", generation: { temperature: 0.3 } },
       space: { modelId: "m_default", generation: { temperature: 0.9 } },
     });
@@ -354,7 +354,7 @@ describe("locking a space's input", () => {
   const LOCK = /<button[^>]*id="lock-city"[^>]*>/;
 
   it("is refused while nothing fills the required field", () => {
-    const html = renderSection("inputs", { overview: false, input: { required: true } });
+    const html = renderSection("inputs", { spanning: false, input: { required: true } });
     expect(html.match(LOCK)?.[0]).toContain(' disabled=""');
     expect(html).toContain(
       "Un paramètre obligatoire se verrouille avec une valeur : renseignez-la d’abord.",
@@ -366,14 +366,14 @@ describe("locking a space's input", () => {
       { required: true, orgValues: { city: "Lyon" } },
       { required: true, values: { city: "Paris" } },
     ]) {
-      const html = renderSection("inputs", { overview: false, input });
+      const html = renderSection("inputs", { spanning: false, input });
       expect(html.match(LOCK)?.[0]).not.toContain(' disabled=""');
     }
   });
 
   it("stays offered on a field already locked, to unlock it", () => {
     const html = renderSection("inputs", {
-      overview: false,
+      spanning: false,
       input: { required: true, locked: ["city"] },
     });
     expect(html.match(LOCK)?.[0]).not.toContain(' disabled=""');
@@ -390,7 +390,7 @@ describe("the spaces setting their own value, in « Tous les espaces »", () => 
       ["size", "run_size"],
     ] as const) {
       const pill = renderSection(section, {
-        overview: true,
+        spanning: true,
         permissions: ORG_CONFIGURES,
         overrides: { [key]: [VENTES] },
       }).match(PILL)?.[0];
@@ -401,20 +401,20 @@ describe("the spaces setting their own value, in « Tous les espaces »", () => 
 
   it("counts several in the plural, even read-only", () => {
     const html = renderSection("proxy", {
-      overview: true,
+      spanning: true,
       overrides: { proxy: [VENTES, MARKETING] },
     });
     expect(html.match(PILL)?.[0]).toContain("Réécrit dans 2 espaces");
   });
 
   it("draws nothing when no space sets its own", () => {
-    const html = renderSection("model", { overview: true, permissions: ORG_CONFIGURES });
+    const html = renderSection("model", { spanning: true, permissions: ORG_CONFIGURES });
     expect(html).not.toContain('data-testid="overrides-pill"');
   });
 
   it("sits under an input field, then the author's default, on one line", () => {
     const html = renderSection("inputs", {
-      overview: true,
+      spanning: true,
       permissions: ORG_CONFIGURES,
       input: { authorDefault: "Nice" },
       overrides: { values: { city: [{ ...VENTES, value: "Paris" }] } },
@@ -431,7 +431,7 @@ describe("the organization's value, in a space setting its own", () => {
     for (const [html, value] of [
       [
         renderSection("model", {
-          overview: false,
+          spanning: false,
           organization: { modelId: "m_x" },
           space: { modelId: "m_default" },
         }),
@@ -439,14 +439,14 @@ describe("the organization's value, in a space setting its own", () => {
       ],
       [
         renderSection("proxy", {
-          overview: false,
+          spanning: false,
           space: { proxyId: "prx_eu", orgProxyId: "prx_us" },
         }),
         "Organisation : Proxy US",
       ],
       [
         renderSection("size", {
-          overview: false,
+          spanning: false,
           organization: { run_size: "m" },
           space: { run_size: "s" },
         }),
@@ -461,7 +461,7 @@ describe("the organization's value, in a space setting its own", () => {
 
   it("says « même valeur » when the space's own equals it: the space still does not follow it", () => {
     const html = renderSection("proxy", {
-      overview: false,
+      spanning: false,
       space: { proxyId: "prx_us", orgProxyId: "prx_us" },
     });
     expect(html).toContain("(même valeur)");
@@ -469,14 +469,14 @@ describe("the organization's value, in a space setting its own", () => {
   });
 
   it("is not there while the space inherits", () => {
-    const html = renderSection("proxy", { overview: false, space: { orgProxyId: "prx_us" } });
+    const html = renderSection("proxy", { spanning: false, space: { orgProxyId: "prx_us" } });
     expect(html).not.toContain("Organisation :");
     expect(html).not.toContain(RESET);
   });
 
   it("names an input's organization value, with « Rétablir », before the author's default", () => {
     const html = renderSection("inputs", {
-      overview: false,
+      spanning: false,
       input: { values: { city: "Paris" }, orgValues: { city: "Lyon" }, authorDefault: "Nice" },
     });
     expect(html).toMatch(
@@ -486,13 +486,13 @@ describe("the organization's value, in a space setting its own", () => {
 
   it("on an input, is not there when the organization has none or the space inherits", () => {
     for (const input of [{ values: { city: "Paris" } }, { orgValues: { city: "Lyon" } }]) {
-      expect(renderSection("inputs", { overview: false, input })).not.toContain("Organisation :");
+      expect(renderSection("inputs", { spanning: false, input })).not.toContain("Organisation :");
     }
   });
 
   it("on a locked input, has no « Rétablir »: emptying the field would break the lock", () => {
     const html = renderSection("inputs", {
-      overview: false,
+      spanning: false,
       input: { values: { city: "Paris" }, orgValues: { city: "Lyon" }, locked: ["city"] },
     });
     expect(html).toContain("Organisation : Lyon");
@@ -503,7 +503,7 @@ describe("the organization's value, in a space setting its own", () => {
 describe("the model section of an organization without a model", () => {
   it("says so and sends a reader who reaches the models' settings there", () => {
     const html = renderSection("model", {
-      overview: false,
+      spanning: false,
       noModels: true,
       permissions: [...CONFIGURES, "models:read", "models:write"],
     });
@@ -514,7 +514,7 @@ describe("the model section of an organization without a model", () => {
   });
 
   it("is the sentence alone for a reader reaching neither page", () => {
-    const html = renderSection("model", { overview: false, noModels: true });
+    const html = renderSection("model", { spanning: false, noModels: true });
     expect(html).toContain(agentsFr["detail.configuration.modelEmpty"]);
     expect(html).not.toContain("/models");
   });

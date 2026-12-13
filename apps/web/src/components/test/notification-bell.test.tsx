@@ -16,7 +16,6 @@ import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { QueryClient } from "@tanstack/react-query";
 import { $api } from "../../api/client.ts";
-import { render } from "../../test/render.tsx";
 import { TEST_ORG, renderInSpace } from "../../test/space-context.ts";
 import { NotificationContent } from "../notification-bell.tsx";
 
@@ -40,7 +39,6 @@ function renderList(
       notifications={notifications}
       agentName={(id) => (id === PACKAGE_ID ? "Worker" : undefined)}
       canReach={canReach}
-      currentSpaceId={SPACE}
       onItemClick={() => {}}
       markAllRead={() => {}}
     />,
@@ -262,18 +260,18 @@ describe("NotificationContent", () => {
       },
     ];
     const list = (hasMore: boolean) =>
-      render(
+      renderInSpace(
         <NotificationContent
           unread={1}
           notifications={row}
           agentName={() => "Worker"}
           canReach={() => true}
-          currentSpaceId={SPACE}
           onItemClick={() => {}}
           markAllRead={() => {}}
           hasMore={hasMore}
           onLoadMore={() => {}}
         />,
+        { queryClient: new QueryClient(), spanning: false, spaceId: SPACE },
       );
     expect(list(true)).toContain("Afficher plus");
     expect(list(false)).not.toContain("Afficher plus");
@@ -328,7 +326,6 @@ describe("NotificationContent", () => {
           notifications={rows}
           agentName={() => "Worker"}
           canReach={() => true}
-          currentSpaceId={SPACE}
           spanning
           onItemClick={() => {}}
           markAllRead={() => {}}
@@ -343,8 +340,16 @@ describe("NotificationContent", () => {
       expect(html.split(">Studio<")).toHaveLength(2);
     });
 
-    it("opens a notification of another space in that space: its run, or its own page", () => {
+    it("opens every row under « Tous les espaces », naming no space: its run, or its own page", () => {
       const html = renderSpanning();
+      expect(html).toContain(`href="/o/acme/s/all/agents/${PACKAGE_ID}/runs/run_10"`);
+      expect(html).toContain(`href="/o/acme/s/all/notifications/n11"`);
+      expect(html).toContain(`href="/o/acme/s/all/notifications/n12"`);
+      expect(html).not.toContain(`href="/o/acme/s/${OTHER_SPACE}/`);
+    });
+
+    it("opens a notification of another space in that space from a single space", () => {
+      const html = renderList(rows);
       expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/agents/${PACKAGE_ID}/runs/run_10"`);
       expect(html).toContain(`href="/o/acme/s/${OTHER_SPACE}/notifications/n11"`);
       // The working space's own row moves nowhere.

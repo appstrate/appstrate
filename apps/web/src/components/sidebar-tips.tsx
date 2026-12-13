@@ -22,14 +22,14 @@ import { $api } from "../api/client";
 import { useAuth } from "../hooks/use-auth";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useMyConnections } from "../hooks/use-me-connections";
-import { useCurrentOrgId, useOrgDetail } from "../hooks/use-org";
+import { useOrgDetail } from "../hooks/use-org";
 import { useSpaceReadScope } from "../hooks/use-org-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgents } from "../hooks/use-packages";
 import { usePermissions } from "../hooks/use-permissions";
 import { useAllSchedules } from "../hooks/use-schedules";
 import { isUnder } from "../lib/route-access";
-import { useChatPath, useOrgPath, useStudioPath } from "../hooks/use-scope";
+import { useChatPath, useOrgPath, useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import { sidebarTips, type SidebarTipFacts, type SidebarTipId } from "../lib/sidebar-tips";
 import { dismissedTipsStore } from "../stores/sidebar-tips-store";
@@ -147,12 +147,6 @@ function useTipTargets(): Record<SidebarTipId, string> {
   };
 }
 
-/** The pages a card says nothing new on: its button's page, the whole catalogue for its card. */
-function useTipPages(): Record<SidebarTipId, string> {
-  const orgPath = useOrgPath();
-  return { ...useTipTargets(), catalogue: orgPath("catalogue") };
-}
-
 /**
  * The getting-started cards at the foot of the desktop sidebar: one on top, the next peeking
  * above it. They take turns every {@link TIP_ROTATION_MS}, hold still while the pointer or the
@@ -164,8 +158,10 @@ export function SidebarTips() {
   const [dismissed, setDismissed] = dismissedTipsStore.useValue();
   const facts = useSidebarTipFacts(dismissed);
   const { pathname } = useLocation();
-  const pages = useTipPages();
-  const tips = sidebarTips(facts, dismissed).filter((id) => !isUnder(pathname, pages[id]));
+  // A card says nothing new on its button's own page. The cards are drawn in the Work shell only,
+  // where the Organization addresses (the catalogue, the members) are never on screen.
+  const targets = useTipTargets();
+  const tips = sidebarTips(facts, dismissed).filter((id) => !isUnder(pathname, targets[id]));
   if (!user || tips.length === 0) return null;
   return <TipStack tips={tips} onDismiss={(id) => setDismissed([...dismissed, id])} />;
 }

@@ -3,7 +3,7 @@
 import { partialMatchKey, useInfiniteQuery } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys } from "../lib/query-keys";
@@ -194,8 +194,11 @@ export async function fetchRunPage(
   const q = search || undefined;
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {
-      params: { path: { id: scheduleId }, query: { limit, startingAfter, status, q } },
-      ...spaceHeader(spaceId),
+      params: {
+        path: { id: scheduleId },
+        query: { limit, startingAfter, status, q },
+        header: scopeHeader({ spaceId }),
+      },
       signal,
     });
     return data!;
@@ -221,8 +224,7 @@ export async function fetchRunPage(
     return data!;
   }
   const { data } = await client.GET("/api/runs", {
-    params: { query },
-    ...spaceHeader(spaceId),
+    params: { query, header: scopeHeader({ spaceId }) },
     signal,
   });
   return data!;

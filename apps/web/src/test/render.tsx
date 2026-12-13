@@ -57,6 +57,19 @@ export function render(
 }
 
 /**
+ * {@link render} at an Organization-shell address of the test organization (`acme`), for a
+ * component only the organization's shells draw: the addresses it builds name the organization,
+ * and the Studio's the remembered scope (« Tous les espaces » with none). The slug stays
+ * unresolved unless the test teaches it (`renderAtAddress`).
+ */
+export function renderInOrganization(
+  node: ReactElement,
+  options: { queryClient?: QueryClient } = {},
+): string {
+  return render(node, { ...options, initialEntries: ["/o/acme/catalogue/agent"] });
+}
+
+/**
  * A complete `FileDto` row — every field the generated schema requires, with
  * defaults that describe an ordinary readable agent output.
  *

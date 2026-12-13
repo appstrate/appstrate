@@ -7,7 +7,8 @@
  * Persisted (per browser): the last organization (what `/` opens), and per account and
  * organization the last Work scope (`all` or a space: where the organization's home opens the
  * chat or the Studio, and where the Organization shell's links into the Work shell lead) and the
- * last single space (what the split buttons « Lancer » / « Ajouter à » default to). In memory (per
+ * last single space (under « Tous les espaces », the space the run stream listens in and the space
+ * the role preview offers first; never where a split button starts). In memory (per
  * tab): the last Work address left for the Organization or Account shell (their « Retour »). No
  * request ever reads this store: its scope is the address's or the one its call site names
  * (`lib/request-scope.ts`).
@@ -45,15 +46,27 @@ const stringMap = jsonCodec((value): Record<string, string> =>
 const storedLastScope = createLocalStore(LOCAL_STORAGE_KEYS.lastScope, stringMap);
 const storedLastSpace = createLocalStore(LOCAL_STORAGE_KEYS.lastSpace, stringMap);
 
-/** Writes `key` in the PERSISTED map, not this tab's copy: another tab may have written since. */
-function writeEntry(
+type RememberedMap = "lastScope" | "lastSpace";
+
+/**
+ * Files `value` under `key` in the PERSISTED map, judged against it rather than this tab's copy:
+ * another tab may have written since, so the tab's copy saying `value` already proves nothing.
+ * The tab's copy then follows the persisted map.
+ */
+function rememberEntry(
   store: typeof storedLastScope,
+  map: RememberedMap,
   key: string,
   value: string,
-): Record<string, string> {
-  const next = { ...store.read(), [key]: value };
-  store.write(next);
-  return next;
+): void {
+  const persisted = store.read();
+  if (persisted[key] !== value) {
+    const next = { ...persisted, [key]: value };
+    store.write(next);
+    scopeMemoryStore.setState({ [map]: next });
+  } else if (scopeMemoryStore.getState()[map][key] !== value) {
+    scopeMemoryStore.setState({ [map]: persisted });
+  }
 }
 
 interface ScopeMemoryState {
@@ -71,22 +84,18 @@ export const scopeMemoryStore = createStore<ScopeMemoryState>()(() => ({
   workReturn: {},
 }));
 
+/** Remembers the organization opened last, judged against the persisted value (`rememberEntry`). */
 export function rememberOrg(orgId: string | null): void {
-  if (scopeMemoryStore.getState().lastOrgId === orgId) return;
-  storedLastOrg.write(orgId);
-  scopeMemoryStore.setState({ lastOrgId: orgId });
+  if (storedLastOrg.read() !== orgId) storedLastOrg.write(orgId);
+  if (scopeMemoryStore.getState().lastOrgId !== orgId)
+    scopeMemoryStore.setState({ lastOrgId: orgId });
 }
 
 /** Remembers the Studio scope an address opened; a single space is also the last space. */
 export function rememberStudioScope(userId: string, orgId: string, space: StudioSpace): void {
   const key = rememberedScopeKey(userId, orgId);
-  const state = scopeMemoryStore.getState();
-  if (state.lastScope[key] !== space) {
-    scopeMemoryStore.setState({ lastScope: writeEntry(storedLastScope, key, space) });
-  }
-  if (space !== ALL_SPACES && state.lastSpace[key] !== space) {
-    scopeMemoryStore.setState({ lastSpace: writeEntry(storedLastSpace, key, space) });
-  }
+  rememberEntry(storedLastScope, "lastScope", key, space);
+  if (space !== ALL_SPACES) rememberEntry(storedLastSpace, "lastSpace", key, space);
 }
 
 /** The remembered Studio scope, `null` when none was remembered or it is malformed. */

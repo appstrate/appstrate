@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { CalendarPlus, PackageMinus, PackagePlus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
+import { libraryRow, useCatalogueLibrary, useSetPackageActive } from "../../hooks/use-library";
+import { activationGate, runsIn } from "../../lib/catalogue-gates";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
 import { useDeleteAgentRuns, useRunLauncher } from "../../hooks/use-mutations";
@@ -23,6 +25,7 @@ import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
+import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
@@ -44,10 +47,11 @@ const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
 /**
  * The agent Studio page's Actions menu and the dialogs its deeds open: what the agent does in a
- * space (run with options, schedule, clear its runs or memory). What it IS — its versions, export,
- * fork, deletion — is acted on from its sheet. With a space selected every deed acts there; in
- * « Tous les espaces » in the page's space: run and schedule dialogs read and write there. The menu
- * is available once the agent detail has loaded.
+ * space (run with options, schedule, activate or deactivate, clear its runs or memory; spec §6.2).
+ * What it IS — its versions, export, fork, deletion — is acted on from its sheet. With a space
+ * selected every deed acts there; in « Tous les espaces » in the page's space: run and schedule
+ * dialogs read and write there; « Activer » / « Désactiver » act in the space the page reads the
+ * agent in, whose placement they switch. The menu is available once the agent detail has loaded.
  */
 export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
@@ -68,6 +72,32 @@ export function useAgentActions(packageId: string) {
   // The space « Lancer avec options » acts in: its dialog reads there and its launch names it.
   const workingSpaceId = useCurrentSpaceId();
   const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
+
+  // « Activer » / « Désactiver » switch the placement of the space the page reads the agent in, as
+  // the served verdict there allows (`activation`, `agents:configure` or owning the space).
+  // Activating may ask « Accès » first (`usePackageActivationFlow`).
+  const activation = usePackageActivationFlow(packageId);
+  const { data: library } = useCatalogueLibrary();
+  const setActive = useSetPackageActive();
+  const row = libraryRow(library, packageId);
+  const mayDeactivate =
+    !!row &&
+    !!workingSpaceId &&
+    runsIn(row, workingSpaceId) &&
+    activationGate(row, workingSpaceId, false).allowed;
+
+  const activate: SpaceDeed = {
+    offered: activation.mayActivate,
+    disabled: activation.pending,
+    onSelect: () => activation.activate(),
+  };
+  const deactivate: SpaceDeed = {
+    offered: mayDeactivate,
+    disabled: setActive.isPending,
+    onSelect: () => {
+      if (workingSpaceId) setActive.mutate({ spaceId: workingSpaceId, packageId, active: false });
+    },
+  };
 
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
@@ -140,6 +170,8 @@ export function useAgentActions(packageId: string) {
       setRunOptionsOpen(true);
     }),
     addSchedule: schedule.deed,
+    activate,
+    deactivate,
     clearRuns,
     clearMemories,
   } satisfies Record<string, SpaceDeed>;
@@ -158,6 +190,20 @@ export function useAgentActions(packageId: string) {
       icon: CalendarPlus,
       label: t("schedule.titleNew"),
       ...deedEntry(deeds.addSchedule),
+    },
+    {
+      id: "activate",
+      group: "administration",
+      icon: PackagePlus,
+      label: t("detail.activate"),
+      ...deedEntry(deeds.activate),
+    },
+    {
+      id: "deactivate",
+      group: "administration",
+      icon: PackageMinus,
+      label: t("detail.deactivate"),
+      ...deedEntry(deeds.deactivate),
     },
     {
       id: "clear-runs",
@@ -190,6 +236,7 @@ export function useAgentActions(packageId: string) {
         />
       </ReadSpaceProvider>
       {schedule.dialog}
+      {activation.dialog}
       <RunLaunchRecovery
         launcher={launcher}
         packageId={packageId}

@@ -24,7 +24,6 @@ import {
   RailPanelBlocks,
   TextSkeleton,
 } from "../loading-skeletons";
-import { HistoricalVersionBadge } from "../package-detail/package-detail-bar";
 import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
 import { CATALOGUE_TYPE_LABEL_KEY } from "../../lib/catalogue-link";
 import { sheetTrail } from "../../lib/catalogue-trail";
@@ -103,6 +102,17 @@ export function SheetHeader({
       actions={actions}
       tabs={tabs}
     />
+  );
+}
+
+/** The pill of a sheet reading a published version: which one, and that it is read-only. */
+function HistoricalVersionBadge({ version }: { version?: string | null }) {
+  const { t } = useTranslation("agents");
+  return (
+    <Badge variant="secondary" className="shrink-0">
+      {version && <span className="font-mono">v{version} · </span>}
+      {t("version.readOnly")}
+    </Badge>
   );
 }
 

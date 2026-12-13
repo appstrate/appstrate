@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
 import {
   accountPath,
+  isSpaceId,
   notificationRest,
   packageRest,
   runRest,
@@ -35,6 +36,9 @@ interface NotificationRow {
 /**
  * One row per kind — the notification's page reads it too. Notifications follow
  * the session's ceiling, not the space's reads, so each target is asked of `canReach`.
+ * `scope` is the page's Work scope: a run stays in it, under « Tous les espaces » included (spec
+ * §5.1); a package page is a space's (its connections, its tools), so it opens in the
+ * notification's own space.
  */
 export function notificationRow(
   notification: NotificationItem,
@@ -46,6 +50,9 @@ export function notificationRow(
   // The caller's own connections, in every organization, where a dead one is reconnected.
   const reconnectPath = accountPath("connections");
   const date = formatDateField(notification.createdAt);
+  const ownScope: StudioScope = isSpaceId(notification.spaceId)
+    ? { org: scope.org, space: notification.spaceId }
+    : scope;
   if (notification.type === "credential_needs_reconnection") {
     // The owner's own connections: where a dead connection is reconnected.
     const dead = notification.payload;
@@ -80,7 +87,7 @@ export function notificationRow(
     // The integration's Connexions tab holds the connect dialog: it opens on the requested set.
     const asked = notification.payload;
     const href = asked
-      ? `${studioPath(scope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
+      ? `${studioPath(ownScope, packageRest("integration", asked.packageId))}?${connectRequestParams("", asked.auth_key, asked.request_id).toString()}#connections`
       : null;
     return {
       title: t("notifications.connectionRequested", {
@@ -101,7 +108,7 @@ export function notificationRow(
     const review = notification.payload;
     const href = review
       ? integrationConfigurationHref(
-          studioPath(scope, packageRest("integration", review.packageId)),
+          studioPath(ownScope, packageRest("integration", review.packageId)),
           "tools",
         )
       : null;
@@ -154,9 +161,10 @@ export function notificationRow(
 }
 
 /**
- * Where a row leads, in the notification's own space: a failed run opens its run, every other
- * kind its own page; either reads it. A page of another space is retargeted to it
- * (`linkedSpacePath`), a resource page stays under « Tous les espaces ».
+ * Where a row leads: a failed run opens its run, every other kind its own page; either reads it.
+ * Built in the page's Work scope `scope`: under « Tous les espaces » it stays there, naming no
+ * space (spec §5.1); in another space than the notification's, it is retargeted to that space
+ * (`linkedSpacePath`).
  */
 export function notificationHref(
   notification: NotificationItem,

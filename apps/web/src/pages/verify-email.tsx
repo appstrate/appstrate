@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation, Trans } from "react-i18next";
 import { Mail, AlertCircle, LogOut } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -11,7 +11,7 @@ import { useAuth } from "../hooks/use-auth";
 
 export function VerifyEmailPage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("verifyEmail.title") }]);
+  useBreadcrumb([{ label: t("verifyEmail.title") }]);
   const { user, resendVerificationEmail, logout } = useAuth();
   const location = useLocation();
   const [searchParams] = useSearchParams();

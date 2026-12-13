@@ -19,7 +19,7 @@ import { useTranslation } from "react-i18next";
 import type { ChatTransport } from "@appstrate/module-chat/ui";
 import { useActiveSession, useSessions } from "@appstrate/module-chat/unread";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { ShellTrailContent } from "@/components/shell-breadcrumb";
 import { useChatPath } from "@/hooks/use-scope";
 import { chatTrailEntries } from "./chat-crumb-title";
@@ -48,7 +48,7 @@ export function ChatTitleCrumb({
 
   const chat = t("common:products.chat");
   const chatPath = useChatPath();
-  usePageBreadcrumb(chatTrailEntries(chat, title, loading, chatPath()));
+  useBreadcrumb(chatTrailEntries(chat, title, loading, chatPath()));
 
   if (title === null && loading) {
     return (

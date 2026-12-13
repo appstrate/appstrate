@@ -4,7 +4,7 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { FieldError } from "@appstrate/ui/components/field";
@@ -51,7 +51,7 @@ function inviteErrorKey(code: string | null, fallback: string): string {
  */
 export function InviteAcceptPage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("invite.title") }]);
+  useBreadcrumb([{ label: t("invite.title") }]);
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
   const { user, logout } = useAuth();

@@ -102,9 +102,11 @@ export function usePackageActions({
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents, its index opened there.
   const useInAgent = useSpaceAction({ permission: "agents:write" }, detail?.space_ids);
-  // An agent with runs in flight in any space is not deleted.
+  // An agent with runs in flight in any space is not deleted; while their count is read the
+  // deletion waits, saying nothing it does not know yet.
   const inFlight = useAgentRunsInFlightAcross(packageId, { enabled: type === "agent" });
   const runsHold = type === "agent" && !inFlight.isError && inFlight.total !== 0;
+  const runsInFlight = runsHold && inFlight.total !== undefined;
   // Counted over every space of the organization: the server refuses the deletion (409 `in_use`)
   // while another package declares it, whatever the reader sees.
   const usedBy = row?.used_by_agents ?? 0;
@@ -182,7 +184,7 @@ export function usePackageActions({
       reason:
         usedBy > 0
           ? t("packages.deleteInUse", { ns: "settings", count: usedBy })
-          : runsHold
+          : runsInFlight
             ? t("apiError.agent_in_use", { ns: "common" })
             : undefined,
       hidden: !showDelete,

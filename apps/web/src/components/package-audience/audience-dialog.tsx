@@ -23,8 +23,6 @@ import { packageOwner } from "../../lib/package-owner";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
-import { grantsRoute } from "../../lib/route-access";
-import { isSpaceEnterable } from "../../lib/space-lists";
 import {
   audiencePlan,
   homeOnlyUnticks,
@@ -34,6 +32,7 @@ import {
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { AudienceOwner, AudienceSkeleton } from "./audience-owner";
+import { ownerMembersReachable } from "./owner-members";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
 import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
 
@@ -199,16 +198,7 @@ export function PackageAudienceDialog({
     setMoved(false);
   };
 
-  // The members page of the owner space, linked to by address: opening it enters that space.
-  const membersReachable =
-    !!homeId &&
-    !!homeListed &&
-    isSpaceEnterable(homeListed) &&
-    grantsRoute(
-      "/o/:org/settings/members",
-      (permission) => homeListed.permissions.includes(permission),
-      homeListed.shows_studio,
-    );
+  const membersReachable = ownerMembersReachable(homeListed);
 
   return (
     <>

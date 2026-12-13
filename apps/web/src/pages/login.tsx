@@ -5,11 +5,11 @@
 import { useTranslation } from "react-i18next";
 import { LoginForm } from "../components/login-form";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 
 export function LoginPage() {
   const { t } = useTranslation("settings");
-  usePageBreadcrumb([{ label: t("login.title") }]);
+  useBreadcrumb([{ label: t("login.title") }]);
   return (
     <>
       <ShellPageHeading title={t("login.title")} />

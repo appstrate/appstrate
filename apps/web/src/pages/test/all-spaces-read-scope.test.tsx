@@ -135,9 +135,9 @@ describe("a run's page under « Tous les espaces »", () => {
     expect(memory.length).toBeGreaterThan(0);
     await fetchOf(memory[0]!);
 
-    const spaces = (get.mock.calls as [string, { headers?: Record<string, string> }][]).map(
-      ([path, init]) => [path, init.headers?.["X-Space-Id"]],
-    );
+    const spaces = (
+      get.mock.calls as [string, { params?: { header?: Record<string, string | undefined> } }][]
+    ).map(([path, init]) => [path, init.params?.header?.["X-Space-Id"]]);
     expect(spaces).toEqual([
       ["/api/runs/{id}/logs", "spc_b"],
       ["/api/runs/{id}", "spc_b"],

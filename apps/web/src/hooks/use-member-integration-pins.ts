@@ -11,7 +11,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { client } from "../api/client";
 import { warnSchedulesDisabled } from "./use-schedules";
 import { useCurrentSpaceId } from "./use-scope";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 const MEMBER_PIN_PATH =
   "/api/me/integration-pins/{agentPackageId}/integrations/{integrationPackageId}";
@@ -35,8 +35,8 @@ export function useUpsertMemberIntegrationPin() {
             agentPackageId: input.agentPackageId,
             integrationPackageId: input.integrationId,
           },
+          header: scopeHeader({ spaceId }),
         },
-        ...spaceHeader(spaceId),
         body: { connection_ids: input.connectionIds },
       });
       return data;
@@ -62,8 +62,8 @@ export function useDeleteMemberIntegrationPin() {
             agentPackageId: input.agentPackageId,
             integrationPackageId: input.integrationId,
           },
+          header: scopeHeader({ spaceId }),
         },
-        ...spaceHeader(spaceId),
       });
       return data!;
     },

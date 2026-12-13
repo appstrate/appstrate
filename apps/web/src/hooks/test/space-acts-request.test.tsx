@@ -11,12 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
+import { libraryItem } from "../../test/library-item.ts";
 
 // `window.location` is where the request scope reads the address: « Tous les espaces ».
 const PAGE = "/o/acme/s/all/dashboard";
 installSpaStorage({ location: { pathname: PAGE } });
 
-const { client } = await import("../../api/client.ts");
+const { $api, client } = await import("../../api/client.ts");
 const { packageRest, runRest, studioPath } = await import("../../lib/addresses.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { learnOrgSlugs } = await import("../../lib/request-scope.ts");
@@ -34,9 +35,10 @@ const { useRowSpaceGrants } = await import("../use-permissions.ts");
 const { useSetAgentProxy } = await import("../use-proxies.ts");
 const { useSetAgentRunSize } = await import("../use-run-size.ts");
 const { useSetAgentModel } = await import("../use-models.ts");
-const { useCreateApiKey } = await import("../use-api-keys.ts");
 const { useUpsertMemberIntegrationPin } = await import("../use-member-integration-pins.ts");
-const { useUpdateWebhook } = await import("../../modules/webhooks/hooks/use-webhooks.ts");
+const { useCancelConnectionRequest, useCreateConnectionRequest, useDeclineConnectionRequest } =
+  await import("../use-connection-requests.ts");
+const { useUpdateIntegrationSettings } = await import("../use-integrations.ts");
 
 const PACKAGE_ID = "@acme/reporter";
 
@@ -85,6 +87,11 @@ function capture<T>(useHook: () => T): { current: T | undefined; Probe: () => nu
   return box;
 }
 
+/** The space a typed-client request names: its `params.header` (the one channel a call site uses). */
+const spaceOf = (init: unknown) =>
+  (init as { params?: { header?: Record<string, string | undefined> } } | undefined)?.params
+    ?.header?.["X-Space-Id"];
+
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 50 && !done(); i++) await Bun.sleep(1);
 };
@@ -116,9 +123,9 @@ describe("entering a space to act there", () => {
     await until(() => entered !== "not run");
 
     expect(get.mock.calls).toHaveLength(1);
-    const [path, init] = get.mock.calls[0] as [string, { headers?: Record<string, string> }];
+    const [path, init] = get.mock.calls[0] as [string, unknown];
     expect(path).toBe("/api/packages/agents/{scope}/{name}");
-    expect(init.headers?.["X-Space-Id"]).toBe("spc_c");
+    expect(spaceOf(init)).toBe("spc_c");
     expect(actedIn as string | null).toBe("spc_c");
     expect((entered as { id?: string } | undefined)?.id).toBe(PACKAGE_ID);
   });
@@ -147,17 +154,12 @@ describe("the deletions name their space", () => {
   });
   afterEach(() => del.mockRestore());
 
-  const spaceOf = (call: unknown[]) => {
-    const init = call[1] as { headers?: Record<string, string> };
-    return init.headers?.["X-Space-Id"];
-  };
-
   it("« Supprimer les runs » in the chosen space", async () => {
     const hook = capture(() => useDeleteAgentRuns(PACKAGE_ID));
     renderInMode(<hook.Probe />);
     await hook.current!.mutateAsync("spc_c");
     expect(del.mock.calls[0]![0]).toBe("/api/agents/{scope}/{name}/runs");
-    expect(spaceOf(del.mock.calls[0])).toBe("spc_c");
+    expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_c");
   });
 
   it("« Supprimer les mémoires » in the chosen space", async () => {
@@ -165,7 +167,7 @@ describe("the deletions name their space", () => {
     renderInMode(<hook.Probe />);
     await hook.current!.mutateAsync("spc_b");
     expect(del.mock.calls[0]![0]).toBe("/api/agents/{scope}/{name}/persistence");
-    expect(spaceOf(del.mock.calls[0])).toBe("spc_b");
+    expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_b");
   });
 
   it("one memory row in its own space, of either kind", async () => {
@@ -173,10 +175,40 @@ describe("the deletions name their space", () => {
     renderInMode(<hook.Probe />);
     await hook.current!.mutateAsync({ kind: "pinned", id: 3, spaceId: "spc_b" });
     await hook.current!.mutateAsync({ kind: "archive", id: 4, spaceId: "spc_c" });
-    expect((del.mock.calls as unknown[][]).map((call) => [call[0], spaceOf(call)])).toEqual([
+    expect((del.mock.calls as unknown[][]).map((call) => [call[0], spaceOf(call[1])])).toEqual([
       ["/api/agents/{scope}/{name}/persistence/pinned/{id}", "spc_b"],
       ["/api/agents/{scope}/{name}/persistence/memories/{id}", "spc_c"],
     ]);
+  });
+});
+
+describe("deleting a package", () => {
+  it("names the package's home, whatever space the page reads in", async () => {
+    const del = spyOn(client, "DELETE").mockResolvedValue({});
+    stubs.push(del);
+    const hook = capture(() => useDeletePackage("skill"));
+    // At home in Coffre, shared to Studio: the page reads in Studio, the deletion acts from home.
+    const row = libraryItem({
+      home_space_id: "spc_c",
+      placements: [
+        { space_id: "spc_b", via: "shared", state: "active", shared_by: null },
+        { space_id: "spc_c", via: "home", state: "active", shared_by: null },
+      ],
+    });
+    learnOrgSlugs([{ id: "org_1", slug: "acme" }]);
+    const qc = memberSpaceClient(SPACES);
+    qc.setQueryData(
+      $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+        .queryKey,
+      { object: "library", spaces: [], packages: { agent: [], skill: [row], integration: [] } },
+    );
+    renderInSpace(<hook.Probe />, {
+      spanning: true,
+      queryClient: qc,
+      pageSpace: { pathname: PAGE, spaceId: "spc_b" },
+    });
+    await hook.current!.mutateAsync(row.id);
+    expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_c");
   });
 });
 
@@ -190,6 +222,9 @@ describe("a memory row's delete", () => {
 });
 
 describe("the spanning reads of an agent", () => {
+  /** A space route's request naming no space: the address's, filled by the middleware. */
+  const NO_SPACE = { "X-Org-Id": undefined, "X-Space-Id": undefined };
+
   let get: ReturnType<typeof spyOn>;
   beforeEach(() => {
     get = spyOn(client, "GET").mockResolvedValue({ data: { object: "list", data: [] } });
@@ -211,7 +246,13 @@ describe("the spanning reads of an agent", () => {
       ],
       [
         "/api/agents/{scope}/{name}/persistence",
-        { params: { path: { scope: "@acme", name: "reporter" }, query: { kind: "pinned" } } },
+        {
+          params: {
+            path: { scope: "@acme", name: "reporter" },
+            query: { kind: "pinned" },
+            header: NO_SPACE,
+          },
+        },
       ],
     ]);
   });
@@ -224,7 +265,7 @@ describe("the spanning reads of an agent", () => {
         "/api/orgs/{orgId}/schedules",
         { params: { path: { orgId: "org_1" }, query: { packageId: PACKAGE_ID } } },
       ],
-      ["/api/schedules", { params: { query: { packageId: PACKAGE_ID } } }],
+      ["/api/schedules", { params: { query: { packageId: PACKAGE_ID }, header: NO_SPACE } }],
     ]);
   });
 });
@@ -314,9 +355,7 @@ describe("resources opened from a spanning list", () => {
       "/api/packages/import-bundle",
       "/api/packages/import-github",
     ]);
-    for (const [, init] of calls) {
-      expect(init).toMatchObject({ headers: { "X-Space-Id": "spc_b" } });
-    }
+    for (const [, init] of calls) expect(spaceOf(init)).toBe("spc_b");
   });
 });
 
@@ -327,8 +366,7 @@ describe("the writes of a page reading one space name it", () => {
     for (const method of ["POST", "PUT", "PATCH", "DELETE"] as const) {
       stubs.push(
         spyOn(client, method).mockImplementation((async (path: string, init?: unknown) => {
-          const headers = (init as { headers?: Record<string, string> } | undefined)?.headers;
-          sent.push({ method, path, space: headers?.["X-Space-Id"] });
+          sent.push({ method, path, space: spaceOf(init) });
           return { data: { schedules_disabled_count: 0 } };
         }) as never),
       );
@@ -340,9 +378,11 @@ describe("the writes of a page reading one space name it", () => {
       proxy: useSetAgentProxy(PACKAGE_ID),
       runSize: useSetAgentRunSize(PACKAGE_ID),
       model: useSetAgentModel(PACKAGE_ID),
-      apiKey: useCreateApiKey(),
       pin: useUpsertMemberIntegrationPin(),
-      webhook: useUpdateWebhook(),
+      settings: useUpdateIntegrationSettings(),
+      request: useCreateConnectionRequest(),
+      cancel: useCancelConnectionRequest(),
+      decline: useDeclineConnectionRequest(),
     }));
     // « Tous les espaces », on the page of a resource read in Atelier.
     renderInMode(<hooks.Probe />);
@@ -350,13 +390,25 @@ describe("the writes of a page reading one space name it", () => {
     await h.proxy.mutateAsync(null);
     await h.runSize.mutateAsync(null);
     await h.model.mutateAsync(null);
-    await h.apiKey.mutateAsync({ body: { name: "k", scopes: [] } });
     await h.pin.mutateAsync({
       agentPackageId: PACKAGE_ID,
       integrationId: "@acme/i",
       connectionIds: [],
     });
-    await h.webhook.mutateAsync({ params: { path: { id: "wh_1" } }, body: {} });
-    expect(sent.map((call) => call.space)).toEqual(Array(6).fill("spc_a"));
+    await h.settings.mutateAsync({
+      params: { path: { packageId: "@acme/i" } },
+      body: { block_user_connections: true },
+    });
+    await h.request.mutateAsync({
+      body: {
+        integration_package_id: "@acme/i",
+        auth_key: "oauth",
+        scope_set_id: "ss_1",
+        recipient_user_ids: [],
+      },
+    });
+    await h.cancel.mutateAsync({ params: { path: { id: "cr_1" } } });
+    await h.decline.mutateAsync({ params: { path: { id: "cr_1" } } });
+    expect(sent.map((call) => call.space)).toEqual(Array(8).fill("spc_a"));
   });
 });

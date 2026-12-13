@@ -460,7 +460,7 @@ export function OrgCatalogue({
           ...(discovering ? [] : [stateFilter]),
           ...(active === "integration" ? [sourceFilter] : []),
         ]}
-        // A package this space has not activated cannot be run from here.
+        // The catalogue names no space to run in: a run starts from the sheet's « Lancer dans… ».
         cardRun={false}
         cardPlaceholder={<PackageCardSkeleton meta="line" keywords={false} action />}
         columns={[

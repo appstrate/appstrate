@@ -6,8 +6,6 @@ import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { invalidatePaths } from "../lib/query-keys";
 import { useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
-import { useCurrentSpaceId } from "./use-scope";
-import { mutationInSpace } from "../lib/scoping-headers";
 
 /** Wire shape from the OpenAPI spec (components.schemas.EndUserObject). */
 export type EndUserInfo = components["schemas"]["EndUserObject"];
@@ -72,7 +70,10 @@ export function useEndUser(endUserId: string) {
   );
 }
 
-/** List and detail are different path strings: invalidate both after a write. */
+/**
+ * List and detail are different path strings: invalidate both after a write. The page is one
+ * space's (`/s/:space/settings/end-users`): its writes take the address's space.
+ */
 function useInvalidateEndUsers() {
   const qc = useQueryClient();
   return () => invalidatePaths(qc, ["/api/end-users", "/api/end-users/{id}"]);
@@ -80,30 +81,27 @@ function useInvalidateEndUsers() {
 
 export function useCreateEndUser() {
   const invalidate = useInvalidateEndUsers();
-  const mutation = $api.useMutation("post", "/api/end-users", {
+  return $api.useMutation("post", "/api/end-users", {
     meta: { errorHandledByCaller: true },
     onSuccess: () => {
       void invalidate();
     },
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useUpdateEndUser() {
   const invalidate = useInvalidateEndUsers();
-  const mutation = $api.useMutation("patch", "/api/end-users/{id}", {
+  return $api.useMutation("patch", "/api/end-users/{id}", {
     meta: { errorHandledByCaller: true },
     onSuccess: invalidate,
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useDeleteEndUser() {
   const invalidate = useInvalidateEndUsers();
-  const mutation = $api.useMutation("delete", "/api/end-users/{id}", {
+  return $api.useMutation("delete", "/api/end-users/{id}", {
     onSuccess: () => {
       void invalidate();
     },
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }

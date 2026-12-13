@@ -15,7 +15,7 @@ import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import type { ReachAccess } from "../lib/reach-axes";
 import { libraryReadSpaceId } from "../lib/page-space";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useSpaces } from "./use-spaces";
 import {
   activationGate,
@@ -288,16 +288,19 @@ export function usePackageActivation(
 /**
  * The space a write about the package as a whole names (`X-Space-Id`: every `/api/packages/…`
  * route requires one, though the server judges the act in the package's home): the space its
- * library row reads it in, home first (`libraryReadSpaceId`). The Organization shell's address
- * names none, and this does not depend on the page the act starts from.
+ * library row reads it in, home first (`libraryReadSpaceId`), from `row` when the caller holds a
+ * fresher one than the organization library. The Organization shell's address names none, and
+ * this does not depend on the page the act starts from. Its access, its shares, its home, its
+ * deletion.
  */
-function usePackageActSpaceOf(): (packageId: string) => string | null {
+export function usePackageActSpaceOf(): (
+  packageId: string,
+  row?: LibraryPackageItem,
+) => string | null {
   const { data: library } = useCatalogueLibrary();
   const { data: listed } = useSpaces();
-  return (packageId) => {
-    const row = libraryRow(library, packageId);
-    return row && listed ? libraryReadSpaceId(row, listed, null) : null;
-  };
+  return (packageId, row = libraryRow(library, packageId)) =>
+    row && listed ? libraryReadSpaceId(row, listed, null) : null;
 }
 
 /**
@@ -311,8 +314,7 @@ export async function setPackageAccess(
   spaceId: string | null,
 ) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
-    params: { path: splitPackageRef(packageId) },
-    ...spaceHeader(spaceId),
+    params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
     body: {
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,

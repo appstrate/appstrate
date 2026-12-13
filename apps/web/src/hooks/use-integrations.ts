@@ -24,7 +24,7 @@ import type {
 } from "@appstrate/shared-types";
 import { $api, client, type paths } from "../api/client";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
-import { mutationInSpace, scopeHeader, spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
@@ -65,8 +65,7 @@ export type IntegrationClient = NonNullable<
 >[number];
 import { useOrgOnlyScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
 import { usePermissions, useRowSpaceGrants } from "./use-permissions";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { invalidateSchedules, warnSchedulesDisabled } from "./use-schedules";
 
 // The detail READ shape is NOT re-exported from shared-types: consumers use IntegrationDetailWire.
@@ -283,7 +282,7 @@ export function useIntegrationDetailsIn(
       ...$api.queryOptions("get", "/api/integrations/{packageId}", {
         params: {
           path: { packageId: packageId ?? "" },
-          header: scopeHeader(orgId, spaceId),
+          header: scopeHeader({ orgId, spaceId }),
         },
       }),
       enabled: !!orgId && !!packageId,
@@ -364,7 +363,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
     ]);
   const org = level === "organization";
   // A space's policy is written in the page's space.
-  const inSpace = spaceHeader(useCurrentSpaceId());
+  const header = scopeHeader({ spaceId: useCurrentSpaceId() });
   const space = { packageId };
   const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
   const approve = useMutation({
@@ -377,8 +376,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
         });
       } else {
         await client.POST("/api/integrations/{packageId}/tool-policy/approvals", {
-          params: { path: space },
-          ...inSpace,
+          params: { path: space, header },
           body,
         });
       }
@@ -394,8 +392,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
         );
       } else {
         await client.DELETE("/api/integrations/{packageId}/tool-policy/approvals/{toolName}", {
-          params: { path: { ...space, toolName } },
-          ...inSpace,
+          params: { path: { ...space, toolName }, header },
         });
       }
     },
@@ -411,8 +408,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
         });
       } else {
         await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
-          params: { path: space },
-          ...inSpace,
+          params: { path: space, header },
           body,
         });
       }
@@ -427,8 +423,7 @@ export function useIntegrationToolPolicyActions(packageId: string, level: ToolPo
         });
       } else {
         await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
-          params: { path: { ...space, toolName } },
-          ...inSpace,
+          params: { path: { ...space, toolName }, header },
         });
       }
     },
@@ -469,8 +464,7 @@ export function useToolSnapshotRefresh(packageId: string) {
   // In the page's space: under « Tous les espaces », the one the integration's page reads in.
   const spaceId = useCurrentSpaceId();
   const request = (connectionId?: string) => ({
-    params: { path: { packageId } },
-    ...spaceHeader(spaceId),
+    params: { path: { packageId }, header: scopeHeader({ spaceId }) },
     body: connectionChoiceBody(connectionId),
   });
   return {
@@ -734,7 +728,7 @@ export function useCreateIntegrationOAuthClient() {
     mutationFn: async (vars: { params: AuthPath; body: CreateOAuthClientBody }) => {
       const { data } = await client.POST(
         "/api/integrations/{packageId}/auths/{authKey}/oauth-clients",
-        { ...vars, ...spaceHeader(spaceId) },
+        { ...vars, params: { ...vars.params, header: scopeHeader({ spaceId }) } },
       );
       return data;
     },
@@ -751,7 +745,7 @@ export function useUpdateIntegrationOAuthClient() {
     mutationFn: async (vars: { params: ClientPath; body: UpdateOAuthClientBody }) => {
       const { data } = await client.PATCH(
         "/api/integrations/{packageId}/oauth-clients/{clientId}",
-        { ...vars, ...spaceHeader(spaceId) },
+        { ...vars, params: { ...vars.params, header: scopeHeader({ spaceId }) } },
       );
       return data;
     },
@@ -772,7 +766,7 @@ export function useSetIntegrationOAuthClientAccess() {
     mutationFn: async ({ params, body }: { params: ClientPath; body: ReachAccess }) => {
       const { data } = await client.PUT(
         "/api/integrations/{packageId}/oauth-clients/{clientId}/access",
-        { params, body, ...spaceHeader(spaceId) },
+        { params: { ...params, header: scopeHeader({ spaceId }) }, body },
       );
       return data;
     },
@@ -788,7 +782,7 @@ export function useSetSpaceDefaultIntegrationClient() {
     mutationFn: async (vars: { params: AuthPath; body: SetSpaceDefaultClientBody }) => {
       const { data } = await client.PUT(
         "/api/integrations/{packageId}/auths/{authKey}/default-client",
-        { ...vars, ...spaceHeader(spaceId) },
+        { ...vars, params: { ...vars.params, header: scopeHeader({ spaceId }) } },
       );
       return data;
     },
@@ -818,8 +812,7 @@ export function useDeleteIntegrationOAuthClient() {
   return useMutation({
     mutationFn: async (vars: { params: ClientPath }) => {
       await client.DELETE("/api/integrations/{packageId}/oauth-clients/{clientId}", {
-        ...vars,
-        ...spaceHeader(spaceId),
+        params: { ...vars.params, header: scopeHeader({ spaceId }) },
       });
     },
     onSuccess: connectionsChanged,
@@ -864,16 +857,32 @@ export function useAgentsConsumingIntegration(packageId: string | undefined, spa
   );
 }
 
+type IntegrationSettingsBody =
+  paths["/api/integrations/{packageId}/settings"]["patch"]["requestBody"]["content"]["application/json"];
+
 /** Writes the page's space's settings of an integration. */
 export function useUpdateIntegrationSettings() {
   const qc = useQueryClient();
-  const mutation = $api.useMutation("patch", "/api/integrations/{packageId}/settings", {
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
+    mutationFn: async ({
+      params,
+      body,
+    }: {
+      params: { path: { packageId: string } };
+      body: IntegrationSettingsBody;
+    }) => {
+      const { data } = await client.PATCH("/api/integrations/{packageId}/settings", {
+        params: { ...params, header: scopeHeader({ spaceId }) },
+        body,
+      });
+      return data;
+    },
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/integrations/{packageId}"]);
       void invalidateOrgPackageSettings(qc);
     },
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 /** Writes an agent's admin pin of `packageId` at `level`: the working space's, or the organization's. */
@@ -896,8 +905,7 @@ export function useUpsertAdminPin(packageId: string, level: SettingLevel) {
       // Admin pins top the resolver cascade: every readiness verdict moves with them.
       if (level === "space") {
         await client.PUT("/api/integrations/{packageId}/pins/{agentPackageId}", {
-          params: { path: { packageId, agentPackageId } },
-          ...spaceHeader(spaceId),
+          params: { path: { packageId, agentPackageId }, header: scopeHeader({ spaceId }) },
           body,
         });
         return invalidateIntegrationQueries(qc);
@@ -925,8 +933,7 @@ export function useDeleteAdminPin(packageId: string, level: SettingLevel) {
     mutationFn: async (agentPackageId: string) => {
       if (level === "space") {
         const answer = await client.DELETE("/api/integrations/{packageId}/pins/{agentPackageId}", {
-          params: { path: { packageId, agentPackageId } },
-          ...spaceHeader(spaceId),
+          params: { path: { packageId, agentPackageId }, header: scopeHeader({ spaceId }) },
         });
         return settleGovernanceWrite(qc, answer.data!);
       }
@@ -974,7 +981,7 @@ export function useSaveIntegrationDefault(packageId: string, level: SettingLevel
     mutationFn: async (body: StoredDefault | null) => {
       if (level === "space") {
         const path = "/api/integrations/{packageId}/default";
-        const init = { params: { path: { packageId } }, ...spaceHeader(spaceId) };
+        const init = { params: { path: { packageId }, header: scopeHeader({ spaceId }) } };
         const answer = await (body
           ? client.PUT(path, { ...init, body })
           : client.DELETE(path, init));
@@ -1021,8 +1028,10 @@ export function useConnectionShare(
       if (packageId) {
         const path = "/api/integrations/{packageId}/connections/{connectionId}/shares/{spaceId}";
         const init = {
-          params: { path: { packageId, connectionId, spaceId } },
-          ...spaceHeader(door),
+          params: {
+            path: { packageId, connectionId, spaceId },
+            header: scopeHeader({ spaceId: door }),
+          },
         };
         await (op === "share" ? client.PUT(path, init) : client.DELETE(path, init));
       } else {
@@ -1047,7 +1056,7 @@ export function useConnectionAudience(
   door: { packageId?: string; orgId: string | null; spaceId: string | null },
   enabled: boolean,
 ) {
-  const header = scopeHeader(door.orgId, door.spaceId);
+  const header = scopeHeader(door);
   // The account's door names no organization in its route: the persona, when the page previews
   // the connection's organization, rides in its init (key) like on the account list.
   const persona = personaInit(door.orgId, useViewAsHeaderFor(door.orgId));
@@ -1080,9 +1089,8 @@ export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string)
     mutationFn: async ({ connectionId, body }: { connectionId: string; body: ReachAccess }) => {
       if (packageId) {
         await client.PUT("/api/integrations/{packageId}/connections/{connectionId}/access", {
-          params: { path: { packageId, connectionId } },
+          params: { path: { packageId, connectionId }, header: scopeHeader({ spaceId: door }) },
           body,
-          ...spaceHeader(door),
         });
       } else {
         await client.PUT("/api/me/connections/{connectionId}/access", {

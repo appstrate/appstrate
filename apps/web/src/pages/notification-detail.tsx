@@ -22,7 +22,7 @@ import { useMarkRead, useNotification } from "../hooks/use-notifications";
 import { useAgents } from "../hooks/use-packages";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { useCurrentOrgId, useStudioScope } from "../hooks/use-scope";
+import { useStudioScope } from "../hooks/use-scope";
 import { scopeHeader } from "../lib/scoping-headers";
 import { isQueryInFlight } from "../lib/query-state";
 
@@ -51,7 +51,6 @@ function NotificationDetailBody({ id }: { id: string }) {
   const { data: notification, error } = query;
   const { data: agents, isLoading: agentsLoading } = useAgents();
   const { mutate: markRead } = useMarkRead();
-  const orgId = useCurrentOrgId();
 
   // Opening the page reads the notification, once per notification shown unread.
   // Marked read in its own space, which under « Tous les espaces » the address does not name.
@@ -62,23 +61,16 @@ function NotificationDetailBody({ id }: { id: string }) {
     if (!notificationId || !unread) return;
     markRead({
       params: {
-        header: scopeHeader(orgId, notificationSpace),
+        header: scopeHeader({ spaceId: notificationSpace }),
         path: { id: notificationId },
       },
     });
-  }, [notificationId, notificationSpace, unread, markRead, orgId]);
+  }, [notificationId, notificationSpace, unread, markRead]);
 
   // The title waits for the agent names, like the bell's rows: it never shows the raw id first.
   if (isQueryInFlight(query) || agentsLoading || !scope) return <NotificationDetailSkeleton />;
   if (error || !notification) {
-    return (
-      <UnreadableDetail
-        kind="notification"
-        id={id}
-        error={error}
-        pending={<NotificationDetailSkeleton />}
-      />
-    );
+    return <UnreadableDetail kind="notification" id={id} error={error} />;
   }
 
   const agentNames = new Map(agents?.map((a) => [a.id, a.display_name ?? a.id]));

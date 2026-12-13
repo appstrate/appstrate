@@ -82,7 +82,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
     if (!keepsDrawerOpen(state)) setOpenMobile(false);
   }, [key, state, setOpenMobile]);
   // The catalogue is drawn only when its route admits the caller (`ROUTE_ACCESS`). It names no
-  // space, so « Tous les espaces » opens it as it is: its add menu picks the space per package.
+  // space, so « Tous les espaces » opens it as it is.
   const canReach = useCanReach();
   const ready = useReachReady();
   const orgPath = useOrgPath();

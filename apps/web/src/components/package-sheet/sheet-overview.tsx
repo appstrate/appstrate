@@ -12,6 +12,7 @@ import { Boxes, Clock, Hash, House, TextCursorInput, Wrench } from "lucide-react
 import type { PackageType } from "@appstrate/core/validation";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
+import { getOrderedKeys, type SchemaWrapper } from "@appstrate/core/form";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
 import { useStudioPath } from "../../hooks/use-scope";
 import { useSpaces } from "../../hooks/use-spaces";
@@ -27,18 +28,14 @@ import { PackageOverview } from "../package-detail/package-overview";
 import { getResourceEntries } from "../agent-editor/utils";
 import { PropertyRow } from "./property-row";
 
-/** The input fields an input wrapper (`{ schema, property_order }`) asks for, by their form title. */
+/** The input fields an input wrapper asks for, in form order (`getOrderedKeys`), by their title. */
 function inputNames(input: unknown): string[] {
-  const wrapper = input as
-    | {
-        schema?: { properties?: Record<string, { title?: string }> };
-        property_order?: string[];
-      }
-    | null
-    | undefined;
-  const properties = wrapper?.schema?.properties ?? {};
-  const order = wrapper?.property_order ?? Object.keys(properties);
-  return order.map((key) => properties[key]?.title ?? key);
+  const wrapper = input as Partial<SchemaWrapper> | null | undefined;
+  const schema = wrapper?.schema;
+  if (!schema?.properties) return [];
+  return getOrderedKeys(schema, wrapper?.property_order).map(
+    (key) => schema.properties[key]?.title ?? key,
+  );
 }
 
 /**

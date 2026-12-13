@@ -30,14 +30,16 @@ afterAll(() => {
   del.mockRestore();
 });
 
+/** The request's `params.header`, naming the space it acts from. */
+const SPACE_HOME = { "X-Org-Id": undefined, "X-Space-Id": "spc_home" };
+
 describe("setPackageAccess", () => {
   it("writes the whole access with one PUT …/access, naming its space, and answers the flat response", async () => {
     const access = { all_team_spaces: false, space_ids: ["spc_b"] };
     expect(await setPackageAccess("@acme/notes", access, "spc_home")).toEqual(answer);
     // Every `/api/packages/…` route requires a space: the Organization shell's address names none.
     expect(put).toHaveBeenCalledWith("/api/packages/{scope}/{name}/access", {
-      params: { path: { scope: "@acme", name: "notes" } },
-      headers: { "X-Space-Id": "spc_home" },
+      params: { path: { scope: "@acme", name: "notes" }, header: SPACE_HOME },
       body: access,
     });
   });
@@ -49,8 +51,7 @@ describe("the other writes about a package as a whole", () => {
   it("name the space they act from when moving the home", async () => {
     await movePackageHome("@acme/notes", "spc_new", false, "spc_home");
     expect(put).toHaveBeenLastCalledWith("/api/packages/{scope}/{name}/home", {
-      params: { path: { scope: "@acme", name: "notes" } },
-      headers: { "X-Space-Id": "spc_home" },
+      params: { path: { scope: "@acme", name: "notes" }, header: SPACE_HOME },
       body: { home_space_id: "spc_new", keep_in_previous_home: false },
     });
   });
@@ -58,8 +59,10 @@ describe("the other writes about a package as a whole", () => {
   it("name the space they act from when withdrawing a placement", async () => {
     await removePackageFromSpace("@acme/notes", "spc_b", "spc_home");
     expect(del).toHaveBeenLastCalledWith("/api/packages/{scope}/{name}/shares/{spaceId}", {
-      params: { path: { scope: "@acme", name: "notes", spaceId: "spc_b" } },
-      headers: { "X-Space-Id": "spc_home" },
+      params: {
+        path: { scope: "@acme", name: "notes", spaceId: "spc_b" },
+        header: SPACE_HOME,
+      },
     });
   });
 });

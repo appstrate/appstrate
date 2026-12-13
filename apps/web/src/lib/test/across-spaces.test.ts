@@ -3,7 +3,7 @@
 /** What lists spanning spaces share: the address a row of another space opens. */
 
 import { describe, expect, it } from "bun:test";
-import { detailElsewhere, linkedSpacePath, rowSpace } from "../across-spaces.ts";
+import { linkedSpacePath, nextReadSpace, rowSpace } from "../across-spaces.ts";
 
 describe("rowSpace", () => {
   it("opens a row listed in the current space there", () => {
@@ -61,27 +61,33 @@ describe("linkedSpacePath", () => {
     );
   });
 
+  it("leaves a link as it was for a row space the grammar refuses", () => {
+    expect(linkedSpacePath("/o/acme/s/spc_1/agents/@a/x", "all")).toBe(
+      "/o/acme/s/spc_1/agents/@a/x",
+    );
+  });
+
   it("leaves an address outside the Studio as it was", () => {
     expect(linkedSpacePath("/o/acme/settings/members", "spc_2")).toBe("/o/acme/settings/members");
   });
 });
 
-describe("detailElsewhere", () => {
-  const target = "/o/acme/s/spc_a/agents/@acme/a?section=connections#configuration";
+describe("nextReadSpace", () => {
   const placements = ["spc_b", "spc_c"];
   const open = () => true;
 
-  it("keeps the page, query and hash, opening the next enterable placement after the refusal", () => {
-    expect(detailElsewhere(placements, target, "spc_a", open)).toBe(
-      "/o/acme/s/spc_b/agents/@acme/a?section=connections#configuration",
-    );
-    const inC = "/o/acme/s/spc_c/agents/@acme/a?section=connections#configuration";
-    expect(detailElsewhere(placements, target, "spc_b", open)).toBe(inC);
-    expect(detailElsewhere(placements, target, "spc_a", (id) => id !== "spc_b")).toBe(inC);
+  it("names the next enterable placement after the refusal", () => {
+    expect(nextReadSpace(placements, "spc_a", open, null)).toBe("spc_b");
+    expect(nextReadSpace(placements, "spc_b", open, "spc_b")).toBe("spc_c");
+    expect(nextReadSpace(placements, "spc_a", (id) => id !== "spc_b", null)).toBe("spc_c");
   });
 
   it("stops after the last refusal, or without a current space", () => {
-    expect(detailElsewhere(placements, target, "spc_c", open)).toBeNull();
-    expect(detailElsewhere(placements, target, null, open)).toBeNull();
+    expect(nextReadSpace(placements, "spc_c", open, "spc_c")).toBeNull();
+    expect(nextReadSpace(placements, null, open, null)).toBeNull();
+  });
+
+  it("stops when the page already picked that space and its read space did not follow", () => {
+    expect(nextReadSpace(placements, "spc_a", open, "spc_b")).toBeNull();
   });
 });

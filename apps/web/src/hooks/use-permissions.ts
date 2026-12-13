@@ -5,7 +5,7 @@ import { useOrg } from "./use-org.ts";
 import { useSpaces } from "./use-spaces.ts";
 import type { SpaceGrant } from "../lib/package-permissions.ts";
 import { useAddress, useCurrentSpaceId } from "./use-scope.ts";
-import { grantsInRowSpace, isSpaceEnterable } from "../lib/space-lists.ts";
+import { grantsInRowSpace, permissionSetReady } from "../lib/space-lists.ts";
 import type { OrgRole } from "@appstrate/shared-types";
 import type { CorePermission } from "@appstrate/core/permissions";
 import { hasFullOrgAccess } from "../lib/org-role.ts";
@@ -57,15 +57,13 @@ export function usePermissions() {
   const can = useCallback((permission: GateablePermission) => granted.has(permission), [granted]);
 
   // `can` is `false` before the sets load, same as a denial: a gate that REFUSES on it must wait
-  // for `ready`, or a reload flashes "no access". A Work page reading in a space (the address's, a
-  // page's under « Tous les espaces ») waits for it unless none is enterable; « Tous les espaces »
-  // outside such a page, and the Organization and Account shells, read in none: the organization's
-  // grants decide once the listing is known. A package sheet reads in a space of its package, like
-  // a Work page.
-  const work = address.level === "work" || !!spaceId;
-  const enterableSpaceExists = spaces?.some(isSpaceEnterable) ?? false;
-  const ready =
-    !!currentOrg && (!work || (!spacesLoading && (!spaceId || !!space || !enterableSpaceExists)));
+  // for `ready` (`permissionSetReady`), or a reload flashes "no access". A package sheet reads in a
+  // space of its package, like a Work page.
+  const ready = permissionSetReady({
+    orgKnown: !!currentOrg,
+    readsInSpace: address.level === "work" || !!spaceId,
+    listingLoading: spacesLoading,
+  });
 
   return {
     can,

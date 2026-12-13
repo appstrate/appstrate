@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Navigate, useLocation } from "react-router-dom";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -10,7 +10,7 @@ import { AuthMessage } from "../components/auth-message";
 /** Where a magic-link email lands without the OIDC module: inert until the button is pressed. */
 export function MagicLinkConfirmPage() {
   const { t } = useTranslation(["settings"]);
-  usePageBreadcrumb([{ label: t("magicLink.confirmTitle") }]);
+  useBreadcrumb([{ label: t("magicLink.confirmTitle") }]);
   const { search } = useLocation();
 
   if (!new URLSearchParams(search).get("token")) return <Navigate to="/magic-link" replace />;

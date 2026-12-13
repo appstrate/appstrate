@@ -15,7 +15,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { render } = await import("../../test/render.tsx");
+// The panel links to the agent's integrations: rendered at an address naming the organization.
+const { renderInOrganization: render } = await import("../../test/render.tsx");
 const { $api } = await import("../../api/client.ts");
 const { RunOverridesPanel } = await import("../run-overrides-panel.tsx");
 

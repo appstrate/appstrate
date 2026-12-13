@@ -315,8 +315,8 @@ function AddSpaceMemberModal({
   excludedUserIds: Set<string>;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const canManageInvitations = useCanReach()("/o/:org/settings/members");
   const orgPath = useOrgPath();
+  const canManageInvitations = useCanReach()(orgPath("settings/members"));
   const {
     options: roleOptions,
     roles,

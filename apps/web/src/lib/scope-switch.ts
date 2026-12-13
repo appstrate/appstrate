@@ -14,6 +14,7 @@ import {
   chatRest,
   readAddress,
   studioPath,
+  withSpaceSegment,
   type StudioSpace,
 } from "./addresses";
 import { SPACE_PARAM } from "./space-filter";
@@ -86,5 +87,5 @@ export function spaceSwitchTarget(
   const query = new URLSearchParams(from.search);
   if (next !== ALL_SPACES) query.delete(SPACE_PARAM);
   const search = query.toString();
-  return `/o/${address.org}/s/${next}/${address.rest}${search ? `?${search}` : ""}${from.hash}`;
+  return withSpaceSegment(address, next, `${search ? `?${search}` : ""}${from.hash}`);
 }

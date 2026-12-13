@@ -26,7 +26,9 @@ import {
   type StudioSpace,
 } from "../lib/addresses";
 import { orgSlugStore } from "../lib/request-scope";
+import { rememberedStudioScope } from "../lib/space-lists";
 import { useReadSpace } from "./read-space-context";
+import { useSpaces } from "./use-spaces";
 import { authStore } from "../stores/auth-store";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 
@@ -78,8 +80,9 @@ export function useCurrentSpaceId(): string | null {
 
 /**
  * The Work scope links of this page build on: the address's in the Work shell; elsewhere in the
- * organization (the Organization shell) the reader's last Work scope there, `all` by default.
- * `null` outside an organization.
+ * organization (the Organization shell) the reader's last Work scope there while the scope gate
+ * would still open it (`rememberedStudioScope`), « Tous les espaces » otherwise. `null` outside an
+ * organization.
  */
 export function useStudioScope(): StudioScope | null {
   const address = useAddress();
@@ -88,27 +91,37 @@ export function useStudioScope(): StudioScope | null {
   const last = useStore(scopeMemoryStore, (s) =>
     userId && orgId ? lastScopeOf(s, userId, orgId) : null,
   );
+  const { data: spaces, isError } = useSpaces();
   if (address.level === "work") return { org: address.org, space: address.space };
   if (!("org" in address)) return null;
-  return { org: address.org, space: last ?? ALL_SPACES };
+  return { org: address.org, space: rememberedStudioScope(last, spaces, isError) };
 }
 
-/** Builds Studio addresses in this page's scope (`useStudioScope`); `space` overrides its segment. */
+/** A builder of this page's addresses asked where the address names no organization. */
+function outsideOrganization(): never {
+  throw new Error("An organization address was built where the address names no organization");
+}
+
+/**
+ * Builds Studio addresses in this page's scope (`useStudioScope`); `space` overrides its segment.
+ * Only where the address names an organization: a page outside one (the Account shell) asks
+ * `useLastOrgStudioPath`, and building one there throws rather than linking anywhere.
+ */
 export function useStudioPath(): (rest?: StudioRest, space?: StudioSpace) => string {
   const scope = useStudioScope();
   const org = scope?.org ?? null;
   const current = scope?.space ?? null;
   return useCallback(
     (rest = "dashboard", space) =>
-      org && current ? studioPath({ org, space: space ?? current }, rest) : "/",
+      org && current ? studioPath({ org, space: space ?? current }, rest) : outsideOrganization(),
     [org, current],
   );
 }
 
-/** Builds Organization addresses of this page's organization. */
+/** Builds Organization addresses of this page's organization; outside one it throws (`useStudioPath`). */
 export function useOrgPath(): (rest: OrgRest) => string {
   const slug = useOrgSlug();
-  return useCallback((rest) => (slug ? orgPath(slug, rest) : "/"), [slug]);
+  return useCallback((rest) => (slug ? orgPath(slug, rest) : outsideOrganization()), [slug]);
 }
 
 /**

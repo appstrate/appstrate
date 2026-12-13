@@ -76,7 +76,7 @@ function renderGroup(
     {
       params: {
         path: { packageId: TARGET.packageId, authKey: TARGET.authKey },
-        header: scopeHeader(null, null),
+        header: scopeHeader({}),
       },
     },
   );

@@ -30,7 +30,6 @@ import { ApiError } from "../../api/errors";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { getAllowUndeclaredTools } from "../integration-editor/utils";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import { usePermissions } from "../../hooks/use-permissions";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";
@@ -39,8 +38,8 @@ import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
-import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
-import { spaceHeader } from "../../lib/scoping-headers";
+import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
+import { scopeHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
@@ -121,8 +120,7 @@ function PublishChoice({
     queryKey: ["integration-server-identity", orgId, spaceId, packageId],
     queryFn: async () => {
       const { data } = await client.POST("/api/integrations/{packageId}/discover", {
-        params: { path: { packageId } },
-        ...spaceHeader(spaceId),
+        params: { path: { packageId }, header: scopeHeader({ spaceId }) },
         body: {},
       });
       return data!;

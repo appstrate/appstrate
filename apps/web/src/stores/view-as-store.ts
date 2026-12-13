@@ -16,11 +16,8 @@ import { LOCAL_STORAGE_KEYS, createLocalStore, jsonCodec } from "@appstrate/ui/l
 import { currentRequestScope, learnOrgSlugs } from "../lib/request-scope";
 import { useCurrentOrgId } from "../hooks/use-scope";
 
-/**
- * Banner labels are captured on entry: resolving them later needs reads the preview may forbid.
- * Strict: a stored entry of another shape (a field since removed) is forgotten, never read.
- */
-const personaSchema = z.strictObject({
+/** Banner labels are captured on entry: resolving them later needs reads the preview may forbid. */
+const personaSchema = z.object({
   orgId: z.string().min(1),
   /** Previewing `owner`/`admin` is refused server-side: a preview only removes. */
   orgRole: z.enum(VIEW_AS_ORG_ROLES),
@@ -46,7 +43,7 @@ interface ViewAsState {
   commit: (persona: ViewAsPersona | null, stoppedReason: string | null) => void;
 }
 
-/** The stored preview: a persona exactly, an entry of any other shape is forgotten. */
+/** The stored preview: a persona, an entry that is none is forgotten. */
 const persistedPreview = createLocalStore(
   LOCAL_STORAGE_KEYS.viewAs,
   jsonCodec(
@@ -77,7 +74,10 @@ export function useViewAs(): ViewAsPersona | null {
   return useStore(viewAsStore, (s) => s.persona);
 }
 
-/** Reactive {@link getViewAsHeader}: an `EventSource` reads its URL once, so connection-opening effects depend on this. */
+/**
+ * Reactive {@link viewAsHeaderFor} for the organization the address names: an `EventSource` reads
+ * its URL once, so connection-opening effects depend on this.
+ */
 export function useViewAsHeader(): string | null {
   return useViewAsHeaderFor(useCurrentOrgId());
 }
@@ -183,11 +183,6 @@ export function viewAsHeaderFor(
   addressOrgId: string | null = currentRequestScope().orgId,
 ): string | null {
   return personaHeader(viewAsStore.getState().persona, orgId, addressOrgId);
-}
-
-/** Header for the selected organization only — a persona says nothing about another org. */
-export function getViewAsHeader(): string | null {
-  return viewAsHeaderFor(currentRequestScope().orgId);
 }
 
 /**

@@ -8,6 +8,7 @@
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
+import { Route, Routes } from "react-router-dom";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { reporter } from "../../../test/agent-detail.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
@@ -33,7 +34,7 @@ const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { memberSpaceClient, renderInSpace, testSpace } =
   await import("../../../test/space-context.ts");
 const { libraryItem } = await import("../../../test/library-item.ts");
-const { AgentOverviewTab } = await import("../agent-overview-tab.tsx");
+const { AgentOverviewSkeleton, AgentOverviewTab } = await import("../agent-overview-tab.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -47,7 +48,11 @@ const DETAIL: AgentDetail = reporter({
 });
 
 /** The overview, read by a role holding `permissions`, the library listing `listed` for it. */
-function render(permissions: string[], listed: ReturnType<typeof libraryItem>[] | null) {
+function render(
+  permissions: string[],
+  listed: ReturnType<typeof libraryItem>[] | null,
+  { skeleton = false }: { skeleton?: boolean } = {},
+) {
   const queryClient = memberSpaceClient([
     { ...testSpace("spc_a", permissions), role: { preset_role: "viewer", name: "viewer" } },
   ]);
@@ -62,6 +67,15 @@ function render(permissions: string[], listed: ReturnType<typeof libraryItem>[] 
           integration: [],
         },
       },
+    );
+  }
+  if (skeleton) {
+    // The skeleton names its agent from the page's address, as the route draws it.
+    return renderInSpace(
+      <Routes>
+        <Route path="/o/:org/s/:space/agents/:scope/:name" element={<AgentOverviewSkeleton />} />
+      </Routes>,
+      { spanning: false, queryClient, rest: `agents/${PACKAGE_ID}` },
     );
   }
   return renderInSpace(<AgentOverviewTab packageId={PACKAGE_ID} detail={DETAIL} />, {
@@ -108,6 +122,24 @@ describe("the overview's links to the sheet", () => {
   it("say nothing while the library has not answered", () => {
     const html = render(["agents:read"], null);
     expect(html).not.toContain("/o/acme/packages/");
+    expect(html).not.toContain(NOTE);
+  });
+});
+
+describe("the overview's skeleton", () => {
+  it("reserves the refusal note where the loaded card draws it", () => {
+    const html = render(["agents:read"], [], { skeleton: true });
+    expect(html).toContain(NOTE);
+    expect(html).toContain(REFUSED);
+  });
+
+  it("draws « Voir le package » for a reader the sheet opens for, and no note", () => {
+    const html = render(
+      ["agents:read", "spaces:read"],
+      [libraryItem({ id: PACKAGE_ID, type: "agent" })],
+      { skeleton: true },
+    );
+    expect(html).toContain(SHEET);
     expect(html).not.toContain(NOTE);
   });
 });

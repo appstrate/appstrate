@@ -57,7 +57,7 @@ function CrumbLink({ href, label }: { href: string; label: string }) {
 /** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
-  const entries = useStore(breadcrumbStore, (s) => s.page.entries);
+  const entries = useStore(breadcrumbStore, (s) => s.entries);
   useDocumentTitle(entries);
 
   return (

@@ -49,6 +49,7 @@ const { libraryReadSpaceId } = await import("../../../lib/page-space.ts");
 const { scopeOfAddress } = await import("../../../lib/request-scope.ts");
 const { VersionHistory } = await import("../../version-history.tsx");
 const { invalidateCreatedPackage } = await import("../../../hooks/use-mutations.ts");
+const { ACROSS_SPACES, paginatedRunsKeys } = await import("../../../lib/query-keys.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -219,6 +220,29 @@ describe("the sheet's overview", () => {
     expect(html).toContain('aria-label="Ouvrir dans le Studio : Studio"');
     expect(html).toContain('aria-label="Ouvrir dans le Studio : Atelier"');
   });
+
+  it("names the inputs in form order: a listed key the schema lacks is dropped, an unlisted one follows", () => {
+    const detail = reporter();
+    const html = renderSheet(
+      `/o/acme/packages/${AGENT_ID}`,
+      seed(
+        agentRow(),
+        reporter({
+          input: {
+            ...detail.input,
+            schema: {
+              type: "object",
+              properties: { topic: { type: "string", title: "Sujet" }, tone: { type: "string" } },
+            },
+            property_order: ["gone", "topic"],
+          },
+        }),
+        "spc_b",
+      ),
+    );
+    expect(html).toContain("Sujet, tone");
+    expect(html).not.toContain("gone");
+  });
 });
 
 describe("the sheet's definition", () => {
@@ -308,7 +332,13 @@ function MenuProbe({ row, detail }: { row: LibraryPackageItem; detail: OrgPackag
   );
 }
 
-function menu(row: LibraryPackageItem, detail: OrgPackageItemDetail) {
+function menu(
+  row: LibraryPackageItem,
+  detail: OrgPackageItemDetail,
+  { readSpace = "spc_a", extra }: { readSpace?: string; extra?: (qc: QueryClient) => void } = {},
+) {
+  const queryClient = seed(row, detail, readSpace);
+  extra?.(queryClient);
   return renderAtAddress(
     <Routes>
       <Route
@@ -322,7 +352,7 @@ function menu(row: LibraryPackageItem, detail: OrgPackageItemDetail) {
         }
       />
     </Routes>,
-    { path: `/o/acme/packages/${row.id}`, queryClient: seed(row, detail, "spc_a") },
+    { path: `/o/acme/packages/${row.id}`, queryClient },
   );
 }
 
@@ -344,6 +374,48 @@ describe("the sheet's actions", () => {
     expect(disabled(html, "delete")).toBe(true);
     expect(entryOf(html, "delete")).toContain(
       i18n.getFixedT("fr", "settings")("packages.deleteInUse", { count: 2 }),
+    );
+  });
+
+  it("hold an agent's deletion while its runs in flight are counted, saying why only once known", () => {
+    const row = agentRow({ home_writable: true, home_deletable: true });
+    const detail = skillDetail({
+      id: AGENT_ID,
+      home_space_id: "spc_b",
+      space_ids: ["spc_b"],
+      read_space_ids: ["spc_b"],
+      manifest: { name: AGENT_ID, version: "1.1.0" },
+    });
+    const inFlight = (total: number) => (qc: QueryClient) =>
+      qc.setQueryData(
+        paginatedRunsKeys.list(
+          "org_1",
+          ACROSS_SPACES,
+          `/agents/${AGENT_ID}/runs`,
+          undefined,
+          undefined,
+          "pending,running",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          25,
+        ),
+        {
+          pages: [{ object: "list", data: [], total, hasMore: false }],
+          pageParams: [undefined],
+        },
+      );
+    const inUse = i18n.t("apiError.agent_in_use", { ns: "common" });
+    const counting = menu(row, detail, { readSpace: "spc_b" });
+    expect(disabled(counting, "delete")).toBe(true);
+    expect(entryOf(counting, "delete")).toBe("");
+    const running = menu(row, detail, { readSpace: "spc_b", extra: inFlight(1) });
+    expect(disabled(running, "delete")).toBe(true);
+    expect(entryOf(running, "delete")).toBe(inUse);
+    // CONTROL: none in flight, nothing holds it.
+    expect(disabled(menu(row, detail, { readSpace: "spc_b", extra: inFlight(0) }), "delete")).toBe(
+      false,
     );
   });
 

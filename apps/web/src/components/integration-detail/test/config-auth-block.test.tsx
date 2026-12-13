@@ -91,7 +91,7 @@ describe("an OAuth auth's clients in « Tous les espaces »", () => {
   const PER_SPACE = 'data-testid="oauth-clients-per-space"';
 
   /** Renders the block; `reads` says whether a space's client list of the integration is read. */
-  function across(overview: boolean, permissions: string[]) {
+  function across(spanning: boolean, permissions: string[]) {
     const queryClient = memberSpaceClient([
       testSpace("spc_a", permissions),
       testSpace("spc_b", permissions),
@@ -102,7 +102,7 @@ describe("an OAuth auth's clients in « Tous les espaces »", () => {
         status={{ auth_key: "primary", type: "oauth2" } as IntegrationAuthStatus}
         authDecl={{ type: "oauth2" } as IntegrationManifestAuth}
       />,
-      { spanning: overview, queryClient },
+      { spanning, queryClient },
     );
     const reads = queryClient
       .getQueryCache()

@@ -2,18 +2,16 @@
 
 /**
  * What the compiler cannot prove about the route declarations (`lib/route-access.ts`, joined from
- * the levels' tables in `routes/access/`). Source-scanned where a level's React table is
- * concerned: those pull in the typed API client, which the bun runner cannot evaluate. The
- * `anyOf` ↔ API guard pin is `apps/api/test/unit/spa-route-access.test.ts`.
+ * the levels' tables in `routes/access/`). That every declared page is mounted is walked on the
+ * levels' React tables (`routes/test/shell-coherence.test.tsx`). The `anyOf` ↔ API guard pin is
+ * `apps/api/test/unit/spa-route-access.test.ts`.
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import {
   acceptsScope,
+  bypassesOrgGate,
   isSettingsIndex,
-  isStudioRoute,
   ROUTE_ACCESS,
   routeVerdict,
   settingsScopeFromPath,
@@ -25,8 +23,6 @@ import { ORG_SETTINGS_SECTIONS, orgSettingsPath } from "@appstrate/core/dashboar
 import { ACCOUNT_ROUTES } from "../../routes/access/account.ts";
 import { ORGANIZATION_ROUTES } from "../../routes/access/organization.ts";
 import { CHAT_ROUTES, STUDIO_ROUTES } from "../../routes/access/work.ts";
-
-const source = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
 describe("route declarations", () => {
   it("keeps each level's routes under its own prefix", () => {
@@ -45,25 +41,29 @@ describe("route declarations", () => {
       "granted",
     );
   });
+});
 
-  it("mounts every declared page from its level's route table", () => {
-    const tables = ["work", "organization", "account"].map((f) => source(`../../routes/${f}.tsx`));
-    const unmounted = Object.keys(ROUTE_ACCESS).filter(
-      (path) => !tables.some((text) => text.includes(`"${path}"`)),
-    );
-    expect(unmounted).toEqual([]);
+describe("the organization gate", () => {
+  it("opens the Account shell to a reader of no organization", () => {
+    expect(bypassesOrgGate("/account")).toBe(true);
+    expect(bypassesOrgGate("/account/security")).toBe(true);
+  });
+
+  it("opens the org-less entry pages, segment by segment", () => {
+    expect(bypassesOrgGate("/onboarding/create")).toBe(true);
+    expect(bypassesOrgGate("/invite/tok_1")).toBe(true);
+    expect(bypassesOrgGate("/welcome")).toBe(true);
+    expect(bypassesOrgGate("/accounting")).toBe(false);
+  });
+
+  it("gates every organization address, its onboarding steps included", () => {
+    expect(bypassesOrgGate("/o/acme/onboarding/plan")).toBe(false);
+    expect(bypassesOrgGate("/o/acme/s/all/agents")).toBe(false);
+    expect(bypassesOrgGate("/")).toBe(false);
   });
 });
 
 describe("scope acceptance", () => {
-  it("tells the Studio's routes, which name a space, from every other level's", () => {
-    expect(isStudioRoute("/o/:org/s/:space/agents")).toBe(true);
-    expect(isStudioRoute("/o/:org/s/:space/settings/members")).toBe(true);
-    expect(isStudioRoute("/o/:org/s/:space/chat")).toBe(false);
-    expect(isStudioRoute("/o/:org/settings/members")).toBe(false);
-    expect(isStudioRoute("/account/general")).toBe(false);
-  });
-
   it("refuses `all` to the space settings and to a creation in one space", () => {
     expect(acceptsScope("/o/:org/s/:space/settings/general", "all")).toBe(false);
     expect(acceptsScope("/o/:org/s/:space/settings", "all")).toBe(false);
@@ -167,9 +167,8 @@ describe("routeVerdict", () => {
     expect(routeVerdict("/o/:org/me/apps", none, true, { mcp: true }, false)).toBe("granted");
   });
 
-  it("serves « Mes connexions » from the Account shell only", () => {
+  it("serves « Mes connexions » from the Account shell", () => {
     expect(routeVerdict("/account/connections", none, true, {}, false)).toBe("granted");
-    expect(Object.keys(ROUTE_ACCESS)).not.toContain("/o/:org/me/connections");
   });
 
   it("treats a team-space route as absent in a personal space, whatever the grants", () => {

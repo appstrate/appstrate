@@ -44,6 +44,21 @@ describe("notificationRow, connection_requested", () => {
     );
   });
 
+  it("leads to the integration's page in the request's own space under « Tous les espaces »", () => {
+    // The connect dialog acts in the space of the page: the one the request was made in.
+    const view = notificationRow(
+      REQUESTED,
+      () => undefined,
+      () => true,
+      i18n.t.bind(i18n),
+      {
+        org: "acme",
+        space: "all",
+      },
+    );
+    expect(view.target).toStartWith("/o/acme/s/spc_1/integrations/@acme/notes?");
+  });
+
   it("leads nowhere when the page is closed to the reader", () => {
     expect(row(() => false).target).toBeNull();
   });

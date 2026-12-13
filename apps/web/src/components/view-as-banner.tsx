@@ -16,8 +16,7 @@ import {
   useViewAs,
   useViewAsStopped,
 } from "../stores/view-as-store";
-import { useCurrentOrgId } from "../hooks/use-org";
-import { useCurrentSpaceId } from "../hooks/use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { roleI18nKey } from "../hooks/use-permissions";
 import { spaceRoleLabel } from "../hooks/use-roles";

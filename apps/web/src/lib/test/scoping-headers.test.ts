@@ -40,6 +40,11 @@ describe("applyScopingHeaders", () => {
     });
   });
 
+  // The address's space belongs to the address's organization: never sent to another one.
+  it("takes none of the address's scope on a request naming another organization", () => {
+    expect(completed({ "X-Org-Id": "org_b" })).toEqual({ "x-org-id": "org_b" });
+  });
+
   // `400 invalid_view_as`: a persona names no organization of its own.
   it("sends no persona on a request that names no organization, whoever set it", () => {
     expect(completed({}, {})).toEqual({});

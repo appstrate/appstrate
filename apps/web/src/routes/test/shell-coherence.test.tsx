@@ -21,6 +21,7 @@ installThemeEnv({
 const { NotFoundPage, OrgScopeGate, SpaceScopeGate } =
   await import("../../components/route-gate.tsx");
 const { readAddress } = await import("../../lib/addresses.ts");
+const { ROUTE_ACCESS } = await import("../../lib/route-access.ts");
 const { SHELL_ROUTE_ID } = await import("../page-route.tsx");
 const instance = await import("../instance.tsx");
 const { accountRoutes } = await import("../account.tsx");
@@ -46,7 +47,7 @@ const TREES: Record<string, RouteObject[]> = {
     <>
       {instance.signedInInstanceRoutes(true)}
       {accountRoutes}
-      <Route path="/o/:org" element={<OrgScopeGate pending={null} unknown={null} />}>
+      <Route path="/o/:org" element={<OrgScopeGate unknown={null} />}>
         {organizationRoutes}
         {workRoutes}
       </Route>
@@ -74,6 +75,14 @@ function leaves(routes: RouteObject[], parent = "", shells: Level[] = []): Leaf[
     return route.children?.length
       ? leaves(route.children, path, here)
       : [{ path: path || "/", shells: here, element: route.element }];
+  });
+}
+
+/** Every route's full path, layouts included. */
+function paths(routes: RouteObject[], parent = ""): string[] {
+  return routes.flatMap((route) => {
+    const path = join(parent, route.path);
+    return [path, ...paths(route.children ?? [], path)];
   });
 }
 
@@ -109,6 +118,11 @@ describe("every route of the four tables", () => {
       }
     });
   }
+
+  it("mounts every declared page (`ROUTE_ACCESS`)", () => {
+    const mounted = new Set(paths(TREES["signed in"]!));
+    expect(Object.keys(ROUTE_ACCESS).filter((path) => !mounted.has(path))).toEqual([]);
+  });
 
   it("declares the onboarding's steps that name an organization in the Organization table", () => {
     const steps = leaves(TREES["signed in"]!).filter((leaf) =>

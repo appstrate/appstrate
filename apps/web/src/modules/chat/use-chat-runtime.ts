@@ -4,30 +4,30 @@
 
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { buildScopingHeaders } from "../../lib/scoping-headers";
+import { buildScopingHeaders, scopingHeadersOf } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
-import { useCurrentOrgId } from "../../hooks/use-org";
-import { useStudioSpace, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useStudioSpace, useCurrentOrgId } from "../../hooks/use-scope";
 import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
 import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
 
 /**
- * Scoping headers + the UI language (server defaults to fr without it), read at
- * call time. Persona and space are deps so the callback's identity moves with
- * them: the module's streams read their URL once and would keep the old authority.
+ * The address's scoping headers + the UI language (server defaults to fr without it). Built from
+ * the page's organization, space and persona, so the callback's identity moves with them: the
+ * module's streams read their URL once and would keep the old authority.
  */
 function useChatGetHeaders() {
   const { i18n } = useTranslation("chat");
+  const orgId = useCurrentOrgId();
+  const { spaceId } = useChatFilter();
   const viewAs = useViewAsHeader();
-  const spaceId = useCurrentSpaceId();
   return useCallback(
     () => ({
-      ...buildScopingHeaders(viewAs !== null, spaceId),
+      ...scopingHeadersOf({ orgId, spaceId }, viewAs),
       "X-Chat-Locale": i18n.language,
     }),
-    [i18n, viewAs, spaceId],
+    [i18n, orgId, spaceId, viewAs],
   );
 }
 
@@ -53,14 +53,9 @@ function useTransportOver(getHeaders: () => Record<string, string>) {
   );
 }
 
-/** The address's scoping headers, read when a request leaves. */
-function shellHeaders(): Record<string, string> {
-  return buildScopingHeaders();
-}
-
 /** The shell's own transport (nav badge, outside a chat page): scoping headers only, no chat locale. */
 export function useShellChatTransport() {
-  return useTransportOver(shellHeaders);
+  return useTransportOver(buildScopingHeaders);
 }
 
 /** {@link chatTransport} over the page's headers (scoping and chat locale). */

@@ -21,14 +21,16 @@ interface CreationHandoffChoicesProps {
   onFromUrl?: () => void;
 }
 
+/** `spaceId`: the space the creation acts in, named in the dialog. */
 export function CreationHandoffModal({
+  spaceId,
   onClose,
   ...choices
-}: CreationHandoffChoicesProps & { onClose: () => void }) {
+}: CreationHandoffChoicesProps & { spaceId: string; onClose: () => void }) {
   const { t } = useTranslation("settings");
   return (
     <Modal
-      inSpace
+      inSpace={spaceId}
       onClose={onClose}
       title={t(`creation.title.${choices.resource}`)}
       className="sm:max-w-xl"

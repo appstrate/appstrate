@@ -5,7 +5,7 @@ import type { RunWithOptionsSubmit } from "../components/run-with-options-modal"
 import { ApiError } from "../api/errors";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
-import { spaceHeader } from "./scoping-headers";
+import { scopeHeader } from "./scoping-headers";
 import {
   integrationIdOfField,
   missingConnectionErrors,
@@ -29,8 +29,9 @@ export interface RunLaunch {
 
 /**
  * The request launching `launch` of `packageId` in `spaceId` (`POST /api/agents/{scope}/{name}/run`):
- * it names that space itself, so the launch never depends on the address it leaves from; none
- * without one (the server refuses a launch naming no space).
+ * it names that space itself, so the launch never depends on the address it leaves from. Without
+ * one it names none and takes the address's space (`applyScopingHeaders`): none under « Tous les
+ * espaces » and on a package sheet, where the server refuses it.
  */
 export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: string | null) {
   const {
@@ -49,8 +50,8 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       // Pass-through, NO default: omitted `version` means the server's default (`published`);
       // "run the working copy" is `version: "draft"` at the call site, never inferred here.
       query: { version },
+      header: scopeHeader({ spaceId }),
     },
-    ...spaceHeader(spaceId),
     body: {
       // The spec types free-form input as `Record<string, never>`; the server validates it.
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),

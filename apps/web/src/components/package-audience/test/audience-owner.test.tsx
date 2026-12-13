@@ -11,6 +11,7 @@ import { describe, expect, it } from "bun:test";
 import { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
 import { AudienceOwner, ClientsFollowOwner, PreviousHomeSchedules } from "../audience-owner.tsx";
+import { ownerMembersReachable } from "../owner-members.ts";
 import settingsFr from "../../../locales/fr/settings.json";
 
 await i18nReady;
@@ -116,7 +117,7 @@ describe("AudienceOwner", () => {
   it("links the members only for a reader who may enter a team owner, and names a personal owner for its own reader only", () => {
     expect(inStudio(<AudienceOwner {...settled} />)).not.toContain(MEMBERS);
     const me = { ...props.home, personal: true };
-    const own = inStudio(<AudienceOwner {...settled} home={me} membersReachable />);
+    const own = inStudio(<AudienceOwner {...settled} home={me} />);
     expect(own).toContain(settingsFr["packages.homePersonal"]);
     expect(own).not.toContain(MEMBERS);
     const foreign = inStudio(<AudienceOwner {...settled} home={{ ...me, access: "none" }} />);
@@ -139,5 +140,28 @@ describe("AudienceOwner", () => {
   it("says why the owner is locked when no one is named as editing it", () => {
     const html = inStudio(<AudienceOwner {...settled} home={undefined} movable={false} />);
     expect(html).toContain(settingsFr["audience.ownerLocked"]);
+  });
+});
+
+describe("ownerMembersReachable", () => {
+  const team = {
+    personal: false,
+    access: "member",
+    permissions: ["space-members:read"],
+    shows_studio: true,
+  };
+
+  it("judges the space route the link opens, by the owner space's own grants", () => {
+    expect(ownerMembersReachable(team)).toBe(true);
+    // An inviter who may not list members still reaches the add-member form.
+    expect(ownerMembersReachable({ ...team, permissions: ["space-members:invite"] })).toBe(true);
+    // The organization's `members:read` opens the organization's page, not the space's.
+    expect(ownerMembersReachable({ ...team, permissions: ["members:read"] })).toBe(false);
+  });
+
+  it("refuses a personal owner, a space the reader does not enter, and none", () => {
+    expect(ownerMembersReachable({ ...team, personal: true })).toBe(false);
+    expect(ownerMembersReachable({ ...team, access: "none" })).toBe(false);
+    expect(ownerMembersReachable(undefined)).toBe(false);
   });
 });

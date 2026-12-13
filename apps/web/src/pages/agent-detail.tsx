@@ -6,10 +6,9 @@ import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
-import { usePackageDetail, useVersionDetail, useVersionInfo } from "../hooks/use-packages";
+import { usePackageDetail } from "../hooks/use-packages";
 import { RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { UnreadableDetail } from "../components/unreadable-detail";
-import { hasActualChanges } from "../lib/version-helpers";
 import { isQueryInFlight } from "../lib/query-state";
 import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
@@ -73,24 +72,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   // it; its notice blames that space's role only where the role lacks the tab's read.
   const pageSpace = usePageSpace();
   const refusalSpaceId = pageSpace.spanning ? pageSpace.spaceId : undefined;
-  const { data: versionInfo } = useVersionInfo("agent", packageId);
   // The model verdict alone: it holds whatever else blocks the run first. Read here, beside the
   // detail, so the alert does not wait for the loading gate. In « Tous les espaces » the run's
   // space is chosen at launch: no one space's pin is read.
   const modelBlocker = useAgentModelBlocker(packageId, { spanning });
 
-  // The header names the draft against the latest published version, as the sheet does.
-  const hasTimestampChanges = detail?.source !== "system" && !!detail?.has_unarchived_changes;
-  const latestDiffQuery = useVersionDetail(
-    "agent",
-    packageId,
-    hasTimestampChanges ? "latest" : undefined,
-  );
-  const draftVerdictPending = isQueryInFlight(latestDiffQuery);
-  const hasArchivableChanges =
-    hasTimestampChanges &&
-    (!latestDiffQuery.data ||
-      hasActualChanges(latestDiffQuery.data, detail?.manifest, detail?.prompt));
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
@@ -131,15 +117,9 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
           homeSpaceId: detail.home_space_id ?? null,
           homeOwner,
           spaceIds: detail.space_ids,
-          version: detail.version,
-          readsPublished: detail.definition === "published",
           icon: detail.icon,
           color: detail.color,
         }}
-        isHistoricalVersion={false}
-        draftVerdictPending={draftVerdictPending}
-        hasUnarchivedChanges={!!hasArchivableChanges}
-        latestPublishedVersion={versionInfo?.latest_published_version}
         status={availabilityBadge}
         tabs={tabs}
         actions={

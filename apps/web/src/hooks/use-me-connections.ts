@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { connectionCounter } from "../lib/connection-count";
 import { invalidateIntegrationQueries } from "./use-integrations";
-import { useCurrentOrgId } from "./use-org";
+import { useCurrentOrgId } from "./use-scope";
 import { invalidateSchedules } from "./use-schedules";
 import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 

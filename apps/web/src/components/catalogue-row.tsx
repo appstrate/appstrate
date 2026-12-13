@@ -3,7 +3,6 @@
 // The deeds on a catalogue package (`catalogueDeeds`), behind a row's "…": where the package goes
 // (its owner, access and activation, in « Accès »), never what it does.
 import { useTranslation } from "react-i18next";
-import type { LucideIcon } from "lucide-react";
 import { Eye, Share2 } from "lucide-react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@appstrate/ui/components/dropdown-menu";
 import { TableRowActions } from "./table-row-actions";
@@ -17,20 +16,23 @@ interface CatalogueMenuProps {
   onAccess: (item: CardItem) => void;
 }
 
-/** The items; the first opens the package's sheet. */
-function CatalogueMenuItems({
+/** The row's "…": its first item opens the sheet, then « Accès » where the reader may set it. */
+export function CatalogueRowMenu({
   item,
   deeds,
   onAccess,
-  open,
-}: CatalogueMenuProps & { open: { label: string; icon: LucideIcon; onSelect: () => void } }) {
+  isPending,
+  onOpen,
+}: CatalogueMenuProps & { isPending: boolean; onOpen: (item: CardItem) => void }) {
   const { t } = useTranslation(["settings", "common"]);
-  const OpenIcon = open.icon;
   return (
-    <>
-      <DropdownMenuItem onClick={open.onSelect}>
-        <OpenIcon />
-        {open.label}
+    <TableRowActions
+      menuLabel={t("catalogue.moreActions", { name: item.displayName })}
+      isPending={isPending}
+    >
+      <DropdownMenuItem onClick={() => onOpen(item)}>
+        <Eye />
+        {t("catalogue.viewDetail")}
       </DropdownMenuItem>
       {deeds.audience && <DropdownMenuSeparator />}
       {deeds.audience && (
@@ -39,26 +41,6 @@ function CatalogueMenuItems({
           {t("packages.access")}
         </DropdownMenuItem>
       )}
-    </>
-  );
-}
-
-/** The row's "…": its first item opens the sheet. */
-export function CatalogueRowMenu({
-  isPending,
-  onOpen,
-  ...props
-}: CatalogueMenuProps & { isPending: boolean; onOpen: (item: CardItem) => void }) {
-  const { t } = useTranslation(["settings", "common"]);
-  return (
-    <TableRowActions
-      menuLabel={t("catalogue.moreActions", { name: props.item.displayName })}
-      isPending={isPending}
-    >
-      <CatalogueMenuItems
-        {...props}
-        open={{ label: t("catalogue.viewDetail"), icon: Eye, onSelect: () => onOpen(props.item) }}
-      />
     </TableRowActions>
   );
 }

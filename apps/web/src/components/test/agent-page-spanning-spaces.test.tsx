@@ -93,7 +93,7 @@ const LIBRARY = {
 
 /** Renders `node` with `picked` as the page's space (Studio unless said otherwise). */
 function renderIn(
-  overview: boolean,
+  spanning: boolean,
   node: React.ReactElement,
   seed: (qc: QueryClient) => void = () => {},
   {
@@ -109,7 +109,7 @@ function renderIn(
 ) {
   // Without an address of its own the page is the dashboard: Studio is the page's space unless
   // another is picked.
-  const pathname = studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }, rest);
+  const pathname = studioPath({ org: TEST_ORG.slug, space: spanning ? ALL_SPACES : "spc_a" }, rest);
   const pageSpace = picked || !rest ? { pathname, spaceId: picked ?? "spc_b" } : undefined;
   const qc = memberSpaceClient(SPACES);
   qc.setQueryData(
@@ -119,7 +119,7 @@ function renderIn(
   );
   seed(qc);
   return renderInSpace(node, {
-    spanning: overview,
+    spanning,
     queryClient: qc,
     rest,
     pageSpace,
@@ -127,7 +127,8 @@ function renderIn(
   });
 }
 
-type AgentDeed = "runWithOptions" | "addSchedule" | "clearRuns" | "clearMemories";
+type AgentDeed =
+  "runWithOptions" | "addSchedule" | "activate" | "deactivate" | "clearRuns" | "clearMemories";
 
 /** One deed of the agent menu: `offered|label|spaces of its sub-menu|disabled`. */
 function DeedProbe({ of }: { of: AgentDeed }) {
@@ -142,7 +143,7 @@ function DeedProbe({ of }: { of: AgentDeed }) {
 const detailKey = (spaceId: string) =>
   packageDetailQueryOptions("agent", { orgId: "org_1", spaceId }, PACKAGE_ID).queryKey;
 
-/** The agent's runs across spaces: its latest one and those in flight, as the overview reads them. */
+/** The agent's runs across spaces: its latest one and those in flight, as « Tous les espaces » reads them. */
 function seedRuns(
   qc: QueryClient,
   {
@@ -195,13 +196,13 @@ const seedMemories = (qc: QueryClient, spaceIds: string[]) =>
   );
 
 const probe = (
-  overview: boolean,
+  spanning: boolean,
   of: AgentDeed,
   seed: (qc: QueryClient) => void = () => {},
   picked?: string,
 ) =>
   renderIn(
-    overview,
+    spanning,
     <DeedProbe of={of} />,
     (qc) => {
       qc.setQueryData(detailKey("spc_a"), reporter());
@@ -261,6 +262,68 @@ describe("the agent's deeds across spaces", () => {
       probe(true, "clearMemories", (qc) => seedMemories(qc, ["spc_b", "spc_b"]), "spc_c"),
     ).toContain("<p>true|||disabled</p>");
     expect(probe(true, "clearMemories", (qc) => seedMemories(qc, []))).toContain("<p>false|||</p>");
+  });
+});
+
+describe("« Activer » / « Désactiver » (spec §6.2)", () => {
+  /** The deed in the space the page reads the agent in, both libraries answering for it. */
+  const switchProbe = (spanning: boolean, of: "activate" | "deactivate", readSpace: string) =>
+    renderIn(
+      spanning,
+      <DeedProbe of={of} />,
+      (qc) => {
+        qc.setQueryData(detailKey(readSpace), reporter());
+        qc.setQueryData(
+          $api.queryOptions("get", "/api/spaces/{id}/library", {
+            params: { path: { id: readSpace }, header: { "X-Org-Id": "org_1" } },
+          }).queryKey,
+          LIBRARY,
+        );
+      },
+      { readSpace },
+    );
+
+  it("switches on the read space's placement where it is off, never where it runs", () => {
+    // Atelier holds it switched off; Studio runs it.
+    expect(switchProbe(true, "activate", "spc_a")).toContain("<p>true|||</p>");
+    expect(switchProbe(true, "activate", "spc_b")).toContain("<p>false|||</p>");
+    expect(switchProbe(false, "activate", "spc_a")).toContain("<p>true|||</p>");
+  });
+
+  it("switches off the read space's placement where it runs and the verdict there allows it", () => {
+    expect(switchProbe(true, "deactivate", "spc_b")).toContain("<p>true|||</p>");
+    expect(switchProbe(false, "deactivate", "spc_b")).toContain("<p>true|||</p>");
+    // Off in Atelier: nothing to switch off.
+    expect(switchProbe(true, "deactivate", "spc_a")).toContain("<p>false|||</p>");
+  });
+
+  it("offers no « Désactiver » where the served verdict refuses it", () => {
+    const refused = {
+      ...LIBRARY,
+      packages: {
+        ...LIBRARY.packages,
+        agent: [
+          {
+            ...LIBRARY.packages.agent[0]!,
+            activation: [{ spaceId: "spc_b", activate: "allowed", deactivate: "forbidden" }],
+          },
+        ],
+      },
+    };
+    const html = renderIn(
+      true,
+      <DeedProbe of="deactivate" />,
+      (qc) => {
+        qc.setQueryData(detailKey("spc_b"), reporter());
+        qc.setQueryData(
+          $api.queryOptions("get", "/api/library", { params: { header: { "X-Org-Id": "org_1" } } })
+            .queryKey,
+          refused,
+        );
+      },
+      { readSpace: "spc_b" },
+    );
+    expect(html).toContain("<p>false|||</p>");
   });
 });
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useMemo } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -28,22 +29,33 @@ export function useSpaces(enabled = true) {
   });
 }
 
+/** The answered listings of `useSpacesByOrg`'s queries, in order: stable, so is their combination. */
+function listingsOf(results: readonly { data?: SpaceListing }[]): (SpaceListing | undefined)[] {
+  return results.map((result) => result.data);
+}
+
 /**
  * The space listing of each organization of `orgIds`, by organization id, each read with its own
  * `X-Org-Id` (under the key `useSpaces` reads there): for a page whose address names no
- * organization and whose rows belong to several. `undefined` for a listing not answered yet.
+ * organization and whose rows belong to several. `undefined` for a listing not answered yet. The
+ * map changes only when a listing or the ids do, whatever array the caller passes each render.
  */
 export function useSpacesByOrg(
   orgIds: readonly string[],
 ): ReadonlyMap<string, SpaceListing | undefined> {
-  return useQueries({
+  const listings = useQueries({
     queries: orgIds.map((orgId) =>
       $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId)), {
         select: (e) => e.data,
       }),
     ),
-    combine: (results) => new Map(orgIds.map((orgId, i) => [orgId, results[i]?.data])),
+    combine: listingsOf,
   });
+  const ids = orgIds.join(" ");
+  return useMemo(
+    () => new Map((ids ? ids.split(" ") : []).map((orgId, i) => [orgId, listings[i]])),
+    [ids, listings],
+  );
 }
 
 /** One organization's space listing, as `useSpaces` selects it. */
@@ -85,7 +97,8 @@ export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
 
 /**
  * Start the listing at boot (`main.tsx`): every space-scoped request waits on it. Only once the
- * boot org list still names the remembered org (a removed caller would open the app on a 403).
+ * org list resolves the organization the address names (a removed caller would open the app on
+ * a 403).
  * A failure is not cached; `useSpaces` refetches on mount.
  */
 export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {

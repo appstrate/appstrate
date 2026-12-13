@@ -25,12 +25,13 @@ beforeEach(() => {
 });
 afterEach(() => get.mockRestore());
 
+/** The `params.header` of a request naming `spc_1`. */
+const SPC_1 = { "X-Org-Id": undefined, "X-Space-Id": "spc_1" };
+
 describe("fetchSchedules", () => {
   it("asks the space it names unless it spans spaces", async () => {
     await fetchSchedules(null, undefined, "spc_1");
-    expect(get.mock.calls).toEqual([
-      ["/api/schedules", { params: {}, headers: { "X-Space-Id": "spc_1" } }],
-    ]);
+    expect(get.mock.calls).toEqual([["/api/schedules", { params: { header: SPC_1 } }]]);
   });
 
   it("asks the org route, naming no space", async () => {
@@ -71,7 +72,7 @@ describe("fetchFilePage", () => {
 describe("fetchAgents", () => {
   it("asks the space it names unless it spans spaces", async () => {
     await fetchAgents(null, "spc_1");
-    expect(get.mock.calls).toEqual([["/api/agents", { headers: { "X-Space-Id": "spc_1" } }]]);
+    expect(get.mock.calls).toEqual([["/api/agents", { params: { header: SPC_1 } }]]);
   });
 
   it("asks the org route, naming no space", async () => {
@@ -85,9 +86,7 @@ describe("fetchAgents", () => {
 describe("fetchPackageIndex", () => {
   it("asks the index of the space it names unless it spans spaces", async () => {
     await fetchPackageIndex("skill", null, "spc_1");
-    expect(get.mock.calls).toEqual([
-      ["/api/packages/skills", { headers: { "X-Space-Id": "spc_1" } }],
-    ]);
+    expect(get.mock.calls).toEqual([["/api/packages/skills", { params: { header: SPC_1 } }]]);
   });
 
   it("asks the org route of each type, naming no space", async () => {

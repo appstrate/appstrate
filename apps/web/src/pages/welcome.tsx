@@ -4,7 +4,7 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";
 import { FieldError } from "@appstrate/ui/components/field";
@@ -15,7 +15,7 @@ import { errorMessage } from "../lib/mutation-error";
 
 export function WelcomePage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("welcome.title") }]);
+  useBreadcrumb([{ label: t("welcome.title") }]);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const orgId = searchParams.get("org");

@@ -7,7 +7,7 @@ import { useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { useCurrentSpaceId } from "./use-scope";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 type RunSizeResponse =
   paths["/api/agents/{scope}/{name}/run-size"]["get"]["responses"][200]["content"]["application/json"];
@@ -34,8 +34,7 @@ export function useSetAgentRunSize(packageId: string) {
   return useMutation({
     mutationFn: async (runSize: RunSize | null) => {
       const { data } = await client.PUT("/api/agents/{scope}/{name}/run-size", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body: { run_size: runSize },
       });
       return data;

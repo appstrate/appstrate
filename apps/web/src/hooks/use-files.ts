@@ -14,8 +14,7 @@ import {
   invalidateRunDetails,
 } from "../lib/query-keys";
 import { useListScope, useOrgScope } from "./use-org-scope";
-import { useCurrentOrgId } from "./use-org";
-import { useAllSpaces, useCurrentSpaceId } from "./use-scope";
+import { useAllSpaces, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { fileContextHeader, otherSpaceFileContext, type FileContext } from "../lib/file-link";
 import { usePermissions } from "./use-permissions";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";

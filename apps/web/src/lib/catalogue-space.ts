@@ -2,8 +2,9 @@
 
 /**
  * The space the catalogue's bulk activation acts in. The catalogue is an organization page: it
- * names no space and remembers none, so the target is the reader's explicit pick, never a default
- * drawn from the scope they last worked in.
+ * names no space and remembers none, so the target is the reader's explicit pick (or the one space
+ * that can take the selection), never a default drawn from the scope they last worked in. A single
+ * package's placement is « Gérer l'accès… », on its card.
  */
 
 import type { PackageType } from "@appstrate/core/validation";

@@ -84,7 +84,7 @@ export function OrgSettingsGeneralPage() {
 
   const updateOrgMutation = $api.useMutation("patch", "/api/orgs/{orgId}", {
     onSuccess: () => {
-      // The org list lives under the legacy ["orgs"] key (see use-org.ts).
+      // The org list lives under the pinned ["orgs"] key (`orgKeys`, see use-org.ts).
       void queryClient.invalidateQueries({ queryKey: orgKeys.all });
     },
   });

@@ -8,7 +8,7 @@
  * by design, no platform headers).
  */
 import { client } from "./client";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 /**
  * Test seam, last and defaulted.
@@ -46,7 +46,7 @@ export async function uploadInSpace(
       size: file.size,
       mime: file.type || "application/octet-stream",
     },
-    ...spaceHeader(spaceId),
+    params: { header: scopeHeader({ spaceId }) },
     signal,
   });
   if (!desc) throw new Error("upload failed: empty descriptor response");

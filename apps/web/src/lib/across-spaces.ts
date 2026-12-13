@@ -8,7 +8,7 @@
  * space is retargeted to that space.
  */
 
-import { ALL_SPACES, readAddress } from "./addresses";
+import { ALL_SPACES, isSpaceId, readAddress, withSpaceSegment } from "./addresses";
 import { acceptsScope } from "./route-access";
 import { routeOf } from "./route-match";
 
@@ -29,7 +29,7 @@ export function rowSpace(
  * unchanged under `all` where the route accepts `all`. Query and hash are kept.
  */
 export function linkedSpacePath(path: string, spaceId: string | undefined): string {
-  if (!spaceId) return path;
+  if (!isSpaceId(spaceId)) return path;
   const end = path.search(/[?#]/);
   const pathname = end < 0 ? path : path.slice(0, end);
   const address = readAddress(pathname);
@@ -38,22 +38,25 @@ export function linkedSpacePath(path: string, spaceId: string | undefined): stri
     const route = routeOf(pathname);
     if (route && acceptsScope(route, ALL_SPACES)) return path;
   }
-  return `/o/${address.org}/s/${spaceId}/${address.rest}${end < 0 ? "" : path.slice(end)}`;
+  return withSpaceSegment(address, spaceId, end < 0 ? "" : path.slice(end));
 }
 
 /**
- * Where the page reopens: `target` in the first enterable space of `spaceIds` after the one that
- * refused, so repeated refusals cannot loop; `null` when none is left.
+ * The space a package's page spanning spaces (« Tous les espaces », its sheet) rereads the package
+ * in once its read space refused it: the first enterable space of `spaceIds` after the refusing
+ * one, so repeated refusals cannot loop. The address stays: the page's pick (`pageSpaceStore`)
+ * moves its read space. `null` when none is left, or when that space is already the page's pick
+ * and the read space did not follow it (a space the page does not read the package in).
  */
-export function detailElsewhere(
+export function nextReadSpace(
   spaceIds: readonly string[],
-  target: string,
   currentSpaceId: string | null,
   enterable: (spaceId: string) => boolean,
+  picked: string | null,
 ): string | null {
   if (!currentSpaceId) return null;
   const next = spaceIds.slice(spaceIds.indexOf(currentSpaceId) + 1).find(enterable);
-  return next ? linkedSpacePath(target, next) : null;
+  return next && next !== picked ? next : null;
 }
 
 /**

@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ReactElement } from "react";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import type { DiscoveryResult } from "../../lib/integration-wizard.ts";
 
@@ -18,12 +19,17 @@ installFakeStorage({
 const { CreationHandoffChoices } = await import("../creation-handoff-modal.tsx");
 const { ReviewStep } = await import("../integration-wizard/review-step.tsx");
 const { ToolsChoice, ToolsStep } = await import("../integration-wizard/tools-step.tsx");
-const { render } = await import("../../test/render.tsx");
+const { render: renderAt } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 const settingsFr = (await import("../../locales/fr/settings.json")).default;
 const agentsFr = (await import("../../locales/fr/agents.json")).default;
 const commonFr = (await import("../../locales/fr/common.json")).default;
+
+/** The wizard is the Studio's, in a space: its steps build that space's addresses. */
+const WIZARD_ADDRESS = "/o/acme/s/spc_a/integrations/new/mcp";
+const render = (node: ReactElement, options: Parameters<typeof renderAt>[1] = {}) =>
+  renderAt(node, { initialEntries: [WIZARD_ADDRESS], ...options });
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
@@ -88,7 +94,7 @@ describe("the review", () => {
         createError={null}
         onManual={noop}
       />,
-      { initialEntries: ["/o/acme/s/spc_a/integrations/new/mcp"] },
+      { initialEntries: [WIZARD_ADDRESS] },
     );
 
   it("lists the integration already at this address, with a link, and still offers to create", () => {

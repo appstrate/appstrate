@@ -7,7 +7,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { TextSkeleton } from "../../components/loading-skeletons";
 import { useAuth } from "../../hooks/use-auth";
-import { usePageBreadcrumb } from "../../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../../stores/breadcrumb-store";
 
 /**
  * The body of both, in the Instance shell's column: the message, then who is signed in and the way
@@ -42,7 +42,7 @@ export function OrgLessScreen({
   subtitle: string;
   children?: ReactNode;
 }) {
-  usePageBreadcrumb([{ label: title }]);
+  useBreadcrumb([{ label: title }]);
   return (
     <OrgLessBody>
       <div className="bg-muted flex size-12 items-center justify-center rounded-full">

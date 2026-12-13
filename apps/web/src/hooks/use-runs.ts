@@ -3,11 +3,10 @@
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client, type components } from "../api/client";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 
 /** Wire shape of a persisted log row: `createdAt` is an ISO string, unlike shared-types `RunLog` (Date). */
@@ -29,8 +28,7 @@ export function useRun(runId: string | undefined) {
     queryKey: runKeys.detail(orgId, spaceId, runId),
     queryFn: async (): Promise<EnrichedRun> => {
       const { data } = await client.GET("/api/runs/{id}", {
-        params: { path: { id: runId! } },
-        ...spaceHeader(spaceId),
+        params: { path: { id: runId! }, header: scopeHeader({ spaceId }) },
       });
       // Non-2xx throws via the client middleware, so `data` is defined here.
       return data!;
@@ -68,8 +66,7 @@ export function useRunLogs(runId: string | undefined) {
       let since: number | undefined;
       for (let page = 0; page < 20; page++) {
         const { data: envelope } = await client.GET("/api/runs/{id}/logs", {
-          params: { path: { id: runId! }, query: { since } },
-          ...spaceHeader(spaceId),
+          params: { path: { id: runId! }, query: { since }, header: scopeHeader({ spaceId }) },
         });
         if (!envelope) break;
         logs.push(...envelope.data);

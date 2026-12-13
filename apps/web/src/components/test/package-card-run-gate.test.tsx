@@ -16,7 +16,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -24,34 +23,24 @@ installFakeStorage({
 });
 
 const { PackageCard } = await import("../package-card.tsx");
-const { renderAtAddress } = await import("../../test/render-at-address.ts");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
 const i18n = i18nModule.default;
-const ORG_ID = "org_a";
 
-/** Render one agent card for a caller who holds `agents:run`. */
+/**
+ * Render one agent card on the agents' index of a space whose role holds `agents:run`: the Work
+ * shell is where a card offers to run (the catalogue's cards do not, `showRun`).
+ */
 function agentCard(): string {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
-  queryClient.setQueryData(
-    ["orgs"],
-    [
-      {
-        id: ORG_ID,
-        name: "Acme",
-        slug: "acme",
-        role: "member",
-        permissions: ["agents:run"],
-        createdAt: "2026-01-01T00:00:00Z",
-      },
-    ],
-  );
-  return renderAtAddress(
+  const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "agents:run"])]);
+  queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
+  return renderInSpace(
     <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
-    { queryClient, orgId: ORG_ID, path: "/o/acme/catalogue/agent" },
+    { queryClient, spanning: false, spaceId: "spc_a", rest: "agents" },
   );
 }
 

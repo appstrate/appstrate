@@ -15,11 +15,11 @@ export function documentTitle(trail: readonly BreadcrumbEntry[]): string {
 
 /**
  * Fed by the trail the shared header draws (`ShellBreadcrumb`), on all four levels: no page names
- * its own tab, it publishes its trail. `undefined` leaves the title as it is.
+ * its own tab, it publishes its trail. An empty trail names the app alone.
  */
-export function useDocumentTitle(trail: readonly BreadcrumbEntry[] | undefined) {
-  const title = trail && documentTitle(trail);
+export function useDocumentTitle(trail: readonly BreadcrumbEntry[]) {
+  const title = documentTitle(trail);
   useEffect(() => {
-    if (title) document.title = title;
+    document.title = title;
   }, [title]);
 }

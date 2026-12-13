@@ -44,9 +44,8 @@ import {
   initialClientChoice,
 } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
-import { spaceHeader } from "../../lib/scoping-headers";
+import { scopeHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
@@ -55,7 +54,7 @@ import { useCanReach } from "../../hooks/use-can-reach";
 import { packageRest } from "../../lib/addresses";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
-import { useStudioPath } from "../../hooks/use-scope";
+import { useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for
@@ -149,9 +148,11 @@ export function AccountCell({
         testId={`label-edit-${connection.id}`}
         onSave={async (next) => {
           await renameConnection.mutateAsync({
-            params: { path: { packageId, connectionId: connection.id } },
+            params: {
+              path: { packageId, connectionId: connection.id },
+              header: scopeHeader({ spaceId }),
+            },
             body: { label: next },
-            ...spaceHeader(spaceId),
           });
         }}
       />

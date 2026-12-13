@@ -3,7 +3,7 @@
 /**
  * Acting from « Tous les espaces » or a package sheet: a row's action runs in the row's space; an
  * action naming no space acts in the page's space (`usePageSpace`). Either way the act receives
- * that space and every request it sends names it (`spaceHeader`): the address never moves for it,
+ * that space and every request it sends names it (`scopeHeader`): the address never moves for it,
  * and no request reads a remembered target. In one space it is that space's action, unchanged.
  */
 
@@ -72,6 +72,7 @@ interface SpaceActionOptions {
  * when that space grants `need`. `offered`: show it. `ready`: it can act now (else greyed, with
  * its `reason`: the role refusal when the page's space holds the object and only the role there
  * refuses, else that the page's space cannot serve).
+ * `spaceId`: the space `run` acts in, `null` when it cannot act.
  * `run(act)`: performs `act` in the page's space (the working one, in one space).
  * `runIn(spaceId, act)`: the same in one of `targets`, for a deed that names its own space.
  */
@@ -94,13 +95,11 @@ export function useSpaceAction(
     );
   };
 
+  // In one space the address names it; outside the Work shell there is none to act in.
+  const spaceId = spanning ? (target?.id ?? null) : workingSpaceId;
+
   const run = (act: SpaceAct) => {
-    // In one space the address names it; outside the Work shell there is none to act in.
-    if (!spanning) {
-      if (workingSpaceId) act(workingSpaceId);
-      return;
-    }
-    if (target) actIn(target.id, act);
+    if (spaceId) actIn(spaceId, act);
   };
 
   const runIn = (spaceId: string, act: SpaceAct) => {
@@ -111,7 +110,9 @@ export function useSpaceAction(
     spanning,
     offered,
     targets,
-    ready: !spanning || !!target,
+    spaceId,
+    // With no space to act in it says so, rather than offering a `run` that does nothing.
+    ready: !!spaceId,
     reason,
     run,
     runIn,

@@ -26,9 +26,6 @@ import { invalidateIntegrationQueries } from "./use-integrations";
 import { memberPersonalSpaceRoleRequest } from "../lib/personal-space-role";
 import { viewAsRefusalCode } from "../lib/view-as-refusal";
 
-// Reactive hook for query key usage — re-renders when org changes
-export { useCurrentOrgId } from "./use-scope";
-
 /** The current org's detail (members, invitations, storage): one cache entry for every reader. */
 export function useOrgDetail(options?: { enabled?: boolean }) {
   const orgId = useCurrentOrgId();

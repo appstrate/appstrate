@@ -50,7 +50,6 @@ import {
   type WizardEdits,
 } from "../lib/integration-wizard";
 import { useCurrentSpaceId, useStudioPath } from "../hooks/use-scope";
-import { mutationInSpace } from "../lib/scoping-headers";
 
 const PROGRESS: Record<IntegrationWizardStep, WizardStepId | null> = {
   notRemote: null,
@@ -96,14 +95,12 @@ function NewIntegrationWizard() {
   const { currentOrg } = useOrg();
   const [url, setUrl] = useState("");
   const [review, setReview] = useState<Review | null>(null);
-  // Read from the page's space, as the package is then created there.
-  const analysis = mutationInSpace(
-    $api.useMutation("post", "/api/integrations/discover", {
-      meta: { errorHandledByCaller: true },
-    }),
-    useCurrentSpaceId(),
-  );
-  const create = useCreatePackage("integration");
+  // Read from the space the address names (the wizard is one space's), as the package is then
+  // created there.
+  const analysis = $api.useMutation("post", "/api/integrations/discover", {
+    meta: { errorHandledByCaller: true },
+  });
+  const create = useCreatePackage("integration", useCurrentSpaceId());
   // « Continuer en configuration manuelle » creates the package as the creation dialog does, then opens it.
   const [manual, setManual] = useState(false);
 

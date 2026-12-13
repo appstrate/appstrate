@@ -125,6 +125,16 @@ export const onboardingPath = (org: string, step: OnboardingStep): string =>
 export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
   `/o/${scope.org}/s/${scope.space}/${rest}`;
 
+/**
+ * A Work address read from the location, its space segment replaced by `space`, the rest of its
+ * path kept and `suffix` (its query and hash) appended: the same page in another scope.
+ */
+export const withSpaceSegment = (
+  address: Extract<Address, { level: "work" }>,
+  space: StudioSpace,
+  suffix = "",
+): string => `/o/${address.org}/s/${space}/${address.rest}${suffix}`;
+
 /** The plural segment each package type's Studio lists sit under (`PACKAGE_TYPE_ROUTE_SEGMENT`'s values). */
 const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
 
@@ -150,8 +160,8 @@ export function sheetRest(packageId: string, version?: string): OrgRest {
   return version ? `${base}/versions/${encodeURIComponent(version)}` : base;
 }
 
-export function packageListRest(type: PackageType | string): StudioRest {
-  return PACKAGE_SEGMENT[type as PackageType] ?? "agents";
+export function packageListRest(type: PackageType): StudioRest {
+  return PACKAGE_SEGMENT[type];
 }
 
 /** A run's page rest: the builder the server writes its run links with (`@appstrate/core/dashboard-addresses`). */
@@ -193,11 +203,20 @@ export function isChatAddress(address: Address): address is Extract<Address, { l
   return address.level === "work" && (address.rest === "chat" || address.rest.startsWith("chat/"));
 }
 
-/** The conversation a chat address opens, `null` for a new one and outside the chat. */
+/**
+ * The conversation a chat address opens, `null` for a new one and outside the chat. A segment that
+ * does not decode (a stray `%`) is kept as it is, as the router hands it to the page
+ * (`useParams`): an id no conversation carries, which the chat answers not found.
+ */
 export function chatConversationOf(address: Address): string | null {
   if (!isChatAddress(address)) return null;
   const id = address.rest.slice("chat/".length);
-  return id ? decodeURIComponent(id) : null;
+  if (!id) return null;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
 }
 
 /**

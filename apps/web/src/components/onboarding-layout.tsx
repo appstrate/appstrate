@@ -25,7 +25,7 @@ import {
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { useOrgSlug } from "../hooks/use-scope";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import {
   onboardingNeighbours,
   onboardingStepPath,
@@ -152,7 +152,7 @@ export function OnboardingLayout({
   const { t } = useTranslation(["settings", "common"]);
   const { steps, index: currentIndex, total: totalSteps } = useOnboardingNav(step);
   // The create step names « Nouvelle organisation »; a later one, the onboarding then the step.
-  usePageBreadcrumb(
+  useBreadcrumb(
     step === "create"
       ? [{ label: t("common:switcher.newOrg") }]
       : [{ label: t("onboarding.stepsTitle") }, { label: t(STEP_LABEL_KEY[step]) }],

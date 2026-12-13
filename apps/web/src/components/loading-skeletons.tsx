@@ -38,13 +38,12 @@ import { RailLayout } from "./rail-layout";
 import { CATALOGUE_KINDS } from "../lib/catalogue-link";
 import { catalogueTrail } from "../lib/catalogue-trail";
 import { onboardingSteps } from "../lib/onboarding-entry";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { isSettingsIndex, organizationLayoutOf } from "../lib/route-access";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
-import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
@@ -58,7 +57,13 @@ import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
 import { ItemListSkeleton } from "./item-list";
-import { useAddress, useStudioPath, useAllSpaces, useCurrentSpaceId } from "../hooks/use-scope";
+import {
+  useAddress,
+  useStudioPath,
+  useAllSpaces,
+  useCurrentSpaceId,
+  useCurrentOrgId,
+} from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, packageRest, readAddress } from "../lib/addresses";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
@@ -118,7 +123,7 @@ function HeaderBlocks({
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
-  usePageBreadcrumb(breadcrumbs);
+  useBreadcrumb(breadcrumbs);
   const spanning = useSpansSpaces();
   return (
     <div data-page-header className="mb-4">
@@ -1200,9 +1205,20 @@ function RailShellSkeleton({
  */
 export function CataloguePageSkeleton() {
   const { t } = useTranslation(["common", "settings"]);
-  usePageBreadcrumb(catalogueTrail(t, useParams().type));
+  useBreadcrumb(catalogueTrail(t, useParams().type));
   return (
     <Waiting>
+      {/* Below `md` the kinds are chips above the list (`OrgCatalogue`), the rail being hidden. */}
+      <div
+        className="-mx-4 mb-4 flex gap-1.5 overflow-hidden px-4 md:hidden"
+        data-testid="catalogue-kind-chips-skeleton"
+      >
+        {CATALOGUE_KINDS.map((kind) => (
+          <div key={kind} className="flex h-11 shrink-0 items-center">
+            <Skeleton className="h-8 w-24 rounded-full" />
+          </div>
+        ))}
+      </div>
       <SkeletonLine className="mb-4 w-32 text-xl font-semibold" />
       <CollectionBlocks frameless columns />
     </Waiting>

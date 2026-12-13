@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -15,7 +15,7 @@ import { useAuth } from "../hooks/use-auth";
 
 export function MagicLinkPage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("magicLink.title") }]);
+  useBreadcrumb([{ label: t("magicLink.title") }]);
   const { startMagicLink } = useAuth();
   const location = useLocation();
   const prefillEmail = (location.state as { email?: string })?.email ?? "";

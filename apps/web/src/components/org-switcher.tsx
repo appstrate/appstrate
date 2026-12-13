@@ -34,7 +34,7 @@ import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useContextNames } from "../hooks/use-context-names";
 import { ALL_SPACES, isSpaceId, orgPath, studioPath } from "../lib/addresses";
 import { useOrgPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { isSpaceEnterable, overviewOffered } from "../lib/space-lists";
+import { allSpacesOffered, isSpaceEnterable } from "../lib/space-lists";
 import { Command, CommandInput } from "@appstrate/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -340,7 +340,7 @@ export function OrgSwitcher() {
   const overviewLabel = t("overview.title");
   // Offered by nearly every listing, so it shows while the spaces load; only their rows wait.
   const offersOverview =
-    (orgSpaces.isPending || overviewOffered(orgSpaces.data)) &&
+    (orgSpaces.isPending || allSpacesOffered(orgSpaces.data)) &&
     matchesSearch(query, [overviewLabel]);
   const overviewCurrent = spanning;
 
@@ -441,8 +441,8 @@ export function OrgSwitcher() {
                 {shownOrgs.map((org) => {
                   const isCurrent = org.id === currentOrg.id;
                   return (
-                    // Switches to this organization, in « Tous les espaces », and keeps the panel
-                    // open on its workspaces. Its gear switches too: the settings it opens are
+                    // Switches to this organization, at its home (the last Work scope opened there),
+                    // and keeps the panel open on its workspaces. Its gear switches too: the settings it opens are
                     // this organization's.
                     <PickerRow
                       key={org.id}

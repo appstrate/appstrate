@@ -10,7 +10,6 @@ import { agentLaunchRefusal } from "../hooks/use-agent-readiness";
 import { useRun, useRunLogs } from "../hooks/use-runs";
 import { useRunLauncher, useCancelRun } from "../hooks/use-mutations";
 import { useRunRealtime, type RunMetricEvent, type RunLogEvent } from "../hooks/use-realtime";
-import { useCurrentOrgId } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { buildLogEntries, buildTurnRows } from "../components/log-utils";
 import { RunModal } from "../components/run-modal";
@@ -26,7 +25,7 @@ import type { components } from "../api/client";
 import { formatDateField } from "../lib/format-date";
 import { isPublishedFileLogEvent } from "../lib/files";
 import { searchOf } from "../lib/url-search";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { replayVersion } from "../lib/version-selector";
 import { useRunMemories, useRunPinned } from "../hooks/use-persistence";
 import {
@@ -51,7 +50,7 @@ import type { JournalOverviewFilter } from "../components/log-viewer";
 import { isQueryInFlight } from "../lib/query-state";
 import { findModelFallback } from "../lib/run-model-fallback";
 import { findRunErrorReason } from "../lib/run-error";
-import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
+import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { packageRest } from "../lib/addresses";
 
 /** Wire shape of a persisted log row (spec `RunLog`); `createdAt` is an ISO string. */
@@ -143,8 +142,7 @@ function RunDetailBody() {
     const terminal = !!status && !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(status);
     if (run && runId && terminal) {
       markRead.mutate({
-        params: { path: { id: runId } },
-        ...spaceHeader(run.spaceId),
+        params: { path: { id: runId }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
       void invalidateRunLogs(qc, orgId, spaceId, runId);
     }
@@ -258,14 +256,7 @@ function RunDetailBody() {
   if (isQueryInFlight(runQuery)) return <RunDetailSkeleton agentName={agent?.display_name} />;
 
   if (error || !run) {
-    return (
-      <UnreadableDetail
-        kind="run"
-        id={runId ?? ""}
-        error={error}
-        pending={<RunDetailSkeleton agentName={agent?.display_name} />}
-      />
-    );
+    return <UnreadableDetail kind="run" id={runId ?? ""} error={error} />;
   }
   const rerunRefusal = agent ? agentLaunchRefusal(agent) : null;
 

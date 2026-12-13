@@ -88,15 +88,7 @@ function ScheduleDetailBody() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   if (isQueryInFlight(scheduleQuery)) return <ScheduleDetailSkeleton />;
-  if (error || !schedule)
-    return (
-      <UnreadableDetail
-        kind="schedule"
-        id={id ?? ""}
-        error={error}
-        pending={<ScheduleDetailSkeleton />}
-      />
-    );
+  if (error || !schedule) return <UnreadableDetail kind="schedule" id={id ?? ""} error={error} />;
   const tabs: DetailTab<ScheduleTab>[] = [
     { value: "overview", label: t("detail.overview.summary"), icon: LayoutGrid },
     { value: "runs", label: t("common:nav.runs"), icon: Play },

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { matchRoutes } from "react-router-dom";
 import {
   accountPath,
   chatConversationOf,
@@ -19,6 +18,7 @@ import {
   sheetRest,
   isSheetAddress,
   studioPath,
+  withSpaceSegment,
 } from "../addresses.ts";
 
 describe("address builders", () => {
@@ -71,6 +71,21 @@ describe("the chat's addresses", () => {
     expect(isChatAddress(readAddress("/o/acme/s/all/dashboard"))).toBe(false);
     expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
     expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
+  });
+
+  it("keeps a conversation segment that does not decode as it is, never throwing", () => {
+    expect(chatConversationOf(readAddress("/o/acme/s/all/chat/%E0%A4%A"))).toBe("%E0%A4%A");
+  });
+});
+
+describe("withSpaceSegment", () => {
+  it("replaces the space segment of a Work address, its rest and suffix kept", () => {
+    const address = readAddress("/o/acme/s/spc_1/agents/@a/x");
+    if (address.level !== "work") throw new Error("a Work address");
+    expect(withSpaceSegment(address, "spc_2", "?q=1#tab")).toBe(
+      "/o/acme/s/spc_2/agents/@a/x?q=1#tab",
+    );
+    expect(withSpaceSegment(address, "all")).toBe("/o/acme/s/all/agents/@a/x");
   });
 });
 
@@ -142,19 +157,5 @@ describe("onboarding addresses", () => {
     expect(readAddress("/onboarding/create")).toEqual({ level: "instance" });
     expect(readAddress("/onboarding/waiting")).toEqual({ level: "instance" });
     expect(readAddress("/welcome")).toEqual({ level: "instance" });
-  });
-
-  it("outranks the Organization shell's not-found: each step's path wins over `/o/:org/*`", () => {
-    const routes = [
-      { path: "/o/:org/*", id: "frame-not-found" },
-      ...ONBOARDING_STEPS.map((step) => ({ path: `/o/:org/onboarding/${step}`, id: step })),
-    ];
-    for (const step of ONBOARDING_STEPS) {
-      const match = matchRoutes(routes, onboardingPath("acme", step));
-      expect(match?.[0]?.route.id).toBe(step);
-    }
-    expect(matchRoutes(routes, "/o/acme/onboarding/unknown")?.[0]?.route.id).toBe(
-      "frame-not-found",
-    );
   });
 });

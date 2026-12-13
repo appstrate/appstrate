@@ -39,7 +39,7 @@ export function OrgHomeRedirect() {
 }
 
 /** What `/o/:org` draws while the reader's home is still undecided: the chat, wherever the instance loads it. */
-export function HomeSkeleton() {
+function HomeSkeleton() {
   return useAppConfig().features.chat ? <ChatPanelSkeleton /> : <DashboardSkeleton />;
 }
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCurrentOrgId } from "./use-org";
 import { useRowSpaceGrants } from "./use-permissions";
-import { useCurrentSpaceId } from "./use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
 import { ACROSS_SPACES } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -14,7 +13,7 @@ export function useOrgScope(targetSpaceId?: string) {
   const spaceId = targetSpaceId ?? workingSpaceId;
   return {
     enabled: !!orgId && !!spaceId,
-    header: scopeHeader(orgId, spaceId),
+    header: scopeHeader({ orgId, spaceId }),
   };
 }
 

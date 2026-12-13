@@ -23,15 +23,15 @@ import { ClientsTable } from "./clients-table";
 function AuthTechnicalSettings({
   packageId,
   authKey,
-  overview,
+  spanning,
 }: {
   packageId: string;
   authKey: string;
-  overview: boolean;
+  spanning: boolean;
 }) {
   const { t } = useTranslation("settings");
   const { data: list, isLoading: clientsLoading } = useIntegrationClients(
-    overview ? "org" : "space",
+    spanning ? "org" : "space",
     packageId,
     authKey,
   );
@@ -127,7 +127,7 @@ export function ConfigAuthBlock({
         <AuthTechnicalSettings
           packageId={packageId}
           authKey={status.auth_key}
-          overview={spanning}
+          spanning={spanning}
         />
       )}
     </section>

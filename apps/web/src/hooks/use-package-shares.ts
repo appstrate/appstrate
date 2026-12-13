@@ -2,7 +2,7 @@
 
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 
 /**
  * Withdraws `packageId` from `spaceId` (`DELETE …/shares/{spaceId}`): the home's share or the
@@ -14,7 +14,9 @@ export async function removePackageFromSpace(
   actSpace: string | null,
 ) {
   await client.DELETE("/api/packages/{scope}/{name}/shares/{spaceId}", {
-    params: { path: { ...splitPackageRef(packageId), spaceId } },
-    ...spaceHeader(actSpace),
+    params: {
+      path: { ...splitPackageRef(packageId), spaceId },
+      header: scopeHeader({ spaceId: actSpace }),
+    },
   });
 }

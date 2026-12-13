@@ -12,12 +12,12 @@ import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
 import { APPROVED_TOOLS_HEADER, warnApprovedTools } from "../lib/export-approved-tools";
 import { splitPackageRef } from "../lib/package-paths";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
 import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
-import { useCurrentOrgId } from "./use-org";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
+import { usePackageActSpaceOf } from "./use-library";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
@@ -40,7 +40,7 @@ import type {
   VersionListItem,
   VersionDetailResponse,
 } from "@appstrate/shared-types";
-import { useOrgPath, useCurrentSpaceId } from "./use-scope";
+import { useOrgPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the mutations reach them by name. The version reads are typed.
@@ -128,20 +128,16 @@ async function fetchPackageDetail(
   const path = splitPackageRef(packageId);
   // Omitted: the server picks the draft for a writer, else the latest version. An explicit `draft` is an author's read (`403 draft_not_writable` for others).
   const query = version ? { query: { version } } : {};
-  const headers = spaceHeader(spaceId);
+  const header = scopeHeader({ spaceId });
   if (type === "agent") {
     const { data, response } = await client.GET("/api/packages/agents/{scope}/{name}", {
-      params: { path, ...query },
-      ...headers,
+      params: { path, ...query, header },
     });
     return { ...normalizeAgentDetail(data!), etag: response.headers.get("ETag") };
   }
   const { data, response } = await client.GET(
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}`,
-    {
-      params: { path, ...query },
-      ...headers,
-    },
+    { params: { path, ...query, header } },
   );
   return { ...normalizePackageItemDetail(data!), etag: response.headers.get("ETag") };
 }
@@ -189,7 +185,11 @@ export async function fetchPackageIndex<T extends PackageType>(
 ): Promise<PackageIndexItem<T>[]> {
   const segment: Segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
   const rows = !acrossOrgId
-    ? (await client.GET(`/api/packages/${segment}`, spaceHeader(spaceId))).data!.data
+    ? (
+        await client.GET(`/api/packages/${segment}`, {
+          params: { header: scopeHeader({ spaceId }) },
+        })
+      ).data!.data
     : (
         await client.GET(`/api/orgs/{orgId}/packages/${segment as Exclude<Segment, "agents">}`, {
           params: { path: { orgId: acrossOrgId } },
@@ -251,13 +251,13 @@ function usePackageDetail<T extends PackageType>(
 }
 
 /**
- * Deletes from the package's sheet, in the space it reads the package in: its home whenever the
- * reader reaches it (`libraryReadSpaceId`), where the server judges the deletion anyway. Leaves
- * for the catalogue, the sheet being gone.
+ * Deletes the package, naming the space a write about the package as a whole names
+ * (`usePackageActSpaceOf`: its home whenever the reader reaches it), where the server judges the
+ * deletion anyway, whatever page it starts from. Leaves for the catalogue, the sheet being gone.
  */
 function useDeletePackage(type: PackageType) {
   const qc = useQueryClient();
-  const spaceId = useCurrentSpaceId();
+  const actSpaceOf = usePackageActSpaceOf();
   const navigate = useNavigate();
   const orgPath = useOrgPath();
   const { t } = useTranslation("settings");
@@ -265,8 +265,7 @@ function useDeletePackage(type: PackageType) {
   return useMutation({
     mutationFn: async (id: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}`, {
-        params: { path: splitPackageRef(id) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(id), header: scopeHeader({ spaceId: actSpaceOf(id) }) },
       });
     },
     onSuccess: () => {
@@ -292,8 +291,7 @@ export async function movePackageHome(
   spaceId: string | null,
 ): Promise<void> {
   await client.PUT("/api/packages/{scope}/{name}/home", {
-    params: { path: splitPackageRef(id) },
-    ...spaceHeader(spaceId),
+    params: { path: splitPackageRef(id), header: scopeHeader({ spaceId }) },
     body: { home_space_id: homeSpaceId, keep_in_previous_home: keepInPreviousHome },
   });
 }
@@ -353,7 +351,7 @@ export async function fetchAgents(
 ): Promise<AgentListItem[]> {
   const { data } = acrossOrgId
     ? await client.GET("/api/orgs/{orgId}/agents", { params: { path: { orgId: acrossOrgId } } })
-    : await client.GET("/api/agents", spaceHeader(spaceId));
+    : await client.GET("/api/agents", { params: { header: scopeHeader({ spaceId }) } });
   // Manifest-derived text can be absent. Fork provenance is detail-only.
   return data!.data.map((a) => ({
     ...a,
@@ -376,8 +374,7 @@ export function usePackageDownload(scope: string | undefined, name: string | und
       await downloadOrToast(
         () =>
           client.GET("/api/packages/{scope}/{name}/{version}/download", {
-            params: { path: { scope, name, version } },
-            ...spaceHeader(spaceId),
+            params: { path: { scope, name, version }, header: scopeHeader({ spaceId }) },
             parseAs: "blob",
           }),
         `${stripScope(scope)}-${name}-${version}.afps`,
@@ -400,8 +397,7 @@ export function useAgentBundleExport(scope: string | undefined, name: string | u
       await downloadOrToast(
         async () => {
           const result = await client.GET("/api/agents/{scope}/{name}/bundle", {
-            params: { path: { scope, name }, query: { version } },
-            ...spaceHeader(spaceId),
+            params: { path: { scope, name }, query: { version }, header: scopeHeader({ spaceId }) },
             parseAs: "blob",
           });
           approvedTools = result.response.headers.get(APPROVED_TOOLS_HEADER);
@@ -483,9 +479,8 @@ export function useCreateVersion(type: PackageType, packageId: string) {
       const { data } = await client.POST(`/api/packages/${segment}/{scope}/{name}/versions`, {
         params: {
           path: splitPackageRef(packageId),
-          ...(etag ? { header: { "If-Match": etag } } : {}),
+          header: { ...scopeHeader({ spaceId }), ...(etag ? { "If-Match": etag } : {}) },
         },
-        ...spaceHeader(spaceId),
         body: version ? { version } : undefined,
       });
       return { id: data!.id, version: data!.version };
@@ -517,8 +512,10 @@ export function useDeleteVersion(type: PackageType, packageId: string) {
   return useMutation({
     mutationFn: async (version: string) => {
       await client.DELETE(`/api/packages/${segment}/{scope}/{name}/versions/{version}`, {
-        params: { path: { ...splitPackageRef(packageId), version } },
-        ...spaceHeader(spaceId),
+        params: {
+          path: { ...splitPackageRef(packageId), version },
+          header: scopeHeader({ spaceId }),
+        },
       });
     },
     onSuccess: () => {
@@ -540,7 +537,12 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
       // reflected in `version`/`manifest`/`content`; its `ETag` is the new draft version.
       const { data, response } = await client.POST(
         `/api/packages/${segment}/{scope}/{name}/versions/{version}/restore`,
-        { params: { path: { ...splitPackageRef(packageId), version } }, ...spaceHeader(spaceId) },
+        {
+          params: {
+            path: { ...splitPackageRef(packageId), version },
+            header: scopeHeader({ spaceId }),
+          },
+        },
       );
       return {
         id: data!.id,
@@ -592,8 +594,7 @@ export function useForkPackage() {
       // 201 → the forked package resource, bare: `id` is the new
       // package ID under org scope, `forked_from` the source package ID.
       const { data } = await client.POST("/api/packages/{scope}/{name}/fork", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body: name ? { name } : {},
       });
       return { id: data!.id, forked_from: data!.forked_from ?? null };

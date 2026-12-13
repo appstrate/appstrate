@@ -37,7 +37,7 @@ const SECTION_ICONS: Record<ConfigurationSection, typeof BrainCircuit> = {
 };
 
 /**
- * An agent's Configuration tab: what is set in a space (spec §4.1). What the agent IS for every
+ * An agent's Configuration tab: what is set in a space (spec §6.2). What the agent IS for every
  * space (its definition, files, versions) is edited on its sheet.
  */
 export function AgentConfigurationRail({

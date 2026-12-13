@@ -14,8 +14,8 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import { runRest } from "../lib/addresses";
-import { spaceHeader } from "../lib/scoping-headers";
+import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
+import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
   packageKeys,
@@ -38,7 +38,7 @@ import {
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).
@@ -53,8 +53,7 @@ export function useSaveInputSettings(packageId: string) {
   return useMutation({
     mutationFn: async (settings: { values: Record<string, unknown>; locked_fields: string[] }) => {
       const { data } = await client.PUT("/api/agents/{scope}/{name}/input-settings", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
         body: settings,
       });
       return data!;
@@ -87,6 +86,18 @@ function useRunAgent(packageId: string) {
 }
 
 /**
+ * The space a launched run's page opens in: under « Tous les espaces » none, the page staying
+ * there (spec §5.1); anywhere else the run's own space, never the scope a package sheet's links
+ * remember.
+ */
+export function launchedRunSpace(
+  allSpaces: boolean,
+  runSpaceId: string | null | undefined,
+): SpaceId | undefined {
+  return !allSpaces && isSpaceId(runSpaceId) ? runSpaceId : undefined;
+}
+
+/**
  * The one way the SPA launches a run, each launch in the space it names (`spaceId`: the run's,
  * the one an action acts in). A `409 missing_integration_connection` is a question: the launcher
  * keeps the refused launch, its space and errors for `RunLaunchRecovery`, and `retry` replays it
@@ -94,10 +105,13 @@ function useRunAgent(packageId: string) {
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
+ *
+ * A launch leaves for the run's page, in `launchedRunSpace`.
  */
 export function useRunLauncher(packageId: string) {
   const runAgent = useRunAgent(packageId);
   const studio = useStudioPath();
+  const allSpaces = useAllSpaces();
   const navigate = useNavigate();
   const [refusal, setRefusal] = useState<
     | (LaunchRefusal & {
@@ -135,7 +149,7 @@ export function useRunLauncher(packageId: string) {
     flight.run(
       () =>
         runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-          navigate(studio(runRest(packageId, run.id)));
+          navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
         }),
       {
         onSuccess: () => setRefusal(null),
@@ -215,11 +229,10 @@ export function refreshPackageLists(qc: QueryClient, type?: string) {
 
 /**
  * `meta`: the import modal answers a refusal itself (overwrite and integrity prompts). Into the
- * space each import names, else the page's.
+ * space each import names, the one its dialog was opened for.
  */
 export function useImportPackage(meta?: MutationMeta) {
   const qc = useQueryClient();
-  const pageSpaceId = useCurrentSpaceId();
   return useMutation({
     meta,
     mutationFn: async ({
@@ -230,7 +243,7 @@ export function useImportPackage(meta?: MutationMeta) {
     }: {
       file: File;
       force?: boolean;
-      spaceId?: string;
+      spaceId: string;
       /** The type imported for: an archive of another type is refused before anything is written. */
       type?: PackageType;
     }): Promise<ImportedPackage> => {
@@ -241,8 +254,7 @@ export function useImportPackage(meta?: MutationMeta) {
       // extension so users can drag both kinds into the same modal.
       if (file.name.toLowerCase().endsWith(".afps-bundle")) {
         const { data } = await client.POST("/api/packages/import-bundle", {
-          params: { query: { type } },
-          ...spaceHeader(spaceId ?? pageSpaceId),
+          params: { query: { type }, header: scopeHeader({ spaceId }) },
           // Multipart gap: the generated body types the binary part as `string`; FormData passes through the serializer.
           body: { file },
           bodySerializer: () => fd,
@@ -255,8 +267,10 @@ export function useImportPackage(meta?: MutationMeta) {
         };
       }
       const { data } = await client.POST("/api/packages/import", {
-        params: { query: { force: force || undefined, type } },
-        ...spaceHeader(spaceId ?? pageSpaceId),
+        params: {
+          query: { force: force || undefined, type },
+          header: scopeHeader({ spaceId }),
+        },
         // Multipart gap — see above.
         body: { file },
         bodySerializer: () => fd,
@@ -267,10 +281,9 @@ export function useImportPackage(meta?: MutationMeta) {
   });
 }
 
-/** Into the space each import names, else the page's. */
+/** Into the space each import names, the one its dialog was opened for. */
 export function useImportFromGithub() {
   const qc = useQueryClient();
-  const pageSpaceId = useCurrentSpaceId();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async ({
@@ -280,11 +293,10 @@ export function useImportFromGithub() {
     }: {
       url: string;
       type?: PackageType;
-      spaceId?: string;
+      spaceId: string;
     }) => {
       const { data } = await client.POST("/api/packages/import-github", {
-        params: { query: { type } },
-        ...spaceHeader(spaceId ?? pageSpaceId),
+        params: { query: { type }, header: scopeHeader({ spaceId }) },
         body: { url },
       });
       return data!;
@@ -299,8 +311,7 @@ export function useCancelRun() {
   return useMutation({
     mutationFn: async (run: { id: string; spaceId?: string }) => {
       const { data } = await client.POST("/api/runs/{id}/cancel", {
-        params: { path: { id: run.id } },
-        ...spaceHeader(run.spaceId),
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
       });
       return data!;
     },
@@ -318,8 +329,7 @@ export function useDeleteAgentRuns(packageId: string) {
   return useMutation({
     mutationFn: async (spaceId: string) => {
       const { data } = await client.DELETE("/api/agents/{scope}/{name}/runs", {
-        params: { path: splitPackageRef(packageId) },
-        ...spaceHeader(spaceId),
+        params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
       });
       return data!;
     },
@@ -343,10 +353,9 @@ type CreatePackageBody<T extends PackageType> = T extends "integration"
   ? { manifest: Record<string, unknown>; content?: string; publish?: false }
   : { manifest: Record<string, unknown>; content: string };
 
-/** Creates a package of `type` in the page's space (the one its dialog was opened in). */
-export function useCreatePackage<T extends PackageType>(type: T) {
+/** Creates a package of `type` in `spaceId`, the space its dialog names. */
+export function useCreatePackage<T extends PackageType>(type: T, spaceId: string | null) {
   const qc = useQueryClient();
-  const spaceId = useCurrentSpaceId();
   return useMutation({
     meta: { errorHandledByCaller: true },
     mutationFn: async (
@@ -356,7 +365,7 @@ export function useCreatePackage<T extends PackageType>(type: T) {
         case "agent": {
           const agentBody = body as CreatePackageBody<"agent">;
           const { data } = await client.POST("/api/packages/agents", {
-            ...spaceHeader(spaceId),
+            params: { header: scopeHeader({ spaceId }) },
             // Assert only the manifest across the dynamic-object → strict `AgentManifest` boundary; the server validates it.
             body: {
               ...agentBody,
@@ -367,14 +376,14 @@ export function useCreatePackage<T extends PackageType>(type: T) {
         }
         case "skill": {
           const { data } = await client.POST("/api/packages/skills", {
-            ...spaceHeader(spaceId),
+            params: { header: scopeHeader({ spaceId }) },
             body: body as CreatePackageBody<"skill">,
           });
           return data!;
         }
         case "integration": {
           const { data } = await client.POST("/api/packages/integrations", {
-            ...spaceHeader(spaceId),
+            params: { header: scopeHeader({ spaceId }) },
             body,
           });
           return data!;
@@ -419,8 +428,10 @@ export function useUpdatePackage(type: PackageType, packageId: string) {
       };
     }): Promise<{ id: string; etag: string | null }> => {
       const { data, response } = await client.PATCH(`/api/packages/${segment}/{scope}/{name}`, {
-        params: { path: splitPackageRef(packageId), header: { "If-Match": etag } },
-        ...spaceHeader(spaceId),
+        params: {
+          path: splitPackageRef(packageId),
+          header: { "If-Match": etag, ...scopeHeader({ spaceId }) },
+        },
         body,
       });
       return { id: data!.id, etag: response.headers.get("ETag") };

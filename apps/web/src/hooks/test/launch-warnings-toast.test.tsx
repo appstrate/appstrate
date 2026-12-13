@@ -22,7 +22,8 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 const { $api, client } = await import("../../api/client.ts");
 const { loadIntegrationNames } = await import("../use-integrations.ts");
-const { render } = await import("../../test/render.tsx");
+// The toast names its targets in the organization: rendered at one of its addresses.
+const { renderInOrganization: render } = await import("../../test/render.tsx");
 const { renderInSpace } = await import("../../test/space-context.ts");
 const { useRunLauncher } = await import("../use-mutations.ts");
 const { useCreateSchedule, useUpdateSchedule } = await import("../use-schedules.ts");
@@ -147,8 +148,10 @@ describe("launch warnings, wired", () => {
     await update.mutateAsync({ ...first, etag: '"2"' });
     for (const [index, etag] of ['"1"', '"2"'].entries()) {
       expect(patch).toHaveBeenNthCalledWith(index + 1, "/api/schedules/{id}", {
-        params: { path: { id: "sch_1" }, header: { "If-Match": etag } },
-        headers: { "X-Space-Id": "spc_1" },
+        params: {
+          path: { id: "sch_1" },
+          header: { "X-Org-Id": undefined, "X-Space-Id": "spc_1", "If-Match": etag },
+        },
         body: { enabled: false },
       });
     }

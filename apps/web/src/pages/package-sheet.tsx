@@ -26,7 +26,6 @@ import { PackageActionsDropdown } from "../components/package-detail/package-act
 import { PackageCommonSection } from "../components/package-detail/package-common-section";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { PackageUsage } from "../components/package-detail/package-usage";
-import { isOwnedSource } from "../components/package-detail/owned-source";
 import { SheetDefinition } from "../components/package-sheet/sheet-definition";
 import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/sheet-header";
 import { SheetOverview } from "../components/package-sheet/sheet-overview";
@@ -65,6 +64,7 @@ export function PackageSheetPage() {
   // invalidated.
   if (!row) return library.isFetching ? <PackageSheetSkeleton /> : <NotFoundPage />;
   const type = row.type;
+  // Nobody writes a system package: the organization owns every other one.
   const system = row.source === "system";
   return (
     <SheetPackageProvider value={{ type, id: packageId }}>
@@ -74,6 +74,7 @@ export function PackageSheetPage() {
           key={`${packageId}@${version ?? ""}`}
           type={type}
           row={row}
+          system={system}
           packageId={packageId}
           versionParam={version}
         />
@@ -85,11 +86,13 @@ export function PackageSheetPage() {
 function PackageSheetBody({
   type,
   row,
+  system,
   packageId,
   versionParam,
 }: {
   type: PackageType;
   row: LibraryPackageItem;
+  system: boolean;
   packageId: string;
   versionParam: string | undefined;
 }) {
@@ -106,9 +109,6 @@ function PackageSheetBody({
   const other =
     type !== "agent" ? (detail as Versioned<OrgPackageItemDetail> | undefined) : undefined;
   const base = agent ?? other;
-  const source = base?.source;
-  const isOwned = isOwnedSource(source);
-  const system = source === "system";
 
   const versionQuery = useVersionDetail(type, packageId, versionParam);
   const { data: versionDetail, error: versionError } = versionQuery;
@@ -133,7 +133,7 @@ function PackageSheetBody({
   const download = usePackageDownload(scope, name);
   const downloadBundle = useAgentBundleExport(scope, name);
 
-  const tabs = sheetTabsOf(type, { system: row.source === "system" });
+  const tabs = sheetTabsOf(type, { system });
   const [tab, setTab] = useTabWithHash<SheetTab>(tabs, "overview");
   const [creatingVersion, setCreatingVersion] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
@@ -145,7 +145,7 @@ function PackageSheetBody({
     historicalName ?? (agent?.display_name || other?.name || row.name || packageId);
 
   if (isQueryInFlight(detailQuery) || (isVersionView && isQueryInFlight(versionQuery)))
-    return <PackageSheetSkeleton type={type} system={row.source === "system"} />;
+    return <PackageSheetSkeleton type={type} system={system} />;
   // Read in the package's own space, home first: no other space of the reader's would read it.
   if (error || !detail || !base)
     return (
@@ -189,7 +189,7 @@ function PackageSheetBody({
   const downloadVersion = versionLabel ?? base.version ?? undefined;
   // The home's verdict, never the space read in: nobody writes a system package or a version.
   const homeWritable = !!base.home_writable;
-  const editable = homeWritable && isOwned && !isHistoricalVersion;
+  const editable = homeWritable && !system && !isHistoricalVersion;
   const canCreateVersion = editable;
   const published = (base.version_count ?? 0) > 0;
   const unsavedReason = editorDirty ? t("detail.unsavedBlocksAction") : undefined;
@@ -270,7 +270,7 @@ function PackageSheetBody({
         {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
         <PackageOwnershipNotice
           type={type}
-          isOwned={isOwned}
+          isOwned={!system}
           forkedFrom={base.forked_from ?? null}
           draftReadOnly={base.definition === "draft" && !homeWritable}
         />
@@ -299,7 +299,6 @@ function PackageSheetBody({
             editable={editable}
             historical={isHistoricalVersion}
             system={system}
-            isOwned={isOwned}
             published={published}
             onOpenFiles={() => setTab("files")}
           />
@@ -332,7 +331,7 @@ function PackageSheetBody({
 
         {usedByIds && (
           <DetailTabPanel value="used-by">
-            <PackageUsage agentIds={usedByIds} total={row.used_by_agents} />
+            <PackageUsage agentIds={usedByIds} />
           </DetailTabPanel>
         )}
 

@@ -8,9 +8,8 @@ import { useTranslation } from "react-i18next";
 import { Lock, SearchX } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { usePermissions } from "../hooks/use-permissions";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useRouteVerdict } from "../hooks/use-can-reach";
-import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useStudioSpace } from "../hooks/use-scope";
 import { useStudioScopeVerdict } from "../hooks/use-current-space";
 import { cacheHoldsOtherOrg, cacheOrgStore, enterOrg } from "../lib/cache-org";
@@ -80,7 +79,7 @@ export function UnavailableState({ children }: { children?: ReactNode }) {
  */
 export function NotFoundPage() {
   const { t } = useTranslation("common");
-  usePageBreadcrumb([{ label: t("access.unavailable") }]);
+  useBreadcrumb([{ label: t("access.unavailable") }]);
   return (
     <UnavailableState>
       <Button variant="outline" size="sm" render={<Link to="/" />}>
@@ -91,7 +90,8 @@ export function NotFoundPage() {
 }
 
 /**
- * `/o/:org`: the organization the address names, resolved against the reader's list. An unknown
+ * `/o/:org`: the organization the address names, resolved against the reader's list (`OrgGate`
+ * draws the boot screen until it is loaded). An unknown
  * slug or an organization the reader does not belong to is `unknown` (the not-found screen, in the
  * shell the caller picks), never a redirect.
  *
@@ -101,15 +101,13 @@ export function NotFoundPage() {
  * shells stay mounted across the change (their chrome reads keys carrying the organization); only
  * their pages wait for the cache (`OrgPagesOutlet`).
  */
-export function OrgScopeGate({ pending, unknown }: { pending: ReactNode; unknown: ReactNode }) {
-  const { loading } = useOrg();
+export function OrgScopeGate({ unknown }: { unknown: ReactNode }) {
   const orgId = useCurrentOrgId();
   const queryClient = useQueryClient();
   useLayoutEffect(() => {
     if (orgId) enterOrg(queryClient, orgId);
   }, [orgId, queryClient]);
-  if (orgId) return <Outlet />;
-  return <>{loading ? pending : unknown}</>;
+  return orgId ? <Outlet /> : <>{unknown}</>;
 }
 
 /**

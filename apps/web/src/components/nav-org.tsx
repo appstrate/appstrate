@@ -52,9 +52,28 @@ function useRunning(overview: boolean): boolean {
 
 type NavItem = {
   rest: StudioRest;
-  label: string;
+  labelKey: string;
   icon: LucideIcon;
 };
+
+// Three groups, split by what you are DOING rather than by object type:
+// Activité is what happened (dashboard, files, then Runs, rendered specially with its running
+// spinner and unread badge), Construire is what you configure and assemble (agents, skills,
+// integrations, schedules). A schedule is a trigger you set up, like an agent, so it ends
+// Construire. Espace de travail is the open space's own settings (`SPACE_SETTINGS_SCOPES`).
+const ACTIVITY_ITEMS: readonly NavItem[] = [
+  { rest: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
+  { rest: "files", labelKey: "nav.files", icon: FileText },
+];
+
+// No "local MCP servers" entry: a server is the engine of a local integration and reached from
+// it, never used on its own.
+const BUILD_ITEMS: readonly NavItem[] = [
+  { rest: "agents", labelKey: "nav.agents", icon: Layers },
+  { rest: "skills", labelKey: "nav.skills", icon: Wrench },
+  { rest: "integrations", labelKey: "nav.integrations", icon: Boxes },
+  { rest: "schedules", labelKey: "nav.schedules", icon: Calendar },
+];
 
 /** The space's settings group: the `workspace` scope of the settings rails, gated by the same code. */
 const SPACE_SETTINGS_SCOPES = ["workspace"] as const satisfies readonly SettingsScope[];
@@ -90,7 +109,7 @@ export function NavOrg() {
   // The entry the header trail roots the page under, so the two never disagree; else the page's own address.
   const address = useAddress();
   const studioPath = useStudioPath();
-  const trailRootHref = useStore(breadcrumbStore, (s) => s.page.entries[0]?.href);
+  const trailRootHref = useStore(breadcrumbStore, (s) => s.entries[0]?.href);
   const trailRoot = trailRootHref ? readAddress(trailRootHref.split(/[?#]/)[0] ?? "") : null;
   const location =
     trailRoot?.level === "work" && trailRoot.rest
@@ -107,47 +126,29 @@ export function NavOrg() {
   const canReach = useCanReach();
   const ready = useReachReady();
   const { pathname } = useLocation();
-  // The space's settings join the Studio only where a space is open: « Tous les espaces » has none
-  // (the page of a package acts across spaces too), and the chat draws its own navigation.
-  const inSpace = address.level === "work" && address.space !== ALL_SPACES && !spanning;
+  // The space's settings join the Studio only where a space is open: « Tous les espaces » has none,
+  // and the chat draws its own navigation.
+  const inSpace = address.level === "work" && address.space !== ALL_SPACES;
   const settingsSections = useSettingsSections(SPACE_SETTINGS_SCOPES);
   const settingsSection = inSpace ? settingsSections[0] : undefined;
   const activeSettings = settingsSection && activeSettingsItem(settingsSections, pathname);
 
-  // Three groups, split by what you are DOING rather than by object type:
-  // Activité is what happened (dashboard, runs, files), Construire is what you
-  // configure and assemble (agents, skills, integrations, schedules). A schedule
-  // is a trigger you set up, like an agent, so it ends Construire.
-  // Runs is rendered specially (running spinner + unread badge) inside Activité.
   // Every entry, Runs included, is shown exactly when its route's declaration
   // (`lib/route-access.ts`) opens the page it lands on — a custom space role
   // may hold none of them, so no entry is assumed reachable. In « Tous les espaces » the
   // same entries, each opened where some space admits it (`spanningRouteVerdict`).
-  // Espace de travail is the open space's own settings (general, members, API keys, webhooks, end
-  // users), the entries and gates of the `workspace` settings scope.
-  const reachable = (items: NavItem[]) =>
+  const reachable = (items: readonly NavItem[]) =>
     items.filter((i) => canReach(`/o/:org/s/:space/${i.rest}`));
 
-  const activityItems = reachable([
-    { rest: "dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
-    { rest: "files", label: t("nav.files"), icon: FileText },
-  ]);
+  const activityItems = reachable(ACTIVITY_ITEMS);
+  const buildItems = reachable(BUILD_ITEMS);
 
-  // No "local MCP servers" entry: a server is the engine of a local
-  // integration and reached from it, never used on its own.
-  const buildItems = reachable([
-    { rest: "agents", label: t("nav.agents"), icon: Layers },
-    { rest: "skills", label: t("nav.skills"), icon: Wrench },
-    { rest: "integrations", label: t("nav.integrations"), icon: Boxes },
-    { rest: "schedules", label: t("nav.schedules"), icon: Calendar },
-  ]);
-
-  const renderItems = (items: NavItem[]) =>
-    items.map(({ rest, label, icon }) => (
+  const renderItems = (items: readonly NavItem[]) =>
+    items.map(({ rest, labelKey, icon }) => (
       <NavEntry
         key={rest}
         to={studioPath(rest)}
-        label={label}
+        label={t(labelKey)}
         icon={icon}
         active={entryActive(rest)}
       />
@@ -156,12 +157,17 @@ export function NavOrg() {
   const canReachRuns = canReach("/o/:org/s/:space/runs");
 
   // `canReach` answers false until the permission sets land, so the groups would
-  // assemble entry by entry. Draw their frame and rows meanwhile.
+  // assemble entry by entry. Draw their frame and every row they may hold meanwhile.
   if (!ready) {
+    const groups = [
+      { id: "activity", rows: ACTIVITY_ITEMS.length + 1 },
+      { id: "build", rows: BUILD_ITEMS.length },
+      ...(inSpace ? [{ id: "workspace", rows: SETTINGS_RAIL_PLACEHOLDER.workspace.rows }] : []),
+    ];
     return (
       <>
-        {[3, 4, ...(inSpace ? [SETTINGS_RAIL_PLACEHOLDER.workspace.rows] : [])].map((rows) => (
-          <SidebarGroup key={rows}>
+        {groups.map(({ id, rows }) => (
+          <SidebarGroup key={id}>
             <div className="flex h-8 items-center px-2">
               <Skeleton className="h-3 w-20" />
             </div>

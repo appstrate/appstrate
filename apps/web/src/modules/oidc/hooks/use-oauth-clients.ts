@@ -4,8 +4,7 @@
 
 import { useMutation, type MutationMeta } from "@tanstack/react-query";
 import { $api, client, type components, type paths } from "@/api/client";
-import { useCurrentOrgId } from "@/hooks/use-org";
-import { useCurrentSpaceId } from "@/hooks/use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "@/hooks/use-scope";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgOnlyScope } from "@/hooks/use-org-scope";
 import type { AssignableOrgRole } from "@appstrate/shared-types";

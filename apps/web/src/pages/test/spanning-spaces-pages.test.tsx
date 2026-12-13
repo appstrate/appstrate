@@ -658,8 +658,11 @@ describe("the dashboard across spaces", () => {
   });
 
   it("offers the assistant while the space listing has not answered, as once it has", () => {
-    // No org, so no listing: whether the page spans spaces is not known yet, and nothing waits on it.
-    expect(render(<DashboardPage />)).toContain('data-page-action="ask-ai"');
+    // The organization unresolved, so no listing: whether the page spans spaces is not known yet,
+    // and nothing waits on it.
+    expect(render(<DashboardPage />, { initialEntries: ["/o/acme/s/all/dashboard"] })).toContain(
+      'data-page-action="ask-ai"',
+    );
   });
 });
 

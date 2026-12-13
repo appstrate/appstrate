@@ -1087,8 +1087,10 @@ describe("a team space's own admin pin, beside the organization's", () => {
         [
           "/api/integrations/{packageId}/pins/{agentPackageId}",
           {
-            params: { path: { packageId: GMAIL, agentPackageId: AGENT } },
-            headers: { "X-Space-Id": "spc_a" },
+            params: {
+              path: { packageId: GMAIL, agentPackageId: AGENT },
+              header: { "X-Org-Id": undefined, "X-Space-Id": "spc_a" },
+            },
           },
         ],
       ] as never);
@@ -1128,8 +1130,13 @@ describe("an admin pin's writes", () => {
         render(<Probe />, { queryClient: new QueryClient() });
         await writes[0].mutateAsync({ agentPackageId: AGENT, body });
         await writes[1].mutateAsync(AGENT);
-        expect(put.mock.calls).toEqual([[door, { params: { path }, body }]] as never);
-        expect(del.mock.calls).toEqual([[door, { params: { path } }]] as never);
+        // The space's door names the page's space (none in this address); the org's names none.
+        const params =
+          level === "space"
+            ? { path, header: { "X-Org-Id": undefined, "X-Space-Id": undefined } }
+            : { path };
+        expect(put.mock.calls).toEqual([[door, { params, body }]] as never);
+        expect(del.mock.calls).toEqual([[door, { params }]] as never);
       } finally {
         put.mockRestore();
         del.mockRestore();

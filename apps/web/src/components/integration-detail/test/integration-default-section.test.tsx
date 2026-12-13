@@ -453,8 +453,10 @@ describe("the organization's default, inside a team space", () => {
       [
         SPACE_DOOR,
         {
-          params: { path: { packageId: INTEGRATION } },
-          headers: { "X-Space-Id": "spc_a" },
+          params: {
+            path: { packageId: INTEGRATION },
+            header: { "X-Org-Id": undefined, "X-Space-Id": "spc_a" },
+          },
           body,
         },
       ],
@@ -474,7 +476,12 @@ describe("the organization's default, inside a team space", () => {
     expect(await sent("DELETE", () => onReset(() => (done = true)))).toEqual([
       [
         SPACE_DOOR,
-        { params: { path: { packageId: INTEGRATION } }, headers: { "X-Space-Id": "spc_a" } },
+        {
+          params: {
+            path: { packageId: INTEGRATION },
+            header: { "X-Org-Id": undefined, "X-Space-Id": "spc_a" },
+          },
+        },
       ],
     ]);
     expect(done).toBe(true);

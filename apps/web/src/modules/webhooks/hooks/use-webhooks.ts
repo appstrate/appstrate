@@ -8,7 +8,6 @@ import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgOnlyScope } from "@/hooks/use-org-scope";
 import { useCurrentSpaceId } from "@/hooks/use-scope";
-import { mutationInSpace, spaceHeader } from "@/lib/scoping-headers";
 import { usePermissions } from "@/hooks/use-permissions";
 
 /** Wire shape from the OpenAPI spec (components.schemas.WebhookObject). */
@@ -33,7 +32,10 @@ const WEBHOOK_EVENT_SET: Record<WebhookEvent, true> = {
 };
 export const WEBHOOK_EVENTS = Object.keys(WEBHOOK_EVENT_SET) as WebhookEvent[];
 
-/** `X-Org-Id` is passed explicitly so it is part of the query key (org switch refetches). */
+/**
+ * `X-Org-Id` is passed explicitly so it is part of the query key (org switch refetches). The pages
+ * are one space's (`/s/:space/settings/webhooks`): every write takes the address's space.
+ */
 function useWebhookScope() {
   const org = useOrgOnlyScope();
   const spaceId = useCurrentSpaceId();
@@ -95,10 +97,7 @@ export function useCreateWebhook() {
         level === "org"
           ? { level, ...data, events }
           : { level, spaceId: spaceId!, ...data, events };
-      const { data: created } = await client.POST("/api/webhooks", {
-        ...spaceHeader(spaceId),
-        body,
-      });
+      const { data: created } = await client.POST("/api/webhooks", { body });
       if (!created) throw new Error("empty response");
       return created;
     },
@@ -108,20 +107,18 @@ export function useCreateWebhook() {
 
 export function useUpdateWebhook() {
   const invalidate = useInvalidateWebhooks();
-  const mutation = $api.useMutation("patch", "/api/webhooks/{id}", { onSuccess: invalidate });
-  return mutationInSpace(mutation, useCurrentSpaceId());
+  return $api.useMutation("patch", "/api/webhooks/{id}", { onSuccess: invalidate });
 }
 
 export function useDeleteWebhook() {
   const qc = useQueryClient();
-  const mutation = $api.useMutation("delete", "/api/webhooks/{id}", {
+  return $api.useMutation("delete", "/api/webhooks/{id}", {
     onSuccess: () => {
       void invalidatePaths(qc, ["/api/webhooks"]);
       // The page still showing the deleted webhook would re-read it, a 404: stale only.
       void invalidatePaths(qc, ["/api/webhooks/{id}", "/api/webhooks/{id}/deliveries"], "none");
     },
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useTestWebhook() {

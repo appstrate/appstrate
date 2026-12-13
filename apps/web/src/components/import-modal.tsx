@@ -19,7 +19,8 @@ import { usePackageAddress } from "../hooks/use-scope";
 
 interface ImportModalProps {
   onClose: () => void;
-  spaceId?: string;
+  /** The space the import writes in. */
+  spaceId: string;
   /**
    * The package type imported for, when the import is opened from that type's
    * page or field: the server refuses an archive of another type before
@@ -149,7 +150,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
 
   return (
     <FormModal
-      inSpace={spaceId ?? true}
+      inSpace={spaceId}
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();

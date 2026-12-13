@@ -7,7 +7,7 @@ import { ResourceErrorState } from "@/components/page-states";
 import { DetailTabPanel, DetailTabs, UnderlineTabList } from "@/components/detail-tabs";
 import { UnderlineTabsSkeleton, Waiting } from "@/components/loading-skeletons";
 import { SettingsPageBadges } from "@/components/settings/settings-page-actions";
-import { usePageBreadcrumb } from "@/hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { useStudioPath } from "@/hooks/use-scope";
 import { useTabWithHash } from "@/hooks/use-tab-with-hash";
 import { isQueryInFlight } from "@/lib/query-state";
@@ -47,7 +47,7 @@ export function WebhookDetailPage() {
   const [tab, setTab] = useTabWithHash(WEBHOOK_TABS, "deliveries");
   const studioPath = useStudioPath();
   // The settings heading shows the last crumb: the webhook's URL under its list.
-  usePageBreadcrumb(
+  useBreadcrumb(
     webhook
       ? [
           { label: t("settings:webhooks.pageTitle"), href: studioPath("settings/webhooks") },

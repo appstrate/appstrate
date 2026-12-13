@@ -43,7 +43,7 @@ import { UnsavedChangesModal } from "../unsaved-changes-modal";
 import { FileActionsMenu } from "./file-actions";
 import { FileTree } from "./file-tree";
 import { PackageFileSource } from "./package-file-source";
-import { ManifestFileEditor } from "./package-files-section";
+import { ManifestFileEditor } from "./manifest-file-editor";
 import { PackageFileTextEditor } from "./package-file-text-editor";
 import { SaveBar } from "../save-bar";
 import { usePackageFileIndex } from "./use-package-file-index";

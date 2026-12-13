@@ -17,7 +17,7 @@ import {
 } from "../lib/catalogue-link";
 import { catalogueTrail } from "../lib/catalogue-trail";
 import { useOrgSlug } from "../hooks/use-scope";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 
 /** `/o/<org>/catalogue` lands on the first kind, on Découvrir unless the query says otherwise; query and entry state ride along. */
 export function CatalogueIndexRedirect() {
@@ -38,7 +38,7 @@ export function CataloguePage() {
   const { type = "" } = useParams();
   const { search } = useLocation();
   const { t } = useTranslation(["common", "settings"]);
-  usePageBreadcrumb(catalogueTrail(t, type));
+  useBreadcrumb(catalogueTrail(t, type));
 
   // A view or a kind the catalogue does not have is an address that does not exist.
   const view = catalogueViewOf(search);

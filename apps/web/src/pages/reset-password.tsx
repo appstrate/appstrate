@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, CheckCircle } from "lucide-react";
 import { PendingButton } from "@/components/app-ui/pending-button";
@@ -17,7 +17,7 @@ import { errorMessage } from "../lib/mutation-error";
 
 export function ResetPasswordPage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("resetPassword.title") }]);
+  useBreadcrumb([{ label: t("resetPassword.title") }]);
   const { resetPassword } = useAuth();
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token");

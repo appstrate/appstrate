@@ -18,14 +18,14 @@ import {
 } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import { ALL_SPACES, isSpaceId, readAddress, studioPath, type StudioRest } from "../lib/addresses";
+import { ALL_SPACES, readAddress, studioPath, type StudioRest } from "../lib/addresses";
 import { lastOpenedOrg } from "../lib/onboarding-entry";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 import { homeOf, type Home } from "../lib/home-route";
 import {
   grantedInSomeActingSpace,
-  isSpaceEnterable,
   opensInScope,
+  rememberedStudioScope,
   spacesWhere,
   spanningRouteVerdict,
 } from "../lib/space-lists";
@@ -140,17 +140,13 @@ export function useReachReady(): boolean {
  * for a role with the Studio only where it may also write there (a read-only chat only rereads
  * past sessions), judged across the acting spaces once their listing answers; else the Studio's
  * dashboard; else a refusal, or `pending` while the grants are unknown. Both open in the reader's
- * last scope (`useStudioScope`), « Tous les espaces » when none or when its space can no longer be
- * entered. `to` is the address of `chat` and `studio`.
+ * last scope while it still opens (`useStudioScope`). `to` is the address of `chat` and `studio`.
  */
 export function useHome(): { kind: Home; to: string | null } {
   const { ready } = usePermissions();
   const { data: spaces, isPending } = useSpaces();
   const studio = useStudioReach();
-  const last = useStudioScope()?.space;
-  const stale =
-    isSpaceId(last) && !!spaces && !spaces.some((s) => s.id === last && isSpaceEnterable(s));
-  const space = stale ? ALL_SPACES : last;
+  const space = useStudioScope()?.space;
   const toChat = useChatPath()(undefined, space);
   const toStudio = useStudioPath()(undefined, space);
   const reachable = useCanReach()(toChat);
@@ -166,7 +162,7 @@ export function useHome(): { kind: Home; to: string | null } {
 /**
  * A Studio page for a page whose address names no organization (the Account shell), by the home's
  * rule (`RootRedirect`, `useHome`): the organization the reader opened last, else their first, in
- * its last scope, « Tous les espaces » when none or when that space can no longer be entered.
+ * its last scope while it still opens (`rememberedStudioScope`).
  * `null` until that organization's space listing answers, and where the page does not open for
  * the reader there (`opensInScope`).
  */
@@ -180,8 +176,7 @@ export function useLastOrgStudioPath(rest: StudioRest): string | null {
   );
   const spaces = useSpacesByOrg(org ? [org.id] : []).get(org?.id ?? "");
   if (!org || !spaces) return null;
-  const space =
-    isSpaceId(last) && spaces.some((s) => s.id === last && isSpaceEnterable(s)) ? last : ALL_SPACES;
+  const space = rememberedStudioScope(last, spaces, false);
   const target = studioPath({ org: org.slug, space }, rest);
   const route = routeOf(target);
   return route && opensInScope(route, spaces, space === ALL_SPACES ? null : space) ? target : null;

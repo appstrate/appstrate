@@ -47,10 +47,13 @@ const WORDS = {
  */
 export function CreatePackageModal({
   type,
+  spaceId,
   integrationId,
   onClose,
 }: {
   type: NewPackageType;
+  /** The space the package is created in, and where `integrationId` is resolved. */
+  spaceId: string;
   /** An integration to start an agent with; offered only when it resolves in this space. */
   integrationId?: string;
   onClose: () => void;
@@ -61,7 +64,7 @@ export function CreatePackageModal({
   const navigate = useNavigate();
   const studio = useStudioPath();
   const org = useOrgPath();
-  const create = useCreatePackage(type);
+  const create = useCreatePackage(type, spaceId);
   const [displayName, setDisplayName] = useState("");
   const [id, setId] = useState("");
   const [idEdited, setIdEdited] = useState(false);
@@ -71,7 +74,8 @@ export function CreatePackageModal({
   const [error, setError] = useState<string | null>(null);
   const [useIntegration, setUseIntegration] = useState(true);
   // Never trusted blindly: an id the caller cannot read (or a typo) resolves to nothing and is not offered.
-  const offered = useIntegrationDetail(type === "agent" ? integrationId : undefined).data?.manifest;
+  const offered = useIntegrationDetail(type === "agent" ? integrationId : undefined, spaceId).data
+    ?.manifest;
   const valid =
     displayName.trim() !== "" &&
     SLUG_REGEX.test(id) &&
@@ -107,7 +111,7 @@ export function CreatePackageModal({
 
   return (
     <FormModal
-      inSpace
+      inSpace={spaceId}
       onClose={onClose}
       title={t(WORDS[type].title)}
       description={t(WORDS[type].description)}

@@ -379,7 +379,6 @@ export function IntegrationDetailPage() {
   const m = detail.manifest;
   // Only the package detail knows the source.
   const source = pkg?.source;
-  const version = pkgLoading ? undefined : (pkg?.version ?? m.version);
   const isOwned = isOwnedSource(source);
 
   const tabs: DetailTab<(typeof INTEGRATION_TABS)[number]>[] = [
@@ -400,13 +399,11 @@ export function IntegrationDetailPage() {
           displayName: detail.display_name,
           source: source ?? "",
           type: "integration",
-          version,
           icon: detail.icon,
           homeOwner,
           homeSpaceId: homeSpaceId ?? null,
           spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
         }}
-        isHistoricalVersion={false}
         tabs={tabs}
         status={
           // The working space's switch: in « Tous les espaces » the spaces it is active in say it.

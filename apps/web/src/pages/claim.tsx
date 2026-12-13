@@ -10,7 +10,7 @@
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
@@ -21,7 +21,7 @@ import { errorMessage } from "../lib/mutation-error";
 
 export function ClaimPage() {
   const { t } = useTranslation(["common"]);
-  usePageBreadcrumb([{ label: t("claim.title") }]);
+  useBreadcrumb([{ label: t("claim.title") }]);
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");

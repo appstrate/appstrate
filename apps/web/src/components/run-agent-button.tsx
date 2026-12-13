@@ -19,9 +19,8 @@ import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packag
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { usePageSpace } from "../hooks/use-page-space";
-import { useCurrentOrgId } from "../hooks/use-org";
 import { ReadSpaceProvider } from "../hooks/read-space";
-import { useCurrentSpaceId } from "../hooks/use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";

@@ -103,13 +103,8 @@ const ENTRIES: Record<SettingsScope, readonly EntryDef[]> = {
   ],
 };
 
-/** The page a scope's index opens when the rail lists none of its entries: the one whose gate says why. */
-const FALLBACK_ENTRY: Record<SettingsScope, RoutePath> = {
-  organization: "/o/:org/settings/general",
-  me: "/o/:org/me/access",
-  workspace: "/o/:org/s/:space/settings/general",
-  account: "/account/general",
-};
+/** The page a scope's index opens when the rail lists none of its entries: its first, whose gate says why. */
+const fallbackEntry = (scope: SettingsScope): RoutePath => ENTRIES[scope][0]![0];
 
 /**
  * The rail as drawn for `scopes`: entries whose route `RouteGate` refuses (feature, team space,
@@ -172,7 +167,7 @@ export function firstSettingsPath(
 ): string {
   return (
     sections.find((section) => section.scope === scope)?.items[0]?.to ??
-    addressOf(FALLBACK_ENTRY[scope], address)
+    addressOf(fallbackEntry(scope), address)
   );
 }
 

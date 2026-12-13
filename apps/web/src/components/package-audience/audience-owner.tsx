@@ -119,7 +119,7 @@ export function AudienceOwner({
   /** The space it leaves keeps it once saved: its row in the list stays ticked. */
   keep: boolean;
   disabled?: boolean;
-  /** The reader may open the owner space's members page. */
+  /** The reader may open the owner space's members page (`ownerMembersReachable`). */
   membersReachable: boolean;
   onOwnerChange: (spaceId: string) => void;
 }) {
@@ -148,8 +148,7 @@ export function AudienceOwner({
   // A personal home that is not the reader's own gets no sentence: « yours » would be false.
   const whoEdits =
     kind && (kind !== "personal" || isOwnPersonalSpace(home)) ? WHO_EDITS[kind](t, type) : null;
-  // A personal space takes no other member (`personal_space_has_no_members`).
-  const members = kind !== "personal" && membersReachable && (
+  const members = membersReachable && (
     <Link to={membersHref} className="underline">
       {t("packages.homeManageMembers", { context: type })}
     </Link>

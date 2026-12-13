@@ -24,8 +24,7 @@ import { FILE_READER_FRAME, FileReaderSkeleton } from "../components/loading-ske
 import { SpaceNameOf } from "../components/space-name";
 import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
-import { useCurrentOrgId } from "../hooks/use-org";
-import { useOrgSlug, useStudioPath } from "../hooks/use-scope";
+import { useOrgSlug, useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
 import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
 import type { FileContext } from "../lib/file-link";
@@ -41,17 +40,19 @@ export function FileReaderPage() {
   const studio = useStudioPath();
   const { data: file, error } = useFile(fileId);
 
-  if (error && !file) return <EmptyState icon={SearchX} message={t("reader.unavailable")} />;
+  const unavailable = <EmptyState icon={SearchX} message={t("reader.unavailable")} />;
+  if (error && !file) return unavailable;
   if (!file) return <FileReaderSkeleton />;
+  // A file the page cannot address in its own space (a space id the grammar refuses, no
+  // organization in the address) reads as unavailable, like every other failure.
+  const fileSpace = isSpaceId(file.spaceId) ? file.spaceId : null;
+  if (!org || !fileSpace) return unavailable;
 
   // The address names another space than the file's (every space): reopening the file in its own
   // is the one move that changes something.
-  const elsewhere = file.spaceId !== hereSpaceId;
-  const openInSpace = () => {
-    if (!org || !isSpaceId(file.spaceId)) return;
-    const to = studioPath({ org, space: file.spaceId }, fileRest(fileId));
-    requestScopeChange(() => navigate(to));
-  };
+  const elsewhere = fileSpace !== hereSpaceId;
+  const ownAddress = studioPath({ org, space: fileSpace }, fileRest(fileId));
+  const openInSpace = () => requestScopeChange(() => navigate(ownAddress));
   // The content is read in the file's own space where the address names none.
   const context: FileContext | undefined =
     spanning && orgId ? { orgId, spaceId: file.spaceId } : undefined;

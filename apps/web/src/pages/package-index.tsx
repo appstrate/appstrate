@@ -8,7 +8,7 @@
  *
  * In « Tous les espaces » it lists every space the reader reaches, each package
  * once naming its spaces. A row runs in the page's space; creating and
- * importing act in it too (`useSpaceAction`), their dialogs rendered there.
+ * importing act in it too (`useSpaceAction`), handed to their dialogs.
  */
 
 import { useState } from "react";
@@ -28,7 +28,6 @@ import { useColumnVisibility } from "../stores/column-visibility-store";
 import { ImportModal } from "../components/import-modal";
 import { SpaceLibraryHint } from "../components/space-library-hint";
 import { CreatePackageModal } from "../components/create-package-modal";
-import { ReadSpaceProvider } from "../hooks/read-space";
 import { CreationHandoffModal } from "../components/creation-handoff-modal";
 import { useIntegrationDetail } from "../hooks/use-integrations";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -134,6 +133,7 @@ function PackageIndexBody({
   // An id that resolves to nothing (typo, out of reach) is not offered: the draft stays plain.
   const integrationDetail = useIntegrationDetail(
     creation.isOpen ? (creation.integrationId ?? undefined) : undefined,
+    actsIn ?? undefined,
   ).data;
   const integration =
     integrationDetail && creation.integrationId
@@ -181,33 +181,39 @@ function PackageIndexBody({
         view={view}
         onViewChange={setView}
       />
-      {/* The import, the creation and their chooser act in the space the action chose. */}
-      <ReadSpaceProvider spaceId={actsIn}>
-        {importing && canCreate && <ImportModal type={type} onClose={() => setImporting(false)} />}
-        {creating !== null && canCreate && (
-          <CreatePackageModal
-            type={type}
-            integrationId={creating.integrationId ?? undefined}
-            onClose={() => setCreating(null)}
-          />
-        )}
-        {creation.isOpen && (
-          <CreationHandoffModal
-            resource={type}
-            onClose={creation.close}
-            onManual={() => {
-              creation.close();
-              setCreating({ integrationId: creation.integrationId });
-            }}
-            onImport={() => {
-              creation.close();
-              setImporting(true);
-            }}
-            onChat={creation.openChat}
-            integration={integration}
-          />
-        )}
-      </ReadSpaceProvider>
+      {/* The import, the creation and their chooser act in the space the actions act in. */}
+      {actsIn && (
+        <>
+          {importing && canCreate && (
+            <ImportModal type={type} spaceId={actsIn} onClose={() => setImporting(false)} />
+          )}
+          {creating !== null && canCreate && (
+            <CreatePackageModal
+              type={type}
+              spaceId={actsIn}
+              integrationId={creating.integrationId ?? undefined}
+              onClose={() => setCreating(null)}
+            />
+          )}
+          {creation.isOpen && (
+            <CreationHandoffModal
+              resource={type}
+              spaceId={actsIn}
+              onClose={creation.close}
+              onManual={() => {
+                creation.close();
+                setCreating({ integrationId: creation.integrationId });
+              }}
+              onImport={() => {
+                creation.close();
+                setImporting(true);
+              }}
+              onChat={creation.openChat}
+              integration={integration}
+            />
+          )}
+        </>
+      )}
     </>
   );
 }

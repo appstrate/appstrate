@@ -8,7 +8,7 @@ import { linkedSpacePath, rowSpace } from "../lib/across-spaces";
 import { chatConversationOf, type StudioSpace } from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";
 import { studioScopeVerdict, workReturnAddress, type StudioScopeVerdict } from "../lib/space-lists";
-import { conversationSpacesOf } from "../modules/chat/conversation-spaces";
+import { conversationSpacesOf } from "../lib/conversation-spaces";
 import { authStore } from "../stores/auth-store";
 import {
   lastSpaceOf,
@@ -20,8 +20,9 @@ import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
 /**
- * The last single space the reader worked in, in this organization (spec §5.3): what a button that
- * must pick a space offers first. Never what a page shows.
+ * The last single space the reader worked in, in this organization: under « Tous les espaces »
+ * the space the run stream listens in and the space the role preview offers first
+ * (`useSpaceOfferedFirst`). Never what a page shows, nor where a split button starts.
  */
 export function useLastSpaceId(): string | null {
   const orgId = useCurrentOrgId();

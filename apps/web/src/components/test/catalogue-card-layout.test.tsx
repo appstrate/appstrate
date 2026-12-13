@@ -37,6 +37,7 @@ function card() {
         </div>
       }
     />,
+    { initialEntries: ["/o/acme/catalogue/integration"] },
   );
 }
 

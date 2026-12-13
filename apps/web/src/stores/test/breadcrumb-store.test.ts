@@ -9,10 +9,10 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { breadcrumbStore } from "../breadcrumb-store.ts";
 
 const { publish, clear } = breadcrumbStore.getState();
-const labels = () => breadcrumbStore.getState().page.entries.map((entry) => entry.label);
+const labels = () => breadcrumbStore.getState().entries.map((entry) => entry.label);
 
 beforeEach(() => {
-  breadcrumbStore.setState({ page: { owner: null, entries: [] } });
+  breadcrumbStore.setState({ owner: null, entries: [] });
 });
 
 describe("breadcrumb layer", () => {
@@ -41,7 +41,7 @@ describe("breadcrumb layer", () => {
     publish("chat", [{ label: "Thread" }]);
     publish("chat", [{ label: "Thread", slot: true }]);
 
-    expect(breadcrumbStore.getState().page.entries[0]!.slot).toBe(true);
+    expect(breadcrumbStore.getState().entries[0]!.slot).toBe(true);
   });
 
   it("leaves the store untouched when nothing changed", () => {

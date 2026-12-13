@@ -157,7 +157,7 @@ export function SettingsPane({
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [badgeTarget, setBadgeTarget] = useState<HTMLDivElement | null>(null);
   // A page under the entry (a webhook) names itself through its own crumb, which the heading shows.
-  const pageTrail = useStore(breadcrumbStore, (s) => s.page.entries);
+  const pageTrail = useStore(breadcrumbStore, (s) => s.entries);
 
   const activeItem = activeSettingsItem(sections, pathname);
   const activeTab = activeItem?.tabs?.find((tab) => tab.to === pathname);

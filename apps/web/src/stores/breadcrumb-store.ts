@@ -2,7 +2,7 @@
 
 /**
  * The trail the shell header renders. Pages DECLARE breadcrumbs, the header
- * draws them once. The slot remembers its writer and a writer clears it on
+ * draws them once. The store remembers the trail's writer, and a writer clears it on
  * unmount only while it still owns it.
  */
 import { useEffect, useId } from "react";
@@ -15,18 +15,13 @@ export interface BreadcrumbEntry {
   slot?: true;
 }
 
-interface Slot {
+interface BreadcrumbState {
+  /** The page that published the trail, `null` when none holds it. */
   owner: string | null;
   entries: BreadcrumbEntry[];
-}
-
-interface BreadcrumbState {
-  page: Slot;
   publish: (owner: string, entries: BreadcrumbEntry[]) => void;
   clear: (owner: string) => void;
 }
-
-const EMPTY: Slot = { owner: null, entries: [] };
 
 function sameEntries(a: BreadcrumbEntry[], b: BreadcrumbEntry[]): boolean {
   return (
@@ -39,14 +34,15 @@ function sameEntries(a: BreadcrumbEntry[], b: BreadcrumbEntry[]): boolean {
 }
 
 export const breadcrumbStore = createStore<BreadcrumbState>((set, get) => ({
-  page: EMPTY,
+  owner: null,
+  entries: [],
   publish: (owner, entries) => {
-    const slot = get().page;
-    if (slot.owner === owner && sameEntries(slot.entries, entries)) return;
-    set({ page: { owner, entries } });
+    const held = get();
+    if (held.owner === owner && sameEntries(held.entries, entries)) return;
+    set({ owner, entries });
   },
   clear: (owner) => {
-    if (get().page.owner === owner) set({ page: EMPTY });
+    if (get().owner === owner) set({ owner: null, entries: [] });
   },
 }));
 

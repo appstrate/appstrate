@@ -14,6 +14,9 @@ const { render } = await import("../../test/render.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { libraryItem } = await import("../../test/library-item.ts");
 
+/** A card is drawn in an organization: its page's address is built there. */
+const CATALOGUE = { initialEntries: ["/o/acme/catalogue/skill"] };
+
 /** A skill card for a reader holding `spaces:read`, the library listing the skill or not. */
 function skillCard(listed: boolean) {
   const queryClient = memberSpaceClient([testSpace("spc_a", ["skills:read", "spaces:read"])]);
@@ -61,6 +64,7 @@ describe("a package card's title", () => {
   it("is a button, and no link, when the card opens in place", () => {
     const html = render(
       <PackageCard id="@acme/notes" displayName="Notes" type="skill" onOpen={() => {}} />,
+      CATALOGUE,
     );
     expect(html).toMatch(/<button\b[^>]*type="button"[^>]*>Notes<\/button>/);
     expect(html).not.toContain("<a ");
@@ -76,6 +80,7 @@ describe("a package card's title", () => {
         href="/o/acme/packages/@acme/notes"
         onOpen={() => {}}
       />,
+      CATALOGUE,
     );
     expect(html).toMatch(/<a\b[^>]*href="\/o\/acme\/packages\/@acme\/notes"[^>]*>Notes<\/a>/);
     expect(html).not.toContain("<button");

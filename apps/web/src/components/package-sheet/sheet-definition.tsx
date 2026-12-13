@@ -94,8 +94,8 @@ function AgentDefinitionRail({
 }
 
 /**
- * Why the definition is not edited here: the home's role when it is the cause, else that it is
- * not editable here (a system package, one the organization does not own).
+ * Why the definition is not edited here: the home's role, or, for a system package, that nobody
+ * edits it.
  */
 function ReadOnlyNotice({
   type,
@@ -163,7 +163,6 @@ export function SheetDefinition({
   editable,
   historical,
   system,
-  isOwned,
   published,
   onOpenFiles,
 }: {
@@ -175,25 +174,25 @@ export function SheetDefinition({
   editable: boolean;
   historical: boolean;
   system: boolean;
-  isOwned: boolean;
   published: boolean;
   onOpenFiles: () => void;
 }) {
   if (historical) return <VersionDefinition onOpenFiles={onOpenFiles} />;
-  // Not edited here: the same sections, read.
-  const readOnly = editable ? undefined : (
-    <ReadOnlyNotice type={type} system={system} homeSpaceId={(agent ?? other)?.home_space_id} />
-  );
+  // The integration's rail reads the definition it is not handed.
   if (type === "integration") {
     return (
       <IntegrationDefinition
         packageId={packageId}
         definition={editable ? other : undefined}
-        isOwned={isOwned}
+        isOwned={!system}
         published={published}
       />
     );
   }
+  // Not edited here: the same sections, read.
+  const readOnly = editable ? undefined : (
+    <ReadOnlyNotice type={type} system={system} homeSpaceId={(agent ?? other)?.home_space_id} />
+  );
   if (agent) {
     // A summary read (`agents:run` without `agents:read`) carries no manifest: no form to fill.
     if (!agent.manifest) return <div className="p-6">{readOnly}</div>;

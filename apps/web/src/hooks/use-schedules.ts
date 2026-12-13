@@ -7,8 +7,7 @@ import { schemaHasFileFields } from "@appstrate/core/form";
 import { ApiError } from "../api/errors";
 import { client } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-scope";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { packageSightPermissions } from "@appstrate/core/permissions";
@@ -17,7 +16,7 @@ import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { useAgentProxy } from "./use-proxies";
 import { scheduleKeys } from "../lib/query-keys";
-import { spaceHeader } from "../lib/scoping-headers";
+import { scopeHeader } from "../lib/scoping-headers";
 import { launchInput } from "../lib/agent-input";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
@@ -53,7 +52,9 @@ export async function fetchSchedules(
     ? await client.GET("/api/orgs/{orgId}/schedules", {
         params: { path: { orgId: acrossOrgId }, ...query },
       })
-    : await client.GET("/api/schedules", { params: query, ...spaceHeader(spaceId) });
+    : await client.GET("/api/schedules", {
+        params: { ...query, header: scopeHeader({ spaceId }) },
+      });
   return data?.data ?? [];
 }
 
@@ -72,8 +73,7 @@ export function useScheduleById(id: string | undefined) {
         ?.find((s) => s.id === id),
     queryFn: async (): Promise<EnrichedSchedule & { etag?: string | null }> => {
       const { data, response } = await client.GET("/api/schedules/{id}", {
-        params: { path: { id: id! } },
-        ...spaceHeader(spaceId),
+        params: { path: { id: id! }, header: scopeHeader({ spaceId }) },
       });
       // Non-2xx throws via the client middleware, so `data` is defined here.
       return { ...data!, etag: response.headers.get("ETag") };
@@ -124,8 +124,7 @@ export function useCreateSchedule(packageId: string) {
     mutationFn: async (body: ScheduleCreateBody) => {
       const { scope, name } = splitPackageRef(packageId);
       const { data: created } = await client.POST("/api/agents/{scope}/{name}/schedules", {
-        params: { path: { scope, name } },
-        ...spaceHeader(spaceId),
+        params: { path: { scope, name }, header: scopeHeader({ spaceId }) },
         body,
       });
       return created!;
@@ -151,8 +150,7 @@ export function useUpdateSchedule() {
       ...body
     }: ScheduleUpdateBody & { id: string; etag: string; spaceId: string }) => {
       const { data: updated } = await client.PATCH("/api/schedules/{id}", {
-        params: { path: { id }, header: { "If-Match": etag } },
-        ...spaceHeader(spaceId),
+        params: { path: { id }, header: { ...scopeHeader({ spaceId }), "If-Match": etag } },
         body,
       });
       return updated!;
@@ -181,8 +179,7 @@ export function useDeleteSchedule() {
     // In the schedule's own space: under « Tous les espaces » the address names none.
     mutationFn: async ({ id, spaceId }: { id: string; spaceId: string }) => {
       await client.DELETE("/api/schedules/{id}", {
-        params: { path: { id } },
-        ...spaceHeader(spaceId),
+        params: { path: { id }, header: scopeHeader({ spaceId }) },
       });
     },
     onSuccess: () => {

@@ -82,13 +82,13 @@ const MY_CONNECTIONS = {
 function renderOverview(
   dependentIds: string[],
   {
-    overview = false,
+    spanning = false,
     spaceIds,
     detail = DETAIL,
     entry = {},
     permissions = ["integrations:read", "spaces:read"],
   }: {
-    overview?: boolean;
+    spanning?: boolean;
     spaceIds?: string[];
     detail?: IntegrationDetailWire;
     /** Offer overrides of the library entry the audience row reads; the availability repeats them. */
@@ -140,7 +140,7 @@ function renderOverview(
       onOpenConnections={() => {}}
     />,
     {
-      spanning: overview,
+      spanning,
       orgId: ORG_ID,
       spaceId: SPACE_ID,
       queryClient,
@@ -182,7 +182,7 @@ describe("the integration overview", () => {
   });
 
   it("counts the reader's own connections across the integration's spaces, spanning spaces", () => {
-    const html = renderOverview([], { overview: true, spaceIds: ["spc_a", "spc_b"] });
+    const html = renderOverview([], { spanning: true, spaceIds: ["spc_a", "spc_b"] });
     const t = i18nModule.default.getFixedT("fr", "settings");
     // The space-scoped one in spc_b and the org-scoped one; not spc_c's, not another org's.
     expect(statValue(html, t("integration.summary.connections"))).toBe("2");
@@ -190,7 +190,7 @@ describe("the integration overview", () => {
   });
 
   it("waits for the integration's spaces before giving a figure across spaces", () => {
-    const html = renderOverview([], { overview: true });
+    const html = renderOverview([], { spanning: true });
     const t = i18nModule.default.getFixedT("fr", "settings");
     const label = t("integration.summary.connections");
     expect(statValue(html, label)).toBeUndefined();
@@ -199,9 +199,9 @@ describe("the integration overview", () => {
 
   it("says there is nothing to connect for an integration declaring no auths", () => {
     const t = i18nModule.default.getFixedT("fr", "settings");
-    for (const overview of [false, true]) {
+    for (const spanning of [false, true]) {
       const html = renderOverview([], {
-        overview,
+        spanning,
         spaceIds: ["spc_a", "spc_b"],
         detail: UNAUTHENTICATED,
       });
@@ -222,7 +222,7 @@ describe("the integration overview", () => {
     });
 
     it("is hidden in « Tous les espaces », which has no working-space answer", () => {
-      const html = renderOverview([], { overview: true, spaceIds: ["spc_a"] });
+      const html = renderOverview([], { spanning: true, spaceIds: ["spc_a"] });
       expect(html).not.toContain(t("packages.availability.title"));
     });
 

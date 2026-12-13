@@ -22,11 +22,22 @@ export const ROUTE_ACCESS = {
 } satisfies Record<string, RouteAccess>;
 
 export type RoutePath = keyof typeof ROUTE_ACCESS;
-export type StudioRoutePath = keyof typeof STUDIO_ROUTES;
 
 /** `path` is `prefix` or lies below it, segment by segment (`/catalogueX` is not under `/catalogue`). */
 export const isUnder = (path: string, prefix: string) =>
   path === prefix || path.startsWith(`${prefix}/`);
+
+/**
+ * Addresses a signed-in reader opens without belonging to an organization (`OrgGate` sends one with
+ * none to the onboarding everywhere else): the welcome, the org-less onboarding steps (create,
+ * waiting; `/o/<org>/onboarding/…` names one), an invitation, the auth callback, and the Account
+ * shell, which concerns the person outside any organization (spec §3).
+ */
+const ORG_GATE_BYPASS = ["/welcome", "/onboarding", "/invite", "/auth/callback", "/account"];
+
+export function bypassesOrgGate(pathname: string): boolean {
+  return ORG_GATE_BYPASS.some((prefix) => isUnder(pathname, prefix));
+}
 
 /** Which groups the Organization shell's rail draws, and how wide its page is. */
 export type OrganizationLayout = "catalogue" | "onboarding" | "settings";
@@ -41,7 +52,7 @@ export function organizationLayoutOf(rest: string): OrganizationLayout {
   return isUnder(rest, "catalogue") || isUnder(rest, "packages") ? "catalogue" : "settings";
 }
 
-export function isStudioRoute(path: RoutePath): path is StudioRoutePath {
+function isStudioRoute(path: RoutePath): path is keyof typeof STUDIO_ROUTES {
   return Object.prototype.hasOwnProperty.call(STUDIO_ROUTES, path);
 }
 

@@ -28,7 +28,6 @@ const {
   viewAsStore,
   enterViewAs,
   exitViewAs,
-  getViewAsHeader,
   personaInit,
   readStoredPreview,
   takeViewAsStopped,
@@ -46,6 +45,9 @@ const { endPreviewIfRefused, noteViewAsRefusal, viewAsRefusalCode } =
   await import("../../lib/view-as-refusal.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { ViewAsBanner } = await import("../../components/view-as-banner.tsx");
+
+/** The persona header the transport puts on a request of the page the tab shows. */
+const sentHeader = () => buildScopingHeaders()["X-View-As"] ?? null;
 const { RailLayout } = await import("../../components/rail-layout.tsx");
 const { render } = await import("../../test/render.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -107,18 +109,18 @@ beforeEach(() => {
 describe("view-as store", () => {
   it("serializes the header in the grammar the server parses", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    expect(getViewAsHeader()).toBe("org_role=member; space=spc_1; role=preset:viewer");
+    expect(sentHeader()).toBe("org_role=member; space=spc_1; role=preset:viewer");
   });
 
   it("omits the space pair when the persona names no space", () => {
     enterViewAs({ orgId: "org_a", orgRole: "guest", space: null }, ORGS_AS_PERSONA);
-    expect(getViewAsHeader()).toBe("org_role=guest");
+    expect(sentHeader()).toBe("org_role=guest");
   });
 
   it("stays silent in every organization but its own", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
     showing("/o/other/s/spc_1/agents");
-    expect(getViewAsHeader()).toBeNull();
+    expect(sentHeader()).toBeNull();
     expect(buildScopingHeaders()["X-View-As"]).toBeUndefined();
   });
 
@@ -127,28 +129,26 @@ describe("view-as store", () => {
   // in the organization.
   it("is silent in the Account shell, and on again back in the organization", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    const serialized = getViewAsHeader();
+    const serialized = sentHeader();
     showing("/account/connections");
-    expect(getViewAsHeader()).toBeNull();
+    expect(sentHeader()).toBeNull();
     expect(buildScopingHeaders()).toEqual({});
-    // A callback built on the page left (a stale reactive value) carries none either.
-    expect(buildScopingHeaders(true)).toEqual({});
     // A read that names the previewed organization itself is still the reader's own there.
     expect(viewAsHeaderFor("org_a")).toBeNull();
     expect(viewAsStore.getState().persona).toEqual(PERSONA);
     showing("/o/acme/settings/general");
-    expect(getViewAsHeader()).toBe(serialized);
+    expect(sentHeader()).toBe(serialized);
   });
 
   it("follows the organization a request names: never toward another one", () => {
     enterViewAs(PERSONA, ORGS_AS_PERSONA);
-    const serialized = getViewAsHeader();
+    const serialized = sentHeader();
     expect(viewAsHeaderFor("org_a")).toBe(serialized);
     expect(viewAsHeaderFor("org_b")).toBeNull();
     expect(viewAsHeaderFor(null)).toBeNull();
-    // On the other organization's page, a stale persona from the previewed one is not sent.
+    // On the other organization's page, the previewed one's persona is not sent.
     showing("/o/other/s/spc_1/agents");
-    expect(buildScopingHeaders(true)["X-View-As"]).toBeUndefined();
+    expect(sentHeader()).toBeNull();
   });
 
   it("keys a read of the account's own list apart under a preview", () => {
@@ -175,7 +175,7 @@ describe("view-as store", () => {
     expect(JSON.parse(fakeStorage.getItem(STORAGE_KEY)!)).toEqual(PERSONA);
     exitViewAs();
     expect(fakeStorage.getItem(STORAGE_KEY)).toBeNull();
-    expect(getViewAsHeader()).toBeNull();
+    expect(sentHeader()).toBeNull();
   });
 });
 
@@ -186,14 +186,6 @@ describe("reload", () => {
     expect(viewAsStore.getState().persona).toEqual(PERSONA);
     exitViewAs();
     expect(readStoredPreview().persona).toBeNull();
-  });
-
-  it("forgets a stored entry carrying a field it no longer has, and reports it once", () => {
-    fakeStorage.setItem(STORAGE_KEY, JSON.stringify({ ...PERSONA, returnSpaceId: "spc_home" }));
-    viewAsStore.setState(readStoredPreview());
-    expect(getViewAsHeader()).toBeNull();
-    expect(takeViewAsStopped()).toBe("invalid_view_as");
-    expect(fakeStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 });
 
@@ -424,7 +416,7 @@ describe("leaving on purpose", () => {
       orgRole: "guest",
       space: null,
     });
-    expect(getViewAsHeader()).toBe("org_role=guest");
+    expect(sentHeader()).toBe("org_role=guest");
   });
 
   it("leaves no reason behind when the user simply quits", () => {

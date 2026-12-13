@@ -4,13 +4,14 @@ import { $api, type components } from "../api/client";
 import { useInvalidatePaths } from "./use-invalidate-paths";
 import { useOrgOnlyScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
-import { useCurrentSpaceId } from "./use-scope";
-import { mutationInSpace } from "../lib/scoping-headers";
 
 /** Wire shape from the OpenAPI spec (components.schemas.ApiKeyInfo). */
 export type ApiKeyInfo = components["schemas"]["ApiKeyInfo"];
 
-/** Both reads guard on `api-keys:read`, which only a space `admin` preset holds. */
+/**
+ * Both reads guard on `api-keys:read`, which only a space `admin` preset holds. The page is one
+ * space's (`/s/:space/settings/api-keys`): its writes take the address's space.
+ */
 export function useApiKeys() {
   const scope = useOrgScope();
   const { can } = usePermissions();
@@ -35,15 +36,13 @@ export function useAvailableScopes() {
 
 export function useCreateApiKey() {
   const invalidate = useInvalidatePaths("/api/api-keys");
-  const mutation = $api.useMutation("post", "/api/api-keys", {
+  return $api.useMutation("post", "/api/api-keys", {
     meta: { errorHandledByCaller: true },
     onSuccess: invalidate,
   });
-  return mutationInSpace(mutation, useCurrentSpaceId());
 }
 
 export function useRevokeApiKey() {
   const invalidate = useInvalidatePaths("/api/api-keys");
-  const mutation = $api.useMutation("delete", "/api/api-keys/{id}", { onSuccess: invalidate });
-  return mutationInSpace(mutation, useCurrentSpaceId());
+  return $api.useMutation("delete", "/api/api-keys/{id}", { onSuccess: invalidate });
 }

@@ -20,6 +20,7 @@ const { packageDetailQueryOptions } = await import("../use-packages.ts");
 const { usePageSpace } = await import("../use-page-space.ts");
 const { useSpaceAction } = await import("../use-space-action.tsx");
 const { usePageSpaceDeed } = await import("../../components/space-deed.ts");
+const { render } = await import("../../test/render.tsx");
 
 const PERSONAL = { ...testSpace("spc_me", ["agents:read", "agents:run"], "Moi"), personal: true };
 const STUDIO = testSpace("spc_b", ["agents:read", "agents:run"]);
@@ -237,6 +238,15 @@ describe("an action in the page's space", () => {
     expect(reason).toBe(
       "Votre rôle (Lecteur) dans Atelier ne permet pas cette action. Demandez à un administrateur de l'espace.",
     );
+  });
+
+  it("cannot act where the address names no space and spans none (outside the Work shell)", () => {
+    const probe = capture(() => useSpaceAction({ permission: "agents:run" }));
+    render(<probe.Probe />, {
+      queryClient: memberSpaceClient(SPACES),
+      initialEntries: ["/o/acme/settings/members"],
+    });
+    expect(probe.current).toMatchObject({ spanning: false, ready: false });
   });
 
   it("keeps « Indisponible dans … » for another cause: the object is not in the page's space", () => {

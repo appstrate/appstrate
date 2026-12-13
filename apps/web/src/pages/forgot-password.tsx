@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ShellPageHeading } from "../components/shell-page-heading";
-import { usePageBreadcrumb } from "../hooks/use-page-breadcrumb";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -14,7 +14,7 @@ import { useAuth } from "../hooks/use-auth";
 
 export function ForgotPasswordPage() {
   const { t } = useTranslation(["settings", "common"]);
-  usePageBreadcrumb([{ label: t("forgotPassword.title") }]);
+  useBreadcrumb([{ label: t("forgotPassword.title") }]);
   const { requestPasswordReset } = useAuth();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"form" | "submitting" | "sent">("form");

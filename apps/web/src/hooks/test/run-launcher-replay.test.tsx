@@ -20,7 +20,8 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { render } = await import("../../test/render.tsx");
-const { useRunLauncher } = await import("../use-mutations.ts");
+const { launchedRunSpace, useRunLauncher } = await import("../use-mutations.ts");
+const { studioPath } = await import("../../lib/addresses.ts");
 
 const AGENT = "@acme/mailer";
 const CRM = "@acme/crm";
@@ -60,7 +61,7 @@ type Sent = Array<
     string,
     {
       body: { input?: unknown; connection_overrides?: unknown };
-      headers?: Record<string, string>;
+      params: { header: Record<string, string | undefined> };
     },
   ]
 >;
@@ -97,8 +98,8 @@ describe("useRunLauncher — replaying a refused launch", () => {
     const input = { prompt: "bonjour" };
     expect(sentBodies().map((body) => body.input)).toEqual([input, input, input]);
     // Every replay names the space the launch was made in.
-    const spaces = (post.mock.calls as unknown as Sent).map(([, init]) => init.headers);
-    expect(spaces).toEqual(Array(3).fill({ "X-Space-Id": "spc_b" }));
+    const spaces = (post.mock.calls as unknown as Sent).map(([, init]) => init.params.header);
+    expect(spaces).toEqual(Array(3).fill({ "X-Org-Id": undefined, "X-Space-Id": "spc_b" }));
   });
 
   it("drops every pick a refusal names, sending no empty map", async () => {
@@ -170,5 +171,21 @@ describe("useRunLauncher — a refusal known before the launch", () => {
     launch.retry();
     await settled();
     expect(resumed).toBe(0);
+  });
+});
+
+describe("the page a launch opens", () => {
+  // What `useStudioPath` builds: an address without a space falls to the remembered Work scope.
+  const studio = (rest: string, space?: Parameters<typeof studioPath>[0]["space"]) =>
+    studioPath({ org: "acme", space: space ?? "spc_last" }, rest as never);
+
+  it("opens a run launched from a package sheet in the space it was launched in, not the remembered one", () => {
+    expect(studio("agents/@acme/mailer/runs/run_1", launchedRunSpace(false, "spc_b"))).toBe(
+      "/o/acme/s/spc_b/agents/@acme/mailer/runs/run_1",
+    );
+  });
+
+  it("stays under « Tous les espaces » when launched there", () => {
+    expect(launchedRunSpace(true, "spc_b")).toBeUndefined();
   });
 });

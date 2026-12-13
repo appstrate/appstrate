@@ -398,14 +398,15 @@ export function AccountConnectionsPage() {
             hint={t("connections.noConnectionsHint")}
             icon={Unplug}
           >
-            <EmptyStateAction
-              action={{
-                label: t("connections.goToConnections"),
-                icon: Boxes,
-                to: integrationsPath ?? "",
-                hidden: !integrationsPath,
-              }}
-            />
+            {integrationsPath && (
+              <EmptyStateAction
+                action={{
+                  label: t("connections.goToConnections"),
+                  icon: Boxes,
+                  to: integrationsPath,
+                }}
+              />
+            )}
           </EmptyState>
         }
         renderItem={(group) => {

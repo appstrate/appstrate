@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Which spaces admit each list spanning spaces, and the « Tous les espaces » mode's rules. */
+/** Which spaces admit each list spanning spaces, and the rules of « Tous les espaces ». */
 
 import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -18,8 +18,10 @@ const {
   listAdmits,
   listAdmitsOn,
   spanningRouteVerdict,
-  overviewOffered,
+  allSpacesOffered,
   isSpaceEnterable,
+  permissionSetReady,
+  rememberedStudioScope,
   spacesWhere,
   studioScopeVerdict,
   workReturnAddress,
@@ -35,9 +37,9 @@ const SHOWN = { shows_studio: true };
 const HIDDEN = { shows_studio: false };
 const TWO = [space("spc_a", ["runs:read"]), space("spc_b", ["files:read"])];
 
-describe("overviewOffered", () => {
+describe("allSpacesOffered", () => {
   it("is offered from two spaces admitting at least one list, not necessarily the same", () => {
-    expect(overviewOffered(TWO)).toBe(true);
+    expect(allSpacesOffered(TWO)).toBe(true);
   });
 
   it("is offered to a role without the Studio, whose chat holds « Tous les espaces »", () => {
@@ -45,19 +47,19 @@ describe("overviewOffered", () => {
       ...s,
       shows_studio: false,
     }));
-    expect(overviewOffered(withoutStudio)).toBe(true);
+    expect(allSpacesOffered(withoutStudio)).toBe(true);
   });
 
   it("is not offered from one such space, nor counting a space without a role or a list", () => {
-    expect(overviewOffered([space("spc_a", ["runs:read"])])).toBe(false);
+    expect(allSpacesOffered([space("spc_a", ["runs:read"])])).toBe(false);
     expect(
-      overviewOffered([
+      allSpacesOffered([
         space("spc_a", ["runs:read"]),
         space("spc_closed", ["runs:read"], "none"),
         space("spc_blind", ["chat:read"]),
       ]),
     ).toBe(false);
-    expect(overviewOffered(undefined)).toBe(false);
+    expect(allSpacesOffered(undefined)).toBe(false);
   });
 });
 
@@ -127,7 +129,7 @@ describe("isListRow", () => {
 });
 
 describe("spanningRouteVerdict", () => {
-  it("opens a list where some space admits it in the overview, and says nothing of other routes", () => {
+  it("opens a list where some space admits it under « Tous les espaces », and says nothing of other routes", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, true)).toBe("granted");
     expect(spanningRouteVerdict("/o/:org/s/:space/schedules", TWO, true)).toBe("denied");
     expect(spanningRouteVerdict("/o/:org/s/:space/agents", TWO, true)).toBe("denied");
@@ -161,11 +163,11 @@ describe("spanningRouteVerdict", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/files/:fileId", spaces, true)).toBeUndefined();
   });
 
-  it("leaves a row to the working space outside the overview", () => {
+  it("leaves a row to the working space outside « Tous les espaces »", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/schedules/:id", TWO, false)).toBeUndefined();
   });
 
-  it("leaves a list to the working space outside the overview", () => {
+  it("leaves a list to the working space outside « Tous les espaces »", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/files", TWO, false)).toBeUndefined();
   });
 
@@ -185,7 +187,7 @@ describe("spanningRouteVerdict on the chat", () => {
     );
   });
 
-  it("leaves it to the space the address names outside the overview", () => {
+  it("leaves it to the space the address names outside « Tous les espaces »", () => {
     expect(spanningRouteVerdict("/o/:org/s/:space/chat", spaces, false)).toBeUndefined();
     expect(
       spanningRouteVerdict("/o/:org/s/:space/chat/:conversationId", spaces, false),
@@ -407,5 +409,46 @@ describe("workReturnAddress", () => {
     expect(returnOf("spc_unknown")).toBeNull();
     expect(returnOf(null)).toBeNull();
     expect(workReturnAddress(studioScopeVerdict("spc_a", undefined, false), "/x")).toBeNull();
+  });
+});
+
+describe("rememberedStudioScope", () => {
+  const listed = [space("spc_a", []), space("spc_closed", [], "none")];
+
+  it("opens the remembered scope while the scope gate accepts it", () => {
+    expect(rememberedStudioScope("spc_a", listed, false)).toBe("spc_a");
+    expect(rememberedStudioScope("all", undefined, false)).toBe("all");
+  });
+
+  it("opens « Tous les espaces » for a space the gate refuses, and without a remembered scope", () => {
+    expect(rememberedStudioScope("spc_gone", listed, false)).toBe("all");
+    expect(rememberedStudioScope("spc_closed", listed, false)).toBe("all");
+    expect(rememberedStudioScope("spc_a", undefined, true)).toBe("all");
+    expect(rememberedStudioScope(null, listed, false)).toBe("all");
+  });
+
+  it("keeps a space the listing has not judged yet", () => {
+    expect(rememberedStudioScope("spc_a", undefined, false)).toBe("spc_a");
+  });
+});
+
+describe("permissionSetReady", () => {
+  it("answers for a space the answered listing does not show: refused, never a wait", () => {
+    // `/o/acme/s/spc_gone/agents`: the listing answered without `spc_gone`.
+    expect(permissionSetReady({ orgKnown: true, readsInSpace: true, listingLoading: false })).toBe(
+      true,
+    );
+  });
+
+  it("waits for the organization, and for the listing's first answer where the page reads in a space", () => {
+    expect(
+      permissionSetReady({ orgKnown: false, readsInSpace: false, listingLoading: false }),
+    ).toBe(false);
+    expect(permissionSetReady({ orgKnown: true, readsInSpace: true, listingLoading: true })).toBe(
+      false,
+    );
+    expect(permissionSetReady({ orgKnown: true, readsInSpace: false, listingLoading: true })).toBe(
+      true,
+    );
   });
 });

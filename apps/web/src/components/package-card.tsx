@@ -28,9 +28,9 @@ import { usePackagePagePath } from "../hooks/use-sheet-opens";
  * pages, the catalogue): its tile, name and description, its badges top right,
  * its keywords and an optional footer row. The card is ONE link, its title's,
  * stretched over the surface (`after:absolute after:inset-0`); what acts on
- * its own (run, the footer) is raised above it. A deed wider than an icon (the
- * catalogue's « Ajouter à … ») goes in the footer row, never beside the title:
- * there it would take the width the name and the description need.
+ * its own (run, the footer) is raised above it. A deed wider than an icon goes
+ * in the footer row, never beside the title: there it would take the width the
+ * name and the description need.
  */
 const KEYWORD_PILL = "bg-background text-muted-foreground shrink-0 px-2 text-[0.7rem] font-normal";
 

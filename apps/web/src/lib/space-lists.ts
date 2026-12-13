@@ -14,6 +14,25 @@ export function isSpaceEnterable(space: { access: string }): boolean {
   return space.access === "member";
 }
 
+/**
+ * Whether the permission set a page gates on has answered (`usePermissions().ready`): the
+ * organization's once the organization is known; a page reading in a space (a Work address, a page
+ * naming its read space) also waits for the space listing's first answer. A space the answered
+ * listing does not show (gone, left, never held) is answered too: nothing is granted there, as the
+ * scope gate refuses it, never a wait that would hold a skeleton forever.
+ */
+export function permissionSetReady({
+  orgKnown,
+  readsInSpace,
+  listingLoading,
+}: {
+  orgKnown: boolean;
+  readsInSpace: boolean;
+  listingLoading: boolean;
+}): boolean {
+  return orgKnown && (!readsInSpace || !listingLoading);
+}
+
 /** What the Studio scope gate answers on an address's space segment. */
 export type StudioScopeVerdict = "accepted" | "pending" | "refused";
 
@@ -31,6 +50,22 @@ export function studioScopeVerdict(
   if (space === ALL_SPACES) return "accepted";
   if (!spaces) return failed ? "refused" : "pending";
   return spaces.some((s) => s.id === space && isSpaceEnterable(s)) ? "accepted" : "refused";
+}
+
+/**
+ * The Work scope a remembered one opens (spec §5.3: what `/o/<org>` opens, where the Organization
+ * shell's links into the Work shell lead): the remembered scope unless the scope gate refuses it
+ * (a space left, deleted or no longer entered), « Tous les espaces » then and when none is
+ * remembered. A space the listing has not judged yet stays.
+ */
+export function rememberedStudioScope(
+  last: StudioSpace | null,
+  spaces: readonly { id: string; access: string }[] | undefined,
+  failed: boolean,
+): StudioSpace {
+  return last !== null && studioScopeVerdict(last, spaces, failed) !== "refused"
+    ? last
+    : ALL_SPACES;
 }
 
 /**
@@ -135,8 +170,8 @@ export function grantedForRow(
   );
 }
 
-/** The « Tous les espaces » is offered from two spaces granting at least one list's own permissions. */
-export function overviewOffered(spaces: readonly ListedSpace[] | undefined): boolean {
+/** « Tous les espaces » is offered from two spaces granting at least one list's own permissions. */
+export function allSpacesOffered(spaces: readonly ListedSpace[] | undefined): boolean {
   const admits: SpaceAdmits = (can) => SPACE_LISTS.some((list) => listAdmits(list)(can));
   return spacesWhere(spaces, admits).length >= 2;
 }
@@ -166,11 +201,11 @@ const spansSpaces = (path: RoutePath) => accessOf(path).spansSpaces === true;
 export function spanningRouteVerdict(
   path: RoutePath,
   spaces: readonly ListedSpace[] | undefined,
-  overview: boolean,
+  spanning: boolean,
 ): "granted" | "denied" | undefined {
-  const spanning = overview && (spansSpaces(path) || ofList(path));
+  const spans = spanning && (spansSpaces(path) || ofList(path));
   // An `open` route (a file) is granted by its own declaration.
-  if (!spanning || !spaces || !accessOf(path).anyOf) return undefined;
+  if (!spans || !spaces || !accessOf(path).anyOf) return undefined;
   const admits = routeAdmits(path);
   return spacesWhere(spaces, admits).length > 0 ? "granted" : "denied";
 }
