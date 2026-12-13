@@ -176,7 +176,7 @@ The signing keypair for `1EF2FF084226C4FA` is already provisioned. Rotate only i
 
 ## Prerequisites
 
-- Docker Engine 29.7 or newer with Compose V2 when `SANDBOX_ADAPTER=docker` (the installer's default), the backend that starts the sandbox of a run that executes code or uses a local-source integration. An engine older than 29.7 writes an archive entry through a link out of its destination, so the platform refuses to initialise that backend on it: check `docker version` before you install or upgrade. Without a Docker sandbox backend, the services alone (PostgreSQL, Redis, MinIO) need Docker Engine 20 or newer.
+- Docker Engine 29.7.1 or newer with Compose V2 when `SANDBOX_ADAPTER=docker` (the installer's default), the backend that starts the sandbox of a run that executes code or uses a local-source integration. An engine older than 29.7 writes an archive entry through a link out of its destination and 29.7.0 refuses that write, so the platform refuses to initialise that backend on either, and the container reports itself unhealthy (a deployment gated on health, Compose `service_healthy` or Coolify, fails): check `docker version` before you install or upgrade. Without a Docker sandbox backend, the services alone (PostgreSQL, Redis, MinIO) need Docker Engine 20 or newer.
 - At least 4 GB of available RAM
 - Docker socket accessible at `/var/run/docker.sock` (required for run sandboxes)
 

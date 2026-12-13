@@ -337,8 +337,8 @@ export async function createRunSidecar(input: RunSidecarInput): Promise<RunSidec
 
   // Run network and, when the platform runs in a container, the platform's
   // own network. The attachments are independent Engine round trips, so they
-  // overlap. (More than one endpoint on the create call needs Engine API 1.44,
-  // above the documented Docker floor.)
+  // overlap. (Every engine the Docker sandbox backend accepts, 29.7.1 and
+  // newer, would also take them all on the create call: Engine API 1.44 did.)
   await Promise.all([
     docker.connectContainerToNetwork(input.runNetworkId, containerId, [SIDECAR_RUN_NETWORK_ALIAS]),
     ...(platformNetwork

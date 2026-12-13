@@ -17,16 +17,22 @@
  * sandbox on the engine past it, every {@link EXPIRY_INTERVAL_MS} while the
  * backend is up and once in {@link DockerSandboxBackend.cleanupOrphans}.
  *
- * The engine must confine an archive to its destination (Docker Engine 29.7
- * or newer): the workspace gateway writes a run's files through the engine's
- * archive API, into a workspace the runner changes concurrently. `initialize()`
- * asks the engine ({@link probeArchiveConfinement}) and fails on one that does
- * not. No sandbox starts until a probe has found the engine confining: the
- * engine is `unchecked` until a probe answers, then `confining` or `refused`
- * by the last answer. A probe that fails without answering (an engine call
- * that errors) changes nothing: before any answer the engine stays unchecked,
- * and an answer already given stands, since the engine cannot change under a
- * running daemon without its socket going away with it.
+ * The engine must confine an archive to its destination (Docker Engine
+ * 29.7.1 or newer): the workspace gateway writes a run's files through the
+ * engine's archive API, into a workspace the runner changes concurrently.
+ * `initialize()` asks the engine ({@link probeArchiveConfinement}) and fails,
+ * with the detail for the operator's log, on one that does not prove it. No
+ * sandbox starts until a probe has found the engine confining: the engine is
+ * `unchecked` until a probe answers, then `confining` or `refused` by the last
+ * answer (an escape or an unproven write both refuse). A probe that fails
+ * without answering (an engine call that errors) changes nothing: before any
+ * answer the engine stays unchecked, and an answer already given stands. The
+ * verdict is this process's, taken at initialize: until an initialize succeeds
+ * the background retry asks again, so an upgraded engine is accepted without a
+ * restart; after it, replacing the engine under a running platform requires
+ * restarting the platform. A refused start says
+ * only that the engine has not met the requirement: its error becomes a run's,
+ * which the run's readers see, and the detail is the operator's.
  */
 
 import { getEnv } from "@appstrate/env";
@@ -62,10 +68,12 @@ import {
 } from "./engine-confinement-probe.ts";
 
 /** What the last probe that answered said of the engine, or that none has. */
-type EngineCheck =
-  | { readonly state: "unchecked" }
-  | { readonly state: "confining" }
-  | { readonly state: "refused"; readonly error: Error };
+type EngineCheck = "unchecked" | "confining" | "refused";
+
+/** What `startSandbox` answers on an engine not found confining: no socket, no version. */
+const ENGINE_NOT_READY_MESSAGE =
+  "The sandbox backend is not ready: its Docker engine has not met the platform's requirements. " +
+  "An administrator finds the detail in the platform's logs.";
 
 /**
  * A sandbox id names containers, a network and a volume, and is a label value
@@ -173,7 +181,7 @@ export class DockerSandboxBackend implements SandboxBackend {
   } | null = null;
 
   /** The engine's confinement as the probes found it; `startSandbox` runs only when `confining`. */
-  private engineCheck: EngineCheck = { state: "unchecked" };
+  private engineCheck: EngineCheck = "unchecked";
 
   /**
    * @param options.expiryIntervalMs Time between expiry passes (tests shorten it).
@@ -215,34 +223,31 @@ export class DockerSandboxBackend implements SandboxBackend {
     });
   }
 
-  /** Probe the engine and record its answer; throw the refusal of one that does not confine. */
+  /** Probe the engine and record its answer; throw, for the operator, unless it confines. */
   private async checkEngineConfinement(socket: string): Promise<void> {
     const engine = this.options.probeEngine ?? dockerProbeEngine;
-    const { confines, escaped } = await probeArchiveConfinement(engine);
-    if (confines) {
-      this.engineCheck = { state: "confining" };
+    const outcome = await probeArchiveConfinement(engine);
+    if (outcome.verdict === "confines") {
+      this.engineCheck = "confining";
       return;
     }
+    this.engineCheck = "refused";
     const version = await engine.readVersion().catch(() => "unknown");
-    const error = new Error(
-      `The Docker engine at ${socket} (Docker Engine ${version}) writes an archive entry through ` +
-        `a link out of its destination (${escaped.join(", ")}); the Docker sandbox backend needs ` +
-        `Docker Engine 29.7 or newer.`,
+    throw new Error(
+      outcome.verdict === "escapes"
+        ? `The Docker engine at ${socket} (Docker Engine ${version}) writes an archive entry through a link out ` +
+            `of its destination (${outcome.escaped.join(", ")}); the Docker sandbox backend needs ` +
+            `Docker Engine 29.7.1 or newer.`
+        : `The Docker engine at ${socket} (Docker Engine ${version}) did not complete the engine check's write ` +
+            `through a link (${outcome.reason}), so the platform cannot establish that it confines ` +
+            `an archive to its destination; the Docker sandbox backend needs Docker Engine 29.7.1 ` +
+            `or newer.`,
     );
-    this.engineCheck = { state: "refused", error };
-    throw error;
   }
 
   /** Throw unless a probe has found the engine confining. */
   private assertEngineConfines(): void {
-    const check = this.engineCheck;
-    if (check.state === "confining") return;
-    if (check.state === "refused") throw check.error;
-    throw new Error(
-      `The Docker engine at ${getEnv().DOCKER_SOCKET} has not been checked yet: no sandbox starts ` +
-        `until the Docker sandbox backend's initialize succeeds (see the "Sandbox backend ` +
-        `initialize failed" log).`,
-    );
+    if (this.engineCheck !== "confining") throw new Error(ENGINE_NOT_READY_MESSAGE);
   }
 
   async shutdown(): Promise<void> {

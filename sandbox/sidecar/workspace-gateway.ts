@@ -11,10 +11,11 @@
  * - `docker-archive`: reads and writes through the engine's archive API on the holder container;
  *   the sidecar never opens a file of the workspace. A final symlink comes back as a symlink entry
  *   and is refused. A path that crosses a link planted in the volume is confined by the engine:
- *   Docker Engine 29.7 and newer resolve it inside the volume, possibly at another path of the
- *   volume, which the runner could have written anyway; an older engine writes an archive entry
- *   through a link out of its destination, and the platform refuses to initialise the Docker
- *   sandbox backend on one (`engine-confinement-probe.ts`). Listings walk the sidecar's read-only mount of the volume
+ *   Docker Engine 29.7.1 and newer resolve it inside the volume, possibly at another path of the
+ *   volume, which the runner could have written anyway; an engine older than 29.7 writes an
+ *   archive entry through a link out of its destination, 29.7.0 refuses the write, and the
+ *   platform refuses to initialise the Docker sandbox backend on either
+ *   (`engine-confinement-probe.ts`). Listings walk the sidecar's read-only mount of the volume
  *   ({@link SIDECAR_WORKSPACE_PIN_PATH}) as the `local` backend walks its root: names, types and
  *   sizes, never a file's content, so a listing costs what the entries it answers cost, whatever
  *   the size of a file beside them.
@@ -64,6 +65,8 @@ import {
   type WorkspaceWriteResponse,
 } from "@appstrate/core/sidecar-types";
 import {
+  ARCHIVE_PATH_STAT_HEADER,
+  decodeArchivePathStat,
   ustarHeader,
   ustarPadding,
   USTAR_END_OF_ARCHIVE_BYTES,
@@ -244,23 +247,6 @@ function bodyFailure(err: unknown): WorkspaceFailure | null {
   return null;
 }
 
-/** The header a `HEAD` on the archive API states the path in (base64 JSON, Go's `PathStat`). */
-const PATH_STAT_HEADER = "x-docker-container-path-stat";
-/** Bits of Go's `os.FileMode`: `ModeDir` and `ModeSymlink`. */
-const GO_MODE_DIR_BIT = 31;
-const GO_MODE_SYMLINK_BIT = 27;
-
-/** The `mode` of a path-stat header, or `null` when there is none to read. */
-function statMode(header: string | null): number | null {
-  if (!header) return null;
-  try {
-    const mode = (JSON.parse(atob(header)) as { mode?: unknown }).mode;
-    return typeof mode === "number" ? mode : null;
-  } catch {
-    return null;
-  }
-}
-
 function trimRoot(root: string): string {
   return root.length > 1 ? root.replace(/\/+$/, "") : root;
 }
@@ -275,9 +261,9 @@ function trimRoot(root: string): string {
  * checked from the top with a `HEAD` on the archive path: an existing directory keeps its owner,
  * mode and times, and a parent that is a symlink is refused (`HEAD` states the last component
  * without following it). That check refuses what it can see and is not the guarantee: a link
- * swapped in between it and the write is the engine's to confine, which Docker Engine 29.7 and
- * newer do, and the platform refuses an engine that does not when it initialises the Docker sandbox
- * backend. What it creates is owned by {@link RUNNER_USER}, a file `0644` and a
+ * swapped in between it and the write is the engine's to confine, which Docker Engine 29.7.1 and
+ * newer do, and the platform refuses an engine it has not found confining when it initialises the
+ * Docker sandbox backend. What it creates is owned by {@link RUNNER_USER}, a file `0644` and a
  * directory `0755`, dated now. An overwrite resets the file's mode to `0644`: the archive states
  * the mode it extracts, and carrying the old one over would need a stat that a concurrent `chmod`
  * can race.
@@ -352,10 +338,10 @@ export function createDockerArchiveBackend(
       if (!(res instanceof Response)) return res;
       if (res.status === 404) return depth - 1;
       if (!res.ok) return { failure: await failed(res, "write") };
-      const mode = statMode(res.headers.get(PATH_STAT_HEADER));
-      if (mode === null) return { failure: "backend_error" };
-      if (((mode >>> GO_MODE_SYMLINK_BIT) & 1) === 1) return { failure: "refused" };
-      if (((mode >>> GO_MODE_DIR_BIT) & 1) === 0) return { failure: "conflict" };
+      const stat = decodeArchivePathStat(res.headers.get(ARCHIVE_PATH_STAT_HEADER));
+      if (stat === null) return { failure: "backend_error" };
+      if (stat.kind === "symlink") return { failure: "refused" };
+      if (stat.kind !== "directory") return { failure: "conflict" };
     }
     return segments.length - 1;
   };

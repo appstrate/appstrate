@@ -42,8 +42,8 @@ interface CreatedContainer {
   state: "created" | "running" | "exited";
   /** Creation time, epoch seconds. */
   created: number;
-  /** Whether an archive planted a symbolic link in it. */
-  linkPlanted?: boolean;
+  /** What the archives wrote in its volume, by path, as a `HEAD` states it. */
+  files?: Map<string, { mode: number; size: number; linkTarget: string }>;
   /** Its filesystem changes, as `GET /containers/{id}/changes` lists them. */
   changes?: string[];
 }
@@ -71,8 +71,12 @@ interface Engine {
   hasEmptyImage: boolean;
   /** Bodies of the image imports the engine received, in order. */
   imports: Array<{ contentType: string | null; bytes: Uint8Array }>;
-  /** Whether an archive entry through a planted link stays in its destination. */
-  confinesArchives: boolean;
+  /**
+   * What the engine does with an archive entry through a link planted in a volume: writes it at
+   * the link's target resolved against the volume (29.7.1 and newer), follows it out of the
+   * volume (older), or refuses it (29.7.0).
+   */
+  archiveWrite: "confined" | "escapes" | "refused";
   /** The release `GET /version` reports. */
   version: string;
 }
@@ -257,14 +261,34 @@ function stubEngine(): void {
       // The engine probe's archives: one symbolic link, then one file through it.
       if (method === "PUT" && action === "/archive") {
         const typeflag = String.fromCharCode(new Uint8Array(init!.body as Uint8Array)[156]!);
-        found.changes = [...(found.changes ?? []), "/workspace"];
-        if (typeflag === "2") found.linkPlanted = true;
-        else if (!engine.confinesArchives) found.changes.push("/appstrate-engine-probe.txt");
+        found.files ??= new Map();
+        if (typeflag === "2") {
+          found.files.set("/workspace/appstrate-engine-probe", {
+            mode: 134218239,
+            size: 1,
+            linkTarget: "/",
+          });
+        } else if (engine.archiveWrite === "refused") {
+          return json(
+            { message: "openat appstrate-engine-probe/x: path escapes from parent" },
+            500,
+          );
+        } else if (engine.archiveWrite === "escapes") {
+          found.changes = [...(found.changes ?? []), "/appstrate-engine-probe.txt"];
+        } else {
+          found.files.set("/workspace/appstrate-engine-probe.txt", {
+            mode: 0o644,
+            size: 6,
+            linkTarget: "",
+          });
+        }
+        found.changes = [...new Set([...(found.changes ?? []), "/workspace"])];
         return new Response(null, { status: 200 });
       }
       if (method === "HEAD" && action === "/archive") {
-        if (!found.linkPlanted) return new Response(null, { status: 404 });
-        const stat = btoa(JSON.stringify({ name: "appstrate-engine-probe", linkTarget: "/" }));
+        const entry = found.files?.get(url.searchParams.get("path")!);
+        if (!entry) return new Response(null, { status: 404 });
+        const stat = btoa(JSON.stringify({ name: "x", mtime: "1970-01-01T00:00:00Z", ...entry }));
         return new Response(null, { headers: { "X-Docker-Container-Path-Stat": stat } });
       }
       if (method === "GET" && action === "/changes") {
@@ -321,7 +345,12 @@ function fakeProbe(failure: () => Error | null = () => null): ConfinementProbeEn
     createVolume: () => step(undefined),
     createHolder: () => step("probe-holder"),
     putArchive: () => step(undefined),
-    readLinkTarget: () => step("/"),
+    statPath: (_id, path) =>
+      step(
+        path.endsWith(".txt")
+          ? { name: "f", size: 6, mode: 0o644, linkTarget: "", kind: "file" as const }
+          : { name: "l", size: 1, mode: 134218239, linkTarget: "/", kind: "symlink" as const },
+      ),
     listChanges: () => step(["/workspace"]),
     removeContainer: async () => {},
     removeVolume: async () => {},
@@ -359,7 +388,7 @@ beforeEach(() => {
     volumeDriverOpts: new Map(),
     hasEmptyImage: true,
     imports: [],
-    confinesArchives: true,
+    archiveWrite: "confined",
     version: "29.10.2",
   };
   _resetPlatformNetworkCacheForTesting();
@@ -638,41 +667,60 @@ describe("DockerSandboxBackend — the engine must confine an archive to its des
     await backend.shutdown();
 
     const archiveCalls = engine.calls.filter((call) => /\/archive$/.test(call));
-    expect(archiveCalls.map((call) => call.split(" ")[0])).toEqual(["PUT", "HEAD", "PUT"]);
+    expect(archiveCalls.map((call) => call.split(" ")[0])).toEqual(["PUT", "HEAD", "PUT", "HEAD"]);
     expect(engine.calls.some((call) => /^GET \/containers\/.+\/changes$/.test(call))).toBe(true);
     expect(engine.containers).toEqual([]);
     expect([...engine.volumes]).toEqual([]);
   });
 
-  it("on an engine that does not, initialize throws naming it, and no sandbox starts until one does", async () => {
-    engine.confinesArchives = false;
+  /** What a start answers on an engine not found confining: neither the socket nor the version. */
+  const socketPattern = getEnv().DOCKER_SOCKET.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const notReady =
+    /^The sandbox backend is not ready: its Docker engine has not met the platform's requirements\. An administrator finds the detail in the platform's logs\.$/;
+
+  it("on an engine that writes out of the volume, initialize says so for the operator, a start says only that it is not ready", async () => {
+    engine.archiveWrite = "escapes";
     engine.version = "29.6.2";
     const backend = new DockerSandboxBackend();
 
-    const refusal = new RegExp(
-      `^The Docker engine at ${getEnv().DOCKER_SOCKET.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(Docker Engine 29\\.6\\.2\\) writes an ` +
-        `archive entry through a link out of its destination .*; the Docker sandbox backend ` +
-        `needs Docker Engine 29\\.7 or newer\\.$`,
+    await expect(backend.initialize()).rejects.toThrow(
+      new RegExp(
+        `^The Docker engine at ${socketPattern} \\(Docker Engine 29\\.6\\.2\\) writes an archive entry through a link out of its destination \\(\\/appstrate-engine-probe\\.txt\\); the Docker sandbox backend needs Docker Engine 29\\.7\\.1 or newer\\.$`,
+      ),
     );
-    await expect(backend.initialize()).rejects.toThrow(refusal);
-    await expect(backend.startSandbox(spec())).rejects.toThrow(refusal);
+    const refused = await backend.startSandbox(spec()).catch((err: Error) => err);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toMatch(notReady);
+    expect((refused as Error).message).not.toContain(getEnv().DOCKER_SOCKET);
     expect(engine.networks.size).toBe(0);
     expect(engine.containers).toEqual([]);
     expect([...engine.volumes]).toEqual([]);
 
-    engine.confinesArchives = true;
+    engine.archiveWrite = "confined";
     await backend.initialize();
     await backend.shutdown();
     expect((await backend.startSandbox(spec())).id).toBe(spec().id);
   });
 
-  const unchecked =
-    /has not been checked yet: no sandbox starts until the Docker sandbox backend's initialize succeeds/;
+  it("on an engine that refuses the write through the link, nothing is proven and no sandbox starts", async () => {
+    engine.archiveWrite = "refused";
+    engine.version = "29.7.0";
+    const backend = new DockerSandboxBackend();
+
+    await expect(backend.initialize()).rejects.toThrow(
+      new RegExp(
+        `^The Docker engine at ${socketPattern} \\(Docker Engine 29\\.7\\.0\\) did not complete the engine check's write through a link \\(the engine answered: .*path escapes from parent.*\\), so the platform cannot establish that it confines an archive to its destination; the Docker sandbox backend needs Docker Engine 29\\.7\\.1 or newer\\.$`,
+      ),
+    );
+    await expect(backend.startSandbox(spec())).rejects.toThrow(notReady);
+    expect(engine.containers).toEqual([]);
+    expect([...engine.volumes]).toEqual([]);
+  });
 
   it("refuses a start before any initialize, and touches nothing", async () => {
     const backend = new DockerSandboxBackend({ probeEngine: fakeProbe() });
 
-    await expect(backend.startSandbox(spec({ workspace: true }))).rejects.toThrow(unchecked);
+    await expect(backend.startSandbox(spec({ workspace: true }))).rejects.toThrow(notReady);
     expect(engine.calls).toEqual([]);
   });
 
@@ -681,7 +729,7 @@ describe("DockerSandboxBackend — the engine must confine an archive to its des
     const backend = new DockerSandboxBackend({ probeEngine: fakeProbe(() => failure) });
 
     await expect(backend.initialize()).rejects.toThrow("engine: no answer");
-    await expect(backend.startSandbox(spec())).rejects.toThrow(unchecked);
+    await expect(backend.startSandbox(spec())).rejects.toThrow(notReady);
     expect(engine.networks.size).toBe(0);
 
     failure = null;

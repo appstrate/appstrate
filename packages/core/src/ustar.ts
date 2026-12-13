@@ -26,8 +26,14 @@
  * field: 100 bytes at most, never extended. Everything this writer emits is
  * reproducible byte-for-byte from its inputs.
  *
+ * An entry this writer cannot state correctly is refused, never written: a NUL
+ * in a path or a link target (the fields are NUL-terminated) and content on a
+ * directory or a symbolic link. Whether a path is one the caller should write
+ * at all (`..`, an absolute path) is the caller's to decide.
+ *
  * The sidecar writes the run's files with it; the platform writes the archives
- * of the Docker sandbox backend's engine check with it.
+ * of the Docker sandbox backend's engine check with it. Both read what the
+ * same archive API states of a path with {@link decodeArchivePathStat}.
  */
 
 const BLOCK_SIZE = 512;
@@ -99,6 +105,20 @@ export function splitUstarPath(path: string): { name: string; prefix: string } {
   );
 }
 
+/** Throw on an entry a USTAR header cannot state as given. */
+function assertStatable(entry: Omit<UstarEntry, "content">, size: number): void {
+  if (entry.path.includes("\0"))
+    throw new Error(`ustar: path holds a NUL: ${JSON.stringify(entry.path)}`);
+  if (entry.linkTarget?.includes("\0")) {
+    throw new Error(`ustar: link target of ${entry.path} holds a NUL`);
+  }
+  if (entry.type !== "file" && size !== 0) {
+    throw new Error(
+      `ustar: a ${entry.type} entry carries no content, not ${size} bytes: ${entry.path}`,
+    );
+  }
+}
+
 function buildHeader(
   entry: UstarEntry,
   size: number,
@@ -139,7 +159,11 @@ function buildHeader(
 }
 
 function fullPath(entry: UstarEntry): string {
-  return entry.type === "directory" ? entry.path.replace(/\/*$/, "") + "/" : entry.path;
+  if (entry.type !== "directory") return entry.path;
+  // One `/` in place of any trailing run, scanned back in linear time.
+  let end = entry.path.length;
+  while (end > 0 && entry.path.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return `${entry.path.slice(0, end)}/`;
 }
 
 /** One PAX record, `"<len> <key>=<value>\n"`, whose length counts its own digits. */
@@ -155,6 +179,7 @@ function paxRecord(key: string, value: string): Uint8Array {
  * `"pax"` and the path does not fit the USTAR fields, then the USTAR header.
  */
 function headerBlocks(entry: UstarEntry, size: number, longPaths: "refuse" | "pax"): Uint8Array[] {
+  assertStatable(entry, size);
   const full = fullPath(entry);
   if (longPaths === "refuse") return [buildHeader(entry, size)];
   try {
@@ -233,4 +258,58 @@ export function buildUstar(
     offset += chunk.length;
   }
   return out;
+}
+
+/** The header a `HEAD` on the Docker Engine's archive API states a path in. */
+export const ARCHIVE_PATH_STAT_HEADER = "x-docker-container-path-stat";
+
+/** What the archive API states of a path, without following its last component. */
+export interface ArchivePathStat {
+  name: string;
+  size: number;
+  /** Go's `os.FileMode`: permission bits and type bits. */
+  mode: number;
+  /** The target of a symbolic link, `""` for another kind of entry. */
+  linkTarget: string;
+  kind: "file" | "directory" | "symlink" | "other";
+}
+
+/** Type bits of Go's `os.FileMode`, by bit index. */
+const GO_MODE_DIR_BIT = 31;
+const GO_MODE_SYMLINK_BIT = 27;
+/** `ModeDevice`, `ModeNamedPipe`, `ModeSocket`, `ModeCharDevice`, `ModeIrregular`. */
+const GO_MODE_OTHER_TYPE_BITS = [26, 25, 24, 21, 19];
+
+/**
+ * Decode {@link ARCHIVE_PATH_STAT_HEADER}: base64 of UTF-8 JSON (Go's `PathStat`). `null` when the
+ * header is absent or does not hold one.
+ */
+export function decodeArchivePathStat(header: string | null): ArchivePathStat | null {
+  if (!header) return null;
+  let stat: { name?: unknown; size?: unknown; mode?: unknown; linkTarget?: unknown };
+  try {
+    const bytes = Uint8Array.from(atob(header), (char) => char.charCodeAt(0));
+    stat = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as typeof stat;
+  } catch {
+    return null;
+  }
+  const { name, size, mode, linkTarget } = stat;
+  if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode >= 2 ** 32) {
+    return null;
+  }
+  const bit = (index: number) => ((mode >>> index) & 1) === 1;
+  const kind = bit(GO_MODE_DIR_BIT)
+    ? "directory"
+    : bit(GO_MODE_SYMLINK_BIT)
+      ? "symlink"
+      : GO_MODE_OTHER_TYPE_BITS.some(bit)
+        ? "other"
+        : "file";
+  return {
+    name: typeof name === "string" ? name : "",
+    size: typeof size === "number" ? size : 0,
+    mode,
+    linkTarget: typeof linkTarget === "string" ? linkTarget : "",
+    kind,
+  };
 }

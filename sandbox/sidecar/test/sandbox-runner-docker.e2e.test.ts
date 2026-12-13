@@ -515,7 +515,7 @@ describe.skipIf(!RUN)("@appstrate/sandbox through the sidecar container (docker)
   // The platform refuses an engine that does not (the Docker sandbox backend's `initialize()`),
   // and the test below holds only on one that does.
   it("runs on an engine that confines an archive to its destination", async () => {
-    expect(await probeArchiveConfinement()).toEqual({ confines: true, escaped: [] });
+    expect(await probeArchiveConfinement()).toEqual({ verdict: "confines" });
   });
 
   it("a write through a parent swapped for a symlink lands nowhere outside the volume", async () => {

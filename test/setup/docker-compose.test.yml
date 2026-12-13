@@ -35,8 +35,9 @@ services:
       retries: 10
 
   dind-test:
-    # The Docker sandbox backend refuses an engine older than 29.7, which writes an archive entry
-    # through a link out of its destination, and the TEST_DOCKER suites initialise it on this one.
+    # The Docker sandbox backend needs Docker Engine 29.7.1 or newer (an older engine writes an
+    # archive entry through a link out of its destination, or refuses that write on 29.7.0), and
+    # the TEST_DOCKER suites initialise it on this one.
     image: docker:29.10.2-dind
     privileged: true
     ports:

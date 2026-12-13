@@ -341,8 +341,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The Docker sandbox backend refuses an engine older than 29.7 (it writes an archive entry
-      # through a link out of its destination); the runner image's engine is not pinned.
+      # The Docker sandbox backend needs Docker Engine 29.7.1 or newer (an older engine writes an
+      # archive entry through a link out of its destination, or refuses that write on 29.7.0); the
+      # runner image's engine is not pinned.
       - name: Install a pinned Docker Engine
         uses: ./.github/actions/docker-engine
 
@@ -364,8 +365,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The Docker sandbox backend refuses an engine older than 29.7 (it writes an archive entry
-      # through a link out of its destination); the runner image's engine is not pinned.
+      # The Docker sandbox backend needs Docker Engine 29.7.1 or newer (an older engine writes an
+      # archive entry through a link out of its destination, or refuses that write on 29.7.0); the
+      # runner image's engine is not pinned.
       - name: Install a pinned Docker Engine
         uses: ./.github/actions/docker-engine
 
@@ -419,8 +421,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The Docker sandbox backend refuses an engine older than 29.7 (it writes an archive entry
-      # through a link out of its destination); the runner image's engine is not pinned.
+      # The Docker sandbox backend needs Docker Engine 29.7.1 or newer (an older engine writes an
+      # archive entry through a link out of its destination, or refuses that write on 29.7.0); the
+      # runner image's engine is not pinned.
       - name: Install a pinned Docker Engine
         uses: ./.github/actions/docker-engine
 

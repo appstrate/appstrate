@@ -9,6 +9,11 @@ import {
   DockerContainerDisappearedError,
 } from "./docker-errors.ts";
 import { sidecarContainerName } from "@appstrate/core/sidecar-types";
+import {
+  ARCHIVE_PATH_STAT_HEADER,
+  decodeArchivePathStat,
+  type ArchivePathStat,
+} from "@appstrate/core/ustar";
 import { SIGTERM_GRACE_SECONDS } from "./orchestrator/constants.ts";
 
 const DOCKER_SOCKET = getEnv().DOCKER_SOCKET;
@@ -618,24 +623,33 @@ export async function putContainerArchive(
 }
 
 /**
- * The target of the symbolic link at `path` of a container, as the engine's
- * archive API states it without following the last component (`HEAD`):
- * `null` when nothing is there, `""` when it is not a link.
+ * What the engine's archive API states of `path` in a container, without
+ * following its last component (`HEAD`): `null` when nothing is there. The
+ * engine answers a missing container and a missing path with the same 404, so
+ * a 404 is told apart by inspecting the container, and a container that is
+ * gone throws.
  */
-export async function readContainerLinkTarget(
+export async function readContainerPathStat(
   containerId: string,
   path: string,
-): Promise<string | null> {
+): Promise<ArchivePathStat | null> {
   const res = await dockerFetch(
     `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(path)}`,
     { method: "HEAD" },
   );
-  if (res.status === 404) return null;
+  if (res.status === 404) {
+    const container = await dockerFetch(`/containers/${encodeURIComponent(containerId)}/json`);
+    await container.body?.cancel();
+    if (container.status === 404) {
+      throw new Error(`Docker stat ${path}: container ${containerId} no longer exists`);
+    }
+    await assertDockerOk(container, "inspect container");
+    return null;
+  }
   await assertDockerOk(res, `stat ${path}`);
-  const stat = res.headers.get("X-Docker-Container-Path-Stat");
+  const stat = decodeArchivePathStat(res.headers.get(ARCHIVE_PATH_STAT_HEADER));
   if (stat === null) throw new Error(`Docker stat ${path}: no path stat in the answer`);
-  const { linkTarget } = JSON.parse(atob(stat)) as { linkTarget?: unknown };
-  return typeof linkTarget === "string" ? linkTarget : "";
+  return stat;
 }
 
 /** The paths of a container's filesystem changes (`GET /containers/{id}/changes`). */

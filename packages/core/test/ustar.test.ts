@@ -9,7 +9,14 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { buildUstar, splitUstarPath, type UstarEntry } from "../src/ustar.ts";
+import {
+  ARCHIVE_PATH_STAT_HEADER,
+  buildUstar,
+  decodeArchivePathStat,
+  splitUstarPath,
+  ustarHeader,
+  type UstarEntry,
+} from "../src/ustar.ts";
 
 const BLOCK = 512;
 
@@ -158,5 +165,80 @@ describe("splitUstarPath", () => {
 
   it("refuses a single segment too long to split", () => {
     expect(() => splitUstarPath("x".repeat(150))).toThrow(/cannot be split/);
+  });
+});
+
+describe("what a USTAR header cannot state", () => {
+  const dir = (path: string): UstarEntry => ({
+    path,
+    mode: 0o755,
+    uid: 0,
+    gid: 0,
+    type: "directory",
+  });
+
+  it("writes a directory with one trailing slash, however many it was given, in linear time", () => {
+    const slashes = "/".repeat(100_000);
+    const started = performance.now();
+    const parsed = parse(buildUstar([dir(`a/b${slashes}`)]));
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect([...parsed.keys()]).toEqual(["a/b"]);
+    const header = new TextDecoder().decode(buildUstar([dir("a/b///")]).subarray(0, 100));
+    expect(header.replace(/\0+$/, "")).toBe("a/b/");
+  });
+
+  it("refuses a NUL in a path or a link target", () => {
+    expect(() => buildUstar([file("a\0b", "x")])).toThrow(/path holds a NUL/);
+    expect(() =>
+      buildUstar([{ path: "l", type: "symlink", linkTarget: "/\0x", mode: 0o777, uid: 0, gid: 0 }]),
+    ).toThrow(/link target of l holds a NUL/);
+  });
+
+  it("refuses content on a directory or a symbolic link entry", () => {
+    expect(() => ustarHeader(dir("d"), 1)).toThrow(/a directory entry carries no content/);
+    expect(() =>
+      ustarHeader({ path: "l", type: "symlink", linkTarget: "/", mode: 0o777, uid: 0, gid: 0 }, 4),
+    ).toThrow(/a symlink entry carries no content/);
+    expect(ustarHeader(dir("d"), 0)).toHaveLength(BLOCK);
+  });
+});
+
+describe("decodeArchivePathStat", () => {
+  const encode = (stat: object) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(stat));
+    return btoa(String.fromCharCode(...bytes));
+  };
+
+  it("names the header the archive API answers a HEAD with", () => {
+    expect(ARCHIVE_PATH_STAT_HEADER).toBe("x-docker-container-path-stat");
+  });
+
+  it("reads a regular file, a directory and a link, with a target in UTF-8", () => {
+    expect(
+      decodeArchivePathStat(encode({ name: "f", size: 6, mode: 0o644, linkTarget: "" })),
+    ).toEqual({
+      name: "f",
+      size: 6,
+      mode: 0o644,
+      linkTarget: "",
+      kind: "file",
+    });
+    expect(
+      decodeArchivePathStat(encode({ name: "d", size: 4096, mode: 2 ** 31 + 0o755 }))?.kind,
+    ).toBe("directory");
+    const link = decodeArchivePathStat(
+      encode({ name: "l", size: 1, mode: 134218239, linkTarget: "/données" }),
+    );
+    expect(link).toMatchObject({ kind: "symlink", linkTarget: "/données" });
+  });
+
+  it("calls a pipe, a socket or a device another kind", () => {
+    expect(decodeArchivePathStat(encode({ name: "p", mode: 2 ** 25 + 0o600 }))?.kind).toBe("other");
+  });
+
+  it("answers null for a header that is absent or holds no path stat", () => {
+    expect(decodeArchivePathStat(null)).toBeNull();
+    expect(decodeArchivePathStat("not base64 json")).toBeNull();
+    expect(decodeArchivePathStat(encode({ name: "x" }))).toBeNull();
   });
 });

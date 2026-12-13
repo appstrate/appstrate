@@ -60,6 +60,9 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
 #   - @appstrate/core/{errors,ssrf}           getErrorMessage + isBlockedHost/Url
 #   - @appstrate/core/{url,log-line}          env.ts's URL check and logger.ts's
 #                                             pino-compatible line (import-free)
+#   - @appstrate/core/ustar                   the workspace gateway's and the file
+#                                             delivery's archives, and the archive
+#                                             API's path stat (import-free)
 #   - @appstrate/runner-pi/large-result       tool-output token budget, blob store
 #                                             and spill, shared with the platform's
 #                                             in-process loops (`src/large-result/`,

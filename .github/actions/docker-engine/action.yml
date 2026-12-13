@@ -1,8 +1,9 @@
 name: Install a pinned Docker Engine
 description: >
   Replace the runner's Docker Engine with a fixed release from Docker's apt
-  repository. The Docker sandbox backend refuses an engine older than 29.7,
-  which writes an archive entry through a link out of its destination, so a job
+  repository. The Docker sandbox backend needs Docker Engine 29.7.1 or newer
+  (an engine older than 29.7 writes an archive entry through a link out of its
+  destination, and 29.7.0 refuses that write instead of confining it), so a job
   that initialises it, or drives the workspace gateway, runs on a pinned engine
   rather than on whatever the runner image ships. Fails when the engine after
   the install is not the pinned release or is older than the floor.
@@ -20,7 +21,7 @@ runs:
       env:
         ENGINE_VERSION: ${{ inputs.version }}
         # The first release measured to confine an archive to its destination.
-        ENGINE_FLOOR: "29.7"
+        ENGINE_FLOOR: "29.7.1"
         # Docker's release signing key, as https://docs.docker.com/engine/install/ubuntu/ states it.
         DOCKER_APT_KEY_FINGERPRINT: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
       run: |
@@ -28,9 +29,12 @@ runs:
         . /etc/os-release
         key=$(mktemp)
         curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$key"
-        fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
-        if [ "$fingerprint" != "$DOCKER_APT_KEY_FINGERPRINT" ]; then
-          echo "::error::Docker's apt signing key has fingerprint ${fingerprint}, expected ${DOCKER_APT_KEY_FINGERPRINT}."
+        # The keyring apt trusts is this file whole: it must hold exactly one primary key, the pinned
+        # one (its subkeys are its own). The fingerprint of a primary key is the `fpr` after its `pub`.
+        primaries=$(gpg --show-keys --with-colons "$key" \
+          | awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print $10; primary = 0 }')
+        if [ "$primaries" != "$DOCKER_APT_KEY_FINGERPRINT" ]; then
+          echo "::error::Docker's apt signing key file holds the primary keys [$(echo $primaries)], expected exactly ${DOCKER_APT_KEY_FINGERPRINT}."
           exit 1
         fi
         sudo install -m 0755 -d /etc/apt/keyrings
