@@ -214,7 +214,9 @@ for (const runsAs of ["colleague", "viewer"] as const) {
         : await registerUser(request, { name: "Schedule actor" });
     if (runsAs === "colleague") await joinAsMember(request, orgOnlyClient, orgId, actor);
     const scope = `@${orgSlug}`;
-    const integration = (await createIntegration(apiClient, scope, "service")).id;
+    // Serverless: the schedule pins this version, and the suite's instance has no sandbox.
+    const integration = (await createIntegration(apiClient, scope, "service", { serverless: true }))
+      .id;
     async function connect(client: ApiClient) {
       const connected = await client.post(`/integrations/${integration}/auths/api/connect/fields`, {
         credentials: { api_key: "test-credential" },
