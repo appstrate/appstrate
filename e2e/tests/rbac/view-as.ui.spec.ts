@@ -499,13 +499,24 @@ test.describe("View as role", () => {
     await page.goto(at.studio("agents"));
     await expect(banner(page)).toBeVisible();
 
+    const connections = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/me/connections" &&
+        response.request().method() === "GET",
+    );
     await page.goto(accountPath("connections"));
     await expect(
       page
         .getByRole("navigation", { name: "Compte", exact: true })
         .getByRole("link", { name: "Mes connexions", exact: true }),
     ).toHaveAttribute("aria-current", "page");
-    await page.waitForLoadState("networkidle");
+    // The page's read answered, and the frames after it rendered: a refusal would be toasted by
+    // now. Not `networkidle`: the change feed (`GET /api/realtime/changes`) stays open on every
+    // signed-in page, so the network never goes idle.
+    await connections;
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
 
     await page.goto(at.studio("agents"));
