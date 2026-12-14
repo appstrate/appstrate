@@ -154,6 +154,7 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
           <RunAgentButton
             packageId={item.id}
             spaceIds={item.spaceIds}
+            displayName={item.displayName}
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground hover:text-primary desktop-pointer:size-7"

@@ -26,32 +26,38 @@ import { useScheduleCreation } from "./use-schedule-creation";
 import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
 import { useViewPackageEntry } from "./use-view-package-entry";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
-import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
+import { deedEntry, deedOfAction, spacesDeed, type SpaceDeed } from "../space-deed";
+import { SpaceField, type StepChoiceSpace } from "../space-step-dialog";
 
 type Confirmation = "clearRuns" | "clearMemories";
 
-/** The title of each confirmation names its act; the button repeats the verb. */
-const CONFIRM_TEXT: Record<Confirmation, { title: string; description: string }> = {
-  clearRuns: { title: "detail.clearRunsTitle", description: "detail.clearRunsConfirm" },
+/**
+ * The title of each confirmation names its act; the button repeats the verb. The description names
+ * the space it acts in, or points to the field that asks for it (`asking`).
+ */
+const CONFIRM_TEXT: Record<Confirmation, { title: string; description: string; asking: string }> = {
+  clearRuns: {
+    title: "detail.clearRunsTitle",
+    description: "detail.clearRunsConfirm",
+    asking: "clearStep.runs",
+  },
   clearMemories: {
     title: "detail.clearMemoriesTitle",
     description: "detail.clearMemoriesConfirm",
+    asking: "clearStep.memories",
   },
 };
 
 const NO_SPACES: readonly string[] = [];
-/** What « Supprimer les runs » asks of a space, all of it. */
-const CLEAR_RUNS = ["runs:delete", "runs:read-all"] as const;
-const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
 /**
  * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
  * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
  * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
- * its sheet. With a space
- * selected every deed acts there; in « Tous les espaces » in the page's space: run and schedule
- * dialogs read and write there; « Activer » / « Désactiver » act in the space the page reads the
- * agent in, whose placement they switch. The menu is available once the agent detail has loaded.
+ * its sheet. With a space selected every deed acts there. In « Tous les espaces » the space is
+ * asked at click: a step before the run-options and schedule dialogs, a field in the confirmation
+ * of a deletion; « Activer » / « Désactiver » give way to « Gérer l'accès » (the sheet's « Accès »).
+ * The menu is available once the agent detail has loaded.
  */
 export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
@@ -64,20 +70,28 @@ export function useAgentActions(packageId: string) {
   const deleteRuns = useDeleteAgentRuns(packageId);
   const deleteAllMemories = useDeleteAgentMemories(packageId);
   const launcher = useRunLauncher(packageId);
-  // The space a confirmation acts in, kept while its dialog fades out.
+  // A confirmation: the spaces it may act in and the one chosen (the only one, else asked in the
+  // dialog, unselected for a destructive act); kept while its dialog fades out.
   const [confirming, setConfirming] = useState<{
     kind: Confirmation;
-    spaceId: string;
+    spaces: readonly StepChoiceSpace[];
+    spaceId: string | null;
   } | null>(null);
   const [runOptionsOpen, setRunOptionsOpen] = useState(false);
   // The space « Lancer avec options » acts in: its dialog reads there and its launch names it.
   const workingSpaceId = useCurrentSpaceId();
   const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
 
-  // « Activer » / « Désactiver » switch the placement of the space the page reads the agent in.
   const placement = usePlacementDeeds(packageId);
 
-  const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
+  const agentName = detail?.display_name ?? packageId;
+  const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds, {
+    title: t("optionsStep.title", { name: agentName }),
+    confirm: t("optionsStep.confirm"),
+    preselect: "owner",
+    ownerSpaceId: detail?.home_space_id,
+    excludedReason: t("optionsStep.excluded"),
+  });
   const schedule = useScheduleCreation(packageId, detail);
 
   // « Supprimer les runs » deletes every run of the agent in one space, which the route asks of
@@ -95,14 +109,13 @@ export function useAgentActions(packageId: string) {
   const busy = (spaceId: string) =>
     spanning ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
-  const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
-  // A page's space reading the agent's runs and lacking either permission is refused by the role;
-  // any other exclusion (no placement read there, a run in flight) keeps « Indisponible dans … ».
-  const clearRunsDeed = usePageSpaceDeed(
+  // Spaces with a run in flight are left out of the field; when every one has, the deed stays
+  // offered and greyed.
+  const askConfirm = (kind: Confirmation) => (spaces: readonly StepChoiceSpace[]) =>
+    setConfirming({ kind, spaces, spaceId: spaces.length === 1 ? spaces[0]!.id : null });
+  const clearRunsDeed = spacesDeed(
     freeRunSpaces.length ? freeRunSpaces : runSpaces,
-    askClearRuns,
-    CLEAR_RUNS,
-    detail?.read_space_ids ?? NO_SPACES,
+    askConfirm("clearRuns"),
   );
   const clearRuns: SpaceDeed = {
     ...clearRunsDeed,
@@ -110,19 +123,13 @@ export function useAgentActions(packageId: string) {
   };
 
   // « Supprimer les mémoires » deletes the archived memories of one space: among those that grant
-  // it and hold some, each row naming its space across spaces. Only a page's space holding some is
-  // refused by the role.
+  // it and hold some.
   const { data: memories } = useAgentMemories(packageId, { spanning });
   const memoryDeleters = useSpacesFor({ permission: "persistence:delete" });
   const memorySpaces = memoryDeleters.targets.filter((space) =>
     (memories ?? []).some((memory) => !spanning || memory.spaceId === space.id),
   );
-  const clearMemories = usePageSpaceDeed(
-    memorySpaces,
-    (spaceId) => setConfirming({ kind: "clearMemories", spaceId }),
-    CLEAR_MEMORIES,
-    (memories ?? []).map((memory) => memory.spaceId),
-  );
+  const clearMemories = spacesDeed(memorySpaces, askConfirm("clearMemories"));
 
   if (!detail) return { sections: undefined, deeds: undefined, dialogs: null };
 
@@ -132,11 +139,12 @@ export function useAgentActions(packageId: string) {
   const canRunWithOptions = can("agents:run") && !runBlockedReason;
 
   const confirm = () => {
-    if (!confirming) return;
+    if (!confirming?.spaceId) return;
     const mutation = confirming.kind === "clearRuns" ? deleteRuns : deleteAllMemories;
     mutation.mutate(confirming.spaceId, { onSuccess: () => setConfirming(null) });
   };
   const confirmText = confirming && CONFIRM_TEXT[confirming.kind];
+  const asksSpace = !!confirming && spanning && confirming.spaces.length > 1;
   const confirmSpace = confirming?.spaceId
     ? (spaceLabelOf(confirming.spaceId) ?? confirming.spaceId)
     : "";
@@ -170,7 +178,7 @@ export function useAgentActions(packageId: string) {
       label: t("schedule.titleNew"),
       ...deedEntry(deeds.addSchedule),
     },
-    ...placementEntries(deeds, t),
+    ...placementEntries(placement, t),
     {
       id: "clear-runs",
       group: "administration",
@@ -201,6 +209,7 @@ export function useAgentActions(packageId: string) {
           onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
         />
       </ReadSpaceProvider>
+      {runSpace.step}
       {schedule.dialog}
       <RunLaunchRecovery
         launcher={launcher}
@@ -214,12 +223,23 @@ export function useAgentActions(packageId: string) {
         title={confirmText ? t(confirmText.title) : ""}
         description={
           confirmText
-            ? t(confirmText.description, { name: detail.display_name, space: confirmSpace })
+            ? asksSpace
+              ? t(confirmText.asking)
+              : t(confirmText.description, { name: detail.display_name, space: confirmSpace })
             : ""
         }
         confirmLabel={t("btn.delete", { ns: "common" })}
+        confirmDisabled={asksSpace && !confirming.spaceId}
         isPending={deleteRuns.isPending || deleteAllMemories.isPending}
-      />
+      >
+        {asksSpace && (
+          <SpaceField
+            spaces={confirming.spaces}
+            value={confirming.spaceId}
+            onChange={(spaceId) => setConfirming({ ...confirming, spaceId })}
+          />
+        )}
+      </ConfirmModal>
     </>
   );
 

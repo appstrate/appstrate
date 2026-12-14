@@ -8,7 +8,7 @@ import { spyOn } from "bun:test";
 import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { authStore } from "../stores/auth-store.ts";
-import { pageSpaceStore } from "../stores/page-space-store.ts";
+import { readSpaceStore } from "../stores/read-space-store.ts";
 
 /** The organization every fixture belongs to (`memberSpaceClient`). */
 export const TEST_ORG = { id: "org_1", slug: "acme" } as const;
@@ -37,7 +37,7 @@ export function renderInSpace(
     /** What follows the space segment. */
     rest?: StudioRest;
     search?: string;
-    /** The space picked on the page at `pathname` (`usePageSpace`); none by default. */
+    /** The space a package's page at `pathname` fell back to (`readSpaceStore`); none by default. */
     pageSpace?: { pathname: string; spaceId: string };
     /** At `/s/all` rather than at the space's own address. */
     spanning: boolean;
@@ -55,8 +55,8 @@ export function renderInSpace(
       ...authStore.getInitialState(),
       user: { id: userId, email: "u@example.test", emailVerified: true },
     }),
-    spyOn(pageSpaceStore, "getInitialState").mockReturnValue({
-      ...pageSpaceStore.getInitialState(),
+    spyOn(readSpaceStore, "getInitialState").mockReturnValue({
+      ...readSpaceStore.getInitialState(),
       ...pageSpace,
     }),
   ];

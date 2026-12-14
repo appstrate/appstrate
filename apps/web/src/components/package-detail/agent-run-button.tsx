@@ -12,12 +12,9 @@ import { readinessRefusal } from "../../lib/run-launch";
 /** The launch control of the agent page: header and empty runs list render this one. */
 export function AgentRunButton({
   packageId,
-  picker = false,
   ...look
 }: {
   packageId: string;
-  /** Beside the page's space picker (the header's button; the empty runs list has none). */
-  picker?: boolean;
 } & Pick<ComponentProps<typeof RunAgentButton>, "variant" | "size" | "className">) {
   const { t } = useTranslation("agents");
   const { data: detail } = usePackageDetail("agent", packageId);
@@ -36,7 +33,8 @@ export function AgentRunButton({
       packageId={packageId}
       detail={detail}
       spaceIds={detail.space_ids}
-      picker={picker}
+      displayName={detail.display_name ?? packageId}
+      ownerSpaceId={detail.home_space_id}
       disabled={blocker !== null}
       disabledTitle={blocker ? t(blocker) : undefined}
       // A connection gap warns, it does not block: the click opens its 409 modal before posting.

@@ -3,10 +3,6 @@
 import { describe, expect, it } from "bun:test";
 import { DropdownMenuItem } from "@appstrate/ui/components/dropdown-menu";
 import { LibraryBig, Plus } from "lucide-react";
-import { installSpaStorage } from "../../test/fake-storage.ts";
-
-// The menu reads the page's space (`usePageSpace`), which reads the app's config and storage.
-installSpaStorage();
 
 const { PageActionsMenu } = await import("../page-actions-menu.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");

@@ -2,8 +2,8 @@
 
 import { useLocation } from "react-router-dom";
 import { useStore } from "zustand";
-import { libraryReadSpaceId } from "../lib/page-space";
-import { pageSpaceStore } from "../stores/page-space-store";
+import { libraryReadSpaceId } from "../lib/read-space";
+import { readSpaceStore } from "../stores/read-space-store";
 import { libraryRow, useCatalogueLibrary } from "./use-library";
 import { useSpansSpaces } from "./use-spans-spaces";
 import { useStudioSpace } from "./use-scope";
@@ -21,7 +21,7 @@ export function usePackageReadSpace(packageId: string | undefined): {
   const space = useStudioSpace();
   const spanning = useSpansSpaces();
   const { pathname } = useLocation();
-  const picked = useStore(pageSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
+  const picked = useStore(readSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
   const library = useCatalogueLibrary({ enabled: spanning && !!packageId });
   const { data: listed, error: spacesError } = useSpaces();
   if (!spanning) return { spaceId: space, pending: false, error: null };

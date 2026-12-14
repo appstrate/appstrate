@@ -15,7 +15,7 @@ import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import type { ReachAccess } from "../lib/reach-axes";
-import { libraryReadSpaceId } from "../lib/page-space";
+import { libraryReadSpaceId } from "../lib/read-space";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useSpaces } from "./use-spaces";
 import {

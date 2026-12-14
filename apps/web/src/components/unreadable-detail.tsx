@@ -23,7 +23,7 @@ import { useSpaces } from "../hooks/use-spaces";
 import { useRowSpaceGrants } from "../hooks/use-permissions";
 import { nextReadSpace } from "../lib/across-spaces";
 import { isSpaceEnterable } from "../lib/space-lists";
-import { pageSpaceStore } from "../stores/page-space-store";
+import { readSpaceStore } from "../stores/read-space-store";
 import { ResourceErrorState } from "./page-states";
 
 /** Whether a detail read failed for want of the resource here (403, 404, or a 404 read as `null`). */
@@ -89,7 +89,7 @@ function PackageElsewhere(props: PackageDetailProps) {
   const grants = useRowSpaceGrants();
   const { pathname } = useLocation();
   const currentSpaceId = useCurrentSpaceId();
-  const picked = useStore(pageSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
+  const picked = useStore(readSpaceStore, (s) => (s.pathname === pathname ? s.spaceId : null));
   const { data: spaces, isLoading: spacesLoading } = useSpaces();
   const { data, isError, isLoading } = $api.useQuery(
     "get",
@@ -111,7 +111,7 @@ function PackageElsewhere(props: PackageDetailProps) {
     !!spaces?.some((space) => space.id === spaceId && isSpaceEnterable(space));
   const next = loading ? null : nextReadSpace(spaceIds, currentSpaceId, enterable, picked);
   useEffect(() => {
-    if (next) pageSpaceStore.getState().pick(pathname, next);
+    if (next) readSpaceStore.getState().fallBackTo(pathname, next);
   }, [next, pathname]);
   if (loading || next) return <>{props.pending}</>;
   return <UnavailableAcross {...props} />;
