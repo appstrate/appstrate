@@ -18,7 +18,7 @@ export function rememberSignedIn(value: boolean): void {
   signedIn.write(value);
 }
 
-/** A read throws when it proves nothing (no answer, a failure that may change); `null` is an answer. */
+/** A read throws when it failed; `null` is the server's answer "none". */
 export interface SessionReads<User, Profile> {
   getSession: () => Promise<User | null>;
   getProfile: () => Promise<Profile | null>;
@@ -34,7 +34,7 @@ export function sessionUser<User>(result: {
   return result.data?.user ?? null;
 }
 
-/** A refusal the server answered (no session, no profile) reads as none; any other failure is rethrown. */
+/** A profile the server refused reads as none; a failure that may change (no answer, 5xx) is rethrown. */
 function noneIfRefused<T>(read: () => Promise<T | null>): Promise<T | null> {
   return read().catch((err: unknown) => {
     if (isTransientError(err)) throw err;
@@ -43,23 +43,24 @@ function noneIfRefused<T>(read: () => Promise<T | null>): Promise<T | null> {
 }
 
 /**
- * Expected: session and profile together, and a cookie that yields no session
- * is dropped (`get-session` does not clear it). Otherwise: the session alone.
- * A read that proves nothing rejects, dropping nothing.
+ * Expected: session and profile asked together, and a cookie that yields no session
+ * is dropped (`get-session` does not clear it) whatever the profile read gives.
+ * Otherwise: the session alone. A read that proves nothing rejects, dropping nothing.
  */
 export async function readSession<User, Profile>(
   expected: boolean,
   reads: SessionReads<User, Profile>,
 ): Promise<{ user: User; profile: Profile } | null> {
-  const [user, eagerProfile] = await Promise.all([
-    noneIfRefused(reads.getSession),
-    expected ? noneIfRefused(reads.getProfile) : null,
-  ]);
+  const session = reads.getSession();
+  const eagerProfile = expected ? noneIfRefused(reads.getProfile) : null;
+  // Unread when there is no session: its failure then proves nothing.
+  eagerProfile?.catch(() => {});
+  const user = await session;
   if (!user) {
     if (expected) await reads.dropCookies();
     return null;
   }
-  const profile = expected ? eagerProfile : await noneIfRefused(reads.getProfile);
+  const profile = await (eagerProfile ?? noneIfRefused(reads.getProfile));
   if (!profile) {
     await reads.dropCookies();
     return null;

@@ -48,15 +48,18 @@ function setAuthenticatedUser(
   });
 }
 
+/** What `readSession` asks the server: Better Auth's session, the profile, Better Auth's sign-out. */
+export const sessionReads = {
+  getSession: async () => sessionUser(await authClient.getSession()),
+  getProfile: readProfile,
+  // Best-effort: `clearSession` resets the SPA stores either way.
+  dropCookies: async () => {
+    await authClient.signOut().catch(() => {});
+  },
+};
+
 async function syncAuth(expected: boolean) {
-  const session = await readSession(expected, {
-    getSession: async () => sessionUser(await authClient.getSession()),
-    getProfile: readProfile,
-    // Best-effort: `clearSession` resets the SPA stores either way.
-    dropCookies: async () => {
-      await authClient.signOut().catch(() => {});
-    },
-  });
+  const session = await readSession(expected, sessionReads);
   if (session) setAuthenticatedUser(session.user, session.profile);
   else clearSession();
 }

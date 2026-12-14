@@ -103,6 +103,12 @@ describe("readSession", () => {
     }
   });
 
+  it("drops the cookie that yields no session, whatever the profile read gives", async () => {
+    const r = reads(null, new DOMException("The operation was aborted.", "AbortError"));
+    expect(await readSession(true, r)).toBeNull();
+    expect(r.calls).toEqual(["get-session", "profile", "sign-out"]);
+  });
+
   it("keeps the cookies when an expected session read got no answer", async () => {
     const failure = new TypeError("Failed to fetch");
     const r = reads(failure, PROFILE);
