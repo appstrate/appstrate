@@ -3,9 +3,11 @@
 /**
  * What a remote MCP server URL says about the integration it would back: its
  * transport, its auth (an unauthenticated MCP connect, in whichever protocol era
- * the server speaks, then RFC 9728 → RFC 8414) and its identity (`server/discover`
- * or `initialize`, when the server answers either without a credential), as a
- * manifest proposal the editor merges. Persists nothing.
+ * the server speaks, then RFC 9728 → RFC 8414; a server answering openly is still
+ * asked for its RFC 9728 metadata at the well-known locations, as one listing its
+ * tools anonymously may require a token for its calls) and its identity
+ * (`server/discover` or `initialize`, when the server answers either without a
+ * credential), as a manifest proposal the editor merges. Persists nothing.
  * `provenance` marks each proposed field `detected` (the server published it)
  * or `guessed` (inferred), keyed by JSON pointer into the manifest.
  */
@@ -93,18 +95,21 @@ export async function discoverRemoteIntegration(
   }
 
   const { challenge, ...server } = await probeServer(url, fetchImpl);
-  const [auth, iconSource] = await Promise.all([
-    // AFPS §7.2: an open server's integration declares no auths.
+  const [found, iconSource] = await Promise.all([
+    // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
     challenge === undefined
-      ? null
-      : // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
-        discoverAuth(url, challenge, fetchImpl).then((found) => {
+      ? discoverOpenServerAuth(url, fetchImpl).then((open): OpenServerAuth =>
+          deadline.aborted ? { unreadable: "deadline" } : open,
+        )
+      : discoverAuth(url, challenge, fetchImpl).then((protectedAuth) => {
           if (deadline.aborted) throw unreachable(url, deadline.reason);
-          return found;
+          return protectedAuth;
         }),
     // Best-effort: past the deadline it finds nothing.
     fetchServerIcon(url, server.identity, iconFetch),
   ]);
+  // AFPS §7.2: an open server without readable RFC 9728 metadata declares no auths.
+  const auth = found === null || "unreadable" in found ? null : found;
 
   const identity = serverIdentityFields(server.identity);
   const detectedName = server.identity?.title?.trim() || auth?.resourceName;
@@ -376,6 +381,25 @@ interface DiscoveredAuth {
   policyUri?: string;
 }
 
+type ProtectedResourceMetadata = NonNullable<
+  Awaited<ReturnType<typeof discoverProtectedResourceMetadata>>["metadata"]
+>;
+
+/** Metadata a lookup could not read (an outage, the deadline): not a verdict that it is absent. */
+interface UnreadableMetadata {
+  unreadable: "protected_resource" | "authorization_server" | "deadline";
+}
+
+/** An open server's auth: its RFC 9728 metadata's, none (`null`), or none readable. */
+type OpenServerAuth = DiscoveredAuth | UnreadableMetadata | null;
+
+const unreadableMetadata = (which: UnreadableMetadata["unreadable"]) =>
+  badGateway(
+    which === "authorization_server"
+      ? "The authorization server metadata could not be read. Retry shortly."
+      : "The protected-resource metadata could not be read. Retry shortly.",
+  );
+
 /**
  * RFC 9728 metadata → an oauth2 auth on its authorization server. Without it, an
  * authorization server at the URL's origin provisioning a client by itself → oauth2 (guessed);
@@ -387,62 +411,23 @@ async function discoverAuth(
   fetchImpl: typeof fetch,
 ): Promise<DiscoveredAuth> {
   const origin = new URL(url).origin;
-  const challengeScopes = challenge.scopes;
   const { metadata: md, metadataUnreachable } = await discoverProtectedResourceMetadata({
     resourceServerUrl: url,
     challenge,
     fetchImpl,
   });
-  if (metadataUnreachable)
-    throw badGateway("The protected-resource metadata could not be read. Retry shortly.");
+  if (metadataUnreachable) throw unreadableMetadata("protected_resource");
 
   if (md) {
-    const advertised = md.authorizationServers[0]!;
-    const issuer = isBlockedEgressUrl(advertised) ? undefined : advertised;
-    const endpoints = issuer ? await resolveOAuthEndpoints({ issuer, fetchImpl }) : {};
-    if (endpoints.metadataUnreachable)
-      throw badGateway("The authorization server metadata could not be read. Retry shortly.");
-    const scopes = scopeTokens(challengeScopes ?? md.scopesSupported ?? []);
-    const autoClient = provisionsClientItself(endpoints);
-    const warning = !issuer
-      ? {
-          code: "authorization_server_blocked",
-          message: `The authorization server ${advertised} is on a private or reserved network address: it was not read, and the integration cannot connect to it.`,
-        }
-      : autoClient
-        ? null
-        : {
-            code: "manual_client_required",
-            message: `The authorization server ${advertised} offers no client registration this instance can use (client metadata documents need a public https APP_URL; no dynamic client registration): an administrator must register an OAuth client for this integration.`,
-          };
-    return {
-      key: "oauth",
-      // A pre-registered client's connect resolves its endpoints from the issuer.
-      auth: oauth2Auth(origin, {
-        ...(autoClient || !issuer ? {} : { issuer }),
-        method: autoClient ? "none" : "client_secret_post",
-        scopes,
-        catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),
-      }),
-      provenance: "detected",
-      warnings: [
-        ...(warning ? [warning] : []),
-        // A pre-registered client of a validated server owes PKCE too, not `iss`.
-        ...(endpoints.issuer !== undefined
-          ? provisionabilityWarnings(advertised, endpoints, !autoClient)
-          : []),
-      ],
-      ...(md.resourceName ? { resourceName: md.resourceName } : {}),
-      ...(md.resourceDocumentation ? { documentation: md.resourceDocumentation } : {}),
-      ...(md.resourcePolicyUri ? { policyUri: md.resourcePolicyUri } : {}),
-    };
+    const auth = await authFromMetadata(origin, md, challenge.scopes, fetchImpl);
+    if ("unreadable" in auth) throw unreadableMetadata(auth.unreadable);
+    return auth;
   }
 
   const atOrigin = await resolveOAuthEndpoints({ issuer: origin, fetchImpl });
-  if (atOrigin.metadataUnreachable)
-    throw badGateway("The authorization server metadata could not be read. Retry shortly.");
+  if (atOrigin.metadataUnreachable) throw unreadableMetadata("authorization_server");
   if (provisionsClientItself(atOrigin)) {
-    const scopes = scopeTokens(challengeScopes ?? []);
+    const scopes = scopeTokens(challenge.scopes ?? []);
     return {
       key: "oauth",
       auth: oauth2Auth(origin, { issuer: origin, method: "none", scopes, catalog: scopes }),
@@ -451,6 +436,74 @@ async function discoverAuth(
     };
   }
   return { key: "primary", auth: apiKeyAuth(origin), provenance: "guessed", warnings: [] };
+}
+
+/**
+ * An open server's RFC 9728 metadata, at the locations the MCP authorization spec has a client
+ * fall back to without a challenge (the endpoint's GET, then the well-known URIs): a server listing
+ * its tools anonymously can still require a token for its calls. Never the challenge path's
+ * guesses: a server that answered openly and publishes no metadata declares no auths.
+ */
+async function discoverOpenServerAuth(
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<OpenServerAuth> {
+  const { metadata, metadataUnreachable } = await discoverProtectedResourceMetadata({
+    resourceServerUrl: url,
+    fetchImpl,
+  });
+  if (metadata) return authFromMetadata(new URL(url).origin, metadata, undefined, fetchImpl);
+  return metadataUnreachable ? { unreadable: "protected_resource" } : null;
+}
+
+/**
+ * The oauth2 auth RFC 9728 metadata describes, on its first authorization server (RFC 8414).
+ * Its scopes are the challenge's, else the metadata's `scopes_supported`.
+ */
+async function authFromMetadata(
+  origin: string,
+  md: ProtectedResourceMetadata,
+  challengeScopes: string[] | undefined,
+  fetchImpl: typeof fetch,
+): Promise<DiscoveredAuth | UnreadableMetadata> {
+  const advertised = md.authorizationServers[0]!;
+  const issuer = isBlockedEgressUrl(advertised) ? undefined : advertised;
+  const endpoints = issuer ? await resolveOAuthEndpoints({ issuer, fetchImpl }) : {};
+  if (endpoints.metadataUnreachable) return { unreadable: "authorization_server" };
+  const scopes = scopeTokens(challengeScopes ?? md.scopesSupported ?? []);
+  const autoClient = provisionsClientItself(endpoints);
+  const warning = !issuer
+    ? {
+        code: "authorization_server_blocked",
+        message: `The authorization server ${advertised} is on a private or reserved network address: it was not read, and the integration cannot connect to it.`,
+      }
+    : autoClient
+      ? null
+      : {
+          code: "manual_client_required",
+          message: `The authorization server ${advertised} offers no client registration this instance can use (client metadata documents need a public https APP_URL; no dynamic client registration): an administrator must register an OAuth client for this integration.`,
+        };
+  return {
+    key: "oauth",
+    // A pre-registered client's connect resolves its endpoints from the issuer.
+    auth: oauth2Auth(origin, {
+      ...(autoClient || !issuer ? {} : { issuer }),
+      method: autoClient ? "none" : "client_secret_post",
+      scopes,
+      catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),
+    }),
+    provenance: "detected",
+    warnings: [
+      ...(warning ? [warning] : []),
+      // A pre-registered client of a validated server owes PKCE too, not `iss`.
+      ...(endpoints.issuer !== undefined
+        ? provisionabilityWarnings(advertised, endpoints, !autoClient)
+        : []),
+    ],
+    ...(md.resourceName ? { resourceName: md.resourceName } : {}),
+    ...(md.resourceDocumentation ? { documentation: md.resourceDocumentation } : {}),
+    ...(md.resourcePolicyUri ? { policyUri: md.resourcePolicyUri } : {}),
+  };
 }
 
 /**
