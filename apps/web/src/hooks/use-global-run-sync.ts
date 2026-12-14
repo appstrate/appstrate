@@ -27,6 +27,7 @@ import {
   persistenceKeys,
   invalidatePaths,
   ACROSS_SPACES,
+  orgKeys,
 } from "../lib/query-keys";
 import {
   type EnrichedRun,
@@ -210,9 +211,20 @@ export function trackStreamGaps(
   const coverageKey = [...STREAM_COVERAGE, scope];
   let gap = getQueryClient().getQueryData(coverageKey) !== undefined;
   let lastRunReconcileAt = 0;
+  let lastSpacesRefreshAt = -Infinity;
   return {
-    missed() {
+    missed(now = Date.now()) {
       gap = true;
+      // The server ends the stream when the caller's grants may have moved, and a refusal on
+      // reconnect stops it for good: re-read the spaces and the organizations (the space grants
+      // and the org role, which `channels` derive from) so the stream reopens, or stays closed, on fresh grants.
+      if (now - lastSpacesRefreshAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
+        lastSpacesRefreshAt = now;
+        const qc = getQueryClient();
+        void invalidatePaths(qc, ["/api/spaces"]);
+        // The org role is read off the organizations listing, under the pinned `["orgs"]` key.
+        void qc.invalidateQueries({ queryKey: orgKeys.all });
+      }
     },
     connected(now) {
       const qc = getQueryClient();
@@ -237,7 +249,7 @@ const RUN_RECONCILE_MIN_INTERVAL_MS = 10_000;
 const STREAM_COVERAGE = ["realtime-covered"] as const;
 
 interface StreamGaps {
-  missed: () => void;
+  missed: (now?: number) => void;
   connected: (now: number) => void;
 }
 
