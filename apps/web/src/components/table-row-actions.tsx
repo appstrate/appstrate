@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Children, useRef, type ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
@@ -12,7 +12,6 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { inlineEditingSelector } from "../lib/inline-editing";
 import { MenuActionItem } from "./menu-action";
 import { splitMenuActions, type MenuAction } from "../lib/menu-action";
 
@@ -32,7 +31,6 @@ import { splitMenuActions, type MenuAction } from "../lib/menu-action";
 export function TableRowActions({
   menuLabel,
   isPending = false,
-  renaming = false,
   disabledReason,
   actions,
   children,
@@ -45,18 +43,9 @@ export function TableRowActions({
   disabledReason?: string;
   actions?: MenuAction[];
   isPending?: boolean;
-  /**
-   * True while the row's name is in inline edit, started from this menu's
-   * « Rename ». The menu holds focus until it has finished closing, so a field
-   * that focuses itself at once loses it again: when the menu is gone, focus goes
-   * to the row's text field (selected) instead of back to the « … ». The row is
-   * the menu's `<tr>`, or the element marked `data-row` in a list of cards.
-   */
-  renaming?: boolean;
   children?: ReactNode;
 }) {
   const { t } = useTranslation("common");
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const { plain, destructive } = splitMenuActions(actions ?? []);
   const hasChildren = Children.toArray(children).length > 0;
   const hasItems = plain.length > 0 || destructive.length > 0 || hasChildren;
@@ -82,7 +71,6 @@ export function TableRowActions({
           <DropdownMenuTrigger
             render={
               <Button
-                ref={triggerRef}
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -95,18 +83,7 @@ export function TableRowActions({
           >
             <MoreHorizontal />
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            finalFocus={() => {
-              if (!renaming) return true;
-              const field = triggerRef.current
-                ?.closest("tr, [data-row]")
-                ?.querySelector<HTMLInputElement>(inlineEditingSelector);
-              field?.focus();
-              field?.select();
-              return false;
-            }}
-          >
+          <DropdownMenuContent align="end">
             {plain.map((action) => (
               <MenuActionItem key={action.id} action={action} />
             ))}

@@ -23,7 +23,7 @@ import {
   CredentialFormModal,
   type ConnectionFormTarget,
 } from "../../components/credential-form-modal";
-import { InlineEditableLabel } from "../../components/inline-editable-label";
+import { RenameModal } from "../../components/rename-modal";
 import { ModelsPageSkeleton } from "../../components/loading-skeletons";
 import { ConnectButton } from "../../components/model-configs/connect-menu";
 import { ConfigLogo, ConfigStateBadge } from "../../components/model-configs/model-config-row";
@@ -158,7 +158,7 @@ function PersonalConfigRow({
   onDelete: (credential: ModelProviderCredentialInfo) => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [renaming, setRenaming] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const serving = personalServing(config, own);
   const mine = serving.by === "mine" ? serving.connection : null;
   const unused = serving.by === "org" ? serving.unused : [];
@@ -173,7 +173,7 @@ function PersonalConfigRow({
   // `mine` and `unused` never coexist: one menu.
   const actions: MenuAction[] = mine
     ? connectionActions(t, mine, {
-        onRename: () => setRenaming(true),
+        onRename: () => setRenameOpen(true),
         onReplace,
         onSuspend,
         onDelete,
@@ -206,18 +206,7 @@ function PersonalConfigRow({
               {config.label}
             </span>
           </ItemTitle>
-          {/* The editor is a block: never inside the description's <p>. */}
-          {mine && renaming ? (
-            <InlineEditableLabel
-              value={mine.label}
-              editable={mine.allowed_actions.includes("edit")}
-              editing={renaming}
-              onEditingChange={setRenaming}
-              onSave={(label) => onRename(mine, label)}
-            />
-          ) : (
-            <ItemDescription>{description}</ItemDescription>
-          )}
+          <ItemDescription>{description}</ItemDescription>
           {unused.length > 0 && (
             <ItemDescription>
               {t("modelConfigs.me.unused", {
@@ -243,13 +232,21 @@ function PersonalConfigRow({
                     ? t("modelConfigs.connections.menu", { label: mine.label })
                     : t("modelConfigs.menu", { label: config.label })
                 }
-                renaming={renaming}
                 actions={actions}
               />
             </div>
           )}
         </ItemActions>
       </Item>
+      {mine && (
+        <RenameModal
+          open={renameOpen}
+          onClose={() => setRenameOpen(false)}
+          title={t("rename.connection")}
+          value={mine.label}
+          onSave={(label) => onRename(mine, label)}
+        />
+      )}
     </div>
   );
 }

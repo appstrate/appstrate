@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { commitRename } from "../inline-rename.ts";
+import { commitRename } from "../commit-rename.ts";
 
 describe("commitRename", () => {
   it("saves the trimmed draft when it differs from the stored name", async () => {

@@ -464,9 +464,11 @@ only the open tab's panel.
 - `useUnsavedChanges` guards navigation, reload and scope changes
   (`requestScopeChange`). Leaving asks once for every dirty form; "save and leave"
   is offered only when a single form is dirty, and waits for its success.
-- An inline rename (`InlineEditableLabel`, a chat title) is a named action opened
-  from a menu: Save or Enter saves, Escape cancels, and leaving cancels it without
-  asking; blur never writes.
+- A rename (a row's name, a chat title) is a named action opened from a menu entry
+  into a modal (`RenameModal`, `components/rename-modal.tsx`): the field opens on
+  the current name, selected; Save or Enter saves and closes, a refusal leaves it
+  open on the mutation's toast, Cancel or Escape closes without writing. Nothing
+  edits a name in place.
 - **Every write has one return, never two.** A draft's return is its save bar: Save
   shows pending, the bar leaves on success, a refusal is the mutation's toast and
   the draft stays. A change applied at once returns with `SaveFeedback`
@@ -841,13 +843,12 @@ surface that picks a model uses this component.
   did: its detail through `rowHref` (a row link is never replaced), else its
   edit modal through `rowAction` (`rowActionable` leaves the rows it does not
   apply to static: a built-in proxy, a space you are not a member of). **Rename**
-  of a name that is an `InlineEditableLabel` is a menu entry (`btn.rename`) and the
-  only way in: it puts the name in edit, focused and selected (`editing` /
-  `onEditingChange`, both required, and `renaming` on `TableRowActions` so the menu
-  does not take focus back). A click on the name does not edit it: out of edit the name is
-  the row's text (raised above the row's cover so its `title` reads, and `DataTable` hands its click to the
-  row, which opens as everywhere else), no pencil shows on
-  hover, and every renamable name has its « Rename » entry in the same row's menu. A row with nothing to offer has no menu
+  is a menu entry (`btn.rename`) and the only way in: it opens the shared rename modal
+  (`RenameModal`, one field on the current name, Cancel and Save; focus returns to the
+  row's « … »). The name is the row's plain text (`RowName`, raised above the row's cover
+  so its `title` reads, and `DataTable` hands its click to the row, which opens as
+  everywhere else): no click-to-edit, no pencil on hover, and every renamable name has
+  its « Rename » entry in the same row's menu. A row with nothing to offer has no menu
   (no `menuLabel`), and a row whose only deed is the click (an integration that
   opens its page) has none either: no empty menu for one deed. A control that
   IS the setting (role select, switch, tick, share editor, default) stays in its

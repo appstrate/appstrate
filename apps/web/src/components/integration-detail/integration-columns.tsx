@@ -12,13 +12,12 @@
  * closure: `cell` is called during the table's render, so a hook inside one
  * would be a hook inside a loop. Those components live in
  * `integration-connection-cells.tsx` — the row's controls each own their state,
- * the rename in the account cell and the confirmation in the actions cell,
+ * the rename and the confirmation in the actions cell,
  * rather than one row component holding both.
  */
 
 import { Badge } from "@appstrate/ui/components/badge";
 import { InfoTip } from "@appstrate/ui/components/info-tip";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Share2, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
@@ -238,8 +237,6 @@ export function useConnectionColumns({
   spanning: boolean;
 }): DataColumn<ConnectionRow>[] {
   const { t } = useTranslation("settings");
-  // The row whose name is in edit: « Rename » is in one column, the name in another.
-  const [renamingId, setRenamingId] = useState<string | null>(null);
   const spaceColumn = useRowSpacesColumn<ConnectionRow>(spanning, (c) => c.rowSpaceIds);
   return [
     {
@@ -248,13 +245,7 @@ export function useConnectionColumns({
       width: 240,
       elastic: true,
       cell: (c) => (
-        <AccountCell
-          connection={c}
-          packageId={packageId}
-          isAdmin={isAdminOf(c)}
-          renaming={renamingId === c.id}
-          onRenamingChange={(renaming) => setRenamingId(renaming ? c.id : null)}
-        >
+        <AccountCell connection={c}>
           <ConnectionSubtitle
             connection={c}
             method={methodLabel(c)}
@@ -294,8 +285,6 @@ export function useConnectionColumns({
         {...authForConnection(c)}
         isOwn={isConnectionOwnedBy(c, userId)}
         isAdmin={isAdminOf(c)}
-        renaming={renamingId === c.id}
-        onRename={() => setRenamingId(c.id)}
       />
     )),
   ];

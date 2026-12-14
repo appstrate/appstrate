@@ -16,7 +16,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
-import { InlineEditableLabel } from "../inline-editable-label";
+import { RenameModal } from "../rename-modal";
+import { RowName } from "../row-name";
 import {
   ConnectionRequestedScopesBadge,
   ConnectionStatusBadge,
@@ -120,50 +121,21 @@ function useRowGrants(connection: ConnectionRow, isAdmin: boolean) {
 }
 
 /**
- * The account, renamed in place via `InlineEditableLabel` (started from the row menu; no Edit
- * button). Variables (instance URL) sit under the label: they tell two accounts apart.
- * The label cannot be cleared: a run addresses each bound connection by it.
+ * The account: its label as plain text (renamed from the row menu, `ConnectionActionsCell`),
+ * with the variables (instance URL) under it: they tell two accounts apart. The label cannot
+ * be cleared: a run addresses each bound connection by it.
  */
 export function AccountCell({
   connection,
-  packageId,
-  isAdmin,
-  renaming,
-  onRenamingChange,
   children,
 }: {
   connection: ConnectionRow;
-  packageId: string;
-  isAdmin: boolean;
-  /** The row's « Rename » menu entry puts the name in edit. */
-  renaming: boolean;
-  onRenamingChange: (renaming: boolean) => void;
   /** Drawn under the name and its variables (the row's subtitle). */
   children?: ReactNode;
 }) {
-  const { t } = useTranslation("settings");
-  const renameConnection = useRenameIntegrationConnection();
-  const { canRename, spaceId } = useRowGrants(connection, isAdmin);
-
   return (
     <div className="min-w-0">
-      <InlineEditableLabel
-        value={connection.label}
-        editable={canRename}
-        editing={renaming}
-        onEditingChange={onRenamingChange}
-        placeholder={t("integration.connection.labelPlaceholder")}
-        testId={`label-edit-${connection.id}`}
-        onSave={async (next) => {
-          await renameConnection.mutateAsync({
-            params: {
-              path: { packageId, connectionId: connection.id },
-              header: scopeHeader({ spaceId }),
-            },
-            body: { label: next },
-          });
-        }}
-      />
+      <RowName value={connection.label} testId={`connection-label-${connection.id}`} />
       <ConnectionVariablesLine
         variables={connection.variables}
         testId={`connection-variables-${connection.id}`}
@@ -355,8 +327,6 @@ export function ConnectionActionsCell({
   clientChoosable = false,
   isOwn,
   isAdmin,
-  renaming,
-  onRename,
 }: {
   connection: ConnectionRow;
   packageId: string;
@@ -367,10 +337,10 @@ export function ConnectionActionsCell({
   clientChoosable?: boolean;
   isOwn: boolean;
   isAdmin: boolean;
-  renaming: boolean;
-  onRename: () => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
+  const renameConnection = useRenameIntegrationConnection();
+  const [renameOpen, setRenameOpen] = useState(false);
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
   const studio = useStudioPath();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -416,13 +386,12 @@ export function ConnectionActionsCell({
       <TableRowActions
         menuLabel={t("providers.moreActions", { name: connection.label })}
         isPending={reconnecting}
-        renaming={renaming}
         actions={[
           {
             id: "rename",
             label: t("btn.rename", { ns: "common" }),
             icon: Pencil,
-            onSelect: onRename,
+            onSelect: () => setRenameOpen(true),
             hidden: !canRename,
             testId: `connection-rename-${connection.id}`,
           },
@@ -533,6 +502,22 @@ export function ConnectionActionsCell({
           }}
         />
       )}
+      <RenameModal
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title={t("rename.connection")}
+        value={connection.label}
+        placeholder={t("integration.connection.labelPlaceholder")}
+        onSave={async (next) => {
+          await renameConnection.mutateAsync({
+            params: {
+              path: { packageId, connectionId: connection.id },
+              header: scopeHeader({ spaceId }),
+            },
+            body: { label: next },
+          });
+        }}
+      />
     </>
   );
 }
