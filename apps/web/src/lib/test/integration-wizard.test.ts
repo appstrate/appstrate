@@ -17,6 +17,7 @@ import {
   wizardCreateBody,
   wizardResumePath,
   type DiscoveryResult,
+  offersWithoutAccount,
 } from "../integration-wizard.ts";
 
 const oauth = {
@@ -149,6 +150,25 @@ describe("integrationWizardStep — optional connection", () => {
     expect(integrationWizardStep({ ...facts, withoutAccount: true, published: true })).toBe(
       "ready",
     );
+  });
+
+  it("lets a never-published draft whose manifest makes the connection optional move on too", () => {
+    const draft = { ...facts, connection: "not_published" as const };
+    expect(integrationWizardStep(draft)).toBe("connect");
+    expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("tools");
+    expect(integrationWizardStep({ ...draft, connected: true })).toBe("tools");
+  });
+
+  it("offers « Continuer sans compte » from the verdict, or the manifest before a publish", () => {
+    const remote = {
+      source: { kind: "remote", url: "https://mcp.example.test/mcp" },
+      auths: { oauth: { type: "oauth2" } },
+    };
+    const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+    expect(offersWithoutAccount("optional", remote)).toBe(true);
+    expect(offersWithoutAccount("not_published", optional)).toBe(true);
+    expect(offersWithoutAccount("not_published", remote)).toBe(false);
+    expect(offersWithoutAccount("none", optional)).toBe(false);
   });
 
   it("offers to connect, with no blocker", () => {

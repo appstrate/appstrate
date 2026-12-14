@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
+import { isConnectionOptional, isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { paths } from "../api/client";
 import { hasOAuthAuth } from "./integration-tool-policy";
 import {
@@ -42,6 +42,9 @@ export function manifestServerRead(
     unauthenticated: isUnauthenticatedIntegration(manifest),
     mayProxy,
     hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
+    connectionOptional: isConnectionOptional(
+      manifest as Parameters<typeof isConnectionOptional>[0],
+    ),
   });
 }
 

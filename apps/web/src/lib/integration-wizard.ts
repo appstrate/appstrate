@@ -4,7 +4,11 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
-import { AUTH_META_KEY, CONNECTION_META_KEY } from "@appstrate/core/integration";
+import {
+  AUTH_META_KEY,
+  CONNECTION_META_KEY,
+  isConnectionOptional,
+} from "@appstrate/core/integration";
 import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
@@ -93,16 +97,33 @@ export type ProxyConnectionStatus =
  * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) has nothing to
  * connect. A never-published integration (`not_published`) hides the connection's own verdict,
  * which the proxy cannot judge before the first publish, so the step reads whether an account
- * exists; the tools step then publishes.
+ * exists; the tools step then publishes. « Continuer sans compte » moves on wherever
+ * {@link offersWithoutAccount} offers it.
  */
 function connectionProceeds(
   status: ProxyConnectionStatus,
   connected: boolean,
   withoutAccount: boolean,
 ): boolean {
-  if (status === "not_published") return connected;
+  if (status === "not_published") return connected || withoutAccount;
   if (status === "optional") return withoutAccount;
   return status === "ready" || status === "must_choose" || status === "not_required";
+}
+
+/**
+ * Whether the connect step offers « Continuer sans compte »: the connection is optional, as the
+ * proxy judges it, or, before the first publish (which hides that verdict), as the manifest
+ * declares it.
+ */
+export function offersWithoutAccount(
+  status: ProxyConnectionStatus,
+  manifest: Record<string, unknown>,
+): boolean {
+  return (
+    status === "optional" ||
+    (status === "not_published" &&
+      isConnectionOptional(manifest as Parameters<typeof isConnectionOptional>[0]))
+  );
 }
 
 /** Why the connect step cannot move on, and whether connecting an account of one's own helps. */
@@ -156,7 +177,7 @@ interface IntegrationWizardFacts {
   connection: ProxyConnectionStatus;
   /** An account exists on some auth, or the integration declares none. */
   connected: boolean;
-  /** The user chose « Continuer sans compte » at the connect step of an optional connection. */
+  /** The user chose « Continuer sans compte », offered by {@link offersWithoutAccount}. */
   withoutAccount?: boolean;
 }
 

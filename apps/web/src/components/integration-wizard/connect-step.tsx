@@ -8,7 +8,11 @@ import { connectableAuthKeys } from "../integration-connect/connectable-auth-key
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { MyAccessLink, RoleLimitNotice } from "../role-limit-notice";
-import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
+import {
+  connectBlocker,
+  offersWithoutAccount,
+  type ConnectBlocker,
+} from "../../lib/integration-wizard";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
@@ -118,7 +122,7 @@ export function ConnectStep({
       ) : null}
       <AddConnectionAction flow={addConnection.flow} appearance="header" />
       {addConnection.dialogs}
-      {detail.proxy_connection.status === "optional" && (
+      {offersWithoutAccount(detail.proxy_connection.status, detail.manifest) && (
         <div className="flex flex-col items-start gap-2">
           <p className="text-muted-foreground text-sm">
             {t("integrationWizard.connect.optionalHint")}
