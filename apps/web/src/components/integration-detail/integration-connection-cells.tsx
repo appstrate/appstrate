@@ -11,7 +11,7 @@
  * disabled, with the reason.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -54,6 +54,11 @@ import { useCanReach } from "../../hooks/use-can-reach";
 import { packageRest } from "../../lib/addresses";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
+import { CellEmpty } from "../table-cells";
+import { RelativeTime } from "../relative-time";
+import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
+import { formatDateField } from "../../lib/format-date";
+import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import { useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
 
 /**
@@ -125,6 +130,7 @@ export function AccountCell({
   isAdmin,
   renaming,
   onRenamingChange,
+  children,
 }: {
   connection: ConnectionRow;
   packageId: string;
@@ -132,6 +138,8 @@ export function AccountCell({
   /** The row's « Rename » menu entry puts the name in edit. */
   renaming: boolean;
   onRenamingChange: (renaming: boolean) => void;
+  /** Drawn under the name and its variables (the row's subtitle). */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation("settings");
   const renameConnection = useRenameIntegrationConnection();
@@ -160,16 +168,107 @@ export function AccountCell({
         variables={connection.variables}
         testId={`connection-variables-${connection.id}`}
       />
+      {children}
     </div>
   );
 }
 
-/** Connected, or needing a reconnection its owner alone can perform. */
-export function StatusCell({ connection }: { connection: ConnectionRow }) {
+/**
+ * The row's second line: method · owner · granted scopes, on one truncating line, the whole text
+ * (raw scopes included) on hover. Raised above the row's link so the hover reads.
+ */
+export function ConnectionSubtitle({
+  connection,
+  method,
+  manifest,
+  authKey,
+}: {
+  connection: ConnectionRow;
+  method: string;
+  manifest: IntegrationManifestView;
+  authKey: string;
+}) {
+  const { t } = useTranslation("settings");
+  const owner = connection.owner_name ?? t("integration.connection.ownerUnknown");
+  const scopes = connection.scopes_granted;
+  const full = [method, owner, ...(scopes.length > 0 ? [scopes.join(" ")] : [])].join(" · ");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <ConnectionStatusBadge needsReconnection={connection.needs_reconnection} />
-      <ConnectionRequestedScopesBadge scopes={connection.requested_scopes ?? []} />
+    <p className="text-muted-foreground relative z-10 mt-0.5 truncate text-xs" title={full}>
+      {method} · {owner}
+      {scopes.length > 0 && (
+        <>
+          {" · "}
+          <ScopeSummaryText manifest={manifest} authKey={authKey} scopes={scopes} className="" />
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Connected, or needing a reconnection its owner alone can perform; under it, when the credential
+ * expires, if it does.
+ */
+export function StatusCell({ connection }: { connection: ConnectionRow }) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <ConnectionStatusBadge needsReconnection={connection.needs_reconnection} />
+        <ConnectionRequestedScopesBadge scopes={connection.requested_scopes ?? []} />
+      </div>
+      {connection.expiresAt && (
+        <p
+          className="text-muted-foreground relative z-10 mt-0.5 truncate text-xs"
+          title={formatDateField(connection.expiresAt, "datetime")}
+        >
+          {t("integration.connection.expiresOn", {
+            date: formatDateField(connection.expiresAt, "date"),
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * When a call last used the connection, then when it was connected (or last reconnected). The
+ * last use is absent when the reader may not read it: a dash, so the row keeps its height.
+ */
+export function ActivityCell({ connection }: { connection: ConnectionRow }) {
+  const { t } = useTranslation("settings");
+  const since = connection.reconnected_at ?? connection.createdAt;
+  const reconnected = connection.reconnected_at !== null;
+  return (
+    <div className="min-w-0">
+      <div className="truncate text-sm">
+        {connection.lastUsedAt === undefined ? (
+          <CellEmpty />
+        ) : connection.lastUsedAt === null ? (
+          <span className="text-muted-foreground relative z-10" title={t("connections.neverUsed")}>
+            {t("integration.connection.neverUsedShort")}
+          </span>
+        ) : (
+          <>
+            {t("integration.connection.usedPrefix")}{" "}
+            <RelativeTime value={connection.lastUsedAt} className="relative z-10" />
+          </>
+        )}
+      </div>
+      <p className="text-muted-foreground mt-0.5 truncate text-xs">
+        {t(
+          reconnected
+            ? "integration.connection.reconnectedPrefix"
+            : "integration.connection.connectedPrefix",
+        )}{" "}
+        <RelativeTime
+          value={since}
+          className="relative z-10"
+          title={t(reconnected ? "connections.reconnectedOn" : "connections.connectedOn", {
+            date: formatDateField(since, "datetime"),
+          })}
+        />
+      </p>
     </div>
   );
 }

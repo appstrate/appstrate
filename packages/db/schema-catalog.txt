@@ -173,6 +173,7 @@ column integration_connections.needs_reconnection_cause text
 column integration_connections.oauth_resource text
 column integration_connections.org_id uuid not null
 column integration_connections.origin_space_id text
+column integration_connections.reconnected_at timestamp with time zone
 column integration_connections.refresh_checked_at timestamp with time zone
 column integration_connections.refresh_failure_count integer not null default 0
 column integration_connections.requested_scopes text[] not null default '{}'::text[]

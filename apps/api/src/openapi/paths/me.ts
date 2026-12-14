@@ -18,6 +18,8 @@ import {
   connectionIdSetJsonSchema,
   connectionScopeSchema,
   connectionAccessPropSchema,
+  connectionLastUsedAtDescription,
+  connectionReconnectedAtSchema,
   connectionSetRefusals,
   connectionShareDeleteConflicts,
   connectionShareEndpoints,
@@ -75,6 +77,8 @@ const meConnectionEntrySchema = {
     "scopes_granted",
     "requested_scopes",
     "connected_at",
+    "reconnected_at",
+    "lastUsedAt",
     "needs_reconnection",
     "needs_reconnection_cause",
     "needs_reconnection_at",
@@ -104,7 +108,17 @@ const meConnectionEntrySchema = {
       description:
         "The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold; empty when none. Granted by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`).",
     },
-    connected_at: { type: "string", format: "date-time" },
+    connected_at: {
+      type: "string",
+      format: "date-time",
+      description: "When the connection was created.",
+    },
+    reconnected_at: connectionReconnectedAtSchema,
+    lastUsedAt: {
+      type: ["string", "null"],
+      format: "date-time",
+      description: `${connectionLastUsedAtDescription} Always present here: the caller owns every listed connection.`,
+    },
     needs_reconnection: { type: "boolean" },
     ...NEEDS_RECONNECTION_RECORD_PROPERTIES,
     expiresAt: {

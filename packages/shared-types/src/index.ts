@@ -573,6 +573,10 @@ export interface MeConnectionEntry {
   /** Scopes a server asked for (`insufficient_scope`) that the connection does not hold. */
   requested_scopes: string[];
   connected_at: string;
+  /** Last user-initiated reconnect; `null` when none is recorded. */
+  reconnected_at: string | null;
+  /** Newest call journaled with the connection (runs, chat, credential proxy); `null` when none. */
+  lastUsedAt: string | null;
   needs_reconnection: boolean;
   /** Why the credential died; null while healthy, or when the cause is not recorded. */
   needs_reconnection_cause: CredentialDeathCause | null;

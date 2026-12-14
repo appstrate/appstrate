@@ -490,6 +490,18 @@ export const shareableSpacesSchema = {
     "The team spaces this caller may share the connection into now — a credential bound to a space, that space at most. The owner's only.",
 } as const;
 
+/** When a connection was last reconnected; shared by the connection summary and the account list. */
+export const connectionReconnectedAtSchema = {
+  type: ["string", "null"],
+  format: "date-time",
+  description:
+    "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.",
+} as const;
+
+/** When a connection was last used, read from the call journal. */
+export const connectionLastUsedAtDescription =
+  "When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row.";
+
 export const integrationConnectionSchema = {
   type: "object",
   required: [
@@ -511,6 +523,7 @@ export const integrationConnectionSchema = {
     "shared_here",
     "client_ref",
     "variables",
+    "reconnected_at",
     "createdAt",
     "updatedAt",
   ],
@@ -571,8 +584,25 @@ export const integrationConnectionSchema = {
       description:
         "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect.",
     },
+    reconnected_at: connectionReconnectedAtSchema,
     createdAt: { type: "string", format: "date-time" },
     updatedAt: { type: "string", format: "date-time" },
+  },
+} as const;
+
+/**
+ * A connection as the list surfaces return it (`GET /api/integrations/{packageId}/connections`,
+ * `auths[].connections` of `GET /api/integrations/{packageId}`): the summary plus its last use.
+ */
+const listedIntegrationConnectionSchema = {
+  ...integrationConnectionSchema,
+  properties: {
+    ...integrationConnectionSchema.properties,
+    lastUsedAt: {
+      type: ["string", "null"],
+      format: "date-time",
+      description: `${connectionLastUsedAtDescription} Present only on a row the caller owns, or on every row when the caller holds \`integrations:configure\` in the request space (the permission that reads the space's call journal, \`GET /api/integrations/calls\`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones \`GET /api/integrations/calls\` lists.`,
+    },
   },
 } as const;
 
@@ -967,7 +997,7 @@ const authStatusSchema = {
       description:
         "RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC.",
     },
-    connections: { type: "array", items: integrationConnectionSchema },
+    connections: { type: "array", items: listedIntegrationConnectionSchema },
     ready: {
       type: "boolean",
       description:
@@ -3131,7 +3161,7 @@ export const integrationsPaths = {
                 required: ["object", "data", "hasMore"],
                 properties: {
                   object: { type: "string", enum: ["list"] },
-                  data: { type: "array", items: integrationConnectionSchema },
+                  data: { type: "array", items: listedIntegrationConnectionSchema },
                   hasMore: { type: "boolean" },
                 },
               },

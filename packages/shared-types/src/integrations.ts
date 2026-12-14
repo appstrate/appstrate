@@ -131,6 +131,13 @@ export interface IntegrationConnection extends ConnectionReach {
   /** Spaces the caller may share this row into. The owner's, on the list surfaces only. */
   shareable_spaces?: { id: string; name: string }[];
   createdAt: string;
+  /** Last user-initiated reconnect; `null` when none is recorded. */
+  reconnected_at: string | null;
+  /**
+   * Newest call journaled with the connection, `null` when none is recorded. List items only,
+   * and only where the caller owns the row or configures the space: absent otherwise.
+   */
+  lastUsedAt?: string | null;
   updatedAt: string;
 }
 

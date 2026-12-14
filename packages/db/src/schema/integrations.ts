@@ -158,6 +158,10 @@ export const integrationConnections = pgTable(
      * administers the org.
      */
     allTeamSpaces: boolean("all_team_spaces").notNull().default(false),
+    // When the owner last re-acquired the credential on this row (a reconnect, a scope step-up):
+    // written only by `persistCredentialBundle`'s `update-owned` write, never by a token refresh,
+    // a rename, a share or a default change. NULL = no reconnect recorded.
+    reconnectedAt: timestamp("reconnected_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
