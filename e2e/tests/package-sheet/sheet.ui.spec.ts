@@ -106,9 +106,9 @@ test("each type draws its own tabs, and each tab renders", async ({
 
   // An agent has no « Utilisé par » (no package declares an agent); a system package no history.
   const cases: Array<[packageId: string, tabs: string[]]> = [
-    [`${scope}/${agent}`, ["Aperçu", "Définition", "Fichiers", "Versions"]],
-    [`${scope}/${skill}`, ["Aperçu", "Définition", "Fichiers", "Versions", "Utilisé par"]],
-    ["@appstrate/slack", ["Aperçu", "Définition", "Fichiers", "Utilisé par"]],
+    [`${scope}/${agent}`, ["Aperçu", "Définition", "Fichiers", "Versions", "Accès"]],
+    [`${scope}/${skill}`, ["Aperçu", "Définition", "Fichiers", "Versions", "Accès", "Utilisé par"]],
+    ["@appstrate/slack", ["Aperçu", "Définition", "Fichiers", "Accès", "Utilisé par"]],
   ];
   for (const [packageId, tabs] of cases) {
     await page.goto(at.packageSheet(packageId));
