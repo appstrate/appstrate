@@ -88,6 +88,8 @@ describe("the review", () => {
         result={discovery}
         edits={{ display_name: "Acme", name: "@org/acme" }}
         onEditsChange={noop}
+        signInWhenNeeded
+        onSignInWhenNeededChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -127,6 +129,8 @@ describe("the review", () => {
         result={discovery}
         edits={{ display_name: "Mon Acme", name: "@org/mon-acme" }}
         onEditsChange={noop}
+        signInWhenNeeded
+        onSignInWhenNeededChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -139,6 +143,33 @@ describe("the review", () => {
     expect(html).toContain(agentsFr["integrationWizard.review.detected"]);
   });
 
+  it("offers « Se connecter seulement si nécessaire » only for a proposal making connecting optional", () => {
+    const optional = {
+      ...discovery,
+      manifest: {
+        ...discovery.manifest,
+        _meta: { "dev.appstrate/connection": { optional: true } },
+      },
+    } as unknown as DiscoveryResult;
+    const html = render(
+      <ReviewStep
+        result={optional}
+        edits={{ display_name: "Acme", name: "@org/acme" }}
+        onEditsChange={noop}
+        signInWhenNeeded
+        onSignInWhenNeededChange={noop}
+        icon={undefined}
+        onCreate={noop}
+        creating={null}
+        createError={null}
+        onManual={noop}
+      />,
+    );
+    expect(html).toContain(agentsFr["integrationWizard.review.signInWhenNeeded"]);
+    expect(html).toContain(agentsFr["integrationWizard.review.signInWhenNeededHelp"]);
+    expect(review()).not.toContain(agentsFr["integrationWizard.review.signInWhenNeeded"]);
+  });
+
   it("says a server answering without authentication needs no connection, and how its address is kept", () => {
     const { auths: _auths, ...manifest } = discovery.manifest;
     const html = render(
@@ -146,6 +177,8 @@ describe("the review", () => {
         result={{ ...discovery, manifest }}
         edits={{ display_name: "Acme", name: "@org/acme" }}
         onEditsChange={noop}
+        signInWhenNeeded
+        onSignInWhenNeededChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -395,10 +428,13 @@ describe("the connect step, when the role refuses", () => {
       proxy_connection: { status, imposed: false },
     }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
   const connect = (status: string, space: object = OPERATOR_HERE) =>
-    renderInSpace(<ConnectStep packageId="@org/acme" detail={detail(status)} />, {
-      spanning: false,
-      queryClient: memberSpaceClient([space]),
-    });
+    renderInSpace(
+      <ConnectStep packageId="@org/acme" detail={detail(status)} onContinueWithoutAccount={noop} />,
+      {
+        spanning: false,
+        queryClient: memberSpaceClient([space]),
+      },
+    );
 
   it("links « Mon accès » beside a blocker that is the role's", () => {
     const html = connect("not_permitted");
@@ -410,6 +446,11 @@ describe("the connect step, when the role refuses", () => {
 
   it("CONTROL: links nothing beside a blocker the role has no part in", () => {
     expect(connect("proxy_closed")).not.toContain('href="/o/acme/me/access');
+  });
+
+  it("offers « Continuer sans compte » beside the connect action while the connection is optional", () => {
+    expect(connect("optional")).toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
+    expect(connect("none")).not.toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
   });
 
   it("without the right to connect, says a member who may can finish the addition", () => {

@@ -4,6 +4,7 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
+import { AUTH_META_KEY, CONNECTION_META_KEY } from "@appstrate/core/integration";
 import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
@@ -35,6 +36,44 @@ export function integrationCreationManifest(
   };
 }
 
+/** Whether the proposal makes connecting optional (`_meta["dev.appstrate/connection"].optional`). */
+export function proposesOptionalConnection(proposal: DiscoveredManifest): boolean {
+  return proposal._meta?.[CONNECTION_META_KEY]?.optional === true;
+}
+
+/**
+ * « Se connecter seulement si nécessaire » unchecked: connecting becomes required again — the
+ * connection flag goes and every auth stops being optional. Checked leaves the proposal as is.
+ */
+export function withConnectionChoice(
+  proposal: DiscoveredManifest,
+  signInWhenNeeded: boolean,
+): DiscoveredManifest {
+  if (signInWhenNeeded || !proposesOptionalConnection(proposal)) return proposal;
+  const { _meta, auths, ...rest } = proposal;
+  const { [CONNECTION_META_KEY]: _flag, ...meta } = _meta ?? {};
+  return {
+    ...rest,
+    ...(auths
+      ? {
+          auths: Object.fromEntries(
+            Object.entries(auths).map(([key, auth]) => [key, requiredAuth(auth)]),
+          ),
+        }
+      : {}),
+    ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
+  };
+}
+
+/** The wire types an auth as an opaque object: its `_meta` is read and written untyped. */
+function requiredAuth(auth: unknown): Record<string, never> {
+  const { _meta, ...fields } = auth as { _meta?: Record<string, Record<string, unknown>> };
+  return {
+    ...fields,
+    _meta: { ..._meta, [AUTH_META_KEY]: { ..._meta?.[AUTH_META_KEY], required: true } },
+  } as unknown as Record<string, never>;
+}
+
 export type WizardAuthKind = "oauthAuto" | "oauthAdmin" | "apiKey" | "other";
 
 export function wizardAuthKind(auth: unknown): WizardAuthKind {
@@ -56,8 +95,13 @@ export type ProxyConnectionStatus =
  * which the proxy cannot judge before the first publish, so the step reads whether an account
  * exists; the tools step then publishes.
  */
-function connectionProceeds(status: ProxyConnectionStatus, connected: boolean): boolean {
+function connectionProceeds(
+  status: ProxyConnectionStatus,
+  connected: boolean,
+  withoutAccount: boolean,
+): boolean {
   if (status === "not_published") return connected;
+  if (status === "optional") return withoutAccount;
   return status === "ready" || status === "must_choose" || status === "not_required";
 }
 
@@ -112,13 +156,16 @@ interface IntegrationWizardFacts {
   connection: ProxyConnectionStatus;
   /** An account exists on some auth, or the integration declares none. */
   connected: boolean;
+  /** The user chose « Continuer sans compte » at the connect step of an optional connection. */
+  withoutAccount?: boolean;
 }
 
 /** Ready once a version is published: the tools step is the publish. */
 export function integrationWizardStep(facts: IntegrationWizardFacts): IntegrationWizardStep {
   if (!facts.remote) return "notRemote";
   if (!facts.active) return "inactive";
-  if (!connectionProceeds(facts.connection, facts.connected)) return "connect";
+  if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount === true))
+    return "connect";
   return facts.published ? "ready" : "tools";
 }
 

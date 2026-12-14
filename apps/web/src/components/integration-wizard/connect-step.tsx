@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { AddConnectionAction } from "../integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../integration-connect/use-integration-add-connection";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
+import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { MyAccessLink, RoleLimitNotice } from "../role-limit-notice";
 import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
@@ -49,14 +50,17 @@ const ROLE_BLOCKERS: Partial<
 /**
  * Connecting an account, through the integration's own connect flow, or the blocker the space's
  * governance puts in the way (`proxy_connection`). The page moves on by itself once the verdict
- * lets a call through.
+ * lets a call through; an optional connection also offers to continue without an account.
  */
 export function ConnectStep({
   packageId,
   detail,
+  onContinueWithoutAccount,
 }: {
   packageId: string;
   detail: IntegrationDetailWire;
+  /** Offered while the connection is optional: the step moves on with no account. */
+  onContinueWithoutAccount: () => void;
 }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
@@ -114,6 +118,21 @@ export function ConnectStep({
       ) : null}
       <AddConnectionAction flow={addConnection.flow} appearance="header" />
       {addConnection.dialogs}
+      {detail.proxy_connection.status === "optional" && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-muted-foreground text-sm">
+            {t("integrationWizard.connect.optionalHint")}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onContinueWithoutAccount}
+            data-testid="integration-wizard-continue-without-account"
+          >
+            {t("integrationWizard.connect.withoutAccount")}
+          </Button>
+        </div>
+      )}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
         {t("integrationWizard.connect.waiting")}
       </p>

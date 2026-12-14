@@ -7,6 +7,8 @@ import {
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  proposesOptionalConnection,
+  withConnectionChoice,
   needsWizardFinish,
   docsChoice,
   toolsPublishBody,
@@ -74,6 +76,86 @@ describe("integrationCreationManifest", () => {
   it("is created the manual way as the creation dialog creates it, published by the gate", () => {
     const manifest = integrationCreationManifest(defaults, proposal, proposal);
     expect(wizardCreateBody(manifest, "manual")).toEqual({ manifest });
+  });
+});
+
+const optionalProposal = {
+  ...proposal,
+  _meta: { "dev.appstrate/connection": { optional: true } },
+  auths: { oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } } },
+} as unknown as DiscoveryResult["manifest"];
+
+describe("an optional connection (sign in when needed)", () => {
+  const defaults = defaultIntegrationManifest("org", "me@acme.test");
+  const edits = { display_name: "Acme", name: "@org/acme" };
+
+  it("is proposed by the flag alone", () => {
+    expect(proposesOptionalConnection(optionalProposal)).toBe(true);
+    expect(proposesOptionalConnection(proposal)).toBe(false);
+  });
+
+  it("is saved with the proposal's _meta, manifest-level and auth-level, unchanged", () => {
+    const manifest = integrationCreationManifest(
+      defaults,
+      withConnectionChoice(optionalProposal, true),
+      edits,
+    );
+    expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
+    expect(manifest.auths).toEqual({
+      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } },
+    });
+  });
+
+  it("unchecked, drops the flag and requires every auth", () => {
+    const manifest = integrationCreationManifest(
+      defaults,
+      withConnectionChoice(optionalProposal, false),
+      edits,
+    );
+    expect(manifest).not.toHaveProperty("_meta");
+    expect(manifest.auths).toEqual({
+      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } },
+    });
+  });
+
+  it("keeps the other _meta keys when unchecked", () => {
+    const withUi = {
+      ...optionalProposal,
+      _meta: { ...optionalProposal._meta, "dev.appstrate/ui": { color: "blue" } },
+    } as unknown as DiscoveryResult["manifest"];
+    expect(withConnectionChoice(withUi, false)._meta as unknown).toEqual({
+      "dev.appstrate/ui": { color: "blue" },
+    });
+  });
+
+  it("leaves a proposal without the flag untouched whatever the choice", () => {
+    expect(withConnectionChoice(proposal, false)).toBe(proposal);
+  });
+});
+
+describe("integrationWizardStep — optional connection", () => {
+  const facts = {
+    remote: true,
+    active: true,
+    published: false,
+    connection: "optional" as const,
+    connected: false,
+  };
+
+  it("stops at the connect step until the user continues without an account", () => {
+    expect(integrationWizardStep(facts)).toBe("connect");
+    expect(integrationWizardStep({ ...facts, withoutAccount: true })).toBe("tools");
+    expect(integrationWizardStep({ ...facts, withoutAccount: true, published: true })).toBe(
+      "ready",
+    );
+  });
+
+  it("offers to connect, with no blocker", () => {
+    expect(connectBlocker({ status: "optional", imposed: false })).toEqual({
+      blocker: "none",
+      offerConnect: true,
+    });
   });
 });
 

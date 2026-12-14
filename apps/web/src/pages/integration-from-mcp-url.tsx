@@ -42,6 +42,8 @@ import {
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  type ProxyConnectionStatus,
+  withConnectionChoice,
   toolsPublishVersion,
   type DiscoveryResult,
   type IntegrationWizardStep,
@@ -85,6 +87,8 @@ interface Review {
   result: DiscoveryResult;
   edits: WizardEdits;
   icon: string | undefined;
+  /** « Se connecter seulement si nécessaire »: only offered for an optional-connection proposal. */
+  signInWhenNeeded: boolean;
 }
 
 /** Before the package exists: the address and the review. Nothing is stored. */
@@ -120,7 +124,7 @@ function NewIntegrationWizard() {
       {
         onSuccess: (result) => {
           const { display_name, name, icon } = result.manifest;
-          setReview({ result, edits: { display_name, name }, icon });
+          setReview({ result, edits: { display_name, name }, icon, signInWhenNeeded: true });
           // A raster the manifest does not take as is is re-encoded; it lands only on this result.
           if (!result.manifest.icon && result.icon_source) {
             void encodeIconDataUri(result.icon_source)
@@ -139,7 +143,7 @@ function NewIntegrationWizard() {
   const accepted = (current: Review) =>
     integrationCreationManifest(
       defaultIntegrationManifest(currentOrg?.slug, user?.email),
-      current.result.manifest,
+      withConnectionChoice(current.result.manifest, current.signInWhenNeeded),
       current.edits,
       current.icon,
     );
@@ -171,6 +175,12 @@ function NewIntegrationWizard() {
           onEditsChange={(edits) => {
             if (create.isPending) return;
             setReview({ ...review, edits });
+            create.reset();
+          }}
+          signInWhenNeeded={review.signInWhenNeeded}
+          onSignInWhenNeededChange={(signInWhenNeeded) => {
+            if (create.isPending) return;
+            setReview({ ...review, signInWhenNeeded });
             create.reset();
           }}
           icon={review.icon}
@@ -207,6 +217,8 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const studio = useStudioPath();
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
+  // « Continuer sans compte »: kept here, as the step is otherwise read from the package.
+  const [withoutAccount, setWithoutAccount] = useState(false);
   const activation = usePackageActivationFlow(packageId, {
     enabled: integration.data?.active === false,
   });
@@ -224,6 +236,7 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
     active: detail.active,
     published,
     connection: detail.proxy_connection.status,
+    withoutAccount,
     connected:
       detail.auths.length === 0 || detail.auths.some((auth) => auth.connections.length > 0),
   });
@@ -256,7 +269,13 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
         </WizardSection>
       )}
       {step === "inactive" && <InactiveStep flow={activation} name={name} />}
-      {step === "connect" && <ConnectStep packageId={packageId} detail={detail} />}
+      {step === "connect" && (
+        <ConnectStep
+          packageId={packageId}
+          detail={detail}
+          onContinueWithoutAccount={() => setWithoutAccount(true)}
+        />
+      )}
       {step === "tools" &&
         (version ? (
           <ToolsStep
@@ -286,6 +305,11 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   );
 }
 
+const READY_DESCRIPTION: Partial<Record<ProxyConnectionStatus, string>> = {
+  not_required: "integrationWizard.ready.descriptionNoConnection",
+  optional: "integrationWizard.ready.descriptionOptional",
+};
+
 function ReadyStep({
   packageId,
   detail,
@@ -302,9 +326,7 @@ function ReadyStep({
     <WizardSection
       title={t("integrationWizard.ready.title")}
       description={t(
-        detail.proxy_connection.status === "not_required"
-          ? "integrationWizard.ready.descriptionNoConnection"
-          : "integrationWizard.ready.description",
+        READY_DESCRIPTION[detail.proxy_connection.status] ?? "integrationWizard.ready.description",
         { name: detail.display_name, version: detail.manifest.version },
       )}
     >

@@ -3,6 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ApiError } from "../../api/errors";
 import { FormField } from "../form-field";
@@ -12,6 +13,7 @@ import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
 import {
+  proposesOptionalConnection,
   wizardAuthKind,
   type DiscoveryResult,
   type WizardAuthKind,
@@ -31,12 +33,15 @@ const AUTH_KEYS: Record<WizardAuthKind, string> = {
  * What the analysis found, to check before anything is created: the name and identifier (both
  * editable), the address, the icon and how an account connects, each marked detected or
  * suggested. The integrations this space already reaches at the same address are listed;
- * creating anyway stays possible.
+ * creating anyway stays possible. A proposal making connecting optional offers « Se connecter
+ * seulement si nécessaire », checked by default.
  */
 export function ReviewStep({
   result,
   edits,
   onEditsChange,
+  signInWhenNeeded,
+  onSignInWhenNeededChange,
   icon,
   onCreate,
   creating,
@@ -46,6 +51,8 @@ export function ReviewStep({
   result: DiscoveryResult;
   edits: WizardEdits;
   onEditsChange: (edits: WizardEdits) => void;
+  signInWhenNeeded: boolean;
+  onSignInWhenNeededChange: (checked: boolean) => void;
   /** The proposal's icon, or the site's raster once re-encoded. */
   icon: string | undefined;
   onCreate: () => void;
@@ -156,6 +163,17 @@ export function ReviewStep({
           <AlertTitle>{t("integrationWizard.review.urlShared.title")}</AlertTitle>
           <AlertDescription>{t("integrationWizard.review.urlShared.description")}</AlertDescription>
         </Alert>
+      )}
+
+      {proposesOptionalConnection(manifest) && (
+        <CheckboxField
+          id="integration-wizard-sign-in-when-needed"
+          checked={signInWhenNeeded}
+          onCheckedChange={(checked) => onSignInWhenNeededChange(checked === true)}
+          disabled={creating !== null}
+          label={t("integrationWizard.review.signInWhenNeeded")}
+          description={t("integrationWizard.review.signInWhenNeededHelp")}
+        />
       )}
 
       <DiscoveryWarnings warnings={result.warnings} />
