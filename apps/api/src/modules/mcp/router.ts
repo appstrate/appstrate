@@ -316,7 +316,7 @@ export function buildServerInstructions(
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
 
 ## Org & space context
-${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages) : pinnedSpaceContext}
+${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect && { readsIntegration }) : pinnedSpaceContext}
 
 ## Beyond the per-operation schemas
 ${runBullets}${
@@ -357,6 +357,7 @@ function orgWideSpaceContext(
   spaces: OrgWideSpaces,
   inlineSpaces: readonly McpSpace[],
   creates: boolean,
+  connects: false | { readsIntegration: boolean },
 ): string {
   const personal = spaces.reachable.find((space) => space.personal);
   const proxySpaces = spaces.reachable.filter((space) => space.surface.proxies);
@@ -365,6 +366,11 @@ function orgWideSpaceContext(
     ? [
         ...(inlineSpaces.length ? ["an inline run (including a launch without waiting)"] : []),
         ...(creates ? ["a new package (agent, skill, integration)"] : []),
+        ...(connects
+          ? [
+              `a new connection on request (\`initiateIntegrationConnect\` without \`connection_id\`${connects.readsIntegration ? ", and `getIntegration` for its auth key" : ""})`,
+            ]
+          : []),
         ...(proxySpaces.length ? ["a direct integration tool call (`call_integration_tool`)"] : []),
       ]
     : [];

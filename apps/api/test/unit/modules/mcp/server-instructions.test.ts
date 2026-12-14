@@ -503,6 +503,33 @@ describe("MCP server instructions — org-wide space choice", () => {
     expect(text).toContain("your reply names it");
   });
 
+  it("sends a new connection on request to the personal space only for a caller who may open one", () => {
+    const step3 = (spaces: Parameters<typeof orgWideInstructionsFor>[0]) => {
+      const text = spaceContext(orgWideInstructionsFor(spaces));
+      return text.slice(text.indexOf("  3. "), text.indexOf("  4. "));
+    };
+    const entry =
+      "a new connection on request (`initiateIntegrationConnect` without `connection_id`";
+    expect(step3([mine, team])).not.toContain(entry);
+    const connector = orgSpace("spc_team", "Team", "builder", false, [
+      ...AUTHOR,
+      "integrations:connect",
+    ]);
+    expect(step3([mine, connector])).toContain(`${entry})`);
+    const reader = orgSpace("spc_team", "Team", "builder", false, [
+      ...AUTHOR,
+      "integrations:connect",
+      "integrations:read",
+    ]);
+    const named = step3([mine, reader]);
+    expect(named).toContain(`${entry}, and \`getIntegration\` for its auth key)`);
+    // The same no-fallback rule as for the other personal acts.
+    expect(named).toContain("never a reason to start in another space");
+    // The other steps do not restate it.
+    const text = spaceContext(orgWideInstructionsFor([mine, reader]));
+    expect(text.replace(named, "")).not.toContain("initiateIntegrationConnect");
+  });
+
   it("names the personal space first even where the role is capped: the refusal there is what the model relays", () => {
     const capped = orgSpace("spc_mine", "Mine", "operator", true, OPERATOR);
     const text = spaceContext(orgWideInstructionsFor([capped, team]));
