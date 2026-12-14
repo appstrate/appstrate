@@ -11,7 +11,7 @@ import { SkeletonLine } from "../../components/skeleton-line";
 import { SourceGroupCardSkeleton } from "../../components/loading-skeletons";
 import { useMyConnections, useRenameMeConnection } from "../../hooks/use-me-connections";
 import { useSetConnectionAccess, useConnectionShare } from "../../hooks/use-integrations";
-import { formatDateField } from "../../lib/format-date";
+import { connectionDateRows } from "../../components/integration-connect/connection-date-rows";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import type { ReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
@@ -117,11 +117,7 @@ function ConnectionRow({
     });
   }
 
-  // Connected at
-  rows.push({
-    label: t("connections.connectedAtLabel"),
-    value: formatDateField(conn.connected_at),
-  });
+  rows.push(...connectionDateRows(conn, t));
 
   // Scopes
   if (conn.scopes_granted.length > 0) {

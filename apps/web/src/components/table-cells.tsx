@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { formatDateField } from "../lib/format-date";
+import { RelativeTime } from "./relative-time";
 import { SkeletonLine } from "./skeleton-line";
 
 /** One truncated line: muted `text-xs` by default, the row's name when `strong`. */
@@ -59,6 +60,22 @@ export function CellDate({
 }) {
   if (value === null || value === undefined) return <CellEmpty />;
   return <CellText>{formatDateField(value, granularity)}</CellText>;
+}
+
+/** A moment read relative to now, its exact date on hover (`title` says what the date is); the dash when none. */
+export function CellRelativeTime({
+  value,
+  title,
+}: {
+  value: string | null | undefined;
+  title?: string;
+}) {
+  if (value === null || value === undefined) return <CellEmpty />;
+  return (
+    <CellText>
+      <RelativeTime value={value} title={title} className="relative z-10" />
+    </CellText>
+  );
 }
 
 /** Names joined on one line, the whole list on hover; the dash when there is none. */

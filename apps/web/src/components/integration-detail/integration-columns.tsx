@@ -24,7 +24,7 @@ import { Pencil, Share2, Trash2 } from "lucide-react";
 import type { DataColumn } from "../data-table";
 import { TableRowActions } from "../table-row-actions";
 import { rowActionsColumn } from "../row-actions-column";
-import { CellDate, CellEmpty, CellText } from "../table-cells";
+import { CellDate, CellEmpty, CellRelativeTime, CellText } from "../table-cells";
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import type { ConnectionAuthContext } from "../../lib/integration-presentation";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
@@ -296,6 +296,38 @@ export function useConnectionColumns({
           />
         ) : (
           <CellEmpty />
+        ),
+    },
+    {
+      id: "connected",
+      header: t("connections.connectedLabel"),
+      width: 76,
+      elastic: true,
+      cell: (c) => {
+        const at = c.reconnected_at ?? c.createdAt;
+        return (
+          <CellRelativeTime
+            value={at}
+            title={t(c.reconnected_at ? "connections.reconnectedOn" : "connections.connectedOn", {
+              date: formatDateField(at, "datetime"),
+            })}
+          />
+        );
+      },
+    },
+    {
+      id: "lastUsed",
+      header: t("connections.lastUsedLabel"),
+      width: 92,
+      elastic: true,
+      // Absent: the reader may not see this row's journal. Null: nothing was ever journaled.
+      cell: (c) =>
+        c.lastUsedAt === undefined ? (
+          <CellEmpty />
+        ) : c.lastUsedAt === null ? (
+          <CellText title={t("connections.neverUsed")}>{t("connections.neverUsed")}</CellText>
+        ) : (
+          <CellRelativeTime value={c.lastUsedAt} />
         ),
     },
     {

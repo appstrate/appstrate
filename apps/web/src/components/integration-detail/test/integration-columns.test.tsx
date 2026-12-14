@@ -17,7 +17,7 @@ import { integrationClient, type ClientOverrides } from "../../../test/integrati
 await i18nReady;
 afterAll(() => i18n.changeLanguage("fr"));
 
-function expiresCell(): DataColumn<ConnectionRow>["cell"] {
+function cellOf(id: string): DataColumn<ConnectionRow>["cell"] {
   let columns: DataColumn<ConnectionRow>[] = [];
   function Probe(): ReactElement | null {
     columns = useConnectionColumns({
@@ -37,7 +37,7 @@ function expiresCell(): DataColumn<ConnectionRow>["cell"] {
     return null;
   }
   render(<Probe />);
-  return columns.find((column) => column.id === "expires")!.cell;
+  return columns.find((column) => column.id === id)!.cell;
 }
 
 const CONNECTION = { expiresAt: "2026-03-04T12:00:00Z" } as ConnectionRow;
@@ -45,12 +45,51 @@ const CONNECTION = { expiresAt: "2026-03-04T12:00:00Z" } as ConnectionRow;
 describe("the connection expiry column", () => {
   it("writes the date the French way in French", async () => {
     await i18n.changeLanguage("fr");
-    expect(renderToStaticMarkup(<>{expiresCell()(CONNECTION)}</>)).toContain("04/03/2026");
+    expect(renderToStaticMarkup(<>{cellOf("expires")(CONNECTION)}</>)).toContain("04/03/2026");
   });
 
   it("CONTROL: and the American way in English", async () => {
     await i18n.changeLanguage("en");
-    expect(renderToStaticMarkup(<>{expiresCell()(CONNECTION)}</>)).toContain("03/04/2026");
+    expect(renderToStaticMarkup(<>{cellOf("expires")(CONNECTION)}</>)).toContain("03/04/2026");
+  });
+});
+
+const html = (id: string, connection: Partial<ConnectionRow>) =>
+  renderToStaticMarkup(<>{cellOf(id)(connection as ConnectionRow)}</>);
+
+describe("the connection dates columns", () => {
+  const CREATED = "2020-01-02T10:00:00Z";
+  const RECONNECTED = "2020-06-02T10:00:00Z";
+
+  it("reads the creation when never reconnected", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("connected", { createdAt: CREATED, reconnected_at: null });
+    expect(out).toContain(`dateTime="${CREATED}"`);
+    expect(out).toContain("Connectée le");
+  });
+
+  it("reads the reconnect over the creation", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("connected", { createdAt: CREATED, reconnected_at: RECONNECTED });
+    expect(out).toContain(`dateTime="${RECONNECTED}"`);
+    expect(out).toContain("Reconnectée le");
+  });
+
+  it("reads the last use relative", async () => {
+    await i18n.changeLanguage("fr");
+    expect(html("lastUsed", { lastUsedAt: RECONNECTED })).toContain(`dateTime="${RECONNECTED}"`);
+  });
+
+  it("says « Aucun appel enregistré » for null", async () => {
+    await i18n.changeLanguage("fr");
+    expect(html("lastUsed", { lastUsedAt: null })).toContain("Aucun appel enregistré");
+  });
+
+  it("leaves the cell empty when the key is absent", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("lastUsed", {});
+    expect(out).toContain("—");
+    expect(out).not.toContain("Aucun appel");
   });
 });
 
