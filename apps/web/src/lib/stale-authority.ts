@@ -34,9 +34,9 @@ function rereadAuthority(): void {
 
 let onSessionRefused: (() => void) | null = null;
 
-/** What a 401 does, registered by the auth seam (the client cannot import it back). `hasSession`: `false` = none, `null` = could not be asked. */
+/** What a 401 does, registered by the auth seam (the client cannot import it back). `hasSession` throws when it could not ask. */
 export function registerSessionCheck(deps: {
-  hasSession: () => Promise<boolean | null>;
+  hasSession: () => Promise<boolean>;
   /** Signs out and clears what the session loaded: the next user must not see it. */
   endSession: () => Promise<void>;
 }): void {
