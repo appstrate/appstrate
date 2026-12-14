@@ -348,6 +348,31 @@ it("gives a package with a home its « {home} uniquement » mode, and a system p
   expect(planOf(pkg(), { choice: NONE, ticks: {} }).ownShown).toBe(true);
 });
 
+describe("a system package under « Toute l'organisation »", () => {
+  const system = pkg({
+    source: "system",
+    home_space_id: null,
+    allowed_actions: ["set_axis"],
+    placements: [at(ON, "system", "none"), at(OFF, "system", "none")],
+  });
+  const plan = planOf(system, { choice: TEAMS, ticks: {} });
+
+  it("ticks every team space and locks the tick: the axis holds them all", () => {
+    expect(plan.byAccess).toBe(true);
+    expect(plan.rows.map((entry) => [entry.checked, entry.verb])).toEqual([
+      [true, null],
+      [true, null],
+      [true, null],
+    ]);
+  });
+
+  it("switches a space off in its own column, the access untouched", () => {
+    const off = planOf(system, { choice: TEAMS, ticks: {}, switches: { spc_on: false } });
+    expect(off.access).toEqual(stands(TEAMS));
+    expect(off.rows.find((entry) => entry.id === ON)?.checked).toBe(true);
+  });
+});
+
 // The server refuses space_ids on a system package (400): only the axes apply to it.
 describe("a system package leaving « Tous les espaces d'équipe »", () => {
   const system = pkg({

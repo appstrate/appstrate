@@ -204,8 +204,10 @@ export function audiencePlan(
   const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
-  // A tick is the access where « Accès » chooses one, a switch elsewhere.
-  const byAccess = choosable && offerShown;
+  // A tick is the access where « Accès » chooses one, a switch elsewhere. Under the team axis it is
+  // the access for a system package too: the axis holds every team space, none is unticked, and
+  // each space's switch is its own column.
+  const byAccess = offerShown && (choosable || chosen.all_team_spaces);
   const activationSpaceId = input.activation?.spaceId;
   const placementOf = (spaceId: string) =>
     row.placements.find((entry) => entry.space_id === spaceId);
