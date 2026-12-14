@@ -16,6 +16,7 @@
 
 import {
   allowsUndeclaredTools,
+  connectionScopedToolNames,
   getApiCallConfigs,
   getRemoteSource,
   isUnauthenticatedIntegration,
@@ -58,6 +59,7 @@ import {
   listingDeadline,
   listRemoteTools,
   offeredRemoteToolNames,
+  toolRequiresConnection,
   type RemoteToolCatalog,
   type RemoteToolsCaller,
 } from "./remote-tools.ts";
@@ -446,6 +448,26 @@ async function remoteTools(
         refusal: err.toProblemDetail(caller.caller.requestId),
       },
     };
+  }
+  if (query.name !== undefined) {
+    // A tool the listing withholds for want of a connection is refused as its call is.
+    const offered = offeredRemoteToolNames(manifest, undefined, policy);
+    const gated = exposeRemoteTools(
+      integrationId,
+      namespace,
+      [...connectionScopedToolNames(manifest)].filter((tool) => offered.has(tool)),
+    ).get(query.name);
+    const withheld =
+      gated !== undefined &&
+      (await toolRequiresConnection({ ...caller, integrationId }, manifest, catalog.access, gated));
+    if (withheld) {
+      return {
+        unlisted: {
+          integration_package_id: integrationId,
+          refusal: withheld.toProblemDetail(caller.caller.requestId),
+        },
+      };
+    }
   }
   const about = manifest.display_name || manifest.name;
   const remoteTool = (

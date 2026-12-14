@@ -1148,15 +1148,36 @@ describe("connection-readiness — an integration whose connection is optional",
     };
   }
 
-  it("asks no connection when nothing is in reach, required or not: the run starts without one", async () => {
+  /** One of the actor's own connections of the integration, on its `oauth` auth. */
+  const seedOwnConnection = async (accountId: string) =>
+    (
+      await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: OPTIONAL,
+          authKey: "oauth",
+          accountId,
+          label: accountId,
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          userId: ctx.user.id,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+          scopesGranted: ["browsers:operate"],
+        })
+        .returning({ id: integrationConnections.id })
+    )[0]!.id;
+
+  it("serves it without a connection when nothing is in reach, required or not: the run starts without one", async () => {
     const body = await readiness();
     expect(body.blocks_run).toBe(false);
     expect(body.errors).toEqual([]);
+    // It binds connections like any other: the outcome is the resolution's, not this flag's.
     expect(body.integrations[0]).toMatchObject({
       integration_package_id: OPTIONAL,
       run_blocking: false,
       inert: false,
-      connection_required: false,
+      connection_required: true,
+      resolution: { source: "connectionless", error_code: null, resolved_connection_ids: [] },
     });
     // The launch clears the connection gate and dies at the next one (no model is seeded).
     expect(await launch()).toEqual({ status: 400, code: "model_not_configured" });
@@ -1181,6 +1202,51 @@ describe("connection-readiness — an integration whose connection is optional",
       }),
     ]);
     expect(body.integrations[0]!.resolution.source).toBe("connectionless");
+  });
+
+  it("asks a choice between two of the actor's own connections, as for any integration", async () => {
+    const first = await seedOwnConnection("acct-1");
+    const second = await seedOwnConnection("acct-2");
+    const body = await readiness();
+    expect(body.blocks_run).toBe(true);
+    expect(body.errors.map((e) => e.code)).toEqual(["must_choose_connection"]);
+    expect(body.integrations[0]).toMatchObject({
+      connection_required: true,
+      run_blocking: true,
+      resolution: { source: null, error_code: "must_choose_connection" },
+    });
+    expect(body.integrations[0]!.resolution.candidates.map((c) => c.id).sort()).toEqual(
+      [first, second].sort(),
+    );
+    expect(await launch()).toEqual({ status: 409, code: "missing_integration_connection" });
+  });
+
+  it("asks a connection when every selected tool requires a scope: blocking when required", async () => {
+    await configure({ tools: ["operate"], required: true });
+    const body = await readiness();
+    expect(body.blocks_run).toBe(true);
+    expect(body.errors.map((e) => e.code)).toEqual(["not_connected"]);
+    expect(body.integrations[0]).toMatchObject({
+      connection_required: true,
+      run_blocking: true,
+      resolution: { source: null, error_code: "not_connected" },
+    });
+    expect(await launch()).toEqual({ status: 409, code: "missing_integration_connection" });
+    expect((await spawn()).resolution.connectionless).toEqual([]);
+
+    // Not required: the run starts without it, warned `not_connected`, never with zero tools.
+    await configure({ tools: ["operate"] });
+    const optional = await readiness();
+    expect(optional.blocks_run).toBe(false);
+    expect(optional.integrations[0]).toMatchObject({
+      run_blocking: false,
+      resolution: { source: null, error_code: null, warning: { code: "not_connected" } },
+    });
+    const { resolution, specs, dropped } = await spawn();
+    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.warnings.map((w) => w.code)).toEqual(["not_connected"]);
+    expect(specs).toEqual([]);
+    expect(dropped).toEqual([{ integrationId: OPTIONAL, reason: "unbound" }]);
   });
 
   it("withholds the scope-gated tools under the wildcard selection too", async () => {
@@ -1262,23 +1328,10 @@ describe("connection-readiness — an integration whose connection is optional",
   });
 
   it("binds a connection in reach: the spec carries it", async () => {
-    const [row] = await db
-      .insert(integrationConnections)
-      .values({
-        integrationId: OPTIONAL,
-        authKey: "oauth",
-        accountId: "acct-1",
-        label: "acct-1",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
-        scopesGranted: ["browsers:operate"],
-      })
-      .returning({ id: integrationConnections.id });
+    const id = await seedOwnConnection("acct-1");
     const { resolution, specs } = await spawn();
     expect(resolution.connectionless).toEqual([]);
-    expect(resolution.resolved[OPTIONAL]!.map((c) => c.connectionId)).toEqual([row!.id]);
+    expect(resolution.resolved[OPTIONAL]!.map((c) => c.connectionId)).toEqual([id]);
     expect(specs[0]!.connection).toBeDefined();
   });
 });

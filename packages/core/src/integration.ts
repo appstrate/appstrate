@@ -1273,6 +1273,31 @@ export function connectionScopedToolNames(
 }
 
 /**
+ * Whether an EFFECTIVE tool selection ({@link resolveEffectiveToolSelection}) reaches a tool a call
+ * without a credential can run. A named tool does when it is outside
+ * {@link connectionScopedToolNames}, neither hidden nor a platform `api_call`/`api_upload` (each
+ * injects a connection's credential). Nothing selected reaches none. The wildcard always reaches
+ * one: the catalog it stands for includes what the server lists and a space approves, which the
+ * manifest does not show, and a scope-gated tool in it is withheld per call.
+ */
+export function selectionReachesToolWithoutConnection(
+  manifest: IntegrationManifest,
+  selection: readonly string[] | "*" | undefined,
+): boolean {
+  if (selection === undefined) return false;
+  if (isToolsWildcard(selection)) return true;
+  const apiConfigs = getApiCallConfigs(manifest);
+  const withheld = new Set([
+    ...connectionScopedToolNames(manifest),
+    ...hiddenToolNames(manifest, apiConfigs),
+    ...apiConfigs.flatMap((config) =>
+      config.uploadToolName ? [config.toolName, config.uploadToolName] : [config.toolName],
+    ),
+  ]);
+  return selection.some((name) => !withheld.has(name));
+}
+
+/**
  * An unauthenticated integration's `variables` (AFPS §7.2, §7.12): their values live on a
  * connection, which this platform creates only on an auth method. A WRITE-path refusal.
  */

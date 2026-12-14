@@ -839,6 +839,19 @@ describe("bindsConnection — which integrations have a row", () => {
     expect(bindsConnection(authed, undefined)).toBe(true);
     expect(bindsConnection(undefined, undefined)).toBe(true);
   });
+
+  it("gives a row to an integration whose connection is optional: it binds connections too", () => {
+    const optional = {
+      manifest: {
+        source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp" } },
+        auths: { oauth: { type: "oauth2" } },
+        _meta: { "dev.appstrate/connection": { optional: true } },
+      },
+    } as never;
+    expect(bindsConnection(optional, undefined)).toBe(true);
+    // Its readiness entry says it binds connections, served without one or not.
+    expect(bindsConnection(optional, { connection_required: true })).toBe(true);
+  });
 });
 
 /** The rows of « Tous les espaces » on the organization's pin `read`, for a writer unless `canWrite` is false. */

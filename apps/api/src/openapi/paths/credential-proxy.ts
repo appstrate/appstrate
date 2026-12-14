@@ -867,6 +867,9 @@ export const credentialProxyPaths = {
         "credential (`upstream_credential_rejected`) or, declaring no auths, asked for one " +
         "(`upstream_authentication_required`), or, its connection optional and called without " +
         "one, asked for one (`upstream_connection_required`), each with that refusal; resolving a `name` " +
+        "of a tool such an integration withholds without a connection (its `tools_policy` entry " +
+        "requires scopes) adds the integration with the refusal its call answers, " +
+        "`409 tool_requires_connection`; resolving a `name` " +
         "only the unread catalog could map (under `allow_undeclared_tools`, neither a declared " +
         "tool's nor an upstream name exposed as itself, which one ending in `_` and 8 hex digits " +
         "never is) adds the integration with `503 tool_catalog_unavailable`: the catalog could " +

@@ -15,7 +15,7 @@
 
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { integrationConnections, integrationPins, runs } from "@appstrate/db/schema";
+import { integrationConnections, integrationPins, packages, runs } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
@@ -702,7 +702,7 @@ describe("launch override — the bound set names the launch it came from", () =
           _meta: { "dev.appstrate/auth": { required: false } },
         },
       },
-      tools_policy: { read: {} },
+      tools_policy: { read: {}, operate: { required_scopes: { oauth: ["browsers:operate"] } } },
       _meta: { "dev.appstrate/connection": { optional: true } },
     };
 
@@ -826,6 +826,44 @@ describe("launch override — the bound set names the launch it came from", () =
     it("with the user's own row on an auth the manifest no longer declares", async () => {
       await ownRow("retired", ctx.defaultSpaceId);
       await expectServedWithoutConnection(await launchBrowse());
+    });
+
+    it("a selection of scope-gated tools only is not served without a connection", async () => {
+      const configure = (required: boolean) =>
+        db
+          .update(packages)
+          .set({
+            draftManifest: {
+              ...agentManifest(BROWSE_AGENT, BROWSE),
+              integrations_configuration: { [BROWSE]: { tools: ["operate"], required } },
+            },
+          })
+          .where(eq(packages.id, BROWSE_AGENT));
+
+      // Not required: the run starts without it, warned as for any integration nobody connected.
+      await configure(false);
+      const res = await launchBrowse();
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: string; warnings: LaunchWarning[] };
+      expect(body.warnings).toEqual([
+        expect.objectContaining({
+          field: `integrations.${BROWSE}`,
+          code: "not_connected",
+          auth_key: "oauth",
+          connect_url: expect.stringContaining("/api/integrations/connect/start"),
+        }),
+      ]);
+      const [row] = await db.select().from(runs).where(eq(runs.id, body.id));
+      expect(row!.resolvedConnections).toEqual({ [BROWSE]: [] });
+      await waitForRunPipelineSettled();
+
+      // Required: refused.
+      await configure(true);
+      const refused = await launchBrowse();
+      expect(refused.status).toBe(409);
+      const problem = (await refused.json()) as { code: string; errors: { code: string }[] };
+      expect(problem.code).toBe("missing_integration_connection");
+      expect(problem.errors.map((e) => e.code)).toEqual(["not_connected"]);
     });
 
     it("an empty override binds none and serves nothing without a connection", async () => {

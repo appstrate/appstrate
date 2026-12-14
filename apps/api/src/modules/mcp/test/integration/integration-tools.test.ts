@@ -1574,6 +1574,73 @@ describe("mcp integration tools", () => {
       }
     });
 
+    it("refuses a scope-gated tool of an optional connection as the call route does", async () => {
+      const scopedId = "@cporg/scoped";
+      const scopedTool = "cporg_scoped__read_media_file";
+      await seedProxyIntegration(owner, {
+        ...remoteIntegrationManifest({
+          name: scopedId,
+          displayName: "Scoped",
+          url: server.url,
+          tools_policy: { read_media_file: { required_scopes: { oauth: ["files:read"] } } },
+        }),
+        auths: {
+          oauth: {
+            type: "oauth2",
+            authorization_endpoint: "https://idp.example.com/authorize",
+            token_endpoint: "https://idp.example.com/token",
+            authorized_uris: [`${server.origin}/**`],
+            scope_catalog: [{ value: "files:read", label: "Read files" }],
+            delivery: {
+              http: {
+                in: "header",
+                name: "Authorization",
+                prefix: "Bearer ",
+                value: "{$credential.access_token}",
+              },
+            },
+          },
+        },
+        _meta: { "dev.appstrate/connection": { optional: true } },
+      } as unknown as IntegrationManifest);
+      const caller = await instanceCaller(owner);
+      type Problem = {
+        status: number;
+        code: string;
+        errors: Array<{ code: string; auth_key: string; connect_url?: string }>;
+      };
+      const expectToolRequiresConnection = (problem: Problem) => {
+        expect(problem).toMatchObject({ status: 409, code: "tool_requires_connection" });
+        const [item] = problem.errors;
+        expect(item).toMatchObject({ code: "not_connected", auth_key: "oauth" });
+        // The MCP door asks for connect links: the caller holds `integrations:connect`.
+        expect(new URL(item!.connect_url!).pathname).toBe("/api/integrations/connect/start");
+      };
+
+      // The call names a tool the listing without a connection withholds: the call route's refusal.
+      const envelope = await mcp(caller, "tools/call", {
+        name: "call_integration_tool",
+        arguments: { tool: scopedTool, arguments: {} },
+      });
+      const result = envelope.result as { isError?: boolean; content: Array<{ text: string }> };
+      expect(result.isError).toBe(true);
+      expectToolRequiresConnection(JSON.parse(result.content[0]!.text) as Problem);
+      // `describe` resolves the name the same way.
+      const described = await mcp(caller, "tools/call", {
+        name: "describe",
+        arguments: { kind: "integration_tool", id: scopedTool },
+      });
+      const describedResult = described.result as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(describedResult.isError).toBe(true);
+      expectToolRequiresConnection(JSON.parse(describedResult.content[0]!.text) as Problem);
+      // Nothing was called, and no credential was ever sent.
+      expect(server.requests.some((r) => r.body.includes('"tools/call"'))).toBe(false);
+      expect(server.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+    });
+
     for (const preset of ["admin", "operator"] as const) {
       it(`is searched and called with no connection by a space ${preset}`, async () => {
         const member = preset === "admin" ? owner : await memberContext(owner, "member", preset);

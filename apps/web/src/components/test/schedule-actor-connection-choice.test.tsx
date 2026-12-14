@@ -367,6 +367,39 @@ describe("sharedChoices", () => {
     ).toBe(false);
   });
 
+  it("keeps an integration served without a connection editable: a connection can still be chosen", () => {
+    const connectionless = entry(
+      [],
+      {},
+      {
+        source: "connectionless",
+        warning: {
+          field: `integrations.${GMAIL}`,
+          code: "integration_served_without_connection",
+          title: "Integration Served Without Connection",
+          message: "served without a connection",
+        },
+      },
+    );
+    expect(sharedChoices([connectionless], ACTOR, {})).toEqual([
+      {
+        integrationId: GMAIL,
+        candidates: [],
+        max: MAX_CONNECTIONS_PER_INTEGRATION,
+        allowNone: true,
+      },
+    ]);
+    // A colleague shares one later: it is offered.
+    expect(
+      ids([
+        {
+          ...connectionless,
+          resolution: { ...connectionless.resolution, candidates: [cand("a")] },
+        },
+      ]),
+    ).toEqual(["a"]);
+  });
+
   it("offers nothing on an integration needing no connection, inert, inactive or locked shut", () => {
     const noCandidates = (e: Readiness) => sharedChoices([e], ACTOR, {})[0]!.candidates;
     expect(noCandidates(entry([cand("a")], { connection_required: false }))).toEqual([]);

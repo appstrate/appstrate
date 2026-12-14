@@ -32,6 +32,11 @@ interface ResolutionView {
   softDefaultIds: string[];
   /** Connection health, not run relevance (the server's `run_blocking`): bound, with no error. */
   resolved: boolean;
+  /**
+   * Served without a credential, its connection optional and nothing in reach (`connectionless`):
+   * resolved without a connection, never a missing one. Connecting one stays offered.
+   */
+  servedWithoutConnection: boolean;
   emptyPickerPrompt: EmptyPickerPrompt;
 }
 
@@ -51,6 +56,7 @@ export function describeResolution(resolution: IntegrationAgentResolution): Reso
     additionsAllowed: resolution.additional_connections_allowed,
     softDefaultIds: source === "org_default" ? orgDefault : [],
     resolved: code === null && resolution.resolved_connection_ids.length > 0,
+    servedWithoutConnection: code === null && source === "connectionless",
     emptyPickerPrompt:
       code === "must_choose_connection" || resolution.warning?.code === "must_choose_connection"
         ? "choose"
@@ -58,6 +64,21 @@ export function describeResolution(resolution: IntegrationAgentResolution): Reso
           ? "reconfigure"
           : "connect",
   };
+}
+
+type ReadinessEntry = components["schemas"]["AgentConnectionReadiness"]["integrations"][number];
+
+/**
+ * The status an agent's integration shows: `ready` when it binds no connection, binds a healthy
+ * set or is served without one; else `required` when it refuses the run, `unbound` when the run
+ * starts without it.
+ */
+export function connectionStatus(
+  entry: Pick<ReadinessEntry, "connection_required" | "run_blocking" | "resolution">,
+): "ready" | "required" | "unbound" {
+  const view = describeResolution(entry.resolution);
+  if (!entry.connection_required || view.resolved || view.servedWithoutConnection) return "ready";
+  return entry.run_blocking ? "required" : "unbound";
 }
 
 export const UNBOUND_LABEL_KEYS = {

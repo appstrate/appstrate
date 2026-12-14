@@ -65,7 +65,6 @@ import {
 import { sharedInSpace, usableInSpace, type ConnectionCaller } from "./connection-reach.ts";
 import {
   additionsOpen,
-  connectionOptionalFor,
   resolveConnectionsForRun,
   translateResolutionError,
   requirementOf,
@@ -1003,8 +1002,9 @@ interface AgentConnectionReadiness {
     /** Declared, with nothing a run would start: the run cascade skips it. */
     inert: boolean;
     /**
-     * False for an integration declaring no auths (AFPS §7.2), which binds no connection, and for
-     * one whose connection is optional, served without a credential when nothing is in reach.
+     * False for an integration declaring no auths (AFPS §7.2): it binds no connection. One whose
+     * connection is optional binds them all the same; `resolution.source` says when it is served
+     * without one (`connectionless`).
      */
     connection_required: boolean;
     resolution: IntegrationAgentResolution;
@@ -1142,16 +1142,11 @@ export async function resolveAgentConnectionReadiness(args: {
     ),
   );
 
-  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one. A
-  // dependency served without a credential when nothing is in reach needs none.
+  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one.
   const connectionRequired = await Promise.all(
     declared.map(async (e) => {
       const res = await fetchIntegrationManifest(e.id, manifestCache);
-      return !(
-        res.ok &&
-        (isUnauthenticatedIntegration(res.manifest) ||
-          connectionOptionalFor(requirementOf(e, res.manifest)))
-      );
+      return !(res.ok && isUnauthenticatedIntegration(res.manifest));
     }),
   );
 

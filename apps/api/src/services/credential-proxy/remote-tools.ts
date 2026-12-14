@@ -256,6 +256,26 @@ export function connectionIdRefusedWithoutAuth(integrationId: string): ApiError 
   );
 }
 
+/**
+ * The refusal of `tool` before anything is sent when the server is reached without a connection in
+ * reach and the tool takes one ({@link connectionScopedToolNames}): `409 tool_requires_connection`
+ * with the connect target, and its `connect_url` under the caller's opt-in. `null` otherwise. The
+ * call reads it, and so does a listing by name, which omits such a tool: both doors answer alike.
+ */
+export async function toolRequiresConnection(
+  input: Pick<RemoteToolsInput, "scope" | "actor" | "connectOffers" | "integrationId">,
+  manifest: IntegrationManifest,
+  access: RemoteAccess,
+  tool: string,
+): Promise<ApiError | null> {
+  if (access.kind !== "connectionless" || !connectionScopedToolNames(manifest).has(tool)) {
+    return null;
+  }
+  const refusal = connectionRequired(input.integrationId, access.connect, { tool });
+  const offered = await withConnectOffers(refusal, input);
+  return offered instanceof ApiError ? offered : refusal;
+}
+
 async function withConnectOffers(
   err: unknown,
   input: Pick<RemoteToolsInput, "scope" | "actor" | "connectOffers">,
@@ -423,6 +443,8 @@ export interface RemoteToolCatalog {
   truncatedAt: number | null;
   /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
   pendingApproval: number;
+  /** What the exchange carried: without a connection in reach, the scope-gated tools are withheld. */
+  access: RemoteAccess;
 }
 
 /**
@@ -548,6 +570,7 @@ export async function listRemoteTools(
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
       pendingApproval: 0,
+      access,
     };
   }
   const judged = resolveEffectiveToolCatalog({
@@ -579,6 +602,7 @@ export async function listRemoteTools(
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
     pendingApproval: judged.filter((entry) => entry.status === "pending").length,
+    access,
   };
 }
 
@@ -632,12 +656,8 @@ export async function callRemoteTool(
   }
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
   const { connectionId, url, access } = resolved;
-  if (access.kind === "connectionless" && connectionScopedToolNames(manifest).has(input.name)) {
-    throw await withConnectOffers(
-      connectionRequired(input.integrationId, access.connect, { tool: input.name }),
-      input,
-    );
-  }
+  const withheld = await toolRequiresConnection(input, manifest, access, input.name);
+  if (withheld) throw withheld;
   if (pinned) {
     // The listing offers it only at a definition the space approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });

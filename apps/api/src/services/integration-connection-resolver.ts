@@ -26,8 +26,9 @@
  * `[]` wins and binds none, as an empty floor does with no addition. With nothing to bind (or
  * switched off in the space), a `required` integration is an error, any other binds none with a
  * warning carrying the same code — `integration_unbound` (an empty set) aside — unless its
- * connection is optional and nothing is in reach (`servedWithoutConnection`): then it binds none
- * and is served without a credential, required or not (`connectionless`). Equal labels in a
+ * connection is optional, nothing is in reach and the selection reaches a tool callable without a
+ * credential (`servedWithoutConnection`): then it binds none and is served without a credential,
+ * required or not (`connectionless`). Equal labels in a
  * bound set (two owners') get ` (n)` in set order: the snapshot and the sidecar read the same names.
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
@@ -56,6 +57,7 @@ import {
   manifestHasRequiredAuth,
   isUnauthenticatedIntegration,
   isConnectionOptional,
+  selectionReachesToolWithoutConnection,
   CONNECT_FLOW_CODES,
   CONNECTION_SCOPE_FITS,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -125,6 +127,12 @@ export interface IntegrationRequirement {
   requiredAuthKey?: string;
   /** Effective selection (`tools[]`, else `default_tools`); absent → any auth serves it. */
   effectiveTools?: readonly string[] | "*";
+  /**
+   * What a call without a credential could reach ({@link servedWithoutConnection}); absent, the
+   * effective selection. A credential-proxy call reaches the whole catalog (`"*"`): it refuses a
+   * scope-gated tool per call, `tool_requires_connection`.
+   */
+  anonymousReach?: readonly string[] | "*";
 }
 
 /**
@@ -146,6 +154,7 @@ export function proxyRequirement(
     agentScopes: [],
     required: true,
     ...(tool !== undefined ? { effectiveTools: [tool] } : {}),
+    anonymousReach: "*",
   };
 }
 
@@ -297,6 +306,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       candidates,
       candidateIndex: new Map(candidates.map((c) => [c.id, c])),
       accessibleIndex,
+      anonymousReach: req.anonymousReach ?? req.effectiveTools,
       actorUserId,
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
@@ -335,6 +345,8 @@ interface ResolveOneArgs {
   candidateIndex: ReadonlyMap<string, ConnectionRow>;
   /** Before the auth filters: tells a row they dropped from one the actor cannot reach. */
   accessibleIndex: ReadonlyMap<string, ConnectionRow>;
+  /** {@link IntegrationRequirement.anonymousReach}, resolved. */
+  anonymousReach: readonly string[] | "*" | undefined;
   actorUserId: string | null;
   actorEndUserId: string | null;
   noFallback?: boolean;
@@ -523,17 +535,19 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
 
 /**
  * THE rule of an optional connection ({@link isConnectionOptional}), whichever door asks: the
- * integration is served without a credential only when the dependency may be
- * ({@link connectionOptionalFor}), no layer bound a set and nothing is in reach — no candidate at
- * all, the actor's own or shared, healthy or not. A choice to make, a connection to reconnect or a
- * layer's `[]` never falls back.
+ * integration is served without a credential only when the agent requires no `auth_key` of it
+ * (connecting that auth is what it asks), what the caller may call reaches a tool a call without a
+ * credential can run ({@link selectionReachesToolWithoutConnection} — else connecting is the only
+ * way to use it), no layer bound a set and nothing is in reach — no candidate at all, the actor's
+ * own or shared, healthy or not. A choice to make, a connection to reconnect or a layer's `[]`
+ * never falls back.
  */
 function servedWithoutConnection(args: ResolveOneArgs): boolean {
   return (
-    connectionOptionalFor({
-      manifest: args.manifest,
-      requiredAuthKey: args.auth.requiredAuthKey,
-    }) && args.candidates.length === 0
+    isConnectionOptional(args.manifest) &&
+    args.auth.requiredAuthKey === undefined &&
+    args.candidates.length === 0 &&
+    selectionReachesToolWithoutConnection(args.manifest, args.anonymousReach)
   );
 }
 
@@ -551,16 +565,6 @@ function servedWithoutConnectionWarning(
       "optional, so the run calls its server without a credential, and tools taking a " +
       "connection are unavailable. Connect an account to use it with one.",
   };
-}
-
-/**
- * Whether an agent's dependency may be served without a credential: the integration's connection
- * is optional, and the agent requires no `auth_key` of it (connecting that auth is what it asks).
- */
-export function connectionOptionalFor(
-  req: Pick<IntegrationRequirement, "manifest" | "requiredAuthKey">,
-): boolean {
-  return isConnectionOptional(req.manifest) && req.requiredAuthKey === undefined;
 }
 
 /**

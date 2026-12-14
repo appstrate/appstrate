@@ -48,6 +48,7 @@ import {
   findInvalidOptionalConnection,
   isConnectionOptional,
   connectionScopedToolNames,
+  selectionReachesToolWithoutConnection,
   AUTH_META_KEY,
   CONNECTION_META_KEY,
   getLocalServer,
@@ -3245,6 +3246,34 @@ describe('optional connection (_meta["dev.appstrate/connection"])', () => {
     );
     expect([...connectionScopedToolNames(manifest)]).toEqual(["write"]);
     expect(connectionScopedToolNames(parse(baseManifest())).size).toBe(0);
+  });
+
+  it("tells whether a selection reaches a tool a call without a credential can run", () => {
+    const policy = { read: {}, write: { required_scopes: { oauth: ["repo"] } } };
+    const manifest = parse(baseManifest({ tools_policy: policy }));
+    const reaches = (m: IntegrationManifest, selection: readonly string[] | "*" | undefined) =>
+      selectionReachesToolWithoutConnection(m, selection);
+    expect(reaches(manifest, ["read"])).toBe(true);
+    expect(reaches(manifest, ["read", "write"])).toBe(true);
+    expect(reaches(manifest, ["write"])).toBe(false);
+    // Nothing selected reaches nothing.
+    expect(reaches(manifest, [])).toBe(false);
+    expect(reaches(manifest, undefined)).toBe(false);
+    // A hidden tool is not one to call.
+    expect(
+      reaches(parse(baseManifest({ tools_policy: policy, hidden_tools: ["read"] })), ["read"]),
+    ).toBe(false);
+    // An `api_call` injects a connection's credential: never a tool to call without one.
+    const apiCall = parse(
+      baseManifest({ _meta: { "dev.appstrate/api": { auths: { oauth: {} } } } }),
+    );
+    expect(reaches(apiCall, ["api_call"])).toBe(false);
+    // The wildcard stands for the catalog the server lists and a space approves, which the
+    // manifest does not show: it always reaches a tool, a closed catalog declaring none or only
+    // scope-gated ones included.
+    expect(reaches(manifest, "*")).toBe(true);
+    expect(reaches(parse(baseManifest()), "*")).toBe(true);
+    expect(reaches(parse(baseManifest({ tools_policy: { write: policy.write } })), "*")).toBe(true);
   });
 });
 

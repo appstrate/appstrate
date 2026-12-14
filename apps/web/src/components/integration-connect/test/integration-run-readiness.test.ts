@@ -16,7 +16,12 @@ import {
 } from "@appstrate/core/integration";
 import type { components } from "../../../api/schema";
 import i18n, { i18nReady } from "../../../i18n.ts";
-import { describeResolution, requiredNoneLabel, unboundLabel } from "../integration-run-readiness";
+import {
+  connectionStatus,
+  describeResolution,
+  requiredNoneLabel,
+  unboundLabel,
+} from "../integration-run-readiness";
 import { noneChosenBy } from "../../../lib/launch-warnings";
 
 type IntegrationAgentResolution = components["schemas"]["IntegrationAgentResolution"];
@@ -171,6 +176,82 @@ describe("describeResolution — resolved", () => {
     ] as const) {
       expect(describeResolution(resolution({ error_code })).resolved).toBe(false);
     }
+  });
+});
+
+describe("describeResolution — served without a connection", () => {
+  const connectionless = resolution({
+    source: "connectionless",
+    resolved_connection_ids: [],
+    warning: {
+      field: "integrations.@acme/browse",
+      code: "integration_served_without_connection",
+      title: "Integration Served Without Connection",
+      message: "served without a connection",
+    },
+  });
+
+  it("is resolved without a connection, never a missing one, connecting still offered", () => {
+    const view = describeResolution(connectionless);
+    expect(view.servedWithoutConnection).toBe(true);
+    expect(view.resolved).toBe(false);
+    expect(view.emptyPickerPrompt).toBe("connect");
+    expect(unboundLabel(connectionless.warning)).toBe(
+      i18n.t("detail.integrationServedWithoutConnection", { ns: "agents" }),
+    );
+  });
+
+  it("holds for no other verdict", () => {
+    expect(describeResolution(resolution({})).servedWithoutConnection).toBe(false);
+    expect(
+      describeResolution(
+        resolution({ source: null, error_code: "not_connected", resolved_connection_ids: [] }),
+      ).servedWithoutConnection,
+    ).toBe(false);
+  });
+});
+
+describe("connectionStatus", () => {
+  const entry = (
+    over: Partial<IntegrationAgentResolution>,
+    flags: { connection_required?: boolean; run_blocking?: boolean } = {},
+  ) => ({
+    connection_required: true,
+    run_blocking: false,
+    resolution: resolution(over),
+    ...flags,
+  });
+
+  it("is ready when a healthy set binds, no connection is needed, or it is served without one", () => {
+    expect(connectionStatus(entry({}))).toBe("ready");
+    expect(
+      connectionStatus(
+        entry({ source: null, resolved_connection_ids: [] }, { connection_required: false }),
+      ),
+    ).toBe("ready");
+    expect(connectionStatus(entry({ source: "connectionless", resolved_connection_ids: [] }))).toBe(
+      "ready",
+    );
+  });
+
+  it("is required when the run is refused, unbound when it starts without it", () => {
+    const missing = {
+      source: null,
+      error_code: "not_connected" as const,
+      resolved_connection_ids: [],
+    };
+    expect(connectionStatus(entry(missing, { run_blocking: true }))).toBe("required");
+    expect(
+      connectionStatus(
+        entry(
+          { source: null, error_code: "must_choose_connection", resolved_connection_ids: [] },
+          {
+            run_blocking: true,
+          },
+        ),
+      ),
+    ).toBe("required");
+    expect(connectionStatus(entry({ source: null, resolved_connection_ids: [] }))).toBe("unbound");
   });
 });
 
