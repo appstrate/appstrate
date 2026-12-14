@@ -787,6 +787,7 @@ describe("realtime service (integration)", () => {
         "resource_change",
         "membership_change",
         "request_done",
+        "authz_change",
       ]);
     });
 
@@ -809,6 +810,7 @@ describe("realtime service (integration)", () => {
         "resource_change",
         "membership_change",
         "request_done",
+        "authz_change",
       ]);
     });
 

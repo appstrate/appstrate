@@ -156,6 +156,73 @@ export const MEMBERSHIP_TRIGGERS = [
   "org_members_membership_change_delete",
 ] as const;
 
+/**
+ * How one table's writes can move a member's grants in an organization (`authz_change`, read by
+ * the organization stream `GET /api/realtime/org`, which ends for the users a frame names so its
+ * client reconnects and reads them afresh). `org_members` is not here: `membership_change` covers it.
+ *
+ * - `org`: the column holding the row's org id, or `{ viaSpace }` the column naming the space
+ *   whose org it is (a row whose space is already gone is dropped: the space's own frame covers it).
+ * - `user`: the column naming the one user the row concerns; `null`, or a NULL on the row, is
+ *   every member of the org.
+ * - `watched`: the columns whose change moves a grant; an UPDATE leaving them as they were emits nothing.
+ * - `events`: the statements that can move one.
+ */
+interface AuthzTable {
+  org: string | { viaSpace: string };
+  user: string | null;
+  watched: readonly string[];
+  events: readonly (typeof RESOURCE_TRIGGER_EVENTS)[number][];
+}
+
+/** The tables whose committed writes the `authz_change` channel announces, by table name. */
+export const AUTHZ_TABLES = {
+  space_members: {
+    org: { viaSpace: "space_id" },
+    user: "user_id",
+    watched: ["space_id", "user_id", "preset_role", "custom_role_id"],
+    events: RESOURCE_TRIGGER_EVENTS,
+  },
+  // A personal space concerns its owner alone; a team space (owner NULL) every member.
+  spaces: {
+    org: "org_id",
+    user: "owner_user_id",
+    watched: ["org_id", "owner_user_id", "visibility", "default_role"],
+    events: RESOURCE_TRIGGER_EVENTS,
+  },
+  // Creating a bundle moves nobody, and deleting one still held is refused (RESTRICT).
+  space_roles: { org: "org_id", user: null, watched: ["permissions"], events: ["update"] },
+  // The org's personal-space default role.
+  organizations: {
+    org: "id",
+    user: null,
+    watched: ["personal_space_preset_role", "personal_space_role_id"],
+    events: ["update"],
+  },
+} as const satisfies Record<string, AuthzTable>;
+
+/** The statement triggers `createNotifyTriggers` installs for {@link AUTHZ_TABLES}. */
+export function authzChangeTriggers(): {
+  table: string;
+  name: string;
+  event: (typeof RESOURCE_TRIGGER_EVENTS)[number];
+}[] {
+  return (Object.entries(AUTHZ_TABLES) as [string, AuthzTable][]).flatMap(([table, entry]) =>
+    entry.events.map((event) => ({ table, name: `${table}_authz_change_${event}`, event })),
+  );
+}
+
+/** The trigger arguments `notify_authz_change` reads (TG_ARGV), as SQL string literals. */
+function authzTriggerArgs(entry: AuthzTable): string {
+  const args = [
+    typeof entry.org === "string" ? sqlName(entry.org) : "",
+    typeof entry.org === "string" ? "" : sqlName(entry.org.viaSpace),
+    entry.user ? sqlName(entry.user) : "",
+    entry.watched.map(sqlName).join(","),
+  ];
+  return args.map((arg) => `'${arg}'`).join(", ");
+}
+
 /** The statement triggers `createNotifyTriggers` installs for {@link RESOURCE_TABLES}. */
 export function resourceChangeTriggers(): {
   table: string;
@@ -197,7 +264,8 @@ function resourceTriggerArgs(entry: ResourceTable): string {
 
 /**
  * Install the NOTIFY trigger functions and triggers: runs, run_logs, integration_connections
- * (`connection_update`) and the change-feed tables of {@link RESOURCE_TABLES}.
+ * (`connection_update`), the change-feed tables of {@link RESOURCE_TABLES}, `org_members`
+ * (`membership_change`) and the grant tables of {@link AUTHZ_TABLES} (`authz_change`).
  * Safe to call multiple times (uses CREATE OR REPLACE).
  */
 export async function createNotifyTriggers(db: Db): Promise<void> {
@@ -553,11 +621,11 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   `);
 
   // ────────────────────────────────────────────────────────────────────
-  // membership_change — org membership gained or lost, so open change-feed streams follow it
-  // (services/realtime.ts). Statement-level on `org_members`; one payload per affected
-  // (user, org) pair. An UPDATE announces the pairs it removed and the pairs it added (a role-only
-  // update announces nothing). pg_notify is delivered at commit, in commit order with the
-  // `resource_change` frames of later writes.
+  // membership_change — org membership gained, lost or re-roled, so open change-feed streams
+  // follow it and organization streams end (services/realtime.ts). Statement-level on
+  // `org_members`; one payload per affected (user, org) pair. An UPDATE announces the pairs it
+  // removed, the pairs it added and the pairs whose role it changed. pg_notify is delivered at
+  // commit, in commit order with the `resource_change` frames of later writes.
   // ────────────────────────────────────────────────────────────────────
   await db.execute(drizzleSql`
     CREATE OR REPLACE FUNCTION notify_membership_change()
@@ -573,7 +641,10 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           'SELECT org_id, user_id, ''removed'' AS op FROM ('
           || 'SELECT org_id, user_id FROM old_rows EXCEPT SELECT org_id, user_id FROM new_rows) o '
           || 'UNION ALL SELECT org_id, user_id, ''added'' FROM ('
-          || 'SELECT org_id, user_id FROM new_rows EXCEPT SELECT org_id, user_id FROM old_rows) n'
+          || 'SELECT org_id, user_id FROM new_rows EXCEPT SELECT org_id, user_id FROM old_rows) n '
+          || 'UNION ALL SELECT n.org_id, n.user_id, ''role_changed'' FROM new_rows n '
+          || 'JOIN old_rows o ON o.org_id = n.org_id AND o.user_id = n.user_id '
+          || 'WHERE o.role IS DISTINCT FROM n.role'
       END;
       FOR _row IN EXECUTE _query LOOP
         PERFORM pg_notify('membership_change', json_build_object(
@@ -606,6 +677,65 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     .join("\n");
   await db.execute(drizzleSql.raw(`DO $$ BEGIN${membershipStatements}\n    END $$;`));
 
+  // ────────────────────────────────────────────────────────────────────
+  // authz_change — a committed statement that can move members' grants in an org (AUTHZ_TABLES):
+  // the organization streams of the users it names end (services/realtime.ts). Fail-closed: the
+  // frame says whose grants may have moved, never how; the client reconnects and the route reads
+  // them again.
+  //
+  // Arguments (TG_ARGV, written by `authzTriggerArgs`): 0 org column ('' = read through the space
+  // of column 1), 1 space column, 2 user column ('' = every member), 3 comma-separated watched
+  // columns. Each row is projected onto (org, user, watched columns); an UPDATE keeps the
+  // projections that differ between old and new rows (a symmetric difference, so no key is
+  // needed), and a statement touching nothing watched emits nothing.
+  //
+  // One payload per org; `user_ids` is NULL (every member) when a row concerns every member or
+  // past 100 users, which keeps the payload far below pg_notify's 8 000-byte limit.
+  // ────────────────────────────────────────────────────────────────────
+  await db.execute(drizzleSql`
+    CREATE OR REPLACE FUNCTION notify_authz_change()
+    RETURNS TRIGGER AS $$
+    DECLARE
+      _org_col text := NULLIF(TG_ARGV[0], '');
+      _space_col text := NULLIF(TG_ARGV[1], '');
+      _user_col text := NULLIF(TG_ARGV[2], '');
+      _watched text[] := string_to_array(TG_ARGV[3], ',');
+      _project text;
+      _source text;
+      _frame record;
+    BEGIN
+      _project := 'SELECT jsonb_build_object(''org'', '
+        || CASE WHEN _org_col IS NOT NULL THEN 'r ->> $2'
+                ELSE '(SELECT s.org_id::text FROM spaces s WHERE s.id = r ->> $3)' END
+        || ', ''user'', '
+        || CASE WHEN _user_col IS NOT NULL THEN 'r ->> $4' ELSE 'NULL::text' END
+        || ') || (SELECT jsonb_object_agg(k, r -> k) FROM unnest($1) k) AS p '
+        || 'FROM (SELECT to_jsonb(t) AS r FROM %I t) x';
+      _source := CASE TG_OP
+        WHEN 'INSERT' THEN format(_project, 'new_rows')
+        WHEN 'DELETE' THEN format(_project, 'old_rows')
+        ELSE '(' || format(_project, 'new_rows') || ' EXCEPT ' || format(_project, 'old_rows')
+          || ') UNION (' || format(_project, 'old_rows') || ' EXCEPT '
+          || format(_project, 'new_rows') || ')'
+      END;
+      FOR _frame IN EXECUTE
+        'SELECT p ->> ''org'' AS org_id, '
+        || 'CASE WHEN bool_or(p ->> ''user'' IS NULL) THEN NULL '
+        || 'ELSE array_agg(DISTINCT p ->> ''user'') END AS user_ids '
+        || 'FROM (' || _source || ') d WHERE p ->> ''org'' IS NOT NULL GROUP BY 1'
+        USING _watched, _org_col, _space_col, _user_col
+      LOOP
+        PERFORM pg_notify('authz_change', json_build_object(
+          'org_id', _frame.org_id,
+          'user_ids', CASE WHEN _frame.user_ids IS NULL OR cardinality(_frame.user_ids) > 100
+                           THEN NULL ELSE to_json(_frame.user_ids) END
+        )::text);
+      END LOOP;
+      RETURN NULL;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+
   const referencing = {
     insert: "REFERENCING NEW TABLE AS new_rows",
     update: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
@@ -625,6 +755,22 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         ${referencing[event]}
         FOR EACH STATEMENT EXECUTE FUNCTION notify_resource_change(${resourceTriggerArgs(entry)});`;
       })
+      .join("\n");
+    await db.execute(drizzleSql.raw(`DO $$ BEGIN${statements}\n    END $$;`));
+  }
+  for (const [table, entry] of Object.entries(AUTHZ_TABLES) as [string, AuthzTable][]) {
+    const statements = authzChangeTriggers()
+      .filter((trigger) => trigger.table === table)
+      .map(
+        ({ name, event }) => `
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = '${sqlName(table)}'::regclass AND tgname = '${name}') THEN
+        DROP TRIGGER ${name} ON ${table};
+      END IF;
+      CREATE TRIGGER ${name}
+        AFTER ${event.toUpperCase()} ON ${table}
+        ${referencing[event]}
+        FOR EACH STATEMENT EXECUTE FUNCTION notify_authz_change(${authzTriggerArgs(entry)});`,
+      )
       .join("\n");
     await db.execute(drizzleSql.raw(`DO $$ BEGIN${statements}\n    END $$;`));
   }

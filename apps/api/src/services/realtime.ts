@@ -78,6 +78,44 @@ type Subscriber = {
 
 const subscribers = new Map<string, Subscriber>();
 
+/** The channels the organization stream (`GET /api/realtime/org`) can carry. */
+export const ORG_STREAM_CHANNELS = [
+  "run_update",
+  "chat_session_update",
+] as const satisfies readonly RealtimeChannel[];
+
+/**
+ * What an organization stream may receive, read once when it opens (`readableSpacesAcross`, the
+ * preamble of the HTTP lists spanning spaces) and never patched: a change that can move it ends
+ * the stream ({@link closeOrgSubscribers}).
+ */
+export interface OrgStreamGrants {
+  /** The spaces whose runs the caller reads, each with its `runs:read-all` there. */
+  runSpaces: ReadonlyMap<string, { readAll: boolean }>;
+  /** Does the caller hold `chat:read` in a space of the org? */
+  readsChat: boolean;
+  /** A subset of {@link ORG_STREAM_CHANNELS}. */
+  channels: ReadonlySet<RealtimeChannel>;
+}
+
+/**
+ * One organization stream of one dashboard user. `live` is `null` while the route reads the
+ * grants: registered first, so an authorization change committed during that read still ends it.
+ */
+type OrgSubscriber = {
+  id: string;
+  orgId: string;
+  userId: string;
+  live:
+    | (OrgStreamGrants & {
+        send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
+        close: () => void;
+      })
+    | null;
+};
+
+const orgSubscribers = new Map<string, OrgSubscriber>();
+
 /**
  * A change-feed stream: one dashboard user, across every org they belong to. `orgIds` follows
  * the user's memberships for the life of the stream: loaded when it opens, then kept current by
@@ -137,7 +175,17 @@ function anyAccepts(channel: RealtimeChannel): boolean {
   for (const sub of subscribers.values()) {
     if (accepts(sub, channel)) return true;
   }
+  for (const sub of orgSubscribers.values()) {
+    if (sub.live?.channels.has(channel)) return true;
+  }
   return false;
+}
+
+/** Who a run frame is judged for: its run-read reach in the frame's space, and its identity. */
+interface RunReader {
+  readAll: boolean;
+  userId?: string;
+  endUserId?: string;
 }
 
 /**
@@ -149,15 +197,30 @@ function anyAccepts(channel: RealtimeChannel): boolean {
  * end-user's run seen from a dashboard stream, or a row with no actor at all —
  * no live launch path writes one) reaches `readAll` subscribers alone.
  *
- * Closed by default: a subscriber that declares neither `readAll` nor an
+ * Closed by default: a reader that declares neither `readAll` nor an
  * identity to match the frame against is one this gate cannot place, so it
  * receives nothing. Every subscriber therefore says which of the two it is.
  */
-function readsRun(sub: Subscriber, raw: Record<string, unknown>): boolean {
-  if (sub.filter.readAll) return true;
-  if (sub.filter.endUserId !== undefined) return raw.end_user_id === sub.filter.endUserId;
-  if (sub.filter.userId !== undefined) return raw.user_id === sub.filter.userId;
+function readsRun(reader: RunReader, raw: Record<string, unknown>): boolean {
+  if (reader.readAll) return true;
+  if (reader.endUserId !== undefined) return raw.end_user_id === reader.endUserId;
+  if (reader.userId !== undefined) return raw.user_id === reader.userId;
   return false;
+}
+
+/**
+ * {@link readsRun} for an organization stream, under the grant of the frame's OWN space alone:
+ * a space outside its table carries nothing, whatever the caller reads elsewhere.
+ */
+function orgStreamReadsRun(sub: OrgSubscriber, raw: Record<string, unknown>): boolean {
+  if (sub.orgId !== raw.org_id || typeof raw.space_id !== "string") return false;
+  const grant = sub.live?.runSpaces.get(raw.space_id);
+  return grant !== undefined && readsRun({ readAll: grant.readAll, userId: sub.userId }, raw);
+}
+
+/** A chat session is its owner's alone: a frame reaches that user, never a stream without one. */
+function ownsChatSession(userId: string | undefined, raw: Record<string, unknown>): boolean {
+  return userId !== undefined && userId === raw.user_id;
 }
 
 /** Convert snake_case keys from PG NOTIFY to camelCase for API consistency. */
@@ -189,8 +252,12 @@ function handleRunUpdate(payload: string): void {
       if (sub.filter.packageId && sub.filter.packageId !== raw.package_id) continue;
       // Run-read gate: the payload carries both actor columns
       // (packages/db/src/notify.ts), so ownership is an exact match.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_update", data: parsed.data });
+    }
+    for (const sub of orgSubscribers.values()) {
+      if (!sub.live?.channels.has("run_update") || !orgStreamReadsRun(sub, raw)) continue;
+      sub.live.send({ event: "run_update", data: parsed.data });
     }
   } catch (err) {
     logger.error("Failed to parse run_update payload", {
@@ -223,7 +290,7 @@ function handleRunLogInsert(payload: string): void {
       // `run_update` frame of the same run — one uniform rule across the three
       // run channels, rather than this one dropping every frame for want of an
       // actor in its payload.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_log", data: parsed.data });
     }
   } catch (err) {
@@ -260,7 +327,7 @@ function handleRunMetric(payload: string): void {
       // Run-read gate: the broadcaster reads the run's actor into the payload
       // (RunMetricNotifyPayload), so cost and token frames follow the same
       // ownership rule as the run itself.
-      if (!readsRun(sub, raw)) continue;
+      if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_metric", data: parsed.data });
     }
   } catch (err) {
@@ -335,8 +402,15 @@ function handleChatSessionUpdate(payload: string): void {
     for (const sub of subscribers.values()) {
       if (!accepts(sub, "chat_session_update")) continue;
       if (sub.filter.orgId !== raw.org_id) continue;
-      if (sub.filter.userId === undefined || sub.filter.userId !== raw.user_id) continue;
+      if (!ownsChatSession(sub.filter.userId, raw)) continue;
       sub.send({ event: "chat_session_update", data: parsed.data });
+    }
+    // An organization stream: the caller's own session, in its org, with `chat:read` somewhere there.
+    for (const sub of orgSubscribers.values()) {
+      const live = sub.live;
+      if (!live?.channels.has("chat_session_update") || !live.readsChat) continue;
+      if (sub.orgId !== raw.org_id || !ownsChatSession(sub.userId, raw)) continue;
+      live.send({ event: "chat_session_update", data: parsed.data });
     }
   } catch (err) {
     logger.error("Failed to parse chat_session_update payload", {
@@ -405,14 +479,27 @@ function handleRequestDone(payload: string): void {
   }
 }
 
+/**
+ * End the organization streams of `orgId` whose grants may have moved: those of `userIds`, or
+ * every one when `null`. Fail-closed: the client reconnects and the route reads the grants again.
+ */
+function closeOrgSubscribers(orgId: string, userIds: readonly string[] | null): void {
+  for (const sub of orgSubscribers.values()) {
+    if (sub.orgId !== orgId || (userIds !== null && !userIds.includes(sub.userId))) continue;
+    orgSubscribers.delete(sub.id);
+    sub.live?.close();
+  }
+}
+
 /** `membership_change` as the `notify_membership_change` trigger emits it. */
 const membershipChangeNotifySchema = z.object({
   user_id: z.string(),
   org_id: z.string(),
-  op: z.enum(["added", "removed"]),
+  op: z.enum(["added", "removed", "role_changed"]),
 });
 
-// `membership_change`: a user gained or lost an org. Applied to every change feed of that user,
+// `membership_change`: a user gained, lost or changed role in an org. Ends that user's
+// organization streams there. A gain or loss is also applied to every change feed of that user,
 // in commit order with the `resource_change` frames of later writes, so a frame following a
 // membership is judged against it. A feed still loading its memberships records the event, which
 // then wins over the read ({@link addLoadingChangeSubscriber}).
@@ -426,6 +513,8 @@ export function handleMembershipChange(payload: string): void {
       return;
     }
     const { user_id: userId, org_id: orgId, op } = parsed.data;
+    closeOrgSubscribers(orgId, [userId]);
+    if (op === "role_changed") return;
     for (const sub of changeSubscribers.values()) {
       if (sub.userId !== userId) continue;
       if (op === "added") sub.orgIds.add(orgId);
@@ -434,6 +523,29 @@ export function handleMembershipChange(payload: string): void {
     }
   } catch (err) {
     logger.error("Failed to parse membership_change payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** `authz_change` as the `notify_authz_change` trigger emits it: `null` names every member. */
+const authzChangeNotifySchema = z.object({
+  org_id: z.string(),
+  user_ids: z.array(z.string()).nullable(),
+});
+
+// `authz_change`: a committed statement may have moved grants in `org_id` (a space membership, a
+// space, a custom role, the personal-space default). Ends the organization streams it concerns.
+function handleAuthzChange(payload: string): void {
+  try {
+    const parsed = authzChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("authz_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    closeOrgSubscribers(parsed.data.org_id, parsed.data.user_ids);
+  } catch (err) {
+    logger.error("Failed to parse authz_change payload", { error: getErrorMessage(err) });
   }
 }
 
@@ -447,6 +559,7 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   resource_change: handleResourceChange,
   membership_change: handleMembershipChange,
   request_done: handleRequestDone,
+  authz_change: handleAuthzChange,
 };
 
 /** One installation: the in-flight (or settled) init, and the channels `listen` resolved for. */
@@ -536,10 +649,29 @@ export async function addLoadingChangeSubscriber(
   }
 }
 
-/** Unregister a subscriber of either kind (their ids never collide: each is a fresh UUID). */
+/**
+ * Register an organization stream BEFORE its grants are read, so an authorization change committed
+ * during the read unregisters it; {@link activateOrgSubscriber} then ends the stream at once.
+ */
+export function addPendingOrgSubscriber(sub: { id: string; orgId: string; userId: string }): void {
+  orgSubscribers.set(sub.id, { ...sub, live: null });
+}
+
+/** Hand a pending organization stream its grants and transport; `close` runs now if it was ended meanwhile. */
+export function activateOrgSubscriber(id: string, live: NonNullable<OrgSubscriber["live"]>): void {
+  const sub = orgSubscribers.get(id);
+  if (!sub) {
+    live.close();
+    return;
+  }
+  sub.live = live;
+}
+
+/** Unregister a subscriber of any kind (their ids never collide: each is a fresh UUID). */
 export function removeSubscriber(id: string): void {
   subscribers.delete(id);
   changeSubscribers.delete(id);
+  orgSubscribers.delete(id);
 }
 
 /**
@@ -551,5 +683,5 @@ export function removeSubscriber(id: string): void {
  * the whole test process shares this map.
  */
 export function activeSubscriberCount(): number {
-  return subscribers.size + changeSubscribers.size;
+  return subscribers.size + changeSubscribers.size + orgSubscribers.size;
 }

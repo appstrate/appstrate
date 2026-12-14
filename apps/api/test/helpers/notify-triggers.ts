@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { sql } from "drizzle-orm";
-import { MEMBERSHIP_TRIGGERS, resourceChangeTriggers } from "@appstrate/db/notify";
+import {
+  authzChangeTriggers,
+  MEMBERSHIP_TRIGGERS,
+  resourceChangeTriggers,
+} from "@appstrate/db/notify";
 import { db } from "./db.ts";
 
 /**
@@ -18,7 +22,7 @@ export async function dropNotifyTriggers(): Promise<void> {
   for (const name of MEMBERSHIP_TRIGGERS) {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${name} ON org_members`));
   }
-  for (const { name, table } of resourceChangeTriggers()) {
+  for (const { name, table } of [...resourceChangeTriggers(), ...authzChangeTriggers()]) {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${name} ON ${table}`));
   }
 }
