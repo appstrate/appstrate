@@ -3,7 +3,7 @@
 import { defaultMcpSpaceId } from "@appstrate/core/mcp-spaces";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { asRecord } from "@appstrate/core/safe-json";
-import { CONDITIONAL_PERSONAL_DEFAULTS } from "../../lib/operation-space.ts";
+import { PERSONAL_DEFAULTS, type PersonalPrecedence } from "../../lib/operation-space.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
@@ -80,15 +80,16 @@ export function effectiveOperationScope(
     : rule;
 }
 
-/** Whether a request-space call without a designated space goes to the caller's personal space. */
-function defaultsToPersonal(
+/** The precedence of the caller's personal space for a request-space call, when its default applies. */
+function personalPrecedence(
   rule: Extract<CatalogOperation["spaceScope"], { kind: "request" }>,
   body: unknown,
-): boolean {
-  if (rule.default === undefined) return false;
-  if (rule.default === "personal") return true;
-  const { field, applies } = CONDITIONAL_PERSONAL_DEFAULTS[rule.default];
-  return applies(asRecord(body)[field]);
+): PersonalPrecedence | undefined {
+  if (rule.default === undefined) return undefined;
+  const personal = PERSONAL_DEFAULTS[rule.default];
+  return !("field" in personal) || personal.applies(asRecord(body)[personal.field])
+    ? personal.precedence
+    : undefined;
 }
 
 /** An inline remote run composes an agent from the request, as on the inline-run route. */
@@ -96,7 +97,7 @@ export function isInlineRunSource(rule: CatalogOperation["spaceScope"] | undefin
   return (
     rule?.kind === "request" &&
     rule.default === "personal_for_inline_source" &&
-    defaultsToPersonal(rule, body)
+    personalPrecedence(rule, body) !== undefined
   );
 }
 
@@ -106,11 +107,21 @@ export function resolveCallSpace(
   policy: SpacePolicy,
 ): CallSpace {
   const explicit = args.space_id;
-  const destination = (personal = false) =>
-    explicit !== undefined
-      ? explicit
-      : defaultMcpSpaceId(policy.reachable, policy.originSpaceId, personal);
-  const direct = (personal = false): CallSpace => ({ kind: "space", id: destination(personal) });
+  const destination = (personal?: PersonalPrecedence) => {
+    if (explicit !== undefined) return explicit;
+    const designated = defaultMcpSpaceId(
+      policy.reachable,
+      policy.originSpaceId,
+      personal === "first",
+    );
+    return designated === undefined && personal === "fallback"
+      ? defaultMcpSpaceId(policy.reachable, undefined, true)
+      : designated;
+  };
+  const direct = (personal?: PersonalPrecedence): CallSpace => ({
+    kind: "space",
+    id: destination(personal),
+  });
   const target = (id: unknown, optional = false): CallSpace => {
     if (id === undefined) return optional ? { kind: "none" } : direct();
     return {
@@ -133,9 +144,9 @@ export function resolveCallSpace(
       return id === undefined ? { kind: "none" } : { kind: "space", id };
     }
     case "personal":
-      return direct(true);
+      return direct("first");
     case "run":
-      return direct(args.kind === "inline");
+      return direct(args.kind === "inline" ? "first" : undefined);
     case "read": {
       const skill = typeof args.uri === "string" ? parseSkillUri(args.uri) : null;
       if (skill) return target(skill.spaceId);
@@ -179,7 +190,7 @@ export function resolveCallSpace(
       return { kind: "none" };
     case "request":
       if (rule.parameter && body[rule.parameter] !== undefined) return target(body[rule.parameter]);
-      return direct(defaultsToPersonal(rule, body));
+      return direct(personalPrecedence(rule, body));
     case "aggregate":
       if (policy.bounded) return direct();
       // An explicitly named caller space still gates the tool there. Unconfined REST reads

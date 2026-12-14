@@ -13,7 +13,12 @@ const scopeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("request"),
     parameter: z.string().min(1).optional(),
     default: z
-      .enum(["personal", "personal_for_inline_source", "personal_for_new_connection"])
+      .enum([
+        "personal",
+        "personal_for_inline_source",
+        "personal_fallback",
+        "personal_fallback_for_new_connection",
+      ])
       .optional(),
   }),
   z.strictObject({ kind: z.literal("aggregate"), permission: z.string().min(1).optional() }),
@@ -79,24 +84,32 @@ type RequestSpaceDefault = NonNullable<
   Extract<OperationSpaceScope, { kind: "request" }>["default"]
 >;
 
+/** Whether the personal space wins over a designated space, or applies only without one. */
+export type PersonalPrecedence = "first" | "fallback";
+
 /**
- * A request-space default that holds for some bodies only: the top-level body field it reads,
- * and whether that value sends the call to the caller's personal space.
+ * Each request-space default: its precedence over the space the context designates (the single
+ * reachable space always wins) and, for one that holds for some bodies only, the top-level body
+ * field it reads and whether that value applies it.
  */
-export const CONDITIONAL_PERSONAL_DEFAULTS = {
+export const PERSONAL_DEFAULTS = {
+  personal: { precedence: "first" },
   // An inline source composes an agent, as on the inline-run route.
   personal_for_inline_source: {
+    precedence: "first",
     field: "source",
     applies: (value: unknown) => asRecord(value).kind === "inline",
   },
+  personal_fallback: { precedence: "fallback" },
   // A reconnect renews an existing row, found only from a space it serves: the caller names it.
-  personal_for_new_connection: {
+  personal_fallback_for_new_connection: {
+    precedence: "fallback",
     field: "connection_id",
     applies: (value: unknown) => value === undefined,
   },
 } as const satisfies Record<
-  Exclude<RequestSpaceDefault, "personal">,
-  { field: string; applies: (value: unknown) => boolean }
+  RequestSpaceDefault,
+  { precedence: PersonalPrecedence; field?: string; applies?: (value: unknown) => boolean }
 >;
 
 /** Scope enforced by mounted middleware or by the terminal handler's row check. */
@@ -265,11 +278,14 @@ export function operationSpaceScope(
     );
   }
   validateSpaceFields(operationId, path, scope, request);
-  if (scope.kind === "request" && scope.default && scope.default !== "personal") {
-    const { field } = CONDITIONAL_PERSONAL_DEFAULTS[scope.default];
-    if (!documentedBodyFields(request.spec, request.operation)?.has(field)) {
+  if (scope.kind === "request" && scope.default) {
+    const personal = PERSONAL_DEFAULTS[scope.default];
+    if (
+      "field" in personal &&
+      !documentedBodyFields(request.spec, request.operation)?.has(personal.field)
+    ) {
       throw new Error(
-        `${operationId}: default ${scope.default} reads body field ${field}, absent from the documented body of ${path}`,
+        `${operationId}: default ${scope.default} reads body field ${personal.field}, absent from the documented body of ${path}`,
       );
     }
   }

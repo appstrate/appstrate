@@ -221,7 +221,7 @@ describe("getCatalog — the route join", () => {
     ).toThrow("team");
   });
 
-  it("declares the conditional personal defaults and requires the body field each reads", () => {
+  it("declares the personal defaults and requires the body field a conditional one reads", () => {
     for (const id of [
       "initiateIntegrationConnect",
       "initiateIntegrationOAuth",
@@ -229,9 +229,13 @@ describe("getCatalog — the route join", () => {
     ]) {
       expect(op(id).spaceScope).toEqual({
         kind: "request",
-        default: "personal_for_new_connection",
+        default: "personal_fallback_for_new_connection",
       });
     }
+    expect(op("getIntegration").spaceScope).toEqual({
+      kind: "request",
+      default: "personal_fallback",
+    });
     expect(op("createRemoteRun").spaceScope).toMatchObject({
       default: "personal_for_inline_source",
     });
@@ -240,7 +244,7 @@ describe("getCatalog — the route join", () => {
         "testDefault",
         "/api/new-module/items",
         undefined,
-        { kind: "request", default: "personal_for_new_connection" },
+        { kind: "request", default: "personal_fallback_for_new_connection" },
         new Set(),
         {
           spec: {},

@@ -9318,7 +9318,7 @@
         "operationId": "getIntegration",
         "x-appstrate-space": {
           "kind": "request",
-          "default": "personal"
+          "default": "personal_fallback"
         },
         "tags": ["Integrations"],
         "summary": "Get integration detail + per-auth status",
@@ -10980,7 +10980,7 @@
         "operationId": "importIntegrationConnection",
         "x-appstrate-space": {
           "kind": "request",
-          "default": "personal_for_new_connection"
+          "default": "personal_fallback_for_new_connection"
         },
         "tags": ["Integrations"],
         "summary": "Import a connection by submitting credentials directly (programmatic)",
@@ -11342,7 +11342,7 @@
         "operationId": "initiateIntegrationOAuth",
         "x-appstrate-space": {
           "kind": "request",
-          "default": "personal_for_new_connection"
+          "default": "personal_fallback_for_new_connection"
         },
         "tags": ["Integrations"],
         "summary": "Headless OAuth2 PKCE start — returns an authorize URL (programmatic)",
@@ -11494,7 +11494,7 @@
         "operationId": "initiateIntegrationConnect",
         "x-appstrate-space": {
           "kind": "request",
-          "default": "personal_for_new_connection"
+          "default": "personal_fallback_for_new_connection"
         },
         "tags": ["Integrations"],
         "summary": "Mint a hosted Connect portal session (interactive, auth-type-agnostic)",

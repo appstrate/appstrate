@@ -31,6 +31,8 @@ import {
 } from "../../../../../test/helpers/seed.ts";
 import { localIntegrationManifest } from "../../../../../test/helpers/integration-manifests.ts";
 import { readConnectToken } from "../../../../services/connect/connect-session.ts";
+// The chat module's own instance: its loopback strategy is the one the test app registered.
+import { mintMcpLoopbackToken } from "../../../../../../../packages/module-chat/src/loopback-auth.ts";
 import { MCP_ACCEPT, mcpRpc, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { drainAudits } from "../../../../services/audit.ts";
@@ -56,6 +58,7 @@ describe("mcp org-wide connection", () => {
   let lecture: { id: string };
   let foreign: { id: string };
   let callerId: string;
+  let callerUser: { id: string; email: string; name: string };
   let orgSlug: string;
   let orgName: string;
 
@@ -64,6 +67,7 @@ describe("mcp org-wide connection", () => {
     const owner = await createTestContext();
     const caller = await memberContext(owner, "member", "operator");
     callerId = caller.user.id;
+    callerUser = caller.user;
     orgSlug = owner.org.slug;
     orgName = owner.org.name;
     defaultSpaceId = owner.defaultSpaceId;
@@ -199,7 +203,7 @@ describe("mcp org-wide connection", () => {
     const instructions = envelope.result?.instructions as string;
     expect(instructions).toContain("your personal space (the one marked `your personal space`)");
     expect(instructions).toContain(
-      "a new connection on request (`initiateIntegrationConnect` without `connection_id`, and `getIntegration` for its auth key)",
+      "for a new connection (`initiateIntegrationConnect` without `connection_id`, and `getIntegration` for its auth key), omit it too: the server uses your personal space",
     );
     expect(instructions).toContain("personal_space_takes_no_keys");
     // A team space already chosen (named, or designated by the context) is used; team spaces
@@ -292,7 +296,8 @@ describe("mcp org-wide connection", () => {
     expect(payload(registry).data.code).toBe("missing_argument");
   });
 
-  it("reads the integration and opens a new connection from the personal space by default; a reconnect still asks", async () => {
+  /** The caller's personal space, and an api_key integration homed and active there. */
+  async function personalIntegration() {
     const orgId = headers["X-Org-Id"]!;
     const personal = await seedSpace({
       orgId,
@@ -312,6 +317,11 @@ describe("mcp org-wide connection", () => {
       }),
     });
     await seedSpacePackage(personal.id, packageId);
+    return { personal, packageId };
+  }
+
+  it("reads the integration and opens a new connection from the personal space when no space is designated; a reconnect still asks", async () => {
+    const { personal, packageId } = await personalIntegration();
     // The auth key comes from the one integration, read from the personal space; the list asks.
     const detail = payload(
       await call("invoke_operation", {
@@ -367,6 +377,77 @@ describe("mcp org-wide connection", () => {
       expect(reconnect.data.accepted).toContain(personal.id);
       expect(reconnect.data.accepted).toContain(gestion.id);
     }
+  });
+
+  it("keeps a new connection in the space the chat was opened in, a new package going personal", async () => {
+    const { personal, packageId } = await personalIntegration();
+    await seedSpacePackage(gestion.id, packageId);
+    const orgId = headers["X-Org-Id"]!;
+    const token = mintMcpLoopbackToken({
+      userId: callerUser.id,
+      email: callerUser.email,
+      name: callerUser.name,
+      orgId,
+      orgRole: "member",
+      permissions: [
+        "mcp:read",
+        "mcp:invoke",
+        "chat:write",
+        "agents:read",
+        "agents:write",
+        "integrations:read",
+        "integrations:connect",
+      ],
+      spaceIds: [personal.id, defaultSpaceId, gestion.id, lecture.id],
+      originSpaceId: gestion.id,
+      restricted: false,
+    });
+    const chat = { Authorization: `Bearer ${token}`, "X-Org-Id": orgId };
+
+    const detail = payload(
+      await call(
+        "invoke_operation",
+        { operation_id: "getIntegration", path_params: { packageId } },
+        chat,
+      ),
+    );
+    expect(detail.data).toMatchObject({ status: 200, space: { id: gestion.id } });
+    const session = payload(
+      await call(
+        "invoke_operation",
+        {
+          operation_id: "initiateIntegrationConnect",
+          path_params: { packageId, authKey: "api" },
+        },
+        chat,
+      ),
+    );
+    expect(session.data).toMatchObject({ status: 200, space: { id: gestion.id } });
+    const connectUrl = new URL((session.data.body as { connect_url: string }).connect_url);
+    expect(readConnectToken(connectUrl.searchParams.get("token")!)?.space_id).toBe(gestion.id);
+
+    const id = `@${orgSlug}/chat-agent`;
+    const created = payload(
+      await call(
+        "invoke_operation",
+        {
+          operation_id: "createAgent",
+          body: {
+            manifest: {
+              name: id,
+              type: "agent",
+              version: "0.1.0",
+              schema_version: "0.1",
+              display_name: "Chat agent",
+              description: "Test agent",
+            },
+            content: "Summarize the request.",
+          },
+        },
+        chat,
+      ),
+    );
+    expect(created.data).toMatchObject({ status: 201, space: { id: personal.id } });
   });
 
   it("declares space_id on the tools that act in a space, and only those", async () => {

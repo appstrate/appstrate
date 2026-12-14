@@ -503,31 +503,31 @@ describe("MCP server instructions — org-wide space choice", () => {
     expect(text).toContain("your reply names it");
   });
 
-  it("sends a new connection on request to the personal space only for a caller who may open one", () => {
-    const step3 = (spaces: Parameters<typeof orgWideInstructionsFor>[0]) => {
+  it("opens a new connection from the personal space only without a designated one, for a caller who may", () => {
+    const step = (spaces: Parameters<typeof orgWideInstructionsFor>[0], n: 3 | 4) => {
       const text = spaceContext(orgWideInstructionsFor(spaces));
-      return text.slice(text.indexOf("  3. "), text.indexOf("  4. "));
+      return text.slice(text.indexOf(`  ${n}. `), text.indexOf(`  ${n + 1}. `));
     };
-    const entry =
-      "a new connection on request (`initiateIntegrationConnect` without `connection_id`";
-    expect(step3([mine, team])).not.toContain(entry);
+    const entry = "for a new connection (`initiateIntegrationConnect` without `connection_id`";
+    const fallback = "omit it too: the server uses your personal space";
+    expect(step([mine, team], 4)).not.toContain(entry);
     const connector = orgSpace("spc_team", "Team", "builder", false, [
       ...AUTHOR,
       "integrations:connect",
     ]);
-    expect(step3([mine, connector])).toContain(`${entry})`);
+    expect(step([mine, connector], 4)).toContain(`${entry}), ${fallback}`);
     const reader = orgSpace("spc_team", "Team", "builder", false, [
       ...AUTHOR,
       "integrations:connect",
       "integrations:read",
     ]);
-    const named = step3([mine, reader]);
-    expect(named).toContain(`${entry}, and \`getIntegration\` for its auth key)`);
-    // The same no-fallback rule as for the other personal acts.
-    expect(named).toContain("never a reason to start in another space");
-    // The other steps do not restate it.
-    const text = spaceContext(orgWideInstructionsFor([mine, reader]));
-    expect(text.replace(named, "")).not.toContain("initiateIntegrationConnect");
+    const rule4 = step([mine, reader], 4);
+    expect(rule4).toContain(`${entry}, and \`getIntegration\` for its auth key), ${fallback}`);
+    expect(rule4).toContain("never retried in another space");
+    // Not a personal-first act: a designated space keeps it.
+    expect(step([mine, reader], 3)).not.toContain("initiateIntegrationConnect");
+    // Without a personal space there is nothing to fall back to: the server asks.
+    expect(spaceContext(orgWideInstructionsFor([reader]))).not.toContain(entry);
   });
 
   it("names the personal space first even where the role is capped: the refusal there is what the model relays", () => {
