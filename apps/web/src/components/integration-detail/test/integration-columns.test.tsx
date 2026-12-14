@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A connection's expiry is a date in the interface's language, not the runtime's. */
+/** The connection table's merged columns: account, status, activity. */
 
 import { afterAll, describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { render } from "../../../test/render.tsx";
+import { formatDateField } from "../../../lib/format-date.ts";
 import type { IntegrationManifestView } from "../../../hooks/use-integrations.ts";
 import type { ConnectionRow } from "../../../lib/connection-rows.ts";
 import type { ClientRow } from "../../../lib/integration-clients.ts";
@@ -40,58 +42,110 @@ function cellOf(id: string): DataColumn<ConnectionRow>["cell"] {
   return columns.find((column) => column.id === id)!.cell;
 }
 
-const CONNECTION = { expiresAt: "2026-03-04T12:00:00Z" } as ConnectionRow;
+const html = (id: string, connection: Partial<ConnectionRow>) =>
+  renderToStaticMarkup(<>{cellOf(id)(connection as ConnectionRow)}</>);
 
-describe("the connection expiry column", () => {
-  it("writes the date the French way in French", async () => {
+// The account cell owns a rename mutation: it needs the providers `render` wraps around it.
+const accountHtml = (connection: Partial<ConnectionRow>) =>
+  render(<>{cellOf("account")(connection as ConnectionRow)}</>, { queryClient: new QueryClient() });
+
+const CREATED = "2020-01-02T10:00:00Z";
+const RECONNECTED = "2020-06-02T10:00:00Z";
+const BASE = {
+  id: "conn_1",
+  label: "work",
+  scopes_granted: [],
+  variables: null,
+  owner_name: "Alice",
+};
+
+describe("the connection account column's subtitle", () => {
+  it("joins the method and the owner, and no scopes when none are granted", async () => {
     await i18n.changeLanguage("fr");
-    expect(renderToStaticMarkup(<>{cellOf("expires")(CONNECTION)}</>)).toContain("04/03/2026");
+    const out = accountHtml(BASE);
+    expect(out).toContain("OAuth · Alice");
+    expect(out).toContain('title="OAuth · Alice"');
+  });
+
+  it("names the owner unknown when the owner row is gone", async () => {
+    await i18n.changeLanguage("fr");
+    expect(accountHtml({ ...BASE, owner_name: null })).toContain("OAuth · Inconnu");
+  });
+
+  it("adds the granted scopes, the raw ones in the full title", async () => {
+    await i18n.changeLanguage("fr");
+    const out = accountHtml({ ...BASE, scopes_granted: ["drive.read", "drive.write"] });
+    expect(out).toContain('title="OAuth · Alice · drive.read drive.write"');
+    expect(out).toContain('title="drive.read drive.write"');
+  });
+});
+
+describe("the connection status column's expiry line", () => {
+  it("says when the credential expires, the French way, the exact time on hover", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("status", { expiresAt: "2026-03-04T12:00:00Z" });
+    expect(out).toContain("Expire le 04/03/2026");
+    expect(out).toContain('title="04/03/2026');
   });
 
   it("CONTROL: and the American way in English", async () => {
     await i18n.changeLanguage("en");
-    expect(renderToStaticMarkup(<>{cellOf("expires")(CONNECTION)}</>)).toContain("03/04/2026");
+    expect(html("status", { expiresAt: "2026-03-04T12:00:00Z" })).toContain("Expires 03/04/2026");
+  });
+
+  it("draws no expiry line for a credential that does not expire", async () => {
+    await i18n.changeLanguage("fr");
+    expect(html("status", { expiresAt: null })).not.toContain("Expire");
   });
 });
 
-const html = (id: string, connection: Partial<ConnectionRow>) =>
-  renderToStaticMarkup(<>{cellOf(id)(connection as ConnectionRow)}</>);
-
-describe("the connection dates columns", () => {
-  const CREATED = "2020-01-02T10:00:00Z";
-  const RECONNECTED = "2020-06-02T10:00:00Z";
-
-  it("reads the creation when never reconnected", async () => {
+describe("the connection activity column", () => {
+  it("reads the last use relative, the exact time on hover", async () => {
     await i18n.changeLanguage("fr");
-    const out = html("connected", { createdAt: CREATED, reconnected_at: null });
-    expect(out).toContain(`dateTime="${CREATED}"`);
-    expect(out).toContain("Connectée le");
-  });
-
-  it("reads the reconnect over the creation", async () => {
-    await i18n.changeLanguage("fr");
-    const out = html("connected", { createdAt: CREATED, reconnected_at: RECONNECTED });
+    const out = html("activity", {
+      createdAt: CREATED,
+      reconnected_at: null,
+      lastUsedAt: RECONNECTED,
+    });
+    expect(out).toContain("Utilisée ");
     expect(out).toContain(`dateTime="${RECONNECTED}"`);
-    expect(out).toContain("Reconnectée le");
-  });
-
-  it("reads the last use relative", async () => {
-    await i18n.changeLanguage("fr");
-    expect(html("lastUsed", { lastUsedAt: RECONNECTED })).toContain(`dateTime="${RECONNECTED}"`);
+    expect(out).toContain(`title="${formatDateField(RECONNECTED, "datetime")}"`);
   });
 
   it("says « Aucun appel » for null, the full « Aucun appel enregistré » on hover", async () => {
     await i18n.changeLanguage("fr");
-    const out = html("lastUsed", { lastUsedAt: null });
+    const out = html("activity", { createdAt: CREATED, reconnected_at: null, lastUsedAt: null });
     expect(out).toContain(">Aucun appel<");
     expect(out).toContain('title="Aucun appel enregistré"');
   });
 
-  it("leaves the cell empty when the key is absent", async () => {
+  it("leaves the last use a dash when the key is absent", async () => {
     await i18n.changeLanguage("fr");
-    const out = html("lastUsed", {});
+    const out = html("activity", { createdAt: CREATED, reconnected_at: null });
     expect(out).toContain("—");
     expect(out).not.toContain("Aucun appel");
+  });
+
+  it("reads « Connectée » with the creation when never reconnected", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("activity", { createdAt: CREATED, reconnected_at: null, lastUsedAt: null });
+    expect(out).toContain("Connectée ");
+    expect(out).not.toContain("Reconnectée");
+    expect(out).toContain(`dateTime="${CREATED}"`);
+    expect(out).toContain("Connectée le ");
+  });
+
+  it("reads « Reconnectée » with the reconnect over the creation", async () => {
+    await i18n.changeLanguage("fr");
+    const out = html("activity", {
+      createdAt: CREATED,
+      reconnected_at: RECONNECTED,
+      lastUsedAt: null,
+    });
+    expect(out).toContain("Reconnectée ");
+    expect(out).toContain(`dateTime="${RECONNECTED}"`);
+    expect(out).not.toContain(`dateTime="${CREATED}"`);
+    expect(out).toContain("Reconnectée le ");
   });
 });
 

@@ -468,7 +468,7 @@ export function IntegrationDetailPage() {
         {/* The working space's list, or in « Tous les espaces » one list spanning every space the
             integration is active in where the reader reads it; active nowhere, the hint. */}
         {spanning && (pkgLoading || across.isLoading) ? (
-          <ListTabSkeleton sectionHeader />
+          <ListTabSkeleton sectionHeader twoLine />
         ) : across.error ? (
           <ErrorState error={across.error} />
         ) : connectionSources.length === 0 ? (

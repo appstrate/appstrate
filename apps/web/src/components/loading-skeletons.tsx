@@ -220,10 +220,16 @@ function useOpenTab(): string {
 }
 
 /** {@link ListTabBlocks} on its own, while a tab's rows load inside the page. */
-export function ListTabSkeleton({ sectionHeader = false }: { sectionHeader?: boolean }) {
+export function ListTabSkeleton({
+  sectionHeader = false,
+  twoLine = false,
+}: {
+  sectionHeader?: boolean;
+  twoLine?: boolean;
+}) {
   return (
     <Waiting>
-      <ListTabBlocks sectionHeader={sectionHeader} />
+      <ListTabBlocks sectionHeader={sectionHeader} twoLine={twoLine} />
     </Waiting>
   );
 }
@@ -232,7 +238,10 @@ export function ListTabSkeleton({ sectionHeader = false }: { sectionHeader?: boo
 function ListTabBlocks({
   footerLine = false,
   sectionHeader = false,
+  twoLine = false,
 }: {
+  /** Rows of two lines (an integration's connections: account over its method, owner and scopes). */
+  twoLine?: boolean;
   /** The one line under the table: an integration's default account (`DefaultConnectionLine`). */
   footerLine?: boolean;
   /** The list's own header, title and add action (an integration's connections). */
@@ -247,7 +256,7 @@ function ListTabBlocks({
         </div>
       )}
       <ToolbarBlocks columns />
-      <TableBlocks framed />
+      <TableBlocks framed twoLine={twoLine} />
       {footerLine && <SkeletonLine className="mt-4 w-72 text-sm" />}
     </>
   );
@@ -395,6 +404,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
           <ListTabBlocks
             footerLine={type === "integration" && tab === "connections" && !spanning}
             sectionHeader={type === "integration" && tab === "connections"}
+            twoLine={type === "integration" && tab === "connections"}
           />
         ) : type === "agent" ? (
           <AgentOverviewSkeleton />
