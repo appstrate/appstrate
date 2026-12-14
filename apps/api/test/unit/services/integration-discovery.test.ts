@@ -16,6 +16,7 @@ import {
   MODERN_PROTOCOL_VERSION,
   type McpHandler,
 } from "@appstrate/mcp-transport/testing";
+import { isConnectionOptional, type IntegrationManifest } from "@appstrate/core/integration";
 import { ApiError } from "../../../src/lib/errors.ts";
 import {
   discoverRemoteIntegration,
@@ -971,13 +972,17 @@ describe("discoverRemoteIntegration", () => {
           },
           _meta: {
             "dev.appstrate/oauth": { scope_separator: " " },
-            "dev.appstrate/auth": { required: true },
+            // The server answered openly: the auth is not required...
+            "dev.appstrate/auth": { required: false },
           },
         },
       });
+      // ...and connecting is optional: nothing in reach, the server is called without one.
+      expect(proposal.manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
+      expect(isConnectionOptional(proposal.manifest as IntegrationManifest)).toBe(true);
       expect(proposal.provenance["/auths/oauth"]).toBe("detected");
       expect(proposal.provenance["/source/remote/transport"]).toBe("detected");
-      // The server answered openly: the auth stands on its metadata alone, and says so.
+      // The auth stands on its metadata alone, and says so.
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_from_metadata"]);
       // The path-suffixed location is read first, and suffices.
       expect(wellKnownRequests(seen)).toEqual([

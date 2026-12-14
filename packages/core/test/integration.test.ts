@@ -45,6 +45,10 @@ import {
   acquiresByConnectLogin,
   isUnauthenticatedIntegration,
   findConnectionlessVariables,
+  findInvalidOptionalConnection,
+  isConnectionOptional,
+  connectionScopedToolNames,
+  CONNECTION_META_KEY,
   getLocalServer,
   getLocalServerTools,
   getLocalServerEnv,
@@ -3142,6 +3146,78 @@ describe("unauthenticated integrations (AFPS §7.2)", () => {
       { path: ["variables"], message: expect.stringContaining("cannot declare variables") },
     ]);
     expect(findConnectionlessVariables(unauthenticated)).toEqual([]);
+  });
+});
+
+describe('optional connection (_meta["dev.appstrate/connection"])', () => {
+  const optional = { [CONNECTION_META_KEY]: { optional: true } };
+  const { auths: _auths, ...noAuths } = baseManifest({ _meta: optional });
+
+  it("is optional only for a remote source declaring auths", () => {
+    expect(isConnectionOptional(parse(baseManifest({ _meta: optional })))).toBe(true);
+    // Read leniently: a flag that cannot apply is ignored, never an error.
+    expect(isConnectionOptional(parse(noAuths))).toBe(false);
+    expect(
+      isConnectionOptional(parse(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))),
+    ).toBe(false);
+    expect(isConnectionOptional(parse(baseManifest()))).toBe(false);
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: false } } })),
+      ),
+    ).toBe(false);
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: "yes" } } })),
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses on the write path a flag that cannot take effect, or is malformed", () => {
+    const at = (manifest: unknown) =>
+      findInvalidOptionalConnection(manifest).map((issue) => issue.path.join("."));
+    expect(at(baseManifest({ _meta: optional }))).toEqual([]);
+    expect(at(baseManifest())).toEqual([]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: false } } }))).toEqual([]);
+    expect(at(noAuths)).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    expect(at(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+    expect(at(baseManifest({ _meta: optional, source: { kind: "none" } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+    // Without a connection, no variable renders the URL.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://{$variable.tenant}.example.test/mcp", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: "yes" } } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}.optional`,
+    ]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: "yes" } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+  });
+
+  it("names the tools that require a scope on some auth: they take a connection", () => {
+    const manifest = parse(
+      baseManifest({
+        tools_policy: {
+          read: {},
+          list: { required_scopes: { oauth: [] } },
+          write: { required_scopes: { oauth: ["repo"] } },
+        },
+      }),
+    );
+    expect([...connectionScopedToolNames(manifest)]).toEqual(["write"]);
+    expect(connectionScopedToolNames(parse(baseManifest())).size).toBe(0);
   });
 });
 

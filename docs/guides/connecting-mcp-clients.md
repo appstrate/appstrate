@@ -641,7 +641,12 @@ role. Runs keep their connections there:
   flagged for its owner to reconnect), the server asking for a credential of
   an integration that declares no authentication
   `upstream_authentication_required` (`upstream_status`: declare the
-  authentication its provider documents on the integration), any other server
+  authentication its provider documents on the integration), the server asking
+  for a credential of an integration whose connection is optional, called
+  without one because you have none in reach, `upstream_connection_required`
+  (`upstream_status`; also answered, with nothing sent, for a tool that
+  requires OAuth scopes: connect an account on the integration, through
+  `errors[0].connect_url` when present), any other server
   fault `bad_gateway`. Of
   the server's descriptor, only its display name is relayed: `title`, else
   `annotations.title`, with hidden Unicode and control characters stripped and

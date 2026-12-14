@@ -89,7 +89,14 @@ export const API_META_KEY = "dev.appstrate/api";
 export const OAUTH_META_KEY = "dev.appstrate/oauth";
 export const AUTH_META_KEY = "dev.appstrate/auth";
 export const CONNECT_META_KEY = "dev.appstrate/connect";
+/**
+ * Integration-level `_meta` key: `{ optional: true }` makes connecting optional. The integration
+ * declares auths, and a caller with nothing in reach reaches its server without a credential
+ * ({@link isConnectionOptional}); connecting stays available.
+ */
+export const CONNECTION_META_KEY = "dev.appstrate/connection";
 const authMetaSchema = z.object({ required: z.boolean().optional() });
+const connectionMetaSchema = z.object({ optional: z.boolean().optional() });
 const oauthMetaSchema = z.object({
   scope_separator: z.string().optional(),
   refresh_token_issuance: z.string().optional(),
@@ -1170,6 +1177,87 @@ export function isUnauthenticatedIntegration(
 }
 
 /**
+ * A remote integration whose connection is optional ({@link CONNECTION_META_KEY}): it declares
+ * auths, and a caller with nothing in reach calls its server without a credential. Which
+ * outcome counts as "nothing in reach" is the connection resolver's rule, not this predicate's.
+ */
+export function isConnectionOptional(
+  manifest: Pick<IntegrationManifest, "auths" | "source">,
+): boolean {
+  return (
+    manifest.source?.kind === "remote" &&
+    !isUnauthenticatedIntegration(manifest) &&
+    connectionMetaSchema.safeParse(metaValue(manifest, CONNECTION_META_KEY)).data?.optional === true
+  );
+}
+
+/**
+ * WRITE-path refusal of a malformed {@link CONNECTION_META_KEY}, or of one that cannot take
+ * effect: an optional connection needs a `remote` source, at least one auth, and a server URL
+ * that renders without a connection's variables.
+ */
+export function findInvalidOptionalConnection(
+  manifest: unknown,
+): { path: IssuePath; message: string }[] {
+  const value = metaValue(manifest, CONNECTION_META_KEY);
+  if (value === undefined) return [];
+  const path: IssuePath = ["_meta", CONNECTION_META_KEY];
+  const parsed = connectionMetaSchema.safeParse(value);
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) => ({
+      path: [...path, ...issue.path.map(String)],
+      message: issue.message,
+    }));
+  }
+  if (parsed.data.optional !== true) return [];
+  const m = manifest as {
+    auths?: unknown;
+    source?: { kind?: unknown; remote?: { url?: unknown } };
+  };
+  if (m.source?.kind !== "remote") {
+    return [
+      { path, message: `_meta["${CONNECTION_META_KEY}"].optional requires source.kind "remote"` },
+    ];
+  }
+  if (m.auths === undefined) {
+    return [
+      {
+        path,
+        message: `_meta["${CONNECTION_META_KEY}"].optional requires at least one auth: an integration without auths binds no connection`,
+      },
+    ];
+  }
+  const url = m.source.remote?.url;
+  if (typeof url === "string" && variableRefs(url).length > 0) {
+    return [
+      {
+        path,
+        message: `_meta["${CONNECTION_META_KEY}"].optional requires a source.remote.url without variables: without a connection it does not render`,
+      },
+    ];
+  }
+  return [];
+}
+
+/**
+ * The tools a call without a credential never reaches: those whose `tools_policy` entry requires
+ * a scope on some auth. They take a connection.
+ */
+export function connectionScopedToolNames(
+  manifest: Pick<IntegrationManifest, "tools_policy">,
+): Set<string> {
+  return new Set(
+    Object.entries(manifest.tools_policy ?? {})
+      .filter(([, policy]) =>
+        Object.values((policy as IntegrationToolPolicy | undefined)?.required_scopes ?? {}).some(
+          (scopes) => scopes.length > 0,
+        ),
+      )
+      .map(([name]) => name),
+  );
+}
+
+/**
  * An unauthenticated integration's `variables` (AFPS §7.2, §7.12): their values live on a
  * connection, which this platform creates only on an auth method. A WRITE-path refusal.
  */
@@ -2213,4 +2301,10 @@ export interface ConnectionResolutionResult {
   resolved: ResolvedConnectionMap;
   errors: ConnectionResolutionError[];
   warnings: ConnectionResolutionWarning[];
+  /**
+   * The integrations served without a credential: their connection is optional
+   * ({@link isConnectionOptional}) and nothing is in reach. Absent from `resolved`, each is its
+   * `not_connected` item, the connect that would give it one.
+   */
+  connectionless: ConnectionResolutionError[];
 }

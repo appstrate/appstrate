@@ -590,7 +590,8 @@ const PROXY_CLOSED = "`credential_proxy_closed` — the space's `credential_prox
 /**
  * A remote MCP server failing an operation: the `refusal` of an `unlisted` entry and the 422 and
  * 502 of `tools/call`, with the members of `upstream_credential_rejected`,
- * `upstream_authentication_required`, `upstream_invalid_params` and `upstream_mcp_error`.
+ * `upstream_authentication_required`, `upstream_connection_required`, `upstream_invalid_params`
+ * and `upstream_mcp_error`.
  */
 const upstreamMcpProblemSchema = {
   allOf: [
@@ -602,8 +603,8 @@ const upstreamMcpProblemSchema = {
           type: "integer",
           enum: [401, 403],
           description:
-            "`upstream_credential_rejected` and `upstream_authentication_required`: the " +
-            "server's HTTP status.",
+            "`upstream_credential_rejected`, `upstream_authentication_required` and " +
+            "`upstream_connection_required` (502): the server's HTTP status.",
         },
         required_scopes: {
           type: "array",
@@ -864,7 +865,8 @@ export const credentialProxyPaths = {
         "whose server the proxy refused to list (connection selection, permission, " +
         "`authorized_uris`, the egress guard, an unrenderable URL) or whose server refused the connection's " +
         "credential (`upstream_credential_rejected`) or, declaring no auths, asked for one " +
-        "(`upstream_authentication_required`), each with that refusal; resolving a `name` " +
+        "(`upstream_authentication_required`), or, its connection optional and called without " +
+        "one, asked for one (`upstream_connection_required`), each with that refusal; resolving a `name` " +
         "only the unread catalog could map (under `allow_undeclared_tools`, neither a declared " +
         "tool's nor an upstream name exposed as itself, which one ending in `_` and 8 hex digits " +
         "never is) adds the integration with `503 tool_catalog_unavailable`: the catalog could " +
@@ -1124,7 +1126,14 @@ export const credentialProxyPaths = {
         "before each exchange), the call is journaled with no connection, a `connection_id` is refused " +
         "(`credential_not_found`) before any exchange, and the server's 401 or 403 is a " +
         "`502 upstream_authentication_required` (it declares no authentication) that flags " +
-        "nothing. " +
+        "nothing. An integration whose connection is optional " +
+        '(`_meta["dev.appstrate/connection"].optional`) is called the same way, with no ' +
+        "connection, when the caller has nothing in reach (`proxy_connection.status` " +
+        "`optional`); any other selection outcome answers as it does for any integration. Its " +
+        "server's 401 or 403 is then a `502 upstream_connection_required` that flags nothing, " +
+        "and a tool whose `tools_policy` entry requires scopes is refused before any exchange " +
+        "(`409 upstream_connection_required`): both carry the `not_connected` item, with a " +
+        "`connect_url` under `X-Appstrate-Connect-Offers: 1`. " +
         "Requires `credential-proxy:call-own` or `credential-proxy:call`. A space whose " +
         "`credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
         "unauthenticated integrations included.",
@@ -1247,7 +1256,11 @@ export const credentialProxyPaths = {
             "`owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and " +
             "`integrations:connect`, an item a connect flow clears carries a `connect_url` (a " +
             "reconnection of the caller's own connection; never `insufficient_scopes`, whose " +
-            "`remedy` says what to do).",
+            "`remedy` says what to do). `upstream_connection_required` — the integration's " +
+            "connection is optional, the caller has none in reach, and the tool's " +
+            "`tools_policy` entry requires scopes, which a call without a credential cannot " +
+            "carry: nothing was sent (`errors[0]` is the `not_connected` item, with a " +
+            "`connect_url` under the header).",
           content: problemContent,
         },
         "422": {
@@ -1272,6 +1285,11 @@ export const credentialProxyPaths = {
             "401 or 403) of an integration declaring no `auths`: declare the authentication its " +
             "provider documents on the integration (`Proxy-Status: appstrate; " +
             "error=http_protocol_error; received-status=<401|403>`; nothing is flagged); " +
+            "`upstream_connection_required` — it asked for a credential (`upstream_status`: 401 " +
+            "or 403) of an integration whose connection is optional, called without one since " +
+            "none is in reach: connect an account on the integration (`errors[0]` is the " +
+            "`not_connected` item, with a `connect_url` under `X-Appstrate-Connect-Offers: 1`; " +
+            "the same `Proxy-Status`; nothing is flagged); " +
             "`upstream_credential_rejected` — " +
             "it refused the connection's credential (`upstream_status`: 401 or 403, " +
             "`Proxy-Status: appstrate; received-status=<401|403>`; " +

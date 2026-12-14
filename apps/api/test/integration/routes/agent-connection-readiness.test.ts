@@ -16,6 +16,8 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
+import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
+import { resolveConnectionsForRun } from "../../../src/services/integration-connection-resolver.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedPackage, seedPublishedVersion } from "../../helpers/seed.ts";
@@ -1015,5 +1017,195 @@ describe("connection-readiness — unauthenticated integration (AFPS §7.2)", ()
     const body = await readiness();
     expect(body.blocks_run).toBe(false);
     expect(body.errors).toEqual([]);
+  });
+});
+
+describe("connection-readiness — an integration whose connection is optional", () => {
+  const OPTIONAL = "@rdyorg/browse";
+  const optionalManifest = {
+    type: "integration",
+    schema_version: "0.3",
+    name: OPTIONAL,
+    version: "1.0.0",
+    display_name: "Browse",
+    source: {
+      kind: "remote",
+      remote: { url: "https://mcp.example.com/browse/mcp", transport: "streamable-http" },
+    },
+    auths: {
+      oauth: {
+        type: "oauth2",
+        authorization_endpoint: "https://idp.example.com/authorize",
+        token_endpoint: "https://idp.example.com/token",
+        authorized_uris: ["https://mcp.example.com/**"],
+        delivery: {
+          http: {
+            in: "header",
+            name: "Authorization",
+            prefix: "Bearer ",
+            value: "{$credential.access_token}",
+          },
+        },
+        _meta: { "dev.appstrate/auth": { required: false } },
+      },
+    },
+    tools_policy: { read: {}, operate: { required_scopes: { oauth: ["browsers:operate"] } } },
+    _meta: { "dev.appstrate/connection": { optional: true } },
+  };
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "rdyorg" });
+    await seedPackage({
+      id: OPTIONAL,
+      homeSpaceId: ctx.defaultSpaceId,
+      orgId: ctx.orgId,
+      type: "integration",
+      source: "local",
+      draftManifest: optionalManifest,
+    });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, OPTIONAL);
+    await seedPublishedVersion(OPTIONAL, "1.0.0", { manifest: optionalManifest });
+    await seedAgent({
+      id: AGENT,
+      homeSpaceId: ctx.defaultSpaceId,
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      draftManifest: {
+        name: AGENT,
+        version: "1.0.0",
+        type: "agent",
+        schema_version: "0.2",
+        display_name: "Readiness Agent",
+        dependencies: { integrations: { [OPTIONAL]: "^1.0.0" } },
+        integrations_configuration: { [OPTIONAL]: { tools: ["read", "operate"], required: true } },
+      },
+    });
+    await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, AGENT);
+  });
+
+  async function readiness() {
+    const res = await app.request(`/api/agents/${AGENT}/connection-readiness`, {
+      headers: authHeaders(ctx),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as ReadinessBody & {
+      integrations: Array<{ connection_required: boolean }>;
+    };
+  }
+
+  async function launch() {
+    const run = await app.request(`/api/agents/${AGENT}/run?version=draft`, {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    return { status: run.status, code: ((await run.json()) as { code?: string }).code };
+  }
+
+  /** The run's cascade, then the spawn resolver on what it bound. */
+  async function spawn() {
+    const resolution = await resolveConnectionsForRun({
+      agentManifest: (await db.select().from(packages).where(eq(packages.id, AGENT)))[0]!
+        .draftManifest as Record<string, unknown>,
+      packageId: AGENT,
+      actor: { type: "user", id: ctx.user.id },
+      scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+    });
+    const resolved = Object.keys(resolution.resolved).length > 0 ? resolution.resolved : null;
+    return {
+      resolution,
+      ...(await resolveIntegrationSpawns({
+        spaceId: ctx.defaultSpaceId,
+        actor: { type: "user", id: ctx.user.id },
+        agentManifest: (await db.select().from(packages).where(eq(packages.id, AGENT)))[0]!
+          .draftManifest as Record<string, unknown>,
+        resolvedConnections: resolved,
+      })),
+    };
+  }
+
+  it("asks no connection when nothing is in reach, required or not: the run starts without one", async () => {
+    const body = await readiness();
+    expect(body.blocks_run).toBe(false);
+    expect(body.errors).toEqual([]);
+    expect(body.integrations[0]).toMatchObject({
+      integration_package_id: OPTIONAL,
+      run_blocking: false,
+      inert: false,
+      connection_required: false,
+    });
+    // The launch clears the connection gate and dies at the next one (no model is seeded).
+    expect(await launch()).toEqual({ status: 400, code: "model_not_configured" });
+
+    // The run's spec carries no connection: the sidecar opens the server injecting nothing. The
+    // tool requiring a scope is withheld: it takes a connection.
+    const { resolution, specs, dropped } = await spawn();
+    expect(resolution.connectionless.map((e) => e.integrationId)).toEqual([OPTIONAL]);
+    expect(dropped).toEqual([]);
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({ integrationId: OPTIONAL, sourceKind: "remote" });
+    expect(specs[0]!.manifest.server).toMatchObject({ url: "https://mcp.example.com/browse/mcp" });
+    expect(specs[0]!.connection).toBeUndefined();
+    expect(specs[0]!.hiddenTools).toContain("operate");
+    expect(specs[0]!.hiddenTools).not.toContain("read");
+  });
+
+  it("an admin pin to no connection still drops it: `[]` binds none", async () => {
+    await db.insert(integrationPins).values({
+      spaceId: ctx.defaultSpaceId,
+      packageId: AGENT,
+      integrationId: OPTIONAL,
+      userId: null,
+      connectionIds: [],
+      allowAdditionalConnections: false,
+    });
+    const body = await readiness();
+    expect(body.blocks_run).toBe(true);
+    expect(body.errors.map((e) => e.code)).toEqual(["required_integration_unbound"]);
+    expect((await launch()).status).toBe(409);
+
+    // Not required: the run starts without it, and the spawn resolver drops it.
+    await db
+      .update(packages)
+      .set({
+        draftManifest: {
+          name: AGENT,
+          version: "1.0.0",
+          type: "agent",
+          schema_version: "0.2",
+          display_name: "Readiness Agent",
+          dependencies: { integrations: { [OPTIONAL]: "^1.0.0" } },
+          integrations_configuration: { [OPTIONAL]: { tools: ["read"] } },
+        },
+      })
+      .where(eq(packages.id, AGENT));
+    const { resolution, specs, dropped } = await spawn();
+    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.warnings.map((w) => w.code)).toEqual(["integration_unbound"]);
+    expect(specs).toEqual([]);
+    expect(dropped).toEqual([{ integrationId: OPTIONAL, reason: "unbound" }]);
+  });
+
+  it("binds a connection in reach: the spec carries it", async () => {
+    const [row] = await db
+      .insert(integrationConnections)
+      .values({
+        integrationId: OPTIONAL,
+        authKey: "oauth",
+        accountId: "acct-1",
+        label: "acct-1",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+        scopesGranted: ["browsers:operate"],
+      })
+      .returning({ id: integrationConnections.id });
+    const { resolution, specs } = await spawn();
+    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.resolved[OPTIONAL]!.map((c) => c.connectionId)).toEqual([row!.id]);
+    expect(specs[0]!.connection).toBeDefined();
   });
 });

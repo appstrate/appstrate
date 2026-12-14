@@ -132,6 +132,7 @@ import {
   displayAccountId,
   allowsUndeclaredTools,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   partitionScopesByAuthCatalog,
   readDefaultTools,
   type ConnectionCandidate,
@@ -478,13 +479,23 @@ export async function selectAccessibleConnection(
 /**
  * {@link selectAccessibleConnection}'s selection, with the resolver's `not_connected` item when
  * nothing answers for that reason: the auth and scopes a connect flow would target.
+ * `connectionless`: nothing is in reach of an integration whose connection is optional, so the
+ * call goes out without a credential (the resolver's rule); `notConnected` is then the connect
+ * that would give it one.
  */
-async function selectConnection(
+export interface ConnectionSelection {
+  row: ResolvedConnectionRow | null;
+  notConnected?: ResolutionFieldError;
+  connectionless?: true;
+}
+
+/** {@link ConnectionSelection} of a proxy call: the selection {@link selectAccessibleConnection} makes. */
+export async function selectConnection(
   packageId: string,
   manifest: IntegrationManifest,
   namedConnectionId: string | null,
   context: ConnectionSelectionContext,
-): Promise<{ row: ResolvedConnectionRow | null; notConnected?: ResolutionFieldError }> {
+): Promise<ConnectionSelection> {
   let named = namedConnectionId?.toLowerCase() ?? null;
   const identity = actorIdentityOf(context.actor);
   const candidatesOf = (set: readonly SelectableRow[]) =>
@@ -551,7 +562,7 @@ async function selectConnection(
     rows = await listReachableConnections(context, reach, [packageId]);
   }
 
-  const { resolved, errors } = resolveConnections({
+  const { resolved, errors, connectionless } = resolveConnections({
     requirements: [proxyRequirement(packageId, manifest, context.tool)],
     accessibleConnections: rows,
     pins: [],
@@ -572,6 +583,10 @@ async function selectConnection(
     throw mustChoose(packageId, candidates, reason, param.remedy);
   }
   if (error) throw resolutionConflict(error);
+  const anonymous = connectionless[0];
+  if (anonymous) {
+    return { row: null, notConnected: translateResolutionError(anonymous), connectionless: true };
+  }
 
   const set = resolved[packageId]!.map((m) => rows.find((r) => r.id === m.connectionId)!);
   if (set.length === 1) return { row: toResolvedRow(set[0]!) };
@@ -594,6 +609,9 @@ async function selectConnection(
  *   - `must_choose`: several apply (or only colleagues' shared ones); a call names one.
  *   - `needs_reconnection`: the bound connection must be reconnected.
  *   - `none`: no connection in reach.
+ *   - `optional`: no connection in reach of an integration whose connection is optional
+ *     (`isConnectionOptional`): a call goes out without a credential, and connecting stays
+ *     available.
  *   - `not_permitted`: no proxy permission, or `call_permission_required` (an enforced org
  *     default, and only `credential-proxy:call-own`).
  *   - `default_unavailable`: the org default cannot bind (a member gone or off-auth, an empty set,
@@ -612,6 +630,7 @@ export type ProxyConnectionStatus =
   | "must_choose"
   | "needs_reconnection"
   | "none"
+  | "optional"
   | "not_permitted"
   | "default_unavailable"
   | "unusable"
@@ -668,10 +687,14 @@ async function proxyConnectionOutcome(
   if (reach === "closed") return { status: "proxy_closed", imposed };
   const selection = { spaceId: context.spaceId, actor: context.actor, reach, spaceDefaults };
   return selectConnection(packageId, manifest, null, selection).then(
-    ({ row, notConnected }) =>
+    ({ row, notConnected, connectionless }) =>
       row
         ? { status: "ready" as const, imposed, connectionId: row.id }
-        : { status: "none" as const, imposed, ...(notConnected ? { refusal: notConnected } : {}) },
+        : {
+            status: connectionless ? ("optional" as const) : ("none" as const),
+            imposed,
+            ...(notConnected ? { refusal: notConnected } : {}),
+          },
     (err: unknown) => {
       if (!(err instanceof ApiError)) throw err;
       const refusal = err.fieldErrors?.[0] as ResolutionFieldError | undefined;
@@ -3263,13 +3286,16 @@ function summariseToolSnapshot(
 
 /**
  * The snapshot targets that judge a space's tool catalog: the one shared target of an
- * unauthenticated integration, otherwise the caller's listed connections.
+ * unauthenticated integration, otherwise the caller's listed connections — beside the shared
+ * target when the connection is optional, which a listing without a credential writes.
  */
 export function toolSnapshotConnectionIds(
   manifest: IntegrationManifest,
   connections: readonly { id: string }[],
 ): (string | null)[] {
-  return isUnauthenticatedIntegration(manifest) ? [null] : connections.map((c) => c.id);
+  if (isUnauthenticatedIntegration(manifest)) return [null];
+  const ids = connections.map((c) => c.id);
+  return isConnectionOptional(manifest) ? [null, ...ids] : ids;
 }
 
 /** Marketplace detail view: the manifest and the per-auth status for the calling actor. */

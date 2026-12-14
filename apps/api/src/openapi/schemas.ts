@@ -3037,7 +3037,7 @@ export const schemas = {
             connection_required: {
               type: "boolean",
               description:
-                "False for an integration declaring no auths (AFPS §7.2): it binds no connection, a run reaches its server without one, and `required` asks nothing of it.",
+                'False for an integration declaring no auths (AFPS §7.2): it binds no connection, a run reaches its server without one, and `required` asks nothing of it. False too for an integration whose connection is optional (`_meta["dev.appstrate/connection"].optional`): with nothing in reach a run reaches its server without a credential, while a connection a layer binds, or a layer\'s `[]`, still applies as `resolution` reports.',
             },
             resolution: { $ref: "#/components/schemas/IntegrationAgentResolution" },
           },

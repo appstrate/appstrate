@@ -1012,7 +1012,7 @@ describe("resolveConnections — empty requirements / inert integrations", () =>
       accessibleConnections: [],
       pins: [],
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
   });
 
   it("does not skip a REQUIRED inert integration: it must still bind a connection", () => {
@@ -1735,6 +1735,95 @@ describe("resolveConnections — org default", () => {
     });
     expect(result.resolved[INTEG]).toBeUndefined();
     expect(result.errors[0]!.code).toBe("insufficient_scopes");
+  });
+});
+
+// ─────────────────────── Optional connection ──────────────────────────────
+
+describe("resolveConnections — an integration whose connection is optional", () => {
+  /** A remote server declaring auths, served without a credential when nothing is in reach. */
+  function optionalManifest(optional = true): IntegrationManifest {
+    return {
+      ...oauth2Manifest(),
+      source: {
+        kind: "remote",
+        remote: { url: "https://mcp.example.com/mcp", transport: "streamable-http" },
+      },
+      ...(optional ? { _meta: { "dev.appstrate/connection": { optional: true } } } : {}),
+    } as unknown as IntegrationManifest;
+  }
+  const resolve = (
+    requirement: IntegrationRequirement,
+    input: Partial<Parameters<typeof resolveConnections>[0]> = {},
+  ) =>
+    resolveConnections({
+      requirements: [requirement],
+      accessibleConnections: [],
+      pins: [],
+      ...input,
+    });
+
+  it("is served without a credential when nothing is in reach, required or not", () => {
+    for (const requirement of [req(optionalManifest()), requiredReq(optionalManifest())]) {
+      const result = resolve(requirement);
+      expect(result.resolved).toEqual({});
+      expect(result.errors).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(result.connectionless).toEqual([
+        expect.objectContaining({ integrationId: INTEG, code: "not_connected", authKey: "oauth" }),
+      ]);
+    }
+  });
+
+  it("binds a connection in reach as any integration does", () => {
+    const c = conn({});
+    const result = resolve(req(optionalManifest()), { accessibleConnections: [c] });
+    expect(result.connectionless).toEqual([]);
+    expect(result.resolved[INTEG]).toMatchObject([{ connectionId: c.id, source: "fallback_auto" }]);
+  });
+
+  it("never falls back on any other outcome", () => {
+    const outcome = (result: ReturnType<typeof resolveConnections>) => {
+      expect(result.connectionless).toEqual([]);
+      return [...result.errors, ...result.warnings].map((item) => item.code);
+    };
+    const required = requiredReq(optionalManifest());
+    // A dead connection of the actor's own is still in reach: reconnect it.
+    expect(
+      outcome(resolve(required, { accessibleConnections: [conn({ needsReconnection: true })] })),
+    ).toEqual(["needs_reconnection"]);
+    // Only colleagues' shared connections: a choice to make.
+    expect(
+      outcome(resolve(required, { accessibleConnections: [conn({ userId: "user_colleague" })] })),
+    ).toEqual(["must_choose_connection"]);
+    // Two of the actor's own: a choice to make.
+    expect(outcome(resolve(required, { accessibleConnections: [conn({}), conn({})] }))).toEqual([
+      "must_choose_connection",
+    ]);
+    // A layer's `[]` binds none: an admin pin, a member pin. The integration is dropped.
+    expect(outcome(resolve(req(optionalManifest()), { pins: [pin([])] }))).toEqual([
+      "integration_unbound",
+    ]);
+    expect(outcome(resolve(required, { pins: [pin([])] }))).toEqual([
+      "required_integration_unbound",
+    ]);
+    expect(outcome(resolve(req(optionalManifest()), { pins: [memberPin([])] }))).toEqual([
+      "integration_unbound",
+    ]);
+    // A pin naming a connection gone.
+    expect(outcome(resolve(required, { pins: [pin("conn_ghost")] }))).toEqual([
+      "pinned_connection_unavailable",
+    ]);
+    // The agent requires an auth: connecting it is what it asks for.
+    expect(outcome(resolve({ ...required, requiredAuthKey: "pat" }))).toEqual(["not_connected"]);
+  });
+
+  it("needs the flag, a remote source and auths (`@appstrate/github-mcp` keeps its gap)", () => {
+    expect(resolve(requiredReq(optionalManifest(false))).errors.map((e) => e.code)).toEqual([
+      "not_connected",
+    ]);
+    const local = { ...optionalManifest(), source: oauth2Manifest().source } as IntegrationManifest;
+    expect(resolve(requiredReq(local)).connectionless).toEqual([]);
   });
 });
 
@@ -2918,7 +3007,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
       accessibleConnections: [],
       pins: [pin([])],
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
   });
 });
 
@@ -3355,7 +3444,7 @@ describe("resolveConnections — integration switched off in the space", () => {
       pins: [],
       ...inactive,
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
   });
 
   it("a required integration with nothing selected is still judged: `integration_not_active`", () => {
@@ -3446,7 +3535,7 @@ describe("resolveConnections — unauthenticated integration (AFPS §7.2)", () =
         accessibleConnections: [],
         pins: [],
       });
-      expect(result).toEqual({ resolved: {}, warnings: [], errors: [] });
+      expect(result).toEqual({ resolved: {}, warnings: [], errors: [], connectionless: [] });
     });
   }
 

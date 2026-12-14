@@ -19,6 +19,7 @@ import {
   getApiCallConfigs,
   getRemoteSource,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   missingScopesForConnection,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -536,10 +537,11 @@ function offersToolsOutsideRun(manifest: IntegrationManifest): boolean {
  * Every tool the caller may call outside a run in the space, sorted by integration, `api_call`
  * tools first, with the connections they reach, the integrations without a usable connection and
  * the remote ones the proxy refused to list. The remote integrations listed are those the caller
- * reaches a connection of, and the unauthenticated Streamable HTTP ones (AFPS §7.2), which need
- * none: their tools reach no connection, and they are never `not_ready`. Read under `reach`,
- * activation checked before any connection is selected; servers are waited for until
- * {@link listingDeadline}.
+ * reaches a connection of, and the Streamable HTTP ones a call reaches without a connection: the
+ * unauthenticated ones (AFPS §7.2), never `not_ready`, and those whose connection is optional,
+ * listed without a credential when nothing is in reach (their verdict is then `optional`, not
+ * `not_ready`). Such tools reach no connection. Read under `reach`, activation checked before any
+ * connection is selected; servers are waited for until {@link listingDeadline}.
  */
 export async function listIntegrationTools(
   caller: RemoteToolsCaller,
@@ -561,7 +563,7 @@ export async function listIntegrationTools(
   for (const [id, manifest] of manifests) {
     if (
       getRemoteSource(manifest)?.transport === "streamable-http" &&
-      isUnauthenticatedIntegration(manifest)
+      (isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest))
     ) {
       byIntegration.set(id, []);
     }

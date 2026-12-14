@@ -5,7 +5,8 @@
  * transport, its auth (an unauthenticated MCP connect, in whichever protocol era
  * the server speaks, then RFC 9728 → RFC 8414; a server answering openly is still
  * asked for its RFC 9728 metadata at the well-known locations, as one listing its
- * tools anonymously may require a token for its calls) and its identity
+ * tools anonymously may require a token for its calls: its auth is then optional,
+ * `_meta["dev.appstrate/connection"].optional`) and its identity
  * (`server/discover` or `initialize`, when the server answers either without a
  * credential), as a manifest proposal the editor merges. Persists nothing.
  * `provenance` marks each proposed field `detected` (the server published it)
@@ -25,7 +26,12 @@ import {
 import { parseBearerChallenge, type BearerChallenge } from "@appstrate/core/www-authenticate";
 import { isIconImage } from "@appstrate/core/appearance";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { OAUTH_META_KEY, scopeTokenSchema } from "@appstrate/core/integration";
+import {
+  AUTH_META_KEY,
+  CONNECTION_META_KEY,
+  OAUTH_META_KEY,
+  scopeTokenSchema,
+} from "@appstrate/core/integration";
 import { toSlug } from "@appstrate/core/naming";
 import { parseSseFrames } from "@appstrate/core/sse";
 import { ApiError, badGateway, invalidRequest } from "../lib/errors.ts";
@@ -129,6 +135,7 @@ export async function discoverRemoteIntegration(
     name: `@${input.orgSlug}/${toSlug(hostDisplayName(url))}`,
     source: { kind: "remote", remote: { url, transport: server.transport } },
     ...(auth ? { auths: { [auth.key]: auth.auth } } : {}),
+    ...(auth?.connectionOptional ? { _meta: { [CONNECTION_META_KEY]: { optional: true } } } : {}),
   };
   if (identity.description) {
     manifest.description = identity.description;
@@ -162,11 +169,11 @@ const AUTHENTICATION_NOT_DETECTED = {
     "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and no OAuth protected-resource metadata (RFC 9728) for this URL was found or could be read. If its tool calls are refused for lack of a credential, declare the authentication its provider documents.",
 };
 
-/** An open server's auth comes from its metadata alone: it may also serve its tools without one. */
+/** An open server's auth comes from its metadata alone: connecting it is optional. */
 const AUTHENTICATION_FROM_METADATA = {
   code: "authentication_from_metadata",
   message:
-    "The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728). If the provider also serves its tools without a credential, remove the authentication through manual configuration or in the integration editor.",
+    "The MCP handshake and the tool listing answered without a credential, so connecting is optional: tools that need no account work without one, and a call the server refuses asks to connect. The authentication comes from the server's OAuth protected-resource metadata (RFC 9728).",
 };
 
 /**
@@ -393,6 +400,8 @@ const notAnMcpServer = (url: string) =>
 interface DiscoveredAuth {
   key: string;
   auth: Record<string, unknown>;
+  /** The server serves MCP without a credential: connecting is optional, the auth not required. */
+  connectionOptional?: true;
   provenance: Provenance;
   warnings: { code: string; message: string }[];
   resourceName?: string;
@@ -426,7 +435,7 @@ async function discoverAuth(
   });
   if (metadataUnreachable) throw unreadableMetadata("protected_resource");
 
-  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl);
+  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl, true);
 
   const atOrigin = await resolveOAuthEndpoints({ issuer: origin, fetchImpl });
   if (atOrigin.metadataUnreachable) throw unreadableMetadata("authorization_server");
@@ -434,7 +443,13 @@ async function discoverAuth(
     const scopes = scopeTokens(challenge.scopes ?? []);
     return {
       key: "oauth",
-      auth: oauth2Auth(origin, { issuer: origin, method: "none", scopes, catalog: scopes }),
+      auth: oauth2Auth(origin, {
+        issuer: origin,
+        method: "none",
+        scopes,
+        catalog: scopes,
+        required: true,
+      }),
       provenance: "guessed",
       warnings: provisionabilityWarnings(origin, atOrigin, false),
     };
@@ -463,25 +478,35 @@ async function discoverOpenServerAuth(
     fetchImpl: boundFetch,
   });
   if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
-  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch).catch(
-    (err: unknown) => {
-      if (bound.aborted) return null;
-      throw err;
-    },
-  );
+  const auth = await authFromMetadata(
+    new URL(url).origin,
+    metadata,
+    undefined,
+    boundFetch,
+    false,
+  ).catch((err: unknown) => {
+    if (bound.aborted) return null;
+    throw err;
+  });
   if (!auth || bound.aborted) return null;
-  return { ...auth, warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA] };
+  return {
+    ...auth,
+    connectionOptional: true,
+    warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA],
+  };
 }
 
 /**
  * The oauth2 auth RFC 9728 metadata describes, on its first authorization server (RFC 8414).
- * Its scopes are the challenge's, else the metadata's `scopes_supported`.
+ * Its scopes are the challenge's, else the metadata's `scopes_supported`. `required`: whether the
+ * server serves nothing without a credential (`_meta["dev.appstrate/auth"].required`).
  */
 async function authFromMetadata(
   origin: string,
   md: ProtectedResourceMetadata,
   challengeScopes: string[] | undefined,
   fetchImpl: typeof fetch,
+  required: boolean,
 ): Promise<DiscoveredAuth> {
   const advertised = md.authorizationServers[0]!;
   const issuer = isBlockedEgressUrl(advertised) ? undefined : advertised;
@@ -510,6 +535,7 @@ async function authFromMetadata(
       method: autoClient ? "none" : "client_secret_post",
       scopes,
       catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),
+      required,
     }),
     provenance: "detected",
     warnings: [
@@ -590,6 +616,7 @@ function oauth2Auth(
     method: "none" | "client_secret_post";
     scopes: string[];
     catalog: string[];
+    required: boolean;
   },
 ): Record<string, unknown> {
   return {
@@ -605,7 +632,7 @@ function oauth2Auth(
     delivery: bearerDelivery("{$credential.access_token}"),
     _meta: {
       [OAUTH_META_KEY]: { scope_separator: " " },
-      "dev.appstrate/auth": { required: true },
+      [AUTH_META_KEY]: { required: opts.required },
     },
   };
 }
@@ -627,7 +654,7 @@ function apiKeyAuth(origin: string): Record<string, unknown> {
       },
     },
     delivery: bearerDelivery("{$credential.api_key}"),
-    _meta: { "dev.appstrate/auth": { required: true } },
+    _meta: { [AUTH_META_KEY]: { required: true } },
   };
 }
 

@@ -25,7 +25,9 @@
  * lists every serving connection, least privilege first. A layer with no row or key is absent;
  * `[]` wins and binds none, as an empty floor does with no addition. With nothing to bind (or
  * switched off in the space), a `required` integration is an error, any other binds none with a
- * warning carrying the same code — `integration_unbound` (an empty set) aside. Equal labels in a
+ * warning carrying the same code — `integration_unbound` (an empty set) aside — unless its
+ * connection is optional and nothing is in reach (`servedWithoutConnection`): then it binds none
+ * and is served without a credential, required or not (`connectionless`). Equal labels in a
  * bound set (two owners') get ` (n)` in set order: the snapshot and the sidecar read the same names.
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
@@ -53,6 +55,7 @@ import {
   manifestAuthKeySet,
   manifestHasRequiredAuth,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   CONNECT_FLOW_CODES,
   CONNECTION_SCOPE_FITS,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -185,6 +188,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
   const resolved: ResolvedConnectionMap = {};
   const errors: ConnectionResolutionError[] = [];
   const warnings: ConnectionResolutionWarning[] = [];
+  const connectionless: ConnectionResolutionError[] = [];
 
   const actorUserId = input.actorUserId ?? null;
   const accessibleIndex = new Map(input.accessibleConnections.map((c) => [c.id, c]));
@@ -193,6 +197,11 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
   const record = (integrationId: string, result: ResolveOneResult): void => {
     if (result.kind === "error") {
       errors.push(result.error);
+      return;
+    }
+    // No snapshot key: the spawn resolver reads the absence as it does for an unauthenticated one.
+    if (result.kind === "connectionless") {
+      connectionless.push(result.item);
       return;
     }
     // `[]` when unbound, so the run's snapshot lists it with the launch's other unbound ones.
@@ -297,7 +306,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
     record(req.integrationId, result);
   }
 
-  return { resolved, errors, warnings };
+  return { resolved, errors, warnings, connectionless };
 }
 
 // ─────────────────────────── Per-integration core ─────────────────────────────
@@ -337,6 +346,7 @@ interface ResolveOneArgs {
 type ResolveOneResult =
   | { kind: "resolved"; value: ResolvedConnection[] }
   | { kind: "unbound"; value: []; warning: ConnectionResolutionWarning }
+  | { kind: "connectionless"; item: ConnectionResolutionError }
   | { kind: "error"; error: ConnectionResolutionError };
 
 /**
@@ -503,7 +513,25 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
       candidateConnections: rankedCandidates(args, serving),
     });
   }
-  return gapOf(args, nothingOwnServes(args, serving));
+  const gap = nothingOwnServes(args, serving);
+  if (servedWithoutConnection(args)) {
+    return { kind: "connectionless", item: { ...gap, integrationId: args.integrationId } };
+  }
+  return gapOf(args, gap);
+}
+
+/**
+ * THE rule of an optional connection ({@link isConnectionOptional}), whichever door asks: the
+ * integration is served without a credential only when no layer bound a set and nothing is in
+ * reach — no candidate at all, the actor's own or shared, healthy or not, and no `auth_key` the
+ * agent requires. A choice to make, a connection to reconnect or a layer's `[]` never falls back.
+ */
+function servedWithoutConnection(args: ResolveOneArgs): boolean {
+  return (
+    isConnectionOptional(args.manifest) &&
+    args.auth.requiredAuthKey === undefined &&
+    args.candidates.length === 0
+  );
 }
 
 /**
@@ -1058,7 +1086,7 @@ export async function resolveConnectionsForRun(
   input: ResolveConnectionsForRunInput,
 ): Promise<ConnectionResolutionResult> {
   const validReqs = await requirementsOf(input.agentManifest, input.manifestCache);
-  if (validReqs.length === 0) return { resolved: {}, errors: [], warnings: [] };
+  if (validReqs.length === 0) return { resolved: {}, errors: [], warnings: [], connectionless: [] };
 
   const { actorUserId, actorEndUserId } = actorIdentityOf(input.actor);
 

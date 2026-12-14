@@ -73,6 +73,7 @@ import {
 } from "./integration-connection-resolver.ts";
 import {
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   MAX_CONNECTIONS_PER_INTEGRATION,
 } from "@appstrate/core/integration";
 import type {
@@ -999,7 +1000,10 @@ interface AgentConnectionReadiness {
     run_blocking: boolean;
     /** Declared, with nothing a run would start: the run cascade skips it. */
     inert: boolean;
-    /** False for an integration declaring no auths (AFPS §7.2): it binds no connection. */
+    /**
+     * False for an integration declaring no auths (AFPS §7.2), which binds no connection, and for
+     * one whose connection is optional, served without a credential when nothing is in reach.
+     */
     connection_required: boolean;
     resolution: IntegrationAgentResolution;
   }>;
@@ -1112,11 +1116,12 @@ export async function resolveAgentConnectionReadiness(args: {
       : Promise.resolve([] as MemberPinSummary[]),
   ]);
   const blockingIds = new Set(runResolution.errors.map((e) => e.integrationId));
+  const judged = (resolution: ConnectionResolutionResult, id: string) =>
+    id in resolution.resolved ||
+    resolution.connectionless.some((e) => e.integrationId === id) ||
+    resolution.errors.some((e) => e.integrationId === id);
   // Judged with `includeInert` and by no run: an unloadable manifest is judged by neither.
-  const inert = (id: string) =>
-    !(id in runResolution.resolved) &&
-    !blockingIds.has(id) &&
-    (id in pickResolution.resolved || pickResolution.errors.some((e) => e.integrationId === id));
+  const inert = (id: string) => !judged(runResolution, id) && judged(pickResolution, id);
 
   const resolutions = await Promise.all(
     declared.map((e) =>
@@ -1135,11 +1140,15 @@ export async function resolveAgentConnectionReadiness(args: {
     ),
   );
 
-  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one.
+  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one. An
+  // optional connection needs none: with nothing in reach the run calls the server without one.
   const connectionRequired = await Promise.all(
     declared.map(async (e) => {
       const res = await fetchIntegrationManifest(e.id, manifestCache);
-      return !(res.ok && isUnauthenticatedIntegration(res.manifest));
+      return !(
+        res.ok &&
+        (isUnauthenticatedIntegration(res.manifest) || isConnectionOptional(res.manifest))
+      );
     }),
   );
 

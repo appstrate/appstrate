@@ -41,6 +41,8 @@ import {
   isRuntimeBoundIntegration,
   getLocalServerEnv,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
+  connectionScopedToolNames,
   resolveEffectiveToolSelection,
   selectedApiCallConfigs,
 } from "@appstrate/core/integration";
@@ -594,8 +596,10 @@ async function resolveOne(
   const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};
   const fingerprintSurface =
     Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {};
-  const toolSurface = (loginToolName: string | undefined) => {
-    const hiddenTools = [...new Set([...(manifest.hidden_tools ?? []), ...uncheckable])];
+  const toolSurface = (loginToolName: string | undefined, withheld: readonly string[] = []) => {
+    const hiddenTools = [
+      ...new Set([...(manifest.hidden_tools ?? []), ...uncheckable, ...withheld]),
+    ];
     if (wildcardSelection && !closedWildcard) {
       if (loginToolName && !hiddenTools.includes(loginToolName)) hiddenTools.push(loginToolName);
       return {
@@ -614,12 +618,16 @@ async function resolveOne(
   };
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
-  if (isUnauthenticatedIntegration(manifest)) {
+  // So does an optional connection the cascade left without a key (nothing in reach), its
+  // scope-gated tools withheld: they take a connection, never a call without a credential.
+  const connectionless = boundConnections === undefined && isConnectionOptional(manifest);
+  if (isUnauthenticatedIntegration(manifest) || connectionless) {
+    if (perConnectionRemoteUrl) return drop("remote_url_unrenderable");
     return {
       specs: [
         {
           ...specBase(serverSpec),
-          ...toolSurface(undefined),
+          ...toolSurface(undefined, connectionless ? [...connectionScopedToolNames(manifest)] : []),
           spawnEnv: serverEnv,
         } satisfies IntegrationSpawnSpec,
       ],

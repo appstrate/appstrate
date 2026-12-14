@@ -25,7 +25,7 @@ import type { Actor } from "../../lib/actor.ts";
 import { credentialMember, type CredentialStatus } from "../../lib/credential-status-header.ts";
 import { findCause } from "@appstrate/core/error-cause";
 import { egressFetchImpl, isCleartextToUntrustedHost } from "../../lib/egress-host-guard.ts";
-import { ApiError } from "../../lib/errors.ts";
+import { ApiError, type ResolutionFieldError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import {
   proxyProblem,
@@ -574,18 +574,67 @@ export function isCredentialRejection(err: unknown): boolean {
 const JSON_RPC_INVALID_PARAMS = -32602;
 
 /**
+ * What an exchange with a remote MCP server carries, which decides what its 401 or 403 asks for:
+ * a connection's credential; nothing, the integration declaring no auth (AFPS §7.2); or nothing,
+ * no connection of its optional connection being in reach (`connectionless`, with the
+ * `not_connected` item of the connect that would give the call one).
+ */
+export type RemoteAccess =
+  | { kind: "connection" }
+  | { kind: "unauthenticated" }
+  | { kind: "connectionless"; connect: ResolutionFieldError };
+
+/**
+ * A call without a credential that its integration's auths can give: `upstream_connection_required`,
+ * carrying the `not_connected` item so a connect offer can be attached. `upstreamStatus` is the
+ * server's refusal; without one, the platform refused before sending (a tool that requires scopes).
+ */
+export function connectionRequired(
+  integrationId: string,
+  connect: ResolutionFieldError,
+  refusal: { server: string; upstreamStatus: number } | { tool: string },
+): ApiError {
+  if ("tool" in refusal) {
+    return new ApiError({
+      status: 409,
+      code: "upstream_connection_required",
+      title: "Upstream Connection Required",
+      detail:
+        `Tool '${refusal.tool}' of integration '${integrationId}' requires OAuth scopes, which a call without a credential cannot carry; nothing was sent. ` +
+        "Connect an account on this integration to call it.",
+      errors: [connect],
+    });
+  }
+  return new ApiError({
+    status: 502,
+    code: "upstream_connection_required",
+    title: "Upstream Connection Required",
+    detail:
+      `${refusal.server} asks for a credential (HTTP ${refusal.upstreamStatus}), and no connection of integration '${integrationId}' is in reach: ` +
+      "connect an account on this integration to call it.",
+    errors: [connect],
+    extensions: { upstream_status: refusal.upstreamStatus },
+    headers: upstreamProxyStatus({
+      error: "http_protocol_error",
+      receivedStatus: refusal.upstreamStatus,
+    }),
+  });
+}
+
+/**
  * The error a failed MCP operation answers: the proxy's own refusal as it is, a server fault as a
- * problem naming the server's origin only, with its `Proxy-Status`. A 401 or 403 of a server whose
- * integration declares no auth is the server asking for one: `upstream_authentication_required`. A
- * JSON-RPC error is `upstream_mcp_error`, but Invalid params answered to the `tools/call` itself,
- * which refuses the caller's own request: `upstream_invalid_params`.
+ * problem naming the server's origin only, with its `Proxy-Status`. A 401 or 403 answered to an
+ * exchange carrying no credential is the server asking for one: `upstream_authentication_required`
+ * when the integration declares no auth, `upstream_connection_required` when none of its auths is
+ * connected. A JSON-RPC error is `upstream_mcp_error`, but Invalid params answered to the
+ * `tools/call` itself, which refuses the caller's own request: `upstream_invalid_params`.
  */
 export function mcpServerFailure(
   err: unknown,
   input: {
     integrationId: string;
     url: string;
-    unauthenticated?: boolean;
+    access: RemoteAccess;
     failed?: string;
     /** Completes the detail of an answer over the exchange bound. */
     tooLarge?: string;
@@ -621,7 +670,13 @@ export function mcpServerFailure(
   }
   const status = err instanceof McpCredentialRejectedError ? err.status : httpStatusOf(err);
   if (status === 401 || status === 403) {
-    if (input.unauthenticated) {
+    if (input.access.kind === "connectionless") {
+      return connectionRequired(input.integrationId, input.access.connect, {
+        server,
+        upstreamStatus: status,
+      });
+    }
+    if (input.access.kind === "unauthenticated") {
       return new ApiError({
         status: 502,
         code: "upstream_authentication_required",
