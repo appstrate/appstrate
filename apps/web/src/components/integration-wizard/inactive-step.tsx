@@ -5,7 +5,7 @@ import { spacePackagePermission } from "@appstrate/core/permissions";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { TextSkeleton } from "../loading-skeletons";
 import { RoleLimitNotice } from "../role-limit-notice";
-import type { PackageActivationFlow } from "../package-audience/use-package-activation-flow";
+import type { PackageActivation } from "../../hooks/use-library";
 import { ACTIVATION_REFUSAL_KEY } from "../../lib/catalogue-gates";
 import { WizardSection } from "./wizard-section";
 
@@ -18,7 +18,7 @@ const INTEGRATION_ACTIVATE = [spacePackagePermission("integration", "activate")]
  * activation grant (a personal space's owner needs none, and a package not placed here is
  * refused first); while that verdict loads, a line stands in for it.
  */
-export function InactiveStep({ flow, name }: { flow: PackageActivationFlow; name: string }) {
+export function InactiveStep({ flow, name }: { flow: PackageActivation; name: string }) {
   const { t } = useTranslation("agents");
   // The integration page's own activation: offered only where the route would accept it.
   const { mayActivate, activate, pending, loading, refusal } = flow;

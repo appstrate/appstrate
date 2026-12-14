@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { Alert, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
-import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
+import { usePackageActivation } from "../../hooks/use-library";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 
 /**
@@ -24,30 +24,25 @@ export function AgentInactiveAlert({
 }) {
   const { t } = useTranslation("agents");
   const spanning = useSpansSpaces();
-  const { mayActivate, activate, pending, dialog } = usePackageActivationFlow(packageId, {
+  const { mayActivate, activate, pending } = usePackageActivation(packageId, {
     enabled: inactive,
   });
 
-  if (spanning) return null;
+  if (spanning || !inactive) return null;
 
   return (
-    <>
-      {inactive && (
-        <Alert
-          variant="destructive"
-          className="mb-4"
-          action={
-            mayActivate && (
-              <Button size="sm" disabled={pending} onClick={() => activate()}>
-                {t("detail.activate")}
-              </Button>
-            )
-          }
-        >
-          <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
-        </Alert>
-      )}
-      {dialog}
-    </>
+    <Alert
+      variant="destructive"
+      className="mb-4"
+      action={
+        mayActivate && (
+          <Button size="sm" disabled={pending} onClick={() => activate()}>
+            {t("detail.activate")}
+          </Button>
+        )
+      }
+    >
+      <AlertTitle>{t("detail.deactivatedHere")}</AlertTitle>
+    </Alert>
   );
 }

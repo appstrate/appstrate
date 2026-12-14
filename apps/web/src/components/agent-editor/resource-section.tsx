@@ -275,14 +275,9 @@ export function ResourceSection({
                       </div>
                     </TableCell>
                     <TableCell>
-                      {/* It switches it on in the working space, which a page spanning spaces does not name. Stays
-                          mounted once it runs: the « Accès » dialog it opened outlives the button. */}
-                      {isIntegration && !spanning && (
-                        <ActivateIntegrationButton
-                          packageId={entry.id}
-                          hidden={!flagged}
-                          enabled={flagged}
-                        />
+                      {/* It switches it on in the working space, which a page spanning spaces does not name. */}
+                      {isIntegration && !spanning && flagged && (
+                        <ActivateIntegrationButton packageId={entry.id} />
                       )}
                       {isMissing ? (
                         !flagged && (

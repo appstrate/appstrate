@@ -115,7 +115,14 @@ export function packageRest(type: PackageType, packageId: string): StudioRest {
   return `${PACKAGE_SEGMENT[type]}/${packageId as PackageRef}`;
 }
 
-export const SHEET_TABS = ["overview", "definition", "files", "versions", "used-by"] as const;
+export const SHEET_TABS = [
+  "overview",
+  "definition",
+  "files",
+  "versions",
+  "access",
+  "used-by",
+] as const;
 
 export type SheetTab = (typeof SHEET_TABS)[number];
 

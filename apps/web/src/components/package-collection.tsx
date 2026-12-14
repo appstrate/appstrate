@@ -94,8 +94,6 @@ export interface PackageCollectionProps {
   header?: ReactNode;
   /** Where a row leads instead of its Studio page (`PackagesTable`'s `rowHref`). */
   rowHref?: (item: CardItem) => string | undefined;
-  /** What a row does when `rowHref` gives it no address. */
-  rowAction?: (item: CardItem) => void;
   /** A card while the collection loads; the index pages' card when unset. */
   cardPlaceholder?: ReactNode;
 }
@@ -125,7 +123,6 @@ export function PackageCollection({
   actions,
   header,
   rowHref,
-  rowAction,
   cardPlaceholder,
 }: PackageCollectionProps) {
   const { t } = useTranslation(["agents", "common"]);
@@ -229,7 +226,6 @@ export function PackageCollection({
           label={entity}
           items={shown}
           rowHref={rowHref}
-          rowAction={rowAction}
           columns={columns}
           isLoading={isLoading}
           failure={error}
@@ -240,13 +236,7 @@ export function PackageCollection({
           items={shown}
           itemKey={(item) => item.id}
           renderCard={(item) => (
-            <PackageCard
-              {...item}
-              showSpace={spanning}
-              showRun={cardRun}
-              href={rowHref?.(item)}
-              onOpen={rowAction ? () => rowAction(item) : undefined}
-            />
+            <PackageCard {...item} showSpace={spanning} showRun={cardRun} href={rowHref?.(item)} />
           )}
           isLoading={isLoading}
           failure={error}

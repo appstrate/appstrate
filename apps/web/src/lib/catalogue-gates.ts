@@ -114,10 +114,10 @@ export function homeOpensAudience(pkg: Pick<LibraryPackageItem, "allowed_actions
 }
 
 /**
- * Whether « Accès » is the reader's to open: {@link homeOpensAudience}, or a placement deed in one
- * of the spaces the dialog lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
- * leaves out, the reader's own personal space, would open a dialog with nothing to change. The
- * dialog enables only what they may change.
+ * Whether « Accès » is the reader's to change: {@link homeOpensAudience}, or a placement deed in
+ * one of the spaces it lists (`audienceSpaces`, `useAudienceSpaceIds`): a deed in a space it
+ * leaves out, the reader's own personal space, would offer nothing to change. « Accès » enables
+ * only what they may change.
  */
 export function mayOpenAudience(pkg: AudienceFacts, audienceSpaces: ReadonlySet<string>): boolean {
   if (homeOpensAudience(pkg)) return true;
@@ -160,8 +160,9 @@ export function catalogueAdd(
 }
 
 /**
- * What a catalogue row opens: on the spaces map, « Accès » for a reader who holds the access
- * deed (it is what the map changes); everywhere else, and for anyone else, the package's sheet.
+ * Where a catalogue row leads on the package's sheet: on the spaces map, its « Accès » tab for a
+ * reader who holds the access deed (it is what the map changes); everywhere else, and for anyone
+ * else, the sheet as it opens.
  */
 export function catalogueRowOpens(
   layout: "cards" | "table",

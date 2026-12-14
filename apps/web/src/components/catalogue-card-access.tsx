@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// A Découvrir card's footer control: « Gérer l'accès… », which decides every space at once, with
-// a check when the package runs in at least one space the reader sees; the check alone for a reader
-// the dialog is not open to; nothing when neither.
+// A Découvrir card's footer control: « Gérer l'accès… », leading to the sheet's « Accès » tab, which
+// decides every space at once, with a check when the package runs in at least one space the reader
+// sees; the check alone for a reader who may not change the access; nothing when neither.
 
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";

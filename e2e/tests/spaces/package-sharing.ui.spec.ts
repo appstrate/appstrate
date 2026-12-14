@@ -12,7 +12,7 @@ import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace, registerUser } from "../../helpers/seed.ts";
 import { createApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
-import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { openCardAccess, openPackageSheet, openSheetAccess } from "../../helpers/catalogue.ts";
 import { addressesOf, packageListRest, packageRest } from "../../helpers/addresses.ts";
 
 /** The caller's own personal space id, from the listing that also repairs it. */
@@ -47,7 +47,7 @@ function catalogueCard(page: Page, displayName: string): Locator {
 // (`catalogueKinds`) reads the same verdict as every activation control, so its entry is there and
 // an offered agent the guest deactivated can be switched on again from its Découvrir card. A
 // personal space is not a column of the read-only « Par espace » map: the switch of its personal
-// row in « Accès » (the card's « Gérer l'accès… », or the sheet's) is the door both ways.
+// row in the sheet's « Accès » (reached from the card's « Gérer l'accès… ») is the door both ways.
 // The index visited BEFORE the add shows the agent AFTER it in the same SPA session: the add
 // invalidates the list it was absent from.
 test("a guest activates an offered agent again from the catalogue card", async ({
@@ -111,12 +111,14 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    // The card's « Accès » switches the guest's own space on.
-    await card.getByRole("button", { name: /^Gérer l'accès…/ }).click();
+    // The card's « Gérer l'accès… » leads to the sheet's « Accès », which switches the guest's own
+    // space on.
+    await openCardAccess(page, card);
     await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await activated).status()).toBe(201);
     await expect(page.getByTestId("audience-submit")).toHaveCount(0);
+    await page.goBack();
     await expect(card.getByRole("button", { name: /^Gérer l'accès…/ })).toHaveAccessibleName(
       /Activé dans au moins un espace/,
     );
@@ -126,7 +128,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
     await expect(page).toHaveURL(index);
     await expect(page.getByText(displayName, { exact: true }).first()).toBeVisible();
 
-    // Off again from the package's sheet (« Gérer l'accès… », its personal row's switch), and back on
+    // Off again from the package's sheet (its « Accès » tab, its personal row's switch), and back on
     // from the card. Deactivating keeps the placement: switching it on again is another 201.
     await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const deactivated = page.waitForResponse(
@@ -134,7 +136,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${guestSpaceId}/packages/${scope}/${name}`),
     );
-    await sheetAction(page, "Gérer l'accès…");
+    await openSheetAccess(page);
     await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
@@ -147,7 +149,7 @@ test("a guest activates an offered agent again from the catalogue card", async (
         response.request().method() === "POST" &&
         response.url().endsWith(`/spaces/${guestSpaceId}/packages`),
     );
-    await again.getByRole("button", { name: /^Gérer l'accès…/ }).click();
+    await openCardAccess(page, again);
     await page.getByTestId(`audience-switch-${guestSpaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await reactivated).status()).toBe(201);
@@ -179,13 +181,13 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
   const page = await (await createAuthedContext(browser, browserCtx.auth)).newPage();
   try {
     await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
-    await sheetAction(page, /Gérer l'accès…|Manage access…/);
+    await openSheetAccess(page);
     // Its home alone: the spaces are listed under « Espaces choisis ».
     await chooseReachMode(page, "audience-space", "chosen");
     await page.getByTestId(`audience-space-${destination.id}`).click();
 
     // The tick names the space in the one access write, which places the agent; it is refused
-    // for want of a version, and the dialog says so in place rather than sending the author off
+    // for want of a version, and the tab says so in place rather than sending the author off
     // to the Versions tab.
     const access = (status: number) =>
       page.waitForResponse(
@@ -213,7 +215,7 @@ test("a draft-only agent is published from « Accès » itself, then placed", as
     await page.getByRole("button", { name: /Publier puis réessayer|Publish, then retry/ }).click();
     expect((await published).status()).toBe(201);
     expect((await placed).request().postDataJSON()).toEqual(refusal.request().postDataJSON());
-    // Saved: the dialog closes.
+    // Saved: the save bar leaves.
     await expect(page.getByTestId("audience-submit")).toHaveCount(0);
   } finally {
     await page.context().close();
@@ -285,7 +287,7 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
     await expect(row()).toBeVisible();
     await expect(cell()).toContainText("Actif");
 
-    // The builder deactivates from the package's sheet (« Gérer l'accès… », the space's switch):
+    // The builder deactivates from the package's sheet (« Accès », the space's switch):
     // the access is not theirs to change, the switch is, and the map carries no control.
     await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
     const deactivated = page.waitForResponse(
@@ -293,11 +295,11 @@ test("a non-admin builder deactivates and reactivates a team placement from the 
         response.request().method() === "DELETE" &&
         response.url().includes(`/spaces/${spaceId}/packages/${scope}/${name}`),
     );
-    await sheetAction(page, "Gérer l'accès…");
+    await openSheetAccess(page);
     await page.getByTestId(`audience-switch-${spaceId}`).click();
     await page.getByTestId("audience-submit").click();
     expect((await deactivated).status()).toBe(204);
-    // The save closes the dialog and puts the sheet's address back: let it land before leaving.
+    // Saved: the save bar leaves; let it land before leaving.
     await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 
     // The row survives — deactivating is not a removal — and its cell reads « Inactif ».

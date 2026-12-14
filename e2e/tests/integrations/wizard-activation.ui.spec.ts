@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The MCP wizard's « Activer » asks « Accès » first; a save whose access write is refused switches
- * nothing on (the access goes first), so the wizard stays on its step and the dialog keeps its
- * refusal.
+ * The MCP wizard's « Activer » leads to the sheet's « Accès » first; a save whose access write is
+ * refused switches nothing on (the access goes first): « Accès » keeps its refusal and its draft,
+ * and the wizard is still on its step.
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
@@ -11,7 +11,7 @@ import { addressesOf } from "../../helpers/addresses.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createSpace } from "../../helpers/seed.ts";
 
-test("a refused access keeps « Accès » and its refusal over the inactive step", async ({
+test("a refused access keeps « Accès » and its refusal, and the inactive step", async ({
   authedPage: page,
   apiClient,
   orgOnlyClient,
@@ -68,6 +68,7 @@ test("a refused access keeps « Accès » and its refusal over the inactive step
     ),
   );
   await page.getByTestId("integration-wizard-activate").click();
+  await expect(page).toHaveURL(/#access$/);
   // The other space holds it switched off: ticked, and unticking it takes the access away.
   await chooseReachMode(page, "audience-space", "chosen");
   const otherBox = page.getByTestId(`audience-space-${other.id}`);
@@ -78,7 +79,9 @@ test("a refused access keeps « Accès » and its refusal over the inactive step
   await narrowing.click();
 
   // « Accès » shows the refusal, and nothing was switched on here: the step stays.
-  await expect(page.getByRole("dialog").getByText(detail)).toBeVisible();
+  await expect(page.getByTestId("audience-error")).toContainText(detail);
   await expect(page.getByTestId("audience-submit")).toBeVisible();
+  await page.getByRole("button", { name: /^(Annuler|Discard)/ }).click();
+  await page.goBack();
   await expect(page.getByTestId("integration-wizard-activate")).toBeVisible();
 });

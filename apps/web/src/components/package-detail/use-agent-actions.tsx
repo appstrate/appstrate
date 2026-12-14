@@ -202,7 +202,6 @@ export function useAgentActions(packageId: string) {
         />
       </ReadSpaceProvider>
       {schedule.dialog}
-      {placement.dialog}
       <RunLaunchRecovery
         launcher={launcher}
         packageId={packageId}

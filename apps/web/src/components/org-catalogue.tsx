@@ -17,30 +17,22 @@ import type { PackageType } from "@appstrate/core/validation";
 import { useCatalogueSpace } from "../hooks/use-catalogue-space";
 import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
 import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
-import { PackageAudienceDialog, ACCESS_PARAM } from "./package-audience/audience-dialog";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
-import { ActivationClosureDialog } from "./catalogue-activation-dialog";
-import { CATALOGUE_KINDS, catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
+import { useActivationClosure } from "./use-activation-closure";
+import { catalogueListAddress, type CatalogueView } from "../lib/catalogue-link";
 import { useOrg } from "../hooks/use-org";
 import { usePackageOwnerOf, useSpaces } from "../hooks/use-spaces";
-import { fetchAgentActivationDetail, useAgents } from "../hooks/use-packages";
-import { missingIntegrations, type MissingDependency } from "../lib/activation-closure";
+import { useAgents } from "../hooks/use-packages";
 import { PackageIcon } from "./package-icon";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
-import {
-  useCatalogueLibrary,
-  useSetPackageActive,
-  type LibraryPackageItem,
-} from "../hooks/use-library";
-import { activationGate, catalogueAdd, catalogueRowOpens } from "../lib/catalogue-gates";
+import { useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
+import { catalogueAdd, catalogueRowOpens } from "../lib/catalogue-gates";
 import {
   cataloguePlacement,
-  detailSpace,
   placementIn,
   type CataloguePlacement,
   type PlacementState,
 } from "../lib/catalogue-placement";
-import { useUrlModalTarget } from "../hooks/use-url-modal";
 import { useListParams } from "../lib/list-params";
 import { INTEGRATION_SOURCES } from "../lib/integration-collection";
 import { IntegrationSourceLabel } from "./integration-source-label";
@@ -72,13 +64,6 @@ const toCardItem = (pkg: LibraryPackageItem): CardItem => ({
   source: pkg.source as CardItem["source"],
 });
 
-/** One activation waiting on the integration question. */
-interface Closure {
-  item: CardItem;
-  spaceId: string;
-  missing: MissingDependency[];
-}
-
 export function OrgCatalogue({
   org,
   view,
@@ -94,7 +79,7 @@ export function OrgCatalogue({
   const into = useCatalogueSpace(active);
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
-  const activate = useSetPackageActive();
+  const closure = useActivationClosure();
   const list = useListParams(["state", "origin", "source"]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // An emptied selection drops the bulk pick.
@@ -148,7 +133,6 @@ export function OrgCatalogue({
   const placementById = new Map(
     ofKind.map((item) => [item.id, cataloguePlacement(item, null)] as const),
   );
-  const spaceNameOf = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
   const sources = list.values("source", INTEGRATION_SOURCES);
   const all = ofKind.filter((item) => {
     if (active === "integration" && sources.length > 0) {
@@ -180,22 +164,8 @@ export function OrgCatalogue({
     const row = rowOf(item);
     return row ? deedsOfRow(row) : undefined;
   };
-  // Activations waiting on the missing-integrations question; a bulk activation queues several,
-  // asked one at a time.
-  const [closures, setClosures] = useState<Closure[]>([]);
-  const closure = closures[0];
-  const nextClosure = () => setClosures((queue) => queue.slice(1));
-  // « Accès » on the package the URL names, of any kind, when it is the reader's to open: the same
-  // verdict as its menu entry (an access, a switch or the owner to decide).
-  const access = useUrlModalTarget(
-    ACCESS_PARAM,
-    library
-      ? CATALOGUE_KINDS.flatMap((kind) => library.packages[kind]).filter(
-          (row) => deedsOfRow(row).audience,
-        )
-      : undefined,
-  );
-  const accessRow = access.target;
+  // « Accès » is the sheet's tab: every door to it leads there.
+  const openAccess = (item: Pick<CardItem, "id">) => navigate(sheet(item.id, { tab: "access" }));
 
   // The map's only; `catalogueListAddress` drops the key when the view changes.
   const states: PlacementState[] = discovering
@@ -257,7 +227,7 @@ export function OrgCatalogue({
           <div className="ml-auto flex min-w-0 justify-end">
             <CatalogueCardAccess
               active={runsSomewhere}
-              onOpenAudience={canOpenAudience ? () => access.open(item.id) : undefined}
+              onOpenAudience={canOpenAudience ? () => openAccess(item) : undefined}
             />
           </div>
         ) : undefined,
@@ -313,45 +283,11 @@ export function OrgCatalogue({
     orgName,
     (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
   );
-  const switchOn = (item: CardItem, spaceId: string) =>
-    activate.mutate({ spaceId, packageId: item.id, active: true });
-
-  // Only an AGENT has a closure the target space must hold: its skills travel with it, its
-  // integrations do not. The manifest is read at click time, from a space that holds the agent.
-  // `true` when switching it on there waits on the question, queued.
-  const askClosure = async (item: CardItem, targetSpaceId: string): Promise<boolean> => {
-    if (item.type !== "agent") return false;
-    const row = library?.packages.agent.find((agent) => agent.id === item.id);
-    const from = row ? detailSpace(cataloguePlacement(row, null), spaces, null) : undefined;
-    if (!from) return false;
-    let declared: { id: string }[];
-    try {
-      const detail = await fetchAgentActivationDetail(item.id, from);
-      declared = detail.dependencies.integrations;
-    } catch {
-      // The question is a courtesy; the run gate is the authority.
-      return false;
-    }
-    const missing = missingIntegrations(
-      declared,
-      library?.packages.integration ?? [],
-      targetSpaceId,
-      // A system INTEGRATION is not exempt like a system agent or skill: the target space's verdict
-      // alone.
-      (row) => activationGate(row, targetSpaceId, true).allowed,
-    );
-    if (missing.length === 0) return false;
-    setClosures((queue) => [...queue, { item, spaceId: targetSpaceId, missing }]);
-    return true;
-  };
-  const activateIn = async (item: CardItem, spaceId: string) => {
-    if (!(await askClosure(item, spaceId))) switchOn(item, spaceId);
-  };
-
   /** The ticked rows that switch on in the picked space, each asked its closure. */
   const activatePicked = () => {
     if (!bulkTargetId) return;
-    for (const item of bulkRows) void activateIn(item, bulkTargetId);
+    for (const item of bulkRows)
+      void closure.activateIn({ ...item, name: item.displayName }, bulkTargetId);
     select(new Set());
   };
 
@@ -361,10 +297,10 @@ export function OrgCatalogue({
   });
   const sourceColumn = useCatalogueSourceColumn((item) => rowOf(item)?.source_kind ?? undefined);
   const actionsColumn = useCatalogueActionsColumn({
-    isPending: activate.isPending,
+    isPending: closure.pending,
     deedsOf,
     onOpen: openSheet,
-    onAccess: (item) => access.open(item.id),
+    onAccess: openAccess,
   });
 
   // The two views are one set seen two ways: they sit in the bar; the rail keeps the kinds.
@@ -421,13 +357,15 @@ export function OrgCatalogue({
           actionsColumn,
         ]}
         // A row leads to its sheet (a link: a new tab, a copied address); on the spaces map the
-        // access holder's row opens « Accès » instead, a dialog over the page.
+        // access holder's row leads to its « Accès » tab.
         rowHref={(item) =>
-          catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "sheet"
-            ? sheet(item.id)
-            : undefined
+          sheet(item.id, {
+            tab:
+              catalogueRowOpens(layout, !!deedsOf(item)?.audience) === "access"
+                ? "access"
+                : undefined,
+          })
         }
-        rowAction={(item) => access.open(item.id)}
         actions={
           <>
             {viewSwitcher}
@@ -437,48 +375,14 @@ export function OrgCatalogue({
                 spaces={bulkSpaces}
                 target={bulkTarget}
                 onPick={into.pick}
-                pending={activate.isPending}
+                pending={closure.pending}
                 onActivate={activatePicked}
               />
             ) : null}
           </>
         }
       />
-      {closure && (
-        <ActivationClosureDialog
-          packageName={closure.item.displayName}
-          spaceName={spaceNameOf(closure.spaceId)}
-          missing={closure.missing}
-          isPending={activate.isPending}
-          onClose={nextClosure}
-          onAgentOnly={() => {
-            switchOn(closure.item, closure.spaceId);
-            nextClosure();
-          }}
-          onActivateAll={async () => {
-            nextClosure();
-            // Judge the agent after every requested integration has settled, including refusals.
-            await Promise.allSettled(
-              closure.missing.map((entry) =>
-                activate.mutateAsync({
-                  spaceId: closure.spaceId,
-                  packageId: entry.id,
-                  active: true,
-                }),
-              ),
-            );
-            switchOn(closure.item, closure.spaceId);
-          }}
-        />
-      )}
-
-      {accessRow && (
-        <PackageAudienceDialog
-          item={accessRow}
-          beforeActivate={(targetSpaceId) => askClosure(toCardItem(accessRow), targetSpaceId)}
-          onClose={access.close}
-        />
-      )}
+      {closure.dialog}
     </>
   );
 }

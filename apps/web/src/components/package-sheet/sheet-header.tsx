@@ -30,6 +30,7 @@ import { sheetTrail } from "../../lib/catalogue-trail";
 import { useOrgSlug, useSheetPath } from "../../hooks/use-scope";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { sheetTabsOf } from "./sheet-tabs";
+import { AudienceSkeleton } from "../package-audience/audience-owner";
 
 export function SheetHeader({
   type,
@@ -166,16 +167,27 @@ function SheetPanelBlocks({ tab, type }: { tab: SheetTab; type: PackageType | un
           <TextSkeleton lines={5} />
         </div>
       );
+    case "access":
+      // Framed like « Définition »: its heading, then the editor's own skeleton.
+      return (
+        <div className={cn(FRAMED_PANEL, "flex flex-col gap-4 p-6")}>
+          <div className="mb-2">
+            <Skeleton className="h-7 w-48" />
+            <Skeleton className="mt-1.5 h-4 w-80 max-w-full" />
+          </div>
+          <AudienceSkeleton />
+        </div>
+      );
     case "used-by":
       return <ListTabSkeleton />;
   }
 }
 
 /**
- * The sheet while it loads: in the header, its trail, identity (icon, title, badges, id), actions
- * (« Lancer dans… » and « Actions » for an agent) and tabs; then the panel of the tab the address
- * opens (`#definition`…). `type` and `system`, once known, give the trail's kind, the tabs
- * (`sheetTabsOf`) and the actions; before, the most tabs it draws and « Actions » alone.
+ * The sheet while it loads: in the header, its trail, identity (icon, title, badges, id),
+ * « Actions » and tabs; then the panel of the tab the address opens (`#definition`…). `type` and
+ * `system`, once known, give the trail's kind and the tabs (`sheetTabsOf`); before, the most tabs
+ * it draws.
  */
 export function PackageSheetSkeleton({
   type,
@@ -195,7 +207,7 @@ export function PackageSheetSkeleton({
         trail={sheetTrail({ t, org, type })}
         tabCount={tabs.length}
         badges={3}
-        actions={type === "agent" ? 2 : 1}
+        actions={1}
       />
       <SheetPanelBlocks tab={open} type={type} />
     </div>

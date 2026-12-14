@@ -3,8 +3,8 @@
 /**
  * Switching a package on from the catalogue, an organization page that names no space:
  *   - a Découvrir card carries one control, « Gérer l'accès… », whatever space the reader last
- *     worked in: its « Accès » decides every space at once, and the card marks a package running
- *     somewhere the reader sees;
+ *     worked in: it leads to the sheet's « Accès », which decides every space at once, and the card
+ *     marks a package running somewhere the reader sees;
  *   - the « Par espace » table's bulk activation names its target: its picker starts empty and the
  *     button stays disabled, its reason written beside it, until a space is picked;
  *   - switching an agent on there asks about the integrations it needs that the space lacks.
@@ -13,6 +13,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
+import { openCardAccess } from "../../helpers/catalogue.ts";
 import { menuItem } from "../../helpers/menu.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
@@ -81,15 +82,14 @@ test("a card's « Gérer l'accès… » switches the package on where « Accès 
     await expect(card.getByTestId("page-space-picker")).toHaveCount(0);
 
     // « Accès » adds Beta among the chosen spaces, switched on: one PUT of the whole access.
-    await access.click();
-    const dialog = page.getByRole("dialog", { name: `Accès à « ${displayName} »` });
+    const panel = await openCardAccess(page, card);
     await chooseReachMode(page, "audience-space", "chosen");
-    await dialog.getByTestId(`audience-space-${beta.id}`).click();
-    await expect(dialog.getByTestId(`audience-switch-${beta.id}`)).toBeChecked();
+    await panel.getByTestId(`audience-space-${beta.id}`).click();
+    await expect(panel.getByTestId(`audience-switch-${beta.id}`)).toBeChecked();
     const put = page.waitForResponse(
       (r) => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/access"),
     );
-    await dialog.getByTestId("audience-submit").click();
+    await page.getByTestId("audience-submit").click();
     const response = await put;
     expect(response.status(), await response.text()).toBe(200);
     await expect(page.getByTestId("audience-submit")).toHaveCount(0);

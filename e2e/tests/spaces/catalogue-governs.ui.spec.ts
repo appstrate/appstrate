@@ -8,7 +8,7 @@
 
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
-import { sheetAction } from "../../helpers/catalogue.ts";
+import { openSheetAccess } from "../../helpers/catalogue.ts";
 import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 
 test("a package page leads to its sheet, which switches it off and moves its home", async ({
@@ -48,12 +48,10 @@ test("a package page leads to its sheet, which switches it off and moves its hom
     await expect(audience).toBeVisible();
     await expect(audience.getByRole("button")).toHaveCount(0);
     await page.getByRole("link", { name: "Gérer l'accès sur la fiche du package" }).click();
-    await expect(page).toHaveURL(atPath(at.packageSheet(`${scope}/${name}`)));
+    await expect(page).toHaveURL(atPath(`${at.packageSheet(`${scope}/${name}`)}#access`));
 
-    // Switched off in Sales from the sheet's « Accès ».
-    const accessDialog = () => page.getByRole("dialog", { name: /Accès à|Access to/ });
-    await sheetAction(page, /Gérer l'accès…|Manage access…/);
-    const activation = accessDialog();
+    // Switched off in Sales from the sheet's « Accès » tab, which the link opened.
+    const activation = await openSheetAccess(page);
     const toggle = activation.getByTestId(`audience-switch-${sales.id}`);
     await expect(toggle).toBeChecked();
     const off = page.waitForResponse(
@@ -64,11 +62,10 @@ test("a package page leads to its sheet, which switches it off and moves its hom
     await toggle.click();
     await activation.getByTestId("audience-submit").click();
     expect((await off).status()).toBe(204);
-    await expect(activation).toHaveCount(0);
+    await expect(activation.getByTestId("audience-submit")).toHaveCount(0);
 
-    // Its home moved to Sales from the same sheet.
-    await sheetAction(page, /Gérer l'accès…|Manage access…/);
-    const move = accessDialog();
+    // Its home moved to Sales from the same tab.
+    const move = activation;
     await move.locator("#audience-owner-select").click();
     await page.getByRole("option", { name: new RegExp(`Sales${stamp}`) }).click();
     const moved = page.waitForResponse(
@@ -77,8 +74,8 @@ test("a package page leads to its sheet, which switches it off and moves its hom
     await move.getByTestId("audience-submit").click();
     const res = await moved;
     expect(res.status(), await res.text()).toBe(200);
-    // The save ends after the move: the context closes once it has.
-    await expect(move).toHaveCount(0);
+    // The save ends after the move: the save bar leaves once it has.
+    await expect(move.getByTestId("audience-submit")).toHaveCount(0);
     const detail = await apiClient.get(`/packages/agents/${scope}/${name}`);
     expect((await detail.json()).home_space_id).toBe(sales.id);
   } finally {

@@ -22,14 +22,13 @@ const NAME = {
 };
 
 describe("a catalogue row", () => {
-  it("links to the address it is given, and falls back to its action without one", () => {
+  it("links to the address it is given, and nowhere without one", () => {
     const html = render(
       <PackagesTable
         tableId="test"
         items={ITEMS}
         columns={[NAME]}
         rowHref={(item) => (item.id === "@acme/notes" ? `/o/acme/packages/${item.id}` : undefined)}
-        rowAction={() => {}}
         isLoading={false}
         failure={null}
       />,

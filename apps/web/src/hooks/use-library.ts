@@ -8,7 +8,8 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
-import { useCurrentSpaceId } from "./use-scope";
+import { useNavigate } from "react-router-dom";
+import { useCurrentSpaceId, useSheetPath } from "./use-scope";
 import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
@@ -245,13 +246,19 @@ export function libraryRow(
     : undefined;
 }
 
-/** The working space's « Activer »: whether its library row lets the reader switch it on, and the act. */
+/**
+ * The working space's « Activer »: whether its library row lets the reader switch it on, and the
+ * act. Where « Accès » must be widened first (`audienceAsked`), the act leads to the package
+ * sheet's « Accès » tab with the space ticked, where saving it is the activation.
+ */
 export function usePackageActivation(
   packageId: string,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
   const setActive = useSetPackageActive();
   const spaceId = useCurrentSpaceId();
+  const sheet = useSheetPath();
+  const navigate = useNavigate();
   const { data: library, isLoading: libraryLoading } = useSpaceLibrary({ enabled });
   const spaceRow = libraryRow(library, packageId);
   // A space lacking the package answers from the org-wide verdicts, read only while the audience
@@ -265,25 +272,25 @@ export function usePackageActivation(
   const row = spaceRow ?? orgRow;
   const gate: ActivationGate | null = spaceId && row ? activationGate(row, spaceId, true) : null;
   const subject = orgRow ?? spaceRow;
-  const audience =
-    subject && gate && audienceAsked(subject, gate, orgRow)
-      ? { id: subject.id, name: subject.name }
-      : null;
+  const asksAccess = !!subject && !!gate && audienceAsked(subject, gate, orgRow);
+  const loading = libraryLoading || orgLoading;
   return {
-    /** Off here, and the reader may switch it on. */
-    mayActivate: !activeHere && !!gate?.allowed,
-    /** The package « Accès » asks about first (`audienceAsked`), else `null`. */
-    audience,
-    /** Why the server refuses; `null` when allowed or no verdict names a reason. */
-    refusal: gate?.refusal ?? null,
+    /** Off here, and the reader may switch it on, or widen « Accès » to; not while it loads. */
+    mayActivate: !loading && !activeHere && (!!gate?.allowed || asksAccess),
+    /** Why the server refuses; `null` when allowed, asked in « Accès », or no verdict names one. */
+    refusal: asksAccess ? null : (gate?.refusal ?? null),
     /** The libraries that decide `mayActivate` are still loading: a refusal is not known yet. */
-    loading: libraryLoading || orgLoading,
+    loading,
     activate: (options?: { onSuccess?: () => void }) => {
-      if (spaceId) setActive.mutate({ spaceId, packageId, active: true }, options);
+      if (!spaceId) return;
+      if (asksAccess) void navigate(sheet(packageId, { tab: "access", activateIn: spaceId }));
+      else setActive.mutate({ spaceId, packageId, active: true }, options);
     },
     pending: setActive.isPending,
   };
 }
+
+export type PackageActivation = ReturnType<typeof usePackageActivation>;
 
 /**
  * The space a write about the package as a whole names (every `/api/packages/…` route requires

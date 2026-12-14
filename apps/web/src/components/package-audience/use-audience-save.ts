@@ -38,7 +38,7 @@ export interface AudienceSave {
  * over: the step is skipped. A space the access joins is never asked: the access places it.
  * `onMoved` hears a written move and `onOffered` the offer's warnings as soon as they stand, so a
  * later step's refusal loses neither. The integrations the spaces the access switched on still lack
- * are toasted once each. The dialog shows the refusal.
+ * are toasted once each. « Accès » shows the refusal.
  */
 export function useAudienceSave(
   packageId: string,
@@ -49,7 +49,7 @@ export function useAudienceSave(
     onMoved,
     onOffered,
   }: {
-    /** The library row the dialog plans on. */
+    /** The library row « Accès » plans on. */
     row: LibraryPackageItem | undefined;
     /** Reads the library row again from the server; rejects when it cannot. */
     reload: () => Promise<LibraryPackageItem | undefined>;

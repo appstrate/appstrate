@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LucideIcon } from "lucide-react";
-import { FileText, FolderTree, History, Layers, PencilRuler } from "lucide-react";
+import { FileText, FolderTree, History, Layers, PencilRuler, Share2 } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
 import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
 
@@ -11,6 +11,7 @@ export const SHEET_TAB_LABEL: Record<SheetTab, { labelKey: string; icon: LucideI
   definition: { labelKey: "detail.overview.definition", icon: PencilRuler },
   files: { labelKey: "detail.overview.explorer", icon: FolderTree },
   versions: { labelKey: "detail.settings.versions", icon: History },
+  access: { labelKey: "detail.tabAccess", icon: Share2 },
   "used-by": { labelKey: "packages.usedBy", icon: Layers },
 };
 

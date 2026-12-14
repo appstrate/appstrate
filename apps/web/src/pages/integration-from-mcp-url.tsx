@@ -32,7 +32,7 @@ import { useAuth } from "../hooks/use-auth";
 import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCreatePackage } from "../hooks/use-mutations";
-import { usePackageActivationFlow } from "../components/package-audience/use-package-activation-flow";
+import { usePackageActivation } from "../hooks/use-library";
 import { usePackageDetail } from "../hooks/use-packages";
 import { useIntegrationDetail, type IntegrationDetailWire } from "../hooks/use-integrations";
 import { encodeIconDataUri } from "../lib/icon-image";
@@ -198,18 +198,14 @@ function NewIntegrationWizard() {
   );
 }
 
-/**
- * Once the package exists: the step it is at, read from it. Owns the « Accès » dialog of the
- * inactive step's « Activer »: the step leaves once the integration runs, and a partial-save
- * refusal needs the dialog to outlive it.
- */
+/** Once the package exists: the step it is at, read from it. */
 function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const { t } = useTranslation("agents");
   const studio = useStudioPath();
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
   const [withoutAccount, setWithoutAccount] = useState(false);
-  const activation = usePackageActivationFlow(packageId, {
+  const activation = usePackageActivation(packageId, {
     enabled: integration.data?.active === false,
   });
 
@@ -290,7 +286,6 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
           </Button>
         </div>
       )}
-      {activation.dialog}
     </>
   );
 }

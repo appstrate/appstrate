@@ -7,7 +7,7 @@
  *   - ticking a package ON in a space it never reached names it in the one access write, which
  *     places it there switched on;
  *   - unticking it in « Accès », once saved, revokes the share and the cell falls back to « — »;
- *   - switching a package off at home (its switch in the catalogue's « Gérer l'accès… ») keeps the row and everything on it;
+ *   - switching a package off at home (its switch in the sheet's « Accès ») keeps the row and everything on it;
  *   - moving the home moves the Provenance column and leaves the source space reading it.
  */
 
@@ -16,7 +16,7 @@ import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { chooseReachMode, reachTrigger } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { seedModel } from "../../helpers/models.ts";
-import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { openPackageSheet, openSheetAccess } from "../../helpers/catalogue.ts";
 import { addressesOf, packageListRest, packageRest } from "../../helpers/addresses.ts";
 
 /** The catalogue row for one package, whatever its provenance. */
@@ -33,13 +33,14 @@ function spaceCell(row: Locator, spaceId: string) {
   return row.locator(`[data-column="space:${spaceId}"]`);
 }
 
-/** Opens a row's « Accès » dialog (the map opens it for a reader who may change it). */
+/** A row leads to its sheet's « Accès » tab (the map's door for a reader who may change it). */
 async function openAccess(page: Page, row: Locator, displayName: string) {
-  await row.getByRole("button", { name: displayName, exact: true }).click();
-  await expect(page.getByRole("dialog", { name: /Accès à|Access to/ })).toBeVisible();
+  await row.getByText(displayName, { exact: true }).click();
+  await expect(page).toHaveURL(/#access$/);
+  await page.getByTestId("audience-space-axis-trigger").waitFor();
 }
 
-/** Flips one space's access in « Accès » and saves; the dialog closes once saved. */
+/** Flips one space's access in « Accès », saves, and comes back to the map. */
 async function toggleSpace(page: Page, row: Locator, displayName: string, spaceId: string) {
   await openAccess(page, row, displayName);
   // The spaces are listed under « Espaces choisis », whichever mode the package stands in.
@@ -47,6 +48,7 @@ async function toggleSpace(page: Page, row: Locator, displayName: string, spaceI
   await page.getByTestId(`audience-space-${spaceId}`).click();
   await page.getByTestId("audience-submit").click();
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
+  await page.goBack();
 }
 
 test("an admin places, revokes, deactivates and moves a package from the catalog", async ({
@@ -122,6 +124,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
   await page.getByRole("button", { name: "Réduire l'accès", exact: true }).click();
   expect((await revoked).status()).toBe(200);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
+  await page.goBack();
   // Taken away, not switched off: neither « Actif » nor « Inactif », the cell is empty again.
   await expect(targetCell).not.toContainText("Actif");
   await expect(targetCell).not.toContainText("Inactif");
@@ -145,7 +148,7 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.url().includes(`/spaces/${browserCtx.org.defaultSpaceId}/packages/${scope}/${name}`),
   );
   await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
-  await sheetAction(page, "Gérer l'accès…");
+  await openSheetAccess(page);
   const homeSwitch = page.getByTestId(`audience-switch-${browserCtx.org.defaultSpaceId}`);
   await expect(homeSwitch).toBeChecked();
   await homeSwitch.click();
@@ -168,13 +171,14 @@ test("an admin places, revokes, deactivates and moves a package from the catalog
       response.request().method() === "POST" &&
       response.url().endsWith(`/spaces/${browserCtx.org.defaultSpaceId}/packages`),
   );
-  // Nobody else uses it, so « Activer » asks the audience first: saving it is the activation.
+  // Nobody else uses it, so « Activer » leads to the sheet's « Accès » first, the space ticked:
+  // saving it is the activation.
   await page.goto(at.studio(packageRest("agent", `${scope}/${name}`)));
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
-  const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
+  await expect(page).toHaveURL(/#access$/);
   // Its owner alone: « Accès » lists its row only, the save switches the home on.
   await expect(reachTrigger(page, "audience-space")).toHaveAttribute("data-value", "own");
-  await access.getByTestId("audience-submit").click();
+  await page.getByTestId("audience-submit").click();
   // 201 says THIS call turned it on — the status reports the state change, not
   // whether a row was created; the row never went away.
   expect((await reactivated).status()).toBe(201);
@@ -315,20 +319,21 @@ test("a switched-off agent leaves the index, stays in the library, and is switch
   expect((await modelWrite).status(), "PATCH …/model on a switched-off agent").toBe(200);
 
   // ── Switched back on from the banner itself ──
-  // Nobody uses it now, so the owner's « Activer » asks the audience first: saving it is the
-  // activation.
+  // Nobody uses it now, so the owner's « Activer » leads to the sheet's « Accès » first: saving it
+  // is the activation.
   const activated = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       response.url().endsWith(`/spaces/${browserCtx.org.defaultSpaceId}/packages`),
   );
   await page.getByRole("button", { name: /^(Activer|Activate)$/ }).click();
-  const access = page.getByRole("dialog", { name: /Accès à|Access to/ });
+  await expect(page).toHaveURL(/#access$/);
   // Its owner alone: « Accès » lists its row only, the save switches the home on.
   await expect(reachTrigger(page, "audience-space")).toHaveAttribute("data-value", "own");
-  await access.getByTestId("audience-submit").click();
+  await page.getByTestId("audience-submit").click();
   // 201: this call is what turned it on.
   expect((await activated).status()).toBe(201);
+  await page.goBack();
   await expect(banner).toHaveCount(0);
 
   // And the index takes it back, on the same rule that dropped it.
