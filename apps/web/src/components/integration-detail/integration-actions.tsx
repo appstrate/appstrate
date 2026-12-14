@@ -11,5 +11,5 @@ import { useViewPackageEntry } from "../package-detail/use-view-package-entry";
  */
 export function IntegrationActions({ packageId }: { packageId: string }) {
   const viewPackage = useViewPackageEntry(packageId);
-  return <PackageActionsMenu sections={menuSections([viewPackage])} inPageSpace={false} />;
+  return <PackageActionsMenu sections={menuSections([viewPackage])} />;
 }

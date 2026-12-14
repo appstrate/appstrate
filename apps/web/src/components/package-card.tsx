@@ -57,7 +57,6 @@ export function PackageCard({
   meta,
   showSpace = false,
   showRun = true,
-  runAsksSpace = false,
   href,
   onOpen,
   headingLevel = 2,
@@ -70,8 +69,6 @@ export function PackageCard({
    * make those cards a row taller than the rest.
    */
   showRun?: boolean;
-  /** The run names its own space (`RunAgentButton`'s `asksSpace`): the dashboard's cards. */
-  runAsksSpace?: boolean;
   /** Where the card leads instead of its Studio page (the catalogue: the package's sheet). */
   href?: string;
   /** What the card does when it has no `href`, instead of navigating. */
@@ -160,7 +157,7 @@ export function PackageCard({
                 <RunAgentButton
                   packageId={id}
                   spaceIds={spaceIds}
-                  asksSpace={runAsksSpace}
+                  displayName={displayName}
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground hover:text-primary desktop-pointer:size-7"

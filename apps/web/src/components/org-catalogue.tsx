@@ -7,15 +7,16 @@
  * A row opens the package's sheet (`/o/<org>/packages/…`), not a Studio page: a Studio address is
  * in one space, and the catalogue is the organization's. It stands in no space: a package's one
  * deed is « Gérer l'accès… », which decides every space at once, and the table's bulk activation
- * installs into the space the reader picks (`useCatalogueSpace`), the request naming it.
+ * installs into the space the click chooses (a separate step when several fit), the request
+ * naming it.
  */
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { PackageType } from "@appstrate/core/validation";
-import { useCatalogueSpace } from "../hooks/use-catalogue-space";
-import { catalogueBulkPick, catalogueBulkTarget } from "../lib/catalogue-space";
+import { useSpaceStep } from "../hooks/use-space-step";
+import { catalogueInstallPlan, catalogueSpaces } from "../lib/catalogue-space";
 import { CatalogueBulkActivate } from "./catalogue-bulk-activate";
 import { useCatalogueDeeds } from "../hooks/use-catalogue-deeds";
 import { useActivationClosure } from "./use-activation-closure";
@@ -76,23 +77,18 @@ export function OrgCatalogue({
   type: PackageType;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
-  const into = useCatalogueSpace(active);
+  const installStep = useSpaceStep();
   const { currentOrg } = useOrg();
   const { data: library, isLoading, error } = useCatalogueLibrary();
   const closure = useActivationClosure();
   const list = useListParams(["state", "origin", "source"]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // An emptied selection drops the bulk pick.
-  const select = (next: Set<string>) => {
-    setSelected(next);
-    into.pick(catalogueBulkPick(next, into.picked));
-  };
   // A tick belongs to one list: another view or kind starts with none.
   const listKey = `${view}/${active}`;
   const [selectedIn, setSelectedIn] = useState(listKey);
   if (selectedIn !== listKey) {
     setSelectedIn(listKey);
-    select(new Set());
+    setSelected(new Set());
   }
 
   const discovering = view === "discover";
@@ -123,6 +119,7 @@ export function OrgCatalogue({
     );
   const spaces = library?.spaces ?? [];
   const { data: reachable } = useSpaces();
+  const installSpaces = catalogueSpaces(reachable, active);
   const isTeamSpace = teamSpacePredicate(reachable);
   const teamSpaces = spaces.filter((space) => isTeamSpace(space.id));
   const sheet = useSheetPath();
@@ -157,7 +154,7 @@ export function OrgCatalogue({
   };
   /** A row may be ticked when some space the reader may install into would switch it on. */
   const canActivate = (item: CardItem) =>
-    into.spaces.some((space) => canActivateIn(item, space.id));
+    installSpaces.some((space) => canActivateIn(item, space.id));
   const deedsOfRow = useCatalogueDeeds();
 
   const deedsOf = (item: Pick<CardItem, "id">) => {
@@ -250,16 +247,11 @@ export function OrgCatalogue({
   const activatable = offered.filter(canActivate).map((item) => item.id);
   const allSelected = activatable.length > 0 && activatable.every((id) => selected.has(id));
   const picked = offered.filter((item) => selected.has(item.id));
-  // The picker offers the spaces where part of the selection switches on; the target is the
-  // reader's pick among them (`catalogueBulkTarget`), and only the rows it switches on are counted.
-  const bulkSpaces = into.spaces.filter((space) =>
-    picked.some((item) => canActivateIn(item, space.id)),
+  // The spaces where part of the selection switches on, each with the rows it would receive.
+  const installPlan = catalogueInstallPlan(installSpaces, picked, canActivateIn);
+  const installable = picked.filter((item) =>
+    installPlan.some((entry) => entry.rows.includes(item)),
   );
-  const bulkTargetId = catalogueBulkTarget(bulkSpaces, into.picked);
-  const bulkTarget = bulkSpaces.find((space) => space.id === bulkTargetId);
-  const bulkRows = bulkTargetId
-    ? picked.filter((item) => canActivateIn(item, bulkTargetId))
-    : picked;
   const openSheet = (item: Pick<CardItem, "id">) => navigate(sheet(item.id));
 
   const { columns: nameColumns, menu: columnMenu } = useColumnVisibility(`catalogue-${active}`, [
@@ -273,9 +265,9 @@ export function OrgCatalogue({
       const next = new Set(selected);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      select(next);
+      setSelected(next);
     },
-    onToggleAll: () => select(allSelected ? new Set() : new Set(activatable)),
+    onToggleAll: () => setSelected(allSelected ? new Set() : new Set(activatable)),
   });
   const ownerOf = usePackageOwnerOf();
   // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
@@ -283,12 +275,28 @@ export function OrgCatalogue({
     orgName,
     (item) => ownerOf(placementById.get(item.id)?.homeSpaceId) ?? null,
   );
-  /** The ticked rows that switch on in the picked space, each asked its closure. */
+  /** The ticked rows that switch on in `spaceId`, each asked its closure. */
+  const activateIn = (spaceId: string) => {
+    for (const item of installPlan.find((entry) => entry.space.id === spaceId)?.rows ?? [])
+      void closure.activateIn({ ...item, name: item.displayName }, spaceId);
+    setSelected(new Set());
+  };
+  /** One space receives the selection: there. Several: the reader chooses at the click. */
   const activatePicked = () => {
-    if (!bulkTargetId) return;
-    for (const item of bulkRows)
-      void closure.activateIn({ ...item, name: item.displayName }, bulkTargetId);
-    select(new Set());
+    const [only] = installPlan;
+    if (installPlan.length === 1 && only) return activateIn(only.space.id);
+    installStep.ask({
+      spaces: installPlan.map((entry) => entry.space),
+      title: t("installStep.title"),
+      confirm: t("installStep.confirm"),
+      hints: Object.fromEntries(
+        installPlan.map((entry) => [
+          entry.space.id,
+          t("installStep.hint", { count: entry.rows.length, total: installable.length }),
+        ]),
+      ),
+      onPick: activateIn,
+    });
   };
 
   const spaceColumns = useCatalogueSpaceColumns({
@@ -371,10 +379,7 @@ export function OrgCatalogue({
             {viewSwitcher}
             {layout === "table" && picked.length > 0 ? (
               <CatalogueBulkActivate
-                count={bulkRows.length}
-                spaces={bulkSpaces}
-                target={bulkTarget}
-                onPick={into.pick}
+                count={installable.length}
                 pending={closure.pending}
                 onActivate={activatePicked}
               />
@@ -383,6 +388,7 @@ export function OrgCatalogue({
         }
       />
       {closure.dialog}
+      {installStep.node}
     </>
   );
 }

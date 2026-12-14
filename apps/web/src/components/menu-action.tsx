@@ -3,7 +3,6 @@
 import { Link } from "react-router-dom";
 import { DropdownMenuItem, DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { replacingNavigation, type MenuAction } from "../lib/menu-action";
-import { SpaceChoiceSubmenu } from "./space-choice-menu";
 
 /** A disabled menu item takes no focus or pointer event: its reason is shown, not titled. */
 function DisabledItemLabel({ label, reason }: { label: string; reason?: string }) {
@@ -16,7 +15,7 @@ function DisabledItemLabel({ label, reason }: { label: string; reason?: string }
   );
 }
 
-/** A deed as a menu entry (a sub-menu of spaces when it asks for one, `inSpaces`). A page's deed is marked `data-page-action` with its id. */
+/** A deed as a menu entry. A page's deed is marked `data-page-action` with its id. */
 export function MenuActionItem({
   action,
   pageAction = false,
@@ -30,21 +29,6 @@ export function MenuActionItem({
     ...(pageAction ? { "data-page-action": action.id } : {}),
     ...(action.testId ? { "data-testid": action.testId } : {}),
   };
-  // The reader chooses the space first: the entry opens the menu of them.
-  if (action.inSpaces && !disabled) {
-    return (
-      <SpaceChoiceSubmenu
-        choice={action.inSpaces}
-        trigger={
-          <>
-            <Icon />
-            {action.label}
-          </>
-        }
-        marks={marks}
-      />
-    );
-  }
   const body = (
     <>
       <Icon />

@@ -67,7 +67,7 @@ function detail(options: {
       queryClient,
       rest: options.agent ? AGENT_REST : "agents/@acme/a/runs/run_1",
       search: "?journalFilter=tools",
-      pageSpace: options.picked ? { pathname: AGENT_ALL, spaceId: options.picked } : undefined,
+      readFallback: options.picked ? { pathname: AGENT_ALL, spaceId: options.picked } : undefined,
     },
   );
 }

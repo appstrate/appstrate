@@ -4,7 +4,7 @@
  * The integration index: what this space can use. Like every index it holds the ACTIVE set; one
  * placed here but switched off, or never switched on, is in the space library. In « Tous
  * les espaces » it lists every space the reader reaches, each integration once naming its spaces;
- * creating and importing act in the page's space (`useSpaceAction`), handed to their dialogs.
+ * creating asks its space at the click (`useSpaceAction`), importing in its dialog.
  */
 
 import { useState } from "react";
@@ -63,16 +63,18 @@ export function IntegrationsPage() {
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null);
   const {
     canCreate,
     creation,
     importing,
     setImporting,
+    importIn,
     createAction,
     actionsMenu,
-    space: actsIn,
+    step,
   } = usePackageIndexActions("integration", t("integrations.create"));
+  const actsIn = creation.space;
   // The wizard creates in one space and opens at its address (`/s/all` has no wizard).
   const wizardAddress = (spaceId: SpaceId) => studio("integrations/new/mcp", spaceId);
 
@@ -204,37 +206,34 @@ export function IntegrationsPage() {
         count={isLoading || error ? undefined : t("integrations.count", { count: shown.length })}
       />
 
-      {/* The import, the creation and their chooser act in the space the actions act in. */}
-      {isSpaceId(actsIn) && (
-        <>
-          {importing && canCreate && (
-            <ImportModal type="integration" spaceId={actsIn} onClose={() => setImporting(false)} />
-          )}
-          {creation.isOpen && (
-            <CreationHandoffModal
-              resource="integration"
-              spaceId={actsIn}
-              onClose={creation.close}
-              onFromUrl={() => creation.leave(wizardAddress(actsIn))}
-              onManual={() => {
-                creation.close();
-                setCreating(true);
-              }}
-              onImport={() => {
-                creation.close();
-                setImporting(true);
-              }}
-              onChat={creation.openChat}
-            />
-          )}
-          {creating && canCreate && (
-            <CreatePackageModal
-              type="integration"
-              spaceId={actsIn}
-              onClose={() => setCreating(false)}
-            />
-          )}
-        </>
+      {step}
+      {importing && canCreate && (
+        <ImportModal type="integration" spaces={importing} onClose={() => setImporting(null)} />
+      )}
+      {creating && canCreate && (
+        <CreatePackageModal
+          type="integration"
+          spaceId={creating}
+          onClose={() => setCreating(null)}
+        />
+      )}
+      {/* The creation chooser acts in the space the click chose. */}
+      {isSpaceId(actsIn) && creation.isOpen && (
+        <CreationHandoffModal
+          resource="integration"
+          spaceId={actsIn}
+          onClose={creation.close}
+          onFromUrl={() => creation.leave(wizardAddress(actsIn))}
+          onManual={() => {
+            creation.close();
+            setCreating(actsIn);
+          }}
+          onImport={() => {
+            creation.close();
+            importIn(actsIn);
+          }}
+          onChat={creation.openChat}
+        />
       )}
     </div>
   );

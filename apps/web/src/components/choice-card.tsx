@@ -5,7 +5,7 @@ import { Button } from "@appstrate/ui/components/button";
 
 /**
  * A full-width option button: icon tile, title (with an optional trailing adornment), description.
- * Other props reach the button, so it can be a menu's trigger (`SpaceChoiceDropdown`).
+ * Other props reach the button.
  */
 export function ChoiceCard({
   icon: Icon,

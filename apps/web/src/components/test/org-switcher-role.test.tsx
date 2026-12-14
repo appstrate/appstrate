@@ -34,7 +34,7 @@ const space = (id: string, role: unknown) => ({
 
 const trigger = (
   spaces: ReturnType<typeof space>[],
-  { overview = false, pageSpace }: { overview?: boolean; pageSpace?: string } = {},
+  { overview = false, readFallback }: { overview?: boolean; readFallback?: string } = {},
 ) =>
   renderInSpace(
     <SidebarProvider>
@@ -44,10 +44,10 @@ const trigger = (
       queryClient: memberSpaceClient(spaces),
       spanning: overview,
       readSpace: false,
-      pageSpace: pageSpace
+      readFallback: readFallback
         ? {
             pathname: studioPath({ org: TEST_ORG.slug, space: overview ? ALL_SPACES : "spc_a" }),
-            spaceId: pageSpace,
+            spaceId: readFallback,
           }
         : undefined,
     },
@@ -80,7 +80,7 @@ describe("the switcher's role in the current space", () => {
   it("names no role in « Tous les espaces », even with a page space picked", () => {
     const html = trigger([space("spc_a", OPERATOR), space("spc_b", CUSTOM)], {
       overview: true,
-      pageSpace: "spc_b",
+      readFallback: "spc_b",
     });
 
     expect(html).not.toContain("Comptable");

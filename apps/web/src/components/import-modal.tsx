@@ -16,11 +16,17 @@ import type { PackageType } from "../hooks/use-packages";
 import { ApiError } from "../api/errors";
 import { errorMessage, onMutationError } from "../lib/mutation-error";
 import { usePackageAddress } from "../hooks/use-scope";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { preselectedStepSpace } from "../lib/space-step";
+import { SpaceField, type StepChoiceSpace } from "./space-step-dialog";
 
 interface ImportModalProps {
   onClose: () => void;
-  /** The space the import writes in. */
-  spaceId: string;
+  /**
+   * The spaces the import may write in (never empty). In « Tous les espaces » several of them
+   * make the dialog ask which, the personal one preselected; one is named, and written in.
+   */
+  spaces: readonly StepChoiceSpace[];
   /**
    * The package type imported for, when the import is opened from that type's
    * page or field: the server refuses an archive of another type before
@@ -46,8 +52,11 @@ function fileRefusal(f: File): "import.errZip" | "import.errSize" | null {
   return f.size > MAX_SIZE ? "import.errSize" : null;
 }
 
-export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalProps) {
+export function ImportModal({ onClose, type, onImported, spaces }: ImportModalProps) {
   const { t } = useTranslation(["agents", "common"]);
+  const choosing = useSpansSpaces() && spaces.length > 1;
+  const [chosen, setChosen] = useState(() => preselectedStepSpace(spaces));
+  const spaceId = choosing ? chosen : (spaces[0]?.id ?? null);
   const [file, setFile] = useState<File | null>(null);
   const [githubUrl, setGithubUrl] = useState("");
   const [error, setError] = useState("");
@@ -105,6 +114,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
   };
 
   const handleFormSubmit = () => {
+    if (!spaceId) return;
     if (file) {
       const force = !!confirmOverwrite || !!confirmIntegrity;
       importPackage.mutate(
@@ -150,7 +160,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
 
   return (
     <FormModal
-      inSpace={spaceId}
+      inSpace={choosing ? false : (spaceId ?? false)}
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();
@@ -161,9 +171,10 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
       title={t("import.title")}
       isPending={isPending}
       submitLabel={submitLabel}
-      submitDisabled={!file && !hasUrl}
+      submitDisabled={!spaceId || (!file && !hasUrl)}
       error={error}
     >
+      {choosing && <SpaceField spaces={spaces} value={chosen} onChange={setChosen} />}
       <div
         className={cn(
           "border-border hover:border-primary/50 cursor-pointer rounded-lg border-2 border-dashed p-8 text-center transition-colors",

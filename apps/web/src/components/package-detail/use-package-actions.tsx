@@ -93,7 +93,13 @@ export function usePackageActions({
   const bundleReaders = useSpacesFor({ permission: "agents:read" }, detail?.space_ids);
   // A run resolves an integration's published version in a space where it is active: the agent
   // using it is created in one of those that grants writing agents, its index opened there.
-  const useInAgent = useSpaceAction({ permission: "agents:write" }, detail?.space_ids);
+  const useInAgent = useSpaceAction({ permission: "agents:write" }, detail?.space_ids, {
+    step: {
+      title: t("useInAgentStep.title", { name: displayName }),
+      confirm: t("useInAgentStep.confirm"),
+      excludedReason: t("useInAgentStep.excluded"),
+    },
+  });
   // An agent with runs in flight in any space is not deleted; while their count is read the
   // deletion waits, saying nothing it does not know yet.
   const inFlight = useAgentRunsInFlightAcross(packageId, { enabled: type === "agent" });
@@ -180,6 +186,7 @@ export function usePackageActions({
   const dialogs = (
     <>
       {!isOwned && fork.modal}
+      {useInAgent.step}
       <ConfirmModal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}

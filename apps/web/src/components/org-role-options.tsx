@@ -37,9 +37,7 @@ export function OrgRoleOptions({
 
   return (
     <FieldSet className="gap-3" disabled={disabled}>
-      <FieldLegend variant="label" className="mb-0">
-        {label}
-      </FieldLegend>
+      <FieldLegend variant="label">{label}</FieldLegend>
       <RadioGroup
         value={value}
         disabled={disabled}

@@ -7,8 +7,8 @@
  * filter and connection columns.
  *
  * In « Tous les espaces » it lists every space the reader reaches, each package
- * once naming its spaces. A row runs in the page's space; creating and
- * importing act in it too (`useSpaceAction`), handed to their dialogs.
+ * once naming its spaces. Creating asks its space at the click (`useSpaceAction`), importing in
+ * its dialog.
  */
 
 import { useState } from "react";
@@ -108,7 +108,10 @@ function PackageIndexBody({
   error: Error | null;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
-  const [creating, setCreating] = useState<{ integrationId: string | null } | null>(null);
+  const [creating, setCreating] = useState<{
+    integrationId: string | null;
+    spaceId: string;
+  } | null>(null);
   const list = useListParams(["origin", "activity", "space"]);
   const [view, setView] = useListView(type);
   const { columns, menu } = useColumnVisibility(
@@ -126,10 +129,12 @@ function PackageIndexBody({
     creation,
     importing,
     setImporting,
+    importIn,
     createAction,
     actionsMenu,
-    space: actsIn,
+    step,
   } = usePackageIndexActions(type, words.create);
+  const actsIn = creation.space;
   // An id that resolves to nothing (typo, out of reach) is not offered: the draft stays plain.
   const integrationDetail = useIntegrationDetail(
     creation.isOpen ? (creation.integrationId ?? undefined) : undefined,
@@ -181,38 +186,35 @@ function PackageIndexBody({
         view={view}
         onViewChange={setView}
       />
-      {/* The import, the creation and their chooser act in the space the actions act in. */}
-      {actsIn && (
-        <>
-          {importing && canCreate && (
-            <ImportModal type={type} spaceId={actsIn} onClose={() => setImporting(false)} />
-          )}
-          {creating !== null && canCreate && (
-            <CreatePackageModal
-              type={type}
-              spaceId={actsIn}
-              integrationId={creating.integrationId ?? undefined}
-              onClose={() => setCreating(null)}
-            />
-          )}
-          {creation.isOpen && (
-            <CreationHandoffModal
-              resource={type}
-              spaceId={actsIn}
-              onClose={creation.close}
-              onManual={() => {
-                creation.close();
-                setCreating({ integrationId: creation.integrationId });
-              }}
-              onImport={() => {
-                creation.close();
-                setImporting(true);
-              }}
-              onChat={creation.openChat}
-              integration={integration}
-            />
-          )}
-        </>
+      {step}
+      {importing && canCreate && (
+        <ImportModal type={type} spaces={importing} onClose={() => setImporting(null)} />
+      )}
+      {creating !== null && canCreate && (
+        <CreatePackageModal
+          type={type}
+          spaceId={creating.spaceId}
+          integrationId={creating.integrationId ?? undefined}
+          onClose={() => setCreating(null)}
+        />
+      )}
+      {/* The creation chooser acts in the space the click chose. */}
+      {actsIn && creation.isOpen && (
+        <CreationHandoffModal
+          resource={type}
+          spaceId={actsIn}
+          onClose={creation.close}
+          onManual={() => {
+            creation.close();
+            setCreating({ integrationId: creation.integrationId, spaceId: actsIn });
+          }}
+          onImport={() => {
+            creation.close();
+            importIn(actsIn);
+          }}
+          onChat={creation.openChat}
+          integration={integration}
+        />
       )}
     </>
   );

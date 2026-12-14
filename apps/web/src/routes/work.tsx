@@ -107,27 +107,15 @@ const detail = (type: "agent" | "skill" | "integration") => <PackageDetailSkelet
 
 /** The collection pages' skeletons: the same bar and rows their page draws for data. */
 const list = {
-  agents: <ListPageSkeleton list="agent" titleKey="common:nav.agents" deeds={2} inSpace views />,
+  agents: <ListPageSkeleton list="agent" titleKey="common:nav.agents" deeds={2} views />,
   skills: (
-    <ListPageSkeleton
-      list="skill"
-      titleKey="settings:packages.type.skills"
-      deeds={2}
-      inSpace
-      views
-    />
+    <ListPageSkeleton list="skill" titleKey="settings:packages.type.skills" deeds={2} views />
   ),
   integrations: (
-    <ListPageSkeleton
-      list="integrations"
-      titleKey="settings:integrations.title"
-      deeds={2}
-      inSpace
-      views
-    />
+    <ListPageSkeleton list="integrations" titleKey="settings:integrations.title" deeds={2} views />
   ),
-  schedules: <ListPageSkeleton titleKey="common:nav.schedules" deeds={1} inSpace />,
-  runs: <ListPageSkeleton titleKey="agents:runs.title" deeds={1} inSpace={false} />,
+  schedules: <ListPageSkeleton titleKey="common:nav.schedules" deeds={1} />,
+  runs: <ListPageSkeleton titleKey="agents:runs.title" deeds={1} />,
   files: <ListPageSkeleton list="documents" titleKey="common:nav.files" deeds={0} views />,
 };
 

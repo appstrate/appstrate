@@ -111,40 +111,25 @@ export function TextSkeleton({ lines = 3, className }: { lines?: number; classNa
 function HeaderBlocks({
   breadcrumbs,
   deeds = 1,
-  inSpace = false,
-  picker = false,
   description = false,
 }: {
   breadcrumbs: BreadcrumbEntry[];
   /** The header's buttons: its primary deed and its « Actions » trigger (`PageActionsMenu`). */
   deeds?: 0 | 1 | 2;
-  inSpace?: boolean;
-  /** A standalone page space picker before the deeds (the dashboard). */
-  picker?: boolean;
   /** The page draws one line under its title (`PageHeader`'s `description`). */
   description?: boolean;
 }) {
   useBreadcrumb(breadcrumbs);
-  const spanning = useSpansSpaces();
   return (
     <div data-page-header className="mb-4">
       <div className="flex min-h-9 items-center justify-between gap-4">
         <Skeleton className="h-7 w-44" />
         {deeds > 0 && (
           <div className="flex shrink-0 gap-2">
-            {spanning && picker && <Skeleton className="h-8 w-13.5" />}
             {/* On a phone each deed is a 32px icon square (`TOOLBAR_PHONE_ICON`). */}
-            {Array.from({ length: deeds }, (_, i) => {
-              // Split, « Actions » leaves its chevron to the picker beside it.
-              const split = spanning && inSpace && i === deeds - 1;
-              return (
-                <DeedSkeleton
-                  key={i}
-                  className={split ? "w-24 max-sm:w-8" : "w-28 max-sm:w-8"}
-                  split={split}
-                />
-              );
-            })}
+            {Array.from({ length: deeds }, (_, i) => (
+              <DeedSkeleton key={i} className="w-28 max-sm:w-8" />
+            ))}
           </div>
         )}
       </div>
@@ -182,12 +167,10 @@ export function DetailPageSkeleton({
   meta,
   spaces,
   actions,
-  split,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
-  split?: boolean;
   /** The next four: `DetailBarSkeleton`'s own. */
   actions?: boolean | number;
   packageId?: boolean;
@@ -206,7 +189,6 @@ export function DetailPageSkeleton({
         meta={meta}
         spaces={spaces}
         actions={actions}
-        split={split}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -355,8 +337,7 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
 const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 3, skill: 1 };
 /**
  * The controls at a package page's bar end: an agent's « Lancer » and an integration's one deed in
- * the space, then the « Actions » every type has. An integration's menu only leads to the sheet,
- * so it is never split with the page space picker.
+ * the space, then the « Actions » every type has.
  */
 const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integration: 2, skill: 1 };
 
@@ -385,7 +366,6 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       spaces
       meta={false}
       actions={PACKAGE_HEADER_CONTROLS[type]}
-      split={type !== "integration"}
       panel={
         tab === CONFIGURATION_TAB ? (
           <RailPanelBlocks />
@@ -536,7 +516,6 @@ export function ListPageSkeleton({
   list,
   titleKey,
   deeds = 1,
-  inSpace = false,
   views = false,
 }: {
   list?: string;
@@ -544,18 +523,13 @@ export function ListPageSkeleton({
   titleKey?: string;
   /** The header's buttons (`HeaderBlocks`): `/o/:org/s/:space/files` has none, an index its catalogue and menu. */
   deeds?: 0 | 1 | 2;
-  inSpace?: boolean;
   /** The bar ends with the cards-or-table switch. */
   views?: boolean;
 }) {
   const { t } = useTranslation(["common", "settings", "agents"]);
   return (
     <Waiting>
-      <HeaderBlocks
-        breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []}
-        deeds={deeds}
-        inSpace={inSpace}
-      />
+      <HeaderBlocks breadcrumbs={titleKey ? [{ label: t(titleKey) }] : []} deeds={deeds} />
       {list ? <ViewedCollectionBlocks list={list} views={views} /> : <CollectionBlocks columns />}
     </Waiting>
   );
@@ -1077,7 +1051,7 @@ export function DashboardSkeleton() {
   const { t } = useTranslation("common");
   return (
     <div>
-      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} picker description />
+      <HeaderBlocks breadcrumbs={[{ label: t("nav.dashboard") }]} description />
       <DashboardBodySkeleton />
     </div>
   );

@@ -12,23 +12,31 @@ import { useSpaceLink } from "../hooks/use-current-space";
 import { useOrg } from "../hooks/use-org";
 import { errorMessage } from "../lib/mutation-error";
 import { usePackageAddress } from "../hooks/use-scope";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { preselectedStepSpace } from "../lib/space-step";
+import { SpaceField, type StepChoiceSpace } from "./space-step-dialog";
 
 interface Props {
   onClose: () => void;
   packageId: string;
-  spaceId: string;
+  /** The spaces the copy may be created in: one is named by the caller, several asked here. */
+  spaces: readonly StepChoiceSpace[];
   defaultName: string;
   type: string;
 }
 
 /** Mounted by the caller while open: closing abandons the name. */
-export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, type }: Props) {
+export function ForkPackageModal({ onClose, packageId, spaces, defaultName, type }: Props) {
   const { t } = useTranslation(["agents", "common"]);
   const { currentOrg } = useOrg();
   const navigate = useNavigate();
   const linkInSpace = useSpaceLink();
   const packagePage = usePackageAddress();
   const forkMutation = useForkPackage();
+  const asksSpace = useSpansSpaces() && spaces.length > 1;
+  // Across spaces with a choice, the personal space first; a single space is the copy's.
+  const [chosen, setChosen] = useState(() => preselectedStepSpace(spaces));
+  const spaceId = asksSpace ? chosen : (spaces[0]?.id ?? null);
 
   const [name, setName] = useState(defaultName.toLowerCase());
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +44,7 @@ export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, typ
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (!spaceId) return;
     setError(null);
     forkMutation.mutate(
       { packageId, name, spaceId },
@@ -53,15 +62,16 @@ export function ForkPackageModal({ onClose, packageId, spaceId, defaultName, typ
 
   return (
     <FormModal
-      inSpace={spaceId}
+      inSpace={asksSpace ? false : (spaceId ?? false)}
       onClose={onClose}
       title={t("fork.title")}
       onSubmit={onSubmit}
       isPending={forkMutation.isPending}
       submitLabel={t("fork.button")}
-      submitDisabled={!isValid}
+      submitDisabled={!isValid || !spaceId}
       error={error}
     >
+      {asksSpace && <SpaceField spaces={spaces} value={chosen} onChange={setChosen} />}
       <FormItem
         id="fork-name"
         label={t("fork.nameLabel")}

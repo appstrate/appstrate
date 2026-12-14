@@ -144,7 +144,7 @@ function renderIn(
     queryClient,
     rest,
     search,
-    pageSpace: picked ? { pathname, spaceId: picked } : undefined,
+    readFallback: picked ? { pathname, spaceId: picked } : undefined,
   });
   /** The list queries allowed to send a request. */
   const asked = (root: string) =>
@@ -233,25 +233,18 @@ describe("a list page across spaces", () => {
     expect(empty(false)).toContain("Nouvelle planification");
   });
 
-  it("creates in the page's space, the picker beside it, greyed where it writes no schedule", () => {
-    const creation = (picked: string) => {
-      const { html } = renderIn(
-        true,
-        <SchedulesListPage />,
-        "/schedules",
-        (qc) => qc.setQueryData(["schedules", "org_1", "across-spaces"], []),
-        SPACES,
-        picked,
-      );
-      // The empty state's button, as the page's own entry draws it.
-      const at = html.indexOf("Nouvelle planification");
-      return { html, button: html.slice(html.lastIndexOf("<button", at), at) };
-    };
-    // Only spc_a writes schedules: it creates there, and the picker names that space.
-    const here = creation("spc_a");
-    expect(here.button).not.toContain('disabled=""');
-    expect(here.html).toContain('aria-label="Espace : Studio"');
-    expect(creation("spc_b").button).toContain('disabled=""');
+  it("offers the creation enabled, with no space choice beside it: the space is asked at the click", () => {
+    const { html } = renderIn(
+      true,
+      <SchedulesListPage />,
+      "/schedules",
+      (qc) => qc.setQueryData(["schedules", "org_1", "across-spaces"], []),
+      SPACES,
+    );
+    // The empty state's button, as the page's own entry draws it.
+    const at = html.indexOf("Nouvelle planification");
+    expect(html.slice(html.lastIndexOf("<button", at), at)).not.toContain('disabled=""');
+    expect(html).not.toContain("Espace :");
   });
 });
 
@@ -286,10 +279,10 @@ describe("the agent index across spaces", () => {
     expect(html).toContain("1 élément");
   });
 
-  it("offers a row's run in the page's space, where it grants it and the row is active", () => {
-    const run = (spaces: typeof SPACES, picked: string) =>
+  it("offers a row's run where one of the row's spaces grants it, whatever any page space", () => {
+    const run = (spaces: typeof SPACES) =>
       /aria-label="Lancer"/.test(
-        renderIn(true, <PackageIndexPage type="agent" />, "/agents", seed, spaces, picked).html,
+        renderIn(true, <PackageIndexPage type="agent" />, "/agents", seed, spaces).html,
       );
     const without = (space: (typeof SPACES)[number]) => ({
       ...space,
@@ -299,34 +292,29 @@ describe("the agent index across spaces", () => {
       without(SPACES[0]!),
       { ...SPACES[1]!, permissions: [...SPACES[1]!.permissions, "agents:run"] },
     ];
-    // spc_a grants `agents:run`, spc_b does not.
-    expect(run(SPACES, "spc_a")).toBe(true);
-    expect(run(SPACES, "spc_b")).toBe(false);
-    // The run follows the page's space, not the working one.
-    expect(run(swapped, "spc_b")).toBe(true);
-    expect(run(swapped, "spc_a")).toBe(false);
-    expect(run([without(SPACES[0]!), SPACES[1]!], "spc_a")).toBe(false);
+    // spc_a grants `agents:run`, spc_b does not; then the other way round.
+    expect(run(SPACES)).toBe(true);
+    expect(run(swapped)).toBe(true);
+    expect(run([without(SPACES[0]!), without(SPACES[1]!)])).toBe(false);
   });
 
-  it("runs a row in one click, in the page's space when the row is active there", () => {
+  it("runs a row in one click, asking the space only where several of the row's spaces run it", () => {
     const runner = (id: string) => space(id, ["agents:read", "agents:run"]);
-    const runButton = (spaceIds: string[], picked: string) => {
+    const runButton = (spaceIds: string[]) => {
       const { html } = renderIn(
         true,
         <PackageIndexPage type="agent" />,
         "/agents",
         (qc) => qc.setQueryData(["agents", "org_1", "across-spaces"], [agent(spaceIds)]),
         [SPACES[0]!, runner("spc_b"), runner("spc_c")],
-        picked,
       );
       const at = html.indexOf('aria-label="Lancer"');
       return at < 0 ? null : html.slice(html.lastIndexOf("<button", at), html.indexOf(">", at));
     };
-    const here = runButton(["spc_b", "spc_c"], "spc_c");
-    expect(here).not.toBeNull();
-    expect(here).not.toContain('aria-haspopup="menu"');
-    // The row is not active in the page's space: no run to offer there.
-    expect(runButton(["spc_b", "spc_c"], "spc_a")).toBeNull();
+    expect(runButton(["spc_b", "spc_c"])).not.toContain('aria-haspopup="menu"');
+    expect(runButton(["spc_b"])).not.toBeNull();
+    // Active in no space the reader may run in: no run to offer.
+    expect(runButton(["spc_x"])).toBeNull();
   });
 
   it("offers no write while the space listing has not answered: it appears once, never flips", () => {
@@ -591,19 +579,18 @@ describe("the dashboard across spaces", () => {
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter/runs/run_a"');
   });
 
-  it("draws no page space picker; a card's run names its own space", () => {
+  it("draws no space choice in a card's run: it asks at click time", () => {
     const runOf = (html: string) => html.match(/<button[^>]*aria-label="Lancer"[^>]*>/g) ?? [];
-    // No space picked on the page: the card's run acts in the one space granting `agents:run`.
+    // The card's run acts in the one space granting `agents:run`.
     const { html } = renderIn(true, <DashboardPage />, "/", seed, SPACES, null);
     expect(html).toContain('data-page-action="ask-ai"');
-    expect(html).not.toContain('data-testid="page-space-picker"');
     expect(runOf(html)).toHaveLength(1);
     expect(runOf(html)[0]).not.toContain("aria-haspopup");
-    // Two spaces run the agent: the button opens the menu of them.
+    // Two spaces run the agent: still a plain button, the step opens on the click.
     const both = [SPACES[0]!, space("spc_b", ["runs:read", "agents:read", "agents:run"])];
     const asked = runOf(renderIn(true, <DashboardPage />, "/", seed, both, null).html);
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain('aria-haspopup="menu"');
+    expect(asked[0]).not.toContain("aria-haspopup");
     // None does: no run.
     const none = [SPACES[1]!];
     expect(runOf(renderIn(true, <DashboardPage />, "/", seed, none, null).html)).toHaveLength(0);
@@ -685,11 +672,10 @@ describe("an agent's page", () => {
         packageId="@acme/reporter"
         detail={detail(spaceIds)}
         spaceIds={spaceIds}
-        picker
         showLabel
       />,
       "/agents/@acme/reporter",
-      // The page holds the detail the picker's spaces wait for.
+      // The page holds the detail it was given.
       (qc) =>
         qc.setQueryData(
           packageDetailQueryOptions("agent", { orgId: "org_1", spaceId: "spc_a" }, "@acme/reporter")
@@ -712,14 +698,15 @@ describe("an agent's page", () => {
     return { html, button };
   };
 
-  it("draws the page space picker beside « Lancer » across spaces only", () => {
+  it("draws « Lancer » alone, with no space choice beside it, across spaces or in one", () => {
     const spaces = [runner("spc_a"), runner("spc_b")];
-    const inMode = runButton(true, ["spc_a", "spc_b"], spaces);
-    expect(inMode.button).toContain('title="Lancer"');
-    expect(inMode.html).toContain('data-testid="page-space-picker"');
-    const here = runButton(false, ["spc_a", "spc_b"], spaces);
-    expect(here.button).toContain('title="Lancer"');
-    expect(here.html).not.toContain('data-testid="page-space-picker"');
+    for (const overview of [true, false]) {
+      const { button, html } = runButton(overview, ["spc_a", "spc_b"], spaces);
+      expect(button).toContain('title="Lancer"');
+      expect(button).not.toContain("aria-haspopup");
+      expect(button).not.toContain('disabled=""');
+      expect(html).not.toContain("Lancer dans");
+    }
   });
 
   it("offers no run where none of its spaces runs it", () => {

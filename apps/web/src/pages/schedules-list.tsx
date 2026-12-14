@@ -39,8 +39,10 @@ export function SchedulesListPage() {
   const spanning = useSpansSpaces();
   const { data: schedules, isLoading, isError, error } = useAllSchedules({ spanning });
   const placeholder = useSearchPlaceholder(t("common:nav.schedules"));
-  // A schedule is created in one space: in « Tous les espaces », the page's.
-  const create = useSpaceAction({ permission: "schedules:write" });
+  // A schedule is created in one space: in « Tous les espaces », the one the click chooses.
+  const create = useSpaceAction({ permission: "schedules:write" }, undefined, {
+    step: { title: t("scheduleCreateStep.title"), confirm: t("scheduleCreateStep.confirm") },
+  });
 
   // The form reads the agents and their settings, and creates, in the space the action acts in:
   // under « Tous les espaces » the address names none, the action does (`create.run`).
@@ -51,8 +53,7 @@ export function SchedulesListPage() {
     icon: Plus,
     onSelect: () => create.run(openNew),
     hidden: !create.offered,
-    disabled: !create.ready,
-    reason: create.reason,
+    disabled: !create.ready || create.pending,
   };
 
   const allColumns = useScheduleColumns({ spanning });
@@ -117,7 +118,7 @@ export function SchedulesListPage() {
         title={t("common:nav.schedules")}
         variant="collection"
         breadcrumbs={[{ label: t("common:nav.schedules") }]}
-        actions={<PageActionsMenu inPageSpace="primary" primary={createAction} />}
+        actions={<PageActionsMenu primary={createAction} />}
       />
 
       <ListToolbar
@@ -140,6 +141,7 @@ export function SchedulesListPage() {
       <ListFooter
         count={isLoading || isError ? undefined : t("schedules.count", { count: shown.length })}
       />
+      {create.step}
       {newSchedule && (
         <ReadSpaceProvider spaceId={newSchedule.spaceId}>
           <NewScheduleModal onClose={() => setNewSchedule(null)} />
