@@ -125,7 +125,7 @@ describe("AudienceReach", () => {
     );
   });
 
-  it("leads with the reader's personal space and its switch alone, when the package is there", () => {
+  it("leads with the reader's personal space, its tick locked, when the package is there", () => {
     const me = { id: "spc_me", name: "Moi", personal: true, icon: null, color: null };
     const personal = {
       id: "spc_me",

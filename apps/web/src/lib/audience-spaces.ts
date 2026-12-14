@@ -303,7 +303,7 @@ export function audiencePlan(
     /** « {home} uniquement » is a mode: a system package has no home, each space switches it. */
     ownShown: choosable,
     rows,
-    /** The reader's own personal space, when the package is there: its switch alone. */
+    /** The reader's own personal space, when the package is there: its tick locked, its switch. */
     personal: own,
     /**
      * The access as it stands, the one a narrowing is measured from: the owner a move leaves holds
