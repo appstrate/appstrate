@@ -317,7 +317,7 @@ export function ConnectMethodBody({
       <FieldSet className="@container gap-3">
         <FieldLegend
           variant="label"
-          className="mb-0 outline-none"
+          className="outline-none"
           ref={focusLegend ? focusOnMount : undefined}
           tabIndex={-1}
         >

@@ -27,9 +27,9 @@ import { AgentRunButton } from "../components/package-detail/agent-run-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { useAgentReach } from "../hooks/use-agent-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
-import { usePageSpace } from "../hooks/use-page-space";
 import { ModelRequiredAlert } from "../components/agent-detail/model-required-alert";
 
 /** The agent Studio page's tabs: what it does in a space. What it IS is its sheet's. */
@@ -68,10 +68,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   // Without `agents:read` a runner launches the agent and follows its own runs, but does not see
   // what it is made of: such a reader opens on Runs (`useAgentReach`, which the skeleton asks too).
   const { readsRuns, fullRead, defaultTab } = useAgentReach(detail?.read_space_ids);
-  // A refused tab speaks of the page's space in « Tous les espaces », of the working one out of
-  // it; its notice blames that space's role only where the role lacks the tab's read.
-  const pageSpace = usePageSpace();
-  const refusalSpaceId = pageSpace.spanning ? pageSpace.spaceId : undefined;
+  // A refused tab speaks of the space its data is read in (the working one out of « Tous les
+  // espaces »); its notice blames that space's role only where the role lacks the tab's read.
+  // Where no space opens it, the notice names none.
+  const readSpaceId = useCurrentSpaceId();
+  const noSpace = readSpaceId === null ? t("detail.roleLimit.noSpace") : undefined;
   // The model verdict alone: it holds whatever else blocks the run first. Read here, beside the
   // detail, so the alert does not wait for the loading gate. In « Tous les espaces » the run's
   // space is chosen at launch: no one space's pin is read.
@@ -131,7 +132,6 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
               variant="outline"
               size="sm"
               className={TOOLBAR_ACTION}
-              picker
             />
             <AgentActions packageId={packageId} />
           </>
@@ -163,9 +163,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
               refusal={{
                 refusal: "agents:detail.roleLimit.overview",
                 needs: AGENT_FULL_READ,
-                spaceId: refusalSpaceId,
+                spaceId: readSpaceId,
               }}
-            />
+            >
+              {noSpace}
+            </RoleLimitNotice>
             {readsRuns && (
               <Button
                 variant="outline"
@@ -187,9 +189,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
             refusal={{
               refusal: "agents:detail.roleLimit.runs",
               needs: RUNS_READ_PERMISSIONS,
-              spaceId: refusalSpaceId,
+              spaceId: readSpaceId,
             }}
-          />
+          >
+            {noSpace}
+          </RoleLimitNotice>
         )}
       </DetailTabPanel>
       <DetailTabPanel value="memory">
@@ -200,9 +204,11 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
             refusal={{
               refusal: "agents:detail.roleLimit.memory",
               needs: MEMORY_READ,
-              spaceId: refusalSpaceId,
+              spaceId: readSpaceId,
             }}
-          />
+          >
+            {noSpace}
+          </RoleLimitNotice>
         )}
       </DetailTabPanel>
       <DetailTabPanel value={CONFIGURATION_TAB} framed>

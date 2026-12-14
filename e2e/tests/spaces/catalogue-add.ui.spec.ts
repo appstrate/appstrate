@@ -5,8 +5,8 @@
  *   - a Découvrir card carries one control, « Gérer l'accès… », whatever space the reader last
  *     worked in: it leads to the sheet's « Accès », which decides every space at once, and the card
  *     marks a package running somewhere the reader sees;
- *   - the « Par espace » table's bulk activation names its target: its picker starts empty and the
- *     button stays disabled, its reason written beside it, until a space is picked;
+ *   - the « Par espace » table's bulk activation names no target up front: « Installer la
+ *     sélection » asks for the space at the click, in a step of its own, when several would do;
  *   - switching an agent on there asks about the integrations it needs that the space lacks.
  */
 
@@ -14,7 +14,6 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
 import { openCardAccess } from "../../helpers/catalogue.ts";
-import { menuItem } from "../../helpers/menu.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 
@@ -79,7 +78,7 @@ test("a card's « Gérer l'accès… » switches the package on where « Accès 
     // Running in Alpha, a space the reader sees: the control carries the check.
     await expect(access).toHaveAccessibleName(/Activé dans au moins un espace/);
     await expect(card.getByRole("button", { name: /^Ajouter/ })).toHaveCount(0);
-    await expect(card.getByTestId("page-space-picker")).toHaveCount(0);
+    await expect(card.getByRole("radio")).toHaveCount(0);
 
     // « Accès » adds Beta among the chosen spaces, switched on: one PUT of the whole access.
     const panel = await openCardAccess(page, card);
@@ -101,7 +100,7 @@ test("a card's « Gérer l'accès… » switches the package on where « Accès 
   expect(await runsIn(apiClient, alpha.id, id)).toBe(true);
 });
 
-test("« Par espace » installs the selection only once its space is picked", async ({
+test("« Par espace » asks the space of the installation at the click", async ({
   browser,
   browserCtx,
   apiClient,
@@ -118,7 +117,7 @@ test("« Par espace » installs the selection only once its space is picked", as
   const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   try {
-    // Beta last worked in: the bulk picker does not take it for a choice.
+    // Beta last worked in: the installation does not take it for a choice.
     await page.goto(at.studio("dashboard", beta.id));
     await expect(page.getByTestId("org-switcher-button")).toHaveAttribute(
       "aria-label",
@@ -129,20 +128,21 @@ test("« Par espace » installs the selection only once its space is picked", as
       .getByRole("checkbox", { name: `Sélectionner Test Agent ${name}`, exact: true })
       .check();
     const install = page.getByRole("button", { name: "Installer la sélection (1)", exact: true });
-    await expect(install).toBeDisabled();
-    await expect(install).toHaveAccessibleDescription("Choisissez l'espace où l'installer");
-    await expect(
-      page.getByText("Choisissez l'espace où l'installer", { exact: true }),
-    ).toBeVisible();
-
-    await page.getByTestId("page-space-picker").click();
-    await menuItem(page, beta.name, { exact: true }).click();
+    // The button is plain: no space is chosen beside it.
     await expect(install).toBeEnabled();
-    await expect(page.getByText("Choisissez l'espace où l'installer", { exact: true })).toHaveCount(
-      0,
-    );
-    const posted = placedIn(page);
+    await expect(install).not.toHaveAttribute("aria-haspopup");
     await install.click();
+
+    const step = page.getByRole("dialog", { name: "Installer la sélection dans quel espace ?" });
+    await expect(step).toBeVisible();
+    const confirm = step.getByRole("button", { name: "Installer", exact: true });
+    await step
+      .getByRole("radiogroup", { name: "Espace" })
+      .getByRole("radio", { name: beta.name })
+      .click();
+    await expect(confirm).toBeEnabled();
+    const posted = placedIn(page);
+    await confirm.click();
     const response = await posted;
     expect(new URL(response.url()).pathname).toBe(`/api/spaces/${beta.id}/packages`);
     expect(response.request().postDataJSON()).toEqual({ packageId: id });
@@ -210,22 +210,20 @@ test("installing an agent asks about the integrations its published version need
     { "If-Match": detail.headers()["etag"]! },
   );
   expect(saved.status(), await saved.text()).toBe(200);
-  const target = await createSpace(orgOnlyClient, `Reports ${Date.now()}`);
+  await createSpace(orgOnlyClient, `Reports ${Date.now()}`);
   const at = addressesOf(browserCtx.org);
   const context = await createAuthedContext(browser, browserCtx.auth);
   try {
     const page = await context.newPage();
     await page.goto(at.catalogue("agent", "spaces"));
     await page.getByRole("checkbox", { name: "Sélectionner Calendar report", exact: true }).check();
-    // Reports is the one space the selection can still be switched on in: picked by itself.
-    await expect(
-      page.getByRole("img", { name: `Espace : ${target.name}`, exact: true }),
-    ).toBeVisible();
+    // Reports is the one space the selection can still be switched on in: it acts there, no step.
     const install = page.getByRole("button", { name: "Installer la sélection (1)", exact: true });
     await expect(install).toBeEnabled();
     await install.click();
     const dialog = page.getByRole("dialog", { name: /Calendar report/ });
     await expect(dialog.getByText("Calendar", { exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /dans quel espace/ })).toHaveCount(0);
     await dialog.getByRole("button", { name: /agent seul/i }).click();
     await expect(
       page.getByText(`Activez ${service} pour pouvoir lancer ${agent} dans cet espace.`, {

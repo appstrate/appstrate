@@ -44,16 +44,7 @@ export function SkeletonBadge({ className }: { className?: string }) {
   );
 }
 
-/**
- * A header deed's box (`h-8`, `className` its width). In « Tous les espaces » a deed that acts in
- * the page's space is a split button (`split`): the box then ends with its space picker's tile.
- */
-export function DeedSkeleton({ className, split = false }: { className: string; split?: boolean }) {
-  if (!split) return <Skeleton className={cn("h-8", className)} />;
-  return (
-    <div className="flex">
-      <Skeleton className={cn("h-8 rounded-r-none", className)} />
-      <Skeleton className="h-8 w-13.5 rounded-l-none" />
-    </div>
-  );
+/** A header deed's box (`h-8`, `className` its width). */
+export function DeedSkeleton({ className }: { className: string }) {
+  return <Skeleton className={cn("h-8", className)} />;
 }

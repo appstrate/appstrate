@@ -5,6 +5,9 @@ import type { Translate } from "@appstrate/ui/components/ui-labels";
 /** Companion of `?create=agent`: the integration the new agent starts with. */
 export const CREATE_INTEGRATION_PARAM = "integration";
 
+/** Companion of `?create=<type>` in « Tous les espaces »: the space the creation acts in, chosen at the click. */
+export const CREATE_SPACE_PARAM = "in";
+
 /** `<agents list>?create=agent&integration=<id>`: the agent creation hand-off, the integration preselected. */
 export function agentCreationWithIntegrationPath(
   agentsAddress: string,

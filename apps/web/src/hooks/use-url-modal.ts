@@ -37,13 +37,15 @@ type ModalStep = { back: true } | { back: false; search: string; replace: boolea
 /**
  * The navigation that sets modal `name` to `next` (`null` closes it) from the current entry.
  * `companions` are the parameters that qualify the modal's value (a version beside a package):
- * they go with it, whenever it closes or names another object.
+ * they go with it, whenever it closes or names another object; `values` sets some of them
+ * (names among `companions`) along with the opening.
  */
 export function modalParamStep(
   current: { search: string; state: unknown },
   name: string,
   next: string | null,
   companions: readonly string[] = NO_COMPANIONS,
+  values: Readonly<Record<string, string>> = {},
 ): ModalStep {
   const opener = openedBy(current.state);
   if (next === null && opener === name) return { back: true };
@@ -53,6 +55,11 @@ export function modalParamStep(
   if (next === null) params.delete(name);
   else params.set(name, next);
   if (next !== previous) for (const companion of companions) params.delete(companion);
+  if (next !== null) {
+    for (const companion of companions) {
+      if (companion in values) params.set(companion, values[companion]!);
+    }
+  }
   const search = searchOf(params);
   if (next === null) return { back: false, search, replace: true, state: current.state };
   if (!open)
@@ -96,9 +103,9 @@ export function useUrlModal(name: string, companions: readonly string[] = NO_COM
   useEffect(() => closeGuard.release(), [closeGuard, location.key]);
   // `setSearchParams` drops the hash, where a detail page's tab lives: navigate explicitly instead.
   const set = useCallback(
-    (next: string | null) => {
+    (next: string | null, values?: Readonly<Record<string, string>>) => {
       if (next === null && !closeGuard.take(location.key)) return;
-      const step = modalParamStep(location, name, next, companions);
+      const step = modalParamStep(location, name, next, companions, values);
       if (step.back) {
         navigate(-1);
         return;
@@ -110,7 +117,11 @@ export function useUrlModal(name: string, companions: readonly string[] = NO_COM
     },
     [location, closeGuard, name, companions, navigate],
   );
-  const open = useCallback((value = "1") => set(value), [set]);
+  const open = useCallback(
+    (value = "1", companionValues?: Readonly<Record<string, string>>) =>
+      set(value, companionValues),
+    [set],
+  );
   const close = useCallback(() => set(null), [set]);
   return {
     /** The parameter's value, or `null` when the modal is closed. */

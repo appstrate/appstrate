@@ -31,7 +31,6 @@ import { SheetDefinition } from "../components/package-sheet/sheet-definition";
 import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/sheet-header";
 import { SheetOverview } from "../components/package-sheet/sheet-overview";
 import { SHEET_TAB_LABEL, sheetTabsOf } from "../components/package-sheet/sheet-tabs";
-import { SheetPackageProvider } from "../hooks/sheet-package";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
@@ -67,19 +66,17 @@ export function PackageSheetPage() {
   // Nobody writes a system package: the organization owns every other one.
   const system = row.source === "system";
   return (
-    <SheetPackageProvider value={{ type, id: packageId }}>
-      <PackageReadSpace pending={<PackageSheetSkeleton type={type} system={system} />}>
-        {/* One body per package and version: the modals it opens hold that package's state. */}
-        <PackageSheetBody
-          key={`${packageId}@${version ?? ""}`}
-          type={type}
-          row={row}
-          system={system}
-          packageId={packageId}
-          versionParam={version}
-        />
-      </PackageReadSpace>
-    </SheetPackageProvider>
+    <PackageReadSpace pending={<PackageSheetSkeleton type={type} system={system} />}>
+      {/* One body per package and version: the modals it opens hold that package's state. */}
+      <PackageSheetBody
+        key={`${packageId}@${version ?? ""}`}
+        type={type}
+        row={row}
+        system={system}
+        packageId={packageId}
+        versionParam={version}
+      />
+    </PackageReadSpace>
   );
 }
 

@@ -7,7 +7,7 @@ import { RoleLimitNotice } from "../role-limit-notice";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useAdmittingSpaces, useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
-import { usePageSpace } from "../../hooks/use-page-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useConfiguresPackage } from "../../hooks/use-org-package-settings";
 import {
   CONFIGURATION_TAB,
@@ -64,8 +64,8 @@ export function AgentConfigurationRail({
     "agents:configure": configures,
     "integrations:read": readsIntegrations,
   };
-  // A refused section names the page's space in « Tous les espaces », the working one out of it.
-  const pageSpace = usePageSpace();
+  // A refused section names the space the page reads in, naming none where no space opens it.
+  const readSpaceId = useCurrentSpaceId();
   // Every section stays in the rail for every role; one the role does not open is marked with a
   // lock and its panel says why (`RoleLimitNotice`).
   const sectionGrants = {
@@ -105,9 +105,11 @@ export function AgentConfigurationRail({
               refusal={{
                 refusal: "agents:detail.roleLimit.section",
                 needs: permission ? [permission] : SCHEDULES_READ,
-                spaceId: pageSpace.spanning ? pageSpace.spaceId : undefined,
+                spaceId: readSpaceId,
               }}
-            />
+            >
+              {readSpaceId === null ? t("detail.roleLimit.noSpace") : undefined}
+            </RoleLimitNotice>
           </div>
         );
       }}

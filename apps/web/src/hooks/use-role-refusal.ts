@@ -2,20 +2,11 @@
 
 import { useTranslation } from "react-i18next";
 import { lowestPresetGranting } from "../lib/lowest-preset";
-import {
-  blamesRole,
-  needPermissions,
-  roleRefusalText,
-  roleRefusesIn,
-  type RoleRefusalFacts,
-  type SpaceNeed,
-} from "../lib/role-refusal";
+import type { RoleRefusalFacts } from "../lib/role-refusal";
 import { spaceLabel } from "../lib/space-label";
-import { useAppConfig } from "./use-app-config";
 import { useCurrentSpaceId } from "./use-scope";
 import { useOrg } from "./use-org";
 import { useSpansSpaces } from "./use-spans-spaces";
-import type { usePageSpace } from "./use-page-space";
 import {
   catalogRoleLabel,
   catalogRoleValue,
@@ -70,26 +61,4 @@ export function useRoleRefusal(
     elsewhere: spanning || spaceId !== workingSpaceId,
     held,
   };
-}
-
-/**
- * Why a deed is greyed in « Tous les espaces » (`greyed`): its role refusal in the page's space
- * when the object is there (`among`) and only the role refuses `need`; any other cause keeps
- * « Indisponible dans … ». Undefined while not greyed.
- */
-export function usePageSpaceReason(
-  page: ReturnType<typeof usePageSpace>,
-  greyed: boolean,
-  need: SpaceNeed | undefined,
-  among?: readonly string[],
-): string | undefined {
-  const { t } = useTranslation();
-  const { features } = useAppConfig();
-  const space = greyed ? page.space : undefined;
-  const byRole = !!space && !!need && roleRefusesIn(space, need, among, features);
-  const facts = useRoleRefusal(space?.id, need ? needPermissions(need) : [], byRole);
-  if (!greyed) return undefined;
-  return byRole && blamesRole(facts)
-    ? roleRefusalText(t, "common:pageSpace.roleRefused", facts)
-    : page.unavailable;
 }

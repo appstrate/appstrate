@@ -2,12 +2,12 @@
 
 /**
  * The agent page in « Tous les espaces » (`/o/<org>/s/all/agents/@scope/name`) acts in the space
- * the reader picks, never in a remembered one. The case that hid a bug: the reader's last space is
- * a THIRD space where the agent is not placed, so the page reads the package in a space that holds
- * it while the address stays under `all`, then « Lancer » is a split button whose picker offers the
- * spaces it runs in (the reader's personal space too), and the space picked is the one both the
- * detail read made before entering it and the launch name in `X-Space-Id`. With a space in the
- * address, « Lancer » runs there at once.
+ * the reader picks at the click, never in a remembered one. The case that hid a bug: the reader's
+ * last space is a THIRD space where the agent is not placed, so the page reads the package in a
+ * space that holds it while the address stays under `all`, then « Lancer » is a plain button that
+ * opens a step offering the spaces it runs in (the reader's personal space too), and the space
+ * picked is the one both the detail read made before entering it and the launch name in
+ * `X-Space-Id`. With a space in the address, « Lancer » runs there at once.
  *
  * The org gets a model so « Lancer » is not held back; the launch is asserted on its request, not
  * on the run, which fails in the background (no provider is reached).
@@ -31,7 +31,7 @@ function recordRequests(page: Page, method: string, path: string): Request[] {
   return seen;
 }
 
-test("in « Tous les espaces », « Lancer » launches in the space its picker names, read from there", async ({
+test("in « Tous les espaces », « Lancer » launches in the space chosen in its step, read from there", async ({
   browser,
   browserCtx,
   apiClient,
@@ -80,18 +80,17 @@ test("in « Tous les espaces », « Lancer » launches in the space its picker n
       page.getByRole("img", { name: `Actif aussi dans Mon espace, ${beta.name}` }),
     ).toBeVisible();
 
-    // « Lancer » is split: its picker (the page's space) offers the three spaces it runs in. Its
-    // default is the agent's home, Alpha.
-    const picker = page.getByRole("button", { name: /^Espace : / }).first();
-    await expect(picker).toHaveAccessibleName(`Espace : ${alpha.name}`);
-    await picker.click();
-    const menu = page.getByRole("menu");
-    await expect(menu).toBeVisible();
-    const entries = menu.getByRole("menuitem");
+    // « Lancer » is a plain button: no space is chosen beside it, the step asks at the click.
+    await expect(page.getByRole("button", { name: /^Espace : / })).toHaveCount(0);
+    await page.getByRole("button", { name: "Lancer", exact: true }).click();
+    const step = page.getByRole("dialog", { name: /dans quel espace/ });
+    await expect(step).toBeVisible();
+    const entries = step.getByRole("radiogroup", { name: "Espace" }).getByRole("radio");
     await expect(entries).toHaveCount(3);
-    await expect(entries.filter({ hasText: "Mon espace" })).toHaveCount(1);
-    await expect(entries.filter({ hasText: alpha.name })).toHaveCount(1);
-    await expect(entries.filter({ hasText: beta.name })).toHaveCount(1);
+    await expect(entries.and(step.getByRole("radio", { name: "Mon espace" }))).toHaveCount(1);
+    // On the agent's own page, the preselection is its home, Alpha.
+    await expect(step.getByRole("radio", { name: alpha.name })).toBeChecked();
+    await expect(step.getByRole("radio", { name: beta.name })).toHaveCount(1);
     expect(launches).toHaveLength(0);
 
     // The page read it in one of the team spaces; pick the OTHER, so the page must read it there
@@ -100,13 +99,12 @@ test("in « Tous les espaces », « Lancer » launches in the space its picker n
     expect([alpha.id, beta.id]).toContain(entered);
     const target = entered === beta.id ? alpha : beta;
     const readsBefore = detailReads.length;
-    await entries.filter({ hasText: target.name }).click();
-    await expect(picker).toHaveAccessibleName(`Espace : ${target.name}`);
+    await step.getByRole("radio", { name: target.name }).click();
     expect(launches).toHaveLength(0);
     const launched = page.waitForRequest(
       (request) => request.method() === "POST" && pathOf(request) === launchPath,
     );
-    await page.getByRole("button", { name: "Lancer", exact: true }).click();
+    await step.getByRole("button", { name: "Lancer", exact: true }).click();
     const launch = await launched;
     expect(spaceOf(launch)).toBe(target.id);
     expect(launches).toHaveLength(1);
@@ -146,20 +144,24 @@ test("on the dashboard in « Tous les espaces », a card's « Lancer » asks whi
       0,
     );
 
-    // The card's run opens the spaces the agent runs in, the reader's personal one first.
+    // The card's run opens a step on the spaces the agent runs in, the reader's personal one first.
     const card = page
       .getByRole("heading", { name: `Test Agent ${name}`, exact: true })
       .locator("xpath=ancestor::*[.//button[@aria-label='Lancer']][1]");
     await card.getByRole("button", { name: "Lancer", exact: true }).click();
-    const entries = page.getByRole("menu").getByRole("menuitem");
+    const step = page.getByRole("dialog", { name: /dans quel espace/ });
+    const entries = step.getByRole("radiogroup", { name: "Espace" }).getByRole("radio");
     await expect(entries).toHaveCount(3);
-    await expect(entries.first()).toContainText("Mon espace");
+    await expect(entries.first()).toHaveAccessibleName(/Mon espace/);
+    // From a card the personal space is preselected.
+    await expect(entries.first()).toBeChecked();
     expect(launches).toHaveLength(0);
 
     const launched = page.waitForRequest(
       (request) => request.method() === "POST" && pathOf(request) === launchPath,
     );
-    await entries.filter({ hasText: beta.name }).click();
+    await step.getByRole("radio", { name: beta.name }).click();
+    await step.getByRole("button", { name: "Lancer", exact: true }).click();
     expect(spaceOf(await launched)).toBe(beta.id);
     expect(launches).toHaveLength(1);
   } finally {

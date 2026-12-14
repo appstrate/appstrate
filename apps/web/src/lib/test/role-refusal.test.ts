@@ -88,11 +88,11 @@ describe("roleRefusalText", () => {
     expect(
       roleRefusalText(
         t,
-        "common:pageSpace.roleRefused",
+        "agents:detail.roleLimit.section",
         facts({ needed: "Créateur", elsewhere: true }),
       ),
     ).toBe(
-      "Votre rôle (Opérateur) dans Default ne permet pas cette action : il faut le rôle Créateur. Demandez-le à un administrateur de l'espace.",
+      "Votre rôle (Opérateur) dans Default ne donne pas accès à cette section : il faut le rôle Créateur. Demandez-le à un administrateur de l'espace.",
     );
     expect(roleRefusalText(t, "agents:detail.roleLimit.memory", facts({ elsewhere: true }))).toBe(
       "Votre rôle (Opérateur) dans Default ne donne pas accès à la mémoire de cet agent. Demandez à un administrateur de l'espace.",
@@ -147,11 +147,11 @@ describe("roleRefusalText", () => {
       expect(
         roleRefusalText(
           t,
-          "common:pageSpace.roleRefused",
+          "agents:detail.roleLimit.section",
           facts({ role: "Viewer", elsewhere: true }),
         ),
       ).toBe(
-        "Your role (Viewer) in Default does not allow this action. Ask an administrator of the space.",
+        "Your role (Viewer) in Default does not give access to this section. Ask an administrator of the space.",
       );
       expect(roleRefusalText(t, "agents:detail.roleLimit.section", facts({ held: true }))).toBe(
         "Unavailable in Default.",

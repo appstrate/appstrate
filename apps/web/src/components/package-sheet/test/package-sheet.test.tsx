@@ -39,13 +39,12 @@ const { memberSpaceClient, testSpace } = await import("../../../test/space-conte
 const { renderAtAddress } = await import("../../../test/render-at-address.ts");
 const { packageDetailQueryOptions } = await import("../../../hooks/use-packages.ts");
 const { useCurrentSpaceId } = await import("../../../hooks/use-scope.ts");
-const { SheetPackageProvider } = await import("../../../hooks/sheet-package.tsx");
 const { PackageReadSpace } = await import("../../package-read-space.tsx");
 const { PackageSheetPage } = await import("../../../pages/package-sheet.tsx");
 const { usePackageActions } = await import("../../package-detail/use-package-actions.tsx");
 const { sheetTabsOf } = await import("../sheet-tabs.ts");
 const { sheetTrail } = await import("../../../lib/catalogue-trail.ts");
-const { libraryReadSpaceId } = await import("../../../lib/page-space.ts");
+const { libraryReadSpaceId } = await import("../../../lib/read-space.ts");
 const { scopeOfAddress } = await import("../../../lib/request-scope.ts");
 const { VersionHistory } = await import("../../version-history.tsx");
 const { invalidateCreatedPackage } = await import("../../../hooks/use-mutations.ts");
@@ -304,11 +303,9 @@ describe("the sheet's home addressing", () => {
         <Route
           path="/o/:org/packages/:scope/:name"
           element={
-            <SheetPackageProvider value={{ type: "agent", id: AGENT_ID }}>
-              <PackageReadSpace pending={<p>pending</p>}>
-                <Probe />
-              </PackageReadSpace>
-            </SheetPackageProvider>
+            <PackageReadSpace pending={<p>pending</p>}>
+              <Probe />
+            </PackageReadSpace>
           }
         />
       </Routes>,
@@ -359,11 +356,9 @@ function menu(
       <Route
         path="/o/:org/packages/:scope/:name"
         element={
-          <SheetPackageProvider value={{ type: row.type, id: row.id }}>
-            <PackageReadSpace pending={<p>pending</p>}>
-              <MenuProbe row={row} detail={detail} />
-            </PackageReadSpace>
-          </SheetPackageProvider>
+          <PackageReadSpace pending={<p>pending</p>}>
+            <MenuProbe row={row} detail={detail} />
+          </PackageReadSpace>
         }
       />
     </Routes>,
@@ -528,11 +523,9 @@ describe("a published version's address", () => {
         <Route
           path="/o/:org/packages/:scope/:name"
           element={
-            <SheetPackageProvider value={{ type: "skill", id: SKILL_ID }}>
-              <PackageReadSpace pending={<p>pending</p>}>
-                <VersionHistory packageId={SKILL_ID} type="skill" canRestore canDelete />
-              </PackageReadSpace>
-            </SheetPackageProvider>
+            <PackageReadSpace pending={<p>pending</p>}>
+              <VersionHistory packageId={SKILL_ID} type="skill" canRestore canDelete />
+            </PackageReadSpace>
           }
         />
       </Routes>,

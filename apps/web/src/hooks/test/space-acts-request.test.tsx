@@ -63,15 +63,11 @@ afterEach(() => {
   stubs = [];
 });
 
-/** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded and `picked` the page's space. */
-function renderInMode(node: React.ReactElement, picked = "spc_b"): QueryClient {
+/** Renders `node` in Atelier, « Tous les espaces » on, with the space listing seeded. */
+function renderInMode(node: React.ReactElement): QueryClient {
   learnOrgSlugs([{ id: "org_1", slug: "acme" }]);
   const qc = memberSpaceClient(SPACES);
-  renderInSpace(node, {
-    spanning: true,
-    queryClient: qc,
-    pageSpace: { pathname: PAGE, spaceId: picked },
-  });
+  renderInSpace(node, { spanning: true, queryClient: qc });
   return qc;
 }
 
@@ -106,9 +102,9 @@ describe("entering a space to act there", () => {
   });
   afterEach(() => get.mockRestore());
 
-  it("reads the agent from the PAGE'S space before entering it, and acts with that read", async () => {
-    const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
-    const qc = renderInMode(<action.Probe />, "spc_c");
+  it("reads the agent from the only space that runs it before entering it, and acts with that read", async () => {
+    const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_c"]));
+    const qc = renderInMode(<action.Probe />);
     let entered: unknown = "not run";
     let actedIn: string | null = null;
     expect(action.current!.ready).toBe(true);
@@ -132,7 +128,7 @@ describe("entering a space to act there", () => {
 
   it("does not enter a space whose read fails", async () => {
     get.mockRejectedValue(new Error("404"));
-    const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_b", "spc_c"]));
+    const action = capture(() => useAgentSpaceAction(PACKAGE_ID, "agents:run", ["spc_c"]));
     renderInMode(<action.Probe />);
     let ran = false;
     action.current!.run(() => (ran = true));
@@ -184,11 +180,11 @@ describe("the deletions name their space", () => {
 });
 
 describe("deleting a package", () => {
-  it("names the package's home, whatever space the page reads in", async () => {
+  it("names the package's home", async () => {
     const del = spyOn(client, "DELETE").mockResolvedValue({});
     stubs.push(del);
     const hook = capture(() => useDeletePackage("skill"));
-    // At home in Coffre, shared to Studio: the page reads in Studio, the deletion acts from home.
+    // At home in Coffre, shared to Studio: the deletion acts from home.
     const row = libraryItem({
       home_space_id: "spc_c",
       placements: [
@@ -203,11 +199,7 @@ describe("deleting a package", () => {
         .queryKey,
       { object: "library", spaces: [], packages: { agent: [], skill: [row], integration: [] } },
     );
-    renderInSpace(<hook.Probe />, {
-      spanning: true,
-      queryClient: qc,
-      pageSpace: { pathname: PAGE, spaceId: "spc_b" },
-    });
+    renderInSpace(<hook.Probe />, { spanning: true, queryClient: qc });
     await hook.current!.mutateAsync(row.id);
     expect(spaceOf(del.mock.calls[0]![1])).toBe("spc_c");
   });

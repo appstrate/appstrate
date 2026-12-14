@@ -1,54 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
-import { PackageMinus, PackagePlus } from "lucide-react";
+import { Share2, PackageMinus, PackagePlus } from "lucide-react";
 import {
   libraryRow,
   useCatalogueLibrary,
   usePackageActivation,
   useSetPackageActive,
 } from "../../hooks/use-library";
-import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSheetOpens } from "../../hooks/use-sheet-opens";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import { useCurrentSpaceId, useSheetPath } from "../../hooks/use-scope";
 import { activationGate, runsIn } from "../../lib/catalogue-gates";
 import { deedEntry, type SpaceDeed } from "../space-deed";
 import type { PackageMenuEntry } from "./package-menu";
 
 /**
- * « Activer » / « Désactiver » on a package's Studio page: they switch the placement of the space
- * the page reads the package in (the working space, or under « Tous les espaces » the page's), as
- * the served verdict there allows (`activationGate`). Activating may lead to the sheet's « Accès »
- * first (`usePackageActivation`).
+ * « Activer » / « Désactiver » on a package's Studio page: they switch the placement of the working
+ * space, as the served verdict there allows (`activationGate`). Activating may lead to the sheet's
+ * « Accès » first (`usePackageActivation`). Under « Tous les espaces » the sheet's « Accès » tab
+ * decides every space at once: both give way to `manageAccess`, a link to it.
  */
 export function usePlacementDeeds(packageId: string) {
   const activation = usePackageActivation(packageId);
   const { data: library } = useCatalogueLibrary();
   const setActive = useSetPackageActive();
   const spaceId = useCurrentSpaceId();
+  const spanning = useSpansSpaces();
+  const sheet = useSheetPath();
+  const { opens } = useSheetOpens();
   const row = libraryRow(library, packageId);
   const mayDeactivate =
     !!row && !!spaceId && runsIn(row, spaceId) && activationGate(row, spaceId, false).allowed;
 
   const activate: SpaceDeed = {
-    offered: activation.mayActivate,
+    offered: !spanning && activation.mayActivate,
     disabled: activation.pending,
     onSelect: () => activation.activate(),
   };
   const deactivate: SpaceDeed = {
-    offered: mayDeactivate,
+    offered: !spanning && mayDeactivate,
     disabled: setActive.isPending,
     onSelect: () => {
       if (spaceId) setActive.mutate({ spaceId, packageId, active: false });
     },
   };
-  return { activate, deactivate };
+  const manageAccess = {
+    offered: spanning && opens(packageId) && (activation.mayActivate || mayDeactivate),
+    to: sheet(packageId, { tab: "access" }),
+  };
+  return { activate, deactivate, manageAccess };
 }
 
-/** The two deeds as the package menu's entries, in its « Administration » group. */
+/** The placement deeds as the package menu's entries, in its « Administration » group. */
 export function placementEntries(
-  deeds: { activate: SpaceDeed; deactivate: SpaceDeed },
+  deeds: ReturnType<typeof usePlacementDeeds>,
   t: TFunction,
 ): PackageMenuEntry[] {
   return [
+    {
+      id: "manage-access",
+      group: "administration",
+      icon: Share2,
+      label: t("packages.access", { ns: "settings" }),
+      hidden: !deeds.manageAccess.offered,
+      to: deeds.manageAccess.to,
+    },
     {
       id: "activate",
       group: "administration",

@@ -12,7 +12,9 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();
 
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
+  await import("../../test/space-context.ts");
+const { ALL_SPACES, studioPath } = await import("../../lib/addresses.ts");
 const { libraryItem } = await import("../../test/library-item.ts");
 const { usePackageReadSpace } = await import("../use-package-read-space.ts");
 const { useCurrentSpaceId } = await import("../use-scope.ts");
@@ -49,7 +51,12 @@ function InPage() {
 }
 
 /** A fresh tab at the agent's page under `all`: nothing remembered. */
-function freshLoad(node: React.ReactElement, rows?: unknown[], spacesFailed = false) {
+function freshLoad(
+  node: React.ReactElement,
+  rows?: unknown[],
+  spacesFailed = false,
+  fellBackTo?: { pathname: string; spaceId: string },
+) {
   const queryClient = memberSpaceClient(SPACES);
   if (spacesFailed) {
     // As the page sees it once the read failed again: no retry on the render.
@@ -73,7 +80,14 @@ function freshLoad(node: React.ReactElement, rows?: unknown[], spacesFailed = fa
     <Routes>
       <Route path="/o/:org/s/:space/agents/:scope/:name" element={node} />
     </Routes>,
-    { queryClient, spanning: true, spaceId: null, readSpace: false, rest: "agents/@acme/reporter" },
+    {
+      queryClient,
+      spanning: true,
+      spaceId: null,
+      readSpace: false,
+      rest: "agents/@acme/reporter",
+      readFallback: fellBackTo,
+    },
   );
 }
 
@@ -96,6 +110,18 @@ describe("a package page's read space on a fresh load of « Tous les espaces »"
   it("reads a package placed but switched off everywhere where it is placed", () => {
     const row = { ...ROW, placements: [placed("spc_c", "inactive"), placed("spc_b", "inactive")] };
     expect(freshLoad(<Probe />, [row])).toContain("false:spc_c");
+  });
+
+  it("reads in the space the page fell back to, on that page only", () => {
+    const page = studioPath({ org: TEST_ORG.slug, space: ALL_SPACES }, "agents/@acme/reporter");
+    expect(freshLoad(<Probe />, [ROW], false, { pathname: page, spaceId: "spc_b" })).toContain(
+      "false:spc_b",
+    );
+    // CONTROL: a fallback made on another page leaves the package's home.
+    const elsewhere = studioPath({ org: TEST_ORG.slug, space: ALL_SPACES }, "skills");
+    expect(freshLoad(<Probe />, [ROW], false, { pathname: elsewhere, spaceId: "spc_b" })).toContain(
+      "false:spc_c",
+    );
   });
 
   it("is what every read of the page reads in", () => {

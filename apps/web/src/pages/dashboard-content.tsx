@@ -215,7 +215,7 @@ function RecentAgents({ agents, spanning }: { agents: AgentListItem[]; spanning:
         return (
           // Spanning, a card names its spaces; its run acts in one of them, asked where several do.
           <div key={item.id} className="w-[19rem] shrink-0">
-            <PackageCard {...item} showSpace={spanning} runAsksSpace headingLevel={3} />
+            <PackageCard {...item} showSpace={spanning} headingLevel={3} />
           </div>
         );
       })}

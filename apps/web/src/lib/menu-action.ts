@@ -2,19 +2,6 @@
 
 import type { To } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
-import type { spaceTile } from "./identity-tile-props";
-
-/**
- * The spaces a choice offers (the page's space, « Activer dans… »): its trigger opens a menu of
- * them under `label`.
- */
-export interface SpaceChoiceMenu {
-  label: string;
-  spaces: readonly Parameters<typeof spaceTile>[0][];
-  onPick: (spaceId: string) => void;
-  /** The space already chosen, marked in the menu (the page's space; « Activer dans… » has none). */
-  selectedId?: string;
-}
 
 /**
  * One deed of a menu, declared once whichever menu draws it. `onSelect` acts in
@@ -35,8 +22,6 @@ export interface MenuAction {
   destructive?: boolean;
   hidden?: boolean;
   testId?: string;
-  /** The reader chooses the space first: the entry opens a menu of them instead of acting. */
-  inSpaces?: SpaceChoiceMenu;
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { FieldLegend } from "@appstrate/ui/components/field";
 import { Input } from "@appstrate/ui/components/input";
 import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -57,7 +58,7 @@ export function SpaceAssignmentsField({
 
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
-      <legend className="mb-2 text-sm font-medium">{t("orgSettings.inviteSpacesLabel")}</legend>
+      <FieldLegend variant="label">{t("orgSettings.inviteSpacesLabel")}</FieldLegend>
       <p className="text-muted-foreground text-sm">{hint}</p>
       {allSpacesAccess ? (
         <Input

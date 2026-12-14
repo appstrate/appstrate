@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { Input } from "@appstrate/ui/components/input";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { Field, FieldDescription, FieldGroup } from "@appstrate/ui/components/field";
+import { Field, FieldDescription, FieldGroup, FieldLegend } from "@appstrate/ui/components/field";
 import { Label } from "@appstrate/ui/components/label";
 import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group";
 import {
@@ -459,7 +459,7 @@ function AddSpaceMemberModal({
       <FieldGroup>
         {canInviteExternal && (
           <fieldset disabled={isPending} className="flex flex-col gap-3">
-            <legend className="mb-3 text-sm font-medium">{t("spaceMembers.addMode")}</legend>
+            <FieldLegend variant="label">{t("spaceMembers.addMode")}</FieldLegend>
             <RadioGroup
               value={mode}
               onValueChange={(value) => {

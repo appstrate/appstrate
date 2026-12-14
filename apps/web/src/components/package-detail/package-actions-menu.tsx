@@ -9,27 +9,22 @@ import { GROUP_LABELS, type menuSections } from "./package-menu";
 
 /**
  * A package page's « Actions » menu, drawn from the sections its hook builds (`useAgentActions` on
- * the Studio page, `usePackageActions` on the sheet), and the dialogs its entries open. Split with
- * the page's space picker across spaces: the entries acting in a space act in the page's. A menu
- * none of whose entries acts in a space (`inPageSpace={false}`: the integration page's, which
- * only leads to the sheet) is not split.
+ * the Studio page, `usePackageActions` on the sheet), and the dialogs its entries open.
  * `GROUP_LABELS` heads each group; `sections` is `undefined` while the hook cannot tell yet, and
  * nothing is drawn.
  */
 export function PackageActionsMenu({
   sections,
   dialogs,
-  inPageSpace = true,
 }: {
   sections: ReturnType<typeof menuSections> | undefined;
   dialogs?: ReactNode;
-  inPageSpace?: boolean;
 }) {
   const { t } = useTranslation("agents");
   if (!sections) return null;
   return (
     <>
-      <PageActionsMenu inPageSpace={inPageSpace ? "menu" : undefined} contentClassName="min-w-64">
+      <PageActionsMenu contentClassName="min-w-64">
         {sections.map(({ group, entries }, index) => (
           <Fragment key={group}>
             {index > 0 && <DropdownMenuSeparator />}

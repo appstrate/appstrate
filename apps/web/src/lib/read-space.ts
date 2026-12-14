@@ -1,34 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { matchPath } from "react-router-dom";
-import type { PackageType } from "@appstrate/core/validation";
 import { isOwnPersonalSpace } from "./own-personal-space";
 import { isSpaceEnterable } from "./space-lists";
-import type { RoutePath } from "./route-access";
 
-const PACKAGE_PAGES = [
-  ["agent", "/o/:org/s/:space/agents/:scope/:name"],
-  ["skill", "/o/:org/s/:space/skills/:scope/:name"],
-  ["integration", "/o/:org/s/:space/integrations/:scope/:name"],
-] as const satisfies readonly (readonly [PackageType, RoutePath])[];
-
-export function packageOfPage(
-  pathname: string,
-  route: RoutePath | undefined,
-): { type: PackageType; id: string } | undefined {
-  for (const [type, pattern] of PACKAGE_PAGES) {
-    if (!route?.startsWith(pattern)) continue;
-    const params = matchPath({ path: pattern, end: false }, pathname)?.params;
-    if (params?.scope && params.name) return { type, id: `${params.scope}/${params.name}` };
-  }
-  return undefined;
-}
-
-/**
- * The page's pick, else `preferred`, else the reader's personal space. The read space and the
- * action space both make it, so a page never reads in one space while acting in another.
- */
-export function pageSpaceId(
+/** The fallback pick, else `preferred`, else the reader's personal space, among `eligible`. */
+export function preferredReadSpaceId(
   eligible: readonly { id: string; personal: boolean; access: "member" | "none" }[],
   picked: string | null,
   preferred: string | null | undefined,
@@ -51,7 +27,7 @@ export function packageReadSpaceId(
     (space) => isSpaceEnterable(space) && holdingIds.includes(space.id),
   );
   return (
-    pageSpaceId(holding, picked, homeSpaceId) ??
+    preferredReadSpaceId(holding, picked, homeSpaceId) ??
     holdingIds.find((id) => holding.some((s) => s.id === id)) ??
     null
   );

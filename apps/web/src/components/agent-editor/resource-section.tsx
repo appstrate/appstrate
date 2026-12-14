@@ -45,7 +45,8 @@ import {
 import { rowSpace } from "../../lib/across-spaces";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLink } from "../../hooks/use-current-space";
-import { deedEntry, usePageSpaceDeed } from "../space-deed";
+import { deedEntry, spacesDeed } from "../space-deed";
+import type { StepChoiceSpace } from "../space-step-dialog";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { packagePermission } from "@appstrate/core/permissions";
@@ -102,8 +103,8 @@ export function ResourceSection({
     spanning ? rowSpace(item?.space_ids, workingSpaceId) : undefined;
   const write = packagePermission(type, "write");
   const writers = useSpacesFor({ permission: write });
-  const [importSpaceId, setImportSpaceId] = useState<string | null>(null);
-  const importDeed = usePageSpaceDeed(writers.targets, setImportSpaceId, [write]);
+  const [importSpaces, setImportSpaces] = useState<readonly StepChoiceSpace[] | null>(null);
+  const importDeed = spacesDeed(writers.targets, setImportSpaces);
   const [picking, setPicking] = useState(false);
   const [toolsId, setToolsId] = useState<string | null>(null);
   const toolsEntry = selectedEntries.find((entry) => entry.id === toolsId);
@@ -351,11 +352,11 @@ export function ResourceSection({
         </div>
       )}
 
-      {importSpaceId && (
+      {importSpaces && (
         <ImportModal
-          spaceId={importSpaceId}
+          spaces={importSpaces}
           type={type}
-          onClose={() => setImportSpaceId(null)}
+          onClose={() => setImportSpaces(null)}
           onImported={addImported}
         />
       )}

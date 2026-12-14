@@ -184,7 +184,6 @@ export function DetailBarSkeleton({
   spaces = false,
   actions = true,
   badges = 0,
-  split = false,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
@@ -197,15 +196,13 @@ export function DetailBarSkeleton({
   meta?: boolean;
   /**
    * The page draws an action at the bar's end (its deed), or that many controls (a package's
-   * sheet: « Lancer dans… », « Actions »).
+   * sheet: « Lancer », « Actions »).
    */
   actions?: boolean | number;
   /** The badges beside the title (a package's sheet: its type, version, provenance). */
   badges?: number;
-  split?: boolean;
 }) {
   useBreadcrumb([...(trail ?? []), ...(title ? [{ label: title }] : [])]);
-  const spanning = useSpansSpaces();
 
   return (
     <>
@@ -245,17 +242,12 @@ export function DetailBarSkeleton({
         <ShellHeaderActions>
           {typeof actions === "number" ? (
             <div className="flex flex-wrap items-center gap-2">
-              {/* The last control is « Actions », split with the page space picker when `split`. */}
               {Array.from({ length: actions }, (_, i) => (
-                <DeedSkeleton
-                  key={i}
-                  className="w-28"
-                  split={spanning && split && i === actions - 1}
-                />
+                <DeedSkeleton key={i} className="w-28" />
               ))}
             </div>
           ) : (
-            <DeedSkeleton className="w-20" split={spanning && split} />
+            <DeedSkeleton className="w-20" />
           )}
         </ShellHeaderActions>
       )}

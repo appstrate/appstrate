@@ -7,22 +7,17 @@ import { defaultRunVersion } from "../lib/version-selector";
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
-import { ButtonGroup } from "@appstrate/ui/components/button-group";
 import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
-import { PageSpacePicker } from "./page-space-picker";
-import { SpaceChoiceDropdown } from "./space-choice-menu";
 import { RunModal } from "./run-modal";
 import { RunLaunchRecovery } from "./run-launch-recovery";
 import { useRunLauncher } from "../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../hooks/use-packages";
 import { useAgentSpaceAction } from "../hooks/use-agent-run-space";
 import { useSpacesFor } from "../hooks/use-space-action";
-import { usePageSpace } from "../hooks/use-page-space";
 import { ReadSpaceProvider } from "../hooks/read-space";
 import { useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
-import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { agentHasInput, runInputOpens } from "../lib/run-input";
 import type { LaunchRefusal } from "../lib/run-launch";
@@ -32,16 +27,15 @@ const NO_SPACES: readonly string[] = [];
 
 interface RunAgentButtonProps {
   packageId: string;
-  /** The spaces the agent runs in: in « Tous les espaces » a click enters the page's space, if among them. */
-  spaceIds?: readonly string[];
-  /** The left half of a split button with the page's space picker (the agent's page); a card has none. */
-  picker?: boolean;
   /**
-   * In « Tous les espaces », the button names its own space among the agent's instead of the
-   * page's: it runs at once where one space runs the agent, and asks which where several do
-   * (the dashboard's cards, whose page has no space of its own).
+   * The spaces the agent runs in: in « Tous les espaces » a click runs at once where one of them
+   * lets the reader run it, and asks which where several do.
    */
-  asksSpace?: boolean;
+  spaceIds?: readonly string[];
+  /** The agent's name in the space step's title; the detail's, else the package id, by default. */
+  displayName?: string;
+  /** The agent's home space: the step opens on it (the agent's own page); else on the personal space. */
+  ownerSpaceId?: string | null;
   /** When provided, skips the lazy fetch (detail page case). */
   detail?: AgentDetail;
   version?: string;
@@ -63,8 +57,8 @@ interface RunAgentButtonProps {
 export function RunAgentButton({
   packageId,
   spaceIds = NO_SPACES,
-  picker = false,
-  asksSpace = false,
+  displayName,
+  ownerSpaceId,
   detail: providedDetail,
   version,
   disabled,
@@ -79,18 +73,14 @@ export function RunAgentButton({
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const workingSpaceId = useCurrentSpaceId();
-  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds);
-  const pageSpaces = usePageSpace().spaces;
-  // Its own space: the spaces running the agent, the reader's personal one first.
-  const own = asksSpace && runAction.spanning;
-  const ownSpaces = own
-    ? [...runAction.targets].sort(
-        (a, b) => Number(isOwnPersonalSpace(b)) - Number(isOwnPersonalSpace(a)),
-      )
-    : [];
-  const ready = own || runAction.ready;
-  // A row's button runs in the page's space or not at all; the page's own greys until it can.
-  const canRun = runAction.offered && (picker || ready);
+  const runAction = useAgentSpaceAction(packageId, "agents:run", spaceIds, {
+    title: t("runStep.title", { name: displayName ?? providedDetail?.display_name ?? packageId }),
+    confirm: t("runStep.confirm"),
+    preselect: ownerSpaceId ? "owner" : "personal",
+    ownerSpaceId,
+    excludedReason: t("runStep.excluded"),
+  });
+  const canRun = runAction.offered;
   // A reader who runs agents somewhere sees a blocked button with its reason, even where this
   // agent runs in none of the spaces offered.
   const runsAgents = useSpacesFor({ permission: "agents:run" }).offered;
@@ -151,8 +141,7 @@ export function RunAgentButton({
     e.stopPropagation();
 
     // Runs in the space the action acts in: every request `start` sends names it.
-    if (!own) runAction.run(start);
-    else if (ownSpaces.length === 1) runAction.runIn(ownSpaces[0]!.id, start);
+    runAction.run(start);
   };
 
   const start = (spaceId: string) => {
@@ -184,27 +173,15 @@ export function RunAgentButton({
     detail,
   });
   const isPending = isFetching || runAction.entering || launcher.isPending;
-  const isDisabled = disabled || isPending || neverPublished || !ready;
+  const isDisabled = disabled || isPending || neverPublished || !runAction.ready;
   const blockedTitle =
     disabled && disabledTitle
       ? disabledTitle
       : neverPublished
         ? t("detail.titleNeverPublished")
-        : own
-          ? null
-          : runAction.reason;
-  // Several spaces run the agent: the button opens the menu of them, a pick runs there.
-  const spaceChoice =
-    ownSpaces.length > 1
-      ? {
-          label: t("detail.runIn"),
-          spaces: ownSpaces,
-          onPick: (spaceId: string) => runAction.runIn(spaceId, start),
-        }
-      : undefined;
+        : null;
 
   if (!canRun && !(runsAgents && disabled && blockedTitle)) return null;
-  const split = picker && runAction.spanning && pageSpaces.length > 0;
 
   // Non-blocking warning dot — surfaced when integration connections aren't
   // ready, but the button stays clickable (recovery via MissingConnectionsModal).
@@ -219,9 +196,9 @@ export function RunAgentButton({
       </span>
     ) : null;
 
-  const runButton = (
-    <DisabledReasonTooltip reason={blockedTitle}>
-      <SpaceChoiceDropdown choice={spaceChoice}>
+  return (
+    <>
+      <DisabledReasonTooltip reason={blockedTitle}>
         <PendingButton
           variant={variant}
           size={size}
@@ -239,20 +216,8 @@ export function RunAgentButton({
           {showLabel && runLabel}
           {warningDot}
         </PendingButton>
-      </SpaceChoiceDropdown>
-    </DisabledReasonTooltip>
-  );
-
-  return (
-    <>
-      {split ? (
-        <ButtonGroup seamless>
-          {runButton}
-          <PageSpacePicker />
-        </ButtonGroup>
-      ) : (
-        runButton
-      )}
+      </DisabledReasonTooltip>
+      {runAction.step}
 
       {detail && (
         <ReadSpaceProvider spaceId={target ?? workingSpaceId}>
