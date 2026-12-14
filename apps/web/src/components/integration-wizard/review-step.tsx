@@ -12,8 +12,8 @@ import { DiscoveryBadge } from "./discovery-badge";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
-import { manifestConnectionOptional } from "../../lib/integration-server-sync";
 import {
+  offersSignInWhenNeeded,
   wizardAuthKind,
   type DiscoveryResult,
   type WizardAuthKind,
@@ -164,7 +164,7 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {manifestConnectionOptional(manifest) && (
+      {offersSignInWhenNeeded(result) && (
         <CheckboxField
           id="integration-wizard-sign-in-when-needed"
           checked={signInWhenNeeded}

@@ -74,7 +74,6 @@ import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
-  remoteRunWarnings,
   toLaunchOverrides,
   type LaunchOverrides,
 } from "../services/integration-connection-resolver.ts";
@@ -373,6 +372,7 @@ export function createRunsRemoteRouter() {
             version: src.stage,
             dependencyOverrides,
           }),
+          noServeWithoutConnection: true,
         });
       } else {
         // Composing: `agents:write` on top of the route's `agents:run` —
@@ -398,6 +398,7 @@ export function createRunsRemoteRouter() {
           // Same overrides `createRun` freezes with below, so the preflight
           // memo holds the versions the run will spawn.
           dependencyOverrides,
+          noServeWithoutConnection: true,
           body: {
             manifest: src.manifest,
             prompt: src.prompt,
@@ -492,7 +493,7 @@ export function createRunsRemoteRouter() {
       return c.json({
         id: result.runId,
         ...result.sinkCredentials,
-        warnings: remoteRunWarnings(warnings),
+        warnings,
       });
     },
   );

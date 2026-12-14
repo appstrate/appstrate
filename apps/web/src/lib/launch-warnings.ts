@@ -7,6 +7,9 @@ import type {
 import i18n from "../i18n";
 import type { components } from "../api/schema";
 import { integrationIdOfField } from "./connection-choice";
+import { isSpaceId, packageRest, type StudioRest, type StudioSpace } from "./addresses";
+import { agentConnectionsTabVisible } from "./agent-configuration-sections";
+import { agentConfigurationHref } from "./settings-section-href";
 
 /** One `warnings[]` item: an integration the run starts without, and why. */
 export type LaunchWarning = components["schemas"]["ConnectionResolutionWarning"];
@@ -17,6 +20,30 @@ export type LaunchTarget = { kind: "run" } | { kind: "schedule"; userId: string 
 /** Whether the run binds the VIEWER's connections, the only ones the Connexions tab offers. */
 export function isViewersLaunch(target: LaunchTarget, viewerId: string | undefined): boolean {
   return target.kind === "run" || (target.userId !== null && target.userId === viewerId);
+}
+
+/**
+ * Where « Connecter » leads: the agent's Connexions in the launch's space (`launchSpaceId`, else the
+ * working one), reached and granted there; `null` when the tab is not offered. Its pickers hold the
+ * VIEWER's connections, so only for their own launch.
+ */
+export function connectActionHref(input: {
+  target: LaunchTarget;
+  viewerId: string | undefined;
+  agentPackageId: string;
+  launchSpaceId: string | null;
+  workingSpaceId: string | null;
+  studio: (rest: StudioRest, space?: StudioSpace) => string;
+  canReach: (path: string) => boolean;
+  grants: (spaceId: string | undefined, permission: string) => boolean;
+}): string | null {
+  if (!isViewersLaunch(input.target, input.viewerId)) return null;
+  const launchSpace = input.launchSpaceId ?? input.workingSpaceId;
+  const space = isSpaceId(launchSpace) ? launchSpace : undefined;
+  const agentPath = input.studio(packageRest("agent", input.agentPackageId), space);
+  const offered =
+    input.canReach(agentPath) && agentConnectionsTabVisible((p) => input.grants(space, p));
+  return offered ? agentConfigurationHref(agentPath, "connections") : null;
 }
 
 /** The layers that can choose `[]`: an org default is never empty, and the fallback binds. */

@@ -216,6 +216,7 @@ export async function resolveRunPreflight(params: {
   connectOffers?: ConnectOfferPolicy | null;
   /** Request paths only, like `connectOffers`: forwarded to readiness verbatim. */
   launchSpaces?: LaunchSpacesLookup;
+  noServeWithoutConnection?: boolean;
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
 
@@ -278,6 +279,7 @@ export async function resolveRunPreflight(params: {
     manifestCache,
     ...(params.connectOffers ? { connectOffers: params.connectOffers } : {}),
     ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
+    noServeWithoutConnection: params.noServeWithoutConnection,
   });
 }
 

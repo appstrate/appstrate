@@ -132,7 +132,6 @@ export async function discoverRemoteIntegration(
     name: `@${input.orgSlug}/${toSlug(hostDisplayName(url))}`,
     source: { kind: "remote", remote: { url, transport: server.transport } },
     ...(auth ? { auths: { [auth.key]: auth.auth } } : {}),
-    ...(auth?.connectionOptional ? { _meta: { [CONNECTION_META_KEY]: { optional: true } } } : {}),
   };
   if (identity.description) {
     manifest.description = identity.description;
@@ -166,11 +165,10 @@ const AUTHENTICATION_NOT_DETECTED = {
     "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and no OAuth protected-resource metadata (RFC 9728) for this URL was found or could be read. If its tool calls are refused for lack of a credential, declare the authentication its provider documents.",
 };
 
-/** An open server's auth comes from its metadata alone: the proposal offers an optional connection. */
+/** An open server's auth comes from its metadata alone: its connection MAY be made optional. */
 const AUTHENTICATION_FROM_METADATA = {
   code: "authentication_from_metadata",
-  message:
-    "The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728). The proposal offers an optional connection: with none in reach, the server is called without a credential.",
+  message: `The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728), and the proposal requires a connection. Only if the user asks to call the server without a connection when none is in reach (the server then decides which tools need an account), set _meta["${CONNECTION_META_KEY}"] to { "optional": true } and _meta["${AUTH_META_KEY}"].required to false on the auth.`,
 };
 
 /**
@@ -397,8 +395,6 @@ const notAnMcpServer = (url: string) =>
 interface DiscoveredAuth {
   key: string;
   auth: Record<string, unknown>;
-  /** The server serves MCP without a credential: the proposal offers an optional connection. */
-  connectionOptional?: true;
   provenance: Provenance;
   warnings: { code: string; message: string }[];
   resourceName?: string;
@@ -432,7 +428,7 @@ async function discoverAuth(
   });
   if (metadataUnreachable) throw unreadableMetadata("protected_resource");
 
-  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl, true);
+  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl);
 
   const atOrigin = await resolveOAuthEndpoints({ issuer: origin, fetchImpl });
   if (atOrigin.metadataUnreachable) throw unreadableMetadata("authorization_server");
@@ -445,7 +441,6 @@ async function discoverAuth(
         method: "none",
         scopes,
         catalog: scopes,
-        required: true,
       }),
       provenance: "guessed",
       warnings: provisionabilityWarnings(origin, atOrigin, false),
@@ -471,23 +466,16 @@ async function discoverOpenServerAuth(
     fetchImpl: boundFetch,
   });
   if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
-  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch, false);
-  return {
-    ...auth,
-    connectionOptional: true,
-    warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA],
-  };
+  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch);
+  return { ...auth, warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA] };
 }
 
-/**
- * The oauth2 auth RFC 9728 metadata describes; `required`: the server serves nothing without one.
- */
+/** The oauth2 auth RFC 9728 metadata describes. */
 async function authFromMetadata(
   origin: string,
   md: ProtectedResourceMetadata,
   challengeScopes: string[] | undefined,
   fetchImpl: typeof fetch,
-  required: boolean,
 ): Promise<DiscoveredAuth> {
   const advertised = md.authorizationServers[0]!;
   const issuer = isBlockedEgressUrl(advertised) ? undefined : advertised;
@@ -516,7 +504,6 @@ async function authFromMetadata(
       method: autoClient ? "none" : "client_secret_post",
       scopes,
       catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),
-      required,
     }),
     provenance: "detected",
     warnings: [
@@ -597,7 +584,6 @@ function oauth2Auth(
     method: "none" | "client_secret_post";
     scopes: string[];
     catalog: string[];
-    required: boolean;
   },
 ): Record<string, unknown> {
   return {
@@ -613,7 +599,7 @@ function oauth2Auth(
     delivery: bearerDelivery("{$credential.access_token}"),
     _meta: {
       [OAUTH_META_KEY]: { scope_separator: " " },
-      [AUTH_META_KEY]: { required: opts.required },
+      [AUTH_META_KEY]: { required: true },
     },
   };
 }

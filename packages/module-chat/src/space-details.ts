@@ -318,16 +318,29 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
   }
   return [...byId.keys()].sort().map((id) => {
     const entry = byId.get(id)!;
+    // A space both to connect and usable without a connection reads as one clause, not two.
+    const bothSpaces = (entry.open.get("usable") ?? []).filter((space) =>
+      entry.unconnected.includes(space),
+    );
+    const unconnectedOnly = entry.unconnected.filter((space) => !bothSpaces.includes(space));
     const where = [
       entry.usable.length ? `usable in ${names(entry.usable)}` : "",
       entry.reconnect.length
         ? `its connection must be reconnected in ${names(entry.reconnect)}`
         : "",
       entry.off.length ? `switched off in ${names(entry.off)}` : "",
-      entry.unconnected.length ? `not connected in ${names(entry.unconnected)}` : "",
+      unconnectedOnly.length ? `not connected in ${names(unconnectedOnly)}` : "",
+      bothSpaces.length
+        ? `usable without an account in ${names(bothSpaces)} (tools needing one fail until connected)`
+        : "",
       ...(Object.keys(OPEN_STANDING) as OpenStanding[]).map((standing) => {
-        const spaces = entry.open.get(standing);
-        return spaces ? `needs no connection, ${OPEN_STANDING[standing]} in ${names(spaces)}` : "";
+        const spaces = (entry.open.get(standing) ?? []).filter(
+          (space) => standing !== "usable" || !bothSpaces.includes(space),
+        );
+        if (!spaces.length) return "";
+        return standing === "usable"
+          ? `usable without a connection in ${names(spaces)}`
+          : `without a connection: ${OPEN_STANDING[standing]} in ${names(spaces)}`;
       }),
     ].filter(Boolean);
     const connections =
@@ -427,8 +440,8 @@ function renderLists(details: readonly SpaceDetail[], level: "full" | "names"): 
         counted,
       ),
       ...countedLine(
-        "Integrations that need no connection",
-        "an integration listed above may also need none there",
+        "Integrations usable without a connection",
+        "an integration listed above may also be usable without one there",
         countedOpen,
       ),
     );
@@ -471,7 +484,7 @@ function renderCounts(details: readonly SpaceDetail[]): string[] {
               "usable integrations",
             )}, ${detail.connectableTotal} to connect${
               detail.unauthenticatedTotal > 0
-                ? `, ${detail.unauthenticatedTotal} needing no connection`
+                ? `, ${detail.unauthenticatedTotal} usable without a connection`
                 : ""
             }`,
         detail.agents === null

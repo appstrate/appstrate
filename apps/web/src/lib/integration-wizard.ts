@@ -4,7 +4,11 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
-import { AUTH_META_KEY, CONNECTION_META_KEY } from "@appstrate/core/integration";
+import {
+  appstrateAuthRequired,
+  AUTH_META_KEY,
+  CONNECTION_META_KEY,
+} from "@appstrate/core/integration";
 import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
@@ -57,47 +61,57 @@ export function wizardReview(result: DiscoveryResult): WizardReview {
   return { result, edits: { display_name, name }, icon, signInWhenNeeded: false };
 }
 
+/**
+ * Offered when the server listed its tools without a credential (`authentication_from_metadata`)
+ * and the checked manifest is one core reads as an optional connection.
+ */
+export function offersSignInWhenNeeded(result: DiscoveryResult): boolean {
+  return (
+    result.warnings.some((w) => w.code === "authentication_from_metadata") &&
+    manifestConnectionOptional(withConnectionChoice({ ...result.manifest }, true))
+  );
+}
+
 /** The manifest « Créer » sends for `review`. */
 export function reviewedManifest(
   defaults: Record<string, unknown>,
   review: WizardReview,
 ): Record<string, unknown> {
-  return integrationCreationManifest(
-    defaults,
-    withConnectionChoice(review.result.manifest, review.signInWhenNeeded),
-    review.edits,
-    review.icon,
+  return withConnectionChoice(
+    integrationCreationManifest(defaults, review.result.manifest, review.edits, review.icon),
+    review.signInWhenNeeded,
   );
 }
 
-/** Unchecked, the flag goes and every auth is required: an account is asked as for any other. */
+/** Checked, the connection is optional and no auth is required (core refuses both together). */
 export function withConnectionChoice(
-  proposal: DiscoveredManifest,
+  manifest: Record<string, unknown>,
   signInWhenNeeded: boolean,
-): DiscoveredManifest {
-  if (signInWhenNeeded || !manifestConnectionOptional(proposal)) return proposal;
-  const { _meta, auths, ...rest } = proposal;
-  const { [CONNECTION_META_KEY]: _flag, ...meta } = _meta ?? {};
+): Record<string, unknown> {
+  if (!signInWhenNeeded) return manifest;
+  const { _meta, auths } = manifest as { _meta?: object; auths?: Record<string, unknown> };
   return {
-    ...rest,
+    ...manifest,
+    _meta: { ..._meta, [CONNECTION_META_KEY]: { optional: true } },
     ...(auths
       ? {
           auths: Object.fromEntries(
-            Object.entries(auths).map(([key, auth]) => [key, requiredAuth(auth)]),
+            Object.entries(auths).map(([key, auth]) => [
+              key,
+              appstrateAuthRequired(auth) ? notRequired(auth) : auth,
+            ]),
           ),
         }
       : {}),
-    ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
   };
 }
 
-/** The wire types an auth as an opaque object: its `_meta` is read and written untyped. */
-function requiredAuth(auth: unknown): Record<string, never> {
-  const { _meta, ...fields } = auth as { _meta?: Record<string, Record<string, unknown>> };
+function notRequired(auth: unknown): Record<string, unknown> {
+  const { _meta, ...fields } = auth as { _meta: Record<string, object> };
   return {
     ...fields,
-    _meta: { ..._meta, [AUTH_META_KEY]: { ..._meta?.[AUTH_META_KEY], required: true } },
-  } as unknown as Record<string, never>;
+    _meta: { ..._meta, [AUTH_META_KEY]: { ..._meta[AUTH_META_KEY], required: false } },
+  };
 }
 
 export type WizardAuthKind = "oauthAuto" | "oauthAdmin" | "apiKey" | "other";

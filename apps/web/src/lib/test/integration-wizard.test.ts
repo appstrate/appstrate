@@ -18,8 +18,11 @@ import {
   wizardCreateBody,
   wizardResumePath,
   type DiscoveryResult,
+  offersSignInWhenNeeded,
   offersWithoutAccount,
 } from "../integration-wizard.ts";
+import { findInvalidOptionalConnection } from "@appstrate/core/integration";
+import { manifestConnectionOptional } from "../integration-server-sync.ts";
 
 const oauth = {
   type: "oauth2",
@@ -81,30 +84,37 @@ describe("integrationCreationManifest", () => {
   });
 });
 
-const optionalProposal = {
-  ...proposal,
-  _meta: { "dev.appstrate/connection": { optional: true } },
-  auths: { oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } } },
-} as unknown as DiscoveryResult["manifest"];
+const requiredOauth = { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } };
+/** What discovery proposes for a server listing its tools anonymously: a required auth, as challenged. */
+const anonymousDiscovery = {
+  manifest: { ...proposal, auths: { oauth: requiredOauth } },
+  warnings: [{ code: "authentication_from_metadata", message: "x" }],
+} as unknown as DiscoveryResult;
 
 describe("an optional connection (sign in when needed)", () => {
   const defaults = defaultIntegrationManifest("org", "me@acme.test");
-  const discovered = { manifest: optionalProposal } as unknown as DiscoveryResult;
 
-  it("is unchecked by default: « Créer » sends a manifest requiring an account, as any other", () => {
-    const review = wizardReview(discovered);
-    expect(review.signInWhenNeeded).toBe(false);
-    const manifest = reviewedManifest(defaults, review);
-    expect(manifest).not.toHaveProperty("_meta");
-    expect(manifest.auths).toEqual({
-      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } },
-    });
-    expect(manifest.display_name).toBe("Acme");
+  it("is offered on `authentication_from_metadata` only, where core reads the checked manifest as optional", () => {
+    expect(offersSignInWhenNeeded(anonymousDiscovery)).toBe(true);
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, warnings: [] })).toBe(false);
+    const { auths: _auths, ...open } = anonymousDiscovery.manifest;
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, manifest: open })).toBe(false);
   });
 
-  it("checked, keeps the proposal's _meta, manifest-level and auth-level, unchanged", () => {
+  it("is unchecked by default: « Créer » sends the proposal as discovered", () => {
+    const review = wizardReview(anonymousDiscovery);
+    expect(review.signInWhenNeeded).toBe(false);
+    const manifest = reviewedManifest(defaults, review);
+    expect(manifest).toEqual(
+      integrationCreationManifest(defaults, anonymousDiscovery.manifest, review.edits),
+    );
+    expect(manifest).not.toHaveProperty("_meta");
+    expect(manifest.auths).toEqual({ oauth: requiredOauth });
+  });
+
+  it("checked, declares the optional connection and requires no auth", () => {
     const manifest = reviewedManifest(defaults, {
-      ...wizardReview(discovered),
+      ...wizardReview(anonymousDiscovery),
       signInWhenNeeded: true,
     });
     expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
@@ -112,20 +122,26 @@ describe("an optional connection (sign in when needed)", () => {
     expect(manifest.auths).toEqual({
       oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } },
     });
+    expect(findInvalidOptionalConnection(manifest)).toEqual([]);
+    expect(manifestConnectionOptional(manifest)).toBe(true);
   });
 
-  it("keeps the other _meta keys when unchecked", () => {
-    const withUi = {
-      ...optionalProposal,
-      _meta: { ...optionalProposal._meta, "dev.appstrate/ui": { color: "blue" } },
-    } as unknown as DiscoveryResult["manifest"];
-    expect(withConnectionChoice(withUi, false)._meta as unknown).toEqual({
+  it("checked, keeps the other _meta keys and an auth not marked required", () => {
+    const other = { ...oauth, _meta: { "dev.appstrate/oauth": { scope_separator: " " } } };
+    const manifest = withConnectionChoice(
+      { ...proposal, _meta: { "dev.appstrate/ui": { color: "blue" } }, auths: { other } },
+      true,
+    );
+    expect(manifest._meta).toEqual({
       "dev.appstrate/ui": { color: "blue" },
+      "dev.appstrate/connection": { optional: true },
     });
+    expect((manifest.auths as Record<string, unknown>).other).toBe(other);
   });
 
-  it("leaves a proposal without the flag untouched whatever the choice", () => {
-    expect(withConnectionChoice(proposal, false)).toBe(proposal);
+  it("unchecked, leaves the manifest untouched", () => {
+    const manifest = { ...anonymousDiscovery.manifest };
+    expect(withConnectionChoice(manifest, false)).toBe(manifest);
   });
 });
 

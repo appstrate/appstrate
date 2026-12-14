@@ -1803,6 +1803,16 @@ describe("resolveConnections — an integration whose connection is optional", (
     }
   });
 
+  it("is not_connected, an error when required, for a caller that serves none without a credential", () => {
+    const opts = { noServeWithoutConnection: true };
+    const required = resolve(selecting(optionalManifest(), ["read"], true), opts);
+    expect(required.servedWithoutConnection).toEqual([]);
+    expect(required.errors.map((e) => [e.code, e.authKey])).toEqual([["not_connected", "oauth"]]);
+    const optional = resolve(selecting(optionalManifest()), opts);
+    expect(optional.errors).toEqual([]);
+    expect(optional.warnings.map((w) => w.code)).toEqual(["not_connected"]);
+  });
+
   it("binds a connection in reach as any integration does", () => {
     const c = conn({});
     const result = resolve(selecting(optionalManifest()), { accessibleConnections: [c] });

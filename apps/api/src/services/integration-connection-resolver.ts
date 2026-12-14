@@ -172,6 +172,8 @@ interface ResolveConnectionsInput {
   inactive?: { spaceId: string; integrationIds: ReadonlySet<string> };
   /** The fallback binds nothing: the actor's own serving connections are a choice, one included. */
   noFallback?: boolean;
+  /** The caller calls no server without a credential (a remote run): optional connections too. */
+  noServeWithoutConnection?: boolean;
 }
 
 // ─────────────────────────── Pure resolver (unit-tested) ──────────────────────
@@ -300,6 +302,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       actorUserId,
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
+      noServeWithoutConnection: input.noServeWithoutConnection,
       auth,
       ...(availableAuthKeys ? { availableAuthKeys } : {}),
     });
@@ -338,6 +341,7 @@ interface ResolveOneArgs {
   actorUserId: string | null;
   actorEndUserId: string | null;
   noFallback?: boolean;
+  noServeWithoutConnection?: boolean;
   /** Already applied to the candidates; kept to name the connect target on `not_connected`. */
   auth: AuthFilter;
   /** Set when the dep's `auth_key` filtered out every live row: the auths those rows use. */
@@ -531,6 +535,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
  */
 function servedWithoutConnection(args: ResolveOneArgs): boolean {
   return (
+    !args.noServeWithoutConnection &&
     isConnectionOptional(args.manifest) &&
     args.auth.requiredAuthKey === undefined &&
     args.candidates.length === 0 &&
@@ -1019,6 +1024,7 @@ interface ResolveConnectionsForRunInput {
   launchOverrides?: LaunchOverrides | null;
   includeInert?: boolean;
   noFallback?: boolean;
+  noServeWithoutConnection?: boolean;
   manifestCache?: IntegrationManifestCache;
 }
 
@@ -1145,6 +1151,7 @@ export async function resolveConnectionsForRun(
     actorEndUserId,
     includeInert: input.includeInert ?? false,
     noFallback: input.noFallback,
+    noServeWithoutConnection: input.noServeWithoutConnection,
     inactive: {
       spaceId: input.scope.spaceId,
       integrationIds: new Set(integrationIds.filter((id) => !activeIds.has(id))),
@@ -1205,32 +1212,6 @@ export async function resolveRunConnectionsOrError(
     integrationsUnbound,
     servedWithoutConnection: resolution.servedWithoutConnection.map((item) => item.integrationId),
   };
-}
-
-/**
- * A remote run's runner calls no server without a credential: an integration served without one
- * is recorded, and warned, as `not_connected`, its connect target kept.
- */
-export function remoteRunUnbound(items: RunIntegrationUnbound[]): RunIntegrationUnbound[] {
-  return items.map((item) =>
-    item.code === "integration_served_without_connection"
-      ? { ...item, code: "not_connected" }
-      : item,
-  );
-}
-
-/** {@link remoteRunUnbound} for the launch's `warnings`. */
-export function remoteRunWarnings(warnings: ResolutionFieldError[]): ResolutionFieldError[] {
-  return warnings.map((w) =>
-    w.code === "integration_served_without_connection"
-      ? {
-          ...w,
-          code: "not_connected",
-          title: TITLE_BY_CODE.not_connected,
-          message: `No connection of ${w.field} is in reach, and a remote run calls no server without one. Connect an account to use it.`,
-        }
-      : w,
-  );
 }
 
 type ResolutionItem = ConnectionResolutionError | ConnectionResolutionWarning;

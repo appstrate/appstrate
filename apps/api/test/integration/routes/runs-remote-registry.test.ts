@@ -937,10 +937,12 @@ describe("POST /api/runs/remote — kind: registry", () => {
     });
   });
 
+  // A remote runner calls no server without a credential: such an integration answers as any
+  // other with nothing in reach — refused when required, `not_connected` otherwise.
   describe("an integration whose connection is optional, nothing in reach", () => {
     const INTEG = "@acme/browse";
 
-    it("records and warns it not_connected, its connect target kept: the runner serves nothing so", async () => {
+    beforeEach(async () => {
       const manifest = {
         type: "integration",
         schema_version: "0.3",
@@ -967,7 +969,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
             },
           },
         },
-        tools_policy: { read: {} },
+        tools_policy: { search: {} },
         _meta: { "dev.appstrate/connection": { optional: true } },
       };
       await seedPackage({
@@ -980,17 +982,27 @@ describe("POST /api/runs/remote — kind: registry", () => {
       });
       await seedPublishedVersion(INTEG, "1.0.0", { manifest });
       await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEG);
+    });
+
+    async function launch(kind: "registry" | "inline", required: boolean) {
+      const agent = inlineAgentManifest([INTEG], { required: required ? [INTEG] : [] });
+      if (kind === "inline") {
+        return post({
+          source: { kind: "inline", manifest: agent, prompt: PROMPT },
+          spaceId: ctx.defaultSpaceId,
+          input: {},
+        });
+      }
       await seedRegistryAgent(
         ctx,
         {
           ...publishedManifest("1.2.3"),
-          dependencies: { skills: {}, integrations: { [INTEG]: "^1.0.0" } },
-          integrations_configuration: { [INTEG]: { tools: ["read"] } },
+          dependencies: { skills: {}, ...(agent.dependencies as object) },
+          integrations_configuration: agent.integrations_configuration,
         } as unknown as Record<string, unknown>,
         "1.2.3",
       );
-
-      const res = await post({
+      return post({
         source: {
           kind: "registry",
           packageId: "@acme/briefing",
@@ -1000,23 +1012,42 @@ describe("POST /api/runs/remote — kind: registry", () => {
         spaceId: ctx.defaultSpaceId,
         input: {},
       });
+    }
 
-      expect(res.status).toBe(201);
-      const body = (await res.json()) as {
-        id: string;
-        warnings: { field: string; code: string; auth_key?: string }[];
-      };
-      expect(body.warnings).toEqual([
-        expect.objectContaining({
-          field: `integrations.${INTEG}`,
-          code: "not_connected",
-          auth_key: "oauth",
-        }),
-      ]);
-      expect(await unboundOnRun(body.id)).toEqual([
-        { integration_package_id: INTEG, code: "not_connected", source: null },
-      ]);
-    });
+    for (const kind of ["registry", "inline"] as const) {
+      it(`refuses a ${kind} run that requires it (409 not_connected)`, async () => {
+        const problem = await expectProblem(await launch(kind, true), 409, {
+          code: "missing_integration_connection",
+        });
+        expect(problem.errors).toEqual([
+          expect.objectContaining({
+            field: `integrations.${INTEG}`,
+            code: "not_connected",
+            auth_key: "oauth",
+          }),
+        ]);
+        expect(await db.select().from(runs)).toHaveLength(0);
+      });
+
+      it(`starts a ${kind} run without it, warned and recorded not_connected`, async () => {
+        const res = await launch(kind, false);
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as {
+          id: string;
+          warnings: { field: string; code: string; auth_key?: string }[];
+        };
+        expect(body.warnings).toEqual([
+          expect.objectContaining({
+            field: `integrations.${INTEG}`,
+            code: "not_connected",
+            auth_key: "oauth",
+          }),
+        ]);
+        expect(await unboundOnRun(body.id)).toEqual([
+          { integration_package_id: INTEG, code: "not_connected", source: null },
+        ]);
+      });
+    }
   });
 
   it("rejects `stage: draft` combined with a spec (400)", async () => {

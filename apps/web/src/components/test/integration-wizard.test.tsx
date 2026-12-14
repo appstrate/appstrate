@@ -143,31 +143,33 @@ describe("the review", () => {
     expect(html).toContain(agentsFr["integrationWizard.review.detected"]);
   });
 
-  it("offers « Se connecter seulement si nécessaire » only for a proposal making connecting optional", () => {
-    const optional = {
-      ...discovery,
-      manifest: {
-        ...discovery.manifest,
-        _meta: { "dev.appstrate/connection": { optional: true } },
-      },
-    } as unknown as DiscoveryResult;
-    const html = render(
-      <ReviewStep
-        result={optional}
-        edits={{ display_name: "Acme", name: "@org/acme" }}
-        onEditsChange={noop}
-        signInWhenNeeded
-        onSignInWhenNeededChange={noop}
-        icon={undefined}
-        onCreate={noop}
-        creating={null}
-        createError={null}
-        onManual={noop}
-      />,
-    );
-    expect(html).toContain(agentsFr["integrationWizard.review.signInWhenNeeded"]);
+  it("offers « Se connecter seulement si nécessaire » only for a server listing its tools without a credential", () => {
+    const BOX = agentsFr["integrationWizard.review.signInWhenNeeded"];
+    const fromMetadata = [{ code: "authentication_from_metadata", message: "x" }];
+    const reviewOf = (result: DiscoveryResult) =>
+      render(
+        <ReviewStep
+          result={result}
+          edits={{ display_name: "Acme", name: "@org/acme" }}
+          onEditsChange={noop}
+          signInWhenNeeded={false}
+          onSignInWhenNeededChange={noop}
+          icon={undefined}
+          onCreate={noop}
+          creating={null}
+          createError={null}
+          onManual={noop}
+        />,
+      );
+    const anonymous = { ...discovery, warnings: fromMetadata } as unknown as DiscoveryResult;
+    const html = reviewOf(anonymous);
+    expect(html).toContain(BOX);
     expect(html).toContain(agentsFr["integrationWizard.review.signInWhenNeededHelp"]);
-    expect(review()).not.toContain(agentsFr["integrationWizard.review.signInWhenNeeded"]);
+    // A challenged server carries no such warning.
+    expect(review()).not.toContain(BOX);
+    // Nothing to make optional: no auth, the connection cannot be.
+    const { auths: _auths, ...open } = discovery.manifest;
+    expect(reviewOf({ ...anonymous, manifest: open })).not.toContain(BOX);
   });
 
   it("says a server answering without authentication needs no connection, and how its address is kept", () => {

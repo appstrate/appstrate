@@ -12,8 +12,10 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
 } from "@appstrate/core/integration";
 import i18n, { i18nReady } from "../../i18n.ts";
+import { ALL_SPACES, studioPath } from "../addresses.ts";
 import {
   connectActionHelps,
+  connectActionHref,
   isViewersLaunch,
   launchReadinessSpace,
   launchWarningsToast,
@@ -263,6 +265,61 @@ describe("connectActionHelps", () => {
       expect(helps(ws, () => false)).toBe(false);
       expect(helps(ws, (id) => id === "@acme/slack")).toBe(true);
     }
+  });
+});
+
+describe("connectActionHref", () => {
+  const AGENT = "@acme/mailer";
+  /** A viewer in `spc_a` holding `granted` per space, reaching the agent's page where `reached`. */
+  const hrefFor = (
+    over: Partial<Parameters<typeof connectActionHref>[0]> = {},
+    granted: Record<string, string[]> = {
+      spc_a: ["integrations:read"],
+      spc_b: ["integrations:read"],
+    },
+  ) => {
+    const reached: string[] = [];
+    const asked: (string | undefined)[] = [];
+    const href = connectActionHref({
+      target: { kind: "run" },
+      viewerId: "usr_me",
+      agentPackageId: AGENT,
+      launchSpaceId: "spc_b",
+      workingSpaceId: "spc_a",
+      studio: (rest, space) => studioPath({ org: "acme", space: space ?? ALL_SPACES }, rest),
+      canReach: (path) => (reached.push(path), true),
+      grants: (spaceId, permission) => {
+        asked.push(spaceId);
+        return (granted[spaceId ?? "spc_a"] ?? []).includes(permission);
+      },
+      ...over,
+    });
+    return { href, reached, asked };
+  };
+
+  it("leads to the agent's Connexions in the launch's space, judged there", () => {
+    const { href, reached, asked } = hrefFor();
+    expect(href).toBe("/o/acme/s/spc_b/agents/@acme/mailer?section=connections#configuration");
+    expect(reached).toEqual(["/o/acme/s/spc_b/agents/@acme/mailer"]);
+    expect(asked).toEqual(["spc_b"]);
+  });
+
+  it("falls back to the working space when the launch names none", () => {
+    expect(hrefFor({ launchSpaceId: null }).href).toBe(
+      "/o/acme/s/spc_a/agents/@acme/mailer?section=connections#configuration",
+    );
+  });
+
+  it("is withheld where the launch's space shows no Connexions tab, whatever the working one grants", () => {
+    expect(hrefFor({}, { spc_a: ["integrations:read"], spc_b: [] }).href).toBeNull();
+  });
+
+  it("is withheld when the agent's page in the launch's space is out of reach", () => {
+    expect(hrefFor({ canReach: (path) => !path.includes("/spc_b/") }).href).toBeNull();
+  });
+
+  it("is withheld from a schedule running as someone else", () => {
+    expect(hrefFor({ target: { kind: "schedule", userId: "usr_bob" } }).href).toBeNull();
   });
 });
 

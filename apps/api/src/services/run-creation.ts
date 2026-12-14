@@ -27,7 +27,6 @@ import type { Actor } from "../lib/actor.ts";
 import { extractRunAgentDenorm, freezeRunSpawnDependencies } from "./run-pipeline.ts";
 import {
   missingIntegrationConnection,
-  remoteRunUnbound,
   resolveRunConnectionsOrError,
   type LaunchOverrides,
 } from "./integration-connection-resolver.ts";
@@ -179,6 +178,8 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
         actor,
         scope: { orgId, spaceId },
         launchOverrides: input.launchOverrides ?? null,
+        // The remote runner calls no server without a credential.
+        noServeWithoutConnection: true,
         // Reads the pinned manifests frozen just above (auth keys / scopes match
         // what the spawn will use).
         manifestCache,
@@ -187,7 +188,7 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
     );
     if (!outcome.ok) throw outcome.error;
     resolvedConnections = outcome.resolved;
-    integrationsUnbound = remoteRunUnbound(outcome.integrationsUnbound);
+    integrationsUnbound = outcome.integrationsUnbound;
     // The remote api_call tool takes no argument addressing a set member.
     const multi = Object.entries(resolvedConnections ?? {})
       .filter(([, set]) => set.length > 1)

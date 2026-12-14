@@ -938,7 +938,7 @@ describe("discoverRemoteIntegration", () => {
     seen.filter((key) => key.includes("/.well-known/oauth-protected-resource"));
 
   describe("an open server publishing RFC 9728 metadata (tools listed anonymously, calls gated)", () => {
-    it("proposes the detected oauth2 auth from the path-suffixed well-known document", async () => {
+    it("proposes the detected oauth2 auth from the path-suffixed well-known document, required as on a challenge", async () => {
       const url = "https://mcp.lazy.test/mcp";
       const issuer = "https://tenant.auth.test";
       const { fetchImpl, seen } = openServerWith(url, {
@@ -972,18 +972,37 @@ describe("discoverRemoteIntegration", () => {
           },
           _meta: {
             "dev.appstrate/oauth": { scope_separator: " " },
-            // The server answered openly: the auth is not required...
-            "dev.appstrate/auth": { required: false },
+            "dev.appstrate/auth": { required: true },
           },
         },
       });
-      // ...and connecting is optional: nothing in reach, the server is called without one.
-      expect(proposal.manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
-      expect(isConnectionOptional(proposal.manifest as IntegrationManifest)).toBe(true);
+      // An optional connection is opted into, never proposed.
+      expect(proposal.manifest._meta).toBeUndefined();
+      expect(isConnectionOptional(proposal.manifest as IntegrationManifest)).toBe(false);
       expect(proposal.provenance["/auths/oauth"]).toBe("detected");
       expect(proposal.provenance["/source/remote/transport"]).toBe("detected");
-      // The auth stands on its metadata alone, and says so.
+      // The auth stands on its metadata alone, and the warning says how to opt in.
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_from_metadata"]);
+      const [optIn] = proposal.warnings;
+      expect(optIn!.message).toContain(
+        `set _meta["dev.appstrate/connection"] to { "optional": true } and _meta["dev.appstrate/auth"].required to false on the auth`,
+      );
+      // Opting in as the warning says yields a manifest the write rule accepts.
+      const auth = (proposal.manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+      const optedIn = {
+        ...proposal.manifest,
+        auths: {
+          oauth: {
+            ...auth,
+            _meta: {
+              ...(auth._meta as Record<string, unknown>),
+              "dev.appstrate/auth": { required: false },
+            },
+          },
+        },
+        _meta: { "dev.appstrate/connection": { optional: true } },
+      };
+      expect(isConnectionOptional(optedIn as unknown as IntegrationManifest)).toBe(true);
       // The path-suffixed location is read first, and suffices.
       expect(wellKnownRequests(seen)).toEqual([
         "GET https://mcp.lazy.test/.well-known/oauth-protected-resource/mcp",

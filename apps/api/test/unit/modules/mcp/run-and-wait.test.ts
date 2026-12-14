@@ -201,6 +201,11 @@ describe("run_and_wait", () => {
     for (const code of CONNECTION_RESOLUTION_WARNING_CODES) {
       expect(tool.descriptor.description).toContain(`\`${code}\``);
     }
+    // One code names an integration the run used, without an account: not one it lacked.
+    expect(tool.descriptor.description).toMatch(
+      /`integration_served_without_connection` alone means the run used the integration without an account .*every other code means the run started without it/,
+    );
+    expect(tool.descriptor.description).not.toContain("integrations the run started without");
   });
 
   it("describes inline defaults and exact manifest overrides", () => {
