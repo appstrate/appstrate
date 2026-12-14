@@ -2075,9 +2075,7 @@ export function createIntegrationsRouter() {
     async (c) => {
       const packageId = c.req.param("packageId")!;
       const scope = getSpaceScope(c);
-      const items = await listIntegrationConnections(scope, packageId, ...spaceListCaller(c), {
-        withLastUse: true,
-      });
+      const items = await listIntegrationConnections(scope, packageId, ...spaceListCaller(c));
       return c.json(listResponse(items));
     },
   );

@@ -116,19 +116,20 @@ async function listCalls(
 }
 
 /**
- * The calls made in `scope`'s space, whatever the connection and whoever owns it. A space id names
- * one space of one org; the org equality is defence in depth.
+ * The calls made in `scope`'s space. A space id names one space of one org; the org equality is
+ * defence in depth.
  */
+function inSpace(scope: SpaceScope): SQL | undefined {
+  return and(eq(connectionCalls.orgId, scope.orgId), eq(connectionCalls.spaceId, scope.spaceId));
+}
+
+/** The calls made in `scope`'s space, whatever the connection and whoever owns it. */
 export function listSpaceConnectionCalls(
   scope: SpaceScope,
   filters: ConnectionCallFilters,
   page: ConnectionCallPage,
 ): Promise<ListEnvelope<ConnectionCallView>> {
-  return listCalls(
-    and(eq(connectionCalls.orgId, scope.orgId), eq(connectionCalls.spaceId, scope.spaceId)),
-    filters,
-    page,
-  );
+  return listCalls(inSpace(scope), filters, page);
 }
 
 /** The calls a bound credential may read: its org's (and spaces'); no filter when unbound. */
@@ -171,15 +172,28 @@ export async function listOwnConnectionCalls(
 }
 
 /**
- * When each connection's newest journaled call was made (`called_at`, else when it was written):
- * wherever it was made for an unbound caller, within a bound credential's org (and spaces)
- * otherwise, as {@link listOwnConnectionCalls} reads. One statement for every id: a LATERAL probe
- * per connection, served by `idx_connection_calls_connection_id`. A connection with no call is
- * absent from the map.
+ * Which calls a last-use read counts, as the journal's doors read them: the owner's, those
+ * {@link listOwnConnectionCalls} lists (within its credential's binding); a space governor's,
+ * those {@link listSpaceConnectionCalls} lists (the space's).
+ */
+export type LastUseReach = { owner: ConnectionPrincipal["binding"] } | { space: SpaceScope };
+
+/**
+ * When each connection's newest call within `reach` was made (`called_at`, else when it was
+ * written); a connection with none is absent from the map. One statement for every id, no query
+ * for none: a LATERAL probe per connection.
+ *
+ * The probe states its connection as a range (`>= id AND <= id`) and orders on
+ * `(connection_id, id)`: an equality would make the connection constant, reduce the order to `id`
+ * alone, and let the planner walk the primary key backward (or `idx_connection_calls_space_id`
+ * under a space filter), filtering the whole journal for a connection with no call. Only
+ * `idx_connection_calls_connection_id` serves this order, so each probe is a backward scan of
+ * that connection's own rows (EXPLAIN on PGlite, 300k skewed rows, unbound, bound and space
+ * filters alike); a reach filter is applied to those rows.
  */
 export async function lastConnectionCallAt(
   connectionIds: readonly string[],
-  binding: ConnectionPrincipal["binding"],
+  reach: LastUseReach,
 ): Promise<Map<string, Date>> {
   if (connectionIds.length === 0) return new Map();
   const newest = db
@@ -189,8 +203,14 @@ export async function lastConnectionCallAt(
         .as("used_at"),
     })
     .from(connectionCalls)
-    .where(and(eq(connectionCalls.connectionId, integrationConnections.id), withinBinding(binding)))
-    .orderBy(desc(connectionCalls.id))
+    .where(
+      and(
+        gte(connectionCalls.connectionId, integrationConnections.id),
+        lte(connectionCalls.connectionId, integrationConnections.id),
+        "owner" in reach ? withinBinding(reach.owner) : inSpace(reach.space),
+      ),
+    )
+    .orderBy(desc(connectionCalls.connectionId), desc(connectionCalls.id))
     .limit(1)
     .as("newest_call");
   const rows = await db

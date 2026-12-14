@@ -335,7 +335,7 @@ export async function listMeConnections(
   // The caller owns every row: each one's last use is theirs to read, within its binding.
   const lastUsed = await lastConnectionCallAt(
     rows.map((r) => r.connectionId),
-    principal.binding,
+    { owner: principal.binding },
   );
 
   // Group by integration package

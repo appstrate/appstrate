@@ -590,6 +590,22 @@ export const integrationConnectionSchema = {
   },
 } as const;
 
+/**
+ * A connection as the list surfaces return it (`GET /api/integrations/{packageId}/connections`,
+ * `auths[].connections` of `GET /api/integrations/{packageId}`): the summary plus its last use.
+ */
+const listedIntegrationConnectionSchema = {
+  ...integrationConnectionSchema,
+  properties: {
+    ...integrationConnectionSchema.properties,
+    lastUsedAt: {
+      type: ["string", "null"],
+      format: "date-time",
+      description: `${connectionLastUsedAtDescription} Present only on a row the caller owns, or on every row when the caller holds \`integrations:configure\` in the request space (the permission that reads the space's call journal, \`GET /api/integrations/calls\`); absent otherwise. On a row the caller owns, the rules above apply. On a row the caller does not own, it covers only the calls made in the request space, the ones \`GET /api/integrations/calls\` lists.`,
+    },
+  },
+} as const;
+
 const clientFingerprintAndRefreshErrorProps = {
   client_id_fingerprint: {
     type: ["string", "null"],
@@ -981,7 +997,7 @@ const authStatusSchema = {
       description:
         "RFC 8707 resource indicator declared by the manifest (`auths.{key}.resource`). AFPS §7.3 name — matches the RFC.",
     },
-    connections: { type: "array", items: integrationConnectionSchema },
+    connections: { type: "array", items: listedIntegrationConnectionSchema },
     ready: {
       type: "boolean",
       description:
@@ -3145,20 +3161,7 @@ export const integrationsPaths = {
                 required: ["object", "data", "hasMore"],
                 properties: {
                   object: { type: "string", enum: ["list"] },
-                  data: {
-                    type: "array",
-                    items: {
-                      ...integrationConnectionSchema,
-                      properties: {
-                        ...integrationConnectionSchema.properties,
-                        lastUsedAt: {
-                          type: ["string", "null"],
-                          format: "date-time",
-                          description: `${connectionLastUsedAtDescription} Present only on a row the caller owns, or on every row when the caller holds \`integrations:configure\` in the request space (the permission that reads the space's call journal, \`GET /api/integrations/calls\`); absent otherwise. The request space does not narrow it: the rules above apply to the owner and to that holder alike.`,
-                        },
-                      },
-                    },
-                  },
+                  data: { type: "array", items: listedIntegrationConnectionSchema },
                   hasMore: { type: "boolean" },
                 },
               },

@@ -2199,15 +2199,14 @@ export async function listedConnectionActions(
 /**
  * The resolver's `usable` set, each row projected for `caller` with the actions it holds and, for
  * its owner, the spaces it may share it into (`orgRole` `null`: none). `locked_by`: what a 409 would
- * refuse — an own row's delete, another's withdrawal from this space. `withLastUse` (the connection
- * list alone): `lastUsedAt` on each row a call-journal reader may see.
+ * refuse — an own row's delete, another's withdrawal from this space. `lastUsedAt` on each row a
+ * call-journal reader may see.
  */
 export async function listIntegrationConnections(
   scope: SpaceScope,
   packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
-  { withLastUse = false }: { withLastUse?: boolean } = {},
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
@@ -2235,14 +2234,16 @@ export async function listIntegrationConnections(
     rows,
     new Map(orgRole ? [[scope.orgId, orgRole]] : []),
   );
-  // The call journal's readers see a row's last use, within their credential's binding: its owner,
-  // and the space's governor (who reads the space's journal); anyone else gets no `lastUsedAt` key.
-  const readsLastUse = (row: (typeof rows)[number]) =>
-    withLastUse && (caller.governs || actorOwns(actor, row));
-  const lastUsed = await lastConnectionCallAt(
-    rows.filter(readsLastUse).map((row) => row.id),
-    caller.principal.binding,
-  );
+  // A row's last use, as the call journal reads it to the caller: its owner, every call within the
+  // credential's binding; the space's governor, another's calls made in this space; anyone else,
+  // no `lastUsedAt` key.
+  const readsLastUse = (row: (typeof rows)[number]) => caller.governs || actorOwns(actor, row);
+  const [ownLastUse, spaceLastUse] = await Promise.all([
+    lastConnectionCallAt(own, { owner: caller.principal.binding }),
+    lastConnectionCallAt(caller.governs ? others : [], { space: scope }),
+  ]);
+  const lastUseOf = (row: (typeof rows)[number]) =>
+    (actorOwns(actor, row) ? ownLastUse : spaceLastUse).get(row.id)?.toISOString() ?? null;
   return rows.map((row) => {
     const rowShares = shares.get(row.id) ?? [];
     const view = connectionViewOf(caller.principal, row, scope.spaceId, rowShares);
@@ -2254,7 +2255,7 @@ export async function listIntegrationConnections(
       ...(view.owner && row.userId !== null
         ? { shareable_spaces: shareable.get(row.id) ?? [] }
         : {}),
-      ...(readsLastUse(row) ? { lastUsedAt: lastUsed.get(row.id)?.toISOString() ?? null } : {}),
+      ...(readsLastUse(row) ? { lastUsedAt: lastUseOf(row) } : {}),
     };
   });
 }
