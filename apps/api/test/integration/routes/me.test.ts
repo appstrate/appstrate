@@ -1969,12 +1969,19 @@ describe("Me API (/api/me)", () => {
 
       const res = await patch(id, { Cookie: ctx.cookie }, { label: "Work" });
       expect(res.status).toBe(200);
-      expect(((await res.json()) as { label: string }).label).toBe("Work");
+      // A rename is no reconnect.
+      expect(await res.json()).toMatchObject({ label: "Work", reconnected_at: null });
 
       for (const spaceId of [ctx.defaultSpaceId, spaceB.id]) {
         expect((await share("PUT", id, { Cookie: ctx.cookie }, spaceId)).status).toBe(204);
       }
       expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId, spaceB.id].toSorted());
+      // Nor is a share.
+      const [stored] = await db
+        .select({ reconnectedAt: integrationConnections.reconnectedAt })
+        .from(integrationConnections)
+        .where(eq(integrationConnections.id, id));
+      expect(stored!.reconnectedAt).toBeNull();
 
       // The pair the access door writes, in the connection's org (a cookie session has no org context):
       // one `space_entered` per target, and the change in the organization (the row has no home).

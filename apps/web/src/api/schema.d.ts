@@ -15734,6 +15734,11 @@ export interface operations {
                             variables: {
                                 [key: string]: string;
                             } | null;
+                            /**
+                             * Format: date-time
+                             * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                             */
+                            reconnected_at: string | null;
                             /** Format: date-time */
                             createdAt: string;
                             /** Format: date-time */
@@ -16064,6 +16069,11 @@ export interface operations {
                                 variables: {
                                     [key: string]: string;
                                 } | null;
+                                /**
+                                 * Format: date-time
+                                 * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                                 */
+                                reconnected_at: string | null;
                                 /** Format: date-time */
                                 createdAt: string;
                                 /** Format: date-time */
@@ -16378,6 +16388,11 @@ export interface operations {
                         variables: {
                             [key: string]: string;
                         } | null;
+                        /**
+                         * Format: date-time
+                         * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                         */
+                        reconnected_at: string | null;
                         /** Format: date-time */
                         createdAt: string;
                         /** Format: date-time */
@@ -16971,10 +16986,20 @@ export interface operations {
                             variables: {
                                 [key: string]: string;
                             } | null;
+                            /**
+                             * Format: date-time
+                             * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                             */
+                            reconnected_at: string | null;
                             /** Format: date-time */
                             createdAt: string;
                             /** Format: date-time */
                             updatedAt: string;
+                            /**
+                             * Format: date-time
+                             * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. The request space does not narrow it: the rules above apply to the owner and to that holder alike.
+                             */
+                            lastUsedAt?: string | null;
                         }[];
                         hasMore: boolean;
                     };
@@ -17082,6 +17107,11 @@ export interface operations {
                         variables: {
                             [key: string]: string;
                         } | null;
+                        /**
+                         * Format: date-time
+                         * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                         */
+                        reconnected_at: string | null;
                         /** Format: date-time */
                         createdAt: string;
                         /** Format: date-time */
@@ -18084,6 +18114,11 @@ export interface operations {
                                 variables: {
                                     [key: string]: string;
                                 } | null;
+                                /**
+                                 * Format: date-time
+                                 * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                                 */
+                                reconnected_at: string | null;
                                 /** Format: date-time */
                                 createdAt: string;
                                 /** Format: date-time */
@@ -19823,8 +19858,21 @@ export interface operations {
                                 scopes_granted: string[];
                                 /** @description The scopes a server asked for (HTTP 403 `insufficient_scope`) that the connection does not hold; empty when none. Granted by reconnecting with them (`initiateIntegrationConnect` with `connection_id` and `scopes`). */
                                 requested_scopes: string[];
-                                /** Format: date-time */
+                                /**
+                                 * Format: date-time
+                                 * @description When the connection was created.
+                                 */
                                 connected_at: string;
+                                /**
+                                 * Format: date-time
+                                 * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                                 */
+                                reconnected_at: string | null;
+                                /**
+                                 * Format: date-time
+                                 * @description When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Always present here: the caller owns every listed connection.
+                                 */
+                                lastUsedAt: string | null;
                                 needs_reconnection: boolean;
                                 /**
                                  * @description Why the credential died: set with `needs_reconnection` and cleared with it. `null` while healthy, and when not recorded.
@@ -20016,6 +20064,11 @@ export interface operations {
                         variables: {
                             [key: string]: string;
                         } | null;
+                        /**
+                         * Format: date-time
+                         * @description When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected.
+                         */
+                        reconnected_at: string | null;
                         /** Format: date-time */
                         createdAt: string;
                         /** Format: date-time */

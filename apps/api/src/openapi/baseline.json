@@ -3,7 +3,7 @@
   "info": {
     "title": "Appstrate API",
     "version": "1.0.0",
-    "description": "API for Appstrate — an open-source platform for running autonomous AI agents in sandboxed Docker containers. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429).\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
+    "description": "API for Appstrate — an open-source platform for running autonomous AI agents in sandboxed Docker containers. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429). A mutating request (`POST`, `PUT`, `PATCH`, `DELETE`) made with a dashboard session and answered below 400 carries `Appstrate-Echo: request_done` when the platform announced it on the change feed of the caller (`GET /api/realtime/changes`) as a `request_done` frame naming its `Request-Id`, delivered after every change frame its writes caused; a response without the header announces nothing, so a client waits for that frame only when the header is present. The header is produced by a request-level middleware, so it is documented here rather than on each operation.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
     "contact": {
       "name": "Appstrate",
       "url": "https://appstrate.dev",
@@ -6643,6 +6643,76 @@
         }
       }
     },
+    "/api/realtime/changes": {
+      "get": {
+        "operationId": "streamChanges",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Realtime"],
+        "summary": "SSE: the caller's change feed",
+        "description": "Server-Sent Events stream of change HINTS for the signed-in dashboard user, across every organization they belong to (memberships are followed live: an organization joined or left while the stream is open starts or stops contributing frames, no reconnect needed). Takes no `orgId`, `spaceId` or `channels`: the stream carries exactly two event types.\n\n- `resource_change` (data schema: `x-sse-events.resource_change`) — a committed statement wrote resources of `type` in one of the caller's organizations: `insert`, `update` or `delete`, with the ids it touched (`null` past 100). A hint, never the resource's state: re-read through the API, whose permissions decide what the caller sees, A frame about a resource addressed to one user reaches that user alone: a `notification` its recipient, a `connection` its owner (an end-user's connection reaches nobody); a token refresh that leaves a connection as it was emits nothing.\n- `request_done` (data schema: `x-sse-events.request_done`) — one of the caller's own mutating requests (a `POST`, `PUT`, `PATCH` or `DELETE` under this session, answered below 400) has answered; `requestId` is its `Request-Id`. Every `resource_change` frame its writes caused was delivered before it. Sent exactly for the responses carrying `Appstrate-Echo: request_done`, to every change feed of that user.\n\nAuthentication: the dashboard session cookie only. An API key (`?token=` or a bearer) or any `Authorization` header is refused with 401, as is a missing session. A role preview (`view_as` or `X-View-As`) is refused with 400 `view_as_unsupported`: the feed resolves no organization to preview a role in. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\nEach SSE frame carries an `id:` field of the form `${subscriberId}:${monotonic}`. Ids are globally unique across reconnects (each new EventSource gets a fresh subscriberId). Client-side dedup on `id` is safe. Server-side replay via `Last-Event-ID` is NOT implemented — reconnect lands on the live tail; missed events are not replayed.",
+        "responses": {
+          "200": {
+            "description": "SSE stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "x-sse-events": {
+                    "resource_change": {
+                      "type": "object",
+                      "description": "`data` of a `resource_change` frame on `GET /api/realtime/changes`: a change HINT, not the resource's state. One committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `update` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id.",
+                      "required": ["type", "orgId", "op", "ids"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": ["connection", "notification"]
+                        },
+                        "orgId": {
+                          "type": "string",
+                          "description": "The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved."
+                        },
+                        "op": {
+                          "type": "string",
+                          "enum": ["insert", "update", "delete"]
+                        },
+                        "ids": {
+                          "type": ["array", "null"],
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `delete` means they are gone."
+                        }
+                      }
+                    },
+                    "request_done": {
+                      "type": "object",
+                      "description": "`data` of a `request_done` frame on `GET /api/realtime/changes`: the caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`.",
+                      "required": ["requestId"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "requestId": {
+                          "type": "string",
+                          "description": "The request's `Request-Id` response header (`req_` prefix)."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ViewAsRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/schedules": {
       "get": {
         "operationId": "listSchedules",
@@ -9453,6 +9523,7 @@
                                 "shared_here",
                                 "client_ref",
                                 "variables",
+                                "reconnected_at",
                                 "createdAt",
                                 "updatedAt"
                               ],
@@ -9599,6 +9670,11 @@
                                     "type": "string"
                                   },
                                   "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                                },
+                                "reconnected_at": {
+                                  "type": ["string", "null"],
+                                  "format": "date-time",
+                                  "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                                 },
                                 "createdAt": {
                                   "type": "string",
@@ -11085,6 +11161,7 @@
                     "shared_here",
                     "client_ref",
                     "variables",
+                    "reconnected_at",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -11231,6 +11308,11 @@
                         "type": "string"
                       },
                       "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                    },
+                    "reconnected_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                     },
                     "createdAt": {
                       "type": "string",
@@ -11905,6 +11987,7 @@
                         "shared_here",
                         "client_ref",
                         "variables",
+                        "reconnected_at",
                         "createdAt",
                         "updatedAt"
                       ],
@@ -12051,6 +12134,11 @@
                             "type": "string"
                           },
                           "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                        },
+                        "reconnected_at": {
+                          "type": ["string", "null"],
+                          "format": "date-time",
+                          "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                         },
                         "createdAt": {
                           "type": "string",
@@ -12288,6 +12376,7 @@
                           "shared_here",
                           "client_ref",
                           "variables",
+                          "reconnected_at",
                           "createdAt",
                           "updatedAt"
                         ],
@@ -12435,6 +12524,11 @@
                             },
                             "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
                           },
+                          "reconnected_at": {
+                            "type": ["string", "null"],
+                            "format": "date-time",
+                            "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -12442,6 +12536,11 @@
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "lastUsedAt": {
+                            "type": ["string", "null"],
+                            "format": "date-time",
+                            "description": "When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Present only on a row the caller owns, or on every row when the caller holds `integrations:configure` in the request space (the permission that reads the space's call journal, `GET /api/integrations/calls`); absent otherwise. The request space does not narrow it: the rules above apply to the owner and to that holder alike."
                           }
                         }
                       }
@@ -12548,6 +12647,7 @@
                     "shared_here",
                     "client_ref",
                     "variables",
+                    "reconnected_at",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -12694,6 +12794,11 @@
                         "type": "string"
                       },
                       "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                    },
+                    "reconnected_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                     },
                     "createdAt": {
                       "type": "string",
@@ -13227,6 +13332,7 @@
                                 "shared_here",
                                 "client_ref",
                                 "variables",
+                                "reconnected_at",
                                 "createdAt",
                                 "updatedAt"
                               ],
@@ -13373,6 +13479,11 @@
                                     "type": "string"
                                   },
                                   "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                                },
+                                "reconnected_at": {
+                                  "type": ["string", "null"],
+                                  "format": "date-time",
+                                  "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                                 },
                                 "createdAt": {
                                   "type": "string",
@@ -23896,6 +24007,8 @@
                                 "scopes_granted",
                                 "requested_scopes",
                                 "connected_at",
+                                "reconnected_at",
+                                "lastUsedAt",
                                 "needs_reconnection",
                                 "needs_reconnection_cause",
                                 "needs_reconnection_at",
@@ -23940,7 +24053,18 @@
                                 },
                                 "connected_at": {
                                   "type": "string",
-                                  "format": "date-time"
+                                  "format": "date-time",
+                                  "description": "When the connection was created."
+                                },
+                                "reconnected_at": {
+                                  "type": ["string", "null"],
+                                  "format": "date-time",
+                                  "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
+                                },
+                                "lastUsedAt": {
+                                  "type": ["string", "null"],
+                                  "format": "date-time",
+                                  "description": "When the newest call journaled with the connection was made (its `called_at`, else when it was recorded): a request dispatched with the connection by a run, a chat or the credential proxy, whatever the upstream answered; token refreshes are not journaled. For a user whose credential is confined to nothing (a dashboard session), the newest call made in any space. For a credential confined to an organization or to spaces (an API key, a space-pinned token), the newest call made within that organization and those spaces, as `GET /api/me/connections/{connectionId}/calls` lists them to it. `null` when no call is recorded, which does not prove the connection was never used: a call made before the journal recorded its context (runs, chat) has no row. Always present here: the caller owns every listed connection."
                                 },
                                 "needs_reconnection": {
                                   "type": "boolean"
@@ -24882,6 +25006,7 @@
                     "shared_here",
                     "client_ref",
                     "variables",
+                    "reconnected_at",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -25028,6 +25153,11 @@
                         "type": "string"
                       },
                       "description": "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect."
+                    },
+                    "reconnected_at": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "When the owner last reconnected the connection: a user-initiated re-acquisition of its credential on the same row (a reconnect, including a scope step-up). A token refresh, a rename, a share or a default change does not move it. `null` when no reconnect is recorded; `createdAt` (`connected_at` on the account list) then says when it was connected."
                     },
                     "createdAt": {
                       "type": "string",

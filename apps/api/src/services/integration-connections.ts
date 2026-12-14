@@ -101,6 +101,7 @@ import {
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
+import { lastConnectionCallAt } from "./connection-calls.ts";
 import { orgPinCovers, orgPinInForceIn } from "./admin-pins-in-force.ts";
 import { lockIntegrationGovernances, teamSpaceOf } from "./governance-levels.ts";
 import { orgDefaultCovers, orgDefaultInForceIn, type DefaultState } from "./defaults-in-force.ts";
@@ -1664,6 +1665,8 @@ export async function persistCredentialBundle(
 
   if (target.kind === "update-owned") {
     set.oauthResource = input.oauthResource ?? null;
+    // The owner re-acquired the credential: the one write that records a reconnect.
+    set.reconnectedAt = now;
     await assertSpaceInScope(target.scope);
     // The id must also match (packageId, authKey): otherwise a caller-supplied `connectionId`
     // could overwrite another integration's connection it owns. A mismatch matches no row (404).
@@ -2196,13 +2199,15 @@ export async function listedConnectionActions(
 /**
  * The resolver's `usable` set, each row projected for `caller` with the actions it holds and, for
  * its owner, the spaces it may share it into (`orgRole` `null`: none). `locked_by`: what a 409 would
- * refuse — an own row's delete, another's withdrawal from this space.
+ * refuse — an own row's delete, another's withdrawal from this space. `withLastUse` (the connection
+ * list alone): `lastUsedAt` on each row a call-journal reader may see.
  */
 export async function listIntegrationConnections(
   scope: SpaceScope,
   packageId: string,
   caller: ConnectionCaller,
   orgRole: OrgRole | null,
+  { withLastUse = false }: { withLastUse?: boolean } = {},
 ): Promise<IntegrationConnectionSummary[]> {
   await assertSpaceInScope(scope);
   const actor = caller.principal.actor;
@@ -2230,6 +2235,14 @@ export async function listIntegrationConnections(
     rows,
     new Map(orgRole ? [[scope.orgId, orgRole]] : []),
   );
+  // The call journal's readers see a row's last use, within their credential's binding: its owner,
+  // and the space's governor (who reads the space's journal); anyone else gets no `lastUsedAt` key.
+  const readsLastUse = (row: (typeof rows)[number]) =>
+    withLastUse && (caller.governs || actorOwns(actor, row));
+  const lastUsed = await lastConnectionCallAt(
+    rows.filter(readsLastUse).map((row) => row.id),
+    caller.principal.binding,
+  );
   return rows.map((row) => {
     const rowShares = shares.get(row.id) ?? [];
     const view = connectionViewOf(caller.principal, row, scope.spaceId, rowShares);
@@ -2241,6 +2254,7 @@ export async function listIntegrationConnections(
       ...(view.owner && row.userId !== null
         ? { shareable_spaces: shareable.get(row.id) ?? [] }
         : {}),
+      ...(readsLastUse(row) ? { lastUsedAt: lastUsed.get(row.id)?.toISOString() ?? null } : {}),
     };
   });
 }
@@ -3232,6 +3246,7 @@ export function serializeIntegrationConnection(
     // The minting client (system id or `integration_oauth_clients.id`); null for non-oauth2.
     client_ref: row.clientRef,
     variables: row.variables ?? null,
+    reconnected_at: row.reconnectedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

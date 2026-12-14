@@ -57,6 +57,7 @@ import {
   type ConnectionCaller,
 } from "./connection-reach.ts";
 import { shareableSpaces } from "./connection-shares.ts";
+import { lastConnectionCallAt } from "./connection-calls.ts";
 import { listSpacesForPrincipal } from "./space-lookup.ts";
 import { spacePermissions } from "../lib/space-role.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
@@ -174,6 +175,7 @@ export async function listMeConnections(
       expiresAt: integrationConnections.expiresAt,
       label: integrationConnections.label,
       identityClaims: integrationConnections.identityClaims,
+      reconnectedAt: integrationConnections.reconnectedAt,
       createdAt: integrationConnections.createdAt,
     })
     .from(integrationConnections)
@@ -330,6 +332,11 @@ export async function listMeConnections(
     db,
     rows.map((r) => r.connectionId),
   );
+  // The caller owns every row: each one's last use is theirs to read, within its binding.
+  const lastUsed = await lastConnectionCallAt(
+    rows.map((r) => r.connectionId),
+    principal.binding,
+  );
 
   // Group by integration package
   const groups = new Map<string, MeConnectionSourceGroup>();
@@ -370,6 +377,8 @@ export async function listMeConnections(
       scopes_granted: row.scopesGranted ?? [],
       requested_scopes: row.requestedScopes,
       connected_at: toISORequired(row.createdAt),
+      reconnected_at: row.reconnectedAt?.toISOString() ?? null,
+      lastUsedAt: lastUsed.get(row.connectionId)?.toISOString() ?? null,
       needs_reconnection: row.needsReconnection,
       needs_reconnection_cause: row.needsReconnectionCause,
       needs_reconnection_at: row.needsReconnectionAt?.toISOString() ?? null,
