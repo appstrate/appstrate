@@ -19,8 +19,8 @@ import {
 import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "./use-scope";
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
 
-/** The run stream's space and the one offered first under « Tous les espaces »; never where a page acts. */
-export function useLastSpaceId(): string | null {
+/** The one offered first under « Tous les espaces »; never where a page acts. */
+function useLastSpaceId(): string | null {
   const orgId = useCurrentOrgId();
   const userId = useStore(authStore, (s) => s.user?.id);
   return useStore(scopeMemoryStore, (s) =>

@@ -269,7 +269,7 @@ describe("notify_resource_change trigger", () => {
     ]);
   });
 
-  it("announces a membership gained, lost and moved", async () => {
+  it("announces a membership gained, lost, re-roled and moved", async () => {
     const memberships: Array<{ user_id: string; org_id: string; op: string }> = [];
     await listenClient.listen("membership_change", (raw) => {
       memberships.push(JSON.parse(raw));
@@ -293,8 +293,9 @@ describe("notify_resource_change trigger", () => {
       .set({ role: "admin" })
       .where(eq(organizationMembers.userId, joiner.id));
     await settle();
-    expect(mine()).toEqual([]);
+    expect(mine()).toEqual([{ user_id: joiner.id, org_id: ctx.orgId, op: "role_changed" }]);
 
+    memberships.length = 0;
     await db
       .update(organizationMembers)
       .set({ orgId: second.orgId })

@@ -56,7 +56,6 @@ function usePersistenceQuery<T>(
     queryFn: async () =>
       pick(await fetchAgentPersistence(packageId!, scope.acrossOrgId, query, scope.spaceId)),
     enabled: scope.enabled && !!packageId,
-    refetchInterval: scope.refetchInterval,
   });
 }
 

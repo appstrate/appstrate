@@ -308,7 +308,7 @@ export { usePackageList, usePackageDetail, useDeletePackage, type PackageType };
 
 /**
  * The agent index for the current space: the ACTIVE set ({@link usePackageList}), so a listed agent is a runnable one.
- * `spanning`: every space the reader reaches instead (`GET /api/orgs/{orgId}/agents`), each agent once with its `space_ids` and its counters over them, polled — asked by the agent index and the dashboard in « Tous les espaces », never by a surface of one space.
+ * `spanning`: every space the reader reaches instead (`GET /api/orgs/{orgId}/agents`), each agent once with its `space_ids` and its counters over them, kept live by the organization stream — asked by the agent index and the dashboard in « Tous les espaces », never by a surface of one space.
  * `enabled: false` asks nothing (a surface that does not show it).
  */
 export function useAgents({ spanning = false, enabled = true } = {}) {
@@ -317,8 +317,6 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
     queryKey: agentsKeys.list(scope.orgId, scope.keySpace),
     queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
-    // The running and unread counts of other spaces' agents reach no SSE stream here.
-    refetchInterval: scope.refetchInterval,
   });
 }
 

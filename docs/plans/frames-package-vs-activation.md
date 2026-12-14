@@ -186,7 +186,7 @@ space. Two tabs on two organizations each send their own. Storage keeps the last
 per account and organization, the last Studio scope (`all` or a space id) and the last single
 space. The remembered scope only picks which address `/o/<org>` opens (the chat or the Studio, in
 that scope). The last single space picks neither what a page shows nor where a button acts: under
-« Tous les espaces » it is the space the run stream listens in, and the one the role preview
+« Tous les espaces » it is the space the role preview
 offers first.
 
 Where the address names no space (`all`, the Organization frame), a request that must

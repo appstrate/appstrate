@@ -44,6 +44,3 @@ export function nextReadSpace(
   const next = spaceIds.slice(spaceIds.indexOf(currentSpaceId) + 1).find(enterable);
   return next && next !== picked ? next : null;
 }
-
-/** The SSE stream carries the current space only: a list spanning spaces polls. */
-export const ACROSS_SPACES_POLL_MS = 10_000;

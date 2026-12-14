@@ -172,7 +172,7 @@ export function openRunId(state: ConversationSidebarState): string | null {
 
 /**
  * The open run the list must be read again for: one it does not hold (launched since its last
- * poll), unless it was already read again for it (`asked`), so a run that is not the
+ * read), unless it was already read again for it (`asked`), so a run that is not the
  * conversation's is not read for forever.
  */
 export function openRunToRefetch(

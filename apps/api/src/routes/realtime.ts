@@ -7,12 +7,15 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import {
+  activateOrgSubscriber,
   addLoadingChangeSubscriber,
+  addPendingOrgSubscriber,
   addSubscriber,
+  ORG_STREAM_CHANNELS,
   removeSubscriber,
   REALTIME_CHANNELS,
 } from "../services/realtime.ts";
-import type { RealtimeEvent, RealtimeChannel } from "../services/realtime.ts";
+import type { OrgStreamGrants, RealtimeEvent, RealtimeChannel } from "../services/realtime.ts";
 import { ApiError, forbidden, notFound, unauthorized } from "../lib/errors.ts";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
@@ -30,10 +33,13 @@ import {
   personaFor,
   personaSpaceMember,
   validateViewAs,
+  type ViewAsPersona,
 } from "../lib/view-as.ts";
+import { readableSpacesAcross } from "../lib/reachable-spaces.ts";
 import { principalGrants } from "../lib/principal-permissions.ts";
 import { canReadEveryRun } from "../lib/run-visibility.ts";
 import {
+  CHAT_READ_PERMISSION,
   mayFollowRun,
   subscribedChannels,
   type RealtimeCaller,
@@ -41,6 +47,7 @@ import {
 import {
   canReadRuns,
   reportPermissionDenial,
+  RUNS_READ_PERMISSIONS,
   VIEW_AS_ACTIVE_HEADER,
   VIEW_AS_HEADER,
   VIEW_AS_QUERY,
@@ -171,16 +178,7 @@ async function resolveSpaceGrants(
  */
 async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null> {
   const viewAsRaw = c.req.query(VIEW_AS_QUERY);
-  if (c.req.header(VIEW_AS_HEADER) !== undefined) {
-    // Refuse, never ignore: a client that believes it is previewing must not get real authority.
-    throw new ApiError({
-      status: 400,
-      code: "invalid_view_as",
-      title: "Invalid View-As Header",
-      detail: `Server-Sent-Events routes take the role preview as the \`${VIEW_AS_QUERY}\` query parameter, not as a header.`,
-      param: VIEW_AS_HEADER,
-    });
-  }
+  refuseViewAsHeader(c);
 
   // 1. Try API key auth via ?token= query param
   const token = c.req.query("token");
@@ -237,15 +235,13 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
   }
 
   // 2. Fallback: cookie session
-  const session = await getSessionForwardingCookies(c);
-  if (!session?.user) return null;
-  // This path skips the auth pipeline, so it asks `requirePlatformRealm`'s question itself.
-  if ((await sessionRealmOf(session)) !== "platform") return null;
+  const user = await sseSessionUser(c);
+  if (!user) return null;
 
   const orgId = c.req.query("orgId");
   if (!orgId) return null;
 
-  const member = await getOrgMember(orgId, session.user.id);
+  const member = await getOrgMember(orgId, user.id);
   if (!member) return null;
 
   const spaceId = c.req.query("spaceId");
@@ -256,35 +252,12 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
   // here would tell the caller which `spc_` ids exist in the org — and the SPA
   // puts that id in the query string (RBAC spec §3.6). One statement with the
   // user's row (§4.4); none under a preview — any `viewAs` value yields a persona or throws.
-  const access = await loadSpaceAccess(
-    spaceId,
-    orgId,
-    viewAsRaw !== undefined ? null : session.user.id,
-  );
+  const access = await loadSpaceAccess(spaceId, orgId, viewAsRaw !== undefined ? null : user.id);
   if (!access) throw notFound(`Space '${spaceId}' not found in this organization`);
   const { space } = access;
 
   const role = member.role;
-  // Set before the persona is judged: `reportPermissionDenial` names the actor from the context.
-  c.set("user", {
-    id: session.user.id,
-    email: session.user.email ?? "",
-    name: session.user.name ?? "",
-  });
-  c.set("orgId", orgId);
-  c.set("orgRole", role);
-  // The denial audit names the transport; `callerPersonalOwnerId` reads the kind.
-  c.set("authMethod", "session");
-  c.set("principalKind", "user");
-
-  const persona = await validateViewAs({
-    raw: viewAsRaw,
-    orgId,
-    realOrgRole: role,
-    onDenial: (required) => reportPermissionDenial(c, required),
-  });
-  // Set now so a refusal below also carries the marker (`errorHandler` stamps it).
-  if (persona) c.set("viewAs", persona);
+  const persona = await enterSessionOrg(c, user, orgId, role, viewAsRaw);
 
   // Same as `applySpacePermissions`: being in the org is not being in the space.
   const grants = await resolveSpaceGrants(
@@ -314,7 +287,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
   }
   // A session has no ceiling, so its effective set IS `grants`.
   return {
-    userId: session.user.id,
+    userId: user.id,
     orgId,
     permissions: grants,
     canReadDebugLogs: grants.has("runs:delete"),
@@ -331,14 +304,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
  * refused like on any credential that cannot carry it.
  */
 async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<string> {
-  if (
-    c.req.query("token") !== undefined ||
-    c.req.header("Authorization") !== undefined ||
-    // The MCP endpoint re-enters the platform with the caller's cookie: not the person's browser.
-    isInternalDispatch(c.req.raw.headers)
-  ) {
-    throw unauthorized("The change feed accepts the dashboard session cookie only");
-  }
+  refuseNonCookieCredential(c, "The change feed accepts the dashboard session cookie only");
   const viewAsParam =
     c.req.header(VIEW_AS_HEADER) !== undefined
       ? VIEW_AS_HEADER
@@ -354,12 +320,114 @@ async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<string> {
       param: viewAsParam,
     });
   }
-  const session = await getSessionForwardingCookies(c);
-  if (!session?.user) throw unauthorized("Invalid or missing session");
-  if ((await sessionRealmOf(session)) !== "platform") {
-    throw unauthorized("Invalid or missing session");
+  const user = await sseSessionUser(c);
+  if (!user) throw unauthorized("Invalid or missing session");
+  return user.id;
+}
+
+/** Same refusal as `X-View-As` on the pipeline: never ignored, so a previewing client never gets real authority. */
+function refuseViewAsHeader(c: Context<AppEnv>): void {
+  if (c.req.header(VIEW_AS_HEADER) === undefined) return;
+  throw new ApiError({
+    status: 400,
+    code: "invalid_view_as",
+    title: "Invalid View-As Header",
+    detail: `Server-Sent-Events routes take the role preview as the \`${VIEW_AS_QUERY}\` query parameter, not as a header.`,
+    param: VIEW_AS_HEADER,
+  });
+}
+
+/**
+ * A cookie-only stream refuses, unread, an API key (`?token=` or a bearer) and the MCP endpoint's
+ * internal dispatch, which re-enters with the caller's cookie but is not the person's browser.
+ */
+function refuseNonCookieCredential(c: Context<AppEnv>, detail: string): void {
+  if (
+    c.req.query("token") !== undefined ||
+    c.req.header("Authorization") !== undefined ||
+    isInternalDispatch(c.req.raw.headers)
+  ) {
+    throw unauthorized(detail);
   }
-  return session.user.id;
+}
+
+type SessionUser = { id: string; email: string; name: string };
+
+/** The dashboard session behind an SSE request, platform realm; `null` without one. */
+async function sseSessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
+  const session = await getSessionForwardingCookies(c);
+  if (!session?.user) return null;
+  // This path skips the auth pipeline, so it asks `requirePlatformRealm`'s question itself.
+  if ((await sessionRealmOf(session)) !== "platform") return null;
+  return {
+    id: session.user.id,
+    email: session.user.email ?? "",
+    name: session.user.name ?? "",
+  };
+}
+
+/** Write the org context the pipeline would (the shared permission readers take it), then validate `?view_as=`. */
+async function enterSessionOrg(
+  c: Context<AppEnv>,
+  user: SessionUser,
+  orgId: string,
+  role: OrgRole,
+  viewAsRaw: string | undefined,
+): Promise<ViewAsPersona | undefined> {
+  // Set before the persona is judged: `reportPermissionDenial` names the actor from the context.
+  c.set("user", user);
+  c.set("orgId", orgId);
+  c.set("orgRole", role);
+  // The denial audit names the transport; `callerPersonalOwnerId` reads the kind.
+  c.set("authMethod", "session");
+  c.set("principalKind", "user");
+  const persona = await validateViewAs({
+    raw: viewAsRaw,
+    orgId,
+    realOrgRole: role,
+    onDenial: (required) => reportPermissionDenial(c, required),
+  });
+  // Set now so a refusal below also carries the marker (`errorHandler` stamps it).
+  if (persona) c.set("viewAs", persona);
+  return persona;
+}
+
+/**
+ * The organization stream's grants: each space `GET /api/orgs/{orgId}/runs` reads
+ * (`readableSpacesAcross`), judged as its own space stream would be (`subscribedChannels`).
+ */
+async function readOrgStreamGrants(
+  c: Context<AppEnv>,
+  orgId: string,
+  userId: string,
+  requested: ReadonlySet<RealtimeChannel> | undefined,
+): Promise<OrgStreamGrants> {
+  // A requested channel this stream never carries (`run_log`, …) is requested from nowhere.
+  const wanted = new Set<RealtimeChannel>(
+    ORG_STREAM_CHANNELS.filter((channel) => requested?.has(channel) ?? true),
+  );
+  const grants = await readableSpacesAcross(c, orgId, [
+    ...RUNS_READ_PERMISSIONS,
+    CHAT_READ_PERMISSION,
+  ]);
+  const runSpaces = new Map<string, { readAll: boolean }>();
+  const channels = new Set<RealtimeChannel>();
+  for (const grant of grants) {
+    const inSpace = subscribedChannels(
+      {
+        scope: { orgId, spaceId: grant.spaceId },
+        actor: { type: "user", id: userId },
+        permissions: grant.permissions,
+        ceilingAllows: (permission) => ceilingAllows(c, permission),
+      },
+      wanted,
+    );
+    for (const channel of inSpace) channels.add(channel);
+    if (inSpace.has("run_update")) {
+      runSpaces.set(grant.spaceId, { readAll: canReadEveryRun(grant.permissions) });
+    }
+  }
+  return { runSpaces, channels };
 }
 
 /** The single-run and per-agent streams carry runs alone: no run read, no stream. */
@@ -415,7 +483,8 @@ interface SpaceStreamFilter {
  */
 type StreamSubscription =
   | { kind: "space"; filter: SpaceStreamFilter }
-  | { kind: "changes"; userId: string; loadOrgIds: () => Promise<Iterable<string>> };
+  | { kind: "changes"; userId: string; loadOrgIds: () => Promise<Iterable<string>> }
+  | { kind: "org"; grants: OrgStreamGrants };
 
 /** Open an SSE stream for a subscription, with verbose toggle and ping keep-alive. */
 function openRealtimeStream(
@@ -429,7 +498,7 @@ function openRealtimeStream(
   const logContext =
     subscription.kind === "space"
       ? { runId: subscription.filter.runId, packageId: subscription.filter.packageId }
-      : { stream: "changes" };
+      : { stream: subscription.kind };
   // Tell a reverse proxy not to buffer this response. nginx buffers by default
   // (`proxy_buffering on`), which holds an SSE stream until a buffer fills or
   // the response ends — turning a live feed into a batch delivered at the end.
@@ -445,11 +514,16 @@ function openRealtimeStream(
     // immediately via the stream's own async context (avoids Bun buffering).
     const pending: { event: string; data: string }[] = [];
     let wake: (() => void) | null = null;
-    /** Set when this subscriber was dropped for being unable to keep up. */
-    let droppedForBackpressure = false;
+    /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
+    let ended = false;
+    const end = () => {
+      ended = true;
+      pending.length = 0;
+      wake?.();
+    };
 
     const send = (evt: RealtimeEvent) => {
-      if (droppedForBackpressure) return;
+      if (ended) return;
       // Backpressure policy — DROP THE SUBSCRIBER, don't grow the server.
       //
       // `pending` is filled synchronously from PG LISTEN callbacks and drained
@@ -467,15 +541,13 @@ function openRealtimeStream(
       // alternative (unbounded growth) degrades every other tenant on the
       // process. The cap is sized so only a genuinely stuck consumer trips it.
       if (pending.length >= MAX_PENDING_EVENTS) {
-        droppedForBackpressure = true;
-        pending.length = 0;
+        end();
         removeSubscriber(subId);
         logger.warn("SSE subscriber dropped — outbound queue overflowed", {
           subId,
           cap: MAX_PENDING_EVENTS,
           ...logContext,
         });
-        wake?.();
         return;
       }
       const payload = verbose ? evt.data : stripPayload(evt);
@@ -485,6 +557,17 @@ function openRealtimeStream(
 
     if (subscription.kind === "space") {
       addSubscriber({ id: subId, filter: subscription.filter, send });
+    }
+    if (subscription.kind === "org") {
+      activateOrgSubscriber(subId, {
+        ...subscription.grants,
+        send,
+        // Frames queued under the old grants are dropped too: the client reconciles on reconnect.
+        close: () => {
+          end();
+          logger.debug("SSE organization stream ended by an authorization change", { subId });
+        },
+      });
     }
     // A change feed registers first and reads its memberships meanwhile; the stream's first
     // frame waits for the read (`membershipsLoaded`, below).
@@ -585,7 +668,7 @@ function openRealtimeStream(
       const PING_INTERVAL = 30_000;
       let lastWrite = Date.now();
 
-      while (!stream.aborted && !droppedForBackpressure) {
+      while (!stream.aborted && !ended) {
         // Drain any queued events
         while (pending.length > 0) {
           const msg = pending.shift()!;
@@ -599,7 +682,7 @@ function openRealtimeStream(
           }
           lastWrite = Date.now();
         }
-        if (droppedForBackpressure) break;
+        if (ended) break;
 
         // Wait for next event or ping timeout, whichever comes first
         const elapsed = Date.now() - lastWrite;
@@ -615,7 +698,7 @@ function openRealtimeStream(
         wake = null;
 
         // If no events were queued during the wait, send a keep-alive ping
-        if (pending.length === 0 && !droppedForBackpressure) {
+        if (pending.length === 0 && !ended) {
           if (!(await writeFrame({ event: "ping", data: "", id: allocateId() }))) {
             logger.warn("SSE keep-alive deadline exceeded — closing stalled stream", {
               subId,
@@ -820,6 +903,42 @@ export function createRealtimeRouter() {
       },
       verbose,
     );
+  });
+
+  // GET /api/realtime/org — `run_update` and `chat_session_update` of every space of one org the
+  // caller reads, each frame judged by its own space's grant. Session cookie only.
+  router.get("/org", async (c) => {
+    refuseNonCookieCredential(
+      c,
+      "The organization stream accepts the dashboard session cookie only",
+    );
+    refuseViewAsHeader(c);
+    const user = await sseSessionUser(c);
+    const orgId = c.req.query("orgId");
+    if (!user || !orgId) throw unauthorized("Invalid session or org");
+
+    const subId = `org-${crypto.randomUUID()}`;
+    // Registered before the membership and grants are read (`addPendingOrgSubscriber`).
+    addPendingOrgSubscriber({ id: subId, orgId, userId: user.id });
+    let grants: OrgStreamGrants;
+    try {
+      const member = await getOrgMember(orgId, user.id);
+      if (!member) throw unauthorized("Invalid session or org");
+      await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
+      // The org half the pipeline writes (`orgPathContext`), read by `effectiveInSpace`.
+      c.set(
+        "orgPermissions",
+        orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
+      );
+      grants = await readOrgStreamGrants(c, orgId, user.id, parseChannels(c.req.query("channels")));
+      if (grants.channels.size === 0) {
+        throw forbidden("Caller may receive none of the requested channels in this organization");
+      }
+    } catch (err) {
+      removeSubscriber(subId);
+      throw err;
+    }
+    return openRealtimeStream(c, subId, { kind: "org", grants }, false);
   });
 
   // GET /api/realtime/changes — the caller's change feed: `resource_change` hints for the orgs

@@ -2,7 +2,6 @@
 
 import { useRowSpaceGrants } from "./use-permissions";
 import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
-import { ACROSS_SPACES_POLL_MS } from "../lib/across-spaces";
 import { ACROSS_SPACES } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 
@@ -38,7 +37,6 @@ export function useListScope(spanning: boolean, canRead: boolean) {
     spaceId: spanning ? null : spaceId,
     acrossOrgId: spanning ? orgId : null,
     enabled: spanning ? !!orgId : canRead && !!orgId && !!spaceId,
-    refetchInterval: spanning ? ACROSS_SPACES_POLL_MS : undefined,
   };
 }
 

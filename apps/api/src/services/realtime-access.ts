@@ -35,6 +35,12 @@ export interface RealtimeCaller {
 const readsRuns = (caller: RealtimeCaller) => canReadRuns((p) => caller.permissions.has(p));
 
 /**
+ * The grant the chat routes read (`/api/orgs/:orgId/chat/*`). A permission of
+ * `@appstrate/module-chat`, whose `ModuleResources` augmentation this package does not compile.
+ */
+export const CHAT_READ_PERMISSION = "chat:read" as Permission;
+
+/**
  * Who may receive each channel: who may read its rows over HTTP — a run read
  * (RBAC spec §3.4), the `chat:read` grant of `/api/orgs/:orgId/chat/*`, the ceiling alone of
  * `GET /api/me/connections` (§7.1). Total, so no channel ships without a rule.
@@ -44,7 +50,7 @@ const CHANNEL_REQUIREMENTS: Record<RealtimeChannel, (caller: RealtimeCaller) => 
   run_log: readsRuns,
   run_metric: readsRuns,
   connection_update: (caller) => caller.ceilingAllows("integrations:read"),
-  chat_session_update: (caller) => caller.permissions.has("chat:read"),
+  chat_session_update: (caller) => caller.permissions.has(CHAT_READ_PERMISSION),
 };
 
 /** The requested channels — every channel when none is requested — this caller may receive. */

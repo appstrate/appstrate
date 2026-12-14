@@ -37,7 +37,6 @@ const { useChatCan, useChatTransport } = await import("./use-chat-runtime.ts");
 const { usePermissions } = await import("../../hooks/use-permissions.ts");
 const { useCanReach } = await import("../../hooks/use-can-reach.ts");
 const { useChatPath } = await import("../../hooks/use-scope.ts");
-const { ACROSS_SPACES_POLL_MS } = await import("../../lib/across-spaces.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -235,7 +234,7 @@ describe("the conversation panel", () => {
     space("spc_b", ["chat:read", "chat:write", "mcp:read", "runs:read"]),
   ];
 
-  it("polls the runs of every space: the SSE stream carries the working space only", () => {
+  it("reads the runs of every space without polling: the organization stream refreshes them", () => {
     const { queryClient } = renderOverview(
       <ConversationRuns conversationId="chs_1" active {...RUNS_PROPS} />,
       spaces,
@@ -244,9 +243,7 @@ describe("the conversation panel", () => {
       .getQueryCache()
       .findAll({ queryKey: ["get", "/api/orgs/{orgId}/runs"] })[0];
     expect(query).toBeDefined();
-    expect((query!.options as { refetchInterval?: unknown }).refetchInterval).toBe(
-      ACROSS_SPACES_POLL_MS,
-    );
+    expect((query!.options as { refetchInterval?: unknown }).refetchInterval).toBeUndefined();
   });
 
   /** The panel's list once its query answered with `rows`, under `spaces`. */
@@ -454,10 +451,9 @@ describe("a file of another space in the context panel", () => {
 });
 
 describe("the stream's chat channel", () => {
-  // `useGlobalRunSync` opens it when the scope's chat is reachable: under « Tous les espaces »
-  // wherever some space reads it, in a space where that space does.
+  // `useGlobalRunSync` asks for it when the chat is reachable in some space, whatever the address.
   function Reach() {
-    return <p>{String(useCanReach()(useChatPath()()))}</p>;
+    return <p>{String(useCanReach()(useChatPath()(undefined, "all")))}</p>;
   }
   const withChat = (check: () => void) => {
     const config = window.__APP_CONFIG__;
@@ -469,17 +465,11 @@ describe("the stream's chat channel", () => {
     }
   };
 
-  it("is wanted in the overview when another space reads the chat, not in a space that does not", () => {
+  // The organization stream spans every space: the page's own space does not decide it.
+  it("is wanted when another space than the page's reads the chat, in either mode", () => {
     withChat(() => {
       const spaces = [space("spc_a", ["runs:read"]), space("spc_b", ["chat:read", "runs:read"])];
       expect(renderOverview(<Reach />, spaces, true).html).toContain("<p>true</p>");
-      expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>false</p>");
-    });
-  });
-
-  it("is wanted in a space that reads the chat", () => {
-    withChat(() => {
-      const spaces = [space("spc_a", ["chat:read"]), space("spc_b", ["runs:read"])];
       expect(renderOverview(<Reach />, spaces, false).html).toContain("<p>true</p>");
     });
   });

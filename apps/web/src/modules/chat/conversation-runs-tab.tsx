@@ -202,7 +202,7 @@ function RunLinesSkeleton() {
 
 /**
  * The runs a conversation launched, one line each, the one the panel holds open (`openRunId`)
- * showing its detail. A run opened from the thread that the polled list does not hold yet reads
+ * showing its detail. A run opened from the thread that the list does not hold yet reads
  * the list again, once; still absent, a note says so.
  */
 export function ConversationRuns({

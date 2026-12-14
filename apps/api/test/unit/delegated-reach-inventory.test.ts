@@ -366,6 +366,11 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason:
       "validateChangeFeedAuth: dashboard session cookie only, every bearer and ?token= is a 401",
   },
+  streamOrgRuns: {
+    category: "handler-guarded",
+    reason:
+      "dashboard session cookie only (every bearer and ?token= is a 401); each frame judged by its own space's readableSpacesAcross grant",
+  },
   streamRun: {
     category: "handler-guarded",
     reason: "validateSSEAuth: ceilinged canReadRuns + run ownership or read-all",
