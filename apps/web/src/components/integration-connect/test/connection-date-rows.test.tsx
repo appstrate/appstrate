@@ -22,15 +22,15 @@ function rows(over: { reconnected_at?: string | null; lastUsedAt?: string | null
 }
 
 describe("connectionDateRows", () => {
-  it("says « Connectée » with the creation date when never reconnected", () => {
+  it("says « Date de connexion » with the creation date when never reconnected", () => {
     const [first] = rows({});
-    expect(first!.label).toBe("Connectée");
+    expect(first!.label).toBe("Date de connexion");
     expect(first!.html).toContain(`dateTime="${CREATED}"`);
   });
 
-  it("says « Reconnectée » with the reconnect date once reconnected", () => {
+  it("says « Date de reconnexion » with the reconnect date once reconnected", () => {
     const [first] = rows({ reconnected_at: RECONNECTED });
-    expect(first!.label).toBe("Reconnectée");
+    expect(first!.label).toBe("Date de reconnexion");
     expect(first!.html).toContain(`dateTime="${RECONNECTED}"`);
     expect(first!.html).not.toContain(CREATED);
   });

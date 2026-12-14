@@ -80,9 +80,11 @@ describe("the connection dates columns", () => {
     expect(html("lastUsed", { lastUsedAt: RECONNECTED })).toContain(`dateTime="${RECONNECTED}"`);
   });
 
-  it("says « Aucun appel enregistré » for null", async () => {
+  it("says « Aucun appel » for null, the full « Aucun appel enregistré » on hover", async () => {
     await i18n.changeLanguage("fr");
-    expect(html("lastUsed", { lastUsedAt: null })).toContain("Aucun appel enregistré");
+    const out = html("lastUsed", { lastUsedAt: null });
+    expect(out).toContain(">Aucun appel<");
+    expect(out).toContain('title="Aucun appel enregistré"');
   });
 
   it("leaves the cell empty when the key is absent", async () => {

@@ -14,7 +14,9 @@ export function connectionDateRows(
 ): { label: string; value: React.ReactNode }[] {
   return [
     {
-      label: t(conn.reconnected_at ? "connections.reconnectedLabel" : "connections.connectedLabel"),
+      label: t(
+        conn.reconnected_at ? "connections.reconnectedAtLabel" : "connections.connectedAtLabel",
+      ),
       value: <RelativeTime value={conn.reconnected_at ?? conn.connected_at} />,
     },
     {

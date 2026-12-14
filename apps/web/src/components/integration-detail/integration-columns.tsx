@@ -211,7 +211,7 @@ export function useIntegrationClientColumns({
  * and delete, share and reconnect are all owner-only server-side. A control
  * drawn for a row the caller does not own is a button that answers 403.
  *
- * The widths are written so that the whole set holds in 56rem and a 1440px
+ * The widths are written so that the whole set holds in 60rem and a 1440px
  * page needs no sideways scroll.
  */
 export function useConnectionColumns({
@@ -303,6 +303,7 @@ export function useConnectionColumns({
       header: t("connections.connectedLabel"),
       width: 76,
       elastic: true,
+      align: "end",
       cell: (c) => {
         const at = c.reconnected_at ?? c.createdAt;
         return (
@@ -317,15 +318,18 @@ export function useConnectionColumns({
     },
     {
       id: "lastUsed",
-      header: t("connections.lastUsedLabel"),
+      header: t("integration.connection.col.lastUsed"),
       width: 92,
       elastic: true,
+      align: "end",
       // Absent: the reader may not see this row's journal. Null: nothing was ever journaled.
       cell: (c) =>
         c.lastUsedAt === undefined ? (
           <CellEmpty />
         ) : c.lastUsedAt === null ? (
-          <CellText title={t("connections.neverUsed")}>{t("connections.neverUsed")}</CellText>
+          <CellText title={t("connections.neverUsed")}>
+            {t("integration.connection.neverUsedShort")}
+          </CellText>
         ) : (
           <CellRelativeTime value={c.lastUsedAt} />
         ),
