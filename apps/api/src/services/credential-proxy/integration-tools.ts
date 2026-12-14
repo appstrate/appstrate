@@ -19,6 +19,7 @@ import {
   getApiCallConfigs,
   getRemoteSource,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   missingScopesForConnection,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
@@ -57,6 +58,7 @@ import {
   listingDeadline,
   listRemoteTools,
   offeredRemoteToolNames,
+  withConnectOffers,
   type RemoteToolCatalog,
   type RemoteToolsCaller,
 } from "./remote-tools.ts";
@@ -384,7 +386,8 @@ type RemoteListing =
       unread?: { listingFailure?: string };
       pendingApproval: number;
     }
-  | { unlisted: UnlistedIntegration };
+  /** The proxy's refusal to list it. */
+  | { refused: ApiError };
 
 /** A remote integration that offers no tool under `name`, without a server read. */
 const NO_REMOTE_TOOL: RemoteListing = { tools: [], truncatedAt: null, pendingApproval: 0 };
@@ -422,14 +425,7 @@ async function remoteTools(
   ) {
     // A call naming a connection of an integration that binds none: refused before any exchange.
     if (!mayNameRemoteTool(entry, query.name)) return NO_REMOTE_TOOL;
-    return {
-      unlisted: {
-        integration_package_id: integrationId,
-        refusal: connectionIdRefusedWithoutAuth(integrationId).toProblemDetail(
-          caller.caller.requestId,
-        ),
-      },
-    };
+    return { refused: connectionIdRefusedWithoutAuth(integrationId) };
   }
   let catalog: RemoteToolCatalog;
   try {
@@ -439,12 +435,7 @@ async function remoteTools(
     if (query.name !== undefined && !mayNameRemoteTool(entry, query.name)) {
       return NO_REMOTE_TOOL;
     }
-    return {
-      unlisted: {
-        integration_package_id: integrationId,
-        refusal: err.toProblemDetail(caller.caller.requestId),
-      },
-    };
+    return { refused: err };
   }
   const about = manifest.display_name || manifest.name;
   const remoteTool = (
@@ -506,14 +497,7 @@ async function remoteTools(
       return NO_REMOTE_TOOL;
     }
     if (upstream === undefined) {
-      return {
-        unlisted: {
-          integration_package_id: integrationId,
-          refusal: catalogUnavailable(integrationId, named, catalog.listingFailure).toProblemDetail(
-            caller.caller.requestId,
-          ),
-        },
-      };
+      return { refused: catalogUnavailable(integrationId, named, catalog.listingFailure) };
     }
     tools.push(remoteTool(named, { name: upstream, input_schema: { type: "object" } }, true));
   }
@@ -536,10 +520,10 @@ function offersToolsOutsideRun(manifest: IntegrationManifest): boolean {
  * Every tool the caller may call outside a run in the space, sorted by integration, `api_call`
  * tools first, with the connections they reach, the integrations without a usable connection and
  * the remote ones the proxy refused to list. The remote integrations listed are those the caller
- * reaches a connection of, and the unauthenticated Streamable HTTP ones (AFPS §7.2), which need
- * none: their tools reach no connection, and they are never `not_ready`. Read under `reach`,
- * activation checked before any connection is selected; servers are waited for until
- * {@link listingDeadline}.
+ * reaches a connection of, and the Streamable HTTP ones a call may reach without a connection: the
+ * unauthenticated ones (AFPS §7.2), never `not_ready`, and those whose connection is optional.
+ * Read under `reach`, activation checked before any connection is selected; servers are waited
+ * for until {@link listingDeadline}.
  */
 export async function listIntegrationTools(
   caller: RemoteToolsCaller,
@@ -561,7 +545,7 @@ export async function listIntegrationTools(
   for (const [id, manifest] of manifests) {
     if (
       getRemoteSource(manifest)?.transport === "streamable-http" &&
-      isUnauthenticatedIntegration(manifest)
+      (isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest))
     ) {
       byIntegration.set(id, []);
     }
@@ -626,8 +610,9 @@ export async function listIntegrationTools(
       entry.manifest.source?.kind === "remote" &&
       (query.name === undefined || query.name.startsWith(`${entry.namespace}__`)),
   );
-  // A listing offers a connect link once, in `not_ready`: a refusal read here mints none. A call
-  // by name has no `not_ready`, so its refusal keeps the offer.
+  // A listing offers a connect link once, in `not_ready`: a refusal read here mints none (an
+  // optional connection's is offered below, once `not_ready` is known). A call by name has no
+  // `not_ready`, so its refusal keeps the offer.
   const listing = {
     ...caller,
     connectOffers: listingByName ? connectOffers : null,
@@ -661,13 +646,21 @@ export async function listIntegrationTools(
   const uncached: string[] = [];
   const unreachable: UnreachableIntegration[] = [];
   const pendingApproval: PendingApproval[] = [];
-  for (const { id } of integrations) {
+  for (const { id, manifest } of integrations) {
     tools.push(...httpTools.get(id)!);
     const result = listed.get(id);
     if (result === undefined) continue;
-    if ("unlisted" in result) {
+    if ("refused" in result) {
       // An integration to reconnect or connect is told once, in `not_ready`.
-      if (!notReadyIds.has(id)) unlisted.push(result.unlisted);
+      if (notReadyIds.has(id)) continue;
+      const offered =
+        !listingByName && isConnectionOptional(manifest)
+          ? await withConnectOffers(result.refused, caller)
+          : result.refused;
+      unlisted.push({
+        integration_package_id: id,
+        refusal: offered.toProblemDetail(caller.caller.requestId),
+      });
       continue;
     }
     tools.push(...result.tools);

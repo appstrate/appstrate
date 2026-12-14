@@ -159,6 +159,10 @@ describe("MCP server instructions — connect bullet", () => {
       for (const code of CONNECTION_RESOLUTION_WARNING_CODES) {
         expect(bullet).toContain(`\`${code}\``);
       }
+      // One code names an integration the run used, without an account: not one it lacked.
+      expect(bullet).toMatch(
+        /`integration_served_without_connection` alone means the run used the integration without an account .*every other code means the run started without it/,
+      );
       // An explicit `[]` and an inactive integration warn too, without a connect target.
       expect(bullet).toMatch(/bound to none on purpose \(`\[\]`\), or inactive in the space/);
       expect(bullet).toMatch(/do not start a connect flow or re-run unless the caller asks/);

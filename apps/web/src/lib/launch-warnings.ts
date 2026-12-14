@@ -7,6 +7,9 @@ import type {
 import i18n from "../i18n";
 import type { components } from "../api/schema";
 import { integrationIdOfField } from "./connection-choice";
+import { isSpaceId, packageRest, type StudioRest, type StudioSpace } from "./addresses";
+import { agentConnectionsTabVisible } from "./agent-configuration-sections";
+import { agentConfigurationHref } from "./settings-section-href";
 
 /** One `warnings[]` item: an integration the run starts without, and why. */
 export type LaunchWarning = components["schemas"]["ConnectionResolutionWarning"];
@@ -17,6 +20,30 @@ export type LaunchTarget = { kind: "run" } | { kind: "schedule"; userId: string 
 /** Whether the run binds the VIEWER's connections, the only ones the Connexions tab offers. */
 export function isViewersLaunch(target: LaunchTarget, viewerId: string | undefined): boolean {
   return target.kind === "run" || (target.userId !== null && target.userId === viewerId);
+}
+
+/**
+ * Where « Connecter » leads: the agent's Connexions in the launch's space (`launchSpaceId`, else the
+ * working one), reached and granted there; `null` when the tab is not offered. Its pickers hold the
+ * VIEWER's connections, so only for their own launch.
+ */
+export function connectActionHref(input: {
+  target: LaunchTarget;
+  viewerId: string | undefined;
+  agentPackageId: string;
+  launchSpaceId: string | null;
+  workingSpaceId: string | null;
+  studio: (rest: StudioRest, space?: StudioSpace) => string;
+  canReach: (path: string) => boolean;
+  grants: (spaceId: string | undefined, permission: string) => boolean;
+}): string | null {
+  if (!isViewersLaunch(input.target, input.viewerId)) return null;
+  const launchSpace = input.launchSpaceId ?? input.workingSpaceId;
+  const space = isSpaceId(launchSpace) ? launchSpace : undefined;
+  const agentPath = input.studio(packageRest("agent", input.agentPackageId), space);
+  const offered =
+    input.canReach(agentPath) && agentConnectionsTabVisible((p) => input.grants(space, p));
+  return offered ? agentConfigurationHref(agentPath, "connections") : null;
 }
 
 /** The layers that can choose `[]`: an org default is never empty, and the fallback binds. */
@@ -43,13 +70,23 @@ export function noneChosenBy(source: ConnectionResolutionSource | null | undefin
 
 // Full literal keys: the locale guard cannot see a key built from a template string.
 const MESSAGE_KEYS = { run: "launchWarnings.run", schedule: "launchWarnings.schedule" } as const;
+const SERVED_MESSAGE_KEYS = {
+  run: "launchWarnings.runWithoutConnection",
+  schedule: "launchWarnings.scheduleWithoutConnection",
+} as const;
+const SERVED = "integration_served_without_connection";
+/** `remedy`: what the Connexions tab offers for it — a new connection, or a choice among those shared. */
 const CAUSES = {
-  not_connected: { key: "launchWarnings.cause.notConnected", connectable: true },
-  must_choose_connection: { key: "launchWarnings.cause.sharedOnly", connectable: true },
-  auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", connectable: true },
-  integration_not_active: { key: "launchWarnings.cause.inactive", connectable: false },
-  integration_unbound: { key: "launchWarnings.cause.chosenNone", connectable: false },
-} as const satisfies Record<ConnectionResolutionWarningCode, { key: string; connectable: boolean }>;
+  not_connected: { key: "launchWarnings.cause.notConnected", remedy: "connect" },
+  must_choose_connection: { key: "launchWarnings.cause.sharedOnly", remedy: "choose" },
+  auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", remedy: "connect" },
+  integration_not_active: { key: "launchWarnings.cause.inactive", remedy: null },
+  integration_unbound: { key: "launchWarnings.cause.chosenNone", remedy: null },
+  [SERVED]: { key: "launchWarnings.cause.servedWithoutConnection", remedy: "connect" },
+} as const satisfies Record<
+  ConnectionResolutionWarningCode,
+  { key: string; remedy: "connect" | "choose" | null }
+>;
 
 /** Each warned integration, once, in the server's order, with its first item. */
 function warningsByIntegration(warnings: readonly LaunchWarning[]): Map<string, LaunchWarning> {
@@ -78,27 +115,76 @@ export function warnedIntegrationIds(warnings: readonly LaunchWarning[]): string
   return [...warningsByIntegration(warnings).keys()];
 }
 
-/** The one toast a launch's warnings make, or `null` when there is nothing to say. */
+/** Whether a warning's integration asks the Connexions tab for something it can give. */
+export function connectActionHelps(
+  warnings: readonly LaunchWarning[],
+  canAddConnection: (integrationId: string) => boolean,
+): boolean {
+  return [...warningsByIntegration(warnings)].some(([id, w]) => {
+    const { remedy } = CAUSES[w.code];
+    return remedy === "choose" || (remedy === "connect" && canAddConnection(id));
+  });
+}
+
+/**
+ * The space whose readiness tells whether "Connecter" can help a launch's warnings: the launch's
+ * own (`launchSpaceId`, else the working one its request went to); `null`, read none, when no
+ * warned integration is cleared by a connection.
+ */
+export function launchReadinessSpace(
+  warnings: readonly LaunchWarning[],
+  launchSpaceId: string | null,
+  workingSpaceId: string | null,
+): string | null {
+  const asksConnect = [...warningsByIntegration(warnings).values()].some(
+    (w) => CAUSES[w.code].remedy === "connect",
+  );
+  return asksConnect ? (launchSpaceId ?? workingSpaceId) : null;
+}
+
+/**
+ * The one toast a launch's warnings make, or `null` when there is nothing to say. The integrations
+ * served without a connection run: the message names only those left out, the description adds
+ * the others.
+ */
 export function launchWarningsToast(input: {
   kind: LaunchTarget["kind"];
   warnings: readonly LaunchWarning[];
   nameOf: (integrationId: string) => string;
-}): { message: string; description: string; connectable: boolean } | null {
-  const byId = warningsByIntegration(input.warnings);
-  const items = [...byId.values()];
-  const [first] = items;
-  if (!first) return null;
-  const count = items.length;
-  const oneCause = items.every((w) => w.code === first.code && w.source === first.source);
+}): { message: string; description: string } | null {
+  const entries = [...warningsByIntegration(input.warnings)];
+  if (entries.length === 0) return null;
+  const names = (list: typeof entries) => list.map(([id]) => input.nameOf(id)).join(", ");
+  const served = entries.filter(([, w]) => w.code === SERVED);
+  const leftOut = entries.filter(([, w]) => w.code !== SERVED);
+  const [first] = leftOut;
+  if (!first) {
+    const count = served.length;
+    return {
+      message: i18n.t(SERVED_MESSAGE_KEYS[input.kind], {
+        ns: "agents",
+        count,
+        names: names(served),
+      }),
+      description: i18n.t(CAUSES[SERVED].key, { ns: "agents", count }),
+    };
+  }
+  const count = leftOut.length;
+  const oneCause = leftOut.every(
+    ([, w]) => w.code === first[1].code && w.source === first[1].source,
+  );
+  const cause = oneCause
+    ? causeSentence(first[1], count)
+    : i18n.t("launchWarnings.cause.other", { ns: "agents", count });
   return {
-    message: i18n.t(MESSAGE_KEYS[input.kind], {
-      ns: "agents",
-      count,
-      names: [...byId.keys()].map(input.nameOf).join(", "),
-    }),
-    description: oneCause
-      ? causeSentence(first, count)
-      : i18n.t("launchWarnings.cause.other", { ns: "agents", count }),
-    connectable: items.some((w) => CAUSES[w.code].connectable),
+    message: i18n.t(MESSAGE_KEYS[input.kind], { ns: "agents", count, names: names(leftOut) }),
+    description:
+      served.length === 0
+        ? cause
+        : `${cause} ${i18n.t("launchWarnings.alsoServedWithoutConnection", {
+            ns: "agents",
+            count: served.length,
+            names: names(served),
+          })}`,
   };
 }

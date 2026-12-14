@@ -14,6 +14,7 @@ const directCallLabels = {
   default_unavailable: "integration.defaultConnection.direct.default_unavailable",
   unusable: "integration.defaultConnection.direct.unusable",
   proxy_closed: "integration.defaultConnection.direct.proxy_closed",
+  optional: "integration.defaultConnection.direct.optional",
   not_required: "integration.defaultConnection.direct.not_required",
   not_published: "integration.defaultConnection.direct.not_published",
   inactive: "integration.defaultConnection.direct.inactive",

@@ -45,6 +45,10 @@ import {
   acquiresByConnectLogin,
   isUnauthenticatedIntegration,
   findConnectionlessVariables,
+  findInvalidOptionalConnection,
+  isConnectionOptional,
+  AUTH_META_KEY,
+  CONNECTION_META_KEY,
   getLocalServer,
   getLocalServerTools,
   getLocalServerEnv,
@@ -3142,6 +3146,90 @@ describe("unauthenticated integrations (AFPS §7.2)", () => {
       { path: ["variables"], message: expect.stringContaining("cannot declare variables") },
     ]);
     expect(findConnectionlessVariables(unauthenticated)).toEqual([]);
+  });
+});
+
+describe('optional connection (_meta["dev.appstrate/connection"])', () => {
+  const optional = { [CONNECTION_META_KEY]: { optional: true } };
+  const { auths: _auths, ...noAuths } = baseManifest({ _meta: optional });
+
+  it("is optional only for a remote source declaring auths", () => {
+    expect(isConnectionOptional(parse(baseManifest({ _meta: optional })))).toBe(true);
+    // A flag that cannot apply is ignored, never an error.
+    expect(isConnectionOptional(parse(noAuths))).toBe(false);
+    expect(
+      isConnectionOptional(parse(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))),
+    ).toBe(false);
+    expect(isConnectionOptional(parse(baseManifest()))).toBe(false);
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: false } } })),
+      ),
+    ).toBe(false);
+    expect(
+      isConnectionOptional(
+        parse(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: "yes" } } })),
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses on the write path a flag that cannot take effect, or is malformed", () => {
+    const at = (manifest: unknown) =>
+      findInvalidOptionalConnection(manifest).map((issue) => issue.path.join("."));
+    expect(at(baseManifest({ _meta: optional }))).toEqual([]);
+    expect(at(baseManifest())).toEqual([]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: false } } }))).toEqual([]);
+    expect(at(noAuths)).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    expect(at(baseManifest({ _meta: optional, source: LOCAL_SOURCE }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+    expect(at(baseManifest({ _meta: optional, source: { kind: "none" } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
+    // Without a connection, no variable renders the URL.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://{$variable.tenant}.example.test/mcp", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    // A URL that only mentions a variable is not one a call without a connection can reach.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://mcp.example.test/{$variable.}", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    // An auth marked required says the server does not work without a connection.
+    const base = baseManifest({ _meta: optional }) as { auths: { oauth: object } };
+    const requiredAuth = {
+      ...base,
+      auths: { oauth: { ...base.auths.oauth, _meta: { [AUTH_META_KEY]: { required: true } } } },
+    };
+    expect(findInvalidOptionalConnection(requiredAuth)).toEqual([
+      {
+        path: ["_meta", CONNECTION_META_KEY],
+        message: `_meta["${CONNECTION_META_KEY}"].optional contradicts auth 'oauth' marked _meta["${AUTH_META_KEY}"].required: true`,
+      },
+    ]);
+    // A stored manifest breaking the rule is not optional: the predicate is the rule.
+    expect(isConnectionOptional(parse(requiredAuth))).toBe(false);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: "yes" } } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}.optional`,
+    ]);
+    expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: "yes" } }))).toEqual([
+      `_meta.${CONNECTION_META_KEY}`,
+    ]);
   });
 });
 

@@ -5,9 +5,14 @@ import { useNavigate } from "react-router-dom";
 import { AddConnectionAction } from "../integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../integration-connect/use-integration-add-connection";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";
+import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { MyAccessLink, RoleLimitNotice } from "../role-limit-notice";
-import { connectBlocker, type ConnectBlocker } from "../../lib/integration-wizard";
+import {
+  connectBlocker,
+  offersWithoutAccount,
+  type ConnectBlocker,
+} from "../../lib/integration-wizard";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { blamesRole, INTEGRATIONS_CONNECT, roleRefusalText } from "../../lib/role-refusal";
@@ -54,9 +59,11 @@ const ROLE_BLOCKERS: Partial<
 export function ConnectStep({
   packageId,
   detail,
+  onContinueWithoutAccount,
 }: {
   packageId: string;
   detail: IntegrationDetailWire;
+  onContinueWithoutAccount: () => void;
 }) {
   const { t } = useTranslation("agents");
   const navigate = useNavigate();
@@ -65,6 +72,7 @@ export function ConnectStep({
   const canConnect = can("integrations:connect");
   const canConfigure = can("integrations:configure");
   const clientMissing = connectableAuthKeys(detail.manifest, detail.auths).size === 0;
+  const optional = offersWithoutAccount(detail.proxy_connection.status, detail.manifest);
   const { blocker, offerConnect } = connectBlocker(detail.proxy_connection);
   const roleBlocker = ROLE_BLOCKERS[blocker];
   const blockerFacts = useRoleRefusal(useCurrentSpaceId(), roleBlocker?.needs ?? [], !!roleBlocker);
@@ -84,7 +92,11 @@ export function ConnectStep({
   return (
     <WizardSection
       title={t("integrationWizard.connect.title")}
-      description={t("integrationWizard.connect.description")}
+      description={t(
+        optional
+          ? "integrationWizard.connect.descriptionOptional"
+          : "integrationWizard.connect.description",
+      )}
     >
       {blocker !== "none" && (
         <Alert
@@ -114,8 +126,24 @@ export function ConnectStep({
       ) : null}
       <AddConnectionAction flow={addConnection.flow} appearance="header" />
       {addConnection.dialogs}
+      {optional && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onContinueWithoutAccount}
+            data-testid="integration-wizard-continue-without-account"
+          >
+            {t("integrationWizard.connect.withoutAccount")}
+          </Button>
+        </div>
+      )}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
-        {t("integrationWizard.connect.waiting")}
+        {t(
+          optional
+            ? "integrationWizard.connect.waitingOptional"
+            : "integrationWizard.connect.waiting",
+        )}
       </p>
     </WizardSection>
   );

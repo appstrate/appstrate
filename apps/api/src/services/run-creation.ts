@@ -178,6 +178,8 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
         actor,
         scope: { orgId, spaceId },
         launchOverrides: input.launchOverrides ?? null,
+        // The remote runner calls no server without a credential.
+        noServeWithoutConnection: true,
         // Reads the pinned manifests frozen just above (auth keys / scopes match
         // what the spawn will use).
         manifestCache,

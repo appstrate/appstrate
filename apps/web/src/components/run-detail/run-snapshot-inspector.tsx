@@ -339,37 +339,43 @@ export function RunSnapshotInspector({
             {connections.length > 0 && (
               <DetailSectionCard title={t("run.infoConnections")} icon={Link2}>
                 <FactGrid columns={1}>
-                  {connections.map(({ integrationId, bound, unboundCause }) => (
-                    <Fact key={integrationId} label={integrationId}>
-                      {unboundCause !== null ? (
-                        <span
-                          className="flex flex-col"
-                          data-testid={`run-integration-unbound-${integrationId}`}
-                        >
-                          <span className="text-muted-foreground">
-                            {t("run.integrationUnbound")}
-                          </span>
-                          <span className="text-muted-foreground text-xs">{unboundCause}</span>
-                        </span>
-                      ) : (
-                        <span className="flex flex-col">
-                          {bound.map((connection, i) => (
-                            <span key={`${connection.label}-${i}`}>
-                              {[
-                                connection.label,
-                                connection.account_id,
-                                t(`run.connSource.${connection.source}`, {
-                                  defaultValue: connection.source,
-                                }),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
+                  {connections.map(
+                    ({ integrationId, bound, unboundCause, servedWithoutConnection }) => (
+                      <Fact key={integrationId} label={integrationId}>
+                        {unboundCause !== null ? (
+                          <span
+                            className="flex flex-col"
+                            data-testid={`run-integration-unbound-${integrationId}`}
+                          >
+                            <span className="text-muted-foreground">
+                              {t(
+                                servedWithoutConnection
+                                  ? "run.integrationServedWithoutConnection"
+                                  : "run.integrationUnbound",
+                              )}
                             </span>
-                          ))}
-                        </span>
-                      )}
-                    </Fact>
-                  ))}
+                            <span className="text-muted-foreground text-xs">{unboundCause}</span>
+                          </span>
+                        ) : (
+                          <span className="flex flex-col">
+                            {bound.map((connection, i) => (
+                              <span key={`${connection.label}-${i}`}>
+                                {[
+                                  connection.label,
+                                  connection.account_id,
+                                  t(`run.connSource.${connection.source}`, {
+                                    defaultValue: connection.source,
+                                  }),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </Fact>
+                    ),
+                  )}
                 </FactGrid>
               </DetailSectionCard>
             )}

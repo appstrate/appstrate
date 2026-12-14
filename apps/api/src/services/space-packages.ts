@@ -40,6 +40,7 @@ import {
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
+  isConnectionOptional,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   readDefaultTools,
@@ -1126,7 +1127,7 @@ export async function updateSpacePackage(
   return opts?.tx ? work(opts.tx) : db.transaction(work);
 }
 
-/** An active integration that binds no connection (AFPS §7.2), as `get_me` names it. */
+/** An active integration used without a connection, as `get_me` names it. */
 interface UnauthenticatedIntegration {
   integration_package_id: string;
   name: string;
@@ -1179,8 +1180,8 @@ function wholeOrWithheld<T>(entries: T[]): { data: T[]; truncated: boolean; tota
  * in two lists sorted by id, each whole or withheld. `connectable`: those for which a connect flow
  * can start ({@link isAuthConnectable} on at least one auth), empty unless the caller `canConnect`;
  * one blocking members' own connections at a level the caller does not lift (`lifts`) is left out,
- * as connection creation refuses it. `unauthenticated`: those declaring no auths (AFPS §7.2), which
- * bind no connection and so appear in neither `connected` nor `connectable`.
+ * as connection creation refuses it. `unauthenticated`: those used without a connection — declaring
+ * no auths (AFPS §7.2), in neither other list, or whose connection is optional, none in reach.
  */
 export async function listUnconnectedIntegrations(
   scope: SpaceScope,
@@ -1201,7 +1202,9 @@ export async function listUnconnectedIntegrations(
     return manifest ? [{ row, manifest }] : [];
   });
   const keyless = governed
-    .filter(({ manifest }) => isUnauthenticatedIntegration(manifest))
+    .filter(
+      ({ manifest }) => isUnauthenticatedIntegration(manifest) || isConnectionOptional(manifest),
+    )
     .sort((a, b) => a.row.id.localeCompare(b.row.id));
   // A withheld list names no entry, so nothing is read for it.
   const standings =

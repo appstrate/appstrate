@@ -35,7 +35,8 @@ import type { SpaceScope } from "../../lib/scope.ts";
 import { attachConnectOffers } from "../connect/preflight-connect-offer.ts";
 import {
   assertIntegrationActive,
-  selectAccessibleConnection,
+  selectConnection,
+  type ConnectionSelection,
   type ProxyReach,
 } from "../integration-connections.ts";
 import { renderRemoteSource, syntheticToolNames } from "../integration-manifest-helpers.ts";
@@ -63,6 +64,7 @@ import {
   untilAborted,
   untrustedFields,
   untrustedText,
+  type RemoteAccess,
 } from "./mcp-over-proxy.ts";
 import type { ProxyCaller } from "./call-journal.ts";
 
@@ -106,7 +108,8 @@ interface ReadCatalog {
 
 /**
  * Holds no credential and decides no access: read only with a connection the selection chose, or
- * for an unauthenticated integration, whose catalog is the same for every caller.
+ * without one (an unauthenticated integration, or an optional connection served without one),
+ * a catalog then the same for every caller.
  */
 const catalogCache = createCache<ReadCatalog>({
   name: "remote-integration-tools",
@@ -179,7 +182,8 @@ export async function loadStreamableRemote(
 /**
  * The caller's connection, selected as `proxyCall` selects it (for `tool` when given), and the
  * server URL rendered from its variables (AFPS §7.12). An unauthenticated integration binds no
- * connection (`null`): one named is refused before any exchange.
+ * connection (`null`): one named is refused before any exchange. Nor does an optional connection
+ * served without one (the resolver's rule).
  */
 export async function resolveRemoteConnection(
   input: Pick<RemoteToolsInput, "scope" | "actor" | "reach" | "integrationId" | "connectOffers"> & {
@@ -189,9 +193,9 @@ export async function resolveRemoteConnection(
   tool?: string,
 ): Promise<ResolvedRemote> {
   const unauthenticated = isUnauthenticatedIntegration(manifest);
-  const connection = unauthenticated
+  const selection: ConnectionSelection | null = unauthenticated
     ? null
-    : await selectAccessibleConnection(input.integrationId, manifest, input.connectionId ?? null, {
+    : await selectConnection(input.integrationId, manifest, input.connectionId ?? null, {
         spaceId: input.scope.spaceId,
         actor: input.actor,
         reach: input.reach,
@@ -202,7 +206,8 @@ export async function resolveRemoteConnection(
       });
   if (unauthenticated && input.connectionId)
     throw connectionIdRefusedWithoutAuth(input.integrationId);
-  if (!unauthenticated && !connection) {
+  const connection = selection?.row ?? null;
+  if (selection && !connection && !selection.servedWithoutConnection) {
     throw proxyProblem(
       "credential_not_found",
       noConnectionMessage({
@@ -223,11 +228,28 @@ export async function resolveRemoteConnection(
       detail: `Integration '${input.integrationId}' builds its server URL from the connection's variables, and they do not render it; reconnect with valid values.`,
     });
   }
-  return { connectionId: connection?.id ?? null, url: remote.url };
+  return {
+    connectionId: connection?.id ?? null,
+    url: remote.url,
+    access: remoteAccess(selection, manifest),
+  };
 }
 
-/** The connection a call goes through (`null`: an unauthenticated integration) and the server URL. */
-type ResolvedRemote = { connectionId: string | null; url: string };
+function remoteAccess(
+  selection: ConnectionSelection | null,
+  manifest: IntegrationManifest,
+): RemoteAccess {
+  if (!selection) return { kind: "unauthenticated" };
+  if (selection.servedWithoutConnection) {
+    const connect = selection.notConnected;
+    const auth = connect.auth_key ? manifest.auths?.[connect.auth_key] : undefined;
+    return { kind: "served_without_connection", connect, auth };
+  }
+  return { kind: "connection" };
+}
+
+/** The connection a call goes through (`null`: none, `access` saying why) and the server URL. */
+type ResolvedRemote = { connectionId: string | null; url: string; access: RemoteAccess };
 
 /** A `connection_id` named for an unauthenticated integration, which binds none. */
 export function connectionIdRefusedWithoutAuth(integrationId: string): ApiError {
@@ -238,10 +260,11 @@ export function connectionIdRefusedWithoutAuth(integrationId: string): ApiError 
   );
 }
 
-async function withConnectOffers(
-  err: unknown,
+/** `err` with a connect offer on each item a connect clears, under the caller's opt-in. */
+export async function withConnectOffers<E>(
+  err: E,
   input: Pick<RemoteToolsInput, "scope" | "actor" | "connectOffers">,
-): Promise<unknown> {
+): Promise<E | ApiError> {
   const policy = input.connectOffers;
   if (!policy || !(err instanceof ApiError) || !err.fieldErrors?.length) return err;
   const errors = await attachConnectOffers({
@@ -429,8 +452,8 @@ export async function listRemoteTools(
   },
 ): Promise<RemoteToolCatalog> {
   const manifest = streamableRemote(input.integrationId, input.manifest);
-  const unauthenticated = isUnauthenticatedIntegration(manifest);
-  const { connectionId, url } = input.resolved ?? (await resolveRemoteConnection(input, manifest));
+  const { connectionId, url, access } =
+    input.resolved ?? (await resolveRemoteConnection(input, manifest));
   const key = remoteCatalogKey({
     orgId: input.scope.orgId,
     connectionId,
@@ -490,7 +513,10 @@ export async function listRemoteTools(
       } else if (input.signal.aborted && err === input.signal.reason) {
         // The listing runs on for the next one.
       } else if (isCatalogRefusal(err)) {
-        throw mcpServerFailure(err, { integrationId: input.integrationId, url, unauthenticated });
+        throw await withConnectOffers(
+          mcpServerFailure(err, { integrationId: input.integrationId, url, access }),
+          input,
+        );
       } else {
         listingFailure =
           err instanceof ProxyCallError
@@ -606,7 +632,7 @@ export async function callRemoteTool(
     throw notFound(`Integration '${input.integrationId}' offers no tool named '${input.name}'`);
   }
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
-  const { connectionId, url } = resolved;
+  const { connectionId, url, access } = resolved;
   if (pinned) {
     // The listing offers it only at a definition the space approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });
@@ -635,12 +661,14 @@ export async function callRemoteTool(
       mcpServerFailure(err, {
         integrationId: input.integrationId,
         url,
-        unauthenticated: connectionId === null,
+        access,
         failed: "did not answer the tool call",
         tooLarge: "the tool ran, but its result is too large to relay; ask it for less",
         toolCall: calling,
         ...(receivedStatus !== undefined ? { receivedStatus } : {}),
       }),
-  );
+  ).catch(async (err: unknown) => {
+    throw await withConnectOffers(err, input);
+  });
   return stripReservedResultMeta(result);
 }

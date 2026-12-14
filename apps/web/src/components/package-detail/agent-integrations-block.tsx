@@ -39,6 +39,7 @@ import {
 import { usePackageList } from "../../hooks/use-packages";
 import { IntegrationConnectionPicker } from "../integration-connect/integration-connection-picker";
 import {
+  connectionStatus,
   describeResolution,
   requiredNoneLabel,
   unboundLabel,
@@ -685,10 +686,11 @@ function IntegrationStatusCell({
   // Settled without a verdict (a failed read, or none for this integration): no status to give,
   // and "checking" would never end.
   if (!entry) return <span className="text-muted-foreground text-xs">—</span>;
-  if (!entry.connection_required || describeResolution(entry.resolution).resolved) {
+  const status = connectionStatus(entry);
+  if (status === "ready") {
     return <Badge variant="success">{t("detail.connectionsTable.ready")}</Badge>;
   }
-  return entry.run_blocking ? (
+  return status === "required" ? (
     <Badge variant="warning">{t("detail.connectionsTable.required")}</Badge>
   ) : (
     <Badge variant="secondary">{t("detail.connectionsTable.unbound")}</Badge>

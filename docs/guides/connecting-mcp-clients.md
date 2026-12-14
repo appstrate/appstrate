@@ -638,7 +638,17 @@ role. Runs keep their connections there:
   within 45 s `upstream_timeout` (the tool may have run), the server refusing
   the connection's credential `upstream_credential_rejected` (`upstream_status`,
   and `credential.status` `needs_reconnection` when the connection is now
-  flagged for its owner to reconnect), any other server fault `bad_gateway`. Of
+  flagged for its owner to reconnect), the server asking for a credential of
+  an integration that declares no authentication
+  `upstream_authentication_required` (`upstream_status`: declare the
+  authentication its provider documents on the integration), the server asking
+  for a credential of an integration whose connection is optional, called
+  without one because you have none in reach, `upstream_connection_required`,
+  any other server fault `bad_gateway`. Either refusal answers a `401`, or a
+  `403` whose challenge says `insufficient_scope`; a bare `403` is
+  `bad_gateway`. Connect an account on the integration, through
+  `errors[0].connect_url` when present. Outside a run, only a Streamable HTTP
+  server is listed and called this way: an SSE one is not. Of
   the server's descriptor, only its display name is relayed: `title`, else
   `annotations.title`, with hidden Unicode and control characters stripped and
   cut at 512 bytes, as the listing's `title` and a call's presentation `title`

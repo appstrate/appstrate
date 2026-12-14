@@ -20,7 +20,7 @@ import {
   streamableRemote,
   withMcpSession,
 } from "./credential-proxy/remote-tools.ts";
-import { mcpServerFailure } from "./credential-proxy/mcp-over-proxy.ts";
+import { mcpServerFailure, type RemoteAccess } from "./credential-proxy/mcp-over-proxy.ts";
 import type { ProxyCaller } from "./credential-proxy/call-journal.ts";
 import type { ProxyReach } from "./integration-connections.ts";
 import {
@@ -75,7 +75,7 @@ export async function syncIntegrationFromServer(input: {
   // Read only for an authenticated integration, which has a reach.
   const reach = unauthenticated ? "own" : input.proxyReach();
   // The URL is the chosen connection's rendering (AFPS §7.12); the draft's manifest decides it.
-  const { connectionId, url } = await resolveRemoteConnection(
+  const { connectionId, url, access } = await resolveRemoteConnection(
     {
       scope,
       actor: input.actor,
@@ -118,7 +118,7 @@ export async function syncIntegrationFromServer(input: {
       info: client.getServerVersion(),
       instructions: client.getInstructions(),
     }),
-    (err, receivedStatus) => syncFailure(err, packageId, url, unauthenticated, receivedStatus),
+    (err, receivedStatus) => syncFailure(err, packageId, url, access, receivedStatus),
   );
   return proposalFromServer(
     {
@@ -191,7 +191,7 @@ function syncFailure(
   err: unknown,
   packageId: string,
   url: string,
-  unauthenticated: boolean,
+  access: RemoteAccess,
   receivedStatus: number | undefined,
 ): Error {
   if (err instanceof ProxyCallError && err.code === "credential_not_found") {
@@ -202,7 +202,7 @@ function syncFailure(
   return mcpServerFailure(err, {
     integrationId: packageId,
     url,
-    unauthenticated,
+    access,
     failed: "could not be synchronized",
     ...(receivedStatus !== undefined ? { receivedStatus } : {}),
   });

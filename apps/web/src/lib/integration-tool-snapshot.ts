@@ -4,6 +4,7 @@ import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { paths } from "../api/client";
 import { hasOAuthAuth } from "./integration-tool-policy";
 import {
+  manifestConnectionOptional,
   serverReadAvailability,
   type ServerReadAvailability,
   type ServerReadBlock,
@@ -42,6 +43,7 @@ export function manifestServerRead(
     unauthenticated: isUnauthenticatedIntegration(manifest),
     mayProxy,
     hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
+    connectionOptional: manifestConnectionOptional(manifest),
   });
 }
 

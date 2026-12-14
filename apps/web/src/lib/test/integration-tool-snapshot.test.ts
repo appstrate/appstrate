@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { toolSnapshot } from "../integration-tool-snapshot.ts";
+import { manifestServerRead, toolSnapshot } from "../integration-tool-snapshot.ts";
 
 const CONNECTION = "11111111-1111-4111-8111-111111111111";
 const detail = (overrides: Partial<Parameters<typeof toolSnapshot>[0]> = {}) => ({
@@ -49,5 +49,23 @@ describe("toolSnapshot", () => {
     expect(block(false, false, "available")).toBe("unpublished");
     expect(block(true, false, "available")).toBe("inactive");
     expect(block(true, true, "no_connection")).toBe("no_connection");
+  });
+});
+
+describe("manifestServerRead", () => {
+  const remote = {
+    source: {
+      kind: "remote",
+      remote: { url: "https://mcp.acme.test/mcp", transport: "streamable-http" },
+    },
+    auths: { oauth: { type: "oauth2" } },
+  } as unknown as Parameters<typeof manifestServerRead>[0];
+  const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+  const noAccount = { auths: [{ connections: [] }] };
+
+  it("reads an optional connection's server with no account, a required one's only with one", () => {
+    expect(manifestServerRead(optional, noAccount, true)).toBe("available");
+    expect(manifestServerRead(remote, noAccount, true)).toBe("no_connection");
+    expect(manifestServerRead(remote, { auths: [{ connections: [{}] }] }, true)).toBe("available");
   });
 });

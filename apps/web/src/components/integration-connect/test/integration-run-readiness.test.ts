@@ -16,7 +16,12 @@ import {
 } from "@appstrate/core/integration";
 import type { components } from "../../../api/schema";
 import i18n, { i18nReady } from "../../../i18n.ts";
-import { describeResolution, requiredNoneLabel, unboundLabel } from "../integration-run-readiness";
+import {
+  connectionStatus,
+  describeResolution,
+  requiredNoneLabel,
+  unboundLabel,
+} from "../integration-run-readiness";
 import { noneChosenBy } from "../../../lib/launch-warnings";
 
 type IntegrationAgentResolution = components["schemas"]["IntegrationAgentResolution"];
@@ -171,6 +176,48 @@ describe("describeResolution — resolved", () => {
     ] as const) {
       expect(describeResolution(resolution({ error_code })).resolved).toBe(false);
     }
+  });
+});
+
+describe("connectionStatus", () => {
+  const entry = (
+    over: Partial<IntegrationAgentResolution>,
+    flags: { connection_required?: boolean; run_blocking?: boolean } = {},
+  ) => ({
+    connection_required: true,
+    run_blocking: false,
+    resolution: resolution(over),
+    ...flags,
+  });
+  const nothingBound = { source: null, resolved_connection_ids: [] };
+  const served = {
+    ...nothingBound,
+    warning: {
+      field: "integrations.@acme/browse",
+      code: "integration_served_without_connection" as const,
+      title: "Integration Served Without Connection",
+      message: "served without a connection",
+    },
+  };
+
+  it("is ready when a healthy set binds, no connection is needed, or it is served without one", () => {
+    expect(connectionStatus(entry({}))).toBe("ready");
+    expect(connectionStatus(entry(nothingBound, { connection_required: false }))).toBe("ready");
+    expect(connectionStatus(entry(served))).toBe("ready");
+    expect(unboundLabel(served.warning)).toBe(
+      i18n.t("detail.integrationServedWithoutConnection", { ns: "agents" }),
+    );
+  });
+
+  it("is required when the run is refused, unbound when it starts without it", () => {
+    const missing = { ...nothingBound, error_code: "not_connected" as const };
+    expect(connectionStatus(entry(missing, { run_blocking: true }))).toBe("required");
+    expect(
+      connectionStatus(
+        entry({ ...nothingBound, error_code: "must_choose_connection" }, { run_blocking: true }),
+      ),
+    ).toBe("required");
+    expect(connectionStatus(entry(nothingBound))).toBe("unbound");
   });
 });
 

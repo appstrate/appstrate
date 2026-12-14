@@ -7,6 +7,9 @@ import {
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  reviewedManifest,
+  withConnectionChoice,
+  wizardReview,
   needsWizardFinish,
   docsChoice,
   toolsPublishBody,
@@ -15,7 +18,11 @@ import {
   wizardCreateBody,
   wizardResumePath,
   type DiscoveryResult,
+  offersSignInWhenNeeded,
+  offersWithoutAccount,
 } from "../integration-wizard.ts";
+import { findInvalidOptionalConnection } from "@appstrate/core/integration";
+import { manifestConnectionOptional } from "../integration-server-sync.ts";
 
 const oauth = {
   type: "oauth2",
@@ -77,6 +84,100 @@ describe("integrationCreationManifest", () => {
   });
 });
 
+const requiredOauth = { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } };
+/** What discovery proposes for a server listing its tools anonymously: a required auth, as challenged. */
+const anonymousDiscovery = {
+  manifest: { ...proposal, auths: { oauth: requiredOauth } },
+  warnings: [{ code: "authentication_from_metadata", message: "x" }],
+} as unknown as DiscoveryResult;
+
+describe("an optional connection (sign in when needed)", () => {
+  const defaults = defaultIntegrationManifest("org", "me@acme.test");
+
+  it("is offered on `authentication_from_metadata` only, where core reads the checked manifest as optional", () => {
+    expect(offersSignInWhenNeeded(anonymousDiscovery)).toBe(true);
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, warnings: [] })).toBe(false);
+    const { auths: _auths, ...open } = anonymousDiscovery.manifest;
+    expect(offersSignInWhenNeeded({ ...anonymousDiscovery, manifest: open })).toBe(false);
+  });
+
+  it("is unchecked by default: « Créer » sends the proposal as discovered", () => {
+    const review = wizardReview(anonymousDiscovery);
+    expect(review.signInWhenNeeded).toBe(false);
+    const manifest = reviewedManifest(defaults, review);
+    expect(manifest).toEqual(
+      integrationCreationManifest(defaults, anonymousDiscovery.manifest, review.edits),
+    );
+    expect(manifest).not.toHaveProperty("_meta");
+    expect(manifest.auths).toEqual({ oauth: requiredOauth });
+  });
+
+  it("checked, declares the optional connection and requires no auth", () => {
+    const manifest = reviewedManifest(defaults, {
+      ...wizardReview(anonymousDiscovery),
+      signInWhenNeeded: true,
+    });
+    expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
+    expect(manifest.auths).toEqual({
+      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } },
+    });
+    expect(findInvalidOptionalConnection(manifest)).toEqual([]);
+    expect(manifestConnectionOptional(manifest)).toBe(true);
+  });
+
+  it("checked, keeps the other _meta keys and an auth not marked required", () => {
+    const other = { ...oauth, _meta: { "dev.appstrate/oauth": { scope_separator: " " } } };
+    const manifest = withConnectionChoice(
+      { ...proposal, _meta: { "dev.appstrate/ui": { color: "blue" } }, auths: { other } },
+      true,
+    );
+    expect(manifest._meta).toEqual({
+      "dev.appstrate/ui": { color: "blue" },
+      "dev.appstrate/connection": { optional: true },
+    });
+    expect((manifest.auths as Record<string, unknown>).other).toBe(other);
+  });
+
+  it("unchecked, leaves the manifest untouched", () => {
+    const manifest = { ...anonymousDiscovery.manifest };
+    expect(withConnectionChoice(manifest, false)).toBe(manifest);
+  });
+});
+
+describe("integrationWizardStep — optional connection", () => {
+  const draft = {
+    remote: true,
+    active: true,
+    published: false,
+    connection: "not_published" as const,
+    connected: false,
+    withoutAccount: false,
+  };
+
+  it("lets a never-published draft move on once the user continues without an account", () => {
+    expect(integrationWizardStep(draft)).toBe("connect");
+    expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("tools");
+  });
+
+  it("is ready once published with no account: the wizard reopened does not ask to connect", () => {
+    expect(
+      integrationWizardStep({ ...draft, published: true, connection: "optional" as const }),
+    ).toBe("ready");
+  });
+
+  it("offers « Continuer sans compte » before the first publish, as the manifest declares it", () => {
+    const remote = {
+      source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp" } },
+      auths: { oauth: { type: "oauth2" } },
+    };
+    const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+    expect(offersWithoutAccount("not_published", optional)).toBe(true);
+    expect(offersWithoutAccount("not_published", remote)).toBe(false);
+    expect(offersWithoutAccount("none", optional)).toBe(false);
+  });
+});
+
 describe("wizardAuthKind", () => {
   it("tells an automatic OAuth client from one an administrator registers", () => {
     expect(wizardAuthKind(oauth)).toBe("oauthAuto");
@@ -96,6 +197,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep({ ...facts, remote: false })).toBe("notRemote");
     expect(integrationWizardStep({ ...facts, connection: "none" })).toBe("connect");
@@ -111,6 +213,7 @@ describe("integrationWizardStep", () => {
       published: false,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(draft)).toBe("connect");
     expect(integrationWizardStep({ ...draft, connection: "ready" })).toBe("tools");
@@ -123,6 +226,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(facts)).toBe("connect");
   });
@@ -135,6 +239,7 @@ describe("integrationWizardStep — never published", () => {
     published: false,
     connection: "not_published" as const,
     connected: false,
+    withoutAccount: false,
   };
 
   it("reads whether an account exists, since the verdict hides it", () => {
@@ -157,6 +262,7 @@ describe("integrationWizardStep — governed connection", () => {
     published: true,
     connection: "ready" as const,
     connected: true,
+    withoutAccount: false,
   };
 
   it("proceeds on the proxy's verdict alone: ready, or a choice the tools step asks for", () => {
@@ -237,6 +343,7 @@ describe("integrationWizardStep — activation", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(ready)).toBe("inactive");
     expect(integrationWizardStep({ ...ready, connection: "none" })).toBe("inactive");

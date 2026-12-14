@@ -1452,6 +1452,128 @@ describe("mcp integration tools", () => {
       expect(server.requests).toEqual([]);
     });
 
+    it("names the credential its server asks of a call while listing openly", async () => {
+      // In front of the open server: everything passes but `tools/call`, refused with a challenge.
+      const gate = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const body = await req.text();
+          if (body.includes('"tools/call"')) {
+            return new Response("unauthorized", {
+              status: 401,
+              headers: { "WWW-Authenticate": 'Bearer realm="files"' },
+            });
+          }
+          return fetch(server.url, {
+            method: req.method,
+            headers: req.headers,
+            ...(body ? { body } : {}),
+          });
+        },
+      });
+      try {
+        const gatedId = "@cporg/gated";
+        await seedProxyIntegration(
+          owner,
+          remoteIntegrationManifest({
+            name: gatedId,
+            displayName: "Gated",
+            url: `http://127.0.0.1:${gate.port}/mcp`,
+            tools_policy: { read_media_file: {} },
+          }),
+        );
+        const envelope = await mcp(await instanceCaller(owner), "tools/call", {
+          name: "call_integration_tool",
+          arguments: { tool: "cporg_gated__read_media_file", arguments: {} },
+        });
+        const result = envelope.result as { isError?: boolean; content: Array<{ text: string }> };
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+          code: "upstream_authentication_required",
+          upstream_status: 401,
+        });
+        // It listed openly, then refused the call: no credential was ever sent.
+        expect(server.requests.some((r) => r.body.includes('"tools/list"'))).toBe(true);
+        expect(server.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      } finally {
+        gate.stop(true);
+      }
+    });
+
+    it("asks to connect when an optional connection's server refuses a call without one", async () => {
+      // In front of the open server: everything passes but `tools/call`, refused with a challenge.
+      const gate = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const body = await req.text();
+          if (body.includes('"tools/call"')) {
+            return new Response("unauthorized", {
+              status: 401,
+              headers: { "WWW-Authenticate": 'Bearer realm="files"' },
+            });
+          }
+          return fetch(server.url, {
+            method: req.method,
+            headers: req.headers,
+            ...(body ? { body } : {}),
+          });
+        },
+      });
+      try {
+        const optionalId = "@cporg/optional";
+        const origin = `http://127.0.0.1:${gate.port}`;
+        await seedProxyIntegration(owner, {
+          ...remoteIntegrationManifest({
+            name: optionalId,
+            displayName: "Optional",
+            url: `${origin}/mcp`,
+            tools_policy: { read_media_file: {} },
+          }),
+          auths: {
+            oauth: {
+              type: "oauth2",
+              authorization_endpoint: "https://idp.example.com/authorize",
+              token_endpoint: "https://idp.example.com/token",
+              authorized_uris: [`${origin}/**`],
+              delivery: {
+                http: {
+                  in: "header",
+                  name: "Authorization",
+                  prefix: "Bearer ",
+                  value: "{$credential.access_token}",
+                },
+              },
+            },
+          },
+          _meta: { "dev.appstrate/connection": { optional: true } },
+        } as unknown as IntegrationManifest);
+        const envelope = await mcp(await instanceCaller(owner), "tools/call", {
+          name: "call_integration_tool",
+          arguments: { tool: "cporg_optional__read_media_file", arguments: {} },
+        });
+        const result = envelope.result as { isError?: boolean; content: Array<{ text: string }> };
+        expect(result.isError).toBe(true);
+        const problem = JSON.parse(result.content[0]!.text) as {
+          code: string;
+          upstream_status: number;
+          errors: Array<{ code: string; auth_key: string; connect_url?: string }>;
+        };
+        expect(problem.code).toBe("upstream_connection_required");
+        expect(problem.upstream_status).toBe(401);
+        const [item] = problem.errors;
+        expect(item).toMatchObject({ code: "not_connected", auth_key: "oauth" });
+        // The MCP door asks for connect links: the caller holds `integrations:connect`.
+        expect(new URL(item!.connect_url!).pathname).toBe("/api/integrations/connect/start");
+        // Listed openly, called without a credential: none was ever sent.
+        expect(server.requests.some((r) => r.body.includes('"tools/list"'))).toBe(true);
+        expect(server.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      } finally {
+        gate.stop(true);
+      }
+    });
+
     for (const preset of ["admin", "operator"] as const) {
       it(`is searched and called with no connection by a space ${preset}`, async () => {
         const member = preset === "admin" ? owner : await memberContext(owner, "member", preset);

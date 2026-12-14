@@ -60,12 +60,29 @@ export function describeResolution(resolution: IntegrationAgentResolution): Reso
   };
 }
 
+type ReadinessEntry = components["schemas"]["AgentConnectionReadiness"]["integrations"][number];
+
+/**
+ * `ready` when it binds no connection, binds a healthy set or is served without one; else
+ * `required` when it refuses the run, `unbound` when the run starts without it.
+ */
+export function connectionStatus(
+  entry: Pick<ReadinessEntry, "connection_required" | "run_blocking" | "resolution">,
+): "ready" | "required" | "unbound" {
+  const served = entry.resolution.warning?.code === "integration_served_without_connection";
+  if (!entry.connection_required || served || describeResolution(entry.resolution).resolved) {
+    return "ready";
+  }
+  return entry.run_blocking ? "required" : "unbound";
+}
+
 export const UNBOUND_LABEL_KEYS = {
   not_connected: "detail.integrationUnbound",
   must_choose_connection: "detail.integrationUnboundSharedOnly",
   auth_key_mismatch: "detail.integrationUnboundOtherAuth",
   integration_not_active: "detail.integrationUnboundInactive",
   integration_unbound: "detail.integrationUnboundNone",
+  integration_served_without_connection: "detail.integrationServedWithoutConnection",
 } as const satisfies Record<ConnectionResolutionWarningCode, string>;
 
 /** Why the run starts without this integration — its launch warning — else `null`. */

@@ -372,6 +372,7 @@ export function createRunsRemoteRouter() {
             version: src.stage,
             dependencyOverrides,
           }),
+          noServeWithoutConnection: true,
         });
       } else {
         // Composing: `agents:write` on top of the route's `agents:run` —
@@ -397,6 +398,7 @@ export function createRunsRemoteRouter() {
           // Same overrides `createRun` freezes with below, so the preflight
           // memo holds the versions the run will spawn.
           dependencyOverrides,
+          noServeWithoutConnection: true,
           body: {
             manifest: src.manifest,
             prompt: src.prompt,

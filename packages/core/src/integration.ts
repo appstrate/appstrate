@@ -52,7 +52,7 @@ import {
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
 import { isPlainObject } from "./safe-json.ts";
 import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonpath";
-import { variableRefs } from "@appstrate/afps-shared/connection-variables";
+import { isVariableTemplate, variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
 import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
@@ -89,7 +89,10 @@ export const API_META_KEY = "dev.appstrate/api";
 export const OAUTH_META_KEY = "dev.appstrate/oauth";
 export const AUTH_META_KEY = "dev.appstrate/auth";
 export const CONNECT_META_KEY = "dev.appstrate/connect";
+/** Integration-level `_meta` key `{ optional: true }`: see {@link isConnectionOptional}. */
+export const CONNECTION_META_KEY = "dev.appstrate/connection";
 const authMetaSchema = z.object({ required: z.boolean().optional() });
+const connectionMetaSchema = z.object({ optional: z.boolean().optional() });
 const oauthMetaSchema = z.object({
   scope_separator: z.string().optional(),
   refresh_token_issuance: z.string().optional(),
@@ -1169,6 +1172,59 @@ export function isUnauthenticatedIntegration(
   return manifest.auths === undefined;
 }
 
+/** The {@link CONNECTION_META_KEY} flag, on a manifest passing {@link findInvalidOptionalConnection}. */
+export function isConnectionOptional(
+  manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta">,
+): boolean {
+  return (
+    connectionMetaSchema.safeParse(metaValue(manifest, CONNECTION_META_KEY)).data?.optional ===
+      true && optionalConnectionIssue(manifest) === null
+  );
+}
+
+function optionalConnectionIssue(manifest: unknown): string | null {
+  const m = manifest as {
+    auths?: unknown;
+    source?: { kind?: unknown; remote?: { url?: unknown } };
+  };
+  const flag = `_meta["${CONNECTION_META_KEY}"].optional`;
+  if (m.source?.kind !== "remote") return `${flag} requires source.kind "remote"`;
+  if (m.auths === undefined) {
+    return `${flag} requires at least one auth: an integration without auths binds no connection`;
+  }
+  const required = isPlainObject(m.auths)
+    ? Object.keys(m.auths).find((key) =>
+        appstrateAuthRequired((m.auths as Record<string, unknown>)[key]),
+      )
+    : undefined;
+  if (required !== undefined) {
+    return `${flag} contradicts auth '${required}' marked _meta["${AUTH_META_KEY}"].required: true`;
+  }
+  if (isVariableTemplate(m.source.remote?.url)) {
+    return `${flag} requires a source.remote.url without variables: without a connection it does not render`;
+  }
+  return null;
+}
+
+/** WRITE-path rule of {@link CONNECTION_META_KEY}: remote, auths, none required, a fixed URL. */
+export function findInvalidOptionalConnection(
+  manifest: unknown,
+): { path: IssuePath; message: string }[] {
+  const value = metaValue(manifest, CONNECTION_META_KEY);
+  if (value === undefined) return [];
+  const path: IssuePath = ["_meta", CONNECTION_META_KEY];
+  const parsed = connectionMetaSchema.safeParse(value);
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) => ({
+      path: [...path, ...issue.path.map(String)],
+      message: issue.message,
+    }));
+  }
+  if (parsed.data.optional !== true) return [];
+  const issue = optionalConnectionIssue(manifest);
+  return issue === null ? [] : [{ path, message: issue }];
+}
+
 /**
  * An unauthenticated integration's `variables` (AFPS §7.2, §7.12): their values live on a
  * connection, which this platform creates only on an auth method. A WRITE-path refusal.
@@ -2154,7 +2210,8 @@ export interface ConnectionResolutionError {
 
 /**
  * The warning codes the resolver emits per integration. Severity is the array (`errors` /
- * `warnings`), never the code; `integration_unbound` alone has no error twin.
+ * `warnings`), never the code. Two have no error twin: `integration_unbound` (a layer chose `[]`)
+ * and `integration_served_without_connection` (an optional connection with nothing in reach).
  */
 export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "not_connected",
@@ -2162,11 +2219,14 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "auth_key_mismatch",
   "integration_not_active",
   "integration_unbound",
-] as const satisfies readonly (ConnectionResolutionErrorCode | "integration_unbound")[];
+  "integration_served_without_connection",
+] as const satisfies readonly (
+  ConnectionResolutionErrorCode | "integration_unbound" | "integration_served_without_connection"
+)[];
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
 
-/** A non-required integration the run starts without; fields as on {@link ConnectionResolutionError}. */
+/** An integration a run starts without, or serves without a credential. */
 export interface ConnectionResolutionWarning extends Pick<
   ConnectionResolutionError,
   | "integrationId"
@@ -2213,4 +2273,6 @@ export interface ConnectionResolutionResult {
   resolved: ResolvedConnectionMap;
   errors: ConnectionResolutionError[];
   warnings: ConnectionResolutionWarning[];
+  /** The optional connections served without a credential: their `not_connected` items. */
+  servedWithoutConnection: ConnectionResolutionError[];
 }

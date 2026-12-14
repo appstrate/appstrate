@@ -25,7 +25,8 @@
  * lists every serving connection, least privilege first. A layer with no row or key is absent;
  * `[]` wins and binds none, as an empty floor does with no addition. With nothing to bind (or
  * switched off in the space), a `required` integration is an error, any other binds none with a
- * warning carrying the same code — `integration_unbound` (an empty set) aside. Equal labels in a
+ * warning carrying the same code — `integration_unbound` (an empty set) aside — unless it is
+ * served without a credential (`servedWithoutConnection`). Equal labels in a
  * bound set (two owners') get ` (n)` in set order: the snapshot and the sidecar read the same names.
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
@@ -53,6 +54,7 @@ import {
   manifestAuthKeySet,
   manifestHasRequiredAuth,
   isUnauthenticatedIntegration,
+  isConnectionOptional,
   CONNECT_FLOW_CODES,
   CONNECTION_SCOPE_FITS,
   MAX_CONNECTIONS_PER_INTEGRATION,
@@ -84,6 +86,7 @@ import {
   authKeyOnUnauthenticatedIntegration,
   authKeysServingSelection,
   authKeyServingNoSelectedTool,
+  syntheticToolNames,
 } from "./integration-manifest-helpers.ts";
 import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
 import type { DefaultState } from "./defaults-in-force.ts";
@@ -169,6 +172,8 @@ interface ResolveConnectionsInput {
   inactive?: { spaceId: string; integrationIds: ReadonlySet<string> };
   /** The fallback binds nothing: the actor's own serving connections are a choice, one included. */
   noFallback?: boolean;
+  /** The caller calls no server without a credential (a remote run): optional connections too. */
+  noServeWithoutConnection?: boolean;
 }
 
 // ─────────────────────────── Pure resolver (unit-tested) ──────────────────────
@@ -185,6 +190,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
   const resolved: ResolvedConnectionMap = {};
   const errors: ConnectionResolutionError[] = [];
   const warnings: ConnectionResolutionWarning[] = [];
+  const servedWithoutConnection: ConnectionResolutionError[] = [];
 
   const actorUserId = input.actorUserId ?? null;
   const accessibleIndex = new Map(input.accessibleConnections.map((c) => [c.id, c]));
@@ -193,6 +199,12 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
   const record = (integrationId: string, result: ResolveOneResult): void => {
     if (result.kind === "error") {
       errors.push(result.error);
+      return;
+    }
+    // No snapshot key: the run hands these ids to the spawn resolver.
+    if (result.kind === "served_without_connection") {
+      servedWithoutConnection.push(result.item);
+      warnings.push(servedWithoutConnectionWarning(result.item));
       return;
     }
     // `[]` when unbound, so the run's snapshot lists it with the launch's other unbound ones.
@@ -290,6 +302,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       actorUserId,
       actorEndUserId: input.actorEndUserId ?? null,
       noFallback: input.noFallback,
+      noServeWithoutConnection: input.noServeWithoutConnection,
       auth,
       ...(availableAuthKeys ? { availableAuthKeys } : {}),
     });
@@ -297,7 +310,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
     record(req.integrationId, result);
   }
 
-  return { resolved, errors, warnings };
+  return { resolved, errors, warnings, servedWithoutConnection };
 }
 
 // ─────────────────────────── Per-integration core ─────────────────────────────
@@ -328,6 +341,7 @@ interface ResolveOneArgs {
   actorUserId: string | null;
   actorEndUserId: string | null;
   noFallback?: boolean;
+  noServeWithoutConnection?: boolean;
   /** Already applied to the candidates; kept to name the connect target on `not_connected`. */
   auth: AuthFilter;
   /** Set when the dep's `auth_key` filtered out every live row: the auths those rows use. */
@@ -337,6 +351,7 @@ interface ResolveOneArgs {
 type ResolveOneResult =
   | { kind: "resolved"; value: ResolvedConnection[] }
   | { kind: "unbound"; value: []; warning: ConnectionResolutionWarning }
+  | { kind: "served_without_connection"; item: ConnectionResolutionError }
   | { kind: "error"; error: ConnectionResolutionError };
 
 /**
@@ -503,7 +518,53 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
       candidateConnections: rankedCandidates(args, serving),
     });
   }
-  return gapOf(args, nothingOwnServes(args, serving));
+  const gap = nothingOwnServes(args, serving);
+  if (servedWithoutConnection(args)) {
+    return {
+      kind: "served_without_connection",
+      item: { ...gap, integrationId: args.integrationId },
+    };
+  }
+  return gapOf(args, gap);
+}
+
+/**
+ * THE optional-connection rule: no `auth_key` required, no candidate at all, own or shared, and a
+ * selection that is not only `api_call`/`api_upload` tools (each always injects a connection). A
+ * choice to make, a connection to reconnect or a layer's `[]` (any explicit layer) never falls back.
+ */
+function servedWithoutConnection(args: ResolveOneArgs): boolean {
+  return (
+    !args.noServeWithoutConnection &&
+    isConnectionOptional(args.manifest) &&
+    args.auth.requiredAuthKey === undefined &&
+    args.candidates.length === 0 &&
+    !selectsOnlyApiCallTools(args.manifest, args.agentTools)
+  );
+}
+
+function selectsOnlyApiCallTools(
+  manifest: IntegrationManifest,
+  selection: readonly string[] | "*",
+): boolean {
+  if (isToolsWildcard(selection) || selection.length === 0) return false;
+  const apiCallTools = syntheticToolNames(manifest);
+  return selection.every((name) => apiCallTools.has(name));
+}
+
+function servedWithoutConnectionWarning(
+  item: ConnectionResolutionError,
+): ConnectionResolutionWarning {
+  return {
+    integrationId: item.integrationId,
+    code: "integration_served_without_connection",
+    ...(item.authKey ? { authKey: item.authKey } : {}),
+    ...(item.requiredScopes ? { requiredScopes: item.requiredScopes } : {}),
+    message:
+      `No connection of integration '${item.integrationId}' is in reach; its connection is ` +
+      "optional, so its server is called without a credential. Connect an account to use it " +
+      "with one.",
+  };
 }
 
 /**
@@ -697,7 +758,10 @@ export function integrationNotActiveMessage(integrationId: string, spaceId: stri
 }
 
 /** A degraded state's twin code: a `required` integration in it is refused, any other is not. */
-type GapCode = Exclude<ConnectionResolutionWarningCode, "integration_unbound">;
+type GapCode = Exclude<
+  ConnectionResolutionWarningCode,
+  "integration_unbound" | "integration_served_without_connection"
+>;
 
 /** The state alone; {@link gapOf} adds the integration and finishes `message` per severity. */
 type Gap = Omit<ConnectionResolutionWarning, "integrationId" | "code"> & { code: GapCode };
@@ -960,6 +1024,7 @@ interface ResolveConnectionsForRunInput {
   launchOverrides?: LaunchOverrides | null;
   includeInert?: boolean;
   noFallback?: boolean;
+  noServeWithoutConnection?: boolean;
   manifestCache?: IntegrationManifestCache;
 }
 
@@ -1058,7 +1123,9 @@ export async function resolveConnectionsForRun(
   input: ResolveConnectionsForRunInput,
 ): Promise<ConnectionResolutionResult> {
   const validReqs = await requirementsOf(input.agentManifest, input.manifestCache);
-  if (validReqs.length === 0) return { resolved: {}, errors: [], warnings: [] };
+  if (validReqs.length === 0) {
+    return { resolved: {}, errors: [], warnings: [], servedWithoutConnection: [] };
+  }
 
   const { actorUserId, actorEndUserId } = actorIdentityOf(input.actor);
 
@@ -1084,6 +1151,7 @@ export async function resolveConnectionsForRun(
     actorEndUserId,
     includeInert: input.includeInert ?? false,
     noFallback: input.noFallback,
+    noServeWithoutConnection: input.noServeWithoutConnection,
     inactive: {
       spaceId: input.scope.spaceId,
       integrationIds: new Set(integrationIds.filter((id) => !activeIds.has(id))),
@@ -1110,8 +1178,10 @@ type ResolveRunConnectionsOutcome =
   | {
       ok: true;
       resolved: ResolvedConnectionMap | null;
-      /** One per `[]` of `resolved`: its warning as the run records it. */
+      /** One per warning: `[]` of `resolved`, or served without a credential. */
       integrationsUnbound: RunIntegrationUnbound[];
+      /** The integrations served without a credential, for the spawn resolver. */
+      servedWithoutConnection: string[];
     }
   | { ok: false; error: ApiError };
 
@@ -1136,12 +1206,24 @@ export async function resolveRunConnectionsOrError(
     code,
     ...(source ? { source } : {}),
   }));
-  return { ok: true, resolved, integrationsUnbound };
+  return {
+    ok: true,
+    resolved,
+    integrationsUnbound,
+    servedWithoutConnection: resolution.servedWithoutConnection.map((item) => item.integrationId),
+  };
 }
 
 type ResolutionItem = ConnectionResolutionError | ConnectionResolutionWarning;
 
 const connectFlowCodes: ReadonlySet<string> = new Set(CONNECT_FLOW_CODES);
+
+/** The codes a fresh connect clears: their item carries its target, and earns a connect offer. */
+export const FRESH_CONNECT_CODES: ReadonlySet<string> = new Set([
+  "not_connected",
+  "auth_key_mismatch",
+  "integration_served_without_connection",
+]);
 
 /**
  * A resolution error (a 409 item) or warning (a launch `warnings` item) as the wire-format
@@ -1170,7 +1252,7 @@ export function translateResolutionError(e: ResolutionItem): ResolutionFieldErro
         }
       : {}),
     // Forwarded as the connect kickoff's `scopes`, so one consent covers the selection.
-    ...(connectFlowCodes.has(e.code)
+    ...(connectFlowCodes.has(e.code) || FRESH_CONNECT_CODES.has(e.code)
       ? {
           ...(e.authKey ? { auth_key: e.authKey } : {}),
           ...(e.requiredScopes ? { required_scopes: e.requiredScopes } : {}),
@@ -1226,6 +1308,7 @@ const TITLE_BY_CODE: Record<ResolutionItem["code"], string> = {
   required_integration_unbound: "Required Integration Bound To No Connection",
   integration_not_active: "Integration Not Active",
   integration_unbound: "Integration Bound To No Connection — Run Proceeds Without It",
+  integration_served_without_connection: "Integration Served Without A Connection",
 };
 
 async function buildRequirement(

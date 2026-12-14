@@ -1240,10 +1240,19 @@ export const mePaths = {
                         },
                       },
                     },
-                    "The integrations active in the current space that declare no authentication " +
-                      "(AFPS §7.2), sorted by id, the runtime-bound ones left out. They bind no " +
-                      "connection, so `connections` and `connectable_integrations` never name " +
-                      "them. Empty unless the caller holds `integrations:read`.",
+                    "The integrations active in the current space that are used without a " +
+                      "connection, sorted by id, the runtime-bound ones left out: those that " +
+                      "declare no authentication (AFPS §7.2), which bind none, so `connections` " +
+                      "and `connectable_integrations` never name them, and those whose connection " +
+                      'is optional (`_meta["dev.appstrate/connection"].optional`) while ' +
+                      "`connections` names none of theirs: their server is called without a " +
+                      "credential, and outside a run a tool it reserves to an account answers " +
+                      "`upstream_connection_required`; such an integration is also in " +
+                      "`connectable_integrations` when a connect flow can start. An integration " +
+                      "with an optional connection is listed while nothing of the caller's is " +
+                      "connected; a run whose layer chose no connection (`[]`) or registered via " +
+                      "`POST /api/runs/remote` does not call it without a credential. Empty unless the " +
+                      "caller holds `integrations:read`.",
                   ),
                   recent_runs: {
                     type: "array",

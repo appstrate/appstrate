@@ -111,6 +111,7 @@ export async function runInlinePreflight(params: {
    * in step the same way.
    */
   dependencyOverrides?: Record<string, string> | null;
+  noServeWithoutConnection?: boolean;
 }): Promise<InlineRunPreflightResult> {
   const { orgId, spaceId, actor, body, mode = "fail-fast" } = params;
 
@@ -296,6 +297,7 @@ export async function runInlinePreflight(params: {
         ...(readinessLaunch ? { launchOverrides: readinessLaunch } : {}),
         ...(params.connectOffers ? { connectOffers: params.connectOffers } : {}),
         ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
+        noServeWithoutConnection: params.noServeWithoutConnection,
       });
     } else {
       const readiness = await collectAgentReadiness({

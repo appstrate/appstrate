@@ -216,6 +216,7 @@ export async function resolveRunPreflight(params: {
   connectOffers?: ConnectOfferPolicy | null;
   /** Request paths only, like `connectOffers`: forwarded to readiness verbatim. */
   launchSpaces?: LaunchSpacesLookup;
+  noServeWithoutConnection?: boolean;
 }): Promise<ResolutionFieldError[]> {
   const { agent, spaceId, orgId, actor } = params;
 
@@ -278,6 +279,7 @@ export async function resolveRunPreflight(params: {
     manifestCache,
     ...(params.connectOffers ? { connectOffers: params.connectOffers } : {}),
     ...(params.launchSpaces ? { launchSpaces: params.launchSpaces } : {}),
+    noServeWithoutConnection: params.noServeWithoutConnection,
   });
 }
 
@@ -473,6 +475,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   // Its warnings repeat the preflight's; the run records them as `integrationsUnbound`.
   let resolvedConnections: ResolvedConnectionMap | null = null;
   let integrationsUnbound: RunIntegrationUnbound[] | undefined;
+  let servedWithoutConnection: string[] = [];
   let connectionsMs = 0;
   // An actor-less run leaves the connection snapshot null (nothing to pin).
   // Scheduled actor-less runs that declare integrations never reach here —
@@ -499,6 +502,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     if (!outcome.ok) throw outcome.error;
     resolvedConnections = outcome.resolved;
     integrationsUnbound = outcome.integrationsUnbound;
+    servedWithoutConnection = outcome.servedWithoutConnection;
   }
 
   // --- Step 3: Build run context ---
@@ -560,6 +564,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         resolvedIntegrationVersions,
         traceparent: params.traceparent,
         resolvedConnections,
+        servedWithoutConnection,
         manifestCache,
       }),
     ));
