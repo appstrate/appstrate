@@ -176,7 +176,7 @@ interface AuthzTable {
 }
 
 /** The tables whose committed writes the `authz_change` channel announces, by table name. */
-export const AUTHZ_TABLES = {
+const AUTHZ_TABLES = {
   space_members: {
     org: { viaSpace: "space_id" },
     user: "user_id",
