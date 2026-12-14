@@ -286,7 +286,8 @@ export function OrgCatalogue({
   /** The ticked rows that switch on in the picked space, each asked its closure. */
   const activatePicked = () => {
     if (!bulkTargetId) return;
-    for (const item of bulkRows) void closure.activateIn(item, bulkTargetId);
+    for (const item of bulkRows)
+      void closure.activateIn({ ...item, name: item.displayName }, bulkTargetId);
     select(new Set());
   };
 

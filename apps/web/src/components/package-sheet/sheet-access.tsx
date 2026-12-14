@@ -91,7 +91,7 @@ export function SheetAccess({ row }: { row: LibraryPackageItem }) {
     // A failed read refuses the save: the rest of it is planned on that row.
     reload: async () => libraryRow((await library.refetch({ throwOnError: true })).data, row.id),
     beforeActivate: (spaceId) =>
-      closure.ask({ id: row.id, type: row.type, displayName: row.name || row.id }, spaceId),
+      closure.ask({ id: row.id, type: row.type, name: row.name || row.id }, spaceId),
     onMoved: () => setMoved(true),
     onOffered: setOffered,
   });

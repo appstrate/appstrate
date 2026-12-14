@@ -19,7 +19,7 @@ import { ActivationClosureDialog } from "./catalogue-activation-dialog";
 export interface ClosureSubject {
   id: string;
   type: PackageType;
-  displayName: string;
+  name: string;
 }
 
 /** One activation waiting on the integration question. */
@@ -79,7 +79,7 @@ export function useActivationClosure() {
 
   const dialog = closure && (
     <ActivationClosureDialog
-      packageName={closure.item.displayName}
+      packageName={closure.item.name}
       spaceName={spaceNameOf(closure.spaceId)}
       missing={closure.missing}
       isPending={activate.isPending}
