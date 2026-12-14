@@ -168,6 +168,12 @@ function NewIntegrationWizard() {
             setReview({ ...review, signInWhenNeeded });
             create.reset();
           }}
+          requiredScopes={review.requiredScopes}
+          onRequiredScopesChange={(requiredScopes) => {
+            if (create.isPending) return;
+            setReview({ ...review, requiredScopes });
+            create.reset();
+          }}
           icon={review.icon}
           creating={create.isPending ? (manual ? "manual" : "guided") : null}
           createError={create.error}

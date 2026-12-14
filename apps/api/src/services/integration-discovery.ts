@@ -14,6 +14,7 @@ import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { parse as parseHost } from "tldts";
 import { createMcpHttpClient, httpStatusOf } from "@appstrate/mcp-transport";
 import { isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
+import { canonicalUrl } from "@appstrate/afps-shared/authorized-uris";
 import {
   discoverProtectedResourceMetadata,
   resolveOAuthEndpoints,
@@ -35,9 +36,11 @@ import { ApiError, badGateway, invalidRequest } from "../lib/errors.ts";
 import {
   checkEgressUrl,
   egressFetchImpl,
+  egressGuardedFetchChain,
   fetchWithin,
   isBlockedEgressUrl,
 } from "../lib/egress-host-guard.ts";
+import type { GuardedFetchResult } from "@appstrate/afps-shared/guarded-fetch";
 import { readBodyPrefix, readBodyUnder } from "../lib/capped-body.ts";
 import { logger } from "../lib/logger.ts";
 import {
@@ -54,6 +57,8 @@ export interface RemoteIntegrationProposal {
   iconSource: string | null;
   provenance: Record<string, Provenance>;
   warnings: { code: string; message: string }[];
+  /** The manifest's `source.remote.url`. */
+  endpoint: string;
 }
 
 const PROBE_TIMEOUT_MS = 10_000;
@@ -77,7 +82,12 @@ interface ProbedServer {
   challenge: BearerChallenge | undefined;
   /** What the server says it is, when it answered `server/discover` or `initialize` openly. */
   identity: Implementation | undefined;
+  /** The URL that answered MCP, WHATWG-serialized: past a same-origin redirect, where it led. */
+  endpoint: string;
 }
+
+/** A probe exchange, its redirects followed under the egress guard. */
+type ProbeFetch = (url: string, init: RequestInit) => Promise<GuardedFetchResult>;
 
 export async function discoverRemoteIntegration(
   input: { url: string; orgSlug: string },
@@ -104,13 +114,20 @@ export async function discoverRemoteIntegration(
     );
   }
 
-  const { challenge, ...server } = await probeServer(url, fetchImpl);
+  const probeFetch: ProbeFetch = (target, init) =>
+    egressGuardedFetchChain(
+      target,
+      { ...init, signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline },
+      deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {},
+    );
+  const { challenge, endpoint, ...server } = await probeServer(url, fetchImpl, probeFetch);
+  const uriBound = credentialBound(endpoint, server.transport);
   const [auth, iconSource] = await Promise.all([
     // AFPS §7.2: an open server without RFC 9728 metadata for its URL declares no auths.
     challenge === undefined
-      ? discoverOpenServerAuth(url, fetchImpl, deadline)
+      ? discoverOpenServerAuth(endpoint, uriBound, fetchImpl, deadline)
       : // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
-        discoverAuth(url, challenge, fetchImpl).then((found) => {
+        discoverAuth(endpoint, uriBound, challenge, fetchImpl).then((found) => {
           if (deadline.aborted) throw unreachable(url, deadline.reason);
           return found;
         }),
@@ -130,7 +147,7 @@ export async function discoverRemoteIntegration(
   const manifest: Record<string, unknown> = {
     display_name: detectedName || identity.display_name || hostDisplayName(url),
     name: `@${input.orgSlug}/${toSlug(hostDisplayName(url))}`,
-    source: { kind: "remote", remote: { url, transport: server.transport } },
+    source: { kind: "remote", remote: { url: endpoint, transport: server.transport } },
     ...(auth ? { auths: { [auth.key]: auth.auth } } : {}),
   };
   if (identity.description) {
@@ -155,7 +172,7 @@ export async function discoverRemoteIntegration(
     provenance["/icon"] = "detected";
   }
   const warnings = auth ? auth.warnings : [AUTHENTICATION_NOT_DETECTED];
-  return { manifest, iconSource, provenance, warnings };
+  return { manifest, iconSource, provenance, warnings, endpoint };
 }
 
 /** An open server declares no auths: say so, since its tool calls may still need a credential. */
@@ -179,16 +196,24 @@ const AUTHENTICATION_FROM_METADATA = {
  * protected server, an answer an open one. A 404/405 to every POST falls back to the SSE
  * transport's GET, as the spec's backward compatibility asks.
  */
-async function probeServer(url: string, fetchImpl: typeof fetch): Promise<ProbedServer> {
+async function probeServer(
+  url: string,
+  fetchImpl: typeof fetch,
+  probeFetch: ProbeFetch,
+): Promise<ProbedServer> {
   const seen: ProbeObservation = {};
-  const probeFetch = observingFetch(url, fetchImpl, seen);
+  const observed = observingFetch(url, probeFetch, seen);
+  const endpoint = () =>
+    seen.finalUrl !== undefined && new URL(seen.finalUrl).origin === new URL(url).origin
+      ? seen.finalUrl
+      : canonicalUrl(url)!;
   // A server refusing before it answers says nothing of its transport.
   const guessed = (): Transport =>
     new URL(url).pathname.endsWith("/sse") ? "sse" : "streamable-http";
 
   let client;
   try {
-    client = await createMcpHttpClient(url, { fetch: probeFetch });
+    client = await createMcpHttpClient(url, { fetch: observed });
   } catch (err) {
     if (seen.challenge !== undefined) {
       return {
@@ -196,6 +221,7 @@ async function probeServer(url: string, fetchImpl: typeof fetch): Promise<Probed
         transportDetected: false,
         challenge: seen.challenge,
         identity: undefined,
+        endpoint: endpoint(),
       };
     }
     if (seen.failure !== undefined) throw unreachable(url, seen.failure);
@@ -220,6 +246,7 @@ async function probeServer(url: string, fetchImpl: typeof fetch): Promise<Probed
         transportDetected: true,
         challenge: seen.challenge,
         identity,
+        endpoint: endpoint(),
       };
     }
     if (refusal !== undefined) {
@@ -235,6 +262,7 @@ async function probeServer(url: string, fetchImpl: typeof fetch): Promise<Probed
       transportDetected: true,
       challenge: undefined,
       identity,
+      endpoint: endpoint(),
     };
   } finally {
     await client.close().catch(() => {});
@@ -250,6 +278,8 @@ interface ProbeObservation {
   failure?: unknown;
   /** The last answer exceeded the probe's bound: the server answered, at length. */
   oversized?: boolean;
+  /** The URL the last answer came from, its redirects followed. */
+  finalUrl?: string;
 }
 
 /**
@@ -258,11 +288,7 @@ interface ProbeObservation {
  * connect opens by GET is answered 405 here, as a server without one would — a probe never reads
  * it.
  */
-function observingFetch(
-  url: string,
-  fetchImpl: typeof fetch,
-  seen: ProbeObservation,
-): typeof fetch {
+function observingFetch(url: string, probeFetch: ProbeFetch, seen: ProbeObservation): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if ((init?.method ?? "GET").toUpperCase() !== "POST") {
       return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -270,7 +296,9 @@ function observingFetch(
     const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS);
     const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     try {
-      const res = await fetchImpl(input, { ...init, signal });
+      const target = input instanceof Request ? input.url : String(input);
+      const { response: res, finalUrl } = await probeFetch(target, { ...init, signal });
+      seen.finalUrl = finalUrl;
       seen.status = res.status;
       const challenge = bearerChallenge(res);
       if (challenge !== undefined) seen.challenge = challenge;
@@ -307,6 +335,7 @@ async function probeSse(url: string, fetchImpl: typeof fetch): Promise<ProbedSer
       transportDetected: true,
       challenge: sseChallenge,
       identity: undefined,
+      endpoint: canonicalUrl(url)!,
     };
   }
   if (sse.ok && sse.headers.get("content-type")?.includes("text/event-stream")) {
@@ -319,6 +348,7 @@ async function probeSse(url: string, fetchImpl: typeof fetch): Promise<ProbedSer
         transportDetected: true,
         challenge: undefined,
         identity: undefined,
+        endpoint: canonicalUrl(url)!,
       };
     }
   } else {
@@ -411,12 +441,23 @@ const unreadableMetadata = (which: "protected_resource" | "authorization_server"
   );
 
 /**
+ * Streamable HTTP keeps every exchange on its endpoint; SSE posts where the server says. A `*`
+ * reads as a wildcard in `authorized_uris`, so an endpoint holding one keeps its origin too.
+ */
+function credentialBound(endpoint: string, transport: Transport): string {
+  return transport === "streamable-http" && !endpoint.includes("*")
+    ? endpoint
+    : `${new URL(endpoint).origin}/**`;
+}
+
+/**
  * RFC 9728 metadata → an oauth2 auth on its authorization server. Without it, an
  * authorization server at the URL's origin provisioning a client by itself → oauth2 (guessed);
  * else an API key sent as a Bearer token (guessed), shaped as the editor's blank one.
  */
 async function discoverAuth(
   url: string,
+  uriBound: string,
   challenge: BearerChallenge,
   fetchImpl: typeof fetch,
 ): Promise<DiscoveredAuth> {
@@ -428,7 +469,7 @@ async function discoverAuth(
   });
   if (metadataUnreachable) throw unreadableMetadata("protected_resource");
 
-  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl);
+  if (md) return authFromMetadata(uriBound, md, challenge.scopes, fetchImpl);
 
   const atOrigin = await resolveOAuthEndpoints({ issuer: origin, fetchImpl });
   if (atOrigin.metadataUnreachable) throw unreadableMetadata("authorization_server");
@@ -436,7 +477,7 @@ async function discoverAuth(
     const scopes = scopeTokens(challenge.scopes ?? []);
     return {
       key: "oauth",
-      auth: oauth2Auth(origin, {
+      auth: oauth2Auth(uriBound, {
         issuer: origin,
         method: "none",
         scopes,
@@ -446,7 +487,7 @@ async function discoverAuth(
       warnings: provisionabilityWarnings(origin, atOrigin, false),
     };
   }
-  return { key: "primary", auth: apiKeyAuth(origin), provenance: "guessed", warnings: [] };
+  return { key: "primary", auth: apiKeyAuth(uriBound), provenance: "guessed", warnings: [] };
 }
 
 /**
@@ -456,6 +497,7 @@ async function discoverAuth(
  */
 async function discoverOpenServerAuth(
   url: string,
+  uriBound: string,
   fetchImpl: typeof fetch,
   deadline: AbortSignal,
 ): Promise<DiscoveredAuth | null> {
@@ -466,13 +508,13 @@ async function discoverOpenServerAuth(
     fetchImpl: boundFetch,
   });
   if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
-  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch);
+  const auth = await authFromMetadata(uriBound, metadata, undefined, boundFetch);
   return { ...auth, warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA] };
 }
 
 /** The oauth2 auth RFC 9728 metadata describes. */
 async function authFromMetadata(
-  origin: string,
+  uriBound: string,
   md: ProtectedResourceMetadata,
   challengeScopes: string[] | undefined,
   fetchImpl: typeof fetch,
@@ -497,7 +539,7 @@ async function authFromMetadata(
   return {
     key: "oauth",
     // A pre-registered client's connect resolves its endpoints from the issuer.
-    auth: oauth2Auth(origin, {
+    auth: oauth2Auth(uriBound, {
       ...(autoClient || !issuer ? {} : { issuer }),
       // A provisioned client's connect reads the metadata's `resource` itself.
       ...(autoClient ? {} : { resource: md.resource }),
@@ -576,7 +618,7 @@ const bearerDelivery = (value: string) => ({
 });
 
 function oauth2Auth(
-  origin: string,
+  uriBound: string,
   opts: {
     issuer?: string;
     /** RFC 8707 audience: the RFC 9728 `resource`, which a pre-registered client's connect sends. */
@@ -595,7 +637,7 @@ function oauth2Auth(
     ...(opts.catalog.length > 0
       ? { scope_catalog: opts.catalog.map((value) => ({ value, label: value })) }
       : {}),
-    authorized_uris: [`${origin}/**`],
+    authorized_uris: [uriBound],
     delivery: bearerDelivery("{$credential.access_token}"),
     _meta: {
       [OAUTH_META_KEY]: { scope_separator: " " },
@@ -604,10 +646,10 @@ function oauth2Auth(
   };
 }
 
-function apiKeyAuth(origin: string): Record<string, unknown> {
+function apiKeyAuth(uriBound: string): Record<string, unknown> {
   return {
     type: "api_key",
-    authorized_uris: [`${origin}/**`],
+    authorized_uris: [uriBound],
     credentials: {
       schema: {
         type: "object",

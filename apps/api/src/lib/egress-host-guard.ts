@@ -7,6 +7,7 @@ import {
   type GuardedFetchOptions,
   type ResolvedHostCheck,
 } from "@appstrate/core/ssrf";
+import { guardedFetchChain, type GuardedFetchResult } from "@appstrate/afps-shared/guarded-fetch";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
 
 /**
@@ -161,6 +162,15 @@ export function egressGuardedFetch(
   opts?: Omit<GuardedFetchOptions, "allowHost">,
 ): Promise<Response> {
   return guardedFetch(input, init, { ...opts, allowHost: isAllowedInternalIdpHost });
+}
+
+/** {@link egressGuardedFetch}, also naming the URL its redirects ended on. */
+export function egressGuardedFetchChain(
+  input: string | URL,
+  init?: RequestInit,
+  opts?: Omit<GuardedFetchOptions, "allowHost">,
+): Promise<GuardedFetchResult> {
+  return guardedFetchChain(input, init, { ...opts, allowHost: isAllowedInternalIdpHost });
 }
 
 /**

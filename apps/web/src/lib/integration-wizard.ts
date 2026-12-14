@@ -44,21 +44,94 @@ export function integrationCreationManifest(
   };
 }
 
-/** What the review holds: the proposal, the user's edits, and « Se connecter seulement si nécessaire ». */
+/**
+ * What the review holds: the proposal, the user's edits, « Se connecter seulement si nécessaire »,
+ * and per auth of {@link wizardScopeChoices} the catalog scopes ticked as `required_scopes`.
+ */
 export interface WizardReview {
   result: DiscoveryResult;
   edits: WizardEdits;
   icon: string | undefined;
   signInWhenNeeded: boolean;
+  requiredScopes: Record<string, string[]>;
 }
 
 /**
  * Unchecked by default: discovery cannot tell a server whose tools answer without an account from
- * one that refuses every call, as both list their tools anonymously.
+ * one that refuses every call, as both list their tools anonymously. The scopes start as
+ * discovered.
  */
 export function wizardReview(result: DiscoveryResult): WizardReview {
   const { display_name, name, icon } = result.manifest;
-  return { result, edits: { display_name, name }, icon, signInWhenNeeded: false };
+  const requiredScopes = Object.fromEntries(
+    wizardScopeChoices(result.manifest).map(({ authKey, required }) => [authKey, required]),
+  );
+  return { result, edits: { display_name, name }, icon, signInWhenNeeded: false, requiredScopes };
+}
+
+interface WizardScopeEntry {
+  value: string;
+  label?: string;
+  description?: string;
+}
+
+/** An oauth2 auth whose `scope_catalog` the review lists, with its discovered `required_scopes`. */
+interface WizardScopeChoice {
+  authKey: string;
+  catalog: WizardScopeEntry[];
+  required: string[];
+}
+
+interface ScopedAuth {
+  type?: unknown;
+  scope_catalog?: WizardScopeEntry[];
+  required_scopes?: string[];
+}
+
+/** The proposal's oauth2 auths declaring a `scope_catalog`. */
+export function wizardScopeChoices(manifest: { auths?: object }): WizardScopeChoice[] {
+  return Object.entries((manifest.auths ?? {}) as Record<string, ScopedAuth>).flatMap(
+    ([authKey, auth]) =>
+      auth.type === "oauth2" && auth.scope_catalog?.length
+        ? [{ authKey, catalog: auth.scope_catalog, required: auth.required_scopes ?? [] }]
+        : [],
+  );
+}
+
+/** `scope` ticked or unticked on `authKey`, the others kept. */
+export function toggleRequiredScope(
+  requiredScopes: Record<string, string[]>,
+  authKey: string,
+  scope: string,
+  checked: boolean,
+): Record<string, string[]> {
+  const current = requiredScopes[authKey] ?? [];
+  return {
+    ...requiredScopes,
+    [authKey]: checked
+      ? [...new Set([...current, scope])]
+      : current.filter((value) => value !== scope),
+  };
+}
+
+/**
+ * Each listed auth requires exactly its ticked catalog scopes, in catalog order; none is valid: a
+ * connection then requests only what is chosen when connecting. `scope_catalog` is kept whole.
+ */
+export function withRequiredScopes(
+  manifest: Record<string, unknown>,
+  requiredScopes: Record<string, string[]>,
+): Record<string, unknown> {
+  const auths = manifest.auths as Record<string, ScopedAuth> | undefined;
+  if (!auths) return manifest;
+  const updated = Object.entries(requiredScopes).flatMap(([key, ticked]) => {
+    const auth = auths[key];
+    if (!auth?.scope_catalog) return [];
+    const required = auth.scope_catalog.map((e) => e.value).filter((v) => ticked.includes(v));
+    return [[key, { ...auth, required_scopes: required }] as const];
+  });
+  if (updated.length === 0) return manifest;
+  return { ...manifest, auths: { ...auths, ...Object.fromEntries(updated) } };
 }
 
 /**
@@ -78,7 +151,10 @@ export function reviewedManifest(
   review: WizardReview,
 ): Record<string, unknown> {
   return withConnectionChoice(
-    integrationCreationManifest(defaults, review.result.manifest, review.edits, review.icon),
+    withRequiredScopes(
+      integrationCreationManifest(defaults, review.result.manifest, review.edits, review.icon),
+      review.requiredScopes,
+    ),
     review.signInWhenNeeded,
   );
 }

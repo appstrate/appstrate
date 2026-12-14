@@ -90,6 +90,8 @@ describe("the review", () => {
         onEditsChange={noop}
         signInWhenNeeded
         onSignInWhenNeededChange={noop}
+        requiredScopes={{}}
+        onRequiredScopesChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -131,6 +133,8 @@ describe("the review", () => {
         onEditsChange={noop}
         signInWhenNeeded
         onSignInWhenNeededChange={noop}
+        requiredScopes={{}}
+        onRequiredScopesChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -154,6 +158,8 @@ describe("the review", () => {
           onEditsChange={noop}
           signInWhenNeeded={false}
           onSignInWhenNeededChange={noop}
+          requiredScopes={{}}
+          onRequiredScopesChange={noop}
           icon={undefined}
           onCreate={noop}
           creating={null}
@@ -181,6 +187,8 @@ describe("the review", () => {
         onEditsChange={noop}
         signInWhenNeeded
         onSignInWhenNeededChange={noop}
+        requiredScopes={{}}
+        onRequiredScopesChange={noop}
         icon={undefined}
         onCreate={noop}
         creating={null}
@@ -195,6 +203,95 @@ describe("the review", () => {
 
   it("shows no address notice for a server asking for authentication", () => {
     expect(review()).not.toContain('data-testid="integration-wizard-url-shared"');
+  });
+
+  describe("the permissions requested", () => {
+    const catalog = [
+      { value: "browsers:read", label: "Lire les navigateurs", description: "Lister et observer" },
+      { value: "browsers:operate", label: "Piloter un navigateur" },
+      { value: "browsers:manage" },
+    ];
+    const scoped = {
+      ...discovery,
+      manifest: {
+        ...discovery.manifest,
+        auths: { oauth: { ...discovery.manifest.auths!.oauth, scope_catalog: catalog } },
+      },
+    } as unknown as DiscoveryResult;
+    const reviewWith = (result: DiscoveryResult, requiredScopes: Record<string, string[]>) =>
+      render(
+        <ReviewStep
+          result={result}
+          edits={{ display_name: "Acme", name: "@org/acme" }}
+          onEditsChange={noop}
+          signInWhenNeeded={false}
+          onSignInWhenNeededChange={noop}
+          requiredScopes={requiredScopes}
+          onRequiredScopesChange={noop}
+          icon={undefined}
+          onCreate={noop}
+          creating={null}
+          createError={null}
+          onManual={noop}
+        />,
+      );
+    const box = (html: string, value: string) =>
+      new RegExp(`<button[^>]*id="integration-wizard-scope-oauth-${value}"[^>]*>`).exec(
+        html,
+      )?.[0] ?? "";
+
+    it("lists the catalog under the auth line, each box ticked when required", () => {
+      const html = reviewWith(scoped, { oauth: ["browsers:read"] });
+      expect(html).toContain('data-testid="integration-wizard-scopes-oauth"');
+      expect(html).toContain(settingsFr["integration.auth.scopeChoice.groupRequested"]);
+      expect(html).toContain(agentsFr["integrationWizard.review.scopes.help"]);
+      expect(html.indexOf(agentsFr["integrationWizard.review.auth.oauthAuto"])).toBeLessThan(
+        html.indexOf('data-testid="integration-wizard-scopes-oauth"'),
+      );
+      expect(html).toContain("Lire les navigateurs");
+      expect(html).toContain("Lister et observer");
+      // A catalog entry without a label shows its value.
+      expect(html).toContain(">browsers:manage</span>");
+      expect(box(html, "browsers:read")).toContain('aria-checked="true"');
+      expect(box(html, "browsers:read")).not.toMatch(/ (data-)?disabled=/);
+      expect(box(html, "browsers:operate")).toContain('aria-checked="false"');
+      expect(box(html, "browsers:manage")).toContain('aria-checked="false"');
+      expect(html).not.toContain('data-testid="integration-wizard-scopes-oauth-none"');
+    });
+
+    it("says what a connection requests when none is ticked", () => {
+      const html = reviewWith(scoped, { oauth: [] });
+      expect(html).toContain('data-testid="integration-wizard-scopes-oauth-none"');
+      expect(html).toContain(agentsFr["integrationWizard.review.scopes.none"]);
+    });
+
+    it("freezes the boxes while creating", () => {
+      const html = render(
+        <ReviewStep
+          result={scoped}
+          edits={{ display_name: "Acme", name: "@org/acme" }}
+          onEditsChange={noop}
+          signInWhenNeeded={false}
+          onSignInWhenNeededChange={noop}
+          requiredScopes={{ oauth: ["browsers:read"] }}
+          onRequiredScopesChange={noop}
+          icon={undefined}
+          onCreate={noop}
+          creating="guided"
+          createError={null}
+          onManual={noop}
+        />,
+      );
+      expect(box(html, "browsers:read")).toMatch(/ (data-)?disabled=/);
+    });
+
+    it("lists nothing for an auth without a catalog, or without an auth", () => {
+      expect(review()).not.toContain("integration-wizard-scopes-");
+      const { auths: _auths, ...manifest } = discovery.manifest;
+      expect(reviewWith({ ...discovery, manifest }, {})).not.toContain(
+        "integration-wizard-scopes-",
+      );
+    });
   });
 });
 
