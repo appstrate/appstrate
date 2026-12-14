@@ -73,6 +73,8 @@ const HOSTS = [
   "mcp.lazy5xx.test",
   "mcp.lazyas5xx.test",
   "mcp.lazyslow.test",
+  "mcp.lazyget.test",
+  "mcp.lazyblocked.test",
   "tenant.auth.test",
 ];
 
@@ -188,6 +190,7 @@ describe("discoverRemoteIntegration", () => {
       auths: {
         oauth: {
           type: "oauth2",
+          resource: "https://mcp.notion.test/mcp",
           token_endpoint_auth_method: "none",
           required_scopes: ["default"],
           scope_catalog: [{ value: "default", label: "default" }],
@@ -891,13 +894,17 @@ describe("discoverRemoteIntegration", () => {
     expect(proposal.manifest.auths).toBeUndefined();
   });
 
-  /** An open legacy server at `url` (its connect and `tools/list` answered); `routes` serve the rest. */
+  /**
+   * An open legacy server at `url` (its connect and `tools/list` answered); `routes` serve the rest,
+   * a request to `url` itself included when they name it.
+   */
   const openServerWith = (url: string, routes: Record<string, Route>) => {
     const legacy = legacyMcpHandler({ tools: [echo] });
     const others = fakeFetch(routes);
     const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const req = new Request(String(input), init);
-      if (req.url !== url) return others.fetchImpl(input, init);
+      if (req.url !== url || routes[`${req.method} ${req.url}`])
+        return others.fetchImpl(input, init);
       const text = req.method === "POST" ? await req.text() : "";
       return legacy(
         new Request(req.url, {
@@ -921,6 +928,10 @@ describe("discoverRemoteIntegration", () => {
       authorization_response_iss_parameter_supported: true,
     });
 
+  /** The RFC 9728 well-known requests among `seen`, in order. */
+  const wellKnownRequests = (seen: string[]) =>
+    seen.filter((key) => key.includes("/.well-known/oauth-protected-resource"));
+
   describe("an open server publishing RFC 9728 metadata (tools listed anonymously, calls gated)", () => {
     it("proposes the detected oauth2 auth from the path-suffixed well-known document", async () => {
       const url = "https://mcp.lazy.test/mcp";
@@ -939,6 +950,7 @@ describe("discoverRemoteIntegration", () => {
       expect(proposal.manifest.auths).toEqual({
         oauth: {
           type: "oauth2",
+          resource: url,
           token_endpoint_auth_method: "none",
           required_scopes: ["browsers:read", "browsers:operate"],
           scope_catalog: [
@@ -964,10 +976,12 @@ describe("discoverRemoteIntegration", () => {
       expect(proposal.provenance["/source/remote/transport"]).toBe("detected");
       expect(proposal.warnings).toEqual([]);
       // The path-suffixed location is read first, and suffices.
-      expect(seen).not.toContain("GET https://mcp.lazy.test/.well-known/oauth-protected-resource");
+      expect(wellKnownRequests(seen)).toEqual([
+        "GET https://mcp.lazy.test/.well-known/oauth-protected-resource/mcp",
+      ]);
     });
 
-    it("reads the root well-known document when its resource identifies the server", async () => {
+    it("ignores a root document identifying only the origin (another API of the host)", async () => {
       const url = "https://mcp.lazyroot.test/mcp";
       const origin = "https://mcp.lazyroot.test";
       const { fetchImpl, seen } = openServerWith(url, {
@@ -981,14 +995,49 @@ describe("discoverRemoteIntegration", () => {
         [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
       });
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
-      expect(proposal.manifest.auths).toMatchObject({
-        oauth: { type: "oauth2", token_endpoint_auth_method: "none", required_scopes: ["read"] },
+      expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.manifest.display_name).not.toBe("Lazy Root");
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+      expect(wellKnownRequests(seen)).toEqual([
+        `GET ${origin}/.well-known/oauth-protected-resource/mcp`,
+        `GET ${origin}/.well-known/oauth-protected-resource`,
+      ]);
+      expect(seen).not.toContain(`GET ${origin}/.well-known/oauth-authorization-server`);
+    });
+
+    it("follows the metadata a 401 to the endpoint's GET advertises", async () => {
+      const url = "https://mcp.lazyget.test/mcp";
+      const origin = "https://mcp.lazyget.test";
+      const advertised = `${origin}/meta/prm`;
+      const { fetchImpl, seen } = openServerWith(url, {
+        [`GET ${url}`]: () => unauthorized(`Bearer resource_metadata="${advertised}"`),
+        [`GET ${advertised}`]: () =>
+          json({ resource: url, authorization_servers: [origin], scopes_supported: ["read"] }),
+        [`GET ${origin}/.well-known/oauth-authorization-server`]: () => asMetadata(origin),
       });
-      expect(proposal.manifest.display_name).toBe("Lazy Root");
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      expect(proposal.manifest.auths).toMatchObject({
+        oauth: { type: "oauth2", resource: url, required_scopes: ["read"] },
+      });
       expect(proposal.provenance["/auths/oauth"]).toBe("detected");
-      expect(seen.indexOf(`GET ${origin}/.well-known/oauth-protected-resource/mcp`)).toBeLessThan(
-        seen.indexOf(`GET ${origin}/.well-known/oauth-protected-resource`),
-      );
+      expect(proposal.warnings).toEqual([]);
+      expect(wellKnownRequests(seen)).toEqual([]);
+    });
+
+    it("proposes the auth of metadata naming a blocked authorization server, with its warning", async () => {
+      const url = "https://mcp.lazyblocked.test/mcp";
+      const { fetchImpl, seen } = openServerWith(url, {
+        "GET https://mcp.lazyblocked.test/.well-known/oauth-protected-resource/mcp": () =>
+          json({ resource: url, authorization_servers: ["https://10.0.0.1"] }),
+      });
+      const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
+      // The server published that it is protected: the auth stands, unconnectable as advertised.
+      expect(proposal.manifest.auths).toMatchObject({
+        oauth: { type: "oauth2", resource: url, token_endpoint_auth_method: "client_secret_post" },
+      });
+      expect(proposal.provenance["/auths/oauth"]).toBe("detected");
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authorization_server_blocked"]);
+      expect(seen.some((key) => key.includes("10.0.0.1"))).toBe(false);
     });
 
     it("ignores a document whose resource names another server", async () => {
@@ -1017,8 +1066,10 @@ describe("discoverRemoteIntegration", () => {
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
       expect(proposal.manifest.auths).toBeUndefined();
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
-      expect(seen).toContain(`GET ${origin}/.well-known/oauth-protected-resource/mcp`);
-      expect(seen).toContain(`GET ${origin}/.well-known/oauth-protected-resource`);
+      expect(wellKnownRequests(seen)).toEqual([
+        `GET ${origin}/.well-known/oauth-protected-resource/mcp`,
+        `GET ${origin}/.well-known/oauth-protected-resource`,
+      ]);
       expect(seen).not.toContain(`GET ${origin}/.well-known/oauth-authorization-server`);
     });
 
@@ -1051,16 +1102,23 @@ describe("discoverRemoteIntegration", () => {
     it("still proposes the open server when the metadata lookup outlasts the deadline", async () => {
       const url = "https://mcp.lazyslow.test/mcp";
       const { fetchImpl } = openServerWith(url, {});
+      const wellKnown = (target: string) => target.includes("oauth-protected-resource");
+      const slow = hanging(fetchImpl, wellKnown);
+      // The deadline passes exactly when the lookup reaches its first well-known location.
+      const deadline = new AbortController();
       const proposal = await discoverRemoteIntegration(
         { url, orgSlug: "acme" },
         {
-          fetchImpl: hanging(fetchImpl, (target) => target.includes("oauth-protected-resource")),
-          signal: AbortSignal.timeout(50),
+          fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            if (wellKnown(String(input))) deadline.abort(new Error("deadline"));
+            return slow(input, init);
+          }) as typeof fetch,
+          signal: deadline.signal,
         },
       );
+      expect(deadline.signal.aborted).toBe(true);
       expect(proposal.manifest.auths).toBeUndefined();
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
-      expect(proposal.warnings[0]?.message).toContain("time bound");
     });
   });
 

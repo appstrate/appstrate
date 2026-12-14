@@ -133,6 +133,7 @@ describe("POST /api/integrations/discover", () => {
         auths: {
           oauth: {
             type: "oauth2",
+            resource: `${origin}/mcp`,
             token_endpoint_auth_method: "none",
             required_scopes: ["read", "write"],
             scope_catalog: [

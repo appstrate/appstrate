@@ -16,7 +16,11 @@ import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { parse as parseHost } from "tldts";
 import { createMcpHttpClient, httpStatusOf } from "@appstrate/mcp-transport";
 import { isRetryableHttpStatus } from "@appstrate/afps-shared/backoff";
-import { discoverProtectedResourceMetadata, resolveOAuthEndpoints } from "@appstrate/connect";
+import {
+  discoverProtectedResourceMetadata,
+  resolveOAuthEndpoints,
+  sameUrlIdentifier,
+} from "@appstrate/connect";
 import { parseBearerChallenge, type BearerChallenge } from "@appstrate/core/www-authenticate";
 import { isIconImage } from "@appstrate/core/appearance";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -51,6 +55,8 @@ export interface RemoteIntegrationProposal {
 const PROBE_TIMEOUT_MS = 10_000;
 /** The whole discovery (probe, auth metadata, icon), each request keeping its own timeout. */
 const DISCOVERY_TIMEOUT_MS = 25_000;
+/** An open server's metadata lookup (RFC 9728 + RFC 8414): an optional answer holds the proposal less. */
+const OPEN_SERVER_AUTH_TIMEOUT_MS = 8_000;
 /** The SSE fallback reads the head of a stream that may never end. */
 const PROBE_BODY_MAX_BYTES = 64 * 1024;
 /** One MCP answer of the probe (`server/discover`, `initialize`, a first `tools/list` page). */
@@ -95,21 +101,18 @@ export async function discoverRemoteIntegration(
   }
 
   const { challenge, ...server } = await probeServer(url, fetchImpl);
-  const [found, iconSource] = await Promise.all([
-    // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
+  const [auth, iconSource] = await Promise.all([
+    // AFPS §7.2: an open server without RFC 9728 metadata for its URL declares no auths.
     challenge === undefined
-      ? discoverOpenServerAuth(url, fetchImpl).then((open): OpenServerAuth =>
-          deadline.aborted ? { unreadable: "deadline" } : open,
-        )
-      : discoverAuth(url, challenge, fetchImpl).then((protectedAuth) => {
+      ? discoverOpenServerAuth(url, fetchImpl, deadline)
+      : // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
+        discoverAuth(url, challenge, fetchImpl).then((protectedAuth) => {
           if (deadline.aborted) throw unreachable(url, deadline.reason);
           return protectedAuth;
         }),
     // Best-effort: past the deadline it finds nothing.
     fetchServerIcon(url, server.identity, iconFetch),
   ]);
-  // AFPS §7.2: an open server without readable RFC 9728 metadata declares no auths.
-  const auth = isDiscoveredAuth(found) ? found : null;
 
   const identity = serverIdentityFields(server.identity);
   const detectedName = server.identity?.title?.trim() || auth?.resourceName;
@@ -147,24 +150,16 @@ export async function discoverRemoteIntegration(
     manifest.icon = iconSource;
     provenance["/icon"] = "detected";
   }
-  const warnings = isDiscoveredAuth(found) ? found.warnings : [authenticationNotDetected(found)];
+  const warnings = auth ? auth.warnings : [AUTHENTICATION_NOT_DETECTED];
   return { manifest, iconSource, provenance, warnings };
 }
 
-const UNREADABLE_REASON: Record<UnreadableMetadata["unreadable"], string> = {
-  protected_resource: "protected-resource metadata unavailable",
-  authorization_server: "authorization-server metadata unavailable",
-  deadline: "the discovery's time bound was reached",
-};
-
 /** An open server declares no auths: say so, since its tool calls may still need a credential. */
-function authenticationNotDetected(found: UnreadableMetadata | null) {
-  const message =
-    found !== null
-      ? `No authentication was detected: the server's OAuth metadata could not be read (${UNREADABLE_REASON[found.unreadable]}). If its tool calls are refused for lack of a credential, declare the authentication its provider documents, or retry the discovery.`
-      : "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and the server publishes no OAuth protected-resource metadata (RFC 9728). If its tool calls are refused for lack of a credential, declare the authentication its provider documents.";
-  return { code: "authentication_not_detected", message };
-}
+const AUTHENTICATION_NOT_DETECTED = {
+  code: "authentication_not_detected",
+  message:
+    "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and no OAuth protected-resource metadata (RFC 9728) for this URL was found or could be read. If its tool calls are refused for lack of a credential, declare the authentication its provider documents.",
+};
 
 /**
  * An unauthenticated connect through the MCP transport, which picks the era: `server/discover`
@@ -401,16 +396,10 @@ type ProtectedResourceMetadata = NonNullable<
   Awaited<ReturnType<typeof discoverProtectedResourceMetadata>>["metadata"]
 >;
 
-/** Metadata a lookup could not read (an outage, the deadline): not a verdict that it is absent. */
+/** Metadata a lookup could not read (an outage): not a verdict that it is absent. */
 interface UnreadableMetadata {
-  unreadable: "protected_resource" | "authorization_server" | "deadline";
+  unreadable: "protected_resource" | "authorization_server";
 }
-
-/** An open server's auth: its RFC 9728 metadata's, none (`null`), or none readable. */
-type OpenServerAuth = DiscoveredAuth | UnreadableMetadata | null;
-
-const isDiscoveredAuth = (found: OpenServerAuth): found is DiscoveredAuth =>
-  found !== null && !("unreadable" in found);
 
 const unreadableMetadata = (which: UnreadableMetadata["unreadable"]) =>
   badGateway(
@@ -460,19 +449,24 @@ async function discoverAuth(
 /**
  * An open server's RFC 9728 metadata, at the locations the MCP authorization spec has a client
  * fall back to without a challenge (the endpoint's GET, then the well-known URIs): a server listing
- * its tools anonymously can still require a token for its calls. Never the challenge path's
- * guesses: a server that answered openly and publishes no metadata declares no auths.
+ * its tools anonymously can still require a token for its calls. Only a document identifying this
+ * URL counts: one identifying the origin may describe another API of the host. Never the challenge
+ * path's guesses. Absent, unreadable or cut short (its own bound, the deadline): `null`.
  */
 async function discoverOpenServerAuth(
   url: string,
   fetchImpl: typeof fetch,
-): Promise<OpenServerAuth> {
-  const { metadata, metadataUnreachable } = await discoverProtectedResourceMetadata({
+  deadline: AbortSignal,
+): Promise<DiscoveredAuth | null> {
+  const bound = AbortSignal.any([deadline, AbortSignal.timeout(OPEN_SERVER_AUTH_TIMEOUT_MS)]);
+  const boundFetch = fetchWithin(fetchImpl, bound);
+  const { metadata } = await discoverProtectedResourceMetadata({
     resourceServerUrl: url,
-    fetchImpl,
+    fetchImpl: boundFetch,
   });
-  if (metadata) return authFromMetadata(new URL(url).origin, metadata, undefined, fetchImpl);
-  return metadataUnreachable ? { unreadable: "protected_resource" } : null;
+  if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
+  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch);
+  return "unreadable" in auth || bound.aborted ? null : auth;
 }
 
 /**
@@ -507,6 +501,7 @@ async function authFromMetadata(
     // A pre-registered client's connect resolves its endpoints from the issuer.
     auth: oauth2Auth(origin, {
       ...(autoClient || !issuer ? {} : { issuer }),
+      resource: md.resource,
       method: autoClient ? "none" : "client_secret_post",
       scopes,
       catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),
@@ -585,6 +580,8 @@ function oauth2Auth(
   origin: string,
   opts: {
     issuer?: string;
+    /** RFC 8707 audience: the RFC 9728 `resource`, which a pre-registered client's connect sends. */
+    resource?: string;
     method: "none" | "client_secret_post";
     scopes: string[];
     catalog: string[];
@@ -593,6 +590,7 @@ function oauth2Auth(
   return {
     type: "oauth2",
     ...(opts.issuer ? { issuer: opts.issuer } : {}),
+    ...(opts.resource ? { resource: opts.resource } : {}),
     token_endpoint_auth_method: opts.method,
     required_scopes: opts.scopes,
     ...(opts.catalog.length > 0
