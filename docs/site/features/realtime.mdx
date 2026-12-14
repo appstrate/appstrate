@@ -7,12 +7,12 @@ Appstrate pushes run activity over [Server-Sent Events](https://html.spec.whatwg
 
 ## Endpoints
 
-| Route                                       | Streams                                                                                    |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `GET /api/realtime/runs`                    | Every run of the space you are subscribed to.                                              |
-| `GET /api/realtime/runs/{id}`               | One run. Its first frame is the current state of the run.                                  |
-| `GET /api/realtime/agents/{packageId}/runs` | Every run of one agent (the agent id, URL-encoded).                                        |
-| `GET /api/realtime/org`                     | Run and chat changes across every space you read in an organization. Browser session only. |
+| Route                                       | Streams                                                   |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `GET /api/realtime/runs`                    | Every run of the space you are subscribed to.             |
+| `GET /api/realtime/runs/{id}`               | One run. Its first frame is the current state of the run. |
+| `GET /api/realtime/agents/{packageId}/runs` | Every run of one agent (the agent id, URL-encoded).       |
+| `GET /api/realtime/org`                     | Runs and chats of every space you read in an org.         |
 
 Streams stay open until you close them. They do not end when a run ends.
 

@@ -179,13 +179,6 @@ function anyAccepts(channel: RealtimeChannel): boolean {
   return false;
 }
 
-/** Who a run frame is judged for: its run-read reach in the frame's space, and its identity. */
-interface RunReader {
-  readAll: boolean;
-  userId?: string;
-  endUserId?: string;
-}
-
 /**
  * Run-read gate (RBAC spec §3.4), applied to every run channel.
  *
@@ -195,30 +188,18 @@ interface RunReader {
  * end-user's run seen from a dashboard stream, or a row with no actor at all —
  * no live launch path writes one) reaches `readAll` subscribers alone.
  *
- * Closed by default: a reader that declares neither `readAll` nor an
+ * Closed by default: a subscriber that declares neither `readAll` nor an
  * identity to match the frame against is one this gate cannot place, so it
  * receives nothing. Every subscriber therefore says which of the two it is.
  */
-function readsRun(reader: RunReader, raw: Record<string, unknown>): boolean {
+function readsRun(
+  reader: Pick<Subscriber["filter"], "readAll" | "userId" | "endUserId">,
+  raw: Record<string, unknown>,
+): boolean {
   if (reader.readAll) return true;
   if (reader.endUserId !== undefined) return raw.end_user_id === reader.endUserId;
   if (reader.userId !== undefined) return raw.user_id === reader.userId;
   return false;
-}
-
-/**
- * {@link readsRun} for an organization stream, under the grant of the frame's OWN space alone:
- * a space outside its table carries nothing, whatever the caller reads elsewhere.
- */
-function orgStreamReadsRun(sub: OrgSubscriber, raw: Record<string, unknown>): boolean {
-  if (sub.orgId !== raw.org_id || typeof raw.space_id !== "string") return false;
-  const grant = sub.live?.runSpaces.get(raw.space_id);
-  return grant !== undefined && readsRun({ readAll: grant.readAll, userId: sub.userId }, raw);
-}
-
-/** A chat session is its owner's alone: a frame reaches that user, never a stream without one. */
-function ownsChatSession(userId: string | undefined, raw: Record<string, unknown>): boolean {
-  return userId !== undefined && userId === raw.user_id;
 }
 
 /** Convert snake_case keys from PG NOTIFY to camelCase for API consistency. */
@@ -253,8 +234,12 @@ function handleRunUpdate(payload: string): void {
       if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_update", data: parsed.data });
     }
+    // An organization stream: under the grant of the frame's OWN space alone, never a union
+    // (`runSpaces` is empty unless `run_update` is one of its channels).
     for (const sub of orgSubscribers.values()) {
-      if (!sub.live?.channels.has("run_update") || !orgStreamReadsRun(sub, raw)) continue;
+      if (!sub.live || sub.orgId !== raw.org_id) continue;
+      const grant = sub.live.runSpaces.get(raw.space_id as string);
+      if (!grant || !readsRun({ readAll: grant.readAll, userId: sub.userId }, raw)) continue;
       sub.live.send({ event: "run_update", data: parsed.data });
     }
   } catch (err) {
@@ -400,15 +385,14 @@ function handleChatSessionUpdate(payload: string): void {
     for (const sub of subscribers.values()) {
       if (!accepts(sub, "chat_session_update")) continue;
       if (sub.filter.orgId !== raw.org_id) continue;
-      if (!ownsChatSession(sub.filter.userId, raw)) continue;
+      if (sub.filter.userId === undefined || sub.filter.userId !== raw.user_id) continue;
       sub.send({ event: "chat_session_update", data: parsed.data });
     }
     // An organization stream: the caller's own session, in its org, with `chat:read` somewhere there.
     for (const sub of orgSubscribers.values()) {
-      const live = sub.live;
-      if (!live?.channels.has("chat_session_update")) continue;
-      if (sub.orgId !== raw.org_id || !ownsChatSession(sub.userId, raw)) continue;
-      live.send({ event: "chat_session_update", data: parsed.data });
+      if (!sub.live?.channels.has("chat_session_update") || sub.orgId !== raw.org_id) continue;
+      if (sub.userId === raw.user_id)
+        sub.live.send({ event: "chat_session_update", data: parsed.data });
     }
   } catch (err) {
     logger.error("Failed to parse chat_session_update payload", {

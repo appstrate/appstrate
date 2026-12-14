@@ -6,9 +6,8 @@ import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
 import { ALL_SPACES } from "../lib/addresses";
 import { spacesWhere } from "../lib/space-lists";
-import { realtimeOrgUrl } from "../lib/realtime-org-url";
 import { parseSseFrames } from "@appstrate/core/sse";
-import { canReadRuns } from "@appstrate/core/permissions";
+import { canReadRuns, VIEW_AS_QUERY } from "@appstrate/core/permissions";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
@@ -309,6 +308,13 @@ export function readsRunsInSomeSpace(spaces: Parameters<typeof spacesWhere>[0]):
   return spaces ? spacesWhere(spaces, (can) => canReadRuns(can)).length > 0 : null;
 }
 
+/** The organization stream's URL: the realtime routes take the organization and a role preview in the query. Exported for its test. */
+export function orgStreamUrl(orgId: string, channels: string, viewAs: string | null): string {
+  const query = new URLSearchParams({ orgId, channels });
+  if (viewAs) query.set(VIEW_AS_QUERY, viewAs);
+  return `/api/realtime/org?${query.toString()}`;
+}
+
 /**
  * The organization stream: one SSE subscription for every space the session reads. Uses fetch +
  * ReadableStream, NOT EventSource, to avoid Safari's uncontrolled auto-reconnect — do not
@@ -334,14 +340,10 @@ function useOrgStream(channels: string | null) {
 
     // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
     const connectOnce = async () => {
-      const res = await fetch(
-        // `verbose` is absent: it only affects `run_log`, which we do not subscribe to.
-        realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs }),
-        {
-          credentials: "include",
-          signal: controller.signal,
-        },
-      );
+      const res = await fetch(orgStreamUrl(orgId, channels, viewAs), {
+        credentials: "include",
+        signal: controller.signal,
+      });
       if (!res.ok || !res.body) {
         // A refused persona also ends the preview the banner still claims.
         await endPreviewIfRefused(res);

@@ -9,9 +9,8 @@
 import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
-import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
+import { broadRunKeys, handleSSEMessage, orgStreamUrl } from "../use-global-run-sync.ts";
 import { ACROSS_SPACES, runKeys, scheduleKeys } from "../../lib/query-keys.ts";
-import { realtimeOrgUrl } from "../../lib/realtime-org-url.ts";
 
 const ORG = "org_1";
 
@@ -112,24 +111,18 @@ describe("handleSSEMessage", () => {
   });
 });
 
-describe("realtimeOrgUrl", () => {
-  it("names the organization and the channels, never a space", () => {
+describe("orgStreamUrl", () => {
+  it("names the organization, the channels and a role preview, never a space", () => {
     const url = new URL(
-      realtimeOrgUrl({ orgId: ORG, channels: ["run_update", "chat_session_update"] }),
-      "https://app.test",
+      orgStreamUrl(ORG, "run_update,chat_session_update", null),
+      "https://a.test",
     );
     expect(url.pathname).toBe("/api/realtime/org");
-    expect(url.searchParams.get("orgId")).toBe(ORG);
-    expect(url.searchParams.get("channels")).toBe("run_update,chat_session_update");
-    expect(url.searchParams.has("spaceId")).toBe(false);
-    expect(url.searchParams.has("view_as")).toBe(false);
-  });
-
-  it("carries a role preview in the query", () => {
-    const url = new URL(
-      realtimeOrgUrl({ orgId: ORG, channels: ["run_update"], viewAs: "role:viewer" }),
-      "https://app.test",
-    );
-    expect(url.searchParams.get("view_as")).toBe("role:viewer");
+    expect([...url.searchParams]).toEqual([
+      ["orgId", ORG],
+      ["channels", "run_update,chat_session_update"],
+    ]);
+    const preview = new URL(orgStreamUrl(ORG, "run_update", "role:viewer"), "https://a.test");
+    expect(preview.searchParams.get("view_as")).toBe("role:viewer");
   });
 });

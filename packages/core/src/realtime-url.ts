@@ -3,8 +3,8 @@
 import { VIEW_AS_QUERY } from "./permissions.ts";
 
 /**
- * URL of the realtime SSE stream: the org-wide one (`/api/realtime/runs`), or
- * one run's (`/api/realtime/runs/:id`) when `runId` is given.
+ * URL of a space's realtime SSE stream (`/api/realtime/runs`), or one run's
+ * (`/api/realtime/runs/:id`) when `runId` is given.
  *
  * `EventSource` cannot send headers, so the scope (`orgId`, `spaceId`) and a
  * role preview (`viewAs`, which the realtime routes refuse as a header) travel

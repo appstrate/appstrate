@@ -29,12 +29,10 @@ describe.skipIf(!process.env.DATABASE_URL)("createListenClient", () => {
   });
 });
 
-// postgres.js calls `onlisten` after the first LISTEN and after each re-LISTEN on reconnect; only the
-// latter may have missed notifications.
 type Sql = Parameters<typeof createListenClient>[0];
 
 describe("createListenClient — onResubscribe", () => {
-  it("runs on every re-LISTEN, never on the first", async () => {
+  it("runs on every re-LISTEN, never on the first, and is optional", async () => {
     let onlisten: (() => void) | undefined;
     // postgres.js 4.x: `listen(name, fn, onlisten)` calls `onlisten` once subscribed, then again
     // from `relisten` each time a reconnect re-sends the LISTEN.
@@ -53,16 +51,8 @@ describe("createListenClient — onResubscribe", () => {
     onlisten!();
     onlisten!();
     expect(onResubscribe).toHaveBeenCalledTimes(2);
-  });
 
-  it("needs no callback", async () => {
-    const conn = {
-      listen: async (_channel: string, _fn: unknown, cb?: () => void) => {
-        cb?.();
-        cb?.();
-        return { state: {}, unlisten: async () => {} };
-      },
-    } as unknown as Sql;
     await createListenClient(conn).listen("run_update", () => {});
+    onlisten!();
   });
 });

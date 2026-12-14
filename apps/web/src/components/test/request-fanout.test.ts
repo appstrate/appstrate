@@ -341,6 +341,21 @@ describe("run cache reconciliation on reconnect", () => {
     expect(second.some((call) => "queryKey" in call && call.queryKey[0] === "run")).toBe(false);
   });
 
+  // The server ends the stream when the caller's grants may have moved: a drop re-reads what the
+  // channels derive from (the spaces, and the org role off the pinned `["orgs"]` listing).
+  it("re-reads the spaces and the organizations on a drop, at most once per interval", () => {
+    const { keys, open } = recordingReconciler();
+    const count = (key: string) => keys().filter((k) => k === key).length;
+    const stream = open();
+    stream.connected(0);
+    expect(count('["get","/api/spaces"]')).toBe(0);
+    stream.missed(1_000);
+    stream.missed(2_000);
+    expect([count('["get","/api/spaces"]'), count('["orgs"]')]).toEqual([1, 1]);
+    stream.missed(12_000);
+    expect([count('["get","/api/spaces"]'), count('["orgs"]')]).toEqual([2, 2]);
+  });
+
   it("reconciles every run family of a space's frame, org-wide, except the logs", () => {
     // The throttled per-frame keys narrow to one space; after a gap the frames of ANY space may
     // be lost, so each family's key must be a prefix of one the reconciliation refetches.

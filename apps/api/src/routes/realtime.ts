@@ -398,10 +398,8 @@ async function enterSessionOrg(
 }
 
 /**
- * The organization stream's grants: the spaces of the org the caller reads (`readableSpacesAcross`,
- * the preamble of the HTTP lists spanning spaces, as `GET /api/orgs/{orgId}/runs` builds it), each
- * judged as its own space stream would be (`subscribedChannels`). A persona's grants under a
- * preview, which reach no personal space; another member's personal space never.
+ * The organization stream's grants: each space `GET /api/orgs/{orgId}/runs` reads
+ * (`readableSpacesAcross`), judged as its own space stream would be (`subscribedChannels`).
  */
 async function readOrgStreamGrants(
   c: Context<AppEnv>,
@@ -521,13 +519,16 @@ function openRealtimeStream(
     // immediately via the stream's own async context (avoids Bun buffering).
     const pending: { event: string; data: string }[] = [];
     let wake: (() => void) | null = null;
-    /** Set when this subscriber was dropped for being unable to keep up. */
-    let droppedForBackpressure = false;
-    /** Set when an authorization change ended an organization stream: nothing more is sent. */
-    let endedByAuthz = false;
+    /** Set once nothing more is sent: dropped for being unable to keep up, or ended by an authorization change. */
+    let ended = false;
+    const end = () => {
+      ended = true;
+      pending.length = 0;
+      wake?.();
+    };
 
     const send = (evt: RealtimeEvent) => {
-      if (droppedForBackpressure || endedByAuthz) return;
+      if (ended) return;
       // Backpressure policy — DROP THE SUBSCRIBER, don't grow the server.
       //
       // `pending` is filled synchronously from PG LISTEN callbacks and drained
@@ -545,15 +546,13 @@ function openRealtimeStream(
       // alternative (unbounded growth) degrades every other tenant on the
       // process. The cap is sized so only a genuinely stuck consumer trips it.
       if (pending.length >= MAX_PENDING_EVENTS) {
-        droppedForBackpressure = true;
-        pending.length = 0;
+        end();
         removeSubscriber(subId);
         logger.warn("SSE subscriber dropped — outbound queue overflowed", {
           subId,
           cap: MAX_PENDING_EVENTS,
           ...logContext,
         });
-        wake?.();
         return;
       }
       const payload = verbose ? evt.data : stripPayload(evt);
@@ -570,10 +569,8 @@ function openRealtimeStream(
         send,
         // Frames queued under the old grants are dropped too: the client reconciles on reconnect.
         close: () => {
-          endedByAuthz = true;
-          pending.length = 0;
+          end();
           logger.debug("SSE organization stream ended by an authorization change", { subId });
-          wake?.();
         },
       });
     }
@@ -676,7 +673,7 @@ function openRealtimeStream(
       const PING_INTERVAL = 30_000;
       let lastWrite = Date.now();
 
-      while (!stream.aborted && !droppedForBackpressure && !endedByAuthz) {
+      while (!stream.aborted && !ended) {
         // Drain any queued events
         while (pending.length > 0) {
           const msg = pending.shift()!;
@@ -690,7 +687,7 @@ function openRealtimeStream(
           }
           lastWrite = Date.now();
         }
-        if (droppedForBackpressure || endedByAuthz) break;
+        if (ended) break;
 
         // Wait for next event or ping timeout, whichever comes first
         const elapsed = Date.now() - lastWrite;
@@ -706,7 +703,7 @@ function openRealtimeStream(
         wake = null;
 
         // If no events were queued during the wait, send a keep-alive ping
-        if (pending.length === 0 && !droppedForBackpressure && !endedByAuthz) {
+        if (pending.length === 0 && !ended) {
           if (!(await writeFrame({ event: "ping", data: "", id: allocateId() }))) {
             logger.warn("SSE keep-alive deadline exceeded — closing stalled stream", {
               subId,

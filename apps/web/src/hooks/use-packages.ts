@@ -317,7 +317,6 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
     queryKey: agentsKeys.list(scope.orgId, scope.keySpace),
     queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
-    // The running and unread counts of every space move with the organization stream (`broadRunKeys`, `ACROSS_SPACES`).
   });
 }
 

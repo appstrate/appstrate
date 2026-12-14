@@ -33,28 +33,16 @@ function intervalOf(useHook: () => unknown, ...prefix: string[]): unknown {
 }
 
 describe("a list spanning spaces", () => {
-  it("does not poll the runs list", () => {
+  it("does not poll the runs, schedules, agents, packages or files", () => {
     expect(
       intervalOf(() => useRuns({ spanning: true, limit: 15 }), "paginated-runs"),
     ).toBeUndefined();
-  });
-
-  it("does not poll the schedules list", () => {
     expect(intervalOf(() => useAllSchedules({ spanning: true }), "schedules")).toBeUndefined();
-  });
-
-  it("does not poll the agent index or a package index", () => {
     expect(intervalOf(() => useAgents({ spanning: true }), "agents")).toBeUndefined();
     expect(intervalOf(() => usePackageList("skill", true), "packages")).toBeUndefined();
-  });
-
-  it("does not poll the files lists", () => {
-    expect(
-      intervalOf(() => useFilesPaged({ spanning: true }), "get", "/api/orgs/{orgId}/files"),
-    ).toBeUndefined();
-    expect(
-      intervalOf(() => useFiles({ spanning: true }), "get", "/api/orgs/{orgId}/files"),
-    ).toBeUndefined();
+    const files = ["get", "/api/orgs/{orgId}/files"];
+    expect(intervalOf(() => useFilesPaged({ spanning: true }), ...files)).toBeUndefined();
+    expect(intervalOf(() => useFiles({ spanning: true }), ...files)).toBeUndefined();
   });
 
   it("keeps polling the notification feed and its count at one pace, across spaces or in one", () => {

@@ -147,14 +147,26 @@ export const RESOURCE_TABLES = {
   },
 } as const satisfies Record<string, ResourceTable>;
 
-const RESOURCE_TRIGGER_EVENTS = ["insert", "update", "delete"] as const;
+const TRIGGER_EVENTS = ["insert", "update", "delete"] as const;
+type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
+
+/** A statement trigger `createNotifyTriggers` installs, named `${table}_${channel}_${event}`. */
+interface NotifyTrigger {
+  table: string;
+  name: string;
+  event: TriggerEvent;
+}
+
+function statementTriggers(
+  channel: string,
+  table: string,
+  events: readonly TriggerEvent[] = TRIGGER_EVENTS,
+): NotifyTrigger[] {
+  return events.map((event) => ({ table, name: `${table}_${channel}_${event}`, event }));
+}
 
 /** The membership triggers `createNotifyTriggers` installs on `org_members` (see `notify_membership_change`). */
-export const MEMBERSHIP_TRIGGERS = [
-  "org_members_membership_change_insert",
-  "org_members_membership_change_update",
-  "org_members_membership_change_delete",
-] as const;
+export const MEMBERSHIP_TRIGGERS = statementTriggers("membership_change", "org_members");
 
 /**
  * How one table's writes can move a member's grants in an organization (`authz_change`, read by
@@ -166,13 +178,13 @@ export const MEMBERSHIP_TRIGGERS = [
  * - `user`: the column naming the one user the row concerns; `null`, or a NULL on the row, is
  *   every member of the org.
  * - `watched`: the columns whose change moves a grant; an UPDATE leaving them as they were emits nothing.
- * - `events`: the statements that can move one.
+ * - `events`: the statements that can move one; every statement when absent.
  */
 interface AuthzTable {
   org: string | { viaSpace: string };
   user: string | null;
   watched: readonly string[];
-  events: readonly (typeof RESOURCE_TRIGGER_EVENTS)[number][];
+  events?: readonly TriggerEvent[];
 }
 
 /** The tables whose committed writes the `authz_change` channel announces, by table name. */
@@ -181,14 +193,12 @@ const AUTHZ_TABLES = {
     org: { viaSpace: "space_id" },
     user: "user_id",
     watched: ["space_id", "user_id", "preset_role", "custom_role_id"],
-    events: RESOURCE_TRIGGER_EVENTS,
   },
   // A personal space concerns its owner alone; a team space (owner NULL) every member.
   spaces: {
     org: "org_id",
     user: "owner_user_id",
     watched: ["org_id", "owner_user_id", "visibility", "default_role"],
-    events: RESOURCE_TRIGGER_EVENTS,
   },
   // Creating a bundle moves nobody, and deleting one still held is refused (RESTRICT).
   space_roles: { org: "org_id", user: null, watched: ["permissions"], events: ["update"] },
@@ -202,13 +212,9 @@ const AUTHZ_TABLES = {
 } as const satisfies Record<string, AuthzTable>;
 
 /** The statement triggers `createNotifyTriggers` installs for {@link AUTHZ_TABLES}. */
-export function authzChangeTriggers(): {
-  table: string;
-  name: string;
-  event: (typeof RESOURCE_TRIGGER_EVENTS)[number];
-}[] {
+export function authzChangeTriggers(): NotifyTrigger[] {
   return (Object.entries(AUTHZ_TABLES) as [string, AuthzTable][]).flatMap(([table, entry]) =>
-    entry.events.map((event) => ({ table, name: `${table}_authz_change_${event}`, event })),
+    statementTriggers("authz_change", table, entry.events),
   );
 }
 
@@ -224,17 +230,9 @@ function authzTriggerArgs(entry: AuthzTable): string {
 }
 
 /** The statement triggers `createNotifyTriggers` installs for {@link RESOURCE_TABLES}. */
-export function resourceChangeTriggers(): {
-  table: string;
-  name: string;
-  event: (typeof RESOURCE_TRIGGER_EVENTS)[number];
-}[] {
+export function resourceChangeTriggers(): NotifyTrigger[] {
   return Object.keys(RESOURCE_TABLES).flatMap((table) =>
-    RESOURCE_TRIGGER_EVENTS.map((event) => ({
-      table,
-      name: `${table}_resource_change_${event}`,
-      event,
-    })),
+    statementTriggers("resource_change", table),
   );
 }
 
@@ -658,24 +656,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     $$ LANGUAGE plpgsql
   `);
 
-  const membershipReferencing = {
-    insert: "REFERENCING NEW TABLE AS new_rows",
-    update: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
-    delete: "REFERENCING OLD TABLE AS old_rows",
-  } as const;
-  const membershipStatements = (["insert", "update", "delete"] as const)
-    .map(
-      (event) => `
-      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'org_members'::regclass AND tgname = 'org_members_membership_change_${event}') THEN
-        DROP TRIGGER org_members_membership_change_${event} ON org_members;
-      END IF;
-      CREATE TRIGGER org_members_membership_change_${event}
-        AFTER ${event.toUpperCase()} ON org_members
-        ${membershipReferencing[event]}
-        FOR EACH STATEMENT EXECUTE FUNCTION notify_membership_change();`,
-    )
-    .join("\n");
-  await db.execute(drizzleSql.raw(`DO $$ BEGIN${membershipStatements}\n    END $$;`));
+  await installStatementTriggers(db, "notify_membership_change", MEMBERSHIP_TRIGGERS);
 
   // ────────────────────────────────────────────────────────────────────
   // authz_change — a committed statement that can move members' grants in an org (AUTHZ_TABLES):
@@ -736,30 +717,29 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     $$ LANGUAGE plpgsql
   `);
 
-  const referencing = {
-    insert: "REFERENCING NEW TABLE AS new_rows",
-    update: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
-    delete: "REFERENCING OLD TABLE AS old_rows",
-  } as const;
-  for (const [table, entry] of Object.entries(RESOURCE_TABLES) as [string, ResourceTable][]) {
-    const statements = resourceChangeTriggers()
-      .filter((trigger) => trigger.table === table)
-      .map(({ name, event }) => {
-        const verb = event.toUpperCase();
-        return `
-      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = '${sqlName(table)}'::regclass AND tgname = '${name}') THEN
-        DROP TRIGGER ${name} ON ${table};
-      END IF;
-      CREATE TRIGGER ${name}
-        AFTER ${verb} ON ${table}
-        ${referencing[event]}
-        FOR EACH STATEMENT EXECUTE FUNCTION notify_resource_change(${resourceTriggerArgs(entry)});`;
-      })
-      .join("\n");
-    await db.execute(drizzleSql.raw(`DO $$ BEGIN${statements}\n    END $$;`));
-  }
-  for (const [table, entry] of Object.entries(AUTHZ_TABLES) as [string, AuthzTable][]) {
-    const statements = authzChangeTriggers()
+  await installStatementTriggers(db, "notify_resource_change", resourceChangeTriggers(), (table) =>
+    resourceTriggerArgs(RESOURCE_TABLES[table as keyof typeof RESOURCE_TABLES]),
+  );
+  await installStatementTriggers(db, "notify_authz_change", authzChangeTriggers(), (table) =>
+    authzTriggerArgs(AUTHZ_TABLES[table as keyof typeof AUTHZ_TABLES]),
+  );
+}
+
+const TRANSITION_TABLES = {
+  insert: "REFERENCING NEW TABLE AS new_rows",
+  update: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
+  delete: "REFERENCING OLD TABLE AS old_rows",
+} as const;
+
+/** (Re)create `triggers`, each running `fn(args(table))` once per statement: one `DO` block per table. */
+async function installStatementTriggers(
+  db: Db,
+  fn: string,
+  triggers: readonly NotifyTrigger[],
+  args: (table: string) => string = () => "",
+): Promise<void> {
+  for (const table of new Set(triggers.map((trigger) => trigger.table))) {
+    const statements = triggers
       .filter((trigger) => trigger.table === table)
       .map(
         ({ name, event }) => `
@@ -768,8 +748,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
       END IF;
       CREATE TRIGGER ${name}
         AFTER ${event.toUpperCase()} ON ${table}
-        ${referencing[event]}
-        FOR EACH STATEMENT EXECUTE FUNCTION notify_authz_change(${authzTriggerArgs(entry)});`,
+        ${TRANSITION_TABLES[event]}
+        FOR EACH STATEMENT EXECUTE FUNCTION ${fn}(${args(table)});`,
       )
       .join("\n");
     await db.execute(drizzleSql.raw(`DO $$ BEGIN${statements}\n    END $$;`));
