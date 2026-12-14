@@ -12,6 +12,7 @@
 import { afterEach, describe, it, expect } from "bun:test";
 import { fetchOrThrow, toApiError } from "../client.ts";
 import { ApiError } from "../errors.ts";
+import { setCurrentChangeFeed, type ChangeFeed } from "../../lib/change-feed.ts";
 
 const problem = (body: unknown, status: number, statusText = "") =>
   new Response(JSON.stringify(body), {
@@ -181,5 +182,42 @@ describe("fetchOrThrow", () => {
       message: "title is required",
       requestId: "req_9",
     });
+  });
+  it("resolves an echoed write only once its echo is applied, and no other write", async () => {
+    const asked: string[] = [];
+    let applied!: () => void;
+    setCurrentChangeFeed({
+      awaitEcho: (requestId: string) => {
+        asked.push(requestId);
+        return new Promise<void>((resolve) => (applied = resolve));
+      },
+    } as unknown as ChangeFeed);
+    try {
+      globalThis.fetch = (async () =>
+        new Response(null, {
+          status: 204,
+          headers: { "Request-Id": "req_7", "Appstrate-Echo": "request_done" },
+        })) as unknown as typeof fetch;
+      let settled = false;
+      const write = fetchOrThrow("http://localhost/api/me/connections/c1", {
+        method: "DELETE",
+      }).then(() => (settled = true));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(asked).toEqual(["req_7"]);
+      expect(settled).toBe(false);
+      applied();
+      await write;
+
+      // No header: the server announces nothing for this request, nothing is awaited.
+      globalThis.fetch = (async () =>
+        new Response(null, {
+          status: 204,
+          headers: { "Request-Id": "req_8" },
+        })) as unknown as typeof fetch;
+      await fetchOrThrow("http://localhost/api/me/connections/c1", { method: "DELETE" });
+      expect(asked).toEqual(["req_7"]);
+    } finally {
+      setCurrentChangeFeed(null);
+    }
   });
 });

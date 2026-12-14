@@ -12,6 +12,7 @@ import { useOrg } from "./hooks/use-org";
 import { NotFoundPage, OrgScopeGate } from "./components/route-gate";
 import { bypassesOrgGate } from "./lib/route-access";
 import { InstanceShell } from "./shells/instance-shell";
+import { ChangeFeed } from "./hooks/use-change-feed";
 import { HostedConnectPage } from "./pages/hosted-connect";
 import { AppToaster } from "./components/app-toaster";
 import { accountRoutes } from "./routes/account";
@@ -134,6 +135,8 @@ export function App() {
       <AppToaster />
       {/* Outside OrgGate and the shells so an in-flight OAuth pairing completes on any route. */}
       <PendingPairingsWatcher />
+      {/* One change feed for every shell: the database's announcements keep the cache fresh. */}
+      <ChangeFeed />
       <OrgGate>
         {/* The four levels' tables: which apply is decided here, how a page looks by the shell
             each table mounts as its layout. */}

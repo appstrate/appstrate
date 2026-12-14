@@ -40,20 +40,4 @@ describe("useMarkAllRead", () => {
       put.mockRestore();
     }
   });
-
-  it("refreshes the organization's feeds too, the ones « Tous les espaces » reads", async () => {
-    const put = spyOn(client, "PUT").mockResolvedValue({ data: undefined });
-    try {
-      const { qc, mutation } = mount();
-      const invalidate = spyOn(qc, "invalidateQueries");
-      await mutation.mutateAsync(["spc_a", "spc_b"]);
-      const roots = invalidate.mock.calls.map(
-        (call) => (call[0] as { queryKey: unknown[] }).queryKey[1],
-      );
-      expect(roots).toContain("/api/orgs/{orgId}/notifications");
-      expect(roots).toContain("/api/orgs/{orgId}/notifications/unread-count");
-    } finally {
-      put.mockRestore();
-    }
-  });
 });

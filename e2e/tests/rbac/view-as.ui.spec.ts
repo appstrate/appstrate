@@ -174,6 +174,9 @@ test.describe("View as role", () => {
     await dialog.getByTestId("view-as-submit").click();
 
     await expect.poll(() => previewed?.header).toBe("org_role=guest");
+    // Captured: later reads go to the network as they are. Leaving the preview re-reads the
+    // spaces, and a read still routed when the test ends fails in `route.fetch`.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     expect(previewed?.status).toBe(200);
     expect(previewed?.marker).toBe("1");
     expect((JSON.parse(previewed?.body ?? "{}") as { data: unknown[] }).data).toEqual([]);
@@ -499,13 +502,24 @@ test.describe("View as role", () => {
     await page.goto(at.studio("agents"));
     await expect(banner(page)).toBeVisible();
 
+    const connections = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/me/connections" &&
+        response.request().method() === "GET",
+    );
     await page.goto(accountPath("connections"));
     await expect(
       page
         .getByRole("navigation", { name: "Compte", exact: true })
         .getByRole("link", { name: "Mes connexions", exact: true }),
     ).toHaveAttribute("aria-current", "page");
-    await page.waitForLoadState("networkidle");
+    // The page's read answered, and the frames after it rendered: a refusal would be toasted by
+    // now. Not `networkidle`: the change feed (`GET /api/realtime/changes`) stays open on every
+    // signed-in page, so the network never goes idle.
+    await connections;
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
 
     await page.goto(at.studio("agents"));

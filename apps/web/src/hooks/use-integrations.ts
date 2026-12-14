@@ -25,6 +25,7 @@ import type {
 import { $api, client, type paths } from "../api/client";
 import { invalidateOrgPackageSettings, invalidatePaths } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
+import { applyCacheEffects } from "../lib/cache-effects";
 import { personaInit, useViewAsHeaderFor } from "../stores/view-as-store";
 import { splitPackageRef } from "../lib/package-paths";
 import { connectionChoiceBody } from "../lib/integration-server-sync";
@@ -90,26 +91,29 @@ export type {
  */
 export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey): Promise<void> {
   const writtenHash = written && hashKey(written);
-  return qc.invalidateQueries({
-    predicate: (query) => {
-      if (query.queryHash === writtenHash) return false;
-      const path = query.queryKey[1];
-      if (typeof path !== "string") return false;
-      // The index lists the ACTIVE set, which activation changes.
-      if (query.queryKey[0] === "packages" && path === "integrations") return true;
-      return (
-        path.startsWith("/api/integrations") ||
-        // The organization's pin and default list the spaces whose own replaces them.
-        path === ORG_PIN ||
-        path === ORG_DEFAULT ||
-        path.startsWith("/api/me/connections") ||
-        // A request's state is derived from its recipients' connections.
-        path.startsWith("/api/connection-requests") ||
-        // Lives under /api/agents but is driven entirely by connection state.
-        path === "/api/agents/{scope}/{name}/connection-readiness"
-      );
+  // Through the cache's one door: a read already started for this change is joined, not restarted.
+  return applyCacheEffects(qc, [
+    {
+      refresh: (queryKey) => {
+        if (hashKey(queryKey) === writtenHash) return false;
+        const path = queryKey[1];
+        if (typeof path !== "string") return false;
+        // The index lists the ACTIVE set, which activation changes.
+        if (queryKey[0] === "packages" && path === "integrations") return true;
+        return (
+          path.startsWith("/api/integrations") ||
+          // The organization's pin and default list the spaces whose own replaces them.
+          path === ORG_PIN ||
+          path === ORG_DEFAULT ||
+          path.startsWith("/api/me/connections") ||
+          // A request's state is derived from its recipients' connections.
+          path.startsWith("/api/connection-requests") ||
+          // Lives under /api/agents but is driven entirely by connection state.
+          path === "/api/agents/{scope}/{name}/connection-readiness"
+        );
+      },
     },
-  });
+  ]);
 }
 
 export const ORG_PIN = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
@@ -998,12 +1002,9 @@ export function useSaveIntegrationDefault(packageId: string, level: SettingLevel
   });
 }
 
+/** The change feed re-reads what the new label moves (`lib/change-feed.ts`). */
 export function useRenameIntegrationConnection() {
-  const qc = useQueryClient();
-  return $api.useMutation("patch", "/api/integrations/{packageId}/connections/{connectionId}", {
-    // A label shows on every picker and readiness view, not just the connection list.
-    onSuccess: () => invalidateIntegrationQueries(qc),
-  });
+  return $api.useMutation("patch", "/api/integrations/{packageId}/connections/{connectionId}");
 }
 
 /**
@@ -1016,7 +1017,6 @@ export function useConnectionShare(
   packageId?: string,
   doorSpaceId?: string,
 ) {
-  const qc = useQueryClient();
   const pageSpaceId = useCurrentSpaceId();
   const door = doorSpaceId ?? pageSpaceId;
   return useMutation({
@@ -1035,10 +1035,6 @@ export function useConnectionShare(
         const init = { params: { path: { connectionId, spaceId } } };
         await (op === "share" ? client.PUT(path, init) : client.DELETE(path, init));
       }
-    },
-    onSuccess: () => {
-      if (op === "unshare") invalidateSchedules(qc);
-      return invalidateIntegrationQueries(qc);
     },
   });
 }
@@ -1073,7 +1069,6 @@ export function useConnectionAudience(
 
 /** Replaces a connection's whole access through a space's door or the account's. */
 export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string) {
-  const qc = useQueryClient();
   const pageSpaceId = useCurrentSpaceId();
   const door = doorSpaceId ?? pageSpaceId;
   return useMutation({
@@ -1090,10 +1085,6 @@ export function useSetConnectionAccess(packageId?: string, doorSpaceId?: string)
           body,
         });
       }
-    },
-    onSuccess: () => {
-      invalidateSchedules(qc);
-      return invalidateIntegrationQueries(qc);
     },
   });
 }

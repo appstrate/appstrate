@@ -31,6 +31,7 @@ import {
 import { integrationConnections } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { createNotifyTriggers } from "@appstrate/db/notify";
+import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import {
   localIntegrationManifest,
   httpHeaderDelivery,
@@ -93,21 +94,13 @@ describe("realtime — connection_update channel (actor + tenant filter)", () =>
   });
 
   // Drop the triggers we installed so they do not leak to other test files.
-  // `createNotifyTriggers` installs all three (runs, run_logs,
-  // integration_connections); the full suite runs in a single Bun process and a
+  // `createNotifyTriggers` installs them on runs, run_logs and the change-feed
+  // tables (`dropNotifyTriggers` lists them); the full suite runs in a single Bun process and a
   // surviving trigger fires extra NOTIFY events into sibling suites, tripping
   // their `toHaveBeenCalledTimes(N)` assertions by one. Mirrors the teardown in
   // `notify-triggers.test.ts` (see its comment for the CI-flake history).
   afterAll(async () => {
-    // The runs trigger is split in two — INSERT (unconditional) and UPDATE
-    // (guarded by a WHEN clause). `createNotifyTriggers` already dropped the
-    // pre-split `runs_notify_trigger` name when it installed these.
-    await db.execute(sql`DROP TRIGGER IF EXISTS runs_notify_insert_trigger ON runs`);
-    await db.execute(sql`DROP TRIGGER IF EXISTS runs_notify_update_trigger ON runs`);
-    await db.execute(sql`DROP TRIGGER IF EXISTS run_logs_notify_trigger ON run_logs`);
-    await db.execute(
-      sql`DROP TRIGGER IF EXISTS integration_connections_notify_trigger ON integration_connections`,
-    );
+    await dropNotifyTriggers();
   });
 
   beforeEach(async () => {

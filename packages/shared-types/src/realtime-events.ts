@@ -143,6 +143,51 @@ export const chatSessionUpdateEventSchema = z.object({
 export type ChatSessionUpdateEvent = z.infer<typeof chatSessionUpdateEventSchema>;
 
 /**
+ * The resources the change feed names (`resource_change`), each with the path parameter that
+ * carries its id in the API's routes (`/api/me/connections/{connectionId}`): the client finds the
+ * reads of one resource by that parameter, and every read of a type by the `x-resource` /
+ * `x-resource-reads` annotations of the OpenAPI spec (`apps/web/src/api/resource-reads.ts`).
+ * The server's tables map onto these types in `packages/db/src/notify.ts` (`RESOURCE_TABLES`).
+ */
+export const RESOURCE_TYPES = {
+  connection: { pathParam: "connectionId" },
+  // `/api/notifications/{id}`: a bare `id`, unambiguous since the ids are UUIDs.
+  notification: { pathParam: "id" },
+} as const;
+export type ResourceType = keyof typeof RESOURCE_TYPES;
+const resourceTypeValues = Object.keys(RESOURCE_TYPES) as [ResourceType, ...ResourceType[]];
+
+/**
+ * `resource_change` — a change HINT, not event-carried state: one committed statement wrote rows
+ * of `type`, and every read of that type may have moved. Emitted by the `notify_resource_change`
+ * statement trigger after the write commits; the client re-reads through the API, whose RBAC
+ * decides what it sees. `ids` lists the resources the statement touched, `null` when there were
+ * too many to list (re-read the type, drop nothing). `delete` means the resources are gone;
+ * a statement on a table describing an aspect of a resource (a connection's shares) is an
+ * `update` of that resource whatever its own operation. `orgId` is the organization the rows belong
+ * to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.
+ */
+export const resourceChangeEventSchema = z.object({
+  type: z.enum(resourceTypeValues),
+  orgId: z.string(),
+  op: z.enum(["insert", "update", "delete"]),
+  ids: z.array(z.string()).nullable(),
+});
+export type ResourceChangeEvent = z.infer<typeof resourceChangeEventSchema>;
+
+/**
+ * `request_done` — the caller's mutating request `requestId` (its `Request-Id` response header)
+ * has answered. Emitted after the request's writes committed, so every `resource_change` frame
+ * those writes caused reached the same stream before it: Postgres delivers notifications in
+ * commit order.
+ */
+export const requestDoneEventSchema = z.object({
+  requestId: z.string(),
+});
+/** @typeContract */
+export type RequestDoneEvent = z.infer<typeof requestDoneEventSchema>;
+
+/**
  * Discriminated union of every typed SSE frame. (`ping` is intentionally
  * absent — its `data` is an empty string, not JSON, and no consumer parses
  * it; it exists only as a keep-alive.)
@@ -152,7 +197,9 @@ export type RealtimeEvent =
   | { event: "run_log"; data: RunLogEvent }
   | { event: "run_metric"; data: RunMetricEvent }
   | { event: "connection_update"; data: ConnectionUpdateEvent }
-  | { event: "chat_session_update"; data: ChatSessionUpdateEvent };
+  | { event: "chat_session_update"; data: ChatSessionUpdateEvent }
+  | { event: "resource_change"; data: ResourceChangeEvent }
+  | { event: "request_done"; data: RequestDoneEvent };
 
 /**
  * Translate a `run_update` SSE frame into a `RunWireDto` patch.

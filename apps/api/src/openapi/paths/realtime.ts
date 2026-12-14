@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { RESOURCE_TYPES } from "@appstrate/shared-types";
+
 /**
  * Shared documentation snippet for the SSE `id:` field. Each frame
  * carries an `id` of the form `${subId}:${monotonic}` where `subId` is
@@ -48,6 +50,45 @@ const SSE_CHANNEL_ACCESS_DESCRIPTION =
   "a session always receives it, an API key needs `integrations:read`. A channel the " +
   "caller may not receive is dropped from the subscription; the stream is refused with 403 only when " +
   "none of the requested channels (every channel, when `channels` is omitted) remains.";
+
+/** `data` of a `resource_change` frame — `resourceChangeEventSchema` of `@appstrate/shared-types`. */
+const RESOURCE_CHANGE_EVENT_SCHEMA = {
+  type: "object",
+  description:
+    "`data` of a `resource_change` frame on `GET /api/realtime/changes`: a change HINT, not the resource's state. One committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `update` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id.",
+  required: ["type", "orgId", "op", "ids"],
+  additionalProperties: false,
+  properties: {
+    type: { type: "string", enum: Object.keys(RESOURCE_TYPES) },
+    orgId: {
+      type: "string",
+      description:
+        "The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.",
+    },
+    op: { type: "string", enum: ["insert", "update", "delete"] },
+    ids: {
+      type: ["array", "null"],
+      items: { type: "string" },
+      description:
+        "The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `delete` means they are gone.",
+    },
+  },
+} as const;
+
+/** `data` of a `request_done` frame — `requestDoneEventSchema` of `@appstrate/shared-types`. */
+const REQUEST_DONE_EVENT_SCHEMA = {
+  type: "object",
+  description:
+    "`data` of a `request_done` frame on `GET /api/realtime/changes`: the caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`.",
+  required: ["requestId"],
+  additionalProperties: false,
+  properties: {
+    requestId: {
+      type: "string",
+      description: "The request's `Request-Id` response header (`req_` prefix).",
+    },
+  },
+} as const;
 
 export const realtimePaths = {
   "/api/realtime/runs": {
@@ -149,6 +190,39 @@ export const realtimePaths = {
         "401": { $ref: "#/components/responses/Unauthorized" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/realtime/changes": {
+    get: {
+      operationId: "streamChanges",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Realtime"],
+      summary: "SSE: the caller's change feed",
+      description:
+        "Server-Sent Events stream of change HINTS for the signed-in dashboard user, across every organization they belong to (memberships are followed live: an organization joined or left while the stream is open starts or stops contributing frames, no reconnect needed). Takes no `orgId`, `spaceId` or `channels`: the stream carries exactly two event types.\n\n" +
+        "- `resource_change` (data schema: `x-sse-events.resource_change`) — a committed statement wrote resources of `type` in one of the caller's organizations: `insert`, `update` or `delete`, with the ids it touched (`null` past 100). A hint, never the resource's state: re-read through the API, whose permissions decide what the caller sees, A frame about a resource addressed to one user reaches that user alone: a `notification` its recipient, a `connection` its owner (an end-user's connection reaches nobody); a token refresh that leaves a connection as it was emits nothing.\n" +
+        "- `request_done` (data schema: `x-sse-events.request_done`) — one of the caller's own mutating requests (a `POST`, `PUT`, `PATCH` or `DELETE` under this session, answered below 400) has answered; `requestId` is its `Request-Id`. Every `resource_change` frame its writes caused was delivered before it. Sent exactly for the responses carrying `Appstrate-Echo: request_done`, to every change feed of that user.\n\n" +
+        "Authentication: the dashboard session cookie only. An API key (`?token=` or a bearer) or any `Authorization` header is refused with 401, as is a missing session. A role preview (`view_as` or `X-View-As`) is refused with 400 `view_as_unsupported`: the feed resolves no organization to preview a role in. Heartbeat: a named SSE `event: ping` frame (empty data) sent immediately on connect and every 30s thereafter.\n\n" +
+        SSE_ID_FIELD_DESCRIPTION,
+      responses: {
+        "200": {
+          description: "SSE stream",
+          content: {
+            "text/event-stream": {
+              schema: {
+                type: "string",
+                // The `data` of each named event, as JSON (one frame per event).
+                "x-sse-events": {
+                  resource_change: RESOURCE_CHANGE_EVENT_SCHEMA,
+                  request_done: REQUEST_DONE_EVENT_SCHEMA,
+                },
+              },
+            },
+          },
+        },
+        "400": { $ref: "#/components/responses/ViewAsRefused" },
+        "401": { $ref: "#/components/responses/Unauthorized" },
       },
     },
   },

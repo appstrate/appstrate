@@ -1614,6 +1614,9 @@ export {
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
+  resourceChangeEventSchema,
+  requestDoneEventSchema,
+  RESOURCE_TYPES,
   runUpdateToRunPatch,
 } from "./realtime-events.ts";
 export type {
@@ -1621,4 +1624,6 @@ export type {
   RunMetricEvent,
   RunUpdateEvent,
   RealtimeEvent,
+  ResourceType,
+  ResourceChangeEvent,
 } from "./realtime-events.ts";

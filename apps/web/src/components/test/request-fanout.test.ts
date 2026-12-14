@@ -38,6 +38,8 @@ installFakeStorage({
 
 const { broadRunKeys, trackStreamGaps } = await import("../../hooks/use-global-run-sync.ts");
 const { ACROSS_SPACES, removeOrgScopedQueries } = await import("../../lib/query-keys.ts");
+const { RESOURCE_READS } = await import("../../api/resource-reads.ts");
+const { SESSIONS_QUERY_KEY } = await import("@appstrate/module-chat/unread");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { reporter } = await import("../../test/agent-detail.ts");
 const { packageDetailQueryOptions } = await import("../../hooks/use-packages.ts");
@@ -192,34 +194,33 @@ describe("the agent page", () => {
 });
 
 describe("notification freshness", () => {
-  // One space's feed: the stream keeps it live, the poll is a backstop. Across spaces the feed
-  // polls with the other spanning lists (`across-spaces-polling.test.tsx`).
-  // The poll itself (5 min in one space, the lists' pace across spaces) is read off the queries
-  // the hooks build: `hooks/test/across-spaces-polling.test.tsx`.
-
-  // The load-bearing half: without this, slowing the poll down means a missed
-  // terminal event leaves the badge wrong for five minutes.
-  it("reconciles the badges on every SSE reconnect", () => {
+  // Every write of a notification row is announced on the change feed, which re-reads the feed
+  // and its count, and re-reads what is on screen after a gap: neither the run stream nor a
+  // write re-reads the bell itself (a second read of what the feed already re-reads).
+  it("leaves the bell to the change feed", () => {
+    expect(RESOURCE_READS.notification).toEqual(
+      expect.arrayContaining(["/api/notifications", "/api/notifications/unread-count"]),
+    );
     const { keys, open } = recordingReconciler();
     const stream = open();
     stream.connected(0);
     stream.connected(1_000);
-    expect(keys()).toContain('["get","/api/notifications"]');
-    expect(keys()).toContain('["get","/api/notifications/unread-count"]');
-  });
-
-  // A failed run lands in the bell, so a terminal frame re-reads the feed.
-  it("still invalidates them on a terminal run seen live", () => {
-    expect(GLOBAL_SYNC).toContain("TERMINAL_RUN_STATUSES.has(status)");
-    expect([...GLOBAL_SYNC.matchAll(/invalidateNotificationQueries\(/g)].length).toBeGreaterThan(1);
+    expect(keys().filter((key) => key.includes("/notifications"))).toEqual([]);
+    expect(GLOBAL_SYNC).not.toContain("invalidateNotificationQueries");
   });
 });
 
 describe("run cache reconciliation on reconnect", () => {
-  // Same protocol gap as the badges, run side: `run_update` frames missed while
-  // the stream was down left the page reading "running" under a bell that said
-  // "finished".
-  const BADGE = '["get","/api/notifications/unread-count"]';
+  // `run_update` frames missed while the stream was down left the page reading
+  // "running" under a bell that said "finished". The chat sessions list is the
+  // signal-only family re-read on every gap.
+  const CHAT = (call: unknown) =>
+    typeof call === "object" &&
+    call !== null &&
+    "predicate" in call &&
+    (call.predicate as (q: { queryKey: unknown[] }) => boolean)({
+      queryKey: [...SESSIONS_QUERY_KEY],
+    });
 
   it("reconciles nothing on the first connect, which opens beside the mount's own queries", () => {
     const { calls, open } = recordingReconciler();
@@ -240,11 +241,11 @@ describe("run cache reconciliation on reconnect", () => {
   // Back on a scope within `staleTime`, its caches are served as they were
   // left, and no stream listened for them meanwhile.
   it("reconciles a scope a stream covered, left, and comes back to", () => {
-    const { keys, open } = recordingReconciler();
+    const { calls, open } = recordingReconciler();
     open("org_1/spc_1").connected(0);
     open("org_1/spc_2").connected(1_000);
     open("org_1/spc_1").connected(2_000);
-    expect(keys()).toContain(BADGE);
+    expect(calls.some(CHAT)).toBe(true);
   });
 
   // The memory must outlive the cache's own collection delay: a stream that
@@ -286,7 +287,7 @@ describe("run cache reconciliation on reconnect", () => {
   // badge was cancelled by the reconciliation and issued a second time.
   it("lets a read already in flight finish instead of issuing it again", async () => {
     const qc = new QueryClient();
-    const key = ["get", "/api/notifications/unread-count", { params: {} }];
+    const key = [...SESSIONS_QUERY_KEY];
     let fetches = 0;
     let settle: (count: number) => void = () => {};
     new QueryObserver(qc, {
@@ -315,11 +316,11 @@ describe("run cache reconciliation on reconnect", () => {
   // The mount's queries are as old as the whole backoff by the time a stream
   // finally opens: that first SUCCESSFUL connect is not the first attempt.
   it("reconciles on the first successful connect when an attempt failed before it", () => {
-    const { keys, open } = recordingReconciler();
+    const { calls, open } = recordingReconciler();
     const stream = open();
     stream.missed();
     stream.connected(0);
-    expect(keys()).toContain(BADGE);
+    expect(calls.some(CHAT)).toBe(true);
   });
 
   it("reconciles the run families on a reconnect, at most once per interval", () => {

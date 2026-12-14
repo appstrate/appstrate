@@ -28,6 +28,7 @@ import { apiCors } from "../../src/lib/cors.ts";
 import { apiVersion } from "../../src/middleware/api-version.ts";
 import { isSpaceScopedPath, requireSpaceContext } from "../../src/middleware/space-context.ts";
 import { idempotencyGuard } from "../../src/middleware/idempotency-guard.ts";
+import { requestDone } from "../../src/middleware/request-done.ts";
 import { shutdownGate } from "../../src/middleware/shutdown-gate.ts";
 import { getCachedOrgApiVersion } from "../../src/services/organizations.ts";
 import { initSystemProxies } from "../../src/services/proxy-registry.ts";
@@ -270,6 +271,9 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   // `Idempotency-Key` honesty guard — mirrors production wiring in
   // `apps/api/src/index.ts` (last middleware, before every router).
   app.use("*", idempotencyGuard());
+
+  // `request_done` after a session mutation — mirrors production wiring.
+  app.use("/api/*", requestDone());
 
   // Mount routes (same order as production)
   const agentsRouter = createAgentsRouter();

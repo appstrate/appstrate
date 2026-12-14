@@ -15,6 +15,9 @@
  *   when the persona itself was refused (`lib/view-as-refusal.ts`)
  * - a 401 resyncs the session and a 403/404 re-reads the caller's permissions
  *   (`lib/stale-authority.ts`), so neither is shown as an empty screen
+ * - a successful write the server says it echoes (`Appstrate-Echo: request_done`) resolves only
+ *   once its echo on the change feed is applied (`lib/change-feed.ts`): the write says nothing
+ *   to the cache itself, the database's announcement does
  * - non-2xx responses throw `ApiError` (RFC 9457 problem details), so React
  *   Query errors are `instanceof ApiError` with `code`/`status`/`requestId`.
  *   Note: because errors are thrown, the `{ error }` branch of direct
@@ -27,6 +30,7 @@ import { ApiError } from "./errors";
 import { applyScopingHeaders, buildScopingHeaders } from "../lib/scoping-headers";
 import { noteViewAsRefusal } from "../lib/view-as-refusal";
 import { noteStaleAuthority } from "../lib/stale-authority";
+import { awaitOwnEcho, writeFrames, type FeedFrame } from "../lib/change-feed";
 
 type ProblemDetail = components["schemas"]["ProblemDetail"];
 
@@ -124,9 +128,27 @@ export async function toApiError(response: Response): Promise<Error> {
   return new Error(body.detail || `API Error: ${response.status}`);
 }
 
-/** A non-2xx answer becomes the thrown error, after the shell-wide reactions to a refusal. */
-async function rejectProblem(request: Request, response: Response): Promise<Response> {
-  if (response.ok) return response;
+/** The header by which the server says it announces this write's end on the change feed. */
+const ECHO_HEADER = "Appstrate-Echo";
+
+/**
+ * A non-2xx answer becomes the thrown error, after the shell-wide reactions to a refusal; a
+ * write resolves once its echo (when the server promises one) and the resources its path names
+ * (`written`) are applied to the cache.
+ */
+async function rejectProblem(
+  request: Request,
+  response: Response,
+  written: () => readonly FeedFrame[] = () => [],
+): Promise<Response> {
+  if (response.ok) {
+    const echoed = response.headers.get(ECHO_HEADER) === "request_done";
+    await awaitOwnEcho(
+      echoed ? response.headers.get("Request-Id") : null,
+      MUTATING_METHODS.has(request.method) ? written() : [],
+    );
+    return response;
+  }
   // Before the throw, and for every route: a refused role preview must end
   // the preview wherever it is noticed, not only on the org listing.
   await noteViewAsRefusal(request.headers, response);
@@ -134,8 +156,13 @@ async function rejectProblem(request: Request, response: Response): Promise<Resp
   throw await toApiError(response);
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 const problemDetailErrors: Middleware = {
-  onResponse: ({ request, response }) => rejectProblem(request, response),
+  onResponse: ({ request, response, schemaPath, params }) =>
+    rejectProblem(request, response, () =>
+      writeFrames(request.method, schemaPath, params.path, request.headers.get("X-Org-Id")),
+    ),
 };
 
 /**

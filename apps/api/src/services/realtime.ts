@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -9,6 +10,7 @@ import {
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
+  resourceChangeEventSchema,
   type RealtimeEvent,
 } from "@appstrate/shared-types";
 
@@ -16,8 +18,15 @@ export type { RealtimeEvent };
 
 type ConnectionUpdate = Extract<RealtimeEvent, { event: "connection_update" }>["data"];
 
-/** Every channel name the fan-out can emit (`ping` is transport-level, not a channel). */
-export type RealtimeChannel = RealtimeEvent["event"];
+/**
+ * The frames of the user-level change feed (`GET /api/realtime/changes`). They reach
+ * {@link ChangeSubscriber}s alone: no space-scoped stream can declare them, so the channel
+ * requirements of `realtime-access.ts` never have to refuse them.
+ */
+export type ChangeFeedEvent = Extract<RealtimeEvent, { event: "resource_change" | "request_done" }>;
+
+/** Every channel a space-scoped stream can carry (`ping` is transport-level, not a channel). */
+export type RealtimeChannel = Exclude<RealtimeEvent, ChangeFeedEvent>["event"];
 
 export const REALTIME_CHANNELS: readonly RealtimeChannel[] = [
   "run_update",
@@ -64,10 +73,42 @@ type Subscriber = {
      */
     readAll: boolean;
   };
-  send: (event: RealtimeEvent) => void;
+  send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
 };
 
 const subscribers = new Map<string, Subscriber>();
+
+/**
+ * A change-feed stream: one dashboard user, across every org they belong to. `orgIds` follows
+ * the user's memberships for the life of the stream: loaded when it opens, then kept current by
+ * the `membership_change` channel ({@link handleMembershipChange}). `loading` is set while the
+ * initial read runs and records the membership events seen meanwhile, which win over the read.
+ */
+type ChangeSubscriber = {
+  id: string;
+  userId: string;
+  orgIds: Set<string>;
+  loading: Map<string, "added" | "removed"> | null;
+  /**
+   * The frames addressed to the user while `loading`, in order, each with its org's membership as
+   * the events seen so far tell it (`undefined`: the read decides). Sent once the read answered,
+   * so a write made meanwhile still meets its echo, and its `request_done` stays behind it.
+   */
+  held: { event: ChangeFeedEvent; orgId: string | null; member: boolean | undefined }[];
+  send: (event: ChangeFeedEvent) => void;
+};
+
+/** Send `event` to `sub` when it belongs to `orgId` (`null`: an event of the user's own); hold it while loading. */
+function deliver(sub: ChangeSubscriber, event: ChangeFeedEvent, orgId: string | null): void {
+  if (sub.loading) {
+    const seen = orgId === null ? undefined : sub.loading.get(orgId);
+    sub.held.push({ event, orgId, member: seen === undefined ? undefined : seen === "added" });
+    return;
+  }
+  if (orgId === null || sub.orgIds.has(orgId)) sub.send(event);
+}
+
+const changeSubscribers = new Map<string, ChangeSubscriber>();
 
 /**
  * Channel gate — the cheapest possible check, so it runs FIRST in every
@@ -304,6 +345,98 @@ function handleChatSessionUpdate(payload: string): void {
   }
 }
 
+/**
+ * `resource_change` as the `notify_resource_change` trigger emits it (`packages/db/src/notify.ts`):
+ * the client frame plus the routing the client never sees — the users it is addressed to (every
+ * registered table has an audience; `null` would mean every member of the org).
+ */
+const resourceChangeNotifySchema = resourceChangeEventSchema.omit({ orgId: true }).extend({
+  org_id: z.string(),
+  user_ids: z.array(z.string()).nullable(),
+});
+
+// `resource_change`: a statement wrote resources of `type` in `org_id`. Delivered to the change
+// feeds of the users it is addressed to (`user_ids`), or of every current member of that org when
+// it names none, and only while they are members. The frame carries the org id so the client can
+// tell which organization moved; no space or user id reaches it.
+function handleResourceChange(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = resourceChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("resource_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { org_id: orgId, user_ids: userIds, type, op, ids } = parsed.data;
+    const data = { type, orgId, op, ids };
+    for (const sub of changeSubscribers.values()) {
+      if (userIds !== null && !userIds.includes(sub.userId)) continue;
+      deliver(sub, { event: "resource_change", data }, orgId);
+    }
+  } catch (err) {
+    logger.error("Failed to parse resource_change payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** `request_done` as the request-done middleware emits it (`middleware/request-done.ts`). */
+const requestDoneNotifySchema = z.object({ request_id: z.string(), user_id: z.string() });
+
+// `request_done`: a mutating request of `user_id` answered. Delivered to that user's change feeds
+// alone. Sent after the request's writes committed, on the same LISTEN connection, so it reaches
+// a stream after every `resource_change` frame those writes caused.
+function handleRequestDone(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = requestDoneNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("request_done payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { request_id: requestId, user_id: userId } = parsed.data;
+    for (const sub of changeSubscribers.values()) {
+      if (sub.userId === userId) deliver(sub, { event: "request_done", data: { requestId } }, null);
+    }
+  } catch (err) {
+    logger.error("Failed to parse request_done payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** `membership_change` as the `notify_membership_change` trigger emits it. */
+const membershipChangeNotifySchema = z.object({
+  user_id: z.string(),
+  org_id: z.string(),
+  op: z.enum(["added", "removed"]),
+});
+
+// `membership_change`: a user gained or lost an org. Applied to every change feed of that user,
+// in commit order with the `resource_change` frames of later writes, so a frame following a
+// membership is judged against it. A feed still loading its memberships records the event, which
+// then wins over the read ({@link addLoadingChangeSubscriber}).
+export function handleMembershipChange(payload: string): void {
+  try {
+    const parsed = membershipChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("membership_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { user_id: userId, org_id: orgId, op } = parsed.data;
+    for (const sub of changeSubscribers.values()) {
+      if (sub.userId !== userId) continue;
+      if (op === "added") sub.orgIds.add(orgId);
+      else sub.orgIds.delete(orgId);
+      sub.loading?.set(orgId, op);
+    }
+  } catch (err) {
+    logger.error("Failed to parse membership_change payload", { error: getErrorMessage(err) });
+  }
+}
+
 /** Every PG channel the fan-out listens on, with the handler installed for it. */
 const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_update: handleRunUpdate,
@@ -311,6 +444,9 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_metric: handleRunMetric,
   connection_update: handleConnectionUpdate,
   chat_session_update: handleChatSessionUpdate,
+  resource_change: handleResourceChange,
+  membership_change: handleMembershipChange,
+  request_done: handleRequestDone,
 };
 
 /** One installation: the in-flight (or settled) init, and the channels `listen` resolved for. */
@@ -357,8 +493,53 @@ export function addSubscriber(sub: Subscriber): void {
   subscribers.set(sub.id, sub);
 }
 
+/** Register a change feed whose memberships are already known. */
+export function addChangeSubscriber(sub: {
+  id: string;
+  userId: string;
+  orgIds: Iterable<string>;
+  send: (event: ChangeFeedEvent) => void;
+}): void {
+  changeSubscribers.set(sub.id, { ...sub, orgIds: new Set(sub.orgIds), loading: null, held: [] });
+}
+
+/**
+ * Register a change feed BEFORE reading its memberships, then read them: a membership event
+ * landing while the read runs is applied to the feed and recorded, and the read's result is
+ * merged with the events winning — `orgIds = loaded ∪ added − removed`. Registering after the
+ * read would lose an event committed between the two. The frames arriving meanwhile are held,
+ * then sent in order, each judged by the membership of its moment. A failed read unregisters the
+ * feed.
+ */
+export async function addLoadingChangeSubscriber(
+  sub: { id: string; userId: string; send: (event: ChangeFeedEvent) => void },
+  loadOrgIds: () => Promise<Iterable<string>>,
+): Promise<void> {
+  const loading = new Map<string, "added" | "removed">();
+  const registered: ChangeSubscriber = { ...sub, orgIds: new Set(), loading, held: [] };
+  changeSubscribers.set(sub.id, registered);
+  let loaded: Set<string>;
+  try {
+    loaded = new Set(await loadOrgIds());
+  } catch (err) {
+    changeSubscribers.delete(sub.id);
+    throw err;
+  }
+  for (const orgId of loaded) {
+    if (loading.get(orgId) !== "removed") registered.orgIds.add(orgId);
+  }
+  registered.loading = null;
+  const held = registered.held;
+  registered.held = [];
+  for (const { event, orgId, member } of held) {
+    if (orgId === null || (member ?? loaded.has(orgId))) registered.send(event);
+  }
+}
+
+/** Unregister a subscriber of either kind (their ids never collide: each is a fresh UUID). */
 export function removeSubscriber(id: string): void {
   subscribers.delete(id);
+  changeSubscribers.delete(id);
 }
 
 /**
@@ -370,5 +551,5 @@ export function removeSubscriber(id: string): void {
  * the whole test process shares this map.
  */
 export function activeSubscriberCount(): number {
-  return subscribers.size;
+  return subscribers.size + changeSubscribers.size;
 }

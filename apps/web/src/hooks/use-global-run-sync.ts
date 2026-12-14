@@ -8,13 +8,16 @@ import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
 import { isSpaceId } from "../lib/addresses";
 import { isSpaceEnterable } from "../lib/space-lists";
-import { invalidateIntegrationQueries } from "./use-integrations";
-import { invalidateNotificationQueries } from "./use-notifications";
 import { parseSseFrames } from "@appstrate/core/sse";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import {
+  isRetryableStreamStatus,
+  reconnectUntilRefused,
+  streamBackoff,
+} from "../lib/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
@@ -34,16 +37,6 @@ import {
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
 import { useAllSpaces, useChatPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
-
-/**
- * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
- * so these move only on a live frame or the reconnect reconciliation; the server filters by actor.
- * A connection also settles the notices that asked for it (a reconnection, a connection request).
- */
-function handleConnectionUpdate(qc: QueryClient) {
-  void invalidateIntegrationQueries(qc);
-  invalidateNotificationQueries(qc);
-}
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
@@ -212,12 +205,10 @@ export function trackStreamGaps(
         return;
       }
       handleChatSessionUpdate(qc, undefined, KEEP_IN_FLIGHT);
-      invalidateNotificationQueries(qc, KEEP_IN_FLIGHT);
       // A stream dropped in a loop would otherwise sweep the run caches at ~1 Hz.
       if (now - lastRunReconcileAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastRunReconcileAt = now;
         reconcileRunQueries(qc, orgId);
-        handleConnectionUpdate(qc);
       }
     },
   };
@@ -264,8 +255,6 @@ function handleSSEMessage(
   }
 
   if (TERMINAL_RUN_STATUSES.has(status)) {
-    // A run that needs attention lands in the bell.
-    invalidateNotificationQueries(qc);
     qc.invalidateQueries({ queryKey: runKeys.all });
     // A terminal run has finished writing its output files and memory (pinned slots, notes).
     void invalidatePaths(qc, ["/api/files", "/api/orgs/{orgId}/files"]);
@@ -274,31 +263,14 @@ function handleSSEMessage(
   }
 }
 
-/** The channels the caller can receive, never the `run_log` firehose. An effect dep: a new set reopens the stream. Exported for its test. */
+/**
+ * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
 export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
   return [
     ...(caller.readsRuns ? ["run_update"] : []),
-    "connection_update",
     ...(caller.readsChat ? ["chat_session_update"] : []),
   ].join(",");
-}
-
-/** A 4xx other than 429 answers the request itself: the effect reopens when its inputs change, not on a timer. Exported for its test. */
-export function isRetryableStreamStatus(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
-/** Reconnect until aborted or refused; a throw is retried like an ended stream. Exported for its test. */
-export async function reconnectUntilRefused(
-  connect: () => Promise<"refused" | "ended">,
-  signal: AbortSignal,
-  backoff: () => Promise<void>,
-): Promise<void> {
-  while (!signal.aborted) {
-    const outcome = await connect().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused") return;
-    await backoff();
-  }
 }
 
 interface SyncSpace {
@@ -367,29 +339,12 @@ function useRunStream(spaceId: string | null, channels: string | null) {
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
 
-    // Bounded exponential backoff.
-    const BASE_DELAY_MS = 1000;
-    const MAX_DELAY_MS = 30_000;
-    let attempt = 0;
+    const backoff = streamBackoff(controller.signal);
     const reconciler = trackStreamGaps(
       () => qcRef.current,
       orgId,
       JSON.stringify([orgId, spaceId, viewAs]),
     );
-
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          // Drop the abort listener so it doesn't leak for the controller's lifetime.
-          controller.signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        controller.signal.addEventListener("abort", onAbort, { once: true });
-      });
 
     // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
     const connectOnce = async () => {
@@ -426,14 +381,12 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 
         if (!firstFrameSeen && frames.length > 0) {
           firstFrameSeen = true;
-          attempt = 0;
+          backoff.reset();
         }
 
         for (const { event, data } of frames) {
           if (event === "run_update" && data) {
             handleSSEMessage(qcRef.current, broad, orgId, spaceId, data);
-          } else if (event === "connection_update" && data) {
-            handleConnectionUpdate(qcRef.current);
           } else if (event === "chat_session_update" && data) {
             handleChatSessionUpdate(qcRef.current, data);
           }
@@ -444,11 +397,7 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 
     void reconnectUntilRefused(connectOnce, controller.signal, () => {
       reconciler.missed();
-      // Jitter de-synchronizes reconnect stampedes after a redeploy.
-      const delay =
-        Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS) * (0.5 + Math.random() * 0.5);
-      attempt++;
-      return sleep(delay);
+      return backoff.wait();
     });
 
     return () => {

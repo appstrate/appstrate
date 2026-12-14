@@ -21,6 +21,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../../helpers/db.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createNotifyTriggers } from "@appstrate/db/notify";
+import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import { listenClient } from "@appstrate/db/client";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { integrationConnections, runLogs, runs } from "@appstrate/db/schema";
@@ -55,18 +56,7 @@ describe("NOTIFY triggers (regression)", () => {
   // sensitive (Bun's per-file ordering is not strict alphabetical) which is
   // why CI flaked while local runs sometimes passed.
   afterAll(async () => {
-    // The runs trigger is split in two — INSERT (unconditional) and UPDATE
-    // (guarded by a WHEN clause). `createNotifyTriggers` already dropped the
-    // pre-split `runs_notify_trigger` name when it installed these.
-    await db.execute(sql`DROP TRIGGER IF EXISTS runs_notify_insert_trigger ON runs`);
-    await db.execute(sql`DROP TRIGGER IF EXISTS runs_notify_update_trigger ON runs`);
-    await db.execute(sql`DROP TRIGGER IF EXISTS run_logs_notify_trigger ON run_logs`);
-    // Connection trigger drives the connectors-page live badge; drop it too
-    // so it does not leak into other suites that fire integration_connections
-    // writes and would receive extra NOTIFY events.
-    await db.execute(
-      sql`DROP TRIGGER IF EXISTS integration_connections_notify_trigger ON integration_connections`,
-    );
+    await dropNotifyTriggers();
   });
 
   beforeEach(async () => {
