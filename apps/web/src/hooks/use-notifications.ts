@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQueryClient,
-  type InvalidateOptions,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
@@ -16,11 +11,11 @@ import { markAllReadIn } from "../lib/mark-all-read";
  * The notification feed — the dashboard bell: a failed run, a share. A run's
  * read state rides with the runs (`use-run-reads.ts`).
  *
- * A finished run of the working space re-reads the feed from the realtime
- * stream (`use-global-run-sync`, on every terminal frame and every reconnect);
- * nothing announces a share, so the poll is what brings one in. `spanning`
- * (« Tous les espaces ») reads every space the caller holds a role in from the
- * org routes, at the same pace: a notification comes of a run or a share only.
+ * Every write of a notification row, whoever makes it (a finished run, a share,
+ * a read), is announced on the change feed (`lib/change-feed.ts`), which
+ * re-reads the feed and its count; the poll is the backstop for a feed that is
+ * down. `spanning` (« Tous les espaces ») reads every space the caller holds a
+ * role in from the org routes, at the same pace.
  */
 const NOTIFICATION_POLL_INTERVAL_MS = 300_000;
 
@@ -98,21 +93,6 @@ export function useNotifications(
   });
 }
 
-/** The feed and its badge, of one space and across spaces. */
-export function invalidateNotificationQueries(
-  qc: ReturnType<typeof useQueryClient>,
-  options?: InvalidateOptions,
-) {
-  for (const path of [
-    "/api/notifications",
-    "/api/notifications/unread-count",
-    "/api/orgs/{orgId}/notifications",
-    "/api/orgs/{orgId}/notifications/unread-count",
-  ]) {
-    qc.invalidateQueries({ queryKey: ["get", path] }, options);
-  }
-}
-
 /** Under « Tous les espaces » read through the organization, which finds its space. */
 export function useNotification(id: string | undefined) {
   const scope = useOrgScope();
@@ -135,19 +115,15 @@ export function useNotification(id: string | undefined) {
 }
 
 export function useMarkRead() {
-  const qc = useQueryClient();
   return $api.useMutation("put", "/api/notifications/{id}/read", {
     meta: { errorHandledByCaller: true },
-    onSuccess: () => invalidateNotificationQueries(qc),
   });
 }
 
-/** « Tout marquer comme lu »: the working space's feed (`null`), or each listed space's (`markAllReadIn`); the feed is refreshed either way. */
+/** « Tout marquer comme lu »: the working space's feed (`null`), or each listed space's (`markAllReadIn`). */
 export function useMarkAllRead() {
-  const qc = useQueryClient();
   return useMutation({
     mutationFn: (spaceIds: readonly string[] | null) =>
       markAllReadIn(spaceIds, (init) => client.PUT("/api/notifications/read-all", init)),
-    onSettled: () => invalidateNotificationQueries(qc),
   });
 }

@@ -4,8 +4,8 @@
  * What the global realtime stream asks for, and when it gives up (#1556).
  *
  * A caller without a run read used to ask for `run_update` regardless, get a
- * 403 for the whole stream, and retry it forever — losing its chat and
- * connection updates along the way.
+ * 403 for the whole stream, and retry it forever — losing its chat updates
+ * along the way.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -21,21 +21,18 @@ import {
 describe("globalStreamChannels", () => {
   it("asks for every channel the hook dispatches on when the caller reads runs and chat", () => {
     expect(globalStreamChannels({ readsRuns: true, readsChat: true })).toBe(
-      "run_update,connection_update,chat_session_update",
+      "run_update,chat_session_update",
     );
   });
 
   it("leaves run_update out for a caller without a run read", () => {
-    expect(globalStreamChannels({ readsRuns: false, readsChat: true })).toBe(
-      "connection_update,chat_session_update",
-    );
+    expect(globalStreamChannels({ readsRuns: false, readsChat: true })).toBe("chat_session_update");
   });
 
   it("leaves chat_session_update out for a caller who cannot open chat", () => {
-    expect(globalStreamChannels({ readsRuns: true, readsChat: false })).toBe(
-      "run_update,connection_update",
-    );
-    expect(globalStreamChannels({ readsRuns: false, readsChat: false })).toBe("connection_update");
+    expect(globalStreamChannels({ readsRuns: true, readsChat: false })).toBe("run_update");
+    // Nothing to stream: connections reach the cache through the change feed.
+    expect(globalStreamChannels({ readsRuns: false, readsChat: false })).toBe("");
   });
 
   it("never asks for the run_log firehose", () => {

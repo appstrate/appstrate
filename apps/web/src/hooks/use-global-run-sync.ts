@@ -8,8 +8,6 @@ import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
 import { isSpaceId } from "../lib/addresses";
 import { isSpaceEnterable } from "../lib/space-lists";
-import { invalidateIntegrationQueries } from "./use-integrations";
-import { invalidateNotificationQueries } from "./use-notifications";
 import { parseSseFrames } from "@appstrate/core/sse";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
@@ -34,16 +32,6 @@ import {
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
 import { useAllSpaces, useChatPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
-
-/**
- * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
- * so these move only on a live frame or the reconnect reconciliation; the server filters by actor.
- * A connection also settles the notices that asked for it (a reconnection, a connection request).
- */
-function handleConnectionUpdate(qc: QueryClient) {
-  void invalidateIntegrationQueries(qc);
-  invalidateNotificationQueries(qc);
-}
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
@@ -212,12 +200,10 @@ export function trackStreamGaps(
         return;
       }
       handleChatSessionUpdate(qc, undefined, KEEP_IN_FLIGHT);
-      invalidateNotificationQueries(qc, KEEP_IN_FLIGHT);
       // A stream dropped in a loop would otherwise sweep the run caches at ~1 Hz.
       if (now - lastRunReconcileAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastRunReconcileAt = now;
         reconcileRunQueries(qc, orgId);
-        handleConnectionUpdate(qc);
       }
     },
   };
@@ -264,8 +250,6 @@ function handleSSEMessage(
   }
 
   if (TERMINAL_RUN_STATUSES.has(status)) {
-    // A run that needs attention lands in the bell.
-    invalidateNotificationQueries(qc);
     qc.invalidateQueries({ queryKey: runKeys.all });
     // A terminal run has finished writing its output files and memory (pinned slots, notes).
     void invalidatePaths(qc, ["/api/files", "/api/orgs/{orgId}/files"]);
@@ -274,11 +258,12 @@ function handleSSEMessage(
   }
 }
 
-/** The channels the caller can receive, never the `run_log` firehose. An effect dep: a new set reopens the stream. Exported for its test. */
+/**
+ * The channels the caller can receive, never the `run_log` firehose; connections reach the cache
+ * through the change feed (`use-change-feed.ts`). An effect dep: a new set reopens the stream. Exported for its test. */
 export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: boolean }): string {
   return [
     ...(caller.readsRuns ? ["run_update"] : []),
-    "connection_update",
     ...(caller.readsChat ? ["chat_session_update"] : []),
   ].join(",");
 }
@@ -432,8 +417,6 @@ function useRunStream(spaceId: string | null, channels: string | null) {
         for (const { event, data } of frames) {
           if (event === "run_update" && data) {
             handleSSEMessage(qcRef.current, broad, orgId, spaceId, data);
-          } else if (event === "connection_update" && data) {
-            handleConnectionUpdate(qcRef.current);
           } else if (event === "chat_session_update" && data) {
             handleChatSessionUpdate(qcRef.current, data);
           }

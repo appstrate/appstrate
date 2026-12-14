@@ -6,11 +6,16 @@ import { streamSSE } from "hono/streaming";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
-import { addSubscriber, removeSubscriber, REALTIME_CHANNELS } from "../services/realtime.ts";
+import {
+  addChangeSubscriber,
+  addSubscriber,
+  removeSubscriber,
+  REALTIME_CHANNELS,
+} from "../services/realtime.ts";
 import type { RealtimeEvent, RealtimeChannel } from "../services/realtime.ts";
 import { ApiError, forbidden, notFound, unauthorized } from "../lib/errors.ts";
 import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
-import { getOrgMember } from "../services/organizations.ts";
+import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
 import { ceilingAllows, effectivePermissions, toScopeCeiling } from "../lib/permissions.ts";
 import {
   resolveSpaceRole,
@@ -41,6 +46,7 @@ import {
   VIEW_AS_QUERY,
 } from "@appstrate/core/permissions";
 import { logger } from "../lib/logger.ts";
+import { isInternalDispatch } from "../lib/internal-dispatch.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
 
@@ -317,6 +323,45 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
   };
 }
 
+/**
+ * The change feed answers to the dashboard's cookie session alone (platform realm). An API key
+ * (`?token=` or a bearer) is refused with 401 rather than read: the feed follows a person across
+ * the orgs they belong to, which no org-bound credential stands for. It resolves no org and no
+ * space, so a role preview — which narrows a role in an org — has nothing to apply to and is
+ * refused like on any credential that cannot carry it.
+ */
+async function validateChangeFeedAuth(c: Context<AppEnv>): Promise<string> {
+  if (
+    c.req.query("token") !== undefined ||
+    c.req.header("Authorization") !== undefined ||
+    // The MCP endpoint re-enters the platform with the caller's cookie: not the person's browser.
+    isInternalDispatch(c.req.raw.headers)
+  ) {
+    throw unauthorized("The change feed accepts the dashboard session cookie only");
+  }
+  const viewAsParam =
+    c.req.header(VIEW_AS_HEADER) !== undefined
+      ? VIEW_AS_HEADER
+      : c.req.query(VIEW_AS_QUERY) !== undefined
+        ? VIEW_AS_QUERY
+        : null;
+  if (viewAsParam !== null) {
+    throw new ApiError({
+      status: 400,
+      code: "view_as_unsupported",
+      title: "View-As Not Supported",
+      detail: "The change feed resolves no organization, so it takes no role preview.",
+      param: viewAsParam,
+    });
+  }
+  const session = await getSessionForwardingCookies(c);
+  if (!session?.user) throw unauthorized("Invalid or missing session");
+  if ((await sessionRealmOf(session)) !== "platform") {
+    throw unauthorized("Invalid or missing session");
+  }
+  return session.user.id;
+}
+
 /** The single-run and per-agent streams carry runs alone: no run read, no stream. */
 function requireRunRead(validated: SSEAuthResult): void {
   if (!canReadRuns((p) => validated.permissions.has(p))) {
@@ -336,39 +381,55 @@ function realtimeCaller(c: Context<AppEnv>, validated: SSEAuthResult): RealtimeC
   };
 }
 
-/** Open an SSE stream with a subscriber filter, verbose toggle, and ping keep-alive. */
+/** The subscriber filter of a space-scoped stream (`/runs`, `/runs/:id`, `/agents/:packageId/runs`). */
+interface SpaceStreamFilter {
+  runId?: string;
+  packageId?: string;
+  orgId: string;
+  spaceId: string;
+  isAdmin: boolean;
+  /** Caller's `runs:read-all` grant — see {@link SSEAuthResult.canReadEveryRun}. */
+  readAll: boolean;
+  /**
+   * Actor identity carried into the subscriber so the
+   * `connection_update` channel (and any future per-actor channel) can
+   * fan out only the rows the caller owns. Set from the SSE auth
+   * result — either `userId` (dashboard session or API key) or
+   * `endUserId` (impersonation), never both.
+   *
+   * NOTE: these SSE routes do not support `Appstrate-User` impersonation
+   * today — `validateSSEAuth` only ever resolves `userId` (the cookie
+   * user or the API-key owner). The `endUserId` branch in the
+   * `connection_update` filter (services/realtime.ts) is therefore
+   * forward-looking: the channel is effectively dashboard-member-only,
+   * and an end-user's connection rows (user_id NULL) reach no subscriber.
+   */
+  userId?: string;
+  endUserId?: string;
+  channels?: ReadonlySet<RealtimeChannel>;
+}
+
+/**
+ * What a stream subscribes to: a space-scoped filter, or the change feed of one user across the
+ * orgs they belong to (`/changes`, services/realtime.ts `ChangeSubscriber`).
+ */
+type StreamSubscription =
+  | { kind: "space"; filter: SpaceStreamFilter }
+  | { kind: "changes"; userId: string; orgIds: ReadonlySet<string> };
+
+/** Open an SSE stream for a subscription, with verbose toggle and ping keep-alive. */
 function openRealtimeStream(
   c: Context<AppEnv>,
   subId: string,
-  filter: {
-    runId?: string;
-    packageId?: string;
-    orgId: string;
-    spaceId: string;
-    isAdmin: boolean;
-    /** Caller's `runs:read-all` grant — see {@link SSEAuthResult.canReadEveryRun}. */
-    readAll: boolean;
-    /**
-     * Actor identity carried into the subscriber so the
-     * `connection_update` channel (and any future per-actor channel) can
-     * fan out only the rows the caller owns. Set from the SSE auth
-     * result — either `userId` (dashboard session or API key) or
-     * `endUserId` (impersonation), never both.
-     *
-     * NOTE: these SSE routes do not support `Appstrate-User` impersonation
-     * today — `validateSSEAuth` only ever resolves `userId` (the cookie
-     * user or the API-key owner). The `endUserId` branch in the
-     * `connection_update` filter (services/realtime.ts) is therefore
-     * forward-looking: the channel is effectively dashboard-member-only,
-     * and an end-user's connection rows (user_id NULL) reach no subscriber.
-     */
-    userId?: string;
-    endUserId?: string;
-    channels?: ReadonlySet<RealtimeChannel>;
-  },
+  subscription: StreamSubscription,
   verbose: boolean,
   onSubscribe?: (send: (evt: RealtimeEvent) => void) => void | Promise<void>,
 ) {
+  // Logged with every stream incident below.
+  const logContext =
+    subscription.kind === "space"
+      ? { runId: subscription.filter.runId, packageId: subscription.filter.packageId }
+      : { stream: "changes" };
   // Tell a reverse proxy not to buffer this response. nginx buffers by default
   // (`proxy_buffering on`), which holds an SSE stream until a buffer fills or
   // the response ends — turning a live feed into a batch delivered at the end.
@@ -412,8 +473,7 @@ function openRealtimeStream(
         logger.warn("SSE subscriber dropped — outbound queue overflowed", {
           subId,
           cap: MAX_PENDING_EVENTS,
-          runId: filter.runId,
-          packageId: filter.packageId,
+          ...logContext,
         });
         wake?.();
         return;
@@ -423,7 +483,16 @@ function openRealtimeStream(
       wake?.();
     };
 
-    addSubscriber({ id: subId, filter, send });
+    if (subscription.kind === "space") {
+      addSubscriber({ id: subId, filter: subscription.filter, send });
+    } else {
+      addChangeSubscriber({
+        id: subId,
+        userId: subscription.userId,
+        orgIds: subscription.orgIds,
+        send,
+      });
+    }
     stream.onAbort(() => {
       removeSubscriber(subId);
       wake?.();
@@ -464,7 +533,7 @@ function openRealtimeStream(
     if (lastEventIdHeader !== undefined) {
       logger.debug(
         "SSE reconnect with Last-Event-ID — replay not implemented; resuming on live tail",
-        { subId, lastEventIdHeader, runId: filter.runId, packageId: filter.packageId },
+        { subId, lastEventIdHeader, ...logContext },
       );
     }
     let nextEventId = 0;
@@ -656,13 +725,16 @@ export function createRealtimeRouter() {
       c,
       subId,
       {
-        runId,
-        orgId: validated.orgId,
-        spaceId: validated.spaceId,
-        isAdmin: validated.canReadDebugLogs,
-        readAll: validated.canReadEveryRun,
-        userId: validated.userId,
-        channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
+        kind: "space",
+        filter: {
+          runId,
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
+        },
       },
       verbose,
       (send) =>
@@ -684,16 +756,19 @@ export function createRealtimeRouter() {
       c,
       subId,
       {
-        packageId,
-        orgId: validated.orgId,
-        spaceId: validated.spaceId,
-        isAdmin: validated.canReadDebugLogs,
-        readAll: validated.canReadEveryRun,
-        userId: validated.userId,
-        channels: subscribedChannels(
-          realtimeCaller(c, validated),
-          parseChannels(c.req.query("channels")),
-        ),
+        kind: "space",
+        filter: {
+          packageId,
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels: subscribedChannels(
+            realtimeCaller(c, validated),
+            parseChannels(c.req.query("channels")),
+          ),
+        },
       },
       verbose,
     );
@@ -719,14 +794,30 @@ export function createRealtimeRouter() {
       c,
       subId,
       {
-        orgId: validated.orgId,
-        spaceId: validated.spaceId,
-        isAdmin: validated.canReadDebugLogs,
-        readAll: validated.canReadEveryRun,
-        userId: validated.userId,
-        channels,
+        kind: "space",
+        filter: {
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels,
+        },
       },
       verbose,
+    );
+  });
+
+  // GET /api/realtime/changes — the caller's change feed: `resource_change` hints for the orgs
+  // they belong to, and `request_done` after each of their own mutating requests.
+  router.get("/changes", async (c) => {
+    const userId = await validateChangeFeedAuth(c);
+    const orgIds = new Set((await getUserOrganizations(userId)).map((org) => org.id));
+    return openRealtimeStream(
+      c,
+      `changes-${crypto.randomUUID()}`,
+      { kind: "changes", userId, orgIds },
+      false,
     );
   });
 

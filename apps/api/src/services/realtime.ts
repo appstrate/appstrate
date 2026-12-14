@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { z } from "zod";
 import { listenClient, type ListenClient } from "@appstrate/db/client";
 import { logger } from "../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -9,6 +10,7 @@ import {
   runMetricEventSchema,
   connectionUpdateEventSchema,
   chatSessionUpdateEventSchema,
+  resourceChangeEventSchema,
   type RealtimeEvent,
 } from "@appstrate/shared-types";
 
@@ -16,8 +18,15 @@ export type { RealtimeEvent };
 
 type ConnectionUpdate = Extract<RealtimeEvent, { event: "connection_update" }>["data"];
 
-/** Every channel name the fan-out can emit (`ping` is transport-level, not a channel). */
-export type RealtimeChannel = RealtimeEvent["event"];
+/**
+ * The frames of the user-level change feed (`GET /api/realtime/changes`). They reach
+ * {@link ChangeSubscriber}s alone: no space-scoped stream can declare them, so the channel
+ * requirements of `realtime-access.ts` never have to refuse them.
+ */
+export type ChangeFeedEvent = Extract<RealtimeEvent, { event: "resource_change" | "request_done" }>;
+
+/** Every channel a space-scoped stream can carry (`ping` is transport-level, not a channel). */
+export type RealtimeChannel = Exclude<RealtimeEvent, ChangeFeedEvent>["event"];
 
 export const REALTIME_CHANNELS: readonly RealtimeChannel[] = [
   "run_update",
@@ -64,10 +73,24 @@ type Subscriber = {
      */
     readAll: boolean;
   };
-  send: (event: RealtimeEvent) => void;
+  send: (event: Exclude<RealtimeEvent, ChangeFeedEvent>) => void;
 };
 
 const subscribers = new Map<string, Subscriber>();
+
+/**
+ * A change-feed stream: one dashboard user, across every org they belong to. `orgIds` is the
+ * user's memberships when the stream opened — a membership gained later shows on the next
+ * connection, one lost stops nothing before it (a frame names resources, never their content).
+ */
+type ChangeSubscriber = {
+  id: string;
+  userId: string;
+  orgIds: ReadonlySet<string>;
+  send: (event: ChangeFeedEvent) => void;
+};
+
+const changeSubscribers = new Map<string, ChangeSubscriber>();
 
 /**
  * Channel gate — the cheapest possible check, so it runs FIRST in every
@@ -304,6 +327,67 @@ function handleChatSessionUpdate(payload: string): void {
   }
 }
 
+/**
+ * `resource_change` as the `notify_resource_change` trigger emits it (`packages/db/src/notify.ts`):
+ * the client frame plus the routing the client never sees — the row's org and, for a table with
+ * an audience, the users it is addressed to.
+ */
+const resourceChangeNotifySchema = resourceChangeEventSchema.extend({
+  org_id: z.string(),
+  user_ids: z.array(z.string()).nullable(),
+});
+
+// `resource_change`: a statement wrote resources of `type` in `org_id`. Delivered to the change
+// feed of every member of that org — membership as captured when the stream opened — and, when
+// the table names an audience (`user_ids`), to those users alone. The frame leaves without its
+// routing: no org, space or user id reaches the client.
+function handleResourceChange(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = resourceChangeNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("resource_change payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { org_id: orgId, user_ids: userIds, type, op, ids } = parsed.data;
+    const data = { type, op, ids };
+    for (const sub of changeSubscribers.values()) {
+      if (!sub.orgIds.has(orgId)) continue;
+      if (userIds !== null && !userIds.includes(sub.userId)) continue;
+      sub.send({ event: "resource_change", data });
+    }
+  } catch (err) {
+    logger.error("Failed to parse resource_change payload", { error: getErrorMessage(err) });
+  }
+}
+
+/** `request_done` as the request-done middleware emits it (`middleware/request-done.ts`). */
+const requestDoneNotifySchema = z.object({ request_id: z.string(), user_id: z.string() });
+
+// `request_done`: a mutating request of `user_id` answered. Delivered to that user's change feeds
+// alone. Sent after the request's writes committed, on the same LISTEN connection, so it reaches
+// a stream after every `resource_change` frame those writes caused.
+function handleRequestDone(payload: string): void {
+  try {
+    if (changeSubscribers.size === 0) return;
+    const parsed = requestDoneNotifySchema.safeParse(JSON.parse(payload));
+    if (!parsed.success) {
+      logger.error("request_done payload failed schema validation", {
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const { request_id: requestId, user_id: userId } = parsed.data;
+    for (const sub of changeSubscribers.values()) {
+      if (sub.userId === userId) sub.send({ event: "request_done", data: { requestId } });
+    }
+  } catch (err) {
+    logger.error("Failed to parse request_done payload", { error: getErrorMessage(err) });
+  }
+}
+
 /** Every PG channel the fan-out listens on, with the handler installed for it. */
 const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_update: handleRunUpdate,
@@ -311,6 +395,8 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   run_metric: handleRunMetric,
   connection_update: handleConnectionUpdate,
   chat_session_update: handleChatSessionUpdate,
+  resource_change: handleResourceChange,
+  request_done: handleRequestDone,
 };
 
 /** One installation: the in-flight (or settled) init, and the channels `listen` resolved for. */
@@ -357,8 +443,14 @@ export function addSubscriber(sub: Subscriber): void {
   subscribers.set(sub.id, sub);
 }
 
+export function addChangeSubscriber(sub: ChangeSubscriber): void {
+  changeSubscribers.set(sub.id, sub);
+}
+
+/** Unregister a subscriber of either kind (their ids never collide: each is a fresh UUID). */
 export function removeSubscriber(id: string): void {
   subscribers.delete(id);
+  changeSubscribers.delete(id);
 }
 
 /**
@@ -370,5 +462,5 @@ export function removeSubscriber(id: string): void {
  * the whole test process shares this map.
  */
 export function activeSubscriberCount(): number {
-  return subscribers.size;
+  return subscribers.size + changeSubscribers.size;
 }

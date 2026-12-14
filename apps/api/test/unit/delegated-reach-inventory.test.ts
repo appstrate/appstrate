@@ -361,6 +361,11 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
     reason: "validateSSEAuth: ceilinged canReadRuns",
   },
   streamAllRuns: { category: "handler-guarded", reason: "validateSSEAuth: ceilinged canReadRuns" },
+  streamChanges: {
+    category: "handler-guarded",
+    reason:
+      "validateChangeFeedAuth: dashboard session cookie only, every bearer and ?token= is a 401",
+  },
   streamRun: {
     category: "handler-guarded",
     reason: "validateSSEAuth: ceilinged canReadRuns + run ownership or read-all",

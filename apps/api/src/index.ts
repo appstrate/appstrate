@@ -74,6 +74,7 @@ import { markFallback } from "./lib/route-requirements.ts";
 import { getPlatformOperations, registerPlatformApp } from "./lib/platform-app.ts";
 import { apiVersion } from "./middleware/api-version.ts";
 import { idempotencyGuard } from "./middleware/idempotency-guard.ts";
+import { requestDone } from "./middleware/request-done.ts";
 import { getCachedOrgApiVersion } from "./services/organizations.ts";
 import { getAppConfig, initAppConfig } from "./lib/app-config.ts";
 import { skipAuth } from "./lib/auth-paths.ts";
@@ -247,6 +248,11 @@ app.use("*", async (c, next) => {
 // auth/org/space failures still answer 401/403 first, and before every router
 // below so it covers all of `routes/` and the module routers.
 app.use("*", idempotencyGuard());
+
+// `request_done` on the caller's change feed once a session mutation answered — wraps every
+// router below, module routers and the `/api/orgs/:orgId/*` family included. Definition and
+// exclusions: `middleware/request-done.ts`.
+app.use("/api/*", requestDone());
 
 // Boot phase 1 — migrations, modules, auth, fail-fast config validation.
 // Everything the route table's shape depends on. Phase 2 is kicked off after

@@ -780,7 +780,13 @@ describe("realtime service (integration)", () => {
       }, state);
       // The two channels that resolved are NOT listened to again — a second
       // handler on the same channel would double every frame.
-      expect(seen).toEqual(["run_metric", "connection_update", "chat_session_update"]);
+      expect(seen).toEqual([
+        "run_metric",
+        "connection_update",
+        "chat_session_update",
+        "resource_change",
+        "request_done",
+      ]);
     });
 
     it("listens on each channel exactly once under concurrent callers", async () => {
@@ -799,6 +805,8 @@ describe("realtime service (integration)", () => {
         "run_metric",
         "connection_update",
         "chat_session_update",
+        "resource_change",
+        "request_done",
       ]);
     });
 

@@ -9,7 +9,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { $api, client, type components, type paths } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { useSpaceReadScope } from "./use-org-scope";
-import { invalidateNotificationQueries } from "./use-notifications";
 import { useCurrentSpaceId } from "./use-scope";
 import { scopeHeader } from "../lib/scoping-headers";
 
@@ -71,12 +70,11 @@ export function useReceivedConnectionRequests() {
   );
 }
 
-/** A cancellation or a refusal (`notices`) also removes the recipient's notice. */
-function useInvalidateRequests({ notices }: { notices: boolean }) {
+/** A cancellation or a refusal also removes the recipient's notice: the change feed re-reads the bell. */
+function useInvalidateRequests() {
   const qc = useQueryClient();
   return () => {
     void invalidatePaths(qc, [CONNECTION_REQUESTS_PATH, RECEIVED_CONNECTION_REQUESTS_PATH]);
-    if (notices) invalidateNotificationQueries(qc);
   };
 }
 
@@ -96,7 +94,7 @@ export function useCreateConnectionRequest() {
       });
       return data;
     },
-    onSuccess: useInvalidateRequests({ notices: false }),
+    onSuccess: useInvalidateRequests(),
   });
 }
 
@@ -110,7 +108,7 @@ export function useCancelConnectionRequest() {
         params: { ...params, header: scopeHeader({ spaceId }) },
       });
     },
-    onSuccess: useInvalidateRequests({ notices: true }),
+    onSuccess: useInvalidateRequests(),
   });
 }
 
@@ -123,6 +121,6 @@ export function useDeclineConnectionRequest() {
         params: { ...params, header: scopeHeader({ spaceId }) },
       });
     },
-    onSuccess: useInvalidateRequests({ notices: true }),
+    onSuccess: useInvalidateRequests(),
   });
 }
