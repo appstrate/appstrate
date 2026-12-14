@@ -93,6 +93,7 @@ describe("launch warnings, wired", () => {
     launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
+    await Bun.sleep(0);
     expect(warned).toHaveBeenCalledTimes(1);
     expect(warned.mock.calls[0]![0]).toBe(EXPECTED);
   });
@@ -107,6 +108,7 @@ describe("launch warnings, wired", () => {
     launcher.launch({}, "spc_a");
     await Bun.sleep(0);
     await Bun.sleep(0);
+    await Bun.sleep(0);
     expect(warned.mock.calls[0]![0]).toBe("Ce run s'exécute sans l'intégration @acme/gmail");
   });
 
@@ -114,6 +116,7 @@ describe("launch warnings, wired", () => {
     stubs.push(spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } }));
     const launcher = capture(() => useRunLauncher(AGENT), cachedClient());
     launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     expect(warned).not.toHaveBeenCalled();
@@ -176,7 +179,11 @@ describe("the Connecter action", () => {
   const CONNECTABLE = [{ field: "integrations.@acme/gmail", code: "not_connected", message: "x" }];
 
   /** The action a launch's toast carries for a viewer holding `permissions` in their space. */
-  async function actionFor(permissions: string[], showsStudio = true): Promise<unknown> {
+  async function actionFor(
+    permissions: string[],
+    showsStudio = true,
+    canAddConnection = true,
+  ): Promise<unknown> {
     const qc = cachedClient();
     qc.setQueryData(
       ["orgs"],
@@ -200,6 +207,21 @@ describe("the Connecter action", () => {
     );
     stubs.push(
       spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: CONNECTABLE } }),
+      // Readiness in the launch's space: whether the Connexions tab can add a connection there.
+      spyOn(client, "GET").mockImplementation(((path: string) =>
+        path === "/api/agents/{scope}/{name}/connection-readiness"
+          ? Promise.resolve({
+              response: new Response(null, { status: 200 }),
+              data: {
+                integrations: [
+                  {
+                    integration_package_id: "@acme/gmail",
+                    resolution: { can_add_connection: canAddConnection },
+                  },
+                ],
+              },
+            })
+          : Promise.reject(new Error("unstubbed"))) as never),
     );
     const captured: ReturnType<typeof useRunLauncher>[] = [];
     function Probe() {
@@ -209,6 +231,7 @@ describe("the Connecter action", () => {
     renderInSpace(<Probe />, { queryClient: qc, spanning: false, orgId: ORG_ID, spaceId: "spc_a" });
     const launcher = captured[0]!;
     launcher.launch({}, "spc_a");
+    await Bun.sleep(0);
     await Bun.sleep(0);
     await Bun.sleep(0);
     return (warned.mock.calls[0]![1] as { action?: unknown }).action;
@@ -221,6 +244,10 @@ describe("the Connecter action", () => {
     };
     expect(action.label).toBe(i18nModule.default.t("detail.integrationConnect", { ns: "agents" }));
     expect(typeof action.onClick).toBe("function");
+  });
+
+  it("is withheld when the launch's space lets the viewer add no connection", async () => {
+    expect(await actionFor(["agents:read", "integrations:read"], true, false)).toBeUndefined();
   });
 
   it("is withheld from a role without the Studio, where the agent's page is", async () => {
