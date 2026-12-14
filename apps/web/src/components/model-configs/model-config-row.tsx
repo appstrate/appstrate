@@ -52,7 +52,8 @@ import {
   type ModelConfigInfo,
 } from "../../lib/model-configs";
 import { PROVIDER_ICONS } from "../icons";
-import { InlineEditableLabel } from "../inline-editable-label";
+import { RenameModal } from "../rename-modal";
+import { RowName } from "../row-name";
 import { TableRowActions } from "../table-row-actions";
 import { TestResultSpan } from "../test-result-span";
 import { connectionActions, reconnectOptions, type ConnectionDeeds } from "./connection-actions";
@@ -135,7 +136,7 @@ export function ModelConfigRow({
   connectionDeeds: ConnectionDeeds;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [renaming, setRenaming] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const byMembers = config.provided_by === "members";
   const state = configState(config, connections.personal);
   const enabled = models.filter((m) => m.enabled || m.is_default);
@@ -168,14 +169,8 @@ export function ModelConfigRow({
         <ConfigLogo provider={provider} />
         <ItemContent className="min-w-0">
           <ItemTitle className="max-w-full min-w-0">
-            <InlineEditableLabel
-              value={config.label}
-              editable={can.writeModels}
-              editing={renaming}
-              onEditingChange={setRenaming}
-              onSave={onRename}
-            />
-            {byMembers && !renaming && (
+            <RowName value={config.label} />
+            {byMembers && (
               <Badge variant="secondary" className="shrink-0 gap-1">
                 <Users className="size-3" aria-hidden />
                 {t("modelConfigs.side.membersBadge")}
@@ -190,13 +185,12 @@ export function ModelConfigRow({
           <div className={MODEL_ROW_MENUS}>
             <TableRowActions
               menuLabel={t("modelConfigs.menu", { label: config.label })}
-              renaming={renaming}
               actions={[
                 {
                   id: "rename",
                   icon: Pencil,
                   label: t("btn.rename", { ns: "common" }),
-                  onSelect: () => setRenaming(true),
+                  onSelect: () => setRenameOpen(true),
                   hidden: !can.writeModels,
                 },
                 {
@@ -264,6 +258,13 @@ export function ModelConfigRow({
           </Section>
         </div>
       </CollapsibleContent>
+      <RenameModal
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title={t("rename.modelConfig")}
+        value={config.label}
+        onSave={onRename}
+      />
     </Collapsible>
   );
 }
@@ -375,7 +376,7 @@ function ConnectionLine({
   onTest: () => void;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const [renaming, setRenaming] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   // A member's connection is named by who holds it, and only they rename it.
   const owner = credential.owner_type === "user" ? credential.owner_name : null;
   const detail =
@@ -397,13 +398,7 @@ function ConnectionLine({
         {owner ? (
           <span className="block truncate text-sm font-medium">{owner}</span>
         ) : (
-          <InlineEditableLabel
-            value={credential.label}
-            editable={credential.allowed_actions.includes("edit")}
-            editing={renaming}
-            onEditingChange={setRenaming}
-            onSave={(label) => deeds.onRename(credential, label)}
-          />
+          <RowName value={credential.label} />
         )}
         <div className="text-muted-foreground truncate text-xs">
           {owner ? `${credential.label} · ${detail}` : detail}
@@ -434,15 +429,21 @@ function ConnectionLine({
       )}
       <TableRowActions
         menuLabel={t("modelConfigs.connections.menu", { label: credential.label })}
-        renaming={renaming}
         isPending={testing}
         actions={connectionActions(t, credential, {
           ...deeds,
-          onRename: owner ? undefined : () => setRenaming(true),
+          onRename: owner ? undefined : () => setRenameOpen(true),
           // The other side's leftover serves nothing: there is nothing to set aside.
           onSuspend: unused ? undefined : deeds.onSuspend,
           onTest,
         })}
+      />
+      <RenameModal
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title={t("rename.connection")}
+        value={credential.label}
+        onSave={(label) => deeds.onRename(credential, label)}
       />
     </li>
   );

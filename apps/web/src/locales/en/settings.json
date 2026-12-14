@@ -422,6 +422,8 @@
   "connections.kindIntegration": "Integration",
   "connections.originLabel": "Connected from",
   "connections.sharedSpacesLabel": "Shared with",
+  "rename.connection": "Rename connection",
+  "rename.modelConfig": "Rename configuration",
   "connections.labelPlaceholder": "e.g. Personal, Work...",
   "connections.reusedByLabel": "Reuse",
   "connections.reusedByCount_one": "{{count}} agent in its spaces declares the integration",

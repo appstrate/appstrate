@@ -17,7 +17,8 @@ import type { ReachAccess } from "../../lib/reach-axes";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
 import { ItemList } from "../../components/item-list";
 import { PackageIcon } from "../../components/package-icon";
-import { InlineEditableLabel } from "../../components/inline-editable-label";
+import { RenameModal } from "../../components/rename-modal";
+import { RowName } from "../../components/row-name";
 import { TableRowActions } from "../../components/table-row-actions";
 import {
   ConnectionRequestedScopesBadge,
@@ -60,7 +61,7 @@ function ConnectionRow({
   sharing: boolean;
 }) {
   const { t } = useTranslation(["settings", "common", "agents"]);
-  const [renaming, setRenaming] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const configures = connectionRowConfigures(conn, spaces);
   const lockKey = connectionLockHintKey(conn.locked_by, configures);
@@ -135,16 +136,7 @@ function ConnectionRow({
       <div className="flex flex-1 flex-col gap-2">
         {/* Header: label (editable for integration) + status */}
         <div className="flex flex-wrap items-center gap-2">
-          <InlineEditableLabel
-            value={conn.label}
-            editable={canRename}
-            editing={renaming}
-            onEditingChange={setRenaming}
-            placeholder={t("connections.labelPlaceholder")}
-            onSave={async (label) => {
-              await onRename(label);
-            }}
-          />
+          <RowName value={conn.label} />
           <ConnectionStatusBadge needsReconnection={conn.needs_reconnection} />
           <ConnectionScopeBadge scope={conn.scope} />
           <ConnectionRequestedScopesBadge scopes={conn.requested_scopes} />
@@ -189,13 +181,12 @@ function ConnectionRow({
       <TableRowActions
         menuLabel={t("providers.moreActions", { name: conn.label })}
         isPending={reconnecting}
-        renaming={renaming}
         actions={[
           {
             id: "rename",
             label: t("btn.rename", { ns: "common" }),
             icon: Pencil,
-            onSelect: () => setRenaming(true),
+            onSelect: () => setRenameOpen(true),
             hidden: !canRename,
           },
           {
@@ -241,6 +232,16 @@ function ConnectionRow({
           </DropdownMenuLabel>
         )}
       </TableRowActions>
+      <RenameModal
+        open={renameOpen}
+        onClose={() => setRenameOpen(false)}
+        title={t("rename.connection")}
+        value={conn.label}
+        placeholder={t("connections.labelPlaceholder")}
+        onSave={async (label) => {
+          await onRename(label);
+        }}
+      />
       <ConnectionDeleteConfirm
         connectionId={conn.connection_id}
         name={conn.label}

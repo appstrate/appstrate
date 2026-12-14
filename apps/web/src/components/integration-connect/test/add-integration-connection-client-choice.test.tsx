@@ -154,8 +154,6 @@ function reconnectReadsList(permissions: string[]): boolean {
       clientChoosable
       isOwn
       isAdmin={permissions.includes("integrations:configure")}
-      renaming={false}
-      onRename={() => {}}
     />,
     { spanning: false, queryClient },
   );
@@ -216,8 +214,6 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
         clientChoosable
         isOwn
         isAdmin
-        renaming={false}
-        onRename={() => {}}
       />,
     );
     return null;

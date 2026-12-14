@@ -422,6 +422,8 @@
   "connections.kindIntegration": "Intégration",
   "connections.originLabel": "Connectée depuis",
   "connections.sharedSpacesLabel": "Partagée avec",
+  "rename.connection": "Renommer la connexion",
+  "rename.modelConfig": "Renommer la configuration",
   "connections.labelPlaceholder": "Ex : Perso, Boulot...",
   "connections.reusedByLabel": "Réutilisation",
   "connections.reusedByCount_one": "{{count}} agent de ses espaces déclare l'intégration",

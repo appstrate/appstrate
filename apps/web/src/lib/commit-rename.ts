@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Commits an inline rename. `unchanged` (a blank or identical trimmed draft) saves
- * nothing; `failed` tells the field to stay open on its draft, the caller owning the message.
+ * Commits a rename (`RenameModal`). `unchanged` (a blank or identical trimmed draft) saves
+ * nothing; `failed` tells the modal to stay open on its draft, the caller owning the message.
  */
 export async function commitRename(
   draft: string,
