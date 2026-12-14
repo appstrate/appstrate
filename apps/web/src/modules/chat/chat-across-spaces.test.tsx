@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it, spyOn } from "bun:test";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { installFakeStorage } from "../../test/fake-storage.ts";

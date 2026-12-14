@@ -2,7 +2,7 @@
 
 import { useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { FormModal } from "./form-modal";
 import { cn } from "@appstrate/ui/cn";
 import { Field, FieldError, FieldLabel, FieldSeparator } from "@appstrate/ui/components/field";

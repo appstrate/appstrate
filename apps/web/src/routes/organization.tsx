@@ -9,7 +9,7 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { Outlet, Route } from "react-router-dom";
+import { Outlet, Route } from "react-router";
 import { NotFoundPage } from "../components/route-gate";
 import { ONBOARDING_STEPS, type OnboardingStep } from "../lib/addresses";
 import { lazyPage } from "../lib/lazy-chunk";

@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage();

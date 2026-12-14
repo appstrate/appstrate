@@ -9,7 +9,7 @@
  * close replaces. The hash rides along (it holds the tab).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import i18n from "../i18n";
 import { searchOf } from "../lib/url-search";

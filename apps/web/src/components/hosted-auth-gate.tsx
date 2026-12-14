@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useHostedAuthRedirect } from "../hooks/use-hosted-auth-redirect";
 import { Spinner } from "@appstrate/ui/components/spinner";
 

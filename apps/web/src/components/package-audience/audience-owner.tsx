@@ -6,7 +6,7 @@
 // next). Whether that space keeps the package is its
 // row's tick in the list below. Written first on « Enregistrer » (`PUT …/home`).
 
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useStudioPath } from "../../hooks/use-scope";
 import { isSpaceId } from "../../lib/addresses";
 import { useTranslation } from "react-i18next";

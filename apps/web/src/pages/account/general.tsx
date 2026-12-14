@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useUpdateDisplayName } from "../../hooks/use-profile";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useAuth, EmailChangeError } from "../../hooks/use-auth";
 import { emailChangeLanding } from "../../lib/auth-flow";
 import { useAppConfig } from "../../hooks/use-app-config";

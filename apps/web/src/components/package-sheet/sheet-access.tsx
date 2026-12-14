@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { PendingButton } from "@/components/app-ui/pending-button";

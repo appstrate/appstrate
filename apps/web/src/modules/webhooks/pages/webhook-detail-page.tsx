@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router-dom";
+import { useParams } from "react-router";
 import { Badge } from "@appstrate/ui/components/badge";
 import { ResourceErrorState } from "@/components/page-states";
 import { DetailTabPanel, DetailTabs, UnderlineTabList } from "@/components/detail-tabs";

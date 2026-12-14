@@ -6,7 +6,7 @@
  * paint is its own structure.
  */
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";

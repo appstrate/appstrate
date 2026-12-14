@@ -3,7 +3,7 @@
 import { Card } from "@appstrate/ui/components/card";
 import { Alert } from "@appstrate/ui/components/alert";
 import { useId, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Building, HardDrive } from "lucide-react";
 import { PendingButton } from "@/components/app-ui/pending-button";

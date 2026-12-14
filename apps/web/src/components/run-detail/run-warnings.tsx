@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { To } from "react-router-dom";
+import type { To } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { useIntegrationName } from "../../hooks/use-integration-name";
 import { useCanReach } from "../../hooks/use-can-reach";

@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { runFailureMessage, type VisibleLogEntry } from "@appstrate/module-chat/run-events";
 import type { RunStatus } from "@appstrate/core/run-status";

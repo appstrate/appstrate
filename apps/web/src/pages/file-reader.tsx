@@ -11,7 +11,7 @@
  * exist from one the caller may not read.
  */
 
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SearchX, ShieldAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";

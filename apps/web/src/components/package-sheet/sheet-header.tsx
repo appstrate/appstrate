@@ -8,7 +8,7 @@
  */
 
 import type { ReactNode } from "react";
-import { useLocation, useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";

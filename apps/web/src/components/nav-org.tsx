@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router";
 import { useStore } from "zustand";
 import { ALL_SPACES, readAddress, type StudioRest } from "../lib/addresses";
 import { isUnder, type SettingsScope } from "../lib/route-access";

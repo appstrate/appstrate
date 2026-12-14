@@ -5,7 +5,7 @@
 // several `setParams` in the same tick read the same committed location and the last wins.
 
 import { useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 /** A page keeps it in the URL ({@link useListParams}); a list inside a page keeps it locally ({@link useLocalListParams}) or both would write the page's `?q=`. */
 export interface ListState {

@@ -11,7 +11,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { Button } from "@appstrate/ui/components/button";
 import { $api } from "../api/client";
 import { DetailBar } from "../components/detail-bar";

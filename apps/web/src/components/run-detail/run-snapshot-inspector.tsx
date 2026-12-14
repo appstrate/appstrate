@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";

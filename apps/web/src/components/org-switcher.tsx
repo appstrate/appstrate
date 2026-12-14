@@ -11,7 +11,7 @@
  * organizations, and a dot on the closed control says there is one.
  */
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { mayCreateSpaceIn } from "../lib/switcher-context";
 import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, Globe, Plus, Settings, Star } from "lucide-react";

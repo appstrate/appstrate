@@ -10,7 +10,7 @@
  */
 
 import { useEffect, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
 import { packagePermission } from "@appstrate/core/permissions";

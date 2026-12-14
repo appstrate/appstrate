@@ -8,7 +8,7 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
 import { libraryItem } from "../../../test/library-item.ts";

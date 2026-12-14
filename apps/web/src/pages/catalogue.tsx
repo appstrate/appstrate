@@ -5,7 +5,7 @@
  * every control inside is graded by what the reader may do. Its kinds are the shell's rail.
  */
 import { useTranslation } from "react-i18next";
-import { Navigate, useLocation, useParams } from "react-router-dom";
+import { Navigate, useLocation, useParams } from "react-router";
 import { OrgCatalogue } from "../components/org-catalogue";
 import { UnavailableState } from "../components/route-gate";
 import {

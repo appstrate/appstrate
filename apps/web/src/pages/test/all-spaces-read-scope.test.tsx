@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 installSpaStorage({

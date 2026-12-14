@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createRoutesFromElements, matchRoutes, Route, type RouteObject } from "react-router-dom";
+import { createRoutesFromElements, matchRoutes, Route, type RouteObject } from "react-router";
 import { installThemeEnv } from "../../test/theme-env.ts";
 
 // The Instance shell, eager in its tables, reads the theme store on import.

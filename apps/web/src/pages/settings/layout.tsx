@@ -8,7 +8,7 @@
  */
 import { useState, type ComponentType, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AppVersion } from "../../components/app-version";
 import { OrgPagesOutlet } from "../../components/route-gate";

@@ -2,7 +2,7 @@
 
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import type { useMemberDepartureImpact } from "../../hooks/use-org";
 import { useStudioScope } from "../../hooks/use-scope";

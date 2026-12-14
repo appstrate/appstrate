@@ -11,7 +11,7 @@
 
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
+import { Link, useParams, useLocation, useNavigate } from "react-router";
 import { ShieldCheck, KeyRound, Plug, Wrench, LayoutGrid, SlidersHorizontal } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";

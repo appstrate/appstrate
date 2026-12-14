@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Navigate } from "react-router-dom";
+import { Navigate } from "react-router";
 import { useStudioPath } from "../hooks/use-scope";
 
 /** The bare scope (`/o/:org/s/:space`) opens its dashboard, an address built absolute (spec §5.1). */
