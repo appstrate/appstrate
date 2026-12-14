@@ -238,10 +238,16 @@ describe("a retry after a partial save", () => {
 });
 
 describe("what the library row says", () => {
-  it("switches the spaces of a package the deployment activates everywhere: it has no access", () => {
-    const everywhere = pkg({ active_by_default: true, placements: [at(ON, "system", "active")] });
-    const plan = planOf(everywhere, { choice: null, ticks: { spc_on: false } });
+  it("switches the spaces of a package the deployment activates everywhere, its ticks locked", () => {
+    const everywhere = pkg({
+      source: "system",
+      home_space_id: null,
+      active_by_default: true,
+      placements: [at(ON, "system", "active")],
+    });
+    const plan = planOf(everywhere, { choice: null, switches: { spc_on: false } });
     expect(plan.offerShown).toBe(false);
+    expect(plan.rows.every((entry) => entry.checked && entry.verb === null)).toBe(true);
     expect(plan.steps).toEqual([deactivate(ON)]);
   });
 
@@ -258,7 +264,7 @@ describe("what the library row says", () => {
   });
 });
 
-describe("the activation that opened the dialog", () => {
+describe("the activation « Activer » asks for", () => {
   const personal = { spaceId: "spc_me", personal: true };
   const opened = (row: LibraryPackageItem, more: Partial<AudienceInput> = {}) =>
     planOf(row, { choice: null, activation: personal, ...more });
@@ -331,14 +337,16 @@ describe("under « Tous les espaces d'équipe »", () => {
   });
 });
 
-it("switches a system package on in a team space, never choosing the space in its access", () => {
+it("switches a system package on in a team space by its switch, its tick locked", () => {
   const system = pkg({
     source: "system",
     home_space_id: null,
     allowed_actions: ["set_axis"],
     placements: [at(NEW, "system", "none")],
   });
-  const plan = planOf(system, { choice: NONE, ticks: { spc_new: true } });
+  const plan = planOf(system, { choice: NONE, switches: { spc_new: true } });
+  const row = plan.rows.find((entry) => entry.id === NEW);
+  expect([row?.checked, row?.verb]).toEqual([true, null]);
   expect(plan.steps).toEqual([{ kind: "space", spaceId: NEW, verb: "activate" }]);
 });
 
@@ -358,7 +366,6 @@ describe("a system package under « Toute l'organisation »", () => {
   const plan = planOf(system, { choice: TEAMS, ticks: {} });
 
   it("ticks every team space and locks the tick: the axis holds them all", () => {
-    expect(plan.byAccess).toBe(true);
     expect(plan.rows.map((entry) => [entry.checked, entry.verb])).toEqual([
       [true, null],
       [true, null],
@@ -393,16 +400,24 @@ describe("a system package leaving « Tous les espaces d'équipe »", () => {
     expect(plan.rows.map((entry) => entry.removable)).toEqual([false, false, false]);
   });
 
-  it("shows the offer's placements withdrawn, a placement of the space's own standing", () => {
+  it("keeps every space, switched off where only the offer ran it", () => {
     expect(plan.rows.map((entry) => [entry.after, entry.checked])).toEqual([
-      ["absent", false],
-      ["absent", false],
+      ["off", true],
+      ["off", true],
       ["active", true],
     ]);
   });
 
-  it("names, before saving, the spaces it held only through the offer", () => {
-    expect(narrowingOf(plan).teamSpaceIds).toEqual([ON, OFF]);
+  it("narrows no space: the package stays in each", () => {
+    expect(narrowingOf(plan).teamSpaceIds).toEqual([]);
+  });
+
+  it("switches back on the spaces the reader keeps running", () => {
+    const kept = planOf(system, { choice: NONE, switches: { spc_on: true } });
+    expect(kept.steps).toEqual([
+      { kind: "access", access: stands(NONE) },
+      { kind: "space", spaceId: ON, verb: "activate" },
+    ]);
   });
 });
 

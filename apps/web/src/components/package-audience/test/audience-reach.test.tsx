@@ -46,7 +46,6 @@ function props(o: Partial<Props> = {}): Props {
       chosen: { all_team_spaces: false },
       offerShown: true,
       ownShown: true,
-      byAccess: true,
       personal: null,
     },
     type: "agent",
@@ -124,14 +123,6 @@ describe("AudienceReach", () => {
     expect(html({ plan: { ...props().plan, rows } })).toContain(
       commonFr["library.cannotDeactivate"],
     );
-  });
-
-  it("has no switch nor columns where a tick is the switch (no access chosen)", () => {
-    const plan = { ...props().plan, byAccess: false };
-    expect([...controls({ plan }).keys()].some((key) => key.startsWith("audience-switch-"))).toBe(
-      false,
-    );
-    expect(html({ plan })).not.toContain(settingsFr["audience.columns.access"]);
   });
 
   it("leads with the reader's personal space and its switch alone, when the package is there", () => {

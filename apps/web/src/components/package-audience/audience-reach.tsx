@@ -4,8 +4,8 @@
 // organization, the chosen ones), each space with two controls: its checkbox is its access, its
 // switch whether the package runs there. Tags after the name, on its line, say what the space is
 // to it (owner, former owner, here), then what the controls cannot (waiting for members, removed on
-// save, locked, what an agent misses). The reader's personal space, which takes no access, leads
-// with its switch alone when the package is there.
+// save, locked, what an agent misses). A control the reader cannot move is disabled. The reader's
+// personal space, which takes no access, leads with its tick locked when the package is there.
 
 import { useTranslation } from "react-i18next";
 import type { PackageType } from "@appstrate/core/validation";
@@ -39,7 +39,7 @@ export function AudienceReach({
   onToggle,
   onSwitch,
 }: {
-  plan: Pick<AudiencePlan, "rows" | "chosen" | "offerShown" | "ownShown" | "byAccess" | "personal">;
+  plan: Pick<AudiencePlan, "rows" | "chosen" | "offerShown" | "ownShown" | "personal">;
   /** The package's type: its notes agree in gender with it. */
   type: PackageType;
   /** The owner as the listing draws it: a personal one not the reader's leads the list. */
@@ -53,7 +53,7 @@ export function AudienceReach({
   hint?: (spaceId: string) => string | null;
   /** « Propriétaire uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
-  /** A checkbox moved: the access where « Accès » chooses one, the switch elsewhere. */
+  /** A checkbox moved: the access. */
   onToggle: (spaceId: string, checked: boolean) => void;
   /** A switch moved. */
   onSwitch: (spaceId: string, active: boolean) => void;
@@ -115,12 +115,10 @@ export function AudienceReach({
               allLocked: !offerEditable,
             }
           : undefined,
-        columns: plan.byAccess
-          ? {
-              tick: t("audience.columns.access"),
-              action: t("audience.columns.active", { context: type }),
-            }
-          : undefined,
+        columns: {
+          tick: t("audience.columns.access"),
+          action: t("audience.columns.active", { context: type }),
+        },
         disabled,
         onToggle,
         testId: "audience-space",
@@ -145,9 +143,7 @@ export function AudienceReach({
                   {after}
                 </>
               ),
-              action: plan.byAccess
-                ? switchOf(row, spaceLabel(row, t), row.active, row.switchVerb)
-                : undefined,
+              action: switchOf(row, spaceLabel(row, t), row.active, row.switchVerb),
             };
           }),
         ],
