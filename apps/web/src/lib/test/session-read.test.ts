@@ -8,21 +8,26 @@
 
 import { describe, it, expect } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
-import { readSession, rememberSignedIn, sessionExpected } from "../session-read.ts";
+import { ApiError } from "../../api/errors.ts";
+import { readSession, rememberSignedIn, sessionExpected, sessionUser } from "../session-read.ts";
 
 const USER = { id: "usr_1" };
 const PROFILE = { id: "usr_1", language: "fr" };
 
-function reads(session: typeof USER | null, profile: typeof PROFILE | null) {
+type Read<T> = T | null | Error;
+
+function reads(session: Read<typeof USER>, profile: Read<typeof PROFILE>) {
   const calls: string[] = [];
   return {
     calls,
     getSession: async () => {
       calls.push("get-session");
+      if (session instanceof Error) throw session;
       return session;
     },
     getProfile: async () => {
       calls.push("profile");
+      if (profile instanceof Error) throw profile;
       return profile;
     },
     dropCookies: async () => {
@@ -72,6 +77,54 @@ describe("readSession", () => {
       expect(await readSession(expected, r)).toBeNull();
       expect(r.calls).toEqual(["get-session", "profile", "sign-out"]);
     }
+  });
+
+  it("drops a session whose profile the server refused", async () => {
+    for (const expected of [true, false]) {
+      const r = reads(USER, new ApiError("unauthorized", "No session", 401));
+      expect(await readSession(expected, r)).toBeNull();
+      expect(r.calls).toEqual(["get-session", "profile", "sign-out"]);
+    }
+  });
+
+  it("keeps the cookies when the profile read proves nothing", async () => {
+    // A page left while `/api/profile` was in flight: the request is aborted.
+    const provesNothing = [
+      new DOMException("The operation was aborted.", "AbortError"),
+      new TypeError("Failed to fetch"),
+      new ApiError("internal_error", "Boom", 503),
+    ];
+    for (const expected of [true, false]) {
+      for (const failure of provesNothing) {
+        const r = reads(USER, failure);
+        await expect(readSession(expected, r)).rejects.toBe(failure);
+        expect(r.calls).toEqual(["get-session", "profile"]);
+      }
+    }
+  });
+
+  it("keeps the cookies when an expected session read got no answer", async () => {
+    const failure = new TypeError("Failed to fetch");
+    const r = reads(failure, PROFILE);
+    await expect(readSession(true, r)).rejects.toBe(failure);
+    expect(r.calls).toEqual(["get-session", "profile"]);
+  });
+});
+
+describe("sessionUser", () => {
+  it("reads Better Auth's answer: a user, or none", () => {
+    expect(sessionUser({ data: { user: USER }, error: null })).toEqual(USER);
+    expect(sessionUser({ data: null, error: null })).toBeNull();
+  });
+
+  it("throws on a session read that failed, which drops nothing", async () => {
+    const result = { data: null, error: { status: 500 } };
+    expect(() => sessionUser(result)).toThrow();
+    const r = reads(USER, PROFILE);
+    await expect(
+      readSession(true, { ...r, getSession: async () => sessionUser<typeof USER>(result) }),
+    ).rejects.toThrow();
+    expect(r.calls).toEqual(["profile"]);
   });
 });
 

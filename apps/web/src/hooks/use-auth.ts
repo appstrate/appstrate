@@ -9,28 +9,30 @@ import { toAuthError, toLoginError, toUnlinkError } from "../lib/auth-errors";
 import { EMAIL_CHANGE_CALLBACK_URL, emailWasChanged } from "../lib/auth-flow";
 import type { SocialAuthRequest } from "../lib/social-auth";
 import { clearSession } from "../lib/clear-session";
-import { readSession, rememberSignedIn, sessionExpected } from "../lib/session-read";
+import { readSession, rememberSignedIn, sessionExpected, sessionUser } from "../lib/session-read";
 import { registerSessionCheck } from "../lib/stale-authority";
 import type { InstanceSocialProviderId } from "../lib/social-providers";
 import i18n from "../i18n";
 
-async function fetchProfile(): Promise<AuthProfile | null> {
-  try {
-    const { data } = await client.GET("/api/profile");
-    if (!data) return null;
-    const profile: AuthProfile = {
-      id: data.id,
-      displayName: data.displayName ?? null,
-      language: data.language,
-      canCreateOrg: data.can_create_org,
-    };
-    if (profile.language && profile.language !== i18n.language) {
-      i18n.changeLanguage(profile.language);
-    }
-    return profile;
-  } catch {
-    return null;
+/** Throws when the profile could not be read: the caller decides what a failure proves. */
+async function readProfile(): Promise<AuthProfile | null> {
+  const { data } = await client.GET("/api/profile");
+  if (!data) return null;
+  const profile: AuthProfile = {
+    id: data.id,
+    displayName: data.displayName ?? null,
+    language: data.language,
+    canCreateOrg: data.can_create_org,
+  };
+  if (profile.language && profile.language !== i18n.language) {
+    i18n.changeLanguage(profile.language);
   }
+  return profile;
+}
+
+/** After a sign-in: a profile that failed to load stays `null` (`useCanCreateOrg`'s default). */
+function fetchProfile(): Promise<AuthProfile | null> {
+  return readProfile().catch(() => null);
 }
 
 function setAuthenticatedUser(
@@ -48,8 +50,8 @@ function setAuthenticatedUser(
 
 async function syncAuth(expected: boolean) {
   const session = await readSession(expected, {
-    getSession: async () => (await authClient.getSession()).data?.user ?? null,
-    getProfile: fetchProfile,
+    getSession: async () => sessionUser(await authClient.getSession()),
+    getProfile: readProfile,
     // Best-effort: `clearSession` resets the SPA stores either way.
     dropCookies: async () => {
       await authClient.signOut().catch(() => {});
@@ -68,13 +70,9 @@ function initAuth() {
   });
 }
 
-// Only Better Auth's own "no user" signs out: unlike at boot, a profile that
-// failed to load proves nothing here.
+// Only Better Auth's own "no user" signs out: unlike at boot, the profile is not asked.
 registerSessionCheck({
-  hasSession: async () => {
-    const result = await authClient.getSession();
-    return result.error ? null : !!result.data?.user;
-  },
+  hasSession: async () => !!sessionUser(await authClient.getSession()),
   endSession: async () => {
     await authClient.signOut().catch(() => {});
     clearSession();
