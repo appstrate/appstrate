@@ -265,7 +265,7 @@ export function buildServerInstructions(
 `
     : "";
   const authKeySource = readsIntegration
-    ? "<the error's auth_key, or when it carries none an `auth_key` of the `auths` that `getIntegration` returns>"
+    ? `<the error's auth_key, or when it carries none an \`auth_key\` of the \`auths\` that \`getIntegration\` returns${orgSpaces ? " in the run's space" : ""}>`
     : "<the error's auth_key>";
   const teamLaunches = inlineSpaces?.filter((space) => !space.personal);
   const missingConnectionChoice = teamLaunches?.length
@@ -316,7 +316,7 @@ export function buildServerInstructions(
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
 
 ## Org & space context
-${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect && { readsIntegration }) : pinnedSpaceContext}
+${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration) : pinnedSpaceContext}
 
 ## Beyond the per-operation schemas
 ${runBullets}${
@@ -357,7 +357,8 @@ function orgWideSpaceContext(
   spaces: OrgWideSpaces,
   inlineSpaces: readonly McpSpace[],
   creates: boolean,
-  connects: false | { readsIntegration: boolean },
+  connects: boolean,
+  readsIntegration: boolean,
 ): string {
   const personal = spaces.reachable.find((space) => space.personal);
   const proxySpaces = spaces.reachable.filter((space) => space.surface.proxies);
@@ -369,11 +370,18 @@ function orgWideSpaceContext(
         ...(proxySpaces.length ? ["a direct integration tool call (`call_integration_tool`)"] : []),
       ]
     : [];
-  // With no designated space, the server opens a new connection from the personal space.
-  const newConnection =
-    personal && connects
-      ? `; for a new connection (\`initiateIntegrationConnect\` without \`connection_id\`${connects.readsIntegration ? ", and `getIntegration` for its auth key" : ""}), omit it too: the server uses your personal space, and a refusal there is reported and asked about, never retried in another space`
-      : "";
+  // With no designated space, the server falls back to the personal space for these.
+  const fallbackActs = personal
+    ? [
+        ...(connects
+          ? ["a new connection (`initiateIntegrationConnect` without `connection_id`)"]
+          : []),
+        ...(readsIntegration ? ["`getIntegration`"] : []),
+      ]
+    : [];
+  const personalFallback = fallbackActs.length
+    ? `; for ${fallbackActs.join(" and for ")}, omit it too: the server uses your personal space${readsIntegration ? ", so `getIntegration` gives the integration's state there (name a space to read it elsewhere)" : ""}; your reply names that space, and a refusal there is reported and asked about, never retried in another space`
+    : "";
   const personalStep = !personal
     ? "You have no personal space: steps 4 and 5 apply to every act."
     : personalActs.length === 0
@@ -384,7 +392,7 @@ function orgWideSpaceContext(
   1. Only one space is listed (a conversation limited to a space, a narrowed credential): that one.
   2. The user's request names a space: that one.
   3. ${personalStep}
-  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about${newConnection}. A space is not designated because the request would work there.
+  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about${personalFallback}. A space is not designated because the request would work there.
   5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
 - When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (the \`space_id\` schema gives your role in each; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are: ${inlineSpaces.map((space) => space.id).join(", ")}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
   (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; in your personal space you have what your teams use, so it is on there when a team where you may run agents and read it has it active, and a team space asks the role it asks); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every team space (\`all_team_spaces\`) that has no row of its own, and so, derived, in the personal space of whoever may run agents and read it in one: a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.

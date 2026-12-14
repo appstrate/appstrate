@@ -203,7 +203,7 @@ describe("mcp org-wide connection", () => {
     const instructions = envelope.result?.instructions as string;
     expect(instructions).toContain("your personal space (the one marked `your personal space`)");
     expect(instructions).toContain(
-      "for a new connection (`initiateIntegrationConnect` without `connection_id`, and `getIntegration` for its auth key), omit it too: the server uses your personal space",
+      "for a new connection (`initiateIntegrationConnect` without `connection_id`) and for `getIntegration`, omit it too: the server uses your personal space",
     );
     expect(instructions).toContain("personal_space_takes_no_keys");
     // A team space already chosen (named, or designated by the context) is used; team spaces

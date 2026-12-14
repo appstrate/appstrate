@@ -273,8 +273,17 @@ describe("MCP server instructions — named operations follow their grant", () =
     expect(kickoff(prose(CONNECTOR))).not.toContain("getIntegration");
     // A pinned connection has one space; an org-wide one names the run's.
     expect(kickoff(prose(CONNECTOR))).not.toContain("space_id");
+    expect(kickoff(prose([...CONNECTOR, "integrations:read"]))).not.toContain("the run's space");
     const space = orgSpace("spc_team", "Team", "admin", false, CONNECTOR);
     expect(kickoff(orgWideInstructionsFor([space]))).toContain("`space_id`: <the run's space>");
+    // The key is read where the run failed, not in the personal space `getIntegration` falls to.
+    const reader = orgSpace("spc_team", "Team", "admin", false, [
+      ...CONNECTOR,
+      "integrations:read",
+    ]);
+    expect(kickoff(orgWideInstructionsFor([reader]))).toContain(
+      "`auths` that `getIntegration` returns in the run's space>",
+    );
   });
 
   it("offers the integration listing only to a caller granted `listIntegrations`", () => {
@@ -503,31 +512,39 @@ describe("MCP server instructions — org-wide space choice", () => {
     expect(text).toContain("your reply names it");
   });
 
-  it("opens a new connection from the personal space only without a designated one, for a caller who may", () => {
+  it("falls back to the personal space for a new connection and for `getIntegration`, each under its own grant", () => {
     const step = (spaces: Parameters<typeof orgWideInstructionsFor>[0], n: 3 | 4) => {
       const text = spaceContext(orgWideInstructionsFor(spaces));
       return text.slice(text.indexOf(`  ${n}. `), text.indexOf(`  ${n + 1}. `));
     };
-    const entry = "for a new connection (`initiateIntegrationConnect` without `connection_id`";
+    const connect = "a new connection (`initiateIntegrationConnect` without `connection_id`)";
     const fallback = "omit it too: the server uses your personal space";
-    expect(step([mine, team], 4)).not.toContain(entry);
-    const connector = orgSpace("spc_team", "Team", "builder", false, [
-      ...AUTHOR,
-      "integrations:connect",
-    ]);
-    expect(step([mine, connector], 4)).toContain(`${entry}), ${fallback}`);
-    const reader = orgSpace("spc_team", "Team", "builder", false, [
-      ...AUTHOR,
-      "integrations:connect",
-      "integrations:read",
-    ]);
-    const rule4 = step([mine, reader], 4);
-    expect(rule4).toContain(`${entry}, and \`getIntegration\` for its auth key), ${fallback}`);
-    expect(rule4).toContain("never retried in another space");
+    const state =
+      ", so `getIntegration` gives the integration's state there (name a space to read it elsewhere)";
+    const tail =
+      "; your reply names that space, and a refusal there is reported and asked about, never retried in another space";
+    const teamWith = (...extra: string[]) =>
+      orgSpace("spc_team", "Team", "builder", false, [...AUTHOR, ...extra]);
+    expect(step([mine, team], 4)).not.toContain(fallback);
+    expect(step([mine, teamWith("integrations:connect")], 4)).toContain(
+      `; for ${connect}, ${fallback}${tail}.`,
+    );
+    // The server falls back for `getIntegration` whoever calls it: the read is taught on its own.
+    expect(step([mine, teamWith("integrations:read")], 4)).toContain(
+      `; for \`getIntegration\`, ${fallback}${state}${tail}.`,
+    );
+    const both = step([mine, teamWith("integrations:connect", "integrations:read")], 4);
+    expect(both).toContain(
+      `; for ${connect} and for \`getIntegration\`, ${fallback}${state}${tail}.`,
+    );
     // Not a personal-first act: a designated space keeps it.
-    expect(step([mine, reader], 3)).not.toContain("initiateIntegrationConnect");
+    const rule3 = step([mine, teamWith("integrations:connect", "integrations:read")], 3);
+    expect(rule3).not.toContain("initiateIntegrationConnect");
+    expect(rule3).not.toContain("getIntegration");
     // Without a personal space there is nothing to fall back to: the server asks.
-    expect(spaceContext(orgWideInstructionsFor([reader]))).not.toContain(entry);
+    expect(
+      spaceContext(orgWideInstructionsFor([teamWith("integrations:connect", "integrations:read")])),
+    ).not.toContain(fallback);
   });
 
   it("names the personal space first even where the role is capped: the refusal there is what the model relays", () => {
