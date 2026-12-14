@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { Button } from "@appstrate/ui/components/button";
 import { useAuth } from "../hooks/use-auth";
 import { socialSignInRequest } from "../lib/social-auth";

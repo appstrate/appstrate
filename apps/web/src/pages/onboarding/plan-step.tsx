@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";

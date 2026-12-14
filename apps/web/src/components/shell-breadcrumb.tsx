@@ -3,7 +3,7 @@
 /** The header trail: the current page's (see `breadcrumb-store`). */
 import { Fragment, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";

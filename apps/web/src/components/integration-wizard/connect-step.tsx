@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { AddConnectionAction } from "../integration-connect/add-integration-connection";
 import { useIntegrationAddConnection } from "../integration-connect/use-integration-add-connection";
 import { connectableAuthKeys } from "../integration-connect/connectable-auth-keys";

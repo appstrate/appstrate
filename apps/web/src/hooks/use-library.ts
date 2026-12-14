@@ -8,7 +8,7 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useCurrentSpaceId, useSheetPath } from "./use-scope";
 import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";

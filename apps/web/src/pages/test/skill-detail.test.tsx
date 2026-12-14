@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 

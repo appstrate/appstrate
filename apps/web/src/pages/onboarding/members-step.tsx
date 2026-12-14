@@ -3,7 +3,7 @@
 import { Card } from "@appstrate/ui/components/card";
 import { Badge } from "@appstrate/ui/components/badge";
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { OnboardingLayout, useOnboardingNav } from "../../components/onboarding-layout";
 import { useCurrentOrgId } from "../../hooks/use-scope";

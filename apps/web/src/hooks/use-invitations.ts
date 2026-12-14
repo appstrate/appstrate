@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { $api, client, type paths } from "../api/client";

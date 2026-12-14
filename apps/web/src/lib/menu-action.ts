@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { To } from "react-router-dom";
+import type { To } from "react-router";
 import type { LucideIcon } from "lucide-react";
 
 /**

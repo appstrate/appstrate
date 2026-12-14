@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation } from "react-router";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { Mail } from "lucide-react";

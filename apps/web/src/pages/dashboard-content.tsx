@@ -3,7 +3,7 @@
 import { Card } from "@appstrate/ui/components/card";
 import { usePermissions } from "../hooks/use-permissions";
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import i18n from "../i18n";

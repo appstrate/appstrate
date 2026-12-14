@@ -2,7 +2,7 @@
 
 /** The Instance shell: no left column, the header led by the brand over a form's narrow column. */
 import type { ReactNode } from "react";
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet } from "react-router";
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
 import { NavUser } from "../components/nav-user";

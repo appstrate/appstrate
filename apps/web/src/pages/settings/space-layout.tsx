@@ -4,7 +4,7 @@
  * The space's settings, pages of the Work shell. Their entries are the Studio sidebar's « Espace
  * de travail » group (`NavOrg`), so no rail: the shared settings pane, in Work's column.
  */
-import { Navigate } from "react-router-dom";
+import { Navigate } from "react-router";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { SettingsScope } from "../../lib/route-access";

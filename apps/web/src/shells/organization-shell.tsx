@@ -7,7 +7,7 @@
  * draws the rail's groups as its page, and a page under it leads back to that list.
  */
 import { useStore } from "zustand";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { RailLayout } from "../components/rail-layout";
 import { RailGroup, SETTINGS_PAGE_WIDTH } from "../components/settings/rail-shell";

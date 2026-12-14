@@ -7,7 +7,7 @@
  * here », which the Actions menu switches.
  */
 
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { LayoutGrid } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";

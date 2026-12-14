@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { ShellPageHeading } from "../components/shell-page-heading";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";

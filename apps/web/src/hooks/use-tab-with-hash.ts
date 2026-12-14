@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router";
 
 /** A detail page's tab, kept in the URL hash. A switch is pushed, so Back undoes it. */
 export function useTabWithHash<T extends string>(

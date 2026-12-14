@@ -5,7 +5,7 @@
  * organization the reader worked in (else `/`), the person's tile and name, the sections.
  */
 import { useStore } from "zustand";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { RailLayout } from "../components/rail-layout";
 import { useViewer } from "../hooks/use-viewer";

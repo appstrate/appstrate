@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useParams } from "react-router-dom";
+import { useParams } from "react-router";
 import { ReadSpaceProvider } from "../hooks/read-space";
 import { useReadSpaceRunSync } from "../hooks/use-global-run-sync";
 import { usePackageReadSpace } from "../hooks/use-package-read-space";

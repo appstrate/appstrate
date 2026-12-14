@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router";
 import { Button } from "@appstrate/ui/components/button";
 import { useReceivedConnectionRequests } from "../../hooks/use-connection-requests";
 import { modalOpeningState } from "../../hooks/use-url-modal";

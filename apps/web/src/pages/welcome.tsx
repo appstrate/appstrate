@@ -2,7 +2,7 @@
 
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router";
 import { ShellPageHeading } from "../components/shell-page-heading";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";

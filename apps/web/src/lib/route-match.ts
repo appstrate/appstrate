@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { matchRoutes } from "react-router-dom";
+import { matchRoutes } from "react-router";
 import { ROUTE_ACCESS, type RoutePath } from "./route-access";
 
 const ROUTES = Object.keys(ROUTE_ACCESS).map((path) => ({ path }));

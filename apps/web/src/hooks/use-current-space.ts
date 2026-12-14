@@ -3,7 +3,7 @@
 import { useCallback, useEffect } from "react";
 import { useStore } from "zustand";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router";
 import { linkedSpacePath, rowSpace } from "../lib/across-spaces";
 import { chatConversationOf, type StudioSpace } from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";

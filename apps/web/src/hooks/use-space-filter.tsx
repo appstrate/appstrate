@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { FilterSpec } from "../components/list-toolbar";
 import { SpaceTile } from "../components/space-name";

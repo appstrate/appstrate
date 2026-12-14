@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Navigate } from "react-router-dom";
+import { Navigate } from "react-router";
 import { useStore } from "zustand";
 import { ChatPanelSkeleton, DashboardSkeleton } from "../components/loading-skeletons";
 import { NoAccessState } from "../components/route-gate";

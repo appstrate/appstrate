@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { QueryClient, useQuery } from "@tanstack/react-query";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({

@@ -9,7 +9,7 @@ import { Suspense } from "react";
 import { lazyPage } from "../lib/lazy-chunk";
 import { ACCOUNT_ROUTES } from "./access/account";
 import { layoutRoute, pageRoutes, SHELL_ROUTE_ID, type PageEntry } from "./page-route";
-import { Route } from "react-router-dom";
+import { Route } from "react-router";
 import { NotFoundPage } from "../components/route-gate";
 import {
   AccountShellSkeleton,

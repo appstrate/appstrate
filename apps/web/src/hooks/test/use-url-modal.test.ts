@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { createMemoryRouter } from "react-router-dom";
+import { createMemoryRouter } from "react-router";
 import {
   closeOncePerEntry,
   modalOpeningState,

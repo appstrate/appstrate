@@ -9,7 +9,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";

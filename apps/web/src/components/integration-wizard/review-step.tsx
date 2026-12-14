@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
 import { PendingButton } from "@/components/app-ui/pending-button";

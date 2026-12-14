@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ChevronRight, Lock } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
 

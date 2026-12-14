@@ -6,7 +6,7 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { Route } from "react-router-dom";
+import { Route } from "react-router";
 import { RouteGate } from "../components/route-gate";
 import type { RoutePath } from "../lib/route-access";
 

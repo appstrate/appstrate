@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Layers } from "lucide-react";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
 import { useAgentsAmong } from "../../hooks/use-packages";

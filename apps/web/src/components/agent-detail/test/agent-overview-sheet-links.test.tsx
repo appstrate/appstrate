@@ -8,7 +8,7 @@
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { reporter } from "../../../test/agent-detail.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";

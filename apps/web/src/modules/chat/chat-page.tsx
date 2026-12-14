@@ -12,7 +12,7 @@
 // mounted on every format, while the list sits in a drawer unmounted on a phone.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {

@@ -2,7 +2,7 @@
 
 import { Alert } from "@appstrate/ui/components/alert";
 import { useState, useEffect } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate, Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { usePermissions } from "../hooks/use-permissions";

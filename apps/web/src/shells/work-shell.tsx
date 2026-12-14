@@ -5,7 +5,7 @@
  * product does not remount the realtime stream or the sidebar's queries (a chat turn runs agents).
  */
 
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { cn } from "@appstrate/ui/cn";
 import { SidebarInset, SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { KEYBOARD_VIEWPORT_CLASS, useKeyboardViewport } from "@appstrate/ui/use-keyboard-viewport";

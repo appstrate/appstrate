@@ -3,7 +3,7 @@
 /** The page's scope, read from its address as the request middleware reads it. */
 
 import { useCallback, useMemo } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useStore } from "zustand";
 import {
   ALL_SPACES,

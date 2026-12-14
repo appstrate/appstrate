@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { DropdownMenuItem, DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { replacingNavigation, type MenuAction } from "../lib/menu-action";
 

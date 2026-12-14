@@ -9,7 +9,7 @@
  * content and its Back / Next row.
  */
 import { useMemo } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,

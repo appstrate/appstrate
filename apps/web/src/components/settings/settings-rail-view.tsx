@@ -7,7 +7,7 @@
  * the panel and the unsaved-changes guard (`EditorPlaceContext`).
  */
 import { useCallback, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation } from "react-router";
 import { EditorPlaceContext } from "../../hooks/use-unsaved-changes";
 import type { EditorPlace } from "../../lib/editor-place";
 import { sectionHref, settingsEditorPlace } from "../../lib/settings-section-href";

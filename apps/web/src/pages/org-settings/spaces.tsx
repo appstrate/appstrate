@@ -10,7 +10,7 @@ import { requestScopeChange } from "../../hooks/use-unsaved-changes";
  */
 
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AppWindow, Plus } from "lucide-react";

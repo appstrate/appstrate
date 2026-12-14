@@ -12,7 +12,7 @@
  */
 
 import { Suspense } from "react";
-import { Route } from "react-router-dom";
+import { Route } from "react-router";
 import { NotFoundPage, SpaceScopeGate } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import {

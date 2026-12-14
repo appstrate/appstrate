@@ -7,7 +7,7 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { Navigate, Route, useLocation, useSearchParams } from "react-router-dom";
+import { Navigate, Route, useLocation, useSearchParams } from "react-router";
 import { useStore } from "zustand";
 import { authStore } from "../stores/auth-store";
 import { HeadingFormSkeleton } from "../components/loading-skeletons";
