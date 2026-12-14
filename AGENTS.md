@@ -314,7 +314,10 @@ Core schema: `packages/db/src/schema/` (Drizzle, barrel via `schema/index.ts`) �
   with no reader, a file nothing reaches, or a declared dependency nothing imports. `eslint`'s
   `no-unused-vars` cannot see any of that — it only sees locals. Config and the reasoning behind
   every entry/ignore: `knip.config.ts`. An entry must say _what reaches the file_; an ignore must
-  say _why the finding cannot be acted on_. Never un-export a symbol to quiet this gate, and add an
+  say _why the finding cannot be acted on_. Never un-export a symbol to quiet this gate — dead code
+  is deleted, not hidden. The one exception is the fix itself: a value (`const`, function, class)
+  that no other file reads and that is read only inside its own file loses its `export`. A `type`
+  or `interface` that is the shape of another export of that file stays exported. Add an
   `ignore*` only where knip is structurally blind or the code is vendored in whole, with the
   justification `knip.config.ts` demands at the call site — never to make a finding go away. What
   is out of scope, what knip derives on its own, and the ~161-finding false red the rule came out
