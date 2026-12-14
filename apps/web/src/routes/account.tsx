@@ -68,5 +68,10 @@ export const accountRoutes = layoutRoute(
     {/* An address of the account that does not exist: said inside the shell. */}
     <Route path="/account/*" element={<NotFoundPage />} />
   </>,
-  SHELL_ROUTE_ID.account,
+  {
+    id: SHELL_ROUTE_ID.account,
+    // The person's own: opened without belonging to an organization.
+    traits: { orgLess: true, settingsScope: "account" },
+    sectionList: true,
+  },
 );

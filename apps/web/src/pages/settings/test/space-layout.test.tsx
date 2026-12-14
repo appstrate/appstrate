@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { installFakeStorage } from "../../../test/fake-storage.ts";
+import { installThemeEnv } from "../../../test/theme-env.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import type { StudioRest } from "../../../lib/addresses.ts";
 import { SpaceSettingsLayout } from "../space-layout.tsx";
 
-installFakeStorage({
+// The route tree, which says what the pane draws at an address, reads the document on import.
+installThemeEnv({
   __APP_CONFIG__: { features: { webhooks: true, oidc: true }, trustedOrigins: [] },
-  location: { pathname: "/" },
+  location: { pathname: "/", origin: "http://localhost" },
 });
+
+const { routeHandleAt } = await import("../../../test/route-tree.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -22,6 +25,7 @@ const draw = (rest: StudioRest) =>
     spanning: false,
     rest,
     queryClient: memberSpaceClient([testSpace("spc_a", GRANTS)]),
+    handle: routeHandleAt(`/o/acme/s/spc_a/${rest}`),
   });
 
 // Its heading and the tabs of its entry are the Work shell header's (portalled, so absent from a

@@ -9,7 +9,8 @@ import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { RailLayout } from "../components/rail-layout";
 import { useViewer } from "../hooks/use-viewer";
-import { isSectionListIndex, type SettingsScope } from "../lib/route-access";
+import { useRouteHandle } from "../hooks/use-route-handle";
+import type { SettingsScope } from "../lib/route-access";
 import { RailGroups, SectionListPage, SettingsPane } from "../pages/settings/layout";
 import {
   useRailReady,
@@ -33,8 +34,9 @@ export function AccountShell() {
   const ready = useRailReady(SCOPES);
   const activeItem = activeSettingsItem(sections, pathname);
   const address = useSettingsAddress();
+  const { sectionList } = useRouteHandle();
   // The account's index on a phone: the list of sections is the page (`SettingsIndexRedirect` stays put).
-  const showsList = useSectionListIsPage() && isSectionListIndex(pathname);
+  const showsList = useSectionListIsPage() && sectionList;
   const listTitle = t("userMenu.account");
   const groups = (asList: boolean) => (
     <RailGroups

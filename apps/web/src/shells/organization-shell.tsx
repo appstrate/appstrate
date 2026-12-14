@@ -16,6 +16,7 @@ import { OnboardingRailGroup } from "../components/onboarding-layout";
 import { PlaceholderRows } from "../components/loading-skeletons";
 import { OrgPagesOutlet } from "../components/route-gate";
 import { useCanReach } from "../hooks/use-can-reach";
+import { useRouteHandle } from "../hooks/use-route-handle";
 import { useCatalogueLibrary } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
 import { useCurrentOrgId, useOrgSlug } from "../hooks/use-scope";
@@ -27,13 +28,7 @@ import {
 } from "../lib/catalogue-link";
 import { orgHomePath, orgPath, readAddress } from "../lib/addresses";
 import { orgTile } from "../lib/identity-tile-props";
-import {
-  isSectionListIndex,
-  isUnder,
-  organizationLayoutOf,
-  settingsScopeFromPath,
-  type SettingsScope,
-} from "../lib/route-access";
+import { isUnder, type SettingsScope } from "../lib/route-access";
 import { PACKAGE_TYPE_ICON } from "../lib/package-type-icon";
 import { CATALOGUE_KIND_TITLE_KEY } from "../lib/settings-surface";
 import {
@@ -118,7 +113,8 @@ export function OrganizationShell() {
     (s) => (orgId ? s.workReturn[orgId] : undefined) ?? (slug ? orgHomePath(slug) : "/"),
   );
   const rest = restOf(pathname);
-  const layout = organizationLayoutOf(rest);
+  const handle = useRouteHandle();
+  const layout = handle.organizationLayout ?? "settings";
   const scopes = layout === "settings" ? SCOPES : NO_SCOPES;
   const sections = useSettingsSections(scopes);
   const ready = useRailReady(scopes);
@@ -130,9 +126,9 @@ export function OrganizationShell() {
   // its gate's refusal instead, as from `md` up.
   const showsList =
     useSectionListIsPage() &&
-    isSectionListIndex(pathname) &&
+    handle.sectionList &&
     (layout !== "catalogue" || !ready || canReach("/o/:org/catalogue"));
-  const scope = layout === "settings" ? settingsScopeFromPath(pathname) : null;
+  const scope = layout === "settings" ? handle.settingsScope : null;
   const listTitle = layout === "catalogue" ? t("nav.catalogue") : t("nav.settings");
   // Below `md`: a settings page leads back to its scope's sections, a kind's list to the
   // catalogue's (view and filters riding along); anything else out of the shell, to Work.

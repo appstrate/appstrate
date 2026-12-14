@@ -7,9 +7,10 @@
 // or the catalogue's, shows its groups as the page, and a page under it leads back to that list.
 
 import { describe, expect, it, spyOn } from "bun:test";
-import { installFakeStorage } from "../../test/fake-storage.ts";
+import { installThemeEnv } from "../../test/theme-env.ts";
 
-installFakeStorage({
+// The route tree, which says what the shell draws at an address, reads the document on import.
+installThemeEnv({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
@@ -19,6 +20,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { OrganizationShell } = await import("../organization-shell.tsx");
 const { memberSpaceClient } = await import("../../test/space-context.ts");
 const { renderAtAddress } = await import("../../test/render-at-address.ts");
+const { routeHandleAt } = await import("../../test/route-tree.ts");
 const { scopeMemoryStore } = await import("../../stores/scope-memory-store.ts");
 const { QueryClient } = await import("@tanstack/react-query");
 await i18nReady;
@@ -34,7 +36,11 @@ function shellAt(path: string, permissions: string[] = OWNER) {
     ["orgs"],
     [{ id: "org_1", name: "Acme", slug: "acme", role: "owner", permissions }],
   );
-  return renderAtAddress(<OrganizationShell />, { path, queryClient: qc });
+  return renderAtAddress(<OrganizationShell />, {
+    path,
+    queryClient: qc,
+    handle: routeHandleAt(path),
+  });
 }
 
 /** The page column, after the rail and the header. */
@@ -147,6 +153,8 @@ describe("the Organization shell", () => {
     expect(phoneBack(shellAt("/o/acme/settings/general")).href).toBe("/o/acme/settings");
     expect(phoneBack(shellAt("/o/acme/me/access")).href).toBe("/o/acme/me");
     expect(phoneBack(shellAt("/o/acme/packages/@acme/notes")).href).toBe("/o/acme");
+    // An address of the settings that does not exist is still under their scope.
+    expect(phoneBack(shellAt("/o/acme/settings/no-such-page")).href).toBe("/o/acme/settings");
   });
 
   it("holds the catalogue's rows in place, on its rail and its phone list, until the permissions land", () => {
@@ -154,6 +162,7 @@ describe("the Organization shell", () => {
     const html = renderAtAddress(<OrganizationShell />, {
       path: "/o/acme/catalogue",
       queryClient: qc,
+      handle: routeHandleAt("/o/acme/catalogue"),
     });
     const rows = (part: string, height: string) =>
       part.split(`flex items-center gap-2 px-2 ${height}`).length - 1;

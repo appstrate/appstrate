@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import {
-  isUnder,
-  routeVerdict,
-  SETTINGS_INDEX,
-  settingsScopeFromPath,
-  type SettingsScope,
-} from "../../../lib/route-access";
+import { isUnder, routeVerdict, type SettingsScope } from "../../../lib/route-access";
 import { settingsTabsAt } from "../../../lib/settings-surface";
 import {
   activeSettingsItem,
@@ -333,35 +327,13 @@ describe("active settings entry", () => {
   });
 });
 
-describe("index URLs", () => {
-  it("gives each page the index of its own scope, which the breadcrumb root links to", () => {
-    expect(SETTINGS_INDEX[settingsScopeFromPath(`${ORG}/models`)!]).toBe("/o/:org/settings");
-    expect(SETTINGS_INDEX[settingsScopeFromPath(`${ME}/models`)!]).toBe("/o/:org/me");
-    expect(SETTINGS_INDEX[settingsScopeFromPath(`${SPACE}/webhooks/wh_1`)!]).toBe(
-      "/o/:org/s/:space/settings",
-    );
-    expect(SETTINGS_INDEX[settingsScopeFromPath("/account/security")!]).toBe("/account");
-  });
-});
-
 describe("settings scope", () => {
-  it("reads the scope off the URL, segment by segment", () => {
-    expect(settingsScopeFromPath(`${ORG}/models`)).toBe("organization");
-    expect(settingsScopeFromPath(`${ME}/models`)).toBe("me");
-    expect(settingsScopeFromPath(`${SPACE}/end-users`)).toBe("workspace");
-    expect(settingsScopeFromPath("/o/acme/s/all/settings/general")).toBe("workspace");
-    expect(settingsScopeFromPath("/account/security")).toBe("account");
-    expect(settingsScopeFromPath("/account")).toBe("account");
-    expect(settingsScopeFromPath("/o/acme/catalogue/agent")).toBeUndefined();
-    expect(settingsScopeFromPath("/o/acme/settingsx")).toBeUndefined();
-  });
-
   it("remounts the content only when its own scope changes", () => {
-    expect(settingsContentKey(`${ORG}/models`, "org-a", "ws-a")).toBe("organization:org-a");
-    expect(settingsContentKey(`${ORG}/models`, "org-a", "ws-b")).toBe("organization:org-a");
-    expect(settingsContentKey(`${SPACE}/end-users`, "org-a", "ws-a")).toBe("workspace:org-a:ws-a");
-    expect(settingsContentKey(`${SPACE}/end-users`, "org-a", "ws-b")).toBe("workspace:org-a:ws-b");
-    expect(settingsContentKey(`${ME}/models`, "org-a", "ws-a")).toBe("me:org-a");
-    expect(settingsContentKey("/account/models", "org-a", "ws-a")).toBe("account:org-a");
+    expect(settingsContentKey("organization", "org-a", "ws-a")).toBe("organization:org-a");
+    expect(settingsContentKey("organization", "org-a", "ws-b")).toBe("organization:org-a");
+    expect(settingsContentKey("workspace", "org-a", "ws-a")).toBe("workspace:org-a:ws-a");
+    expect(settingsContentKey("workspace", "org-a", "ws-b")).toBe("workspace:org-a:ws-b");
+    expect(settingsContentKey("me", "org-a", "ws-a")).toBe("me:org-a");
+    expect(settingsContentKey("account", "org-a", "ws-a")).toBe("account:org-a");
   });
 });

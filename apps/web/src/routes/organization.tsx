@@ -13,6 +13,7 @@ import { Outlet, Route } from "react-router";
 import { NotFoundPage } from "../components/route-gate";
 import { ONBOARDING_STEPS, type OnboardingStep } from "../lib/addresses";
 import { lazyPage } from "../lib/lazy-chunk";
+import type { RouteHandle } from "../hooks/use-route-handle";
 import { ORGANIZATION_ROUTES } from "./access/organization";
 import { layoutRoute, pageRoute, pageRoutes, SHELL_ROUTE_ID, type PageEntry } from "./page-route";
 import { PackageSheetAddressSkeleton } from "../components/package-sheet/sheet-header";
@@ -152,14 +153,21 @@ export const organizationRoutes = (
       </Suspense>
     }
   >
-    {pageRoute("/o/:org/catalogue", <CatalogueIndexRedirect />, catalogueSkeleton)}
-    {pageRoute("/o/:org/catalogue/:type", <CataloguePage />, catalogueSkeleton)}
-    {pageRoute("/o/:org/packages/:scope/:name", <PackageSheetPage />, sheetSkeleton)}
-    {pageRoute(
-      "/o/:org/packages/:scope/:name/versions/:version",
-      <PackageSheetPage />,
-      sheetSkeleton,
-    )}
+    <Route handle={{ organizationLayout: "catalogue" } satisfies RouteHandle}>
+      {pageRoute("/o/:org/catalogue", <CatalogueIndexRedirect />, catalogueSkeleton, {
+        sectionList: true,
+      })}
+      {pageRoute("/o/:org/catalogue/:type", <CataloguePage />, catalogueSkeleton)}
+      {pageRoute("/o/:org/packages/:scope/:name", <PackageSheetPage />, sheetSkeleton)}
+      {pageRoute(
+        "/o/:org/packages/:scope/:name/versions/:version",
+        <PackageSheetPage />,
+        sheetSkeleton,
+      )}
+      {/* An address of the catalogue that does not exist: said in its layout. */}
+      <Route path="/o/:org/catalogue/*" element={<NotFoundPage />} />
+      <Route path="/o/:org/packages/*" element={<NotFoundPage />} />
+    </Route>
     {layoutRoute(
       "/o/:org/settings",
       <Outlet />,
@@ -167,7 +175,12 @@ export const organizationRoutes = (
       <Suspense fallback={fields}>
         <SettingsIndexRedirect scope="organization" />
       </Suspense>,
-      pageRoutes(SETTINGS),
+      <>
+        {pageRoutes(SETTINGS)}
+        {/* An address of the settings that does not exist: said under their scope. */}
+        <Route path="/o/:org/settings/*" element={<NotFoundPage />} />
+      </>,
+      { traits: { settingsScope: "organization" }, sectionList: true },
     )}
     {layoutRoute(
       "/o/:org/me",
@@ -176,15 +189,24 @@ export const organizationRoutes = (
       <Suspense fallback={fields}>
         <SettingsIndexRedirect scope="me" />
       </Suspense>,
-      pageRoutes(ME),
+      <>
+        {pageRoutes(ME)}
+        {/* An address of « Moi ici » that does not exist: said under its scope. */}
+        <Route path="/o/:org/me/*" element={<NotFoundPage />} />
+      </>,
+      { traits: { settingsScope: "me" }, sectionList: true },
     )}
-    {ONBOARDING_STEPS.map((step) => (
-      <Route
-        key={step}
-        path={`/o/:org/onboarding/${step}`}
-        element={<Suspense fallback={<HeadingFormSkeleton />}>{ONBOARDING[step]}</Suspense>}
-      />
-    ))}
+    <Route handle={{ organizationLayout: "onboarding" } satisfies RouteHandle}>
+      {ONBOARDING_STEPS.map((step) => (
+        <Route
+          key={step}
+          path={`/o/:org/onboarding/${step}`}
+          element={<Suspense fallback={<HeadingFormSkeleton />}>{ONBOARDING[step]}</Suspense>}
+        />
+      ))}
+      {/* An address of the onboarding that does not exist: said in its layout. */}
+      <Route path="/o/:org/onboarding/*" element={<NotFoundPage />} />
+    </Route>
     {/* Any other address of an organization the reader opens: said inside the shell. */}
     <Route path="/o/:org/*" element={<NotFoundPage />} />
   </Route>

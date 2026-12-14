@@ -24,7 +24,6 @@ import {
 import {
   isUnder,
   SETTINGS_INDEX,
-  settingsScopeFromPath,
   type RoutePath,
   type SettingsScope,
 } from "../../lib/route-access";
@@ -168,13 +167,15 @@ export function settingsIndexOf(scope: SettingsScope, address: SettingsAddressSc
   return addressOf(SETTINGS_INDEX[scope], address);
 }
 
-/** Keys the content outlet: a context switch remounts the page instead of flashing the previous scope's data. */
+/**
+ * Keys the content outlet of the page's settings scope (`RouteHandle.settingsScope`): a context
+ * switch remounts the page instead of flashing the previous scope's data.
+ */
 export function settingsContentKey(
-  pathname: string,
+  scope: SettingsScope | undefined,
   organizationId: string | null,
   workspaceId: string | null,
 ): string {
-  const scope = settingsScopeFromPath(pathname);
   const organization = organizationId ?? "none";
   return scope === "workspace"
     ? `workspace:${organization}:${workspaceId ?? "none"}`

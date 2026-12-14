@@ -41,7 +41,7 @@ import { catalogueTrail } from "../lib/catalogue-trail";
 import { onboardingSteps } from "../lib/onboarding-entry";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
-import { isSectionListIndex, organizationLayoutOf } from "../lib/route-access";
+import { useRouteHandle } from "../hooks/use-route-handle";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
@@ -65,7 +65,7 @@ import {
   useCurrentSpaceId,
   useCurrentOrgId,
 } from "../hooks/use-scope";
-import { chatConversationOf, isChatAddress, packageRest, readAddress } from "../lib/addresses";
+import { chatConversationOf, isChatAddress, packageRest } from "../lib/addresses";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -1149,7 +1149,7 @@ function RailShellSkeleton({
   page,
 }: {
   rails: readonly number[];
-  sectionList: boolean;
+  sectionList?: boolean;
   page: ReactNode;
 }) {
   return (
@@ -1190,15 +1190,14 @@ export function CataloguePageSkeleton() {
  * kinds, the onboarding's steps, or the settings then « Moi ici ».
  */
 export function OrganizationShellSkeleton() {
-  const { pathname } = useLocation();
   const { features } = useAppConfig();
-  const address = readAddress(pathname);
-  const layout = address.level === "organization" ? organizationLayoutOf(address.rest) : "settings";
+  const handle = useRouteHandle();
+  const layout = handle.organizationLayout ?? "settings";
   if (layout === "catalogue") {
     return (
       <RailShellSkeleton
         rails={[CATALOGUE_KINDS.length]}
-        sectionList={isSectionListIndex(pathname)}
+        sectionList={handle.sectionList}
         page={<CataloguePageSkeleton />}
       />
     );
@@ -1219,7 +1218,7 @@ export function OrganizationShellSkeleton() {
   return (
     <RailShellSkeleton
       rails={[SETTINGS_RAIL_PLACEHOLDER.organization.rows, SETTINGS_RAIL_PLACEHOLDER.me.rows]}
-      sectionList={isSectionListIndex(pathname)}
+      sectionList={handle.sectionList}
       page={<SettingsPageSkeleton />}
     />
   );
@@ -1230,7 +1229,7 @@ export function AccountShellSkeleton() {
   return (
     <RailShellSkeleton
       rails={[SETTINGS_RAIL_PLACEHOLDER.account.rows]}
-      sectionList={isSectionListIndex(useLocation().pathname)}
+      sectionList={useRouteHandle().sectionList}
       page={<SettingsPageSkeleton />}
     />
   );

@@ -25,12 +25,13 @@ import {
   UnderlineTabsSkeleton,
 } from "../../components/loading-skeletons";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useRouteHandle } from "../../hooks/use-route-handle";
 import {
   breadcrumbStore,
   useBreadcrumb,
   type BreadcrumbEntry,
 } from "../../stores/breadcrumb-store";
-import { settingsScopeFromPath, type SettingsScope } from "../../lib/route-access";
+import type { SettingsScope } from "../../lib/route-access";
 import { settingsSectionKey } from "../../lib/settings-section";
 import {
   SETTINGS_RAIL_PLACEHOLDER,
@@ -156,8 +157,9 @@ export function SettingsPane({
       ? pageTrail[pageTrail.length - 1]?.label
       : undefined;
   const placeholderTabs = settingsTabsAt(pathname);
-  const contentKey = settingsContentKey(pathname, orgId, spaceId);
-  const scope = settingsScopeFromPath(pathname) ?? scopes[0];
+  const { settingsScope } = useRouteHandle();
+  const contentKey = settingsContentKey(settingsScope, orgId, spaceId);
+  const scope = settingsScope ?? scopes[0];
   const rootKey = scope ? SETTINGS_TRAIL_ROOT_KEY[scope] : null;
   const root: BreadcrumbEntry[] =
     scope && rootKey ? [{ label: t(rootKey), href: address.index(scope) }] : [];

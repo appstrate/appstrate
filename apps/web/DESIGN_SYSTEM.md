@@ -173,9 +173,11 @@ they start with `packages/` or `e2e/`.
   `docs/plans/frames-package-vs-activation.md` §3). The address names the level (`readAddress`,
   `lib/addresses.ts`, its `level`); each level has one route table
   (`routes/{instance,account,organization,work}.tsx`), which mounts its shell once, as the layout
-  of every route it declares, the not-found of its addresses included; `app.tsx` only picks which
-  tables apply (signed out, signed in, claim, the e-mail check). `routes/test/shell-coherence.test.tsx`
-  walks every route of the four tables and fails on a page outside its level's shell. One address
+  of every route it declares, the not-found of its addresses included. One data router, created
+  once, mounts the tree `routes/session.tsx` builds: signed in, its session route draws the
+  signed-in app; signed out, claim or the e-mail check, that state's own tree at the same address.
+  `routes/test/shell-coherence.test.tsx` walks every route of those trees and fails on a page
+  outside its level's shell, and on a `ROUTE_ACCESS` key not gated exactly once, by its own path. One address
   is the exception, said there: `/o/<org>` (a redirect into a space) is the Work table's, so
   switching organization keeps the Work shell and the switcher's panel. The hosted connect portal
   (`/connect`) is no page of the platform: an end user's form, drawn outside every shell.
@@ -194,8 +196,8 @@ they start with `packages/` or `e2e/`.
     share it; its link into the Studio opens the organization the home would (the last one
     opened, in its last scope).
   - **Organization** (`shells/organization-shell.tsx`): every address of an organization outside a
-    space, three layouts on one rail, the address picking one (`organizationLayoutOf`,
-    `lib/route-access.ts`); the routes do not know. The **catalogue** (`/o/<org>/catalogue/…`,
+    space, three layouts on one rail, the route picking one: the layout is declared on the tree
+    (`handle.organizationLayout`, absent for the settings'), read with `useRouteHandle`. The **catalogue** (`/o/<org>/catalogue/…`,
     `/o/<org>/packages/…`): the catalogue's kinds with their counts, nothing of the settings; the
     catalogue and a sheet take the page's width. Its index lands on the first kind from `md` up;
     on a phone it is the kinds' list, as a settings scope's index is its sections' (§17). The **onboarding** (`/o/<org>/onboarding/<step>`):
@@ -1293,7 +1295,7 @@ label from `sm` up; `TOOLBAR_PHONE_ICON` + `TOOLBAR_PHONE_LABEL`, the label kept
 as the accessible name) so the title row stays one line, the sidebar becomes a
 sheet, and below `md` a rail shell's rail is not drawn, one rule for the settings and the
 catalogue: an index (`/o/<org>/settings`, `/o/<org>/me`, `/account`, `/o/<org>/catalogue`;
-`isSectionListIndex`) stays put and shows the rail's groups as its page (`SectionListPage`: the
+the index's `sectionList` trait) stays put and shows the rail's groups as its page (`SectionListPage`: the
 list of sections, the catalogue's kinds with their counts), and the one header's leading
 « Retour » (`data-testid="shell-back"`) leads from a page under it back to that list (« Retour à
 Paramètres », « Retour à Catalogue », a kind's view and filters riding along as the list's links

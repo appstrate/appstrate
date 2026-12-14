@@ -10,11 +10,8 @@
 import { describe, expect, it } from "bun:test";
 import {
   acceptsScope,
-  bypassesOrgGate,
-  isSectionListIndex,
   ROUTE_ACCESS,
   routeVerdict,
-  settingsScopeFromPath,
   switchFallbackOf,
   type RoutePath,
 } from "../route-access.ts";
@@ -34,26 +31,6 @@ describe("route declarations", () => {
       expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);
     }
     for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
-  });
-});
-
-describe("the organization gate", () => {
-  it("opens the Account shell to a reader of no organization", () => {
-    expect(bypassesOrgGate("/account")).toBe(true);
-    expect(bypassesOrgGate("/account/security")).toBe(true);
-  });
-
-  it("opens the org-less entry pages, segment by segment", () => {
-    expect(bypassesOrgGate("/onboarding/create")).toBe(true);
-    expect(bypassesOrgGate("/invite/tok_1")).toBe(true);
-    expect(bypassesOrgGate("/welcome")).toBe(true);
-    expect(bypassesOrgGate("/accounting")).toBe(false);
-  });
-
-  it("gates every organization address, its onboarding steps included", () => {
-    expect(bypassesOrgGate("/o/acme/onboarding/plan")).toBe(false);
-    expect(bypassesOrgGate("/o/acme/s/all/agents")).toBe(false);
-    expect(bypassesOrgGate("/")).toBe(false);
   });
 });
 
@@ -90,28 +67,6 @@ describe("scope acceptance", () => {
     expect(switchFallbackOf("/o/:org/s/:space/notifications/:id")).toBe("dashboard");
     expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name")).toBeUndefined();
     expect(switchFallbackOf("/o/:org/s/:space/chat")).toBeUndefined();
-  });
-});
-
-describe("settings scopes", () => {
-  it("reads the scope a concrete address lies under", () => {
-    expect(settingsScopeFromPath("/o/acme/settings/members")).toBe("organization");
-    expect(settingsScopeFromPath("/o/acme/me/access")).toBe("me");
-    expect(settingsScopeFromPath("/o/acme/s/spc_1/settings/webhooks/wh_1")).toBe("workspace");
-    expect(settingsScopeFromPath("/account/security")).toBe("account");
-    expect(settingsScopeFromPath("/o/acme/catalogue/agent")).toBeUndefined();
-    expect(settingsScopeFromPath("/o/acme/s/all/agents")).toBeUndefined();
-  });
-
-  it("tells a rail shell's index, whose phone page is the list, from its pages", () => {
-    expect(isSectionListIndex("/account")).toBe(true);
-    expect(isSectionListIndex("/o/acme/settings")).toBe(true);
-    expect(isSectionListIndex("/o/acme/me")).toBe(true);
-    expect(isSectionListIndex("/o/acme/catalogue")).toBe(true);
-    expect(isSectionListIndex("/o/acme/s/spc_1/settings")).toBe(false);
-    expect(isSectionListIndex("/o/acme/settings/general")).toBe(false);
-    expect(isSectionListIndex("/o/acme/catalogue/agent")).toBe(false);
-    expect(isSectionListIndex("/o/acme/packages/@acme/notes")).toBe(false);
   });
 });
 

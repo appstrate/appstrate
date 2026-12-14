@@ -112,7 +112,7 @@ describe("OrgScopeGate and OrgPagesOutlet", () => {
   }
 
   /**
-   * `/o/:org` as `app.tsx` mounts it: the gate, a frame whose chrome sits beside its page outlet,
+   * `/o/:org` as `routes/session.tsx` mounts it: the gate, a frame whose chrome sits beside its page outlet,
    * a page. Zustand reads its initial snapshot during server rendering: the stores are spied, then
    * restored.
    */
