@@ -108,7 +108,7 @@ function renderTable({
       autoProvisioned={false}
       systemClients={[]}
     />,
-    { overview, queryClient, orgId: "org_1", spaceId: "spc_a" },
+    { spanning: overview, queryClient, orgId: "org_1", spaceId: "spc_a" },
   );
 }
 

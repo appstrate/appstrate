@@ -53,7 +53,7 @@ import {
   type NamingLayer,
 } from "../../../src/services/schedules-named-by-layer.ts";
 import { readScheduleGovernance } from "../../../src/services/schedule-connections.ts";
-import { createSchedule, getSchedule, updateSchedule } from "../../../src/services/scheduler.ts";
+import { createSchedule, loadSchedule, updateSchedule } from "../../../src/services/scheduler.ts";
 import { AGENT_PACKAGES_BUCKET } from "../../../src/services/package-storage-keys.ts";
 
 const app = getTestApp();
@@ -1290,7 +1290,7 @@ describe("removing the layer that names a schedule's connection set", () => {
       // A soft default names its set once the pin is gone: the removal leaves the row as it was.
       await spaceDefault([await sharedConnection()]);
       const seeded = await armedSchedule();
-      const judged = (await getSchedule(seeded.id, scope(), null, undefined))!;
+      const judged = (await loadSchedule(seeded.id, scope()))!;
       const judgedGovernance = await judgedUnderPin();
       await deletePin(scope(), AGENT, INTEGRATION, null);
 
@@ -1401,7 +1401,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     it("a patch arming a schedule on the actor's member pin, removed before it stores, is refused and writes nothing", async () => {
       // Paused: the removal leaves it as it was.
       const seeded = await armedSchedule({ enabled: false, nextRunAt: null });
-      const judged = (await getSchedule(seeded.id, scope(), null, undefined))!;
+      const judged = (await loadSchedule(seeded.id, scope()))!;
       const judgedGovernance = await judgedUnderOwnPin();
       await removeOwnPin();
 
@@ -1418,7 +1418,7 @@ describe("removing the layer that names a schedule's connection set", () => {
     // re-checks, verified).
     it("a patch leaving the schedule paused is not refused by a governance change", async () => {
       const seeded = await armedSchedule({ enabled: false, nextRunAt: null });
-      const judged = (await getSchedule(seeded.id, scope(), null, undefined))!;
+      const judged = (await loadSchedule(seeded.id, scope()))!;
       const judgedGovernance = await judgedUnderPin();
       await deletePin(scope(), AGENT, INTEGRATION, null);
 

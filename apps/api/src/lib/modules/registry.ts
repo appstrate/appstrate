@@ -143,6 +143,7 @@ export function buildModuleInitContext(): ModuleInitContext {
     getOrgOwnerEmails,
     getOrgMembers,
     getOrgName,
+    getOrgSlug,
     services: buildPlatformServices(),
   };
   return ctx;
@@ -212,4 +213,14 @@ async function getOrgName(orgId: string): Promise<string | null> {
     .limit(1);
 
   return row?.name ?? null;
+}
+
+async function getOrgSlug(orgId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ slug: organizations.slug })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1);
+
+  return row?.slug ?? null;
 }

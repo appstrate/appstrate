@@ -1420,6 +1420,7 @@ describe("POST /api/agents/:scope/:name/run — 409 missing_integration_connecti
           getOrgOwnerEmails: async () => [],
           getOrgMembers: async () => [],
           getOrgName: async () => null,
+          getOrgSlug: async () => null,
           services: {} as ModuleInitContext["services"],
         };
       }

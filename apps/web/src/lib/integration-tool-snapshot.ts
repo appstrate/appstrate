@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { paths } from "../api/client";
 import { hasOAuthAuth } from "./integration-tool-policy";
-import type { ServerReadAvailability, ServerReadBlock } from "./integration-server-sync";
+import {
+  serverReadAvailability,
+  type ServerReadAvailability,
+  type ServerReadBlock,
+} from "./integration-server-sync";
+import { readIntegrationSource } from "./package-manifest";
 
 type IntegrationDetail =
   paths["/api/integrations/{packageId}"]["get"]["responses"]["200"]["content"]["application/json"];
@@ -20,6 +26,23 @@ export interface ToolSnapshot {
   oauth: boolean;
   /** `null`: the listing can be asked for. */
   refreshBlock: SnapshotRefreshBlock | null;
+}
+
+/**
+ * Whether the server `manifest`'s source names can be read for a reader of `detail`
+ * (`serverReadAvailability`): `mayProxy`, the reader holds `credential-proxy:call-own`; a
+ * connection of the integration's is what an authenticated read goes through.
+ */
+export function manifestServerRead(
+  manifest: Parameters<typeof isUnauthenticatedIntegration>[0] & { source?: unknown },
+  detail: { auths: readonly { connections: readonly unknown[] }[] },
+  mayProxy: boolean,
+): ServerReadAvailability {
+  return serverReadAvailability(readIntegrationSource(manifest.source), {
+    unauthenticated: isUnauthenticatedIntegration(manifest),
+    mayProxy,
+    hasConnection: detail.auths.some((auth) => auth.connections.length > 0),
+  });
 }
 
 /**

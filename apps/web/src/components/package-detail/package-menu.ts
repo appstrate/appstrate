@@ -4,7 +4,15 @@ import type { MenuAction } from "../../lib/menu-action";
 
 /** The groups of the package Actions menu, in the order they are drawn. */
 const MENU_GROUPS = ["build", "execution", "export", "administration"] as const;
-export type PackageMenuGroup = (typeof MENU_GROUPS)[number];
+type PackageMenuGroup = (typeof MENU_GROUPS)[number];
+
+/** Each group's heading, an `agents` key. */
+export const GROUP_LABELS: Record<PackageMenuGroup, string> = {
+  build: "detail.actions.package",
+  execution: "detail.actions.execution",
+  export: "detail.actions.export",
+  administration: "detail.actions.administration",
+};
 
 /** A deed of the package menu, in its group. */
 export interface PackageMenuEntry extends MenuAction {

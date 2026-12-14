@@ -7,12 +7,27 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import i18n, { i18nReady } from "../../../i18n.ts";
-import { render } from "../../../test/render.tsx";
-import { PackageOwnershipNotice } from "../package-ownership.tsx";
+import { installFakeStorage } from "../../../test/fake-storage.ts";
+
+installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
+
+const { default: i18n, i18nReady } = await import("../../../i18n.ts");
+const { render } = await import("../../../test/render.tsx");
+const { PackageOwnershipNotice } = await import("../package-ownership.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } =
+  await import("../../../test/space-context.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+
+/** An owned fork of the skill `@acme/notes`, for a reader holding `permissions`. */
+function forkOfSkill(permissions: string[]) {
+  const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
+  return renderInSpace(
+    <PackageOwnershipNotice type="skill" isOwned forkedFrom="@acme/notes" draftReadOnly={false} />,
+    { spanning: false, queryClient, rest: "skills" },
+  );
+}
 
 const notice = (props: { isOwned: boolean; pending?: boolean }) =>
   render(
@@ -37,5 +52,15 @@ describe("PackageOwnershipNotice", () => {
     const html = notice({ isOwned: false });
     expect(html).toContain("en lecture seule");
     expect(html).not.toContain("animate-pulse");
+  });
+
+  it("links a fork's origin to its page where it opens for the reader", () => {
+    expect(forkOfSkill(["skills:read"])).toContain('href="/o/acme/s/spc_a/skills/@acme/notes"');
+  });
+
+  it("names a fork's origin as plain text where its page does not open for the reader", () => {
+    const html = forkOfSkill(["agents:read"]);
+    expect(html).toContain("@acme/notes");
+    expect(html).not.toContain("<a ");
   });
 });

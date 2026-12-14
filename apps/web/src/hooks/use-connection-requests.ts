@@ -5,11 +5,13 @@
  * set (`connection-requests:*`), and a member answers from the connect dialog (`integrations:connect`).
  */
 
-import { useQueryClient } from "@tanstack/react-query";
-import { $api, type components } from "../api/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { $api, client, type components, type paths } from "../api/client";
 import { invalidatePaths } from "../lib/query-keys";
 import { useSpaceReadScope } from "./use-org-scope";
 import { invalidateNotificationQueries } from "./use-notifications";
+import { useCurrentSpaceId } from "./use-scope";
+import { scopeHeader } from "../lib/scoping-headers";
 
 export type ConnectionRequest = components["schemas"]["ConnectionRequest"];
 export type ConnectionRequestRecipient = ConnectionRequest["recipients"][number];
@@ -78,22 +80,49 @@ function useInvalidateRequests({ notices }: { notices: boolean }) {
   };
 }
 
+type CreateConnectionRequestBody =
+  paths[typeof CONNECTION_REQUESTS_PATH]["post"]["requestBody"]["content"]["application/json"];
+
+/** A request is the page's space's (under « Tous les espaces », the one the page reads in). */
 export function useCreateConnectionRequest() {
-  return $api.useMutation("post", CONNECTION_REQUESTS_PATH, {
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
     // The form shows a recipient the server refuses under the field.
     meta: { errorHandledByCaller: true },
+    mutationFn: async ({ body }: { body: CreateConnectionRequestBody }) => {
+      const { data } = await client.POST(CONNECTION_REQUESTS_PATH, {
+        params: { header: scopeHeader({ spaceId }) },
+        body,
+      });
+      return data;
+    },
     onSuccess: useInvalidateRequests({ notices: false }),
   });
 }
 
+type RequestPath = { params: { path: { id: string } } };
+
 export function useCancelConnectionRequest() {
-  return $api.useMutation("delete", "/api/connection-requests/{id}", {
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
+    mutationFn: async ({ params }: RequestPath) => {
+      await client.DELETE("/api/connection-requests/{id}", {
+        params: { ...params, header: scopeHeader({ spaceId }) },
+      });
+    },
     onSuccess: useInvalidateRequests({ notices: true }),
   });
 }
 
+/** Declined where the request was received: the page's space. */
 export function useDeclineConnectionRequest() {
-  return $api.useMutation("post", "/api/connection-requests/{id}/decline", {
+  const spaceId = useCurrentSpaceId();
+  return useMutation({
+    mutationFn: async ({ params }: RequestPath) => {
+      await client.POST("/api/connection-requests/{id}/decline", {
+        params: { ...params, header: scopeHeader({ spaceId }) },
+      });
+    },
     onSuccess: useInvalidateRequests({ notices: true }),
   });
 }

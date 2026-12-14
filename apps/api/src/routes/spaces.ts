@@ -196,20 +196,22 @@ function callerFor(c: Context<AppEnv>) {
   return { userId: callerPersonalOwnerId(c), orgRole: callerOrgRole(c) };
 }
 
+/** A team space's name, the one rule for creating, renaming and converting one. */
+const teamSpaceNameSchema = z
+  .string()
+  .min(1, "name is required")
+  .max(100, "name must be 100 characters or less");
+
 export const createSpaceSchema = z
   .object({
-    name: z.string().min(1, "name is required").max(100, "name must be 100 characters or less"),
+    name: teamSpaceNameSchema,
     settings: spaceSettingsSchema.optional(),
   })
   .strict();
 
 export const updateSpaceSchema = z
   .object({
-    name: z
-      .string()
-      .min(1, "name is required")
-      .max(100, "name must be 100 characters or less")
-      .optional(),
+    name: teamSpaceNameSchema.optional(),
     icon: appearanceIconSchema(["lucide", "emoji"]).nullable().optional(),
     color: appearanceColorSchema.nullable().optional(),
     settings: spaceSettingsSchema.optional(),
@@ -218,6 +220,9 @@ export const updateSpaceSchema = z
     credential_proxy_open: z.boolean().optional(),
   })
   .strict();
+
+/** A converted space takes a team name: a personal space's stored name is never shown. */
+export const convertSpaceToTeamSchema = z.object({ name: teamSpaceNameSchema }).strict();
 
 /** Exactly one user reference and one role assignment. */
 export const addSpaceMemberSchema = exactlyOneRole(
@@ -610,13 +615,14 @@ export function createSpacesRouter() {
     }
     const orgId = c.get("orgId");
     const spaceId = c.req.param("id")!;
+    const { name } = await readJsonBody(c, convertSpaceToTeamSchema);
     assertSpaceAdminAct(await getSpace(orgId, spaceId), callerFor(c), "convert-to-team");
-    const { space, memberPinsCleared } = await convertPersonalSpaceToTeam(orgId, spaceId);
+    const { space, memberPinsCleared } = await convertPersonalSpaceToTeam(orgId, spaceId, name);
     await recordAuditFromContext(c, {
       action: "space.converted_to_team",
       resourceType: "space",
       resourceId: space.id,
-      ...(memberPinsCleared.length > 0 ? { after: { memberPinsCleared } } : {}),
+      after: { name, ...(memberPinsCleared.length > 0 ? { memberPinsCleared } : {}) },
     });
     // The caller now holds `admin` here through their org role, so the
     // projection is the ordinary one. A converted space is a team space: no personal default.

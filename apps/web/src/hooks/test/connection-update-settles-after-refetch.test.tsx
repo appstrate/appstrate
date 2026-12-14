@@ -138,6 +138,10 @@ describe("connection update — settles after the list refetch", () => {
             ...(policy.packageId ? { packageId: policy.packageId } : {}),
             connectionId: "conn_1",
           },
+          // A space's door names the page's space; no address names one here.
+          ...(policy.packageId
+            ? { header: { "X-Org-Id": undefined, "X-Space-Id": undefined } }
+            : {}),
         },
         body: { all_team_spaces: true, space_ids: ["spc_a"] },
       });

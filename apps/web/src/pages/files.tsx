@@ -22,12 +22,12 @@ import { KeysetListFooter, ListToolbar } from "../components/list-toolbar";
 import { useListParams } from "../lib/list-params";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
-import { useAdmittingSpaces, useOverviewMode } from "../hooks/use-overview-mode";
+import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 
 const PURPOSES = ["agent_output", "user_upload"] as const;
 
 export function FilesPage() {
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { orgId, keySpace } = useListScope(spanning, true);
   // This also closes pending file confirmations when the active collection changes.
   return <FilesCollection key={JSON.stringify([orgId, keySpace])} spanning={spanning} />;

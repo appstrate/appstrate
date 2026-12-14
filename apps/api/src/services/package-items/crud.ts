@@ -13,11 +13,11 @@ import { asRecord } from "@appstrate/core/safe-json";
 import { ApiError } from "@appstrate/core/api-errors";
 import { isReservedScope, parseScopedName } from "@appstrate/core/naming";
 import {
-  getIntegrationSourceKind,
   getLocalServer,
   isUnauthenticatedIntegration,
   type IntegrationManifest,
 } from "@appstrate/core/integration";
+import { sourceKindOrNone } from "../integration-manifest-helpers.ts";
 import {
   orgOrSystemFilter,
   getPackageDisplayName,
@@ -76,8 +76,12 @@ const displayNameSql = sql<string>`(case
   else ${packages.id}
 end)`;
 
+/** A package of the organization declaring another one, of any type. */
+type DependentPackage = { id: string; display_name: string; type: Package["type"] };
+
 /**
- * Find packages that depend on the target package (via manifest dependencies).
+ * Find packages that depend on the target package (via manifest dependencies), whatever their
+ * type: an agent, or a skill declaring a skill or an integration.
  *
  * Evaluated in SQL: the previous implementation pulled EVERY org package's
  * `draft_manifest` jsonb into the process to answer a boolean question, on
@@ -86,7 +90,7 @@ end)`;
 async function findDependentPackages(
   orgId: string,
   targetPackageId: string,
-): Promise<{ id: string; display_name: string }[]> {
+): Promise<DependentPackage[]> {
   const declaresTarget = or(
     ...DEPENDENCY_MAPS.map(
       (map) => sql`jsonb_exists(${dependencyMapSql(map)}, ${targetPackageId})`,
@@ -94,7 +98,7 @@ async function findDependentPackages(
   )!;
 
   return db
-    .select({ id: packages.id, display_name: displayNameSql })
+    .select({ id: packages.id, display_name: displayNameSql, type: packages.type })
     .from(packages)
     .where(
       and(
@@ -108,38 +112,36 @@ async function findDependentPackages(
 }
 
 /**
- * `used_by_agents` for every package of the org, computed in SQL.
- *
- * One row per declared dependency edge (a short package id string) instead of
- * one full `draft_manifest` jsonb per org package — the counting loop only
- * ever needed the KEYS of the three dependency maps. Semantics are preserved
- * edge-for-edge, including a package that declares the same id under two maps
- * counting twice, and a package counting itself.
- *
- * The one behavioral difference is a strict improvement: a malformed manifest
- * (invalid scoped name, non-string version range) used to make
- * `extractDependencies` throw and 500 the whole catalog read. Here such a key
- * is simply counted under an id no package can have, so it matches nothing.
+ * `used_by_agents` for every package of the org: how many distinct agents declare it, in any
+ * dependency map, never counting itself. Reads one row per dependency KEY, not whole manifests.
+ * Deletion is refused on a wider predicate, any package declaring the target
+ * ({@link findDependentPackages}). A malformed key is counted under an id no package has.
  */
-async function countDependencyEdges(orgId: string): Promise<Map<string, number>> {
+export async function countDependentAgents(orgId: string): Promise<Map<string, number>> {
   const branches = DEPENDENCY_MAPS.map((map) =>
     db
       .select({
+        packageId: packages.id,
         depId: sql<string>`jsonb_object_keys(${dependencyMapSql(map)})`.as("dep_id"),
       })
       .from(packages)
       // Ephemeral shadow packages are transient and never referenced by other
       // packages, so filtering them out also skips their (empty) dependencies.
-      .where(and(scopedWhere(packages, { orgId }), notEphemeralFilter())),
+      .where(
+        and(scopedWhere(packages, { orgId }), eq(packages.type, "agent"), notEphemeralFilter()),
+      ),
   );
 
   const rows = await unionAll(branches[0]!, branches[1]!, ...branches.slice(2));
 
-  const countMap = new Map<string, number>();
+  const agentsOf = new Map<string, Set<string>>();
   for (const row of rows) {
-    countMap.set(row.depId, (countMap.get(row.depId) ?? 0) + 1);
+    if (row.depId === row.packageId) continue;
+    const agents = agentsOf.get(row.depId) ?? new Set<string>();
+    agents.add(row.packageId);
+    agentsOf.set(row.depId, agents);
   }
-  return countMap;
+  return new Map([...agentsOf].map(([depId, agents]) => [depId, agents.size]));
 }
 
 // ─────────────────────────────────────────────
@@ -283,7 +285,7 @@ export async function updateOrgItem(
 function integrationIndexFields(manifest: IntegrationManifest) {
   const server = getLocalServer(manifest);
   return {
-    source_kind: getIntegrationSourceKind(manifest) ?? "none",
+    source_kind: sourceKindOrNone(manifest),
     server: server ? { type: server.type, entry_point: server.entry_point } : null,
     authenticated: !isUnauthenticatedIntegration(manifest),
   };
@@ -329,7 +331,7 @@ export async function listOrgItems(
 
   // The catalog page and the usage counts are independent reads over the same
   // tenant — issued concurrently rather than one after the other.
-  const [data, countMap] = await Promise.all([dataQuery, countDependencyEdges(orgId)]);
+  const [data, countMap] = await Promise.all([dataQuery, countDependentAgents(orgId)]);
 
   return data.map((row) => {
     const m = parseDraftManifest(row.draftManifest);
@@ -367,7 +369,7 @@ export async function listOrgItems(
   });
 }
 
-/** Get a single item with content and list of agents referencing it. */
+/** Get a single item with content and the packages of the organization declaring it. */
 export async function getOrgItem(orgId: string, itemId: string, cfg: PackageTypeConfig) {
   const orgFilter = orgOrSystemFilter(orgId);
 
@@ -404,7 +406,7 @@ export async function getOrgItem(orgId: string, itemId: string, cfg: PackageType
     // camelCase and NOT on the wire: it is the draft's `ETag` (`sendPackageDetail`).
     lockVersion: data.lockVersion,
     forked_from: data.forkedFrom ?? null,
-    agents: dependents,
+    dependents,
   };
 }
 
@@ -416,7 +418,7 @@ export async function deleteOrgItem(
 ): Promise<{
   ok: boolean;
   error?: string;
-  dependents?: { id: string; display_name: string }[];
+  dependents?: DependentPackage[];
 }> {
   const dependents = await findDependentPackages(orgId, itemId);
   if (dependents.length > 0) {

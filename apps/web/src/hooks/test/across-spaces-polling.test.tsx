@@ -72,7 +72,7 @@ describe("polling a list spanning spaces", () => {
   });
 
   it("polls the notification feed and its count at one pace, across spaces or in one", () => {
-    // A notification comes of a run or a share: the 5-minute backstop, in the mode too.
+    // A notification comes of a run or a share: the 5-minute backstop, across spaces too.
     expect(
       intervalOf(
         () => useNotifications({ spanning: true }),

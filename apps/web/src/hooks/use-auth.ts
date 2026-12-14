@@ -42,6 +42,7 @@ function setAuthenticatedUser(
     user: { id: user.id, email: user.email, emailVerified: user.emailVerified, name: user.name },
     profile,
     loading: false,
+    signedOutOnPurpose: false,
   });
 }
 
@@ -168,7 +169,8 @@ export function useAuth() {
   );
 
   // `redirectTo` is where the user lands after signing in again (invite "log out and retry"); in
-  // OIDC mode it is stashed for the post-re-login callback (`startOidcLogout`).
+  // OIDC mode it is stashed for the post-re-login callback (`startOidcLogout`). Without one, the
+  // next sign-in goes home in either mode: the OIDC logout comes back on `/login` with no `from`.
   const logout = useCallback(async (redirectTo?: string) => {
     const oidcConfig = (window.__APP_CONFIG__ as unknown as Record<string, unknown>)?.oidc;
     if (oidcConfig) {
@@ -180,7 +182,9 @@ export function useAuth() {
       startOidcLogout(redirectTo);
     } else {
       await authClient.signOut();
-      clearSession();
+      // The signed-out tree mounts on the address being read: on the invitation's, which it
+      // draws, otherwise on the bare login page (`signedOutHandOff`).
+      clearSession({ onPurpose: true });
     }
   }, []);
 

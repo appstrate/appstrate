@@ -911,17 +911,18 @@ describe("billing sweep — backlog drain within one tick", () => {
 
 describe("billing sweep — quota warning email", () => {
   const warnOrg = "00000000-0000-4000-a000-000000000060";
-  const sentEmails: Array<{ to: string; subject: string }> = [];
+  const sentEmails: Array<{ to: string; subject: string; html: string }> = [];
 
   beforeEach(async () => {
     await truncateBillingTables();
     process.env.BILLING_RECONCILIATION_BATCH_SIZE = "100";
     sentEmails.length = 0;
     initBillingEmail({
-      sendMail: async (to, subject) => {
-        sentEmails.push({ to, subject });
+      sendMail: async (to, subject, html) => {
+        sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => ["billing@test.com"],
+      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });
@@ -941,6 +942,8 @@ describe("billing sweep — quota warning email", () => {
 
     expect(sentEmails).toHaveLength(1);
     expect(sentEmails[0]!.to).toBe("billing@test.com");
+    // The call to action opens the organization's billing page, named by its slug.
+    expect(sentEmails[0]!.html).toContain('href="http://localhost:3000/o/acme/settings/billing"');
   });
 
   it("does not fire when already above the threshold", async () => {

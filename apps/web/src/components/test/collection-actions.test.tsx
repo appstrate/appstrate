@@ -14,13 +14,16 @@ import { textsOf } from "../../test/testid-walker.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
+/** The Files page: the row's links are built on the address they stand at. */
+const AT_FILES = { initialEntries: ["/o/acme/s/all/files"] };
+
 function columnsFrom<T>(useColumns: () => DataColumn<T>[]): DataColumn<T>[] {
   let captured: DataColumn<T>[] = [];
   function Probe() {
     captured = useColumns();
     return null;
   }
-  render(<Probe />);
+  render(<Probe />, AT_FILES);
   return captured;
 }
 
@@ -28,7 +31,7 @@ function columnsFrom<T>(useColumns: () => DataColumn<T>[]): DataColumn<T>[] {
 function actionCell<T>(columns: DataColumn<T>[], row: T): string {
   const actions = columns.find((column) => column.id === "actions");
   if (!actions) throw new Error("Missing Actions column");
-  return render(<>{actions.cell(row)}</>);
+  return render(<>{actions.cell(row)}</>, AT_FILES);
 }
 
 /**
@@ -57,7 +60,7 @@ function menuEntries<T>(columns: DataColumn<T>[], row: T): string[] {
     ];
     return null;
   }
-  render(<Probe />);
+  render(<Probe />, AT_FILES);
   return entries;
 }
 

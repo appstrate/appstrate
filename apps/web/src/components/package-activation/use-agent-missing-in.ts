@@ -4,8 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
-import { useHereSpaceId } from "../../hooks/use-overview-mode";
-import { useCurrentOrgId } from "../../hooks/use-org";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
+import { useCurrentOrgId } from "../../hooks/use-scope";
 import { missingIntegrations } from "../../lib/activation-closure";
 import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 

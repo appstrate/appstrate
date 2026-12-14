@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-const KEY_STEP = 24;
+const KEY_STEP = 16;
 
 /**
  * The unclamped width a key asks for, or null for a key the handle ignores.

@@ -17,9 +17,7 @@ import {
   type PlanDefinition,
 } from "../config.ts";
 import { getBillingEnv } from "../env.ts";
-import { sendBillingEmail } from "../emails/send.ts";
-import { billingSettingsUrl } from "../emails/layout.ts";
-import { getAppUrl } from "../platform.ts";
+import { sendBillingEmail, sendBillingEmailToBillingPage } from "../emails/send.ts";
 import { syncOrgStorageEntitlement } from "../billing/storage-entitlement.ts";
 
 type BillingUpdate = Partial<typeof billingAccounts.$inferInsert>;
@@ -771,10 +769,10 @@ async function processEvent(
 
       // Email: subscription expired
       afterCommit.push(() =>
-        sendBillingEmail(orgId, "subscription-expired", {
-          resubscribeUrl: billingSettingsUrl(getAppUrl()),
+        sendBillingEmailToBillingPage(orgId, "subscription-expired", (resubscribeUrl) => ({
+          resubscribeUrl,
           locale: "fr",
-        }),
+        })),
       );
       break;
     }
@@ -821,13 +819,13 @@ async function processEvent(
           const attemptCount = invoice.attempt_count ?? 1;
 
           afterCommit.push(() =>
-            sendBillingEmail(failedAccount.orgId, "payment-failed", {
+            sendBillingEmailToBillingPage(failedAccount.orgId, "payment-failed", (updateUrl) => ({
               planName: plan?.name ?? failedAccount.planId,
               amount: amountDue,
               attemptNumber: attemptCount,
-              updateUrl: billingSettingsUrl(getAppUrl()),
+              updateUrl,
               locale: "fr",
-            }),
+            })),
           );
         }
       }
@@ -857,12 +855,12 @@ async function processEvent(
 
         if (expiringAccount) {
           afterCommit.push(() =>
-            sendBillingEmail(expiringAccount.orgId, "card-expiring", {
+            sendBillingEmailToBillingPage(expiringAccount.orgId, "card-expiring", (updateUrl) => ({
               cardLast4: source.last4,
               expiryMonth: `${String(source.exp_month).padStart(2, "0")}/${String(source.exp_year).slice(-2)}`,
-              updateUrl: billingSettingsUrl(getAppUrl()),
+              updateUrl,
               locale: "fr",
-            }),
+            })),
           );
         }
       }

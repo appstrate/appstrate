@@ -1585,7 +1585,7 @@ describe("a personal space converted to a team space", () => {
 
   async function convert() {
     await db.update(spaces).set({ orphanedAt: new Date() }).where(eq(spaces.id, personal));
-    return convertPersonalSpaceToTeam(ctx.orgId, personal);
+    return convertPersonalSpaceToTeam(ctx.orgId, personal, "Converted");
   }
 
   async function isPersonal(): Promise<boolean> {

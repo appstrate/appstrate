@@ -7,7 +7,7 @@ import type { components } from "../../api/client.ts";
 import type { DataColumn } from "../../components/data-table.tsx";
 import { splitMenuActions, type MenuAction } from "../../lib/menu-action.ts";
 import type { EndUserInfo } from "../../hooks/use-end-users.ts";
-import { orgStore } from "../../stores/org-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -45,9 +45,8 @@ function columnsFor(permissions: string[]): DataColumn<EndUserInfo>[] {
     createdAt: "2026-09-05T00:00:00Z",
   };
   queryClient.setQueryData(["orgs"], [org]);
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: org.id },
   });
   let columns: DataColumn<EndUserInfo>[] = [];
   function Harness() {
@@ -55,7 +54,7 @@ function columnsFor(permissions: string[]): DataColumn<EndUserInfo>[] {
     return null;
   }
   try {
-    render(<Harness />, { queryClient });
+    render(<Harness />, { queryClient, initialEntries: ["/o/acme/s/all/end-users"] });
   } finally {
     orgSnapshot.mockRestore();
   }

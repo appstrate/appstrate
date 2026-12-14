@@ -24,7 +24,6 @@ import { RunCostReadout } from "../run-cost-readout";
 import { Modal } from "../modal";
 import { useFiles, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { DocumentListPanel } from "../document-list-panel";
@@ -44,13 +43,14 @@ import { useUrlModal } from "../../hooks/use-url-modal";
 import type { RunModelFallback } from "../../lib/run-model-fallback";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
-import { scheduleDetailPath } from "../../lib/package-paths";
+import { scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
+import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
 
 export function RunSnapshotInspector({
   run,
@@ -83,6 +83,7 @@ export function RunSnapshotInspector({
 }) {
   const { t } = useTranslation("agents");
   const turnsParam = useUrlModal("turns");
+  const studio = useStudioPath();
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
@@ -174,7 +175,7 @@ export function RunSnapshotInspector({
                   <Fact label={t("run.triggerType.schedule")}>
                     <Link
                       className="text-primary hover:underline"
-                      to={scheduleDetailPath(run.scheduleId)}
+                      to={studio(scheduleRest(run.scheduleId))}
                     >
                       {run.schedule_name || t("schedule.unnamed")}
                     </Link>

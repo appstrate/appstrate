@@ -32,7 +32,7 @@ import type { ConnectionRow } from "../../lib/connection-rows";
 import { useRowSpacesColumn } from "../space-column";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { clientDisplayName, defaultBadges, type ClientRow } from "../../lib/integration-clients";
 import { AccessCell, ConnectionsCell, DefaultInCell } from "./client-cells";
 import {
@@ -243,7 +243,7 @@ export function useConnectionColumns({
   return [
     {
       id: "account",
-      header: t("preferences.sectionAccount"),
+      header: t("account.sectionAccount"),
       width: 100,
       elastic: true,
       cell: (c) => (

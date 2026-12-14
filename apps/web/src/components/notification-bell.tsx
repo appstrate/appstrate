@@ -16,10 +16,10 @@ import { EmptyState, ErrorState } from "./page-states";
 import { useUnreadCount, useMarkAllRead, useNotifications } from "../hooks/use-notifications";
 import { useCanReachInSpace } from "../hooks/use-can-reach";
 import { useAgents } from "../hooks/use-packages";
-import { useOverviewMode } from "../hooks/use-overview-mode";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaces } from "../hooks/use-spaces";
 import { notificationHref, notificationRow, type NotificationItem } from "../lib/notification-row";
+import { useCurrentSpaceId, useStudioScope } from "../hooks/use-scope";
 import { isSpaceEnterable } from "../lib/space-lists";
 import { SpaceNameOf } from "./space-name";
 
@@ -33,7 +33,6 @@ export function NotificationContent({
   notifications,
   agentName,
   canReach,
-  currentSpaceId,
   spanning = false,
   onItemClick,
   markAllRead,
@@ -49,8 +48,6 @@ export function NotificationContent({
   agentName: (packageId: string) => string | undefined;
   /** Whether a row's page opens, judged in the row's space (`useCanReachInSpace`). */
   canReach: (target: string, spaceId: string | undefined) => boolean;
-  /** The working space: a row of another one enters its space on the way. */
-  currentSpaceId: string | null;
   /** « Tous les espaces »: each row names its space. */
   spanning?: boolean;
   /** A row was followed; the page it opens marks the notification read. */
@@ -66,6 +63,12 @@ export function NotificationContent({
   onLoadMore?: () => void;
 }) {
   const { t } = useTranslation(["common", "agents"]);
+  // A row's page is built in the page's Work scope: under « Tous les espaces » it stays there,
+  // naming no space (spec §5.1); in a space, or from the Organization shell, `notificationHref`
+  // retargets a row of another space to its own.
+  const scope = useStudioScope();
+  // The bell stands only where the address names an organization.
+  if (!scope) return null;
 
   return (
     <>
@@ -116,6 +119,7 @@ export function NotificationContent({
               agentName,
               (href) => canReach(href, notification.spaceId),
               t,
+              scope,
             );
             const body = (
               <>
@@ -143,7 +147,7 @@ export function NotificationContent({
             return (
               <Link
                 key={notification.id}
-                to={notificationHref(notification, target, currentSpaceId)}
+                to={notificationHref(notification, target, scope)}
                 onClick={onItemClick}
                 className="hover:bg-muted/50 flex w-full gap-3 px-4 py-3 text-left transition-colors"
               >
@@ -170,9 +174,10 @@ export function NotificationContent({
  */
 export function NotificationBell({ className }: { className?: string }) {
   const { t } = useTranslation("common");
-  // « Tous les espaces »: every space the caller holds a role in, as the org routes read them.
-  const { on: spanning } = useOverviewMode();
-  const currentSpaceId = useCurrentSpaceId();
+  // « Tous les espaces », and any address naming no space (the catalogue, the settings): every
+  // space the caller holds a role in, as the org routes read them. A space's feed needs a space.
+  const spaceId = useCurrentSpaceId();
+  const spanning = useSpansSpaces() || spaceId === null;
   const { data: spaces } = useSpaces();
   const [open, setOpen] = useState(false);
   // Only the badge's count is read on every page; the rows and the agent names they show are
@@ -217,7 +222,6 @@ export function NotificationBell({ className }: { className?: string }) {
     notifications: notifications ?? [],
     agentName: (packageId: string) => agentNames.get(packageId),
     canReach,
-    currentSpaceId,
     spanning,
     onItemClick: () => setOpen(false),
     // The spaces the list reads, every one of them.

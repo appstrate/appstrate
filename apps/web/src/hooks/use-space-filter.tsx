@@ -14,7 +14,7 @@ import {
   TEAM_PRESET,
   withSpaceChoice,
 } from "../lib/space-filter";
-import { useAdmittingSpaces } from "./use-overview-mode";
+import { useAdmittingSpaces } from "./use-spans-spaces";
 
 /**
  * The space filter of a studio list in « Tous les espaces »: one dropdown holding the « Espaces

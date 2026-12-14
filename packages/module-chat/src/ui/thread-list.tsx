@@ -86,8 +86,8 @@ import {
   renameSession,
   deleteSession,
   dropSessionFromLists,
+  orgSessionsQueryKey,
   sessionQueryKey,
-  SESSIONS_QUERY_KEY,
   type SessionSummary,
 } from "./sessions.ts";
 import {
@@ -596,7 +596,7 @@ function ConversationActionsMenu({
     }
     setConfirmingDelete(false);
     setDeleting(false);
-    await dropSessionFromLists(queryClient, session.id);
+    await dropSessionFromLists(queryClient, transport.orgId, session.id);
     if (active) select?.(null);
   };
 
@@ -785,7 +785,7 @@ function ConversationRenameDialog({
     try {
       await renameSession(transport, session.id, next);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(transport.orgId) }),
         queryClient.invalidateQueries({ queryKey: sessionQueryKey(transport.orgId, session.id) }),
       ]);
       onClose();

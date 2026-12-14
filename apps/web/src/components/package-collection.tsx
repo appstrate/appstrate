@@ -4,13 +4,12 @@
  * A collection of packages: the bar, the body, the count.
  *
  * Everything the agents, skills and integrations pages draw below their title,
- * and everything the organization's catalogue draws inside its panel. They are
+ * and everything the organization's catalogue page draws under its own. They are
  * the same objects with shared search, filters and empty states. Each caller
  * composes the columns and their visibility menu.
  *
- * What the caller decides is where the state lives (the URL on a page, the
- * component in a panel, see `ListState`) and what, if anything, hangs off each
- * row.
+ * What the caller decides is where the state lives (`ListState`), where a row
+ * leads, and what, if anything, hangs off each row.
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -93,7 +92,9 @@ export interface PackageCollectionProps {
   actions?: ReactNode;
   /** Above the bar: what this collection is. */
   header?: ReactNode;
-  /** Open a row in place rather than on its own page. */
+  /** Where a row leads instead of its Studio page (`PackagesTable`'s `rowHref`). */
+  rowHref?: (item: CardItem) => string | undefined;
+  /** What a row does when `rowHref` gives it no address. */
   rowAction?: (item: CardItem) => void;
   /** A card while the collection loads; the index pages' card when unset. */
   cardPlaceholder?: ReactNode;
@@ -123,6 +124,7 @@ export function PackageCollection({
   spanning = false,
   actions,
   header,
+  rowHref,
   rowAction,
   cardPlaceholder,
 }: PackageCollectionProps) {
@@ -226,6 +228,7 @@ export function PackageCollection({
           tableId={tableId}
           label={entity}
           items={shown}
+          rowHref={rowHref}
           rowAction={rowAction}
           columns={columns}
           isLoading={isLoading}
@@ -241,6 +244,7 @@ export function PackageCollection({
               {...item}
               showSpace={spanning}
               showRun={cardRun}
+              href={rowHref?.(item)}
               onOpen={rowAction ? () => rowAction(item) : undefined}
             />
           )}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { createAgent } from "../../helpers/seed.ts";
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -8,7 +9,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test.beforeEach(async ({ apiClient, browserCtx, authedPage: page }) => {
       await createAgent(apiClient, `@${browserCtx.org.orgSlug}`, `second-${Date.now()}`);
       await page.emulateMedia({ colorScheme });
-      await page.goto("/agents");
+      await page.goto(addressesOf(browserCtx.org).studio("agents"));
       await expect(page.getByRole("table", { name: "Agents", exact: true })).toBeVisible();
     });
 

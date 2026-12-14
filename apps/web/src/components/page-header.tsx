@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@appstrate/ui/cn";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
-import { usePageBreadcrumb } from "@/hooks/use-overlay-breadcrumb";
+import { useBreadcrumb } from "@/stores/breadcrumb-store";
 
 interface PageHeaderProps {
   title: ReactNode;
@@ -33,7 +33,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   // Pages declare their trail here, next to the code that knows the dynamic
   // labels; the shell header draws it.
-  usePageBreadcrumb(breadcrumbs ?? []);
+  useBreadcrumb(breadcrumbs ?? []);
 
   return (
     <div data-page-header className="mb-4">

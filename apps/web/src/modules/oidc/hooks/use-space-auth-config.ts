@@ -16,7 +16,7 @@ import { $api, client, type components } from "@/api/client";
 import { nullOn404 } from "@/api/errors";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgScope } from "@/hooks/use-org-scope";
-import { useCurrentSpaceId } from "@/hooks/use-current-space";
+import { useCurrentSpaceId } from "@/hooks/use-scope";
 
 /** Wire shapes from the OpenAPI spec. */
 export type SmtpConfigView = components["schemas"]["SmtpConfigView"];

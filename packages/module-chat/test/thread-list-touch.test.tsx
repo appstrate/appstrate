@@ -23,7 +23,7 @@ const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a
 // arrive as props, and it renders into the host's sidebar.
 function render(granted: string[]): string {
   const qc = new QueryClient();
-  qc.setQueryData<SessionsCache>(sessionsQueryKey("spc_a"), {
+  qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [
       {
         data: [

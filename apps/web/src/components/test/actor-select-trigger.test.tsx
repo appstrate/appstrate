@@ -6,7 +6,7 @@
  * the member list is in, the member's name replaces it.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
@@ -16,8 +16,7 @@ installFakeStorage({
 });
 
 const { ActorSelect } = await import("../actor-select.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { render } = await import("../../test/render.tsx");
+const { renderAtAddress } = await import("../../test/render-at-address.ts");
 const { $api } = await import("../../api/client.ts");
 const i18nModule = await import("../../i18n.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
@@ -39,18 +38,10 @@ function trigger(members: unknown[] | null): string {
         .queryKey,
       { id: ORG_ID, members, invitations: [] },
     );
-  const org = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  try {
-    return render(
-      <ActorSelect value={{ userId: USER_ID }} onChange={() => {}} includeEndUsers={false} />,
-      { queryClient: qc },
-    );
-  } finally {
-    org.mockRestore();
-  }
+  return renderAtAddress(
+    <ActorSelect value={{ userId: USER_ID }} onChange={() => {}} includeEndUsers={false} />,
+    { queryClient: qc, orgId: ORG_ID, path: "/o/acme/settings/members" },
+  );
 }
 
 describe("ActorSelect trigger", () => {

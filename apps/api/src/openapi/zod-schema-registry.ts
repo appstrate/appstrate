@@ -99,6 +99,7 @@ import {
 import {
   createSpaceSchema,
   updateSpaceSchema,
+  convertSpaceToTeamSchema,
   addSpaceMemberSchema,
   activatePackageSchema,
   updatePackageSchema,
@@ -467,6 +468,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/spaces/{id}",
     jsonSchema: toJsonSchema(updateSpaceSchema),
     description: "Update space",
+  },
+  {
+    method: "POST",
+    path: "/api/spaces/{id}/convert-to-team",
+    jsonSchema: toJsonSchema(convertSpaceToTeamSchema),
+    description: "Convert a personal space to a team space",
   },
 
   {

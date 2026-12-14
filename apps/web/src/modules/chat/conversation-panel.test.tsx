@@ -139,7 +139,7 @@ function recordingClient() {
 }
 
 function render(node: React.ReactElement, queryClient: QueryClient = memberSpaceClient(spaces)) {
-  return renderInSpace(node, { queryClient, overview: false });
+  return renderInSpace(node, { queryClient, spanning: false });
 }
 
 /** The Tools tab's step lines: one disclosure trigger each. */

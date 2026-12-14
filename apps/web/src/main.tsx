@@ -35,8 +35,8 @@ window.addEventListener("vite:preloadError", (event) => {
 
 // The session, `GET /api/profile` and `GET /api/orgs` share no data and authenticate on
 // the cookie alone: kick them before React mounts so they run in parallel. `GET /api/spaces`
-// starts once the org list confirms the persisted org (every space-scoped read waits on
-// it, `useSpaceResolver`).
+// starts once the org list resolves the organization the address names (`primeSpaceList`):
+// the Work shell's scope gate and every permission verdict wait on it.
 startAuthBootstrap();
 if (sessionExpected()) primeSpaceList(primeOrgList());
 

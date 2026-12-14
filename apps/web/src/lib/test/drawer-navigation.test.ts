@@ -12,7 +12,5 @@ describe("keepsDrawerOpen", () => {
     for (const state of [null, undefined, "keepDrawerOpen", {}, { keepDrawerOpen: "true" }]) {
       expect({ state, keeps: keepsDrawerOpen(state) }).toEqual({ state, keeps: false });
     }
-    // An overlay's background location is router state too, and folds the sheet.
-    expect(keepsDrawerOpen({ backgroundLocation: { pathname: "/" } })).toBe(false);
   });
 });

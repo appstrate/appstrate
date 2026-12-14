@@ -30,7 +30,7 @@ const REQUEST: ConnectionRequest = {
 function renderInvites(received: ConnectionRequest[]): string {
   const queryClient = new QueryClient();
   const { queryKey } = $api.queryOptions("get", "/api/connection-requests/received", {
-    params: { header: scopeHeader(null, null) },
+    params: { header: scopeHeader({}) },
   });
   queryClient.setQueryData(queryKey, { object: "list", data: received, hasMore: false });
   return render(<ConnectionRequestInvites packageId="@acme/gmail" />, { queryClient });

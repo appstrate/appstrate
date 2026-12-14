@@ -9,13 +9,15 @@ import { useCanReach } from "../hooks/use-can-reach";
 import { useBilling } from "../hooks/use-billing";
 import { UsageBar } from "./usage-bar";
 import { formatNumber } from "../lib/format-number";
+import { useOrgPath } from "../hooks/use-scope";
 
 /** The organization's credit gauge, at the foot of the navigation. */
 export function SidebarCredits() {
   const { t } = useTranslation();
   // The gauge links to the billing tab: fetched and drawn only where that tab
   // opens (the billing module loaded and `billing:read` granted).
-  const shown = useCanReach()("/org-settings/billing");
+  const billingHref = useOrgPath()("settings/billing");
+  const shown = useCanReach()(billingHref);
   const { data: billing, isPending } = useBilling({ enabled: shown });
 
   // The gauge's own box while billing is read, so the foot of the column holds still.
@@ -33,7 +35,7 @@ export function SidebarCredits() {
 
   return (
     <SidebarGroup className="mt-auto">
-      <Link to="/org-settings/billing" className="block rounded-md px-2 py-2">
+      <Link to={billingHref} className="block rounded-md px-2 py-2">
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
           <span className="text-sidebar-foreground/70 flex items-center gap-1.5">
             <Coins className="size-3.5" />

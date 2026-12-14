@@ -8,12 +8,15 @@ import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-q
 import { parseScopedName } from "@appstrate/core/naming";
 import { $api, client, type paths } from "../api/client";
 import type { components } from "../api/schema";
-import { useCurrentSpaceId } from "./use-current-space";
-import { agentsKeys, invalidatePaths, packageKeys } from "../lib/query-keys";
+import { useCurrentSpaceId } from "./use-scope";
+import { agentsKeys, invalidateLibraries, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { useOrgOnlyScope } from "./use-org-scope";
 import { splitPackageRef } from "../lib/package-paths";
 import type { ReachAccess } from "../lib/reach-axes";
+import { libraryReadSpaceId } from "../lib/page-space";
+import { scopeHeader } from "../lib/scoping-headers";
+import { useSpaces } from "./use-spaces";
 import {
   activationGate,
   audienceAsked,
@@ -105,15 +108,6 @@ function applyActivation(
   };
 }
 
-/** A placement change affects both libraries and the readable spaces used by direct links. */
-export function invalidateLibraries(qc: QueryClient) {
-  return invalidatePaths(qc, [
-    "/api/library",
-    "/api/spaces/{id}/library",
-    "/api/packages/{scope}/{name}/home",
-  ]);
-}
-
 /** Activation changes affect the library and every space's package/agent cache. */
 export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -124,7 +118,7 @@ export function invalidatePackageActivation(qc: QueryClient): Promise<unknown> {
   ]);
 }
 
-export function useInvalidatePackageActivation() {
+function useInvalidatePackageActivation() {
   const qc = useQueryClient();
   return () => void invalidatePackageActivation(qc);
 }
@@ -292,12 +286,27 @@ export function usePackageActivation(
 }
 
 /**
- * Replaces the access of `packageId` (`PUT …/access`) and answers the access now in force with
- * the offer's `warnings[]`. The team axis off with no space is no access: the offer is withdrawn.
+ * The space a write about the package as a whole names (every `/api/packages/…` route requires
+ * one; the server judges it in the home): where its library row reads it, home first.
  */
-export async function setPackageAccess(packageId: string, access: ReachAccess) {
+export function usePackageActSpaceOf(): (
+  packageId: string,
+  row?: LibraryPackageItem,
+) => string | null {
+  const { data: library } = useCatalogueLibrary();
+  const { data: listed } = useSpaces();
+  return (packageId, row = libraryRow(library, packageId)) =>
+    row && listed ? libraryReadSpaceId(row, listed, null) : null;
+}
+
+/** The team axis off with no space is no access: the offer is withdrawn. */
+export async function setPackageAccess(
+  packageId: string,
+  access: ReachAccess,
+  spaceId: string | null,
+) {
   const { data } = await client.PUT("/api/packages/{scope}/{name}/access", {
-    params: { path: splitPackageRef(packageId) },
+    params: { path: splitPackageRef(packageId), header: scopeHeader({ spaceId }) },
     body: {
       all_team_spaces: access.all_team_spaces,
       space_ids: access.space_ids,
@@ -309,9 +318,11 @@ export async function setPackageAccess(packageId: string, access: ReachAccess) {
 /** Widens each package of `requests` in turn (one `PUT …/access` each), then refreshes every package cache. */
 export function useOfferOrgClosure() {
   const invalidate = useInvalidatePackageActivation();
+  const actSpaceOf = usePackageActSpaceOf();
   return useMutation({
     mutationFn: async (requests: { packageId: string; access: ReachAccess }[]) => {
-      for (const { packageId, access } of requests) await setPackageAccess(packageId, access);
+      for (const { packageId, access } of requests)
+        await setPackageAccess(packageId, access, actSpaceOf(packageId));
     },
     onSettled: invalidate,
   });

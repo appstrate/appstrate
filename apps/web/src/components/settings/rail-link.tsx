@@ -23,15 +23,10 @@ function railItemClass(active: boolean): string {
   );
 }
 
-/** Shared settings-style rail row for settings and embedded configuration. */
-export function RailCount({ count, className }: { count: number; className?: string }) {
+/** A rail row's count, at its end. */
+function RailCount({ count }: { count: number }) {
   return (
-    <span
-      className={cn(
-        "bg-muted text-muted-foreground inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium tabular-nums",
-        className,
-      )}
-    >
+    <span className="bg-muted text-muted-foreground inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-medium tabular-nums">
       {count}
     </span>
   );

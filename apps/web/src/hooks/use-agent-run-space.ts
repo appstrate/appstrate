@@ -2,7 +2,7 @@
 
 import { packageDetailQueryOptions } from "./use-packages";
 import { spaceRead, useSpaceEntry } from "./use-space-entry";
-import { useCurrentOrgId } from "./use-org";
+import { useCurrentOrgId } from "./use-scope";
 
 const NO_SPACES: readonly string[] = [];
 

@@ -597,16 +597,27 @@ describe("personal spaces — the write rules", () => {
     personalId = (await ownPersonalSpace(member)).id;
   });
 
-  it("takes a rename and refuses visibility and default_role (409)", async () => {
+  it("refuses every field, its name included (409), and takes an empty body", async () => {
     const patch = (body: unknown, ctx = member) =>
       app.request(`/api/spaces/${personalId}`, {
         method: "PATCH",
         headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    const storedName = (await getDbRow(spaces, eq(spaces.id, personalId))).name;
 
-    const renamed = await patch({ name: "Mes brouillons" });
-    expect(renamed.status, await renamed.clone().text()).toBe(200);
+    // The name is fixed: every reader labels the space in their own words, so a stored one
+    // nobody sees is no setting.
+    await expectProblem(await patch({ name: "Mes brouillons" }), 409, {
+      code: "personal_space_immutable",
+    });
+    await expectProblem(await patch({ settings: { allowedRedirectDomains: ["a.test"] } }), 409, {
+      code: "personal_space_immutable",
+    });
+    expect((await getDbRow(spaces, eq(spaces.id, personalId))).name).toBe(storedName);
+    // Nothing named, nothing written: the merge-patch no-op of any space.
+    const empty = await patch({});
+    expect(empty.status, await empty.clone().text()).toBe(200);
 
     await expectProblem(await patch({ visibility: "open" }), 409, {
       code: "personal_space_immutable",
@@ -909,10 +920,11 @@ describe("personal spaces — convert to a team space", () => {
   let member: TestContext;
   let personalId: string;
 
-  const convert = (ctx: TestContext, spaceId: string) =>
+  const convert = (ctx: TestContext, spaceId: string, body: unknown = { name: "Reprise" }) =>
     app.request(`/api/spaces/${spaceId}/convert-to-team`, {
       method: "POST",
-      headers: orgOnlyHeaders(ctx),
+      headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
     });
 
   beforeEach(async () => {
@@ -926,10 +938,14 @@ describe("personal spaces — convert to a team space", () => {
     // The case the 30-day window exists for: keep what the departing member
     // built, without ever letting an admin read it as-is.
     await removeMember(owner.orgId, member.user.id, ownerActor(owner));
-    const res = await convert(owner, personalId);
+    const res = await convert(owner, personalId, { name: "Reprise de Léa" });
     expect(res.status, await res.clone().text()).toBe(200);
-    expect((await res.json()) as { personal: boolean; visibility: string }).toMatchObject({
+    expect(
+      (await res.json()) as { personal: boolean; visibility: string; name: string },
+    ).toMatchObject({
       personal: false,
+      // The team name the admin gave, written with the conversion.
+      name: "Reprise de Léa",
       // Nothing about the CONTENTS became less private.
       visibility: "private",
     });
@@ -937,6 +953,7 @@ describe("personal spaces — convert to a team space", () => {
     const row = await getDbRow(spaces, eq(spaces.id, personalId));
     expect(row.ownerUserId).toBeNull();
     expect(row.orphanedAt).toBeNull();
+    expect(row.name).toBe("Reprise de Léa");
 
     // No `space_members` row: only an orphaned space converts, and its former
     // owner is by construction no longer a member of the organization.
@@ -955,6 +972,16 @@ describe("personal spaces — convert to a team space", () => {
         eq(auditEvents.resourceId, personalId),
       )!,
     );
+  });
+
+  it("requires the team name (400) and converts nothing without one", async () => {
+    await removeMember(owner.orgId, member.user.id, ownerActor(owner));
+    for (const body of [{}, { name: "" }, { name: "x".repeat(101) }, { name: "Ok", extra: 1 }]) {
+      await expectProblem(await convert(owner, personalId, body), 400);
+    }
+    const row = await getDbRow(spaces, eq(spaces.id, personalId));
+    expect(row.ownerUserId).toBe(member.user.id);
+    expect(row.orphanedAt).not.toBeNull();
   });
 
   it("refuses a LIVE personal space — 404 to an admin, 409 to its own owner", async () => {
@@ -1017,7 +1044,8 @@ describe("personal spaces — 404 before 409 on the three administrative acts", 
     "convert-to-team": (ctx: TestContext, spaceId: string) =>
       app.request(`/api/spaces/${spaceId}/convert-to-team`, {
         method: "POST",
-        headers: orgOnlyHeaders(ctx),
+        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Reprise" }),
       }),
     sweep: (ctx: TestContext, spaceId: string) =>
       app.request(`/api/spaces/${spaceId}/sweep-now`, {
@@ -1588,7 +1616,7 @@ describe("personal spaces — offboarding", () => {
     await ageOrphan(personalId);
     expect((await listSweepablePersonalSpaces()).map((s) => s.id)).toContain(personalId);
 
-    await convertPersonalSpaceToTeam(owner.orgId, personalId);
+    await convertPersonalSpaceToTeam(owner.orgId, personalId, "Reprise");
 
     await expect(emptyAndDeletePersonalSpace(owner.orgId, personalId)).rejects.toMatchObject({
       status: 409,
@@ -1606,7 +1634,7 @@ describe("personal spaces — offboarding", () => {
     await removeMember(owner.orgId, member.user.id, ownerActor(owner));
     await ageOrphan(personalId);
 
-    await convertPersonalSpaceToTeam(owner.orgId, personalId);
+    await convertPersonalSpaceToTeam(owner.orgId, personalId, "Reprise");
 
     const row = await getDbRow(
       spacePackages,

@@ -3,11 +3,14 @@
 import type { BillingEmailType, BillingEmailPropsMap } from "./types.ts";
 import { renderBillingEmail } from "./registry.ts";
 import { logger } from "../logger.ts";
+import { getAppUrl } from "../platform.ts";
+import { billingSettingsUrl } from "./layout.ts";
 
 // Injected by the module's init() — platform provides these
 let _sendMail: ((to: string, subject: string, html: string) => Promise<void>) | null = null;
 let _getRecipients: ((orgId: string) => Promise<string[]>) | null = null;
 let _getOrgName: ((orgId: string) => Promise<string | null>) | null = null;
+let _getOrgSlug: ((orgId: string) => Promise<string | null>) | null = null;
 
 export function initBillingEmail(deps: {
   sendMail: (to: string, subject: string, html: string) => Promise<void>;
@@ -19,10 +22,27 @@ export function initBillingEmail(deps: {
   getRecipients: (orgId: string) => Promise<string[]>;
   /** A required member of the workspace `ModuleInitContext`. */
   getOrgName: (orgId: string) => Promise<string | null>;
+  /** A required member of the workspace `ModuleInitContext`. */
+  getOrgSlug: (orgId: string) => Promise<string | null>;
 }): void {
   _sendMail = deps.sendMail;
   _getRecipients = deps.getRecipients;
   _getOrgName = deps.getOrgName;
+  _getOrgSlug = deps.getOrgSlug;
+}
+
+/** An org's billing page, absolute, or `null` (logged) when there is none to send anyone to. */
+async function orgBillingSettingsUrl(orgId: string): Promise<string | null> {
+  if (!_getOrgSlug) {
+    logger.warn("Billing email dropped: the email transport is not initialized", { orgId });
+    return null;
+  }
+  const slug = await _getOrgSlug(orgId);
+  if (!slug) {
+    logger.warn("Billing email dropped: the organization has no billing page", { orgId });
+    return null;
+  }
+  return billingSettingsUrl(getAppUrl(), slug);
 }
 
 /**
@@ -97,4 +117,20 @@ export function sendBillingEmail<T extends BillingEmailType>(
       });
     }
   })();
+}
+
+/**
+ * {@link sendBillingEmail} for an email whose call to action is the org's billing page, whose
+ * address `props` receives. An org with no billing page gets no email. Fire-and-forget.
+ */
+export function sendBillingEmailToBillingPage<T extends BillingEmailType>(
+  orgId: string,
+  type: T,
+  props: (billingUrl: string) => BillingEmailPropsMap[T],
+): void {
+  void orgBillingSettingsUrl(orgId)
+    .then((billingUrl) => {
+      if (billingUrl) sendBillingEmail(orgId, type, props(billingUrl));
+    })
+    .catch((err) => logger.error("Failed to send billing email", { err, type, orgId }));
 }

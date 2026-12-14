@@ -1,35 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Paramètres section URLs: the section in the query, the tab in the hash. A link carries
-// nothing else from the page it leaves, so a modal open there does not follow.
+// Section URLs of a rail: the section in the query, the tab in the hash. Nothing else follows
+// from the page left, so a modal open there does not.
+
+export const SECTION_PARAM = "section";
+
+export const CONFIGURATION_TAB = "configuration";
+
 export type ConfigurationSection =
   "model" | "proxy" | "size" | "inputs" | "connections" | "schedules";
 
+export type IntegrationConfigurationSection = "authentication" | "access" | "tools";
+
+/** Edited by one editor. */
 export const AGENT_DEFINITION_SECTIONS = ["general", "schema", "skills", "integrations"] as const;
 
 export type AgentDefinitionSection = (typeof AGENT_DEFINITION_SECTIONS)[number];
 
-export type AgentSettingsSection =
-  ConfigurationSection | AgentDefinitionSection | PackageCommonSectionId;
+/** `functioning` is the read of a reader who may not edit it. */
+export const INTEGRATION_DEFINITION_SECTIONS = [
+  "identity",
+  "source",
+  "auth-methods",
+  "tools",
+] as const;
 
-/** The sections every package's Paramètres has (`PackageCommonSection`). */
-export type PackageCommonSectionId = "files" | "versions";
-
-export const isPackageCommonSection = (section: string): section is PackageCommonSectionId =>
-  section === "files" || section === "versions";
-
-export type PackageSettingsSection = PackageCommonSectionId | "general";
-
-export type IntegrationSettingsSection =
-  | "files"
-  | "versions"
-  | "functioning"
-  | "authentication"
-  | "access"
-  | "identity"
-  | "source"
-  | "auth-methods"
-  | "tools";
+export type IntegrationDefinitionRailSection =
+  (typeof INTEGRATION_DEFINITION_SECTIONS)[number] | "functioning";
 
 /** `extra` names what opens inside the section: a file, a modal. */
 type Extra = Record<string, string>;
@@ -44,20 +41,23 @@ export function sectionHref(
   return `${pathname}?${new URLSearchParams({ [param]: section, ...extra }).toString()}#${tab}`;
 }
 
-export function agentSettingsHref(pathname: string, section: AgentSettingsSection, extra?: Extra) {
-  return sectionHref(pathname, "settings", "agentSettings", section, extra);
-}
-
-/** An integration's Paramètres is its `settings` tab. */
-export function integrationSettingsHref(
+export function agentConfigurationHref(
   pathname: string,
-  section: IntegrationSettingsSection,
+  section: ConfigurationSection,
   extra?: Extra,
 ) {
-  return sectionHref(pathname, "settings", "integrationSettings", section, extra);
+  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section, extra);
 }
 
-/** The editor a Paramètres URL mounts, for `EditorPlaceContext`: the definition sections are one editor, and the `file` remounts it like a section. */
+export function integrationConfigurationHref(
+  pathname: string,
+  section: IntegrationConfigurationSection,
+  extra?: Extra,
+) {
+  return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section, extra);
+}
+
+/** The definition sections are one editor; a `file` remounts it like a section. */
 export function settingsEditorPlace(
   section: string,
   search: URLSearchParams,

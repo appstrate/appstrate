@@ -26,7 +26,7 @@ function warnings(reason: string, permissions: string[]): string {
     metadata: { unavailable_tools: [{ integration_id: INTEGRATION, name: "write", reason }] },
   });
   return renderInSpace(<RunWarnings run={run} modelFallback={null} />, {
-    overview: false,
+    spanning: false,
     queryClient: memberSpaceClient([testSpace("spc_a", permissions)]),
   });
 }
@@ -36,7 +36,7 @@ describe("the unavailable-tools card's « Gérer les outils » link", () => {
     it(`is shown for ${reason} when the integration is reachable`, () => {
       const html = warnings(reason, ["integrations:read"]);
       expect(html).toContain(MANAGE);
-      expect(html).toContain("integrationSettings=tools");
+      expect(html).toContain("section=tools#configuration");
     });
 
     it(`is absent for ${reason} when the integration is not reachable`, () => {

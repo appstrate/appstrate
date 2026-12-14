@@ -70,6 +70,59 @@ const scheduleListResponses = {
   "403": { $ref: "#/components/responses/Forbidden" },
 };
 
+/** The answers of both schedule reads (`GET /api/schedules/{id}`, `GET /api/orgs/{orgId}/schedules/{id}`). */
+const scheduleReadResponses = {
+  "200": {
+    description: "Schedule details",
+    headers: {
+      ...STD_RESPONSE_HEADERS,
+      ETag: {
+        description:
+          "The schedule's version (its `updatedAt` in milliseconds, quoted). Send it as `If-Match` on `PATCH /api/schedules/{id}` to refuse overwriting a write you have not seen.",
+        schema: { type: "string" },
+      },
+    },
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/Schedule" },
+        example: {
+          id: "sched_cm1abc456def789",
+          packageId: "@acme/email-sorter",
+          userId: "usr_r3t5w8y1z6",
+          endUserId: null,
+          orgId: "org_r3t5w8y1z6",
+          spaceId: "spc_9c1f4a2e-7b30-4d58-9a61-2e5c8f0b3d47",
+          name: "Weekday morning sort",
+          enabled: true,
+          disabled_reason: null,
+          cron_expression: "0 9 * * 1-5",
+          timezone: "Europe/Paris",
+          input: { folder: "inbox", maxEmails: 50 },
+          generation_config_override: null,
+          model_id_override: null,
+          proxy_id_override: null,
+          version_override: "1.2.0",
+          connection_overrides: null,
+          dependency_overrides: null,
+          last_run_at: "2026-01-15T09:00:00Z",
+          next_run_at: "2026-01-16T09:00:00Z",
+          createdAt: "2026-01-14T14:00:00Z",
+          updatedAt: "2026-01-15T09:00:05Z",
+          agent_name: "Email Sorter",
+          actor_name: "Pierre",
+          actor_type: "user",
+          running_runs: 0,
+          unread_count: 2,
+          last_run_number: 12,
+        },
+      },
+    },
+  },
+  "401": { $ref: "#/components/responses/Unauthorized" },
+  "403": { $ref: "#/components/responses/Forbidden" },
+  "404": { $ref: "#/components/responses/NotFound" },
+};
+
 export const schedulesPaths = {
   "/api/schedules": {
     get: {
@@ -103,6 +156,22 @@ export const schedulesPaths = {
         ...scheduleListResponses,
         "400": { $ref: "#/components/responses/ValidationError" },
       },
+    },
+  },
+  "/api/orgs/{orgId}/schedules/{id}": {
+    get: {
+      operationId: "getOrgSchedule",
+      "x-appstrate-space": { kind: "aggregate" },
+      tags: ["Schedules"],
+      summary: "Get a schedule in any space of the organization",
+      description:
+        "One schedule, in whichever space of the organization holds it — `GET /api/schedules/{id}` without naming the space, with the same body and `ETag`, judged in the schedule's own space: it needs `schedules:read` there, and its run counters follow the caller's run-read grant there. The schedule carries its `spaceId`; every act on it (update, delete, its runs) goes to its single-space route in that space. 404, the same as for an unknown id, for a schedule in a space the caller does not reach or does not read schedules in. " +
+        ORG_READ_REACH,
+      parameters: [
+        { $ref: "#/components/parameters/OrgIdPath" },
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: scheduleReadResponses,
     },
   },
   "/api/agents/{scope}/{name}/schedules": {
@@ -316,57 +385,7 @@ export const schedulesPaths = {
         { $ref: "#/components/parameters/XSpaceId" },
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
-      responses: {
-        "200": {
-          description: "Schedule details",
-          headers: {
-            ...STD_RESPONSE_HEADERS,
-            ETag: {
-              description:
-                "The schedule's version (its `updatedAt` in milliseconds, quoted). Send it as `If-Match` on `PATCH /api/schedules/{id}` to refuse overwriting a write you have not seen.",
-              schema: { type: "string" },
-            },
-          },
-          content: {
-            "application/json": {
-              schema: { $ref: "#/components/schemas/Schedule" },
-              example: {
-                id: "sched_cm1abc456def789",
-                packageId: "@acme/email-sorter",
-                userId: "usr_r3t5w8y1z6",
-                endUserId: null,
-                orgId: "org_r3t5w8y1z6",
-                spaceId: "spc_9c1f4a2e-7b30-4d58-9a61-2e5c8f0b3d47",
-                name: "Weekday morning sort",
-                enabled: true,
-                disabled_reason: null,
-                cron_expression: "0 9 * * 1-5",
-                timezone: "Europe/Paris",
-                input: { folder: "inbox", maxEmails: 50 },
-                generation_config_override: null,
-                model_id_override: null,
-                proxy_id_override: null,
-                version_override: "1.2.0",
-                connection_overrides: null,
-                dependency_overrides: null,
-                last_run_at: "2026-01-15T09:00:00Z",
-                next_run_at: "2026-01-16T09:00:00Z",
-                createdAt: "2026-01-14T14:00:00Z",
-                updatedAt: "2026-01-15T09:00:05Z",
-                agent_name: "Email Sorter",
-                actor_name: "Pierre",
-                actor_type: "user",
-                running_runs: 0,
-                unread_count: 2,
-                last_run_number: 12,
-              },
-            },
-          },
-        },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-      },
+      responses: scheduleReadResponses,
     },
     patch: {
       operationId: "updateSchedule",

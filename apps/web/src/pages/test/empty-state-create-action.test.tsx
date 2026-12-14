@@ -4,8 +4,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { $api, type components } from "../../api/client.ts";
 import { ApiKeysPage } from "../api-keys-page.tsx";
-import { orgStore } from "../../stores/org-store.ts";
-import { spaceStore } from "../../stores/space-store.ts";
+import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -50,13 +49,8 @@ function emptyApiKeysPage(permissions: string[]): string {
     createdAt: org.createdAt,
     updatedAt: org.createdAt,
   };
-  const orgSnapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: org.id,
-  });
-  const spaceSnapshot = spyOn(spaceStore, "getInitialState").mockReturnValue({
-    ...spaceStore.getInitialState(),
-    id: space.id,
+  const orgSnapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { [org.slug]: org.id },
   });
   const orgHeader = { "X-Org-Id": org.id };
   const header = { ...orgHeader, "X-Space-Id": space.id };
@@ -70,10 +64,12 @@ function emptyApiKeysPage(permissions: string[]): string {
     { object: "list", data: [], hasMore: false },
   );
   try {
-    return render(<ApiKeysPage />, { queryClient });
+    return render(<ApiKeysPage />, {
+      queryClient,
+      initialEntries: [`/o/${org.slug}/s/${space.id}/settings/api-keys`],
+    });
   } finally {
     orgSnapshot.mockRestore();
-    spaceSnapshot.mockRestore();
   }
 }
 

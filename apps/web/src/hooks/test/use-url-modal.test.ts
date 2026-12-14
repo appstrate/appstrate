@@ -119,7 +119,7 @@ describe("closing a modal twice from one entry", () => {
 
   it("goes back once when an Apply renames the target and the old name then drops", async () => {
     const router = createMemoryRouter([{ path: "*" }], {
-      initialEntries: ["/agents", "/agents/@acme/a"],
+      initialEntries: ["/o/acme/s/spc_a/agents", "/o/acme/s/spc_a/agents/@acme/a"],
       initialIndex: 1,
     });
     const opening = modalParamStep(router.state.location, "field-input", "old_key");
@@ -128,14 +128,14 @@ describe("closing a modal twice from one entry", () => {
       { pathname: router.state.location.pathname, search: opening.search },
       { replace: opening.replace, state: opening.state },
     );
-    expect(where(router)).toBe("/agents/@acme/a?field-input=old_key");
+    expect(where(router)).toBe("/o/acme/s/spc_a/agents/@acme/a?field-input=old_key");
 
     // Apply closes, and the same render, still on `old_key`, finds no field by
     // that name and closes again.
     const guard = closeOncePerEntry();
     const rendered = router.state.location;
     await Promise.all([close(router, rendered, guard), close(router, rendered, guard)]);
-    expect(where(router)).toBe("/agents/@acme/a");
+    expect(where(router)).toBe("/o/acme/s/spc_a/agents/@acme/a");
   });
 
   it("still closes from the next entry", () => {
@@ -157,16 +157,16 @@ describe("opening a modal on another address", () => {
   it("closes it the way Back does, to the list it was opened from", async () => {
     // A link into the catalogue opens a package's sheet on its own kind.
     const router = createMemoryRouter([{ path: "*" }], {
-      initialEntries: ["/catalogue/agent?view=spaces"],
+      initialEntries: ["/o/acme/catalogue/agent?view=spaces"],
     });
     const from = router.state.location;
-    await router.navigate("/catalogue/skill?package=%40acme%2Fnotes", {
+    await router.navigate("/o/acme/catalogue/skill?package=%40acme%2Fnotes", {
       state: modalOpeningState(from.state, "package"),
     });
     const { location } = router.state;
     expect(modalParamStep(location, "package", null)).toEqual({ back: true });
     await router.navigate(-1);
-    expect(router.state.location.pathname).toBe("/catalogue/agent");
+    expect(router.state.location.pathname).toBe("/o/acme/catalogue/agent");
     expect(router.state.location.search).toBe("?view=spaces");
   });
 

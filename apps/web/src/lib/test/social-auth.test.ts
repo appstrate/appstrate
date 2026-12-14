@@ -58,10 +58,10 @@ describe("socialSignInRequest", () => {
 
 describe("linkSocialRequest", () => {
   it("returns a refusal to the security page", () => {
-    expect(linkSocialRequest("google", { pathname: "/preferences/security", search: "" })).toEqual({
+    expect(linkSocialRequest("google", { pathname: "/account/security", search: "" })).toEqual({
       provider: "google",
-      callbackURL: "/preferences",
-      errorCallbackURL: "/preferences/security",
+      callbackURL: "/account",
+      errorCallbackURL: "/account/security",
     });
   });
 });

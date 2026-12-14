@@ -4,7 +4,7 @@
  * The integration index: what this space can use. Like every index it holds the ACTIVE set; one
  * placed here but switched off, or never switched on, is in the space library. In « Tous
  * les espaces » it lists every space the reader reaches, each integration once naming its spaces;
- * creating and importing act in the page's space (`useSpaceAction`).
+ * creating and importing act in the page's space (`useSpaceAction`), handed to their dialogs.
  */
 
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { CardGrid } from "../components/card-grid";
 import { PackageCard, PackageCardSkeleton } from "../components/package-card";
 import { ListViewTabs } from "../components/list-view-tabs";
 import { packageCardItem } from "../lib/package-card-item";
-import { packageDetailPath } from "../lib/package-paths";
+import { isSpaceId, packageRest, type SpaceId } from "../lib/addresses";
 import { useListView } from "../stores/list-view-store";
 import { DataTable } from "../components/data-table";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -40,7 +40,7 @@ import { useConnectionCounts } from "../hooks/use-me-connections";
 import { usePackageList } from "../hooks/use-packages";
 import { useOrg } from "../hooks/use-org";
 import { useColumnVisibility } from "../stores/column-visibility-store";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 import { readerFiltered } from "../lib/list-filters";
@@ -48,22 +48,33 @@ import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 import { useSpaceLink } from "../hooks/use-current-space";
 import { IntegrationSourceLabel } from "../components/integration-source-label";
 import { useIntegrationListColumns } from "./integration-list-columns";
+import { useStudioPath } from "../hooks/use-scope";
 
 export function IntegrationsPage() {
   const { t } = useTranslation(["settings", "common"]);
   const orgName = useOrg().currentOrg?.name ?? "";
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // The server answers the active set of this space (or of each, spanning): the
   // index route every type page asks, not the management listing.
   const { data: active = [], isLoading, error } = usePackageList("integration", spanning);
   const connectionCount = useConnectionCounts();
   const linkInSpace = useSpaceLink();
+  const studio = useStudioPath();
   const [view, setView] = useListView("integrations");
   const list = useListParams(["origin", "source", "space"]);
   const searchPlaceholder = useSearchPlaceholder(t("integrations.title"));
-  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions("integration", t("integrations.create"));
   const [creating, setCreating] = useState(false);
+  const {
+    canCreate,
+    creation,
+    importing,
+    setImporting,
+    createAction,
+    actionsMenu,
+    space: actsIn,
+  } = usePackageIndexActions("integration", t("integrations.create"));
+  // The wizard creates in one space and opens at its address (`/s/all` has no wizard).
+  const wizardAddress = (spaceId: SpaceId) => studio("integrations/new/mcp", spaceId);
 
   const origins = list.values("origin", INTEGRATION_ORIGINS);
   const sources = list.values("source", INTEGRATION_SOURCES);
@@ -150,7 +161,7 @@ export function IntegrationsPage() {
           rows={shown}
           rowKey={(integration) => integration.id}
           rowHref={(integration) =>
-            linkInSpace(packageDetailPath("integration", integration.id), integration.space_ids)
+            linkInSpace(studio(packageRest("integration", integration.id)), integration.space_ids)
           }
           rowLabel={(integration) => integration.name}
           isLoading={isLoading}
@@ -193,27 +204,37 @@ export function IntegrationsPage() {
         count={isLoading || error ? undefined : t("integrations.count", { count: shown.length })}
       />
 
-      {importing && canCreate && (
-        <ImportModal type="integration" onClose={() => setImporting(false)} />
-      )}
-      {creation.isOpen && (
-        <CreationHandoffModal
-          resource="integration"
-          onClose={creation.close}
-          onFromUrl={() => creation.leave("/integrations/new/mcp")}
-          onManual={() => {
-            creation.close();
-            setCreating(true);
-          }}
-          onImport={() => {
-            creation.close();
-            setImporting(true);
-          }}
-          onChat={creation.openChat}
-        />
-      )}
-      {creating && canCreate && (
-        <CreatePackageModal type="integration" onClose={() => setCreating(false)} />
+      {/* The import, the creation and their chooser act in the space the actions act in. */}
+      {isSpaceId(actsIn) && (
+        <>
+          {importing && canCreate && (
+            <ImportModal type="integration" spaceId={actsIn} onClose={() => setImporting(false)} />
+          )}
+          {creation.isOpen && (
+            <CreationHandoffModal
+              resource="integration"
+              spaceId={actsIn}
+              onClose={creation.close}
+              onFromUrl={() => creation.leave(wizardAddress(actsIn))}
+              onManual={() => {
+                creation.close();
+                setCreating(true);
+              }}
+              onImport={() => {
+                creation.close();
+                setImporting(true);
+              }}
+              onChat={creation.openChat}
+            />
+          )}
+          {creating && canCreate && (
+            <CreatePackageModal
+              type="integration"
+              spaceId={actsIn}
+              onClose={() => setCreating(false)}
+            />
+          )}
+        </>
       )}
     </div>
   );

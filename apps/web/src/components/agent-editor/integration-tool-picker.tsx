@@ -43,7 +43,7 @@ import { Button } from "@appstrate/ui/components/button";
 import { PackageToolCatalog } from "../package-detail/package-tool-catalog";
 import { unavailableReason } from "../../lib/tool-unavailable-reason";
 import { useIntegrationDetail } from "../../hooks/use-integrations";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import type { ResourceEntry } from "./types";
 import { isPlatformEntry } from "./utils";

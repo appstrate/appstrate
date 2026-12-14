@@ -36,8 +36,8 @@ export function DetailTabs<T extends string>({
 
 /**
  * Underlined tabs, `end` at the far right (a search, a filter): the tab list of
- * `HeaderTabBar`, and of a page with no shell header of its own (an overlay's)
- * once it draws the band's rule under it. Needs a `<DetailTabs>` above.
+ * `HeaderTabBar`, and of a page that draws it in its own body (a settings page)
+ * with the band's rule under it. Needs a `<DetailTabs>` above.
  */
 export function UnderlineTabList<T extends string>({
   tabs,

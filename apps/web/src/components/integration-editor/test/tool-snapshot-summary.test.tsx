@@ -73,7 +73,7 @@ function view(
           : undefined
       }
     />,
-    { overview: false, queryClient },
+    { spanning: false, queryClient },
   );
 }
 

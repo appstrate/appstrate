@@ -7,7 +7,7 @@ import { invalidatePaths } from "@/lib/query-keys";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import { useInvalidatePaths } from "@/hooks/use-invalidate-paths";
 import { useOrgOnlyScope } from "@/hooks/use-org-scope";
-import { useCurrentSpaceId } from "@/hooks/use-current-space";
+import { useCurrentSpaceId } from "@/hooks/use-scope";
 import { usePermissions } from "@/hooks/use-permissions";
 
 /** Wire shape from the OpenAPI spec (components.schemas.WebhookObject). */
@@ -32,7 +32,10 @@ const WEBHOOK_EVENT_SET: Record<WebhookEvent, true> = {
 };
 export const WEBHOOK_EVENTS = Object.keys(WEBHOOK_EVENT_SET) as WebhookEvent[];
 
-/** `X-Org-Id` is passed explicitly so it is part of the query key (org switch refetches). */
+/**
+ * `X-Org-Id` is passed explicitly so it is part of the query key (org switch refetches). The pages
+ * are one space's (`/s/:space/settings/webhooks`): every write takes the address's space.
+ */
 function useWebhookScope() {
   const org = useOrgOnlyScope();
   const spaceId = useCurrentSpaceId();

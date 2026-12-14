@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, packageRest } from "../../helpers/addresses.ts";
 import { seedModel } from "../../helpers/models.ts";
 
 test("a launch the page knows is blocked asks first, and picks up an external activation", async ({
@@ -45,7 +46,7 @@ test("a launch the page knows is blocked asks first, and picks up an external ac
   expect((await apiClient.post(placements, { packageId: integration })).ok()).toBe(true);
   expect((await apiClient.delete(`${placements}/${integration}`)).ok()).toBe(true);
 
-  await page.goto(`/agents/${agent}`);
+  await page.goto(addressesOf(browserCtx.org).studio(packageRest("agent", agent)));
   // The page's readiness already says the run is blocked (the warning dot): a click opens the
   // recovery from that verdict and sends no launch the server would refuse (#1934).
   const launches: string[] = [];

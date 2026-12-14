@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { ShellPageHeading } from "../components/shell-page-heading";
+import { useBreadcrumb } from "../stores/breadcrumb-store";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, CheckCircle } from "lucide-react";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { FieldError } from "@appstrate/ui/components/field";
-import { AuthLayout } from "../components/auth-layout";
 import { AuthLink, AuthMessage } from "../components/auth-message";
 import { NewPasswordFields, type NewPasswordValues } from "../components/auth-fields";
 import { useAppForm } from "../hooks/use-app-form";
@@ -16,6 +17,7 @@ import { errorMessage } from "../lib/mutation-error";
 
 export function ResetPasswordPage() {
   const { t } = useTranslation(["settings", "common"]);
+  useBreadcrumb([{ label: t("resetPassword.title") }]);
   const { resetPassword } = useAuth();
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token");
@@ -29,15 +31,13 @@ export function ResetPasswordPage() {
 
   if (!token) {
     return (
-      <AuthLayout>
-        <AuthMessage
-          icon={AlertCircle}
-          tone="destructive"
-          description={t("resetPassword.invalidToken")}
-          backTo="/forgot-password"
-          backLabel={t("resetPassword.requestNew")}
-        />
-      </AuthLayout>
+      <AuthMessage
+        icon={AlertCircle}
+        tone="destructive"
+        description={t("resetPassword.invalidToken")}
+        backTo="/forgot-password"
+        backLabel={t("resetPassword.requestNew")}
+      />
     );
   }
 
@@ -56,45 +56,39 @@ export function ResetPasswordPage() {
 
   if (success) {
     return (
-      <AuthLayout>
-        <AuthMessage
-          icon={CheckCircle}
-          title={t("resetPassword.successTitle")}
-          description={t("resetPassword.successDescription")}
-          backTo="/login"
-          backLabel={t("magicLink.backToLogin")}
-        />
-      </AuthLayout>
+      <AuthMessage
+        icon={CheckCircle}
+        title={t("resetPassword.successTitle")}
+        description={t("resetPassword.successDescription")}
+        backTo="/login"
+        backLabel={t("magicLink.backToLogin")}
+      />
     );
   }
 
   return (
-    <AuthLayout>
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col items-center gap-2">
-          <h1 className="text-xl font-bold">{t("resetPassword.title")}</h1>
-          <p className="text-muted-foreground text-center text-sm">
-            {t("resetPassword.description")}
-          </p>
-        </div>
-        <form
-          onSubmit={form.handleSubmit(onSubmit)}
-          noValidate
-          className="mx-auto flex w-full max-w-sm flex-col gap-4"
-        >
-          <NewPasswordFields form={form} />
-          <FieldError>{error}</FieldError>
-          {revocationFailed && (
-            <AuthLink to="/forgot-password">{t("resetPassword.requestNew")}</AuthLink>
-          )}
-          <PendingButton type="submit" className="w-full" pending={form.formState.isSubmitting}>
-            {t("resetPassword.submit")}
-          </PendingButton>
-        </form>
-        <AuthLink to="/login" className="text-center">
-          {t("magicLink.backToLogin")}
-        </AuthLink>
-      </div>
-    </AuthLayout>
+    <div className="flex flex-col gap-6">
+      <ShellPageHeading
+        title={t("resetPassword.title")}
+        description={t("resetPassword.description")}
+      />
+      <form
+        onSubmit={form.handleSubmit(onSubmit)}
+        noValidate
+        className="mx-auto flex w-full max-w-sm flex-col gap-4"
+      >
+        <NewPasswordFields form={form} />
+        <FieldError>{error}</FieldError>
+        {revocationFailed && (
+          <AuthLink to="/forgot-password">{t("resetPassword.requestNew")}</AuthLink>
+        )}
+        <PendingButton type="submit" className="w-full" pending={form.formState.isSubmitting}>
+          {t("resetPassword.submit")}
+        </PendingButton>
+      </form>
+      <AuthLink to="/login" className="text-center">
+        {t("magicLink.backToLogin")}
+      </AuthLink>
+    </div>
   );
 }

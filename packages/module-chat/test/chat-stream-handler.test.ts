@@ -1027,7 +1027,7 @@ describe("handleChatStream", () => {
           {
             orgId: ctx.orgId,
             requested: null,
-            reason: "No enabled model is configured (Settings → Models).",
+            reason: "No enabled model is configured (Settings › Organization settings › Models).",
           },
         ],
       ]);

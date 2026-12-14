@@ -18,7 +18,7 @@ import {
   useCreateModelProviderPairing,
   useModelProviderPairingStatus,
 } from "../hooks/use-model-provider-pairing";
-import { useCurrentOrgId } from "../hooks/use-org";
+import { useCurrentOrgId } from "../hooks/use-scope";
 import { addPendingPairing, markPairingShown, resumablePairing } from "../stores/pairing-store";
 import { pairingRequestBody, type PairingTarget } from "../lib/oauth-pairing";
 

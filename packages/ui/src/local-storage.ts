@@ -25,11 +25,14 @@ export const LOCAL_STORAGE_KEYS = {
   theme: { zone: "web", key: "theme" },
   sidebar: { zone: "web", key: "sidebar" },
   chatSidebar: { zone: "web", key: "chatSidebar" },
+  /** One width for every shell's bar: the Work sidebar and the Account and Organization rails. */
   sidebarWidth: { zone: "web", key: "sidebarWidth" },
-  currentOrg: { zone: "web", key: "currentOrg" },
+  lastOrg: { zone: "web", key: "lastOrg" },
+  /** Per account and organization: the last Studio scope, `all` or a space id. */
+  lastScope: { zone: "web", key: "lastScope" },
+  /** Per account and organization: the last single space worked in, never `all`. */
   lastSpace: { zone: "web", key: "lastSpace" },
   viewAs: { zone: "web", key: "viewAs" },
-  overview: { zone: "web", key: "overview" },
   pendingPairings: { zone: "web", key: "pendingPairings" },
   sidebarTips: { zone: "web", key: "sidebarTips", scope: "user" },
   /** Per list name (sub-key). */

@@ -51,7 +51,7 @@ export function PageActionsMenu({
   contentClassName,
 }: PageActionsMenuProps) {
   const page = usePageSpace();
-  const split = page.on && page.spaces.length > 0 ? inPageSpace : undefined;
+  const split = page.spanning && page.spaces.length > 0 ? inPageSpace : undefined;
   const { t } = useTranslation("common");
   const offered = (actions ?? []).filter((action) => !action.hidden);
   const hasChildren = Children.toArray(children).length > 0;

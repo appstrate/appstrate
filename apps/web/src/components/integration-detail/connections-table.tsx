@@ -11,7 +11,7 @@ import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-
 import { isConnectionOwnedBy } from "../integration-connect/connection-ownership";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAuth } from "../../hooks/use-auth";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaces } from "../../hooks/use-spaces";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { connectionOptionLabel } from "../../lib/connection-set";
@@ -37,12 +37,15 @@ export function ConnectionsTable({
   packageId,
   sources,
   spanning,
+  headerAction,
   emptyAction,
 }: {
   packageId: string;
   /** One read per space listed; the working space's alone outside « Tous les espaces ». */
   sources: readonly IntegrationDetailIn[];
   spanning: boolean;
+  /** The section header's action (the page's add action, drawn again in the list's own header). */
+  headerAction?: ReactNode;
   /** The way out of an empty list (the page's add action); none where nothing can be added. */
   emptyAction?: ReactNode;
 }) {
@@ -160,6 +163,11 @@ export function ConnectionsTable({
   ];
   return (
     <div data-testid="integration-connections-table">
+      {/* The twin of the connection requests' header below. */}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">{t("integration.connection.tableLabel")}</h4>
+        {headerAction}
+      </div>
       <ListToolbar
         search={{
           value: list.search,

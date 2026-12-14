@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
@@ -12,16 +13,20 @@ import {
 } from "../../hooks/use-paginated-runs";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
+import { ReadSpaceProvider } from "../../hooks/read-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { launchFromOptions } from "../../lib/run-launch";
 import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
-import type { PackageActionsDropdownProps } from "./use-package-actions";
-import { deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
+import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
+import { useViewPackageEntry } from "./use-view-package-entry";
+import { menuSections, type PackageMenuEntry } from "./package-menu";
+import { deedEntry, deedOfAction, usePageSpaceDeed, type SpaceDeed } from "../space-deed";
 
 type Confirmation = "clearRuns" | "clearMemories";
 
@@ -39,41 +44,22 @@ const NO_SPACES: readonly string[] = [];
 const CLEAR_RUNS = ["runs:delete", "runs:read-all"] as const;
 const CLEAR_MEMORIES = ["persistence:delete"] as const;
 
-export interface AgentActionsProps {
-  packageId: string;
-  isHistoricalVersion: boolean;
-  downloadVersion: string | undefined;
-  downloadPackage: (version: string, spaceId?: string) => void;
-  /** Export the agent + transitive deps as a single .afps-bundle, from `spaceId` when given. */
-  downloadBundle?: (version?: string, spaceId?: string) => void;
-  onCreateVersion: () => void;
-  /** Set while the page holds unsaved definition edits a version or run would not carry. */
-  unsavedReason?: string;
-  /** The published version the catalogue sheet opens on (`catalogueVersionFor`). */
-  catalogueVersion?: string;
-}
-
 /**
- * The agent page's Actions menu and the dialogs its deeds open. With a space selected every deed
- * acts there. In « Tous les espaces » every deed acts in the page's space: run and schedule
- * dialogs enter it; forks and deletions send it with their request. The bundle can be read
- * from any active placement. The menu is available once the agent detail has loaded.
+ * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
+ * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
+ * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
+ * its sheet. With a space
+ * selected every deed acts there; in « Tous les espaces » in the page's space: run and schedule
+ * dialogs read and write there; « Activer » / « Désactiver » act in the space the page reads the
+ * agent in, whose placement they switch. The menu is available once the agent detail has loaded.
  */
-export function useAgentActions({
-  packageId,
-  isHistoricalVersion,
-  downloadVersion,
-  downloadPackage,
-  downloadBundle,
-  onCreateVersion,
-  unsavedReason,
-  catalogueVersion,
-}: AgentActionsProps) {
+export function useAgentActions(packageId: string) {
   const { t } = useTranslation(["agents", "common"]);
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
   const spaceLabelOf = useSpaceLabelOf();
   const { data: detail } = usePackageDetail("agent", packageId);
+  const viewPackage = useViewPackageEntry(packageId);
   const spaceIds = detail?.space_ids ?? NO_SPACES;
   const deleteRuns = useDeleteAgentRuns(packageId);
   const deleteAllMemories = useDeleteAgentMemories(packageId);
@@ -84,24 +70,30 @@ export function useAgentActions({
     spaceId: string;
   } | null>(null);
   const [runOptionsOpen, setRunOptionsOpen] = useState(false);
+  // The space « Lancer avec options » acts in: its dialog reads there and its launch names it.
+  const workingSpaceId = useCurrentSpaceId();
+  const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
+
+  // « Activer » / « Désactiver » switch the placement of the space the page reads the agent in.
+  const placement = usePlacementDeeds(packageId);
 
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds);
   const schedule = useScheduleCreation(packageId, detail);
 
   // « Supprimer les runs » deletes every run of the agent in one space, which the route asks of
-  // `runs:delete` and `runs:read-all` there. In the mode: among its readable placements, once
+  // `runs:delete` and `runs:read-all` there. Across spaces: among its readable placements, once
   // it ran somewhere (a space with none answers `deleted_count: 0`); a space with a run in flight
   // is not offered.
   const deleters = useSpacesFor({ permission: "runs:delete" }, detail?.read_space_ids ?? NO_SPACES);
   const grants = useRowSpaceGrants();
-  const latestAcross = useAgentLatestRunAcross(packageId, { enabled: overview });
-  const inFlightAcross = useAgentRunsInFlightAcross(packageId, { enabled: overview });
-  const ran = overview ? (latestAcross.data?.data.length ?? 0) > 0 : !!detail?.last_run;
+  const latestAcross = useAgentLatestRunAcross(packageId, { enabled: spanning });
+  const inFlightAcross = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
+  const ran = spanning ? (latestAcross.data?.data.length ?? 0) > 0 : !!detail?.last_run;
   const runSpaces = ran
     ? deleters.targets.filter((space) => grants(space.id, "runs:read-all"))
     : [];
   const busy = (spaceId: string) =>
-    overview ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
+    spanning ? inFlightAcross.busyIn(spaceId) : (detail?.running_runs ?? 0) > 0;
   const freeRunSpaces = runSpaces.filter((space) => !busy(space.id));
   const askClearRuns = (spaceId: string) => setConfirming({ kind: "clearRuns", spaceId });
   // A page's space reading the agent's runs and lacking either permission is refused by the role;
@@ -118,12 +110,12 @@ export function useAgentActions({
   };
 
   // « Supprimer les mémoires » deletes the archived memories of one space: among those that grant
-  // it and hold some, each row naming its space in the mode. Only a page's space holding some is
+  // it and hold some, each row naming its space across spaces. Only a page's space holding some is
   // refused by the role.
-  const { data: memories } = useAgentMemories(packageId, { spanning: overview });
+  const { data: memories } = useAgentMemories(packageId, { spanning });
   const memoryDeleters = useSpacesFor({ permission: "persistence:delete" });
   const memorySpaces = memoryDeleters.targets.filter((space) =>
-    (memories ?? []).some((memory) => !overview || memory.spaceId === space.id),
+    (memories ?? []).some((memory) => !spanning || memory.spaceId === space.id),
   );
   const clearMemories = usePageSpaceDeed(
     memorySpaces,
@@ -132,21 +124,11 @@ export function useAgentActions({
     (memories ?? []).map((memory) => memory.spaceId),
   );
 
-  // « Télécharger le bundle »: the export answers in a space where the agent is active, the same
-  // bundle from any of them: the working space when it is one, else the first that reads agents.
-  const bundleReaders = useSpacesFor({ permission: "agents:read" }, spaceIds);
-  const bundleFrom = bundleReaders.anyOf;
-  const bundle: SpaceDeed = {
-    offered:
-      !!downloadBundle && (overview ? !!bundleFrom : bundleReaders.offered && !!detail?.active),
-    onSelect: () => downloadBundle?.(downloadVersion, bundleFrom),
-  };
-
-  if (!detail) return { dropdown: undefined, dialogs: null };
+  if (!detail) return { sections: undefined, deeds: undefined, dialogs: null };
 
   // Not the full run verdict: the options modal picks the model and the version.
-  const refusal = agentLaunchRefusal(detail, { spanning: overview });
-  const runBlockedReason = refusal ? t(refusal) : unsavedReason;
+  const refusal = agentLaunchRefusal(detail, { spanning });
+  const runBlockedReason = refusal ? t(refusal) : undefined;
   const canRunWithOptions = can("agents:run") && !runBlockedReason;
 
   const confirm = () => {
@@ -159,40 +141,68 @@ export function useAgentActions({
     ? (spaceLabelOf(confirming.spaceId) ?? confirming.spaceId)
     : "";
 
-  const dropdown: PackageActionsDropdownProps = {
-    packageId,
-    type: "agent",
-    detail,
-    isHistoricalVersion,
-    downloadVersion,
-    onDownload: downloadPackage,
-    onCreateVersion,
-    createVersionBlockedReason: unsavedReason,
-    catalogueVersion,
-    agent: {
-      runWithOptions: deedOfAction(
-        runSpace,
-        // Opened once in the space: the modal reads the agent of the space entered.
-        () => setRunOptionsOpen(true),
-      ),
-      runBlockedReason,
-      addSchedule: schedule.deed,
-      bundle,
-      clearRuns,
-      clearMemories,
+  const deeds = {
+    // Opened in the space it acts in: the modal reads the agent there.
+    runWithOptions: deedOfAction(runSpace, (spaceId) => {
+      setRunOptionsSpace(spaceId);
+      setRunOptionsOpen(true);
+    }),
+    addSchedule: schedule.deed,
+    activate: placement.activate,
+    deactivate: placement.deactivate,
+    clearRuns,
+    clearMemories,
+  } satisfies Record<string, SpaceDeed>;
+  const entries: PackageMenuEntry[] = [
+    viewPackage,
+    {
+      id: "run-options",
+      group: "execution",
+      icon: SlidersHorizontal,
+      label: t("run.options.menuItem"),
+      reason: runBlockedReason,
+      ...deedEntry(deeds.runWithOptions),
     },
-  };
+    {
+      id: "schedule",
+      group: "execution",
+      icon: CalendarPlus,
+      label: t("schedule.titleNew"),
+      ...deedEntry(deeds.addSchedule),
+    },
+    ...placementEntries(deeds, t),
+    {
+      id: "clear-runs",
+      group: "administration",
+      icon: Trash2,
+      label: t("detail.clearRuns"),
+      destructive: true,
+      ...deedEntry(deeds.clearRuns),
+    },
+    {
+      id: "clear-memories",
+      group: "administration",
+      icon: Trash2,
+      label: t("detail.clearMemories"),
+      destructive: true,
+      ...deedEntry(deeds.clearMemories),
+    },
+  ];
+  const sections = menuSections(entries);
 
   const dialogs = (
     <>
-      <RunWithOptionsModal
-        open={runOptionsOpen && canRunWithOptions}
-        onClose={() => setRunOptionsOpen(false)}
-        agent={detail}
-        isPending={launcher.isPending}
-        onSubmit={(submit) => launcher.launch(launchFromOptions(submit))}
-      />
+      <ReadSpaceProvider spaceId={runOptionsSpace ?? workingSpaceId}>
+        <RunWithOptionsModal
+          open={runOptionsOpen && canRunWithOptions}
+          onClose={() => setRunOptionsOpen(false)}
+          agent={detail}
+          isPending={launcher.isPending}
+          onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
+        />
+      </ReadSpaceProvider>
       {schedule.dialog}
+      {placement.dialog}
       <RunLaunchRecovery
         launcher={launcher}
         packageId={packageId}
@@ -214,5 +224,5 @@ export function useAgentActions({
     </>
   );
 
-  return { dropdown, dialogs };
+  return { sections, deeds, dialogs };
 }

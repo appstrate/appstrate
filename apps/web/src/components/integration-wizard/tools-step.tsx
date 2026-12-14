@@ -30,16 +30,16 @@ import { ApiError } from "../../api/errors";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { getAllowUndeclaredTools } from "../integration-editor/utils";
-import { useCurrentOrgId } from "../../hooks/use-org";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
 import { usePermissions } from "../../hooks/use-permissions";
 import { invalidateIntegrationQueries, useToolSnapshotRefresh } from "../../hooks/use-integrations";
 import { useUpdatePackage } from "../../hooks/use-mutations";
 import { useCreateVersion, type Versioned } from "../../hooks/use-packages";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { docsChoice, toolsPublishBody } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../../hooks/use-scope";
+import { scopeHeader } from "../../lib/scoping-headers";
 
 /** What publishing asks of the role in the package's home. */
 const INTEGRATION_WRITE = ["integrations:write"] as const;
@@ -106,6 +106,7 @@ function PublishChoice({
   published: boolean;
 }) {
   const qc = useQueryClient();
+  const studio = useStudioPath();
   const { can } = usePermissions();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
@@ -119,7 +120,7 @@ function PublishChoice({
     queryKey: ["integration-server-identity", orgId, spaceId, packageId],
     queryFn: async () => {
       const { data } = await client.POST("/api/integrations/{packageId}/discover", {
-        params: { path: { packageId } },
+        params: { path: { packageId }, header: scopeHeader({ spaceId }) },
         body: {},
       });
       return data!;
@@ -209,7 +210,7 @@ function PublishChoice({
       // Changes held at mount may be files the step cannot see, or an earlier save of its own: the
       // whole draft is published, so the step warns.
       otherDraftChanges={published && unarchivedAtMount}
-      detailPath={packageDetailPath("integration", packageId)}
+      detailPath={studio(packageRest("integration", packageId))}
       version={version}
       onSubmit={() => void submit()}
       pending={update.isPending || publish.isPending || snapshot.isPending}

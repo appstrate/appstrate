@@ -3,6 +3,7 @@
 import { partialMatchKey, useInfiniteQuery } from "@tanstack/react-query";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { client } from "../api/client";
+import { scopeHeader } from "../lib/scoping-headers";
 import { useListScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { paginatedRunsKeys } from "../lib/query-keys";
@@ -74,6 +75,7 @@ export function useRuns({
   const spaceIdsQuery =
     spaces?.spaceIds && spaces.spaceIds.length > 0 ? spaces.spaceIds : undefined;
 
+  // A key discriminator, never requested: the SSE patcher compares it, so it stays stable per scope.
   const endpoint = scheduleId
     ? `/schedules/${scheduleId}/runs`
     : packageId
@@ -108,6 +110,7 @@ export function useRuns({
           search,
           unread,
           acrossOrgId: scope.acrossOrgId,
+          spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
           limit,
           startingAfter: pageParam,
@@ -157,11 +160,12 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
   };
 }
 
-/** One page's request: the filters, the cursor, and the org when it spans its spaces. */
+/** The org when it spans its spaces, else the space it is read in, named on the request. */
 type RunPageRequest = Omit<UseRunsOptions, "spanning" | "enabled"> & {
   limit: number;
   startingAfter?: string;
   acrossOrgId: string | null;
+  spaceId?: string | null;
 };
 
 /** One page: a schedule's runs, else the current space's runs, or the org's with `acrossOrgId`. Exported for its test. */
@@ -175,6 +179,7 @@ export async function fetchRunPage(
     search,
     unread,
     acrossOrgId,
+    spaceId,
     spaces,
     limit,
     startingAfter,
@@ -184,7 +189,11 @@ export async function fetchRunPage(
   const q = search || undefined;
   if (scheduleId) {
     const { data } = await client.GET("/api/schedules/{id}/runs", {
-      params: { path: { id: scheduleId }, query: { limit, startingAfter, status, q } },
+      params: {
+        path: { id: scheduleId },
+        query: { limit, startingAfter, status, q },
+        header: scopeHeader({ spaceId }),
+      },
       signal,
     });
     return data!;
@@ -209,6 +218,9 @@ export async function fetchRunPage(
     });
     return data!;
   }
-  const { data } = await client.GET("/api/runs", { params: { query }, signal });
+  const { data } = await client.GET("/api/runs", {
+    params: { query, header: scopeHeader({ spaceId }) },
+    signal,
+  });
   return data!;
 }

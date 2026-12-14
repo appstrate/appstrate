@@ -2,13 +2,13 @@
 
 /**
  * Centralized React Query keys for the legacy-pinned cache families: produced by a fetch hook but
- * PATCHED / INVALIDATED elsewhere (SSE in `use-global-run-sync`, mutations, org/space-switch
- * resets). Building every key here makes producer/patcher drift a compile error, not a runtime
+ * PATCHED / INVALIDATED elsewhere (SSE in `use-global-run-sync`, mutations, the org-switch
+ * reset). Building every key here makes producer/patcher drift a compile error, not a runtime
  * no-op. openapi-react-query hooks keep their own `[method, path, init]` keys; `invalidatePaths`
  * invalidates those.
  */
 
-import type { InvalidateQueryFilters, QueryClient } from "@tanstack/react-query";
+import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
 import type { SpaceKind } from "./space-filter";
 
@@ -16,17 +16,6 @@ type Id = string | null | undefined;
 
 /** What a list across spaces keys where a space-scoped list keys its space. */
 export const ACROSS_SPACES = "across-spaces";
-
-/**
- * A list across spaces (runs, schedules, agents, a package index): it keys its org, never the
- * current space, and holds the marker where its family keys the space (after the org; after the
- * route segment and the org for the package families). Read at that position only: a later
- * segment (a run search) may hold any text.
- */
-export function spansSpaces(queryKey: readonly unknown[]): boolean {
-  const spaceAt = queryKey[0] === packageKeys.all[0] ? 3 : 2;
-  return queryKey[spaceAt] === ACROSS_SPACES;
-}
 
 /** A spec path that has a GET operation: the only paths a query key can name. */
 export type GetPath = {
@@ -164,11 +153,21 @@ export function invalidatePackageCaches(qc: QueryClient) {
   invalidatePackageFiles(qc);
 }
 
-/** A version appeared or vanished: the version caches, and a pinned Files tab or dist-tag read with them. */
+/** A placement change, or a write to what a library row shows (name, version, source). */
+export function invalidateLibraries(qc: QueryClient) {
+  return invalidatePaths(qc, [
+    "/api/library",
+    "/api/spaces/{id}/library",
+    "/api/packages/{scope}/{name}/home",
+  ]);
+}
+
+/** A version appeared or vanished: the libraries too, whose rows carry the version. */
 export function invalidateVersionCaches(qc: QueryClient) {
   const matches = pathMatching(VERSION_PATH);
   void qc.invalidateQueries({ predicate: (q) => matches(q.queryKey) });
   invalidatePackageCaches(qc);
+  void invalidateLibraries(qc);
 }
 
 /** Schedule caches. Patched by the run SSE stream when a run carries a scheduleId. */
@@ -194,14 +193,18 @@ export const orgKeys = {
 export const PENDING_INVITATIONS_PATH = "/api/me/invitations";
 
 /**
- * Drops every row answered under the previous authority (org switch, role preview). `["orgs"]` is
- * spared because `OrgGate` blocks on it, the pending invitations because no organization answers
- * them: dropped, the switcher's dot would go out and come back on every switch.
+ * Drops every row answered under the previous authority. `["orgs"]` is spared because `OrgGate`
+ * blocks on it, the invitations because no organization answers them.
  */
-export function removeOrgScopedQueries(qc: QueryClient) {
+export function removeOrgScopedQueries(
+  qc: QueryClient,
+  among: (query: Query) => boolean = () => true,
+) {
   qc.removeQueries({
-    predicate: ({ queryKey }) =>
-      queryKey[0] !== orgKeys.all[0] && queryKey[1] !== PENDING_INVITATIONS_PATH,
+    predicate: (query) =>
+      query.queryKey[0] !== orgKeys.all[0] &&
+      query.queryKey[1] !== PENDING_INVITATIONS_PATH &&
+      among(query),
   });
 }
 

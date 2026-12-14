@@ -9,7 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useActiveSession } from "../src/ui/use-sessions.ts";
+import { useActiveSession, useActiveSessionRead } from "../src/ui/use-sessions.ts";
 import {
   sessionQueryKey,
   sessionsQueryKey,
@@ -60,7 +60,7 @@ function activeRow(qc: QueryClient, persisted = true): SessionSummary | undefine
 describe("the open conversation's server row", () => {
   it("is the conversation itself when the filtered list lacks it", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), list([]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([]));
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc)).toMatchObject({
       generating: false,
@@ -71,7 +71,7 @@ describe("the open conversation's server row", () => {
 
   it("is the list's row when the list holds it (fresher during a local turn)", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), list([{ ...row, generating: true }]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([{ ...row, generating: true }]));
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc)?.generating).toBe(true);
   });
@@ -80,5 +80,42 @@ describe("the open conversation's server row", () => {
     const qc = new QueryClient();
     qc.setQueryData(sessionQueryKey("org_1", "chs_1"), detail);
     expect(activeRow(qc, false)).toBeUndefined();
+  });
+});
+
+/** The read's outcome for the open conversation `chs_1`, missing from the filtered list. */
+function activeRead(qc: QueryClient): ReturnType<typeof useActiveSessionRead> | undefined {
+  let seen: ReturnType<typeof useActiveSessionRead> | undefined;
+  function Harness() {
+    seen = useActiveSessionRead(transport, "chs_1", true);
+    return null;
+  }
+  renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  return seen;
+}
+
+describe("the open conversation's read outcome", () => {
+  it("is `null` once the server answered 404 (`loadHistory` resolves `null`)", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([]));
+    qc.setQueryData(sessionQueryKey("org_1", "chs_1"), null);
+    expect(activeRead(qc)).toEqual({ session: null, error: null });
+  });
+
+  it("is unknown with the read's own error when the read failed otherwise", () => {
+    // The failure as the observer holds it once settled: a static render never refetches it.
+    const qc = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list([]));
+    const failure = new Error("API Error: 500");
+    qc.getQueryCache()
+      .build(qc, { queryKey: sessionQueryKey("org_1", "chs_1") })
+      .setState({ status: "error", error: failure, fetchStatus: "idle" });
+    const read = activeRead(qc);
+    expect(read?.session).toBeUndefined();
+    expect(read?.error).toBe(failure);
   });
 });

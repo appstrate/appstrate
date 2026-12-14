@@ -19,11 +19,11 @@ runs at the organization's size for that agent, and at `m` when there is none.
 ## Choosing a size for an agent
 
 The size is a setting of the agent in a space, stored next to its model and
-proxy overrides. In the web app, open the agent's **Settings** tab and pick a
+proxy overrides. In the web app, open the agent's **Configuration** tab and pick a
 value in the **Run size** section. Sizes
 above the instance ceiling are shown but cannot be selected, and **Default**
 clears the choice, which then follows the organization. It needs the
-`agents:configure` permission in the space. In **Tous les espaces**, the same
+`agents:configure` permission in the space. In **All spaces**, the same
 section sets the organization's size, which every space that chooses none
 inherits; it needs `org-agents:configure` (`PATCH
 /api/org-packages/{scope}/{name}/settings`, `run_size`).

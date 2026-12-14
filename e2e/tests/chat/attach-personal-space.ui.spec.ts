@@ -7,10 +7,15 @@
  */
 
 import type { Locator, Page } from "@playwright/test";
-import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { pickModel, withLocalChatModel } from "../../helpers/chat-model.ts";
 import { createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
+import {
+  test,
+  expect,
+  createAuthedContext,
+  seedRolePreview,
+} from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 
 interface SpaceDto {
   id: string;
@@ -37,7 +42,7 @@ test("a drop in « Tous les espaces » stages the file in the personal space", a
   orgOnlyClient,
 }) => {
   test.slow();
-  const { orgId, defaultSpaceId } = browserCtx.org;
+  const a = addressesOf(browserCtx.org);
   await createSpace(orgOnlyClient, `Alpha ${Date.now()}`);
   await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
   const spaces = (await (await orgOnlyClient.get("/spaces")).json()) as { data: SpaceDto[] };
@@ -45,14 +50,15 @@ test("a drop in « Tous les espaces » stages the file in the personal space", a
   expect(personal).toBeDefined();
 
   const answer = "Fichier reçu.";
-  const context = await createOverviewContext(browser, browserCtx.auth, orgId, defaultSpaceId);
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   try {
     await withLocalChatModel(
       apiClient,
       { modelId: "local-chat-text", input: ["text"], reply: () => answer },
       async ({ modelId }) => {
         const page = await context.newPage();
-        await page.goto("/chat");
+        await page.goto(a.chat(ALL_SPACES));
         await pickModel(page, modelId);
         const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
         await expect(message).toBeVisible();
@@ -95,13 +101,15 @@ test("a drop under a role preview says why nothing is attached", async ({
   browser,
   browserCtx,
 }) => {
-  const { orgId, defaultSpaceId } = browserCtx.org;
-  const context = await createOverviewContext(browser, browserCtx.auth, orgId, defaultSpaceId);
+  const { orgId } = browserCtx.org;
+  const a = addressesOf(browserCtx.org);
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   // A previewed role holds no personal space: attaching is unavailable for good.
   await seedRolePreview(context, { orgId, orgRole: "member", space: null });
   try {
     const page = await context.newPage();
-    await page.goto("/chat");
+    await page.goto(a.chat(ALL_SPACES));
     await expect(
       page.getByRole("textbox", { name: "Message Appstrate…", exact: true }),
     ).toBeVisible();

@@ -15,8 +15,7 @@ import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
 import { useCreateVersion } from "../../hooks/use-packages";
 import { useSpaces } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useSpaceSwitcher } from "../../hooks/use-current-space";
-import { useHereSpaceId } from "../../hooks/use-overview-mode";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { mayOffer } from "../../lib/catalogue-gates";
 import { mayMoveHome, writableDestinations } from "../../lib/package-home";
@@ -24,8 +23,6 @@ import { packageOwner } from "../../lib/package-owner";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { errorMessage } from "../../lib/mutation-error";
 import { isOwnPersonalSpace } from "../../lib/own-personal-space";
-import { grantsRoute } from "../../lib/route-access";
-import { isSpaceEnterable } from "../../lib/space-lists";
 import {
   audiencePlan,
   homeOnlyUnticks,
@@ -35,6 +32,7 @@ import {
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
 import { AudienceReach } from "./audience-reach";
 import { AudienceOwner, AudienceSkeleton } from "./audience-owner";
+import { ownerMembersReachable } from "./owner-members";
 import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
 import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
 
@@ -71,7 +69,6 @@ export function PackageAudienceDialog({
   // Listed first and marked « ici »: the space an activation opened the dialog for, else the
   // working one.
   const workingSpaceId = activation?.spaceId ?? hereSpaceId;
-  const { switchSpace } = useSpaceSwitcher();
   // Heard as soon as the access is written: a later step's refusal must not lose it.
   const [offered, setOffered] = useState<OfferedClosure | null>(null);
   const loaded = libraryRow(library.data, item.id);
@@ -201,18 +198,7 @@ export function PackageAudienceDialog({
     setMoved(false);
   };
 
-  // The members page edits the current space: reaching the owner's means standing in it.
-  const manageMembers =
-    homeId &&
-    homeListed &&
-    isSpaceEnterable(homeListed) &&
-    grantsRoute(
-      "/workspace-settings/members",
-      (permission) => homeListed.permissions.includes(permission),
-      homeListed.shows_studio,
-    )
-      ? () => switchSpace(homeId)
-      : undefined;
+  const membersReachable = ownerMembersReachable(homeListed);
 
   return (
     <>
@@ -261,7 +247,7 @@ export function PackageAudienceDialog({
                 // What the save leaves there: the move's keep, or the access unticking it.
                 keep={!!plan.rows.find((row) => row.previous)?.checked}
                 disabled={pending}
-                onManageMembers={move ? undefined : manageMembers}
+                membersReachable={!move && membersReachable}
                 onOwnerChange={(spaceId) => {
                   edit();
                   setOwner(spaceId === homeId ? undefined : spaceId);

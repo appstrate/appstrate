@@ -8,7 +8,7 @@
  */
 
 import { ActivateIntegrationButton } from "../activate-integration-button";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 
 export function IntegrationActivateButton({
   packageId,
@@ -18,7 +18,7 @@ export function IntegrationActivateButton({
   /** Active in the working space. */
   activeHere: boolean;
 }) {
-  const { on } = useOverviewMode();
-  if (on) return null;
+  const spanning = useSpansSpaces();
+  if (spanning) return null;
   return <ActivateIntegrationButton packageId={packageId} variant="header" hidden={activeHere} />;
 }

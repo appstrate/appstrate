@@ -212,7 +212,7 @@ export function openApiPaths(): Record<string, unknown> {
                   return_url: {
                     type: "string",
                     description:
-                      "Path-relative redirect target (must start with `/`). Defaults to `/org-settings/billing`.",
+                      "Path-relative redirect target (must start with `/`). Defaults to the organization's billing page, `/o/{org-slug}/settings/billing`.",
                   },
                 },
               },

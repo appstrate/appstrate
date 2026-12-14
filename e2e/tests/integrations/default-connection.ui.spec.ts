@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, configurationRest } from "../../helpers/addresses.ts";
 import { createIntegration } from "../../helpers/seed.ts";
 
 test("a configurer releases the default connection after the last auth has been retired", async ({
@@ -49,7 +50,9 @@ test("a configurer releases the default connection after the last auth has been 
   expect(locked.status()).toBe(409);
   expect((await locked.json()).code).toBe("connection_pinned");
 
-  await page.goto(`${integration}?integrationSettings=access#settings`);
+  await page.goto(
+    addressesOf(browserCtx.org).studio(configurationRest("integration", id, "access")),
+  );
   const section = page.getByTestId("access-rules-section");
   await section.getByRole("combobox", { name: "Utilisation des connexions" }).click();
   await page.getByRole("option", { name: "Connexion choisie par l’utilisateur" }).click();

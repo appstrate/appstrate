@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 
 test.use({ hasTouch: true });
 
@@ -33,7 +34,8 @@ test("chat fields stay legible in both orientations and the search sheet fits th
     });
   });
   await page.setViewportSize({ width: 844, height: 390 });
-  await page.goto(`/chat/${id}`);
+  const a = addressesOf(browserCtx.org);
+  await page.goto(a.chat(ALL_SPACES, id));
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   const search = page.getByRole("searchbox");
   const code = page.locator("pre > code");
@@ -72,7 +74,7 @@ test("chat fields stay legible in both orientations and the search sheet fits th
   const list = sheet.getByRole("list").filter({ hasText: "Search destination" }).last();
   await expect.poll(() => list.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(48);
   await result.click();
-  await expect(page).toHaveURL(new RegExp(`/chat/${destination.id}$`));
+  await expect(page).toHaveURL(a.chat(ALL_SPACES, destination.id));
   await expect(sheet).toBeHidden();
   await page.evaluate(() => {
     const viewport = window.visualViewport!;
@@ -91,9 +93,10 @@ test("chat fields stay legible in both orientations and the search sheet fits th
 
 test('a phone composer is one line for good: the "+", the input and send', async ({
   authedPage: page,
+  browserCtx,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/chat");
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
   const input = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   const plus = page.getByTestId("composer-plus");
   const send = page.getByRole("button", { name: "Envoyer", exact: true });
@@ -126,6 +129,7 @@ test('a phone composer is one line for good: the "+", the input and send', async
 
 test("the desktop's settings button opens the panel the phone's \"+\" opens, with the same rows", async ({
   authedPage: page,
+  browserCtx,
 }) => {
   const rows = async () => {
     const panel = page.getByRole("dialog", { name: "Outils et réglages" });
@@ -137,7 +141,7 @@ test("the desktop's settings button opens the panel the phone's \"+\" opens, wit
     await expect(panel).toBeHidden();
   };
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/chat");
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
   await page.getByTestId("composer-settings-trigger").click();
   await rows();
 

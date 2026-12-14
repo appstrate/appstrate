@@ -6,6 +6,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import frChat from "../../../apps/web/src/locales/fr/chat.json" with { type: "json" };
 
 const retryPrompt = frChat["turn.retryPrompt"];
@@ -36,7 +37,7 @@ test("retrying a failed turn sends the retry prompt, keeps the draft and throws 
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
-  await page.goto("/chat");
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await composer.fill("bonjour");
   await page.keyboard.press("Enter");

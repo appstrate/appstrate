@@ -8,7 +8,7 @@
  *
  * In « Tous les espaces » it lists every space the reader reaches, each package
  * once naming its spaces. A row runs in the page's space; creating and
- * importing act in it too (`useSpaceAction`).
+ * importing act in it too (`useSpaceAction`), handed to their dialogs.
  */
 
 import { useState } from "react";
@@ -30,7 +30,7 @@ import { SpaceLibraryHint } from "../components/space-library-hint";
 import { CreatePackageModal } from "../components/create-package-modal";
 import { CreationHandoffModal } from "../components/creation-handoff-modal";
 import { useIntegrationDetail } from "../hooks/use-integrations";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { usePackageIndexActions } from "../hooks/use-package-index-actions";
 
@@ -61,7 +61,7 @@ export function PackageIndexPage({ type }: { type: IndexType }) {
 
 /** Agents also carry their unread runs. */
 function AgentIndex() {
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { data: agents, isLoading, error } = useAgents({ spanning });
   const items = agents?.map((agent) => agentCardItem(agent));
   return (
@@ -76,7 +76,7 @@ function AgentIndex() {
 }
 
 function PackageIndex({ type }: { type: Exclude<IndexType, "agent"> }) {
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   // What works in THIS space (or, spanning, in each); the rest of the org is one action away.
   const { data: rows, isLoading, error } = usePackageList(type, spanning);
   const items = rows?.map((row) => packageCardItem(row, type));
@@ -121,11 +121,19 @@ function PackageIndexBody({
   const narrowed = items && space.narrow(items, (item) => item.spaceIds);
   const shownItems = narrowed?.rows;
   const words = presentation(type, t);
-  const { canCreate, creation, importing, setImporting, createAction, actionsMenu } =
-    usePackageIndexActions(type, words.create);
+  const {
+    canCreate,
+    creation,
+    importing,
+    setImporting,
+    createAction,
+    actionsMenu,
+    space: actsIn,
+  } = usePackageIndexActions(type, words.create);
   // An id that resolves to nothing (typo, out of reach) is not offered: the draft stays plain.
   const integrationDetail = useIntegrationDetail(
     creation.isOpen ? (creation.integrationId ?? undefined) : undefined,
+    actsIn ?? undefined,
   ).data;
   const integration =
     integrationDetail && creation.integrationId
@@ -173,29 +181,38 @@ function PackageIndexBody({
         view={view}
         onViewChange={setView}
       />
-      {importing && canCreate && <ImportModal type={type} onClose={() => setImporting(false)} />}
-      {creating !== null && canCreate && (
-        <CreatePackageModal
-          type={type}
-          integrationId={creating.integrationId ?? undefined}
-          onClose={() => setCreating(null)}
-        />
-      )}
-      {creation.isOpen && (
-        <CreationHandoffModal
-          resource={type}
-          onClose={creation.close}
-          onManual={() => {
-            creation.close();
-            setCreating({ integrationId: creation.integrationId });
-          }}
-          onImport={() => {
-            creation.close();
-            setImporting(true);
-          }}
-          onChat={creation.openChat}
-          integration={integration}
-        />
+      {/* The import, the creation and their chooser act in the space the actions act in. */}
+      {actsIn && (
+        <>
+          {importing && canCreate && (
+            <ImportModal type={type} spaceId={actsIn} onClose={() => setImporting(false)} />
+          )}
+          {creating !== null && canCreate && (
+            <CreatePackageModal
+              type={type}
+              spaceId={actsIn}
+              integrationId={creating.integrationId ?? undefined}
+              onClose={() => setCreating(null)}
+            />
+          )}
+          {creation.isOpen && (
+            <CreationHandoffModal
+              resource={type}
+              spaceId={actsIn}
+              onClose={creation.close}
+              onManual={() => {
+                creation.close();
+                setCreating({ integrationId: creation.integrationId });
+              }}
+              onImport={() => {
+                creation.close();
+                setImporting(true);
+              }}
+              onChat={creation.openChat}
+              integration={integration}
+            />
+          )}
+        </>
       )}
     </>
   );

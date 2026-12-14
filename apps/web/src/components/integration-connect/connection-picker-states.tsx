@@ -10,10 +10,12 @@ import { Button } from "@appstrate/ui/components/button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
-import { useCurrentSpaceId, useInOwnPersonalSpace } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useInOwnPersonalSpace } from "../../hooks/use-current-space";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { refusalMessage } from "../../lib/mutation-error";
 import { INTEGRATIONS_CONNECT, roleRefusalText, roleRefusedClause } from "../../lib/role-refusal";
+import { integrationConfigurationHref } from "../../lib/settings-section-href";
 
 /** The warning tone of a picker line (the constant keeps the name its callers import). */
 export const AMBER_TEXT = "text-warning";
@@ -199,7 +201,10 @@ export function NoClientPicker({
             or not: a non-admin lands on a page that tells them so, which beats
             a dead sentence, and the tab itself is admin-gated anyway. */}
         {canOpenIntegration && (
-          <Link to={`${integrationPath}#settings`} className="underline underline-offset-2">
+          <Link
+            to={integrationConfigurationHref(integrationPath, "authentication")}
+            className="underline underline-offset-2"
+          >
             {t("settings:integration.auth.noClientLink")}
           </Link>
         )}

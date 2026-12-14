@@ -82,7 +82,7 @@ function renderEmpty({
       autoProvisioned={autoProvisioned}
       systemClients={[]}
     />,
-    { overview, queryClient },
+    { spanning: overview, queryClient },
   );
 }
 

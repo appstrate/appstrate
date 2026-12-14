@@ -2,7 +2,7 @@
 
 /**
  * The chat's per-user preferences, bound together by the host on sign-in and switch, and the one
- * the host's Preferences dialog sets (following the turn's activity).
+ * the host's account page « Apparence » (`/account/appearance`) sets (following the turn's activity).
  */
 
 import { bindActivityAutoOpenUser } from "./activity-auto-open-store.ts";

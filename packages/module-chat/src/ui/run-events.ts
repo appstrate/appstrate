@@ -32,7 +32,6 @@ import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
-import { ENTER_SPACE_PARAM } from "@appstrate/core/chat-contract";
 
 /** Operation ids whose result launches a run we can follow. */
 const RUN_LAUNCH_OPS = ["runAgent", "runInline"] as const;
@@ -741,23 +740,6 @@ export function extractRunPackageId(result: unknown): string | undefined {
   if (!unwrapped) return undefined;
   const body = asRecordOrNull(unwrapped.body);
   return nonEmptyString(body?.packageId) ?? nonEmptyString(unwrapped.packageId);
-}
-
-/**
- * Build the in-app run-detail path (`/agents/{packageId}/runs/{runId}`, the same
- * route the run table links to). `undefined` when the run has no package id
- * (orphaned) so the caller can omit the link. `packageId` keeps its `@scope/name`
- * slashes literal to match the route; only the run id is encoded. `spaceId` names the space it
- * opens in (the host's `?enterSpace=` convention).
- */
-export function buildRunPageHref(
-  packageId: string | undefined,
-  runId: string,
-  spaceId?: string,
-): string | undefined {
-  if (!packageId) return undefined;
-  const href = `/agents/${packageId}/runs/${encodeURIComponent(runId)}`;
-  return spaceId ? `${href}?${ENTER_SPACE_PARAM}=${encodeURIComponent(spaceId)}` : href;
 }
 
 /**

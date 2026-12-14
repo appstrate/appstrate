@@ -5,13 +5,16 @@ import type { Translate } from "@appstrate/ui/components/ui-labels";
 /** Companion of `?create=agent`: the integration the new agent starts with. */
 export const CREATE_INTEGRATION_PARAM = "integration";
 
-/** `/agents?create=agent&integration=<id>`: the agent creation hand-off, the integration preselected. */
-export function agentCreationWithIntegrationPath(integrationId: string): string {
+/** `<agents list>?create=agent&integration=<id>`: the agent creation hand-off, the integration preselected. */
+export function agentCreationWithIntegrationPath(
+  agentsAddress: string,
+  integrationId: string,
+): string {
   const params = new URLSearchParams({
     create: "agent",
     [CREATE_INTEGRATION_PARAM]: integrationId,
   });
-  return `/agents?${params}`;
+  return `${agentsAddress}?${params}`;
 }
 
 export type CreationResource = "agent" | "skill" | "integration";

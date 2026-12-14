@@ -10,8 +10,7 @@ import {
   type RunLogEvent,
   type RunMetricEvent,
 } from "@appstrate/shared-types";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { patchRunDetail } from "./use-global-run-sync";
 

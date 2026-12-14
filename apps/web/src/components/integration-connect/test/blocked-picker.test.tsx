@@ -22,7 +22,7 @@ const OPERATOR = { preset_role: "operator", name: "operator" };
 function renderIn(canConnect: boolean, role: typeof OPERATOR | null = OPERATOR) {
   const space = { ...testSpace("spc_a", canConnect ? ["integrations:connect"] : []), role };
   return renderInSpace(<BlockedPicker integrationId="@acme/gmail" canConnect={canConnect} />, {
-    overview: false,
+    spanning: false,
     queryClient: memberSpaceClient([space]),
   });
 }

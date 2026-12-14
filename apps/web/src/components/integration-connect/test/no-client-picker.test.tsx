@@ -20,7 +20,7 @@ function renderIn(personal: boolean) {
   const space = { ...testSpace("spc_a", ["integrations:read"]), personal };
   return renderInSpace(
     <NoClientPicker integrationId="@acme/gmail" integrationPath="/x" canOpenIntegration={false} />,
-    { overview: false, queryClient: memberSpaceClient([space]) },
+    { spanning: false, queryClient: memberSpaceClient([space]) },
   );
 }
 

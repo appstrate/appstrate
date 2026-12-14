@@ -3,8 +3,8 @@
 /**
  * The reads spanning the spaces of one organization — runs, schedules, files,
  * the package indexes, an agent's memory and the caller's notifications, and
- * one run or notification found in whichever space holds it: read-only. Each
- * is its single-space twin with one grant per space it admits.
+ * one run, schedule, file or notification found in whichever space holds it:
+ * read-only. Each is its single-space twin with one grant per space it admits.
  */
 
 import { Hono, type Context } from "hono";
@@ -22,10 +22,11 @@ import { requireAnyCeiling } from "../middleware/require-permission.ts";
 import { reachAcrossSpaces, readableSpacesAcross } from "../lib/reachable-spaces.ts";
 import type { Permission, SpaceGrant } from "../lib/permissions.ts";
 import { parseEmptyQuery } from "../lib/list-query.ts";
+import { fileAccessWithGrants } from "../lib/file-access.ts";
 import type { SpacesScope } from "../lib/scope.ts";
 import { respondRun, respondRunList } from "./runs.ts";
-import { respondScheduleList } from "./schedules.ts";
-import { respondFileList } from "./files.ts";
+import { respondSchedule, respondScheduleList } from "./schedules.ts";
+import { respondFile, respondFileList } from "./files.ts";
 import { respondAgentIndex, respondAgentPersistence } from "./agents.ts";
 import { packagePlacementsInSpaces } from "../services/space-packages.ts";
 import { agentNotFound } from "../middleware/guards.ts";
@@ -104,7 +105,16 @@ export function createCrossSpaceReadsRouter() {
   router.get("/:orgId/runs", ...readAcrossSpaces(RUNS_READ_PERMISSIONS, respondRunList));
   router.get("/:orgId/runs/:id", ...readAcrossSpaces(RUNS_READ_PERMISSIONS, respondRun));
   router.get("/:orgId/schedules", ...readAcrossSpaces(["schedules:read"], respondScheduleList));
+  router.get("/:orgId/schedules/:id", ...readAcrossSpaces(["schedules:read"], respondSchedule));
   router.get("/:orgId/files", rateLimit(120), ...readAcrossSpaces(["files:read"], respondFileList));
+  // Mints a preview token, rate-limited as its single-space twin.
+  router.get(
+    "/:orgId/files/:id",
+    rateLimit(120),
+    ...readAcrossSpaces(["files:read"], (c, orgId, grants) =>
+      respondFile(c, orgId, fileAccessWithGrants(c, orgId, grants)),
+    ),
+  );
   router.get(
     "/:orgId/agents",
     ...readAcrossSpaces(packageSightPermissions("agent"), withEmptyQuery(respondAgentIndex)),

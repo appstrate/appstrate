@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { $api } from "../api/client";
@@ -10,7 +11,7 @@ import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
 import { packageOwner } from "../lib/package-owner";
-import { getCurrentOrgId } from "../stores/org-store";
+import { learnOrgSlugs, scopeOfAddress } from "../lib/request-scope";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
 
@@ -27,6 +28,32 @@ export function useSpaces(enabled = true) {
     select: (e) => e.data,
   });
 }
+
+/** Stable, so is their combination. */
+function listingsOf(results: readonly { data?: SpaceListing }[]): (SpaceListing | undefined)[] {
+  return results.map((result) => result.data);
+}
+
+/** Each organization's listing under the key `useSpaces` reads there; stable across renders. */
+export function useSpacesByOrg(
+  orgIds: readonly string[],
+): ReadonlyMap<string, SpaceListing | undefined> {
+  const listings = useQueries({
+    queries: orgIds.map((orgId) =>
+      $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId)), {
+        select: (e) => e.data,
+      }),
+    ),
+    combine: listingsOf,
+  });
+  const ids = orgIds.join(" ");
+  return useMemo(
+    () => new Map((ids ? ids.split(" ") : []).map((orgId, i) => [orgId, listings[i]])),
+    [ids, listings],
+  );
+}
+
+export type SpaceListing = NonNullable<ReturnType<typeof useSpaces>["data"]>;
 
 /**
  * The caller's personal space id (« Mon espace »): `null` until the listing answers, and when it
@@ -63,15 +90,17 @@ export const useSpaceLabelOf = () => useSpaceSayer(spaceLabel);
 export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
 
 /**
- * Start the listing at boot (`main.tsx`): every space-scoped request waits on it. Only once the
- * boot org list still names the remembered org (a removed caller would open the app on a 403).
- * A failure is not cached; `useSpaces` refetches on mount.
+ * Start the listing at boot: every space-scoped request waits on it. Only once the org list
+ * resolves the address's organization (a removed caller would open the app on a 403).
  */
-export function primeSpaceList(orgs: Promise<readonly { id: string }[]>): void {
+export function primeSpaceList(orgs: Promise<readonly { id: string; slug: string }[]>): void {
   orgs.then(
     (list) => {
-      const orgId = getCurrentOrgId();
-      if (!orgId || !list.some((org) => org.id === orgId)) return;
+      // Learnt before the request, not when the org query adopts the list: the scoping middleware
+      // resolves the address's organization, and with it the role preview's `X-View-As`, from it.
+      learnOrgSlugs(list);
+      const { orgId } = scopeOfAddress(window.location.pathname);
+      if (!orgId) return;
       void queryClient.prefetchQuery(
         $api.queryOptions("get", "/api/spaces", spacesListInit(orgOnlyHeader(orgId))),
       );
@@ -146,10 +175,13 @@ export function useDeleteSpace() {
   });
 }
 
-/** The transfer: an orphaned personal space becomes a team space. */
 export function useConvertSpaceToTeam() {
   const invalidate = useInvalidateSpaces();
-  return $api.useMutation("post", "/api/spaces/{id}/convert-to-team", { onSuccess: invalidate });
+  return $api.useMutation("post", "/api/spaces/{id}/convert-to-team", {
+    // Its one caller, the convert dialog, shows the refusal under the name it refuses.
+    meta: { errorHandledByCaller: true },
+    onSuccess: invalidate,
+  });
 }
 
 /** Run the offboarding routine on one orphaned personal space immediately. */

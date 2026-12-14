@@ -6,6 +6,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import { installSpaStorage } from "../../test/fake-storage.ts";
+import type { SpaceScopedInit } from "../../lib/mark-all-read.ts";
 
 installSpaStorage();
 
@@ -31,9 +32,10 @@ describe("useMarkAllRead", () => {
       const { mutation } = mount();
       await mutation.mutateAsync(null);
       await mutation.mutateAsync(["spc_b"]);
-      const inits = put.mock.calls.map((call) => call[1] as { headers?: Record<string, string> });
-      expect(inits[0]?.headers).toBeUndefined();
-      expect(inits[1]?.headers).toEqual({ "X-Space-Id": "spc_b" });
+      const spaces = put.mock.calls.map(
+        (call) => (call[1] as SpaceScopedInit).params.header["X-Space-Id"],
+      );
+      expect(spaces).toEqual([undefined, "spc_b"]);
     } finally {
       put.mockRestore();
     }

@@ -8,6 +8,7 @@
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
 import { createAgent, createSpace, activatePackageInSpace } from "../../helpers/seed.ts";
+import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { AgentsPage } from "../../pages/agents-page.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
 import { WebhooksPage } from "../../pages/webhooks-page.ts";
@@ -29,7 +30,9 @@ test.describe("Agent visibility in UI", () => {
         );
       });
     const first = filteredRead();
-    await page.goto(`/agents/${id}?agentRunStatus=failed#runs`);
+    await page.goto(
+      `${addressesOf(browserCtx.org).studio(packageRest("agent", id))}?agentRunStatus=failed#runs`,
+    );
     expect((await first).ok()).toBe(true);
     await expect(page).toHaveURL(/agentRunStatus=failed#runs$/);
     const again = filteredRead();
@@ -47,7 +50,7 @@ test.describe("Agent visibility in UI", () => {
     const agentName = `ui-agent-all-${Date.now()}`;
     await createAgent(apiClient, scope, agentName);
 
-    const agents = new AgentsPage(page);
+    const agents = new AgentsPage(page, browserCtx.org.orgSlug, browserCtx.org.defaultSpaceId);
     await agents.goto();
     await agents.expectAgentVisible(agentName);
   });
@@ -67,14 +70,9 @@ test.describe("Agent visibility in UI", () => {
     const customSpace = await createSpace(orgOnlyClient, `UI Custom ${Date.now()}`);
     await activatePackageInSpace(orgOnlyClient, customSpace.id, `${scope}/${placedAgent}`);
 
-    const context = await createAuthedContext(
-      browser,
-      browserCtx.auth,
-      browserCtx.org.orgId,
-      customSpace.id,
-    );
+    const context = await createAuthedContext(browser, browserCtx.auth);
     const customPage = await context.newPage();
-    const agents = new AgentsPage(customPage);
+    const agents = new AgentsPage(customPage, browserCtx.org.orgSlug, customSpace.id);
     await agents.goto();
     await agents.expectAgentVisible(placedAgent);
     await agents.expectAgentNotVisible(hiddenAgent);
@@ -93,24 +91,35 @@ test.describe("Agent visibility in UI", () => {
 
     const customSpace = await createSpace(orgOnlyClient, `SwitchApp ${Date.now()}`);
 
-    const agents = new AgentsPage(page);
+    const agents = new AgentsPage(page, browserCtx.org.orgSlug, browserCtx.org.defaultSpaceId);
     await agents.goto();
     await agents.expectAgentVisible(agentName);
 
     const sidebar = new Sidebar(page);
     await sidebar.switchSpace(customSpace.name);
+    // The space segment is rewritten; the page stays the agents list.
+    await expect(page).toHaveURL(
+      atPath(addressesOf(browserCtx.org).studio("agents", customSpace.id)),
+    );
 
     await agents.expectAgentNotVisible(agentName);
   });
 
-  test("Schedules page loads for current space context", async ({ authedPage: page }) => {
-    await page.goto("/schedules");
+  test("Schedules page loads for current space context", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    await page.goto(addressesOf(browserCtx.org).studio("schedules"));
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({
       timeout: 10_000,
     });
   });
 
-  test("Webhooks page shows current space webhooks", async ({ authedPage: page, apiClient }) => {
+  test("Webhooks page shows current space webhooks", async ({
+    authedPage: page,
+    apiClient,
+    browserCtx,
+  }) => {
     const webhookUrl = `https://ui-test-${Date.now()}.example.com/hook`;
     await apiClient.post("/webhooks", {
       level: "org",
@@ -118,7 +127,7 @@ test.describe("Agent visibility in UI", () => {
       events: ["run.success"],
     });
 
-    const webhooks = new WebhooksPage(page);
+    const webhooks = new WebhooksPage(page, browserCtx.org.orgSlug, browserCtx.org.defaultSpaceId);
     await webhooks.goto();
     await webhooks.expectWebhookVisible(webhookUrl);
   });

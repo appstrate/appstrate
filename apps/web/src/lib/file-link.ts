@@ -1,45 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * The file reader's address (`/files/:fileId?org=…&space=…`). The link names the
- * organization and space the file is read in, so it opens whatever the current
- * context is, without changing it.
- */
+/** A file of another space than the working one is read through an explicit {@link FileContext}. */
+
+import { fileRest, studioPath, type StudioScope } from "./addresses";
 
 export interface FileContext {
   orgId: string;
   spaceId: string;
 }
 
-export function fileReaderPath(fileId: string, context: FileContext): string {
-  const query = new URLSearchParams({ org: context.orgId, space: context.spaceId });
-  return `/files/${encodeURIComponent(fileId)}?${query.toString()}`;
+export function fileReaderPath(scope: StudioScope, fileId: string): string {
+  return studioPath(scope, fileRest(fileId));
 }
 
 /** The shareable link. Call it on click: the origin is a browser fact. */
-export function fileReaderUrl(fileId: string, context: FileContext): string {
-  return `${window.location.origin}${fileReaderPath(fileId, context)}`;
+export function fileReaderUrl(scope: StudioScope, fileId: string): string {
+  return `${window.location.origin}${fileReaderPath(scope, fileId)}`;
 }
 
-/** The context a reader address names; none unless it names both halves. */
-export function readerContext(params: URLSearchParams): FileContext | undefined {
-  const orgId = params.get("org");
-  const spaceId = params.get("space");
-  return orgId && spaceId ? { orgId, spaceId } : undefined;
-}
-
-/**
- * The context a file of `spaceId` is read in: its own space when the reader stands in another
- * (a list spanning spaces); none for a file of the current space, or before there is one.
- */
+/** Its own space when the reader stands in another or in none; none for the current space's. */
 export function otherSpaceFileContext(
   spaceId: string | undefined,
   orgId: string | null,
   currentSpaceId: string | null,
 ): FileContext | undefined {
-  return spaceId && orgId && currentSpaceId && spaceId !== currentSpaceId
-    ? { orgId, spaceId }
-    : undefined;
+  return spaceId && orgId && spaceId !== currentSpaceId ? { orgId, spaceId } : undefined;
 }
 
 /** `context` as request headers; without one the client's middleware sends the current scope. */

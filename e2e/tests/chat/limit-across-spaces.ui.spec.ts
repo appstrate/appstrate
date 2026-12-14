@@ -8,9 +8,9 @@
  * belonged to every filter).
  */
 
-import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import { createSpace } from "../../helpers/seed.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
 
 interface SessionDto {
   id: string;
@@ -42,15 +42,11 @@ test("a conversation with no origin is limited to the space picked from « Tous 
   expect(await listedUnder(alpha.id)).toContain(session.id);
   expect(await listedUnder(beta.id)).toContain(session.id);
 
-  const context = await createOverviewContext(
-    browser,
-    browserCtx.auth,
-    orgId,
-    browserCtx.org.defaultSpaceId,
-  );
+  // The chat over « Tous les espaces », its address's scope.
+  const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   try {
-    await page.goto(`/chat/${session.id}`);
+    await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES, session.id));
     await expect(page.locator("[data-trail]")).toContainText("Sans origine");
     const chip = page.getByTestId("composer-limit-chip");
     await expect(chip).toHaveCount(0);

@@ -24,13 +24,21 @@ describe("departureFixSection", () => {
 describe("departureFixHref", () => {
   const item = { id: "sch_1", cause: "actor_left_org" as const, lost_integrations: [], space };
 
-  it("stays in the current space", () => {
-    const href = departureFixHref(item, "spc_team");
-    expect(href).toStartWith("/schedules/sch_1");
-    expect(href).not.toContain("enterSpace");
+  it("stays in the space the page stands in", () => {
+    expect(departureFixHref(item, { org: "acme", space: "spc_team" })).toStartWith(
+      "/o/acme/s/spc_team/schedules/sch_1",
+    );
   });
 
-  it("enters the schedule's space from another one", () => {
-    expect(departureFixHref(item, "spc_other")).toContain("enterSpace=spc_team");
+  it("opens the schedule in its own space from another one", () => {
+    expect(departureFixHref(item, { org: "acme", space: "spc_other" })).toStartWith(
+      "/o/acme/s/spc_team/schedules/sch_1?scheduleSettings=identity#settings",
+    );
+  });
+
+  it("keeps the schedule under « Tous les espaces », which reads it across spaces", () => {
+    expect(departureFixHref(item, { org: "acme", space: "all" })).toStartWith(
+      "/o/acme/s/all/schedules/sch_1",
+    );
   });
 });

@@ -15,11 +15,15 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import type { LaunchRefusal } from "../../lib/run-launch.ts";
 
-installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
+// The click reads the scope the address names, not the render's: the tab is on spc_a's page.
+installFakeStorage({
+  __APP_CONFIG__: { features: {}, trustedOrigins: [] },
+  location: { pathname: "/o/acme/s/spc_a/agents/@acme/reporter" },
+});
 
 const { client } = await import("../../api/client.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { RunAgentButton } = await import("../run-agent-button.tsx");
-const { spaceStore } = await import("../../stores/space-store.ts");
 const { renderInSpace, memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { elementsByTestId } = await import("../../test/testid-walker.tsx");
 const { reporter } = await import("../../test/agent-detail.ts");
@@ -50,7 +54,7 @@ function clickHandler(knownRefusal?: LaunchRefusal | null): () => void {
   }
   renderInSpace(<Probe />, {
     queryClient: memberSpaceClient([testSpace("spc_a", ["agents:run"])]),
-    overview: false,
+    spanning: false,
   });
   expect(onClick).toBeDefined();
   return () => onClick!({ preventDefault() {}, stopPropagation() {} });
@@ -58,16 +62,15 @@ function clickHandler(knownRefusal?: LaunchRefusal | null): () => void {
 
 let post: ReturnType<typeof spyOn>;
 let stubs: { mockRestore: () => void }[];
-let workingSpace: string | null;
+let slugs: ReturnType<typeof orgSlugStore.getState>;
 beforeEach(() => {
   post = spyOn(client, "POST").mockResolvedValue({ data: { id: "run_1", warnings: [] } });
   stubs = [post, spyOn(console, "warn").mockImplementation(() => {})];
-  // The click reads the working space from the store, not from the render's snapshot.
-  workingSpace = spaceStore.getState().id;
-  spaceStore.setState({ id: "spc_a" });
+  slugs = orgSlugStore.getState();
+  orgSlugStore.setState({ ids: { acme: "org_1" } });
 });
 afterEach(() => {
-  spaceStore.setState({ id: workingSpace });
+  orgSlugStore.setState(slugs);
   for (const s of stubs) s.mockRestore();
 });
 

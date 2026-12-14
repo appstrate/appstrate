@@ -7,11 +7,12 @@ export function chatTrailEntries(
   chat: string,
   title: string | null,
   loading: boolean,
+  chatHref: string,
 ): BreadcrumbEntry[] {
-  if (title !== null) return [{ label: chat, href: "/chat" }, { label: title }];
+  if (title !== null) return [{ label: chat, href: chatHref }, { label: title }];
   return loading
     ? [
-        { label: chat, href: "/chat" },
+        { label: chat, href: chatHref },
         { label: "", slot: true },
       ]
     : [{ label: chat }];

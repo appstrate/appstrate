@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { FILE_CONTENT_GRANT, type FileAccess } from "../services/files.ts";
 import { issuingChatSessionId } from "./actor.ts";
-import { callerPermissions, ceilingAllows } from "./permissions.ts";
+import { callerPermissions, ceilingAllows, type SpaceGrant } from "./permissions.ts";
 import { callerReachableSpaces } from "./reachable-spaces.ts";
 import { personaFor } from "./view-as.ts";
 
@@ -20,15 +20,24 @@ export async function requestFileAccess(c: Context<AppEnv>): Promise<FileAccess>
   const orgId = c.get("orgId");
   const entered = c.get("space")?.id;
   const reach = await callerReachableSpaces(c, orgId);
+  return fileAccessWithGrants(c, orgId, [
+    ...(entered ? [{ spaceId: entered, permissions: callerPermissions(c) }] : []),
+    ...reach
+      .filter((space) => space.id !== entered)
+      .map((space) => ({ spaceId: space.id, permissions: space.permissions })),
+  ]);
+}
+
+/**
+ * The {@link FileAccess} of a request under `grants` it already resolved, with the issuing chat
+ * conversation under the same rule as {@link requestFileAccess}.
+ */
+export function fileAccessWithGrants(
+  c: Context<AppEnv>,
+  orgId: string,
+  grants: readonly SpaceGrant[],
+): FileAccess {
   const conversationId =
     personaFor(c, orgId) || !ceilingAllows(c, FILE_CONTENT_GRANT) ? null : issuingChatSessionId(c);
-  return {
-    grants: [
-      ...(entered ? [{ spaceId: entered, permissions: callerPermissions(c) }] : []),
-      ...reach
-        .filter((space) => space.id !== entered)
-        .map((space) => ({ spaceId: space.id, permissions: space.permissions })),
-    ],
-    ...(conversationId ? { conversationId } : {}),
-  };
+  return { grants, ...(conversationId ? { conversationId } : {}) };
 }

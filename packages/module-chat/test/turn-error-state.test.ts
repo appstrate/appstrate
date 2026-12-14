@@ -2,7 +2,10 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { providedByMembers, turnErrorState } from "../src/ui/turn-error-state.ts";
+import {
+  providedByMembers,
+  turnErrorState as turnErrorStateOf,
+} from "../src/ui/turn-error-state.ts";
 import {
   classifyClientTurnError,
   clientTurnErrorForCategory,
@@ -47,12 +50,20 @@ const failed = (error: unknown) =>
 /** `turnErrorState`'s third argument: the reader's grants. */
 const member = () => false;
 const manager = () => true;
-const BILLING = { label: "turn.error.manageBilling", href: "/org-settings/billing" };
-const MODELS = { label: "turn.error.manageModels", href: "/org-settings/models" };
-const PERSONAL_MODELS = { label: "turn.error.managePersonalModels", href: "/preferences/models" };
+/** The host's address of an organization page, as `ChatHost.orgHref` answers it. */
+const orgHref = (rest: string) => `/o/acme/${rest}`;
+const turnErrorState = (
+  state: Parameters<typeof turnErrorStateOf>[0],
+  translate: Parameters<typeof turnErrorStateOf>[1],
+  can: Parameters<typeof turnErrorStateOf>[2],
+  membersProvide: Parameters<typeof turnErrorStateOf>[4],
+) => turnErrorStateOf(state, translate, can, orgHref, membersProvide);
+const BILLING = { label: "turn.error.manageBilling", href: "/o/acme/settings/billing" };
+const MODELS = { label: "turn.error.manageModels", href: "/o/acme/settings/models" };
+const PERSONAL_MODELS = { label: "turn.error.managePersonalModels", href: "/o/acme/me/models" };
 /** Edits model credentials AND reaches the page that lists them. */
 const modelAdmin = (p: string) => p === "model-provider-credentials:write" || p === "models:read";
-/** May edit a credential but cannot open `/org-settings/models`: no link to a page that refuses them. */
+/** May edit a credential but cannot open the organization's models page: no link to a page that refuses them. */
 const credentialsOnly = (p: string) => p === "model-provider-credentials:write";
 
 describe("turnErrorState", () => {

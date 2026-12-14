@@ -38,6 +38,7 @@ function overview(
       onOpenJournal={() => {}}
       onOpenResults={() => {}}
     />,
+    { initialEntries: ["/o/acme/s/spc_a/runs"] },
   );
 }
 
@@ -52,7 +53,7 @@ describe("RunSnapshotInspector — the run's facts", () => {
 
   it("links the schedule that fired the run", () => {
     const html = overview(published({ scheduleId: "sch_1", schedule_name: "Rapport du lundi" }));
-    expect(html).toContain('href="/schedules/sch_1"');
+    expect(html).toContain('href="/o/acme/s/spc_a/schedules/sch_1"');
     expect(html).toContain("Rapport du lundi");
   });
 

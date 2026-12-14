@@ -14,7 +14,7 @@ import { PageActionsMenu } from "../components/page-actions-menu";
 import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
 import { usePermissions } from "../hooks/use-permissions";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
-import { useAdmittingSpaces, useOverviewMode } from "../hooks/use-overview-mode";
+import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 
@@ -32,7 +32,7 @@ const FILTER_PARAMS = ["user", "kind", "status", "q", "space"] as const;
 /** `?status=failed,timeout` — the wire shape the endpoint takes. */
 export function RunsPage() {
   const { t } = useTranslation(["agents", "common"]);
-  const { on: spanning } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const runSpaces = useAdmittingSpaces("runs");
   const spaceFilter = useSpaceFilter("runs", spanning);
   // « Tout marquer comme lu » marks what the list shows: the working space, or each space
