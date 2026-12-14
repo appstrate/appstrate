@@ -92,8 +92,6 @@ export const ORG_STREAM_CHANNELS = [
 export interface OrgStreamGrants {
   /** The spaces whose runs the caller reads, each with its `runs:read-all` there. */
   runSpaces: ReadonlyMap<string, { readAll: boolean }>;
-  /** Does the caller hold `chat:read` in a space of the org? */
-  readsChat: boolean;
   /** A subset of {@link ORG_STREAM_CHANNELS}. */
   channels: ReadonlySet<RealtimeChannel>;
 }
@@ -408,7 +406,7 @@ function handleChatSessionUpdate(payload: string): void {
     // An organization stream: the caller's own session, in its org, with `chat:read` somewhere there.
     for (const sub of orgSubscribers.values()) {
       const live = sub.live;
-      if (!live?.channels.has("chat_session_update") || !live.readsChat) continue;
+      if (!live?.channels.has("chat_session_update")) continue;
       if (sub.orgId !== raw.org_id || !ownsChatSession(sub.userId, raw)) continue;
       live.send({ event: "chat_session_update", data: parsed.data });
     }
@@ -483,12 +481,21 @@ function handleRequestDone(payload: string): void {
  * End the organization streams of `orgId` whose grants may have moved: those of `userIds`, or
  * every one when `null`. Fail-closed: the client reconnects and the route reads the grants again.
  */
-function closeOrgSubscribers(orgId: string, userIds: readonly string[] | null): void {
+function closeOrgSubscribers(orgId: string | null, userIds: readonly string[] | null): void {
   for (const sub of orgSubscribers.values()) {
-    if (sub.orgId !== orgId || (userIds !== null && !userIds.includes(sub.userId))) continue;
+    if (orgId !== null && sub.orgId !== orgId) continue;
+    if (userIds !== null && !userIds.includes(sub.userId)) continue;
     orgSubscribers.delete(sub.id);
     sub.live?.close();
   }
+}
+
+/** An authorization signal was lost or unreadable: no organization stream can trust its grants. */
+function closeEveryOrgSubscriber(reason: string): void {
+  if (orgSubscribers.size > 0) {
+    logger.warn("Ending every organization stream", { reason, count: orgSubscribers.size });
+  }
+  closeOrgSubscribers(null, null);
 }
 
 /** `membership_change` as the `notify_membership_change` trigger emits it. */
@@ -510,6 +517,7 @@ export function handleMembershipChange(payload: string): void {
       logger.error("membership_change payload failed schema validation", {
         issues: parsed.error.issues,
       });
+      closeEveryOrgSubscriber("unreadable membership_change");
       return;
     }
     const { user_id: userId, org_id: orgId, op } = parsed.data;
@@ -523,6 +531,7 @@ export function handleMembershipChange(payload: string): void {
     }
   } catch (err) {
     logger.error("Failed to parse membership_change payload", { error: getErrorMessage(err) });
+    closeEveryOrgSubscriber("unreadable membership_change");
   }
 }
 
@@ -541,11 +550,13 @@ function handleAuthzChange(payload: string): void {
       logger.error("authz_change payload failed schema validation", {
         issues: parsed.error.issues,
       });
+      closeEveryOrgSubscriber("unreadable authz_change");
       return;
     }
     closeOrgSubscribers(parsed.data.org_id, parsed.data.user_ids);
   } catch (err) {
     logger.error("Failed to parse authz_change payload", { error: getErrorMessage(err) });
+    closeEveryOrgSubscriber("unreadable authz_change");
   }
 }
 
@@ -562,6 +573,16 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
   authz_change: handleAuthzChange,
 };
 
+/**
+ * What a channel re-subscribed after a dropped connection may have missed, handled. The two
+ * channels whose notifications end organization streams end them all: a lost one is a grant
+ * change no stream heard. The run and chat frames are the client's to reconcile on reconnect.
+ */
+const ON_RESUBSCRIBE: Partial<Record<string, () => void>> = {
+  authz_change: () => closeEveryOrgSubscriber("authz_change re-subscribed"),
+  membership_change: () => closeEveryOrgSubscriber("membership_change re-subscribed"),
+};
+
 /** One installation: the in-flight (or settled) init, and the channels `listen` resolved for. */
 type RealtimeInitState = { promise: Promise<void> | null; installed: Set<string> };
 
@@ -575,7 +596,7 @@ async function installChannels(
     if (installed.has(channel)) continue;
     // Marked only AFTER the ack: flagging first loses the retry, and
     // re-listening a resolved channel doubles the fan-out.
-    await listen(channel, handler);
+    await listen(channel, handler, ON_RESUBSCRIBE[channel]);
     installed.add(channel);
   }
   logger.info("Realtime LISTEN channels initialized", { channels: installed.size });

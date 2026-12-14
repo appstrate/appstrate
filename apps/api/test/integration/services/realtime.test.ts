@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeAll, afterEach, mock } from "bun:test";
+import { sql } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
 import {
+  activateOrgSubscriber,
+  addPendingOrgSubscriber,
   addSubscriber,
   removeSubscriber,
   initRealtime,
@@ -839,6 +843,72 @@ describe("realtime service (integration)", () => {
 
       // Should receive exactly one event, not duplicates.
       expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+  // ── organization streams: ended on any lost or unreadable authorization signal ──
+
+  describe("organization stream closing", () => {
+    const ORG = "org-authz-test";
+
+    /** An organization stream registered pending then activated; resolves `closed` on close. */
+    function orgStream(orgId = ORG, userId = "user-a") {
+      const id = `org-${crypto.randomUUID()}`;
+      trackSubscriber(id);
+      const close = mock(() => {});
+      addPendingOrgSubscriber({ id, orgId, userId });
+      const activate = () =>
+        activateOrgSubscriber(id, {
+          runSpaces: new Map(),
+          channels: new Set(["run_update"]),
+          send: () => {},
+          close,
+        });
+      return { close, activate };
+    }
+
+    it("closes at activation a stream whose grants changed while they were read", async () => {
+      const ended = orgStream(ORG, "user-a");
+      const untouched = orgStream(ORG, "user-b");
+      await pgNotify("authz_change", { org_id: ORG, user_ids: ["user-a"] });
+      await wait();
+      ended.activate();
+      untouched.activate();
+      expect(ended.close).toHaveBeenCalledTimes(1);
+      expect(untouched.close).not.toHaveBeenCalled();
+    });
+
+    it("closes every organization stream, any org, on an unreadable authz_change", async () => {
+      const here = orgStream(ORG);
+      const elsewhere = orgStream("org-other");
+      here.activate();
+      elsewhere.activate();
+      await db.execute(sql`SELECT pg_notify('authz_change', '{"org_id": 42}')`);
+      await db.execute(sql`SELECT pg_notify('authz_change', 'not json')`);
+      await wait();
+      expect(here.close).toHaveBeenCalledTimes(1);
+      expect(elsewhere.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes every organization stream when an authorization channel re-subscribes", async () => {
+      const resubscribe = new Map<string, () => void>();
+      await initRealtime(
+        async (channel: string, _handler: unknown, onResubscribe?: () => void) => {
+          if (onResubscribe) resubscribe.set(channel, onResubscribe);
+        },
+        { promise: null, installed: new Set<string>() },
+      );
+      // Only the channels whose loss leaves a stream on stale grants.
+      expect([...resubscribe.keys()].sort()).toEqual(["authz_change", "membership_change"]);
+
+      for (const channel of resubscribe.keys()) {
+        const here = orgStream(ORG);
+        const elsewhere = orgStream("org-other");
+        here.activate();
+        elsewhere.activate();
+        resubscribe.get(channel)!();
+        expect(here.close).toHaveBeenCalledTimes(1);
+        expect(elsewhere.close).toHaveBeenCalledTimes(1);
+      }
     });
   });
 });

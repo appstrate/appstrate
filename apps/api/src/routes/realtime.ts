@@ -398,33 +398,43 @@ async function enterSessionOrg(
 }
 
 /**
- * The organization stream's grants: one entry per space, built by the preamble of the HTTP lists
- * spanning spaces (`readableSpacesAcross`, as `GET /api/orgs/{orgId}/runs` builds it), so the
- * stream answers what those lists answer. A persona's grants under a preview, which reach no
- * personal space; another member's personal space never.
+ * The organization stream's grants: the spaces of the org the caller reads (`readableSpacesAcross`,
+ * the preamble of the HTTP lists spanning spaces, as `GET /api/orgs/{orgId}/runs` builds it), each
+ * judged as its own space stream would be (`subscribedChannels`). A persona's grants under a
+ * preview, which reach no personal space; another member's personal space never.
  */
 async function readOrgStreamGrants(
   c: Context<AppEnv>,
   orgId: string,
+  userId: string,
   requested: ReadonlySet<RealtimeChannel> | undefined,
 ): Promise<OrgStreamGrants> {
-  const [runGrants, chatGrants] = await Promise.all([
-    readableSpacesAcross(c, orgId, RUNS_READ_PERMISSIONS),
-    readableSpacesAcross(c, orgId, [CHAT_READ_PERMISSION]),
-  ]);
-  const runSpaces = new Map(
-    runGrants.map((grant) => [grant.spaceId, { readAll: canReadEveryRun(grant.permissions) }]),
-  );
-  const readsChat = chatGrants.length > 0;
-  const allowed: Record<(typeof ORG_STREAM_CHANNELS)[number], boolean> = {
-    run_update: runSpaces.size > 0,
-    chat_session_update: readsChat,
-  };
   // A requested channel this stream never carries (`run_log`, …) is requested from nowhere.
-  const channels = new Set<RealtimeChannel>(
-    ORG_STREAM_CHANNELS.filter((ch) => allowed[ch] && (requested?.has(ch) ?? true)),
+  const wanted = new Set<RealtimeChannel>(
+    ORG_STREAM_CHANNELS.filter((channel) => requested?.has(channel) ?? true),
   );
-  return { runSpaces, readsChat, channels };
+  const grants = await readableSpacesAcross(c, orgId, [
+    ...RUNS_READ_PERMISSIONS,
+    CHAT_READ_PERMISSION,
+  ]);
+  const runSpaces = new Map<string, { readAll: boolean }>();
+  const channels = new Set<RealtimeChannel>();
+  for (const grant of grants) {
+    const inSpace = subscribedChannels(
+      {
+        scope: { orgId, spaceId: grant.spaceId },
+        actor: { type: "user", id: userId },
+        permissions: grant.permissions,
+        ceilingAllows: (permission) => ceilingAllows(c, permission),
+      },
+      wanted,
+    );
+    for (const channel of inSpace) channels.add(channel);
+    if (inSpace.has("run_update")) {
+      runSpaces.set(grant.spaceId, { readAll: canReadEveryRun(grant.permissions) });
+    }
+  }
+  return { runSpaces, channels };
 }
 
 /** The single-run and per-agent streams carry runs alone: no run read, no stream. */
@@ -928,7 +938,7 @@ export function createRealtimeRouter() {
         "orgPermissions",
         orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
       );
-      grants = await readOrgStreamGrants(c, orgId, parseChannels(c.req.query("channels")));
+      grants = await readOrgStreamGrants(c, orgId, user.id, parseChannels(c.req.query("channels")));
       if (grants.channels.size === 0) {
         throw forbidden("Caller may receive none of the requested channels in this organization");
       }

@@ -47,6 +47,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import { initRealtime } from "../../../src/services/realtime.ts";
+import { internalDispatchHeader } from "../../../src/lib/internal-dispatch.ts";
 
 const app = getTestApp();
 const wait = (ms = 150) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -426,6 +427,12 @@ describe("GET /api/realtime/org", () => {
       expect(viaBearer.status).toBe(401);
     });
 
+    it("refuses a request the MCP endpoint dispatches internally, cookie included", async () => {
+      const [name, value] = internalDispatchHeader();
+      const res = await orgStream(ctx, "", { [name]: value });
+      expect(res.status).toBe(401);
+    });
+
     it("refuses a missing session and a non-member", async () => {
       const anonymous = await app.request(`/api/realtime/org?orgId=${ctx.orgId}`);
       expect(anonymous.status).toBe(401);
@@ -478,8 +485,13 @@ describe("GET /api/realtime/org", () => {
 
     beforeAll(async () => {
       await createNotifyTriggers(db);
+      // The channel is process-wide: another file's deliberately unreadable payload lands here too.
       await listenClient.listen("authz_change", (raw) => {
-        authz.push(JSON.parse(raw));
+        try {
+          authz.push(JSON.parse(raw));
+        } catch {
+          // not a trigger payload
+        }
       });
     });
 
@@ -514,6 +526,34 @@ describe("GET /api/realtime/org", () => {
             eq(organizationMembers.userId, member.user.id),
           ),
         );
+      expect(await ends(res)).toBe(true);
+    });
+
+    it("ends when the caller is removed from the organization", async () => {
+      const res = await settledStream(member);
+      await db
+        .delete(organizationMembers)
+        .where(
+          and(
+            eq(organizationMembers.orgId, ctx.orgId),
+            eq(organizationMembers.userId, member.user.id),
+          ),
+        );
+      expect(await ends(res)).toBe(true);
+    });
+
+    it("ends when a space is deleted", async () => {
+      const res = await settledStream(member);
+      await db.delete(spaces).where(eq(spaces.id, foreign));
+      expect(await ends(res)).toBe(true);
+    });
+
+    it("ends when the personal-space default role changes", async () => {
+      const res = await settledStream(member);
+      await db
+        .update(organizations)
+        .set({ personalSpacePresetRole: "viewer" })
+        .where(eq(organizations.id, ctx.orgId));
       expect(await ends(res)).toBe(true);
     });
 
