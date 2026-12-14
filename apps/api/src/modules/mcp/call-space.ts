@@ -3,6 +3,7 @@
 import { defaultMcpSpaceId } from "@appstrate/core/mcp-spaces";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { asRecord } from "@appstrate/core/safe-json";
+import { CONDITIONAL_PERSONAL_DEFAULTS } from "../../lib/operation-space.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
@@ -79,12 +80,23 @@ export function effectiveOperationScope(
     : rule;
 }
 
+/** Whether a request-space call without a designated space goes to the caller's personal space. */
+function defaultsToPersonal(
+  rule: Extract<CatalogOperation["spaceScope"], { kind: "request" }>,
+  body: unknown,
+): boolean {
+  if (rule.default === undefined) return false;
+  if (rule.default === "personal") return true;
+  const { field, applies } = CONDITIONAL_PERSONAL_DEFAULTS[rule.default];
+  return applies(asRecord(body)[field]);
+}
+
 /** An inline remote run composes an agent from the request, as on the inline-run route. */
 export function isInlineRunSource(rule: CatalogOperation["spaceScope"] | undefined, body: unknown) {
   return (
     rule?.kind === "request" &&
     rule.default === "personal_for_inline_source" &&
-    asRecord(asRecord(body).source).kind === "inline"
+    defaultsToPersonal(rule, body)
   );
 }
 
@@ -167,7 +179,7 @@ export function resolveCallSpace(
       return { kind: "none" };
     case "request":
       if (rule.parameter && body[rule.parameter] !== undefined) return target(body[rule.parameter]);
-      return direct(rule.default === "personal" || isInlineRunSource(rule, body));
+      return direct(defaultsToPersonal(rule, body));
     case "aggregate":
       if (policy.bounded) return direct();
       // An explicitly named caller space still gates the tool there. Unconfined REST reads

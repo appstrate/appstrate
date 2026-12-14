@@ -221,6 +221,39 @@ describe("getCatalog — the route join", () => {
     ).toThrow("team");
   });
 
+  it("declares the conditional personal defaults and requires the body field each reads", () => {
+    for (const id of [
+      "initiateIntegrationConnect",
+      "initiateIntegrationOAuth",
+      "importIntegrationConnection",
+    ]) {
+      expect(op(id).spaceScope).toEqual({
+        kind: "request",
+        default: "personal_for_new_connection",
+      });
+    }
+    expect(op("createRemoteRun").spaceScope).toMatchObject({
+      default: "personal_for_inline_source",
+    });
+    const derive = (properties: Record<string, unknown>) =>
+      operationSpaceScope(
+        "testDefault",
+        "/api/new-module/items",
+        undefined,
+        { kind: "request", default: "personal_for_new_connection" },
+        new Set(),
+        {
+          spec: {},
+          pathItem: {},
+          operation: {
+            requestBody: { content: { "application/json": { schema: { properties } } } },
+          },
+        },
+      );
+    expect(derive({ connection_id: {}, scopes: {} }).kind).toBe("request");
+    expect(() => derive({ scopes: {} })).toThrow(/testDefault.*connection_id/);
+  });
+
   it("refuses to register a module naming an undocumented space field and keeps the live catalog", () => {
     const module = getModules().get("webhooks")!;
     const paths = module.openApiPaths!();

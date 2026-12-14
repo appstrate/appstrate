@@ -10,13 +10,27 @@
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getEnv } from "@appstrate/env";
-import { auditEvents, packages, runs, spaceMembers } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  integrationConnections,
+  packages,
+  runs,
+  spaceMembers,
+} from "@appstrate/db/schema";
 import * as spacesService from "../../../../services/space-lookup.ts";
 import { db } from "../../../../../test/helpers/db.ts";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
 import { createTestContext, memberContext } from "../../../../../test/helpers/auth.ts";
-import { seedApiKey, seedSpace, seedSpaceMember } from "../../../../../test/helpers/seed.ts";
+import {
+  seedApiKey,
+  seedPackage,
+  seedSpace,
+  seedSpaceMember,
+  seedSpacePackage,
+} from "../../../../../test/helpers/seed.ts";
+import { localIntegrationManifest } from "../../../../../test/helpers/integration-manifests.ts";
+import { readConnectToken } from "../../../../services/connect/connect-session.ts";
 import { MCP_ACCEPT, mcpRpc, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { drainAudits } from "../../../../services/audit.ts";
@@ -273,6 +287,69 @@ describe("mcp org-wide connection", () => {
       body: { source: { kind: "registry", packageId: `@${orgSlug}/existing` } },
     });
     expect(payload(registry).data.code).toBe("missing_argument");
+  });
+
+  it("opens a new connection from the personal space by default; a reconnect still asks", async () => {
+    const orgId = headers["X-Org-Id"]!;
+    const personal = await seedSpace({
+      orgId,
+      name: "Personnel",
+      ownerUserId: callerId,
+      visibility: "private",
+    });
+    const packageId = `@${orgSlug}/mail`;
+    await seedPackage({
+      id: packageId,
+      orgId,
+      type: "integration",
+      homeSpaceId: personal.id,
+      draftManifest: localIntegrationManifest({
+        name: packageId,
+        auths: { api: { type: "api_key" } },
+      }),
+    });
+    await seedSpacePackage(personal.id, packageId);
+    const path_params = { packageId, authKey: "api" };
+
+    const session = payload(
+      await call("invoke_operation", { operation_id: "initiateIntegrationConnect", path_params }),
+    );
+    expect(session.data).toMatchObject({ status: 200, space: { id: personal.id } });
+    const connectUrl = new URL((session.data.body as { connect_url: string }).connect_url);
+    expect(readConnectToken(connectUrl.searchParams.get("token")!)?.space_id).toBe(personal.id);
+
+    const imported = payload(
+      await call("invoke_operation", {
+        operation_id: "importIntegrationConnection",
+        path_params,
+        body: { credentials: { api_key: "secret" } },
+      }),
+    );
+    expect(imported.data).toMatchObject({ status: 200, space: { id: personal.id } });
+    const [row] = await db
+      .select({ originSpaceId: integrationConnections.originSpaceId })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.integrationId, packageId));
+    expect(row?.originSpaceId).toBe(personal.id);
+
+    // A reconnect addresses an existing row: its space stays the user's choice.
+    for (const [operation_id, fields] of [
+      ["initiateIntegrationConnect", {}],
+      ["initiateIntegrationOAuth", {}],
+      ["importIntegrationConnection", { credentials: { api_key: "secret" } }],
+    ] as const) {
+      const reconnect = payload(
+        await call("invoke_operation", {
+          operation_id,
+          path_params,
+          body: { ...fields, connection_id: crypto.randomUUID() },
+        }),
+      );
+      expect(reconnect.isError).toBe(true);
+      expect(reconnect.data.code).toBe("missing_argument");
+      expect(reconnect.data.accepted).toContain(personal.id);
+      expect(reconnect.data.accepted).toContain(gestion.id);
+    }
   });
 
   it("declares space_id on the tools that act in a space, and only those", async () => {

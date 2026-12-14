@@ -539,9 +539,11 @@ For other routes, put `x-appstrate-space` on each OpenAPI operation alongside `o
 
 A request-space operation can declare `default: "personal"` for personal creation or inline work.
 A run accepting both registry and inline sources uses `default: "personal_for_inline_source"`
-to apply that default only when `body.source.kind` is `"inline"`. If the REST body requires the
-same space as the request header, name its field with `parameter`. MCP uses that field when supplied
-and fills it when the destination is already known.
+to apply that default only when `body.source.kind` is `"inline"`. A connection door that also
+reconnects uses `default: "personal_for_new_connection"` to apply it only when the body carries no
+`connection_id`. Registration requires the body field a conditional default reads. If the REST
+body requires the same space as the request header, name its field with `parameter`. MCP uses that
+field when supplied and fills it when the destination is already known.
 
 On a body- or query-selected resource, `space_permission` names the grant required on the space branch when the two levels use different permissions.
 
