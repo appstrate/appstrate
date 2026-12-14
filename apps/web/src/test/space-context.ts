@@ -7,6 +7,7 @@ import { render } from "./render.tsx";
 import { spyOn } from "bun:test";
 import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
+import type { RouteHandle } from "../hooks/use-route-handle.ts";
 import { authStore } from "../stores/auth-store.ts";
 import { readSpaceStore } from "../stores/read-space-store.ts";
 
@@ -32,6 +33,7 @@ export function renderInSpace(
     spaceId = "spc_a",
     userId = "u_1",
     readSpace = true,
+    handle,
   }: {
     queryClient: QueryClient;
     /** What follows the space segment. */
@@ -46,6 +48,8 @@ export function renderInSpace(
     userId?: string;
     /** Under `all`, whether `node` sits in a page naming `spaceId` as its read space. */
     readSpace?: boolean;
+    /** What the route tree declares at the address (`render`). */
+    handle?: RouteHandle;
   },
 ) {
   const space = spanning || !spaceId ? ALL_SPACES : (spaceId as `spc_${string}`);
@@ -68,6 +72,7 @@ export function renderInSpace(
     return render(tree, {
       queryClient,
       initialEntries: [`${studioPath({ org: TEST_ORG.slug, space }, rest)}${search}`],
+      handle,
     });
   } finally {
     for (const mock of mocks) mock.mockRestore();

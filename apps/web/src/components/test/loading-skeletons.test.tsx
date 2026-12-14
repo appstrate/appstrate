@@ -22,14 +22,17 @@ import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skelet
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
 import { renderAtAddress } from "../../test/render-at-address.ts";
-import { installSpaStorage } from "../../test/fake-storage.ts";
+import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
 
-// The rail shells' skeletons draw the shared header, which reads the window as it renders.
-installSpaStorage({
+// The rail shells' skeletons draw the shared header, which reads the window as it renders; the route
+// tree, which says what they stand for at an address, reads the document on import.
+installThemeEnv({
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
 });
+
+const { routeHandleAt } = await import("../../test/route-tree.ts");
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
@@ -113,7 +116,7 @@ describe("loading skeletons", () => {
   });
 
   it("draws the shell's phone list only on an index, the settings' and the catalogue's", () => {
-    const at = (path: string) => ({ initialEntries: [path] });
+    const at = (path: string) => ({ initialEntries: [path], handle: routeHandleAt(path) });
     const sectionList = /<div class="-mx-3 -mt-3 flex flex-col md:hidden"/;
     // A kind's list and a sheet: their kinds are the rail's group, the page alone on a phone.
     for (const path of ["/o/acme/catalogue/agent", "/o/acme/packages/@acme/notes"]) {

@@ -29,7 +29,7 @@ function uid() {
 }
 
 /**
- * The auth-entry routes wrapped by `HostedAuthGate` in app.tsx. `reset-password`
+ * The auth-entry routes wrapped by `HostedAuthGate` in `apps/web/src/routes/instance.tsx`. `reset-password`
  * carries a token so its OSS form renders (a tokenless visit shows the
  * "request a new link" message instead, which has no form).
  */

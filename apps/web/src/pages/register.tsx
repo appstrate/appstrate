@@ -4,7 +4,7 @@
  * Register page — the built-in email/password form (OSS mode).
  *
  * In OIDC mode this component never renders: `HostedAuthGate` (wired in
- * `app.tsx`) redirects to the hosted register page before it mounts.
+ * `routes/instance.tsx`) redirects to the hosted register page before it mounts.
  */
 
 import { useTranslation } from "react-i18next";

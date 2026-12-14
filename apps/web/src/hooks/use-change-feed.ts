@@ -66,7 +66,7 @@ function useChangeFeed() {
   }, [qc]);
 }
 
-/** Mounted once for a signed-in user (`app.tsx`). */
+/** Mounted once for a signed-in user (`routes/session.tsx`). */
 export function ChangeFeed() {
   useChangeFeed();
   return null;

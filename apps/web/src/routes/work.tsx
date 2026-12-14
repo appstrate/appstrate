@@ -230,6 +230,8 @@ export const workRoutes = (
           <SpaceSettingsIndexRedirect />
         </Suspense>,
         pageRoutes(SPACE_SETTINGS),
+        // A space's index is no list: its sections are the Studio sidebar's group.
+        { traits: { settingsScope: "workspace" } },
       )}
       {/* An unknown page of a space the reader opens: said inside the shell, the sidebar kept. */}
       <Route path={`${STUDIO_ROOT}/*`} element={<NotFoundPage />} />

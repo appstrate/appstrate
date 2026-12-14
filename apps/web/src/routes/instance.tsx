@@ -27,6 +27,7 @@ import { InstanceShell } from "../shells/instance-shell";
 import { SHELL_ROUTE_ID } from "./page-route";
 import { sanitizeReturnTo, signedInLoginDestination, signedOutHandOff } from "../lib/auth-flow";
 import { lazyPage } from "../lib/lazy-chunk";
+import type { RouteHandle } from "../hooks/use-route-handle";
 
 // Module pages are lazy-loaded so a disabled module's bundle is never fetched
 // (zero-footprint): `RouteGate` renders its unavailable state when the `feature` is off.
@@ -54,6 +55,8 @@ const ORG_LESS_PAGES = [
   ["/onboarding/waiting", OnboardingWaitingStep],
   ["/onboarding/create", OnboardingCreateStep],
 ] as const;
+
+const ORG_LESS_NOT_FOUND = ["/welcome/*", "/onboarding/*", "/invite/*", "/auth/callback/*"];
 
 /**
  * Signed-out auth-entry routes go through `HostedAuthGate`: in OIDC mode it redirects to the
@@ -108,9 +111,13 @@ export const claimRoutes = (
   </Route>
 );
 
-/** Honoured whoever is signed in, before every other table: the link's account replaces the session. */
+/**
+ * Honoured whoever is signed in, outside the session's tree: the link's account replaces the
+ * session. A second Instance shell beside the signed-in one, so its id names the level first (a
+ * route id is unique per router).
+ */
 export const magicLinkConfirmRoutes = (
-  <Route id={SHELL_ROUTE_ID.instance} element={<InstanceShell />}>
+  <Route id={`${SHELL_ROUTE_ID.instance}:magic-link`} element={<InstanceShell />}>
     <Route path="/magic-link/confirm" element={<MagicLinkConfirmPage />} />
   </Route>
 );
@@ -158,19 +165,26 @@ export function signedInInstanceRoutes(oidc: boolean) {
       <Route path="/" element={<RootRedirect />} />
       <Route path="/login" element={<SignedInLoginRedirect />} />
       <Route path="/register" element={<Navigate to="/" replace />} />
-      {oidc && authCallbackRoute()}
-      <Route path="/invite/:token" element={<InviteAcceptPage />} />
-      {ORG_LESS_PAGES.map(([path, Page]) => (
-        <Route
-          key={path}
-          path={path}
-          element={
-            <LazyPage>
-              <Page />
-            </LazyPage>
-          }
-        />
-      ))}
+      {/* Opened by a reader of no organization: `OrgGate` lets them through. */}
+      <Route handle={{ orgLess: true } satisfies RouteHandle}>
+        {oidc && authCallbackRoute()}
+        <Route path="/invite/:token" element={<InviteAcceptPage />} />
+        {ORG_LESS_PAGES.map(([path, Page]) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <LazyPage>
+                <Page />
+              </LazyPage>
+            }
+          />
+        ))}
+        {/* An address under them that does not exist: said so, to a reader of no organization too. */}
+        {ORG_LESS_NOT_FOUND.map((path) => (
+          <Route key={path} path={path} element={<NotFoundPage />} />
+        ))}
+      </Route>
       <Route path="*" element={<NotFoundPage />} />
     </Route>
   );
