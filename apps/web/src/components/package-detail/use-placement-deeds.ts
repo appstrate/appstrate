@@ -2,21 +2,25 @@
 
 import type { TFunction } from "i18next";
 import { PackageMinus, PackagePlus } from "lucide-react";
-import { libraryRow, useCatalogueLibrary, useSetPackageActive } from "../../hooks/use-library";
+import {
+  libraryRow,
+  useCatalogueLibrary,
+  usePackageActivation,
+  useSetPackageActive,
+} from "../../hooks/use-library";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { activationGate, runsIn } from "../../lib/catalogue-gates";
-import { usePackageActivationFlow } from "../package-audience/use-package-activation-flow";
 import { deedEntry, type SpaceDeed } from "../space-deed";
 import type { PackageMenuEntry } from "./package-menu";
 
 /**
  * « Activer » / « Désactiver » on a package's Studio page: they switch the placement of the space
  * the page reads the package in (the working space, or under « Tous les espaces » the page's), as
- * the served verdict there allows (`activationGate`). Activating may ask « Accès » first
- * (`usePackageActivationFlow`), in `dialog`.
+ * the served verdict there allows (`activationGate`). Activating may lead to the sheet's « Accès »
+ * first (`usePackageActivation`).
  */
 export function usePlacementDeeds(packageId: string) {
-  const activation = usePackageActivationFlow(packageId);
+  const activation = usePackageActivation(packageId);
   const { data: library } = useCatalogueLibrary();
   const setActive = useSetPackageActive();
   const spaceId = useCurrentSpaceId();
@@ -36,7 +40,7 @@ export function usePlacementDeeds(packageId: string) {
       if (spaceId) setActive.mutate({ spaceId, packageId, active: false });
     },
   };
-  return { activate, deactivate, dialog: activation.dialog };
+  return { activate, deactivate };
 }
 
 /** The two deeds as the package menu's entries, in its « Administration » group. */

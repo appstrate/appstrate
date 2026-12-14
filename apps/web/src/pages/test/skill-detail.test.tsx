@@ -232,7 +232,7 @@ describe("the skill's Studio page", () => {
 
 /** One deed of the skill menu: `hidden|disabled`, or `none` without the entry. */
 function DeedProbe({ of }: { of: string }) {
-  const { sections } = useSkillActions(ID);
+  const sections = useSkillActions(ID);
   const entry = sections.flatMap((section) => section.entries).find((e) => e.id === of);
   return <p>{entry ? `shown|${entry.disabled ? "disabled" : ""}` : "none"}</p>;
 }

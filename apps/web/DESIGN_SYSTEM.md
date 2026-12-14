@@ -179,7 +179,7 @@ they start with `packages/` or `e2e/`.
   is the exception, said there: `/o/<org>` (a redirect into a space) is the Work table's, so
   switching organization keeps the Work shell and the switcher's panel. The hosted connect portal
   (`/connect`) is no page of the platform: an end user's form, drawn outside every shell.
-  No routed page is drawn in a dialog: a dialog is an action (« Gérer l'accès… », a confirmation).
+  No routed page is drawn in a dialog: a dialog is an action (a confirmation, a share).
   - **Instance** (`shells/instance-shell.tsx`): every address that names no organization outside
     `/account` — sign-in, sign-up, password reset, magic link, claim, invitation, the e-mail check,
     the welcome, « Nouvelle organisation » and the wait for an invitation, `/`, an unknown address
@@ -245,9 +245,9 @@ they start with `packages/` or `e2e/`.
 - **A package has two pages, one per question.** Its **sheet** (Organization shell,
   `pages/package-sheet.tsx`, `/o/<org>/packages/<scope>/<name>`, a version at
   `…/versions/<version>`) holds what the package IS, whatever the space: Aperçu, Définition,
-  Fichiers, Versions, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the package
-  as a whole (access, version, duplicate, download, export, use in an agent, delete; « Lancer
-  dans… » for an agent). Its **Studio page** (Work shell) holds what it does HERE: an agent's
+  Fichiers, Versions, Accès, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the
+  package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
+  nothing: a run acts in a space, from the Studio page. Its **Studio page** (Work shell) holds what it does HERE: an agent's
   Aperçu · Runs · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
   Connexions · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition,
   whether the space runs it and what that offers its chat and MCP clients; one tab still draws its
@@ -257,7 +257,7 @@ they start with `packages/` or `e2e/`.
   edits a fact**: nothing of the definition, files or versions is editable from a Studio page (its
   Aperçu shows the definition read-only with « Voir le package », and its Actions menu opens with
   « Voir le package » whatever the type), and nothing of a space is
-  editable from the sheet, except « Lancer dans… » and each space's « Activé » switch in « Gérer l'accès… ». Links go through
+  editable from the sheet, except each space's « Activé » switch in its « Accès » tab. Links go through
   `useSheetPath` (`hooks/use-scope.ts`, a sheet asked of `useSheetOpens`) / `usePackagePagePath`
   (`hooks/use-sheet-opens.ts`: no address, so no link, to a Studio page that does not open for the
   reader), never a hand-built path. The sheet
@@ -285,7 +285,7 @@ Top to bottom, every detail page (agent, run, schedule, integration in the Work 
 package's sheet in the Organization shell). The sheet fills the same header slots through
 `DetailBar` (`SheetHeader`, `components/package-sheet/sheet-header.tsx`): its trail « Catalogue ›
 <kind> › <package> [› <version>] », its identity (icon, title, type · version · provenance badges,
-id), its actions (« Lancer dans… » for an agent, « Actions ») and its tabs; its page column holds
+id), its actions (« Actions ») and its tabs; its page column holds
 only the open tab's panel.
 
 0. **A detail page has no `PageHeader`**: its title, pills, actions and tabs are
@@ -350,18 +350,25 @@ only the open tab's panel.
    (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
    `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
-   « Tous les espaces »: there every placement deed opens « Accès » (« Gérer l'accès… »), which
-   decides every space at once: under « Toute l'organisation » it keeps the list, each space
+   « Tous les espaces »: there every placement deed leads to the package sheet's « Accès » tab
+   (« Gérer l'accès… »), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
-   through the access. That dialog decides the three questions in one save: its owner (a select
+   through the access. « Accès » is one place, the package sheet's tab
+   (`components/package-sheet/sheet-access.tsx`, framed like « Définition », a draft with its save
+   bar, read-only with a `RoleLimitNotice` for a reader holding no deed on it): every door to it
+   (a catalogue card or row, the sheet's overview, the Studio's availability card) is a link there,
+   never a dialog or a menu entry. A Studio « Activer » that must widen the access first leads there
+   with the working space ticked (`?activate=<spaceId>`, read once); switching an agent on there
+   asks about the integrations the space does not run (`useActivationClosure`), as the catalogue's
+   bulk activation does. It decides the three questions in one save: its owner (a select
    of the spaces the reader may move it to, with « Laisser en place » and what the move does),
    who has access (« Propriétaire uniquement », « Toute l'organisation », « Espaces choisis ») and,
    on each space's row, the « Activé » switch.
    The catalogue (`components/org-catalogue.tsx`) is an organization page: it reads no remembered
    scope. A Découvrir card's footer draws one control, « Gérer l'accès… » (with a check when the
-   package runs in a space the reader sees), the check alone for a reader the dialog is not open
-   to, and no footer row otherwise; never a split button nor a space picker. The table's
+   package runs in a space the reader sees), the check alone for a reader who may not change the
+   access, and no footer row otherwise; never a split button nor a space picker. The table's
    « Installer la sélection » is its one deed that names a space: the picker starts empty, the
    reader's pick is the target (the only candidate space when there is no choice to make,
    `catalogueBulkTarget`, `lib/catalogue-space.ts`), and until then the button is disabled with
@@ -599,7 +606,7 @@ only the open tab's panel.
   naming multi-space or single-space use by the owner; Sharing holds the access picker. The
   sharing control stays visible on narrow tables; the usage column waits for room. The
   member-access explanation is the description of the sharing dialog (« Partage de « {name} » »,
-  a `Modal` over a `FormBody`, like the package and OAuth client access dialogs: never a popover,
+  a `Modal` over a `FormBody`, like the OAuth client access dialog: never a popover,
   whose width cannot hold the modes, the rows' people and the draft's summary). The dialog edits a
   draft of the share with `ReachEditor` (a connection never derives into personal spaces): the
   radio « Vous uniquement » (the default), « Toute l'organisation » (every team space, the current
@@ -937,7 +944,7 @@ surface that picks a model uses this component.
 - **An action that needs a space it does not name** in « Tous les espaces » never asks in a
   dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
   `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
-  exception (« Accès », see § 3). Its dialog passes `inSpace` to `Modal`/`FormModal`.
+  exception (the sheet's « Accès » tab, see § 3).
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,

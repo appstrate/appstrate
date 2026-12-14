@@ -3,19 +3,16 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Download, Package, GitBranchPlus, GitFork, Share2, Trash2 } from "lucide-react";
+import { Download, Package, GitBranchPlus, GitFork, Trash2 } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
 import { packagePermission } from "@appstrate/core/permissions";
 import { useDeletePackage } from "../../hooks/use-packages";
 import { useAgentRunsInFlightAcross } from "../../hooks/use-paginated-runs";
-import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
-import type { LibraryPackageItem } from "../../hooks/use-library";
 import { useSpaceAction, useSpacesFor } from "../../hooks/use-space-action";
 import { agentCreationWithIntegrationPath } from "../../lib/creation-handoff";
 import { PACKAGE_TYPE_ICON } from "../../lib/package-type-icon";
 import { ConfirmModal } from "../confirm-modal";
-import { PackageAudienceDialog } from "../package-audience/audience-dialog";
 import { isOwnedSource } from "./owned-source";
 import { usePackageFork } from "./use-package-fork";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
@@ -39,8 +36,6 @@ export interface PackageActionsProps {
   type: PackageType;
   /** `undefined` while the detail is loading, which every gate reads as "no". */
   detail: PackageActionsDetail | undefined;
-  /** The package's organization library entry: its access. */
-  row: LibraryPackageItem | undefined;
   isHistoricalVersion: boolean;
   downloadVersion?: string;
   /** Downloads `version`, read in `spaceId` (a space where the package is readable). */
@@ -61,7 +56,6 @@ export function usePackageActions({
   packageId,
   type,
   detail,
-  row,
   isHistoricalVersion,
   downloadVersion,
   onDownload,
@@ -73,9 +67,7 @@ export function usePackageActions({
   const deletePkg = useDeletePackage(type);
   const navigate = useNavigate();
   const studio = useStudioPath();
-  const deedsOf = useCatalogueDeeds();
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [accessOpen, setAccessOpen] = useState(false);
 
   const isOwned = isOwnedSource(detail?.source);
   const displayName = detail?.display_name || detail?.name || packageId;
@@ -124,14 +116,6 @@ export function usePackageActions({
   const forkEntry = deedEntry(fork.deed);
 
   const entries: PackageMenuEntry[] = [
-    {
-      id: "access",
-      group: "build",
-      icon: Share2,
-      label: t("packages.access", { ns: "settings" }),
-      hidden: !row || !deedsOf(row).audience,
-      onSelect: () => setAccessOpen(true),
-    },
     {
       id: "use-in-agent",
       group: "build",
@@ -196,9 +180,6 @@ export function usePackageActions({
   const dialogs = (
     <>
       {!isOwned && fork.modal}
-      {accessOpen && row && (
-        <PackageAudienceDialog item={row} onClose={() => setAccessOpen(false)} />
-      )}
       <ConfirmModal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { PendingButton } from "@/components/app-ui/pending-button";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
-import { Button } from "@appstrate/ui/components/button";
 import { SettingsHeading } from "../settings/settings-heading";
+import { SaveBar } from "../save-bar";
 import { UnsavedChangesModal } from "../unsaved-changes-modal";
 import type { PackageEditor, PackageEditorTab } from "./use-package-editor";
 
@@ -38,28 +37,12 @@ export function PackageEditorFrame({
 
   // Only when there is something to save, as the files explorer's bar is.
   const footer = !readOnly && (editor.isDirty || isPending) && (
-    <div className="bg-background border-border sticky bottom-0 z-10 flex min-h-16 items-center gap-3 border-t px-6 py-3 max-lg:flex-col max-lg:items-stretch">
-      <span className="text-muted-foreground text-sm">{t("unsaved.title", { ns: "common" })}</span>
-      <div className="ml-auto flex items-center gap-2 max-lg:ml-0 max-lg:w-full">
-        <Button
-          variant="outline"
-          type="button"
-          onClick={editor.discard}
-          disabled={isPending}
-          className="max-lg:flex-1"
-        >
-          {t("editor.discardChanges")}
-        </Button>
-        <PendingButton
-          type="button"
-          onClick={editor.submit}
-          pending={isPending}
-          className="max-lg:flex-1"
-        >
-          {t("btn.save")}
-        </PendingButton>
-      </div>
-    </div>
+    <SaveBar
+      message={t("unsaved.title", { ns: "common" })}
+      pending={isPending}
+      onDiscard={editor.discard}
+      onSave={editor.submit}
+    />
   );
   return (
     <div className="flex min-h-full flex-col">

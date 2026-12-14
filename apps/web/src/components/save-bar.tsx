@@ -12,6 +12,7 @@ export function SaveBar({
   saveDisabled,
   onDiscard,
   onSave,
+  saveTestId,
 }: {
   message: ReactNode;
   pending: boolean;
@@ -19,6 +20,8 @@ export function SaveBar({
   saveDisabled?: boolean;
   onDiscard: () => void;
   onSave: () => void;
+  /** The Save button's `data-testid`, for an editor whose specs name it. */
+  saveTestId?: string;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   return (
@@ -41,6 +44,7 @@ export function SaveBar({
           pending={pending}
           disabled={saveDisabled}
           onClick={onSave}
+          data-testid={saveTestId}
           className="max-lg:flex-auto"
         >
           {t("btn.save", { ns: "common" })}

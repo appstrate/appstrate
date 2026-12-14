@@ -100,15 +100,24 @@ export function useOrgPath(): (rest: OrgRest) => string {
   return useCallback((rest) => (slug ? orgPath(slug, rest) : outsideOrganization()), [slug]);
 }
 
+/**
+ * The sheet's search parameter that opens « Accès » with a space ticked: « Activer » in a space
+ * whose package must first be given access there.
+ */
+export const ACTIVATE_PARAM = "activate";
+
 export function useSheetPath(): (
   packageId: string,
-  options?: { version?: string; tab?: SheetTab },
+  options?: { version?: string; tab?: SheetTab; activateIn?: string },
 ) => string {
   const orgPathOf = useOrgPath();
   return useCallback(
     (packageId, options = {}) => {
       const path = orgPathOf(sheetRest(packageId, options.version));
-      return options.tab ? `${path}#${options.tab}` : path;
+      const search = options.activateIn
+        ? `?${new URLSearchParams({ [ACTIVATE_PARAM]: options.activateIn })}`
+        : "";
+      return `${path}${search}${options.tab ? `#${options.tab}` : ""}`;
     },
     [orgPathOf],
   );

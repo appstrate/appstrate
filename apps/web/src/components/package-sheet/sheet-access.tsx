@@ -1,108 +1,123 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// « Accès à « {{name}} »»: who owns the package, which team spaces have access, and whether it runs
-// in each. One save (`useAudienceSave`); a refusal stays here, a narrowing asks first.
+/**
+ * A package sheet's « Accès »: who owns the package, which team spaces have access and whether it
+ * runs in each, decided for every space at once in one draft and one save (`useAudienceSave`); a
+ * refusal stays here, a narrowing asks first. Drawn like the « Définition » editor: its heading,
+ * the refusal, the fields, the save bar at the foot of the panel. A reader holding no deed on the
+ * access reads it, and a notice says why nothing is offered.
+ *
+ * « Activer » in a space leads here with that space ticked (`ACTIVATE_PARAM`, read once and
+ * dropped from the address); switching an agent on asks about the integrations it declares that
+ * the space does not run (`useActivationClosure`).
+ */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { ApiError } from "../../api/errors";
-import { FormModal } from "../form-modal";
-import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
-import { libraryRow, useCatalogueLibrary } from "../../hooks/use-library";
+import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
+import { useCatalogueDeeds } from "../../hooks/use-catalogue-deeds";
 import { useCreateVersion } from "../../hooks/use-packages";
-import { useSpaces } from "../../hooks/use-spaces";
-import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useHereSpaceId } from "../../hooks/use-spans-spaces";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
-import { mayOffer } from "../../lib/catalogue-gates";
-import { mayMoveHome, writableDestinations } from "../../lib/package-home";
-import { packageOwner } from "../../lib/package-owner";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import { errorMessage } from "../../lib/mutation-error";
-import { isOwnPersonalSpace } from "../../lib/own-personal-space";
+import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
+import { ACTIVATE_PARAM } from "../../hooks/use-scope";
+import { useSpaces } from "../../hooks/use-spaces";
+import { useHereSpaceId } from "../../hooks/use-spans-spaces";
+import { useUnsavedChanges } from "../../hooks/use-unsaved-changes";
 import {
   audiencePlan,
   homeOnlyUnticks,
   projectMove,
   type AudienceInput,
 } from "../../lib/audience-spaces";
+import { mayOffer } from "../../lib/catalogue-gates";
+import { errorMessage } from "../../lib/mutation-error";
+import { isOwnPersonalSpace } from "../../lib/own-personal-space";
+import { mayMoveHome, writableDestinations } from "../../lib/package-home";
+import { packageOwner } from "../../lib/package-owner";
 import { NO_ACCESS, type ReachAxes } from "../../lib/reach-axes";
-import { AudienceReach } from "./audience-reach";
-import { AudienceOwner, AudienceSkeleton } from "./audience-owner";
-import { ownerMembersReachable } from "./owner-members";
-import { useAudienceSave, type OfferedClosure } from "./use-audience-save";
+import { OrgOfferClosureDialog } from "../org-offer-closure-dialog";
+import { AudienceOwner, AudienceSkeleton } from "../package-audience/audience-owner";
+import { AudienceReach } from "../package-audience/audience-reach";
+import { ownerMembersReachable } from "../package-audience/owner-members";
+import { useAudienceSave, type OfferedClosure } from "../package-audience/use-audience-save";
 import { useAgentMissingIn } from "../package-activation/use-agent-missing-in";
+import { RoleLimitNotice } from "../role-limit-notice";
+import { SaveBar } from "../save-bar";
+import { SettingsHeading } from "../settings/settings-heading";
+import { UnsavedChangesModal } from "../unsaved-changes-modal";
+import { useActivationClosure } from "../use-activation-closure";
 
-/** The URL parameter that opens the dialog; its value is the package. */
-export const ACCESS_PARAM = "access";
-
-interface PackageAudienceDialogProps {
-  item: { id: string; name: string };
-  /**
-   * Set when « Activer » opened it: the working space is ticked, and `onActivated` runs once a save
-   * leaves it running the package.
-   */
-  activation?: { spaceId: string; onActivated?: () => void };
-  /**
-   * Asked before a standing placement is switched on: `true` when the caller took that activation
-   * over (the catalogue asks about an agent's missing integrations first), and the dialog skips it.
-   */
-  beforeActivate?: (spaceId: string) => Promise<boolean>;
-  onClose: () => void;
+/** The space « Activer » asked for, read once: the address drops it, so a reload starts clean. */
+function useActivationRequest(): [string | null, () => void] {
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const [requested, setRequested] = useState(() => new URLSearchParams(search).get(ACTIVATE_PARAM));
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    if (!params.has(ACTIVATE_PARAM)) return;
+    params.delete(ACTIVATE_PARAM);
+    // The same path and tab: the draft's guard sees no leave.
+    void navigate(
+      { pathname, search: params.size > 0 ? `?${params}` : "", hash },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [pathname, search, hash, navigate]);
+  return [requested, () => setRequested(null)];
 }
 
-export function PackageAudienceDialog({
-  item,
-  activation,
-  beforeActivate,
-  onClose,
-}: PackageAudienceDialogProps) {
-  const { t } = useTranslation(["settings", "common"]);
+export function SheetAccess({ row }: { row: LibraryPackageItem }) {
+  const { t } = useTranslation(["settings", "agents", "common"]);
+  const readOnly = !useCatalogueDeeds()(row).audience;
+  const [activateIn, dropActivation] = useActivationRequest();
   const library = useCatalogueLibrary();
   const listing = useSpaces();
   // Team spaces only: a personal space is never a target.
   const { targets } = useReachSpaceTargets({ teamOnly: true });
   const hereSpaceId = useHereSpaceId();
-  // Listed first and marked « ici »: the space an activation opened the dialog for, else the
-  // working one.
-  const workingSpaceId = activation?.spaceId ?? hereSpaceId;
+  const closure = useActivationClosure();
   // Heard as soon as the access is written: a later step's refusal must not lose it.
   const [offered, setOffered] = useState<OfferedClosure | null>(null);
-  const loaded = libraryRow(library.data, item.id);
+  const loaded = libraryRow(library.data, row.id);
   // A written move stays said when a later step is refused.
   const [moved, setMoved] = useState(false);
-  const save = useAudienceSave(item.id, {
+  const save = useAudienceSave(row.id, {
     row: loaded,
     // A failed read refuses the save: the rest of it is planned on that row.
-    reload: async () => libraryRow((await library.refetch({ throwOnError: true })).data, item.id),
-    beforeActivate,
+    reload: async () => libraryRow((await library.refetch({ throwOnError: true })).data, row.id),
+    beforeActivate: (spaceId) =>
+      closure.ask({ id: row.id, type: row.type, displayName: row.name || row.id }, spaceId),
     onMoved: () => setMoved(true),
     onOffered: setOffered,
   });
-  const pending = save.isPending;
-  const publish = useCreateVersion(loaded?.type ?? "agent", item.id);
+  const publish = useCreateVersion(row.type, row.id);
+  const pending = save.isPending || publish.isPending;
+  const disabled = readOnly || pending;
   const homeId = loaded?.home_space_id;
   const homeListed = listing.data?.find((space) => space.id === homeId);
   const personalListed = listing.data?.find(isOwnPersonalSpace);
   const grants = useRowSpaceGrants();
-  const movable = !!loaded && mayMoveHome(loaded, grants);
+  const movable = !readOnly && !!loaded && mayMoveHome(loaded, grants);
   const destinations = loaded ? writableDestinations(listing.data, loaded.type, homeId) : [];
   // An agent names, under each space it will run in, the integrations still off there.
-  const missingIn = useAgentMissingIn(item.id);
+  const missingIn = useAgentMissingIn(row.id);
   const [choice, setChoice] = useState<ReachAxes | null>(null);
   const [ticks, setTicks] = useState<Record<string, boolean>>(() =>
-    activation ? { [activation.spaceId]: true } : {},
+    activateIn ? { [activateIn]: true } : {},
   );
   const [switches, setSwitches] = useState<Record<string, boolean>>({});
   const [owner, setOwner] = useState<string | undefined>();
   const [needsVersion, setNeedsVersion] = useState(false);
-  const [closure, setClosure] = useState<OfferedClosure | null>(null);
+  const [written, setWritten] = useState<OfferedClosure | null>(null);
 
-  const listed = new Map((listing.data ?? []).map((entry) => [entry.id, entry]));
-  const workingEntry = activation && listed.get(activation.spaceId);
+  const activationSpace = activateIn
+    ? listing.data?.find((space) => space.id === activateIn)
+    : undefined;
   // Only a team space keeps its row once it no longer owns the package: the row's tick is whether
   // the move leaves the package there. A move changes the owner, not the mode: « Propriétaire
   // uniquement » leaves it unticked, « Espaces choisis » ticked, until the reader says otherwise.
@@ -124,60 +139,78 @@ export function PackageAudienceDialog({
       : null;
   const ownerListed = listing.data?.find((space) => space.id === (move?.spaceId ?? homeId));
   // Planned on the row as the move leaves it; once written, on the row read again.
-  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">, row = loaded) =>
-    row &&
-    audiencePlan(projectMove(row, move), targets, {
+  const planOf = (input: Pick<AudienceInput, "choice" | "ticks">, at = loaded) =>
+    at &&
+    audiencePlan(projectMove(at, move), targets, {
       ...input,
       switches,
       personalSpaceId: personalListed?.id ?? null,
       leftSpaceId: move && leftHolds ? homeId : null,
-      workingSpaceId,
-      activation: activation && {
-        spaceId: activation.spaceId,
-        personal: !!workingEntry && isOwnPersonalSpace(workingEntry),
-      },
+      // Listed first and marked « ici »: the space « Activer » asked for, else the working one.
+      workingSpaceId: activateIn ?? hereSpaceId,
+      activation: activateIn
+        ? {
+            spaceId: activateIn,
+            personal: !!activationSpace && isOwnPersonalSpace(activationSpace),
+          }
+        : undefined,
     });
   const plan = planOf({ choice, ticks });
+  const dirty = !readOnly && !!plan && (plan.steps.length > 0 || !!move);
 
   const draft = useMemo(
     () => ({ choice, ticks, switches, owner }),
     [choice, ticks, switches, owner],
   );
-  const submit = async () => {
+
+  /** A change to the choice clears the refusal of the publish before it. */
+  const edit = () => {
+    publish.reset();
+    setNeedsVersion(false);
+    setMoved(false);
+  };
+
+  /** The stored state again: the activation request goes with the draft. */
+  const discard = () => {
+    edit();
+    dropActivation();
+    setChoice(null);
+    setTicks({});
+    setSwitches({});
+    setOwner(undefined);
+  };
+  const { blocker } = useUnsavedChanges(dirty || pending, discard);
+
+  const finish = () => {
+    discard();
+    setOffered(null);
+    setWritten(null);
+  };
+
+  const submitPlan = async () => {
     if (!plan) return;
     setNeedsVersion(false);
     try {
-      const written = await save.mutateAsync({
+      const access = await save.mutateAsync({
         move: move && { spaceId: move.spaceId, keep: move.keep },
-        plan: (row) => planOf({ choice, ticks }, row)?.steps ?? [],
+        plan: (at) => planOf({ choice, ticks }, at)?.steps ?? [],
       });
       if (move && ownerListed)
         toast.success(t("packages.moveHomeDone", { owner: packageOwner(ownerListed, t) }));
-      if (plan.activates) activation?.onActivated?.();
       // A retry after a refused step writes no access: the first attempt's offer still stands.
-      const left = written ?? offered;
-      if (left) setClosure(left);
-      else onClose();
+      const left = access ?? offered;
+      if (left) setWritten(left);
+      else finish();
     } catch (err) {
       // Outside its home a package runs its latest published version: none yet is a step to offer.
       if (err instanceof ApiError && err.code === "package_has_no_version") setNeedsVersion(true);
       throw err;
     }
   };
-  const gate = useNarrowingGate(plan?.stored ?? NO_ACCESS, plan?.teamSpaces ?? [], submit, {
+  const gate = useNarrowingGate(plan?.stored ?? NO_ACCESS, plan?.teamSpaces ?? [], submitPlan, {
     consequence: t("reach.narrowing.schedules"),
     draft,
   });
-
-  if (closure) {
-    return (
-      <OrgOfferClosureDialog warnings={closure.warnings} offer={closure.offer} onClose={onClose} />
-    );
-  }
-
-  const name = item.name || item.id;
-  const context = loaded?.type;
-  const loading = library.isLoading || listing.isLoading;
 
   /** Publishes the draft, then replays the save. */
   const publishAndRetry = () =>
@@ -191,36 +224,30 @@ export function PackageAudienceDialog({
       },
     );
 
-  /** A change to the choice clears the refusal of the publish before it. */
-  const edit = () => {
-    publish.reset();
-    setNeedsVersion(false);
-    setMoved(false);
-  };
-
-  const membersReachable = ownerMembersReachable(homeListed);
+  const error =
+    (needsVersion ? null : gate.error) ?? (publish.error ? errorMessage(publish.error) : null);
 
   return (
-    <>
-      <FormModal
-        onClose={onClose}
-        title={t("audience.title", { name })}
-        description={t("audience.description", { context })}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (plan) gate.request(plan.reachAfter);
-        }}
-        error={
-          (needsVersion ? null : gate.error) ?? (publish.error ? errorMessage(publish.error) : null)
-        }
-        className="sm:max-w-3xl"
-        isPending={pending || publish.isPending}
-        submitLabel={activation ? t("audience.activate") : t("btn.save", { ns: "common" })}
-        submitDisabled={!plan || (plan.steps.length === 0 && !move)}
-        submitTestId="audience-submit"
-      >
+    <div className="flex min-h-full flex-col">
+      <div className="flex flex-1 flex-col gap-4 p-6">
+        <SettingsHeading
+          title={t("detail.tabAccess", { ns: "agents" })}
+          description={t("audience.description", { context: row.type })}
+          className="mb-2"
+        />
+        {readOnly && <RoleLimitNotice>{t("audience.readOnly")}</RoleLimitNotice>}
+        {error && (
+          <Alert variant="destructive" data-testid="audience-error">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {moved && (
+          <Alert size="sm" variant="warning" data-testid="audience-moved">
+            <AlertDescription>{t("audience.moved")}</AlertDescription>
+          </Alert>
+        )}
         {!loaded || !plan ? (
-          loading ? (
+          library.isLoading || listing.isLoading ? (
             <AudienceSkeleton />
           ) : (
             <p className="text-muted-foreground text-sm">
@@ -230,24 +257,19 @@ export function PackageAudienceDialog({
             </p>
           )
         ) : (
-          <div className="flex flex-col gap-5">
-            {moved && (
-              <Alert size="sm" variant="warning" data-testid="audience-moved">
-                <AlertDescription>{t("audience.moved")}</AlertDescription>
-              </Alert>
-            )}
+          <>
             {loaded.source !== "system" && (
               <AudienceOwner
-                packageId={item.id}
+                packageId={row.id}
                 type={loaded.type}
                 home={homeListed}
                 destinations={destinations}
                 movable={movable}
                 owner={owner}
                 // What the save leaves there: the move's keep, or the access unticking it.
-                keep={!!plan.rows.find((row) => row.previous)?.checked}
-                disabled={pending}
-                membersReachable={!move && membersReachable}
+                keep={!!plan.rows.find((entry) => entry.previous)?.checked}
+                disabled={disabled}
+                membersReachable={!move && ownerMembersReachable(homeListed)}
                 onOwnerChange={(spaceId) => {
                   edit();
                   setOwner(spaceId === homeId ? undefined : spaceId);
@@ -259,8 +281,8 @@ export function PackageAudienceDialog({
               type={loaded.type}
               home={ownerListed}
               personalSpace={personalListed}
-              disabled={pending}
-              offerEditable={mayOffer(loaded)}
+              disabled={disabled}
+              offerEditable={!readOnly && mayOffer(loaded)}
               hint={missingIn}
               onModeChange={(mode) => {
                 edit();
@@ -313,10 +335,27 @@ export function PackageAudienceDialog({
                 </AlertDescription>
               </Alert>
             )}
-          </div>
+          </>
         )}
-      </FormModal>
+      </div>
+      {(dirty || pending) && (
+        <SaveBar
+          message={t("unsaved.title", { ns: "common" })}
+          pending={pending}
+          onDiscard={discard}
+          onSave={() => {
+            if (plan) gate.request(plan.reachAfter);
+          }}
+          saveTestId="audience-submit"
+        />
+      )}
+      {/* No « save and leave »: a narrowing save asks first, which a leave cannot wait on. */}
+      <UnsavedChangesModal blocker={blocker} />
       {gate.confirm}
-    </>
+      {written && (
+        <OrgOfferClosureDialog warnings={written.warnings} offer={written.offer} onClose={finish} />
+      )}
+      {closure.dialog}
+    </div>
   );
 }

@@ -15,5 +15,5 @@ export function useSkillActions(packageId: string) {
   const viewPackage = useViewPackageEntry(packageId);
   const placement = usePlacementDeeds(packageId);
   const entries: PackageMenuEntry[] = [viewPackage, ...placementEntries(placement, t)];
-  return { sections: menuSections(entries), dialogs: placement.dialog };
+  return menuSections(entries);
 }

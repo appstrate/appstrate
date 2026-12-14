@@ -137,12 +137,13 @@ const agentRow = (over: Partial<LibraryPackageItem> = {}) =>
   });
 
 describe("the sheet's tabs", () => {
-  it("are the five for a skill or an integration, without « Utilisé par » for an agent", () => {
+  it("are the six for a skill or an integration, without « Utilisé par » for an agent", () => {
     expect(sheetTabsOf("skill", { system: false })).toEqual([
       "overview",
       "definition",
       "files",
       "versions",
+      "access",
       "used-by",
     ]);
     expect(sheetTabsOf("integration", { system: false })).toContain("used-by");
@@ -151,6 +152,7 @@ describe("the sheet's tabs", () => {
       "definition",
       "files",
       "versions",
+      "access",
     ]);
   });
 
@@ -170,6 +172,20 @@ describe("the sheet's tabs", () => {
     expect(skill).not.toContain('data-testid="sheet-badges"');
     // CONTROL: the open tab's panel is in the page.
     expect(skill).toContain('role="tabpanel"');
+  });
+
+  it("open « Accès » from its address: the editor the catalogue's dialog draws", () => {
+    const html = renderSheet(
+      `/o/acme/packages/${SKILL_ID}#access`,
+      seed(skillRow(), skillDetail(), "spc_a"),
+    );
+    expect(html).toContain('data-testid="audience-owner"');
+    // CONTROL: another tab's address opens another panel.
+    const overview = renderSheet(
+      `/o/acme/packages/${SKILL_ID}`,
+      seed(skillRow(), skillDetail(), "spc_a"),
+    );
+    expect(overview).not.toContain('data-testid="audience-owner"');
   });
 });
 
@@ -313,7 +329,6 @@ function MenuProbe({ row, detail }: { row: LibraryPackageItem; detail: OrgPackag
     packageId: row.id,
     type: row.type,
     detail,
-    row,
     isHistoricalVersion: false,
     downloadVersion: "1.1.0",
     onDownload: () => {},
@@ -438,8 +453,10 @@ describe("the sheet's actions", () => {
     for (const id of ["activation", "activate", "deactivate", "remove-here", "clear-runs"]) {
       expect(entryOf(html, id)).toBeNull();
     }
+    // The access is its own tab, not a menu entry.
+    expect(entryOf(html, "access")).toBeNull();
     // CONTROL: the package's own deeds are there.
-    expect(entryOf(html, "access")).not.toBeNull();
+    expect(entryOf(html, "download")).not.toBeNull();
   });
 });
 

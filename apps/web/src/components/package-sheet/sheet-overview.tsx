@@ -83,7 +83,7 @@ export function SheetOverview({
   /** A skill's SKILL.md, of the version read. */
   content?: string | null;
   historical: boolean;
-  onOpenTab: (tab: "files" | "used-by") => void;
+  onOpenTab: (tab: "files" | "used-by" | "access") => void;
 }) {
   const { t } = useTranslation(["settings", "agents", "common"]);
   const { data: listed } = useSpaces();
@@ -195,6 +195,13 @@ export function SheetOverview({
             })}
           </ul>
         )}
+        <button
+          type="button"
+          onClick={() => onOpenTab("access")}
+          className="text-primary mt-3 w-fit text-sm font-medium hover:underline"
+        >
+          {t("agents:sheet.manageAccess")}
+        </button>
       </SettingsGroup>
 
       {type === "skill" && (

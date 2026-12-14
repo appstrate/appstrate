@@ -598,7 +598,8 @@ describe("AgentIntegrationsBlock — the admin pin in the row's « … »", () =
       }
     };
     expect(libraryEnabled(false)).toEqual([true]);
-    expect(libraryEnabled(true)).toEqual([false]);
+    // Active here, the row draws no « Activer »: nothing reads the library.
+    expect(libraryEnabled(true)).toEqual([]);
   });
 
   it("is not offered on a schedule's rows: a pin binds the agent, not the schedule", () => {

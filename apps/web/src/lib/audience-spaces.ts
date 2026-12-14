@@ -5,7 +5,7 @@
 // whether it runs there. The access (the team axis and the team spaces chosen one by one) is one
 // write, which also places the package in the spaces it joins, switched on where the reader may
 // activate; a withdrawal by a reader without the home's share is a step of its own
-// (`DELETE …/shares/{spaceId}`); each switch moved is one step, after the access. Where the dialog
+// (`DELETE …/shares/{spaceId}`); each switch moved is one step, after the access. Where « Accès »
 // chooses no access (a system package, one the deployment activates everywhere) a space has its
 // switch alone. A move of the owner is planned on the row it leaves (`projectMove`).
 
@@ -32,7 +32,7 @@ type AudienceRow = Pick<
   "access" | "home_space_id" | "allowed_actions" | "placements" | "activation"
 >;
 
-/** A team space as the dialog names it; `member`: the reader belongs to it (a share needs it). */
+/** A team space as « Accès » names it; `member`: the reader belongs to it (a share needs it). */
 export type AudienceSpace = TeamSpace & { member: boolean };
 
 type SpaceVerb = "activate" | "share" | "deactivate" | "remove";
@@ -181,11 +181,11 @@ export interface AudienceInput {
   /** The team space a move in the draft leaves: listed after the home, ticked while it keeps it. */
   leftSpaceId?: string | null;
   workingSpaceId: string | null;
-  /** The space « Activer » opened the dialog for. */
+  /** The space « Activer » asked « Accès » for. */
   activation?: { spaceId: string; personal: boolean };
 }
 
-/** Everything the dialog shows and a save sends, from one library row. */
+/** Everything « Accès » shows and a save sends, from one library row. */
 export function audiencePlan(
   row: LibraryPackageItem,
   spaces: readonly AudienceSpace[],
@@ -204,7 +204,7 @@ export function audiencePlan(
   const ordered = [...spaces].sort((a, b) => rank(a.id) - rank(b.id));
   // A system package is the deployment's in every space: switched on there, never chosen.
   const choosable = row.source !== "system";
-  // A tick is the access where the dialog chooses one, a switch elsewhere.
+  // A tick is the access where « Accès » chooses one, a switch elsewhere.
   const byAccess = choosable && offerShown;
   const activationSpaceId = input.activation?.spaceId;
   const placementOf = (spaceId: string) =>
@@ -228,7 +228,7 @@ export function audiencePlan(
         ? accessVerb(row, space, placement, projected, removable)
         : spaceVerb(row, space, placement, projected);
     const tick = verb && !byMove ? ticks[space.id] : undefined;
-    // « Activer » opened the dialog for a space holding the package switched off: it switches it on.
+    // « Activer » asked for a space holding the package switched off: it switches it on.
     const switchedOn =
       byAccess &&
       space.id === activationSpaceId &&

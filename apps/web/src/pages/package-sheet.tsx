@@ -21,12 +21,12 @@ import { NotFoundPage } from "../components/route-gate";
 import { PackageReadSpace } from "../components/package-read-space";
 import { VersionBanners } from "../components/version-banners";
 import { CreateVersionModal } from "../components/create-version-modal";
-import { AgentRunButton } from "../components/package-detail/agent-run-button";
 import { PackageActionsDropdown } from "../components/package-detail/package-actions-dropdown";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
 import { PackageVersionsSection } from "../components/package-detail/package-versions-section";
 import { PackageFilesView } from "../components/package-files/package-files-view";
 import { PackageUsage } from "../components/package-detail/package-usage";
+import { SheetAccess } from "../components/package-sheet/sheet-access";
 import { SheetDefinition } from "../components/package-sheet/sheet-definition";
 import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/sheet-header";
 import { SheetOverview } from "../components/package-sheet/sheet-overview";
@@ -47,7 +47,6 @@ import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { isQueryInFlight } from "../lib/query-state";
 import { getVersionRedirect, hasActualChanges } from "../lib/version-helpers";
 import type { SheetTab } from "../lib/addresses";
-import { TOOLBAR_ACTION } from "../lib/toolbar-button";
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" && value ? value : fallback;
@@ -211,23 +210,10 @@ function PackageSheetBody({
 
   const actions = (
     <>
-      {type === "agent" && (
-        // « Lancer dans… »: the space it runs in is picked beside it.
-        <AgentRunButton
-          packageId={packageId}
-          versionLabel={versionLabel}
-          variant="outline"
-          size="sm"
-          className={TOOLBAR_ACTION}
-          unsavedReason={unsavedReason}
-          picker
-        />
-      )}
       <PackageActionsDropdown
         packageId={packageId}
         type={type}
         detail={base}
-        row={row}
         isHistoricalVersion={isHistoricalVersion}
         downloadVersion={downloadVersion}
         onDownload={download}
@@ -261,7 +247,7 @@ function PackageSheetBody({
           activeUrl={sheet(packageId)}
         />
 
-        {/* Nothing published and the working copy is not this reader's: says why Run is greyed out. */}
+        {/* Nothing published and the working copy is not this reader's: says it runs nowhere yet. */}
         <PackageOwnershipNotice
           type={type}
           isOwned={!system}
@@ -321,6 +307,10 @@ function PackageSheetBody({
             />
           </DetailTabPanel>
         )}
+
+        <DetailTabPanel value="access" framed>
+          <SheetAccess row={row} />
+        </DetailTabPanel>
 
         {dependents && (
           <DetailTabPanel value="used-by">

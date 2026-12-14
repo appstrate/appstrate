@@ -19,6 +19,6 @@ export function IntegrationActivateButton({
   activeHere: boolean;
 }) {
   const spanning = useSpansSpaces();
-  if (spanning) return null;
-  return <ActivateIntegrationButton packageId={packageId} variant="header" hidden={activeHere} />;
+  if (spanning || activeHere) return null;
+  return <ActivateIntegrationButton packageId={packageId} variant="header" />;
 }

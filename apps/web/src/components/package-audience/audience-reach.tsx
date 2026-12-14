@@ -53,7 +53,7 @@ export function AudienceReach({
   hint?: (spaceId: string) => string | null;
   /** « Propriétaire uniquement », « Toute l'organisation » or « Espaces choisis » picked. */
   onModeChange: (mode: ReachMode) => void;
-  /** A checkbox moved: the access where the dialog chooses one, the switch elsewhere. */
+  /** A checkbox moved: the access where « Accès » chooses one, the switch elsewhere. */
   onToggle: (spaceId: string, checked: boolean) => void;
   /** A switch moved. */
   onSwitch: (spaceId: string, active: boolean) => void;

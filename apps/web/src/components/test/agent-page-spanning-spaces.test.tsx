@@ -352,20 +352,14 @@ describe("« Lancer » across spaces", () => {
   const button = (html: string) => html.match(/<button[^>]*>/)?.[0] ?? "";
 
   it("is not held back by the hidden working space, where the agent is off", () => {
-    const html = renderIn(
-      true,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      seedDetail,
-    );
+    const html = renderIn(true, <AgentRunButton packageId={PACKAGE_ID} />, seedDetail);
     expect(button(html)).not.toContain('disabled=""');
     expect(html).not.toContain(i18n.t("detail.titleNotActive", { ns: "agents" }));
   });
 
   it("is held back, saying so, when the agent is active in none of the reader's spaces", () => {
-    const html = renderIn(
-      true,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      (qc) => qc.setQueryData(detailKey("spc_a"), reporter({ space_ids: [] })),
+    const html = renderIn(true, <AgentRunButton packageId={PACKAGE_ID} />, (qc) =>
+      qc.setQueryData(detailKey("spc_a"), reporter({ space_ids: [] })),
     );
     expect(button(html)).toContain('disabled=""');
     expect(html).toContain(i18n.t("detail.titleNotActiveAcross", { ns: "agents" }));
@@ -375,7 +369,7 @@ describe("« Lancer » across spaces", () => {
   const split = (spaceIds: string[], picked?: string) =>
     renderIn(
       true,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} picker />,
+      <AgentRunButton packageId={PACKAGE_ID} picker />,
       // The page reads the agent in its home, Studio (`usePackageReadSpace`).
       (qc) =>
         qc.setQueryData(
@@ -401,20 +395,14 @@ describe("« Lancer » across spaces", () => {
   });
 
   it("CONTROL: reads plain « Lancer » with a space selected", () => {
-    const html = renderIn(
-      false,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      (qc) => qc.setQueryData(detailKey("spc_a"), reporter({ active: true, space_ids: ["spc_a"] })),
+    const html = renderIn(false, <AgentRunButton packageId={PACKAGE_ID} />, (qc) =>
+      qc.setQueryData(detailKey("spc_a"), reporter({ active: true, space_ids: ["spc_a"] })),
     );
     expect(label(html)).toBe(i18n.t("detail.run", { ns: "agents" }));
   });
 
   it("CONTROL: is held back in one space, the working space being named", () => {
-    const html = renderIn(
-      false,
-      <AgentRunButton packageId={PACKAGE_ID} versionLabel={undefined} />,
-      seedDetail,
-    );
+    const html = renderIn(false, <AgentRunButton packageId={PACKAGE_ID} />, seedDetail);
     expect(button(html)).toContain('disabled=""');
   });
 });

@@ -391,7 +391,6 @@ describe("the inactive step, when the integration cannot be switched on", () => 
           refusal: null,
           pending: false,
           activate: noop,
-          dialog: null,
           ...flow,
         }}
       />,

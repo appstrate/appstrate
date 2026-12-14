@@ -68,7 +68,7 @@ export function AvailabilityCard({
           {row && <OrgOfferRow item={row} />}
           {manages && (
             <Link
-              to={sheet(packageId)}
+              to={sheet(packageId, { tab: "access" })}
               className="text-primary w-fit text-sm font-medium hover:underline"
             >
               {t("packages.availability.manageOnSheet")}

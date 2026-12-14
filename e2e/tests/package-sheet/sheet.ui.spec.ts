@@ -18,7 +18,7 @@ import {
   packageListRest,
   packageRest,
 } from "../../helpers/addresses.ts";
-import { openSheetActions, sheetAction } from "../../helpers/catalogue.ts";
+import { openSheetAccess, openSheetActions, sheetAction } from "../../helpers/catalogue.ts";
 import { menuItem } from "../../helpers/menu.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createIntegration, createSkill } from "../../helpers/seed.ts";
@@ -309,7 +309,7 @@ test("the owner moves and the access changes from the sheet, each write naming i
     .toContain(betaId);
 
   await page.goto(at.packageSheet(id));
-  await sheetAction(page, "Gérer l'accès…");
+  await openSheetAccess(page);
   await chooseReachMode(page, "audience-space", "chosen");
   await page.getByTestId(`audience-space-${betaId}`).click();
   const access = page.waitForResponse(
@@ -322,7 +322,7 @@ test("the owner moves and the access changes from the sheet, each write naming i
   expect(accessResponse.request().headers()["x-space-id"]).toBe(browserCtx.org.defaultSpaceId);
   await expect(page.getByTestId("audience-submit")).toHaveCount(0);
 
-  await sheetAction(page, "Gérer l'accès…");
+  await openSheetAccess(page);
   await page.locator("#audience-owner-select").click();
   await page.getByRole("option", { name: new RegExp(betaName) }).click();
   const moved = page.waitForResponse(

@@ -10,7 +10,7 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createAgent, createSpace } from "../../helpers/seed.ts";
 import { addressesOf } from "../../helpers/addresses.ts";
-import { openPackageSheet, sheetAction } from "../../helpers/catalogue.ts";
+import { openPackageSheet, openSheetAccess } from "../../helpers/catalogue.ts";
 
 test("leaving the team axis keeps the spaces the offer reached, and one is removed at save", async ({
   browser,
@@ -36,7 +36,7 @@ test("leaving the team axis keeps the spaces the offer reached, and one is remov
   const context = await createAuthedContext(browser, browserCtx.auth);
   const page = await context.newPage();
   await openPackageSheet(page, addressesOf(browserCtx.org), `${scope}/${name}`);
-  await sheetAction(page, /Gérer l'accès…|Manage access…/);
+  await openSheetAccess(page);
   // Chosen only: every space the offer reached keeps it, running or switched off.
   await chooseReachMode(page, "audience-space", "chosen");
   await expect(page.getByTestId(`audience-space-${running.id}`)).toBeChecked();
