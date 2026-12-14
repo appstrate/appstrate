@@ -169,9 +169,8 @@ function statementTriggers(
 export const MEMBERSHIP_TRIGGERS = statementTriggers("membership_change", "org_members");
 
 /**
- * How one table's writes can move a member's grants in an organization (`authz_change`, read by
- * the organization stream `GET /api/realtime/org`, which ends for the users a frame names so its
- * client reconnects and reads them afresh). `org_members` is not here: `membership_change` covers it.
+ * How one table's writes can move a member's grants in an organization (`authz_change`: the
+ * organization streams of the users named end). `org_members` is not here: `membership_change` covers it.
  *
  * - `org`: the column holding the row's org id, or `{ viaSpace }` the column naming the space
  *   whose org it is (a row whose space is already gone is dropped: the space's own frame covers it).
@@ -220,13 +219,12 @@ export function authzChangeTriggers(): NotifyTrigger[] {
 
 /** The trigger arguments `notify_authz_change` reads (TG_ARGV), as SQL string literals. */
 function authzTriggerArgs(entry: AuthzTable): string {
-  const args = [
+  return sqlLiterals([
     typeof entry.org === "string" ? sqlName(entry.org) : "",
     typeof entry.org === "string" ? "" : sqlName(entry.org.viaSpace),
     entry.user ? sqlName(entry.user) : "",
     entry.watched.map(sqlName).join(","),
-  ];
-  return args.map((arg) => `'${arg}'`).join(", ");
+  ]);
 }
 
 /** The statement triggers `createNotifyTriggers` installs for {@link RESOURCE_TABLES}. */
@@ -240,13 +238,19 @@ const SQL_NAME = /^[a-z_][a-z0-9_]*$/;
 
 /** A registry name, checked before it is spliced into DDL. */
 function sqlName(name: string): string {
-  if (!SQL_NAME.test(name)) throw new Error(`notify: invalid SQL name in RESOURCE_TABLES: ${name}`);
+  if (!SQL_NAME.test(name))
+    throw new Error(`notify: invalid SQL name in a trigger registry: ${name}`);
   return name;
+}
+
+/** Trigger arguments (TG_ARGV) as SQL string literals. */
+function sqlLiterals(args: readonly string[]): string {
+  return args.map((arg) => `'${arg.replaceAll("'", "''")}'`).join(", ");
 }
 
 /** The trigger arguments `notify_resource_change` reads (TG_ARGV), as SQL string literals. */
 function resourceTriggerArgs(entry: ResourceTable): string {
-  const args = [
+  return sqlLiterals([
     entry.type,
     sqlName(entry.idColumn),
     entry.kind,
@@ -256,8 +260,7 @@ function resourceTriggerArgs(entry: ResourceTable): string {
     entry.kind === "row" ? (entry.ignoredOnUpdate ?? []).map(sqlName).join(",") : "",
     entry.audience?.via ? sqlName(entry.audience.via.table) : "",
     entry.audience?.via ? sqlName(entry.audience.via.key) : "",
-  ];
-  return args.map((arg) => `'${arg.replaceAll("'", "''")}'`).join(", ");
+  ]);
 }
 
 /**
@@ -659,19 +662,12 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   await installStatementTriggers(db, "notify_membership_change", MEMBERSHIP_TRIGGERS);
 
   // ────────────────────────────────────────────────────────────────────
-  // authz_change — a committed statement that can move members' grants in an org (AUTHZ_TABLES):
-  // the organization streams of the users it names end (services/realtime.ts). Fail-closed: the
-  // frame says whose grants may have moved, never how; the client reconnects and the route reads
-  // them again.
-  //
-  // Arguments (TG_ARGV, written by `authzTriggerArgs`): 0 org column ('' = read through the space
-  // of column 1), 1 space column, 2 user column ('' = every member), 3 comma-separated watched
-  // columns. Each row is projected onto (org, user, watched columns); an UPDATE keeps the
-  // projections that differ between old and new rows (a symmetric difference, so no key is
-  // needed), and a statement touching nothing watched emits nothing.
-  //
-  // One payload per org; `user_ids` is NULL (every member) when a row concerns every member or
-  // past 100 users, which keeps the payload far below pg_notify's 8 000-byte limit.
+  // authz_change — whose grants a statement on an AUTHZ_TABLES table may have moved, never how.
+  // TG_ARGV (`authzTriggerArgs`): org column ('' = through the space column), space column, user
+  // column ('' = every member), watched columns. An UPDATE keeps the (org, user, watched)
+  // projections that differ between old and new rows (a symmetric difference: no key needed).
+  // One payload per org; `user_ids` NULL (every member) when a row names no user or past 100
+  // users, which keeps it far below pg_notify's 8 kB.
   // ────────────────────────────────────────────────────────────────────
   await db.execute(drizzleSql`
     CREATE OR REPLACE FUNCTION notify_authz_change()

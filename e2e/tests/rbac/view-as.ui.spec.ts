@@ -396,7 +396,7 @@ test.describe("View as role", () => {
     // the only thing that can notice a refusal and end the preview — without
     // this the banner keeps claiming one while the stream reconnects forever.
     // Everything else about this persona is valid.
-    await page.route("**/api/realtime/runs?*", (route) =>
+    await page.route("**/api/realtime/org?*", (route) =>
       route.fulfill({
         status: 403,
         contentType: "application/problem+json",

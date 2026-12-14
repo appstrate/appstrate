@@ -338,9 +338,8 @@ function refuseViewAsHeader(c: Context<AppEnv>): void {
 }
 
 /**
- * A stream answering to the dashboard's cookie alone refuses every other credential with 401
- * rather than reading it: an API key (`?token=` or a bearer), and the MCP endpoint's internal
- * dispatch, which re-enters the platform with the caller's cookie but is not the person's browser.
+ * A cookie-only stream refuses, unread, an API key (`?token=` or a bearer) and the MCP endpoint's
+ * internal dispatch, which re-enters with the caller's cookie but is not the person's browser.
  */
 function refuseNonCookieCredential(c: Context<AppEnv>, detail: string): void {
   if (
@@ -367,11 +366,7 @@ async function sseSessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   };
 }
 
-/**
- * Write the org context a pipeline request carries, which the shared permission readers take
- * from it (`callerPersonalOwnerId`, `callerOrgRole`, `reportPermissionDenial`), then validate the
- * role preview of `?view_as=` there.
- */
+/** Write the org context the pipeline would (the shared permission readers take it), then validate `?view_as=`. */
 async function enterSessionOrg(
   c: Context<AppEnv>,
   user: SessionUser,

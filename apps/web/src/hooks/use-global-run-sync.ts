@@ -214,14 +214,12 @@ export function trackStreamGaps(
   return {
     missed(now = Date.now()) {
       gap = true;
-      // The server ends the stream when the caller's grants may have moved, and a refusal on
-      // reconnect stops it for good: re-read the spaces and the organizations (the space grants
-      // and the org role, which `channels` derive from) so the stream reopens, or stays closed, on fresh grants.
+      // The server ends the stream when the grants may have moved, and a refusal stops it: re-read
+      // what `channels` derive from (the spaces, the org role off `["orgs"]`) so it reopens on them.
       if (now - lastSpacesRefreshAt >= RUN_RECONCILE_MIN_INTERVAL_MS) {
         lastSpacesRefreshAt = now;
         const qc = getQueryClient();
         void invalidatePaths(qc, ["/api/spaces"]);
-        // The org role is read off the organizations listing, under the pinned `["orgs"]` key.
         void qc.invalidateQueries({ queryKey: orgKeys.all });
       }
     },
@@ -317,9 +315,7 @@ export function orgStreamUrl(orgId: string, channels: string, viewAs: string | n
 
 /**
  * The organization stream: one SSE subscription for every space the session reads. Uses fetch +
- * ReadableStream, NOT EventSource, to avoid Safari's uncontrolled auto-reconnect — do not
- * convert. The server ends it when the caller's grants may have moved; the reconnect recomputes
- * them and the gap is reconciled.
+ * ReadableStream, NOT EventSource, to avoid Safari's uncontrolled auto-reconnect — do not convert.
  */
 function useOrgStream(channels: string | null) {
   const qc = useQueryClient();

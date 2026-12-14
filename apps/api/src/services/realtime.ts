@@ -85,14 +85,12 @@ export const ORG_STREAM_CHANNELS = [
 ] as const satisfies readonly RealtimeChannel[];
 
 /**
- * What an organization stream may receive, read once when it opens (`readableSpacesAcross`, the
- * preamble of the HTTP lists spanning spaces) and never patched: a change that can move it ends
- * the stream ({@link closeOrgSubscribers}).
+ * What an organization stream may receive, read once when it opens and never patched: a change
+ * that can move it ends the stream ({@link closeOrgSubscribers}).
  */
 export interface OrgStreamGrants {
   /** The spaces whose runs the caller reads, each with its `runs:read-all` there. */
   runSpaces: ReadonlyMap<string, { readAll: boolean }>;
-  /** A subset of {@link ORG_STREAM_CHANNELS}. */
   channels: ReadonlySet<RealtimeChannel>;
 }
 
@@ -234,8 +232,8 @@ function handleRunUpdate(payload: string): void {
       if (!readsRun(sub.filter, raw)) continue;
       sub.send({ event: "run_update", data: parsed.data });
     }
-    // An organization stream: under the grant of the frame's OWN space alone, never a union
-    // (`runSpaces` is empty unless `run_update` is one of its channels).
+    // Under the grant of the frame's OWN space alone, never a union (`runSpaces` is empty
+    // unless `run_update` is one of the stream's channels).
     for (const sub of orgSubscribers.values()) {
       if (!sub.live || sub.orgId !== raw.org_id) continue;
       const grant = sub.live.runSpaces.get(raw.space_id as string);
@@ -388,11 +386,11 @@ function handleChatSessionUpdate(payload: string): void {
       if (sub.filter.userId === undefined || sub.filter.userId !== raw.user_id) continue;
       sub.send({ event: "chat_session_update", data: parsed.data });
     }
-    // An organization stream: the caller's own session, in its org, with `chat:read` somewhere there.
+    // The caller's own sessions, in its org (`chat_session_update` needs `chat:read` there).
     for (const sub of orgSubscribers.values()) {
-      if (!sub.live?.channels.has("chat_session_update") || sub.orgId !== raw.org_id) continue;
-      if (sub.userId === raw.user_id)
-        sub.live.send({ event: "chat_session_update", data: parsed.data });
+      if (!sub.live?.channels.has("chat_session_update")) continue;
+      if (sub.orgId !== raw.org_id || sub.userId !== raw.user_id) continue;
+      sub.live.send({ event: "chat_session_update", data: parsed.data });
     }
   } catch (err) {
     logger.error("Failed to parse chat_session_update payload", {
@@ -461,14 +459,10 @@ function handleRequestDone(payload: string): void {
   }
 }
 
-/**
- * End the organization streams of `orgId` whose grants may have moved: those of `userIds`, or
- * every one when `null`. Fail-closed: the client reconnects and the route reads the grants again.
- */
-function closeOrgSubscribers(orgId: string | null, userIds: readonly string[] | null): void {
+/** End the organization streams of `userIds` (`null`: every member) in `orgId`; their clients reconnect. */
+function closeOrgSubscribers(orgId: string, userIds: readonly string[] | null): void {
   for (const sub of orgSubscribers.values()) {
-    if (orgId !== null && sub.orgId !== orgId) continue;
-    if (userIds !== null && !userIds.includes(sub.userId)) continue;
+    if (sub.orgId !== orgId || (userIds !== null && !userIds.includes(sub.userId))) continue;
     orgSubscribers.delete(sub.id);
     sub.live?.close();
   }
@@ -476,10 +470,10 @@ function closeOrgSubscribers(orgId: string | null, userIds: readonly string[] | 
 
 /** An authorization signal was lost or unreadable: no organization stream can trust its grants. */
 function closeEveryOrgSubscriber(reason: string): void {
-  if (orgSubscribers.size > 0) {
-    logger.warn("Ending every organization stream", { reason, count: orgSubscribers.size });
-  }
-  closeOrgSubscribers(null, null);
+  if (orgSubscribers.size === 0) return;
+  logger.warn("Ending every organization stream", { reason, count: orgSubscribers.size });
+  for (const sub of orgSubscribers.values()) sub.live?.close();
+  orgSubscribers.clear();
 }
 
 /** `membership_change` as the `notify_membership_change` trigger emits it. */
@@ -525,8 +519,7 @@ const authzChangeNotifySchema = z.object({
   user_ids: z.array(z.string()).nullable(),
 });
 
-// `authz_change`: a committed statement may have moved grants in `org_id` (a space membership, a
-// space, a custom role, the personal-space default). Ends the organization streams it concerns.
+// `authz_change`: a committed statement may have moved grants in `org_id` (`AUTHZ_TABLES`).
 function handleAuthzChange(payload: string): void {
   try {
     const parsed = authzChangeNotifySchema.safeParse(JSON.parse(payload));
@@ -558,9 +551,8 @@ const LISTEN_SPECS: Record<string, (payload: string) => void> = {
 };
 
 /**
- * What a channel re-subscribed after a dropped connection may have missed, handled. The two
- * channels whose notifications end organization streams end them all: a lost one is a grant
- * change no stream heard. The run and chat frames are the client's to reconcile on reconnect.
+ * A channel re-subscribed after a dropped connection lost what was sent meanwhile: a lost grant
+ * change ends every organization stream. Lost run and chat frames are the client's to reconcile.
  */
 const ON_RESUBSCRIBE: Partial<Record<string, () => void>> = {
   authz_change: () => closeEveryOrgSubscriber("authz_change re-subscribed"),

@@ -35,7 +35,7 @@ import {
   seedSpaceMember,
   seedSpaceRole,
 } from "../../helpers/seed.ts";
-import { pgNotify } from "../../helpers/sse.ts";
+import { collectSSEEvents, pgNotify } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import { createNotifyTriggers } from "@appstrate/db/notify";
 import { listenClient } from "@appstrate/db/client";
@@ -67,42 +67,18 @@ async function orgStream(
   });
 }
 
-/** Read frames (pings skipped) until `stop` matches one, the stream ends, or the timeout. */
-async function readFrames(
-  body: ReadableStream<Uint8Array>,
-  stop: (frame: Frame) => boolean,
-  timeoutMs = 3000,
-): Promise<{ frames: Frame[]; ended: boolean }> {
-  const frames: Frame[] = [];
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let ended = false;
-  const read = async () => {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        ended = true;
-        return;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop()!;
-      for (const block of blocks) {
-        const event = /^event: (.*)$/m.exec(block)?.[1];
-        if (!event || event === "ping") continue;
-        const data = /^data: (.*)$/m.exec(block)?.[1] ?? "{}";
-        const frame = { event, data: JSON.parse(data) as Record<string, unknown> };
-        frames.push(frame);
-        if (stop(frame)) return;
-      }
-    }
-  };
-  await Promise.race([read(), wait(timeoutMs)]);
-  // Read before cancelling: the cancel itself settles a pending read as done.
-  const result = { frames: [...frames], ended };
-  await reader.cancel().catch(() => {});
-  return result;
+/** The frames (pings skipped) up to the first one `until` matches; the stream's end also stops it. */
+async function readFrames(res: Response, until: (frame: Frame) => boolean): Promise<Frame[]> {
+  const parse = (e: { event: string; data: string }): Frame => ({
+    event: e.event,
+    data: JSON.parse(e.data) as Record<string, unknown>,
+  });
+  const events = await collectSSEEvents(res.body!, Infinity, {
+    timeoutMs: 3000,
+    ignoreEvents: ["ping"],
+    until: (e) => until(parse(e)),
+  });
+  return events.map(parse);
 }
 
 const runIds = (frames: Frame[]) =>
@@ -174,7 +150,7 @@ describe("GET /api/realtime/org", () => {
     const res = await openFor(caller, query);
     for (const frame of fired) await fireRun(...frame);
     const stop = await sentinel(caller);
-    const { frames } = await readFrames(res.body!, (f) => f.data.id === stop);
+    const frames = await readFrames(res, (f) => f.data.id === stop);
     expect(runIds(frames).at(-1)).toBe(stop);
     return runIds(frames).slice(0, -1);
   }
@@ -222,7 +198,7 @@ describe("GET /api/realtime/org", () => {
       await fireRun("r-unrequested", ctx.defaultSpaceId, { user_id: member.user.id });
       await fireChat("chs-other", ctx.user.id);
       await fireChat("chs-own", member.user.id);
-      const { frames } = await readFrames(res.body!, (f) => f.data.sessionId === "chs-own");
+      const frames = await readFrames(res, (f) => f.data.sessionId === "chs-own");
       expect(frames).toEqual([
         {
           event: "chat_session_update",
@@ -249,7 +225,7 @@ describe("GET /api/realtime/org", () => {
       const res = await openFor(guest);
       await fireChat("chs-guest", guest.user.id);
       await fireRun("r-guest", supervised, { user_id: guest.user.id });
-      const { frames } = await readFrames(res.body!, (f) => f.data.id === "r-guest");
+      const frames = await readFrames(res, (f) => f.data.id === "r-guest");
       expect(frames.map((f) => f.event)).toEqual(["run_update"]);
     });
 
@@ -378,7 +354,7 @@ describe("GET /api/realtime/org", () => {
       await pgNotify("run_log_insert", { ...own, run_id: "r-log", level: "info", message: "x" });
       await pgNotify("run_metric", { ...own, run_id: "r-log", package_id: agentId });
       const stop = await sentinel(member);
-      const { frames } = await readFrames(res.body!, (f) => f.data.id === stop);
+      const frames = await readFrames(res, (f) => f.data.id === stop);
       expect(frames.map((f) => f.event)).toEqual(["run_update"]);
     });
   });
@@ -410,7 +386,12 @@ describe("GET /api/realtime/org", () => {
       return openFor(caller);
     }
 
-    const ends = async (res: Response) => (await readFrames(res.body!, () => false, 3000)).ended;
+    // Resolves once the stream ends; a stream still open at the timeout throws.
+    const ends = (res: Response) =>
+      collectSSEEvents(res.body!, Infinity, { timeoutMs: 3000 }).then(
+        () => true,
+        () => false,
+      );
     const memberRow = () =>
       and(eq(organizationMembers.orgId, ctx.orgId), eq(organizationMembers.userId, member.user.id));
 
@@ -478,9 +459,8 @@ describe("GET /api/realtime/org", () => {
       await db.update(spaces).set({ name: "Renamed" }).where(eq(spaces.id, foreign));
       await wait();
       const stop = await sentinel(member);
-      const { frames, ended } = await readFrames(res.body!, (f) => f.data.id === stop);
-      expect(ended).toBe(false);
-      expect(runIds(frames)).toEqual([stop]);
+      // Ended before the sentinel, the stream would lack it.
+      expect(runIds(await readFrames(res, (f) => f.data.id === stop))).toEqual([stop]);
     });
 
     it("announces whose grants a statement may have moved", async () => {
