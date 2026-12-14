@@ -13,6 +13,7 @@ import { getEnv } from "@appstrate/env";
 import {
   auditEvents,
   integrationConnections,
+  organizations,
   packages,
   runs,
   spaceMembers,
@@ -21,19 +22,28 @@ import * as spacesService from "../../../../services/space-lookup.ts";
 import { db } from "../../../../../test/helpers/db.ts";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../test/helpers/db.ts";
-import { createTestContext, memberContext } from "../../../../../test/helpers/auth.ts";
+import {
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../../../../test/helpers/auth.ts";
 import {
   seedApiKey,
   seedPackage,
   seedSpace,
   seedSpaceMember,
   seedSpacePackage,
+  seedSpaceRole,
 } from "../../../../../test/helpers/seed.ts";
 import { localIntegrationManifest } from "../../../../../test/helpers/integration-manifests.ts";
 import { readConnectToken } from "../../../../services/connect/connect-session.ts";
-// The chat module's own instance: its loopback strategy is the one the test app registered.
-import { mintMcpLoopbackToken } from "../../../../../../../packages/module-chat/src/loopback-auth.ts";
-import { MCP_ACCEPT, mcpRpc, type JsonRpcEnvelope } from "../../../../../test/helpers/mcp.ts";
+import { loopbackHeaders } from "../../../../../test/helpers/loopback.ts";
+import {
+  MCP_ACCEPT,
+  mcpRpc,
+  mintMcpInstanceToken,
+  type JsonRpcEnvelope,
+} from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { drainAudits } from "../../../../services/audit.ts";
 import { OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
@@ -58,16 +68,15 @@ describe("mcp org-wide connection", () => {
   let lecture: { id: string };
   let foreign: { id: string };
   let callerId: string;
-  let callerUser: { id: string; email: string; name: string };
+  let caller: TestContext;
   let orgSlug: string;
   let orgName: string;
 
   beforeEach(async () => {
     await truncateAll();
     const owner = await createTestContext();
-    const caller = await memberContext(owner, "member", "operator");
+    caller = await memberContext(owner, "member", "operator");
     callerId = caller.user.id;
-    callerUser = caller.user;
     orgSlug = owner.org.slug;
     orgName = owner.org.name;
     defaultSpaceId = owner.defaultSpaceId;
@@ -320,46 +329,86 @@ describe("mcp org-wide connection", () => {
     return { personal, packageId };
   }
 
-  it("reads the integration and opens a new connection from the personal space when no space is designated; a reconnect still asks", async () => {
-    const { personal, packageId } = await personalIntegration();
-    // The auth key comes from the one integration, read from the personal space; the list asks.
+  /**
+   * With no space designated, `h` reads `packageId` and opens a new connection to it from
+   * `personalId`: the connect token names that space and the imported row records it.
+   */
+  async function connectsFromPersonal(
+    h: Record<string, string>,
+    packageId: string,
+    personalId: string,
+  ) {
     const detail = payload(
-      await call("invoke_operation", {
-        operation_id: "getIntegration",
-        path_params: { packageId },
-      }),
+      await call(
+        "invoke_operation",
+        { operation_id: "getIntegration", path_params: { packageId } },
+        h,
+      ),
     );
-    expect(detail.data).toMatchObject({ status: 200, space: { id: personal.id } });
+    expect(detail.data).toMatchObject({ status: 200, space: { id: personalId } });
     expect((detail.data.body as { auths: { auth_key: string }[] }).auths).toEqual([
       expect.objectContaining({ auth_key: "api" }),
     ]);
-    const listed = payload(await call("invoke_operation", { operation_id: "listIntegrations" }));
-    expect(listed.data.code).toBe("missing_argument");
 
     const path_params = { packageId, authKey: "api" };
-
     const session = payload(
-      await call("invoke_operation", { operation_id: "initiateIntegrationConnect", path_params }),
+      await call(
+        "invoke_operation",
+        { operation_id: "initiateIntegrationConnect", path_params },
+        h,
+      ),
     );
-    expect(session.data).toMatchObject({ status: 200, space: { id: personal.id } });
+    expect(session.data).toMatchObject({ status: 200, space: { id: personalId } });
     const connectUrl = new URL((session.data.body as { connect_url: string }).connect_url);
-    expect(readConnectToken(connectUrl.searchParams.get("token")!)?.space_id).toBe(personal.id);
+    expect(readConnectToken(connectUrl.searchParams.get("token")!)?.space_id).toBe(personalId);
 
     const imported = payload(
-      await call("invoke_operation", {
-        operation_id: "importIntegrationConnection",
-        path_params,
-        body: { credentials: { api_key: "secret" } },
-      }),
+      await call(
+        "invoke_operation",
+        {
+          operation_id: "importIntegrationConnection",
+          path_params,
+          body: { credentials: { api_key: "secret" } },
+        },
+        h,
+      ),
     );
-    expect(imported.data).toMatchObject({ status: 200, space: { id: personal.id } });
-    const [row] = await db
+    expect(imported.data).toMatchObject({ status: 200, space: { id: personalId } });
+    const rows = await db
       .select({ originSpaceId: integrationConnections.originSpaceId })
       .from(integrationConnections)
       .where(eq(integrationConnections.integrationId, packageId));
-    expect(row?.originSpaceId).toBe(personal.id);
+    expect(rows.map((row) => row.originSpaceId)).toEqual([personalId]);
+  }
+
+  /** The chat's loopback bearer for the caller over their spaces, opened in `originSpaceId`. */
+  const chatHeaders = (spaceIds: string[], originSpaceId?: string) =>
+    loopbackHeaders(caller, caller.orgId, {
+      orgRole: "member",
+      permissions: [
+        "mcp:read",
+        "mcp:invoke",
+        "chat:write",
+        "agents:read",
+        "agents:write",
+        "integrations:read",
+        "integrations:connect",
+      ],
+      spaceIds,
+      restricted: false,
+      originSpaceId,
+    });
+
+  it("reads the integration and opens a new connection from the personal space when no space is designated; a reconnect still asks", async () => {
+    const { personal, packageId } = await personalIntegration();
+    // The one integration is read from the personal space; the list still asks.
+    const listed = payload(await call("invoke_operation", { operation_id: "listIntegrations" }));
+    expect(listed.data.code).toBe("missing_argument");
+
+    await connectsFromPersonal(headers, packageId, personal.id);
 
     // A reconnect addresses an existing row: its space stays the user's choice.
+    const path_params = { packageId, authKey: "api" };
     for (const [operation_id, fields] of [
       ["initiateIntegrationConnect", {}],
       ["initiateIntegrationOAuth", {}],
@@ -379,30 +428,68 @@ describe("mcp org-wide connection", () => {
     }
   });
 
+  it("opens a new connection from the personal space for a chat opened from « Tous les espaces »", async () => {
+    const { personal, packageId } = await personalIntegration();
+    await connectsFromPersonal(
+      chatHeaders([personal.id, defaultSpaceId, gestion.id, lecture.id]),
+      packageId,
+      personal.id,
+    );
+  });
+
+  it("opens a new connection from the personal space for an MCP client's instance token", async () => {
+    const { personal, packageId } = await personalIntegration();
+    const token = await mintMcpInstanceToken(app, caller);
+    await connectsFromPersonal(
+      { Authorization: `Bearer ${token}`, "X-Org-Id": caller.orgId },
+      packageId,
+      personal.id,
+    );
+  });
+
+  it("reports the personal space's refusal of a new connection, trying no other space", async () => {
+    const { personal, packageId } = await personalIntegration();
+    // The org's personal-space role reads integrations and connects none; the caller's team
+    // spaces connect, so a fallback to one of them would succeed.
+    const role = await seedSpaceRole({
+      orgId: caller.orgId,
+      permissions: ["mcp:read", "mcp:invoke", "integrations:read"],
+    });
+    await db
+      .update(organizations)
+      .set({ personalSpacePresetRole: null, personalSpaceRoleId: role.id })
+      .where(eq(organizations.id, caller.orgId));
+
+    const detail = payload(
+      await call("invoke_operation", {
+        operation_id: "getIntegration",
+        path_params: { packageId },
+      }),
+    );
+    expect(detail.data).toMatchObject({ status: 200, space: { id: personal.id } });
+
+    const refused = payload(
+      await call("invoke_operation", {
+        operation_id: "initiateIntegrationConnect",
+        path_params: { packageId, authKey: "api" },
+      }),
+    );
+    expect(refused.isError).toBe(true);
+    expect(refused.data).toMatchObject({ status: 403, code: "not_granted" });
+    expect(refused.data.error as string).toContain("Personnel");
+    expect(refused.data.granted_in as string[]).toContain(gestion.id);
+    expect(refused.data.granted_in as string[]).not.toContain(personal.id);
+    const rows = await db
+      .select({ id: integrationConnections.id })
+      .from(integrationConnections)
+      .where(eq(integrationConnections.integrationId, packageId));
+    expect(rows).toEqual([]);
+  });
+
   it("keeps a new connection in the space the chat was opened in, a new package going personal", async () => {
     const { personal, packageId } = await personalIntegration();
     await seedSpacePackage(gestion.id, packageId);
-    const orgId = headers["X-Org-Id"]!;
-    const token = mintMcpLoopbackToken({
-      userId: callerUser.id,
-      email: callerUser.email,
-      name: callerUser.name,
-      orgId,
-      orgRole: "member",
-      permissions: [
-        "mcp:read",
-        "mcp:invoke",
-        "chat:write",
-        "agents:read",
-        "agents:write",
-        "integrations:read",
-        "integrations:connect",
-      ],
-      spaceIds: [personal.id, defaultSpaceId, gestion.id, lecture.id],
-      originSpaceId: gestion.id,
-      restricted: false,
-    });
-    const chat = { Authorization: `Bearer ${token}`, "X-Org-Id": orgId };
+    const chat = chatHeaders([personal.id, defaultSpaceId, gestion.id, lecture.id], gestion.id);
 
     const detail = payload(
       await call(
