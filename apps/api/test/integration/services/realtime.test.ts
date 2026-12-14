@@ -785,6 +785,7 @@ describe("realtime service (integration)", () => {
         "connection_update",
         "chat_session_update",
         "resource_change",
+        "membership_change",
         "request_done",
       ]);
     });
@@ -806,6 +807,7 @@ describe("realtime service (integration)", () => {
         "connection_update",
         "chat_session_update",
         "resource_change",
+        "membership_change",
         "request_done",
       ]);
     });
