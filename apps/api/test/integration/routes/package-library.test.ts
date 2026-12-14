@@ -346,8 +346,10 @@ describe("used_by_agents", () => {
     expect(rowOf(await orgLibrary(headers), "skill", UNUSED)?.used_by_agents).toBe(0);
     const detail = await app.request(`/api/packages/skills/${UNUSED}`, { headers });
     expect(detail.status).toBe(200);
-    const { agents } = (await detail.json()) as { agents: { id: string }[] };
-    expect(agents.map((agent) => agent.id)).toEqual([WRAPPER]);
+    const { dependents } = (await detail.json()) as {
+      dependents: { id: string; type: string }[];
+    };
+    expect(dependents).toMatchObject([{ id: WRAPPER, type: "skill" }]);
     const res = await app.request(`/api/packages/skills/${UNUSED}`, { method: "DELETE", headers });
     const problem = await expectProblem(res, 409, { code: "in_use" });
     expect(problem.detail).toBe(`Skill '${UNUSED}' is used by 1 package(s)`);
