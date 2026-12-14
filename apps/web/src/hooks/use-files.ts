@@ -63,8 +63,6 @@ export function useFiles(filters: FileListFilters = {}) {
     { params: { path: { orgId: across.orgId ?? "" }, query } },
     {
       enabled: spanning && across.enabled && filters.enabled !== false,
-      // The SSE stream carries the working space only: a list spanning spaces polls.
-      refetchInterval: across.refetchInterval,
     },
   );
   return spanning ? inOrg : inSpace;
@@ -100,7 +98,6 @@ export function useFilesPaged(
     meta: { filesScope },
     placeholderData: (previous, previousQuery) =>
       previousQuery?.meta?.filesScope === filesScope ? previous : undefined,
-    refetchInterval: scope.refetchInterval,
   });
 }
 

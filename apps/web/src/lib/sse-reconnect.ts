@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How the dashboard's long-lived SSE streams (`useGlobalRunSync`, `useChangeFeed`) stay open:
+ * How the dashboard's long-lived SSE streams (the organization stream of `useGlobalRunSync`, `useChangeFeed`) stay open:
  * reconnect on a transient failure with a jittered exponential backoff, give up on a refusal the
  * server would repeat. Each stream keeps its own reading of the frames.
  */

@@ -318,7 +318,6 @@ export function useAgents({ spanning = false, enabled = true } = {}) {
     queryFn: () => fetchAgents(scope.acrossOrgId, scope.spaceId),
     enabled: enabled && scope.enabled,
     // The running and unread counts of other spaces' agents reach no SSE stream here.
-    refetchInterval: scope.refetchInterval,
   });
 }
 

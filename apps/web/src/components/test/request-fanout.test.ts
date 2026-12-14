@@ -36,7 +36,8 @@ installFakeStorage({
   matchMedia: () => ({ matches: false, addEventListener: () => {} }),
 });
 
-const { broadRunKeys, trackStreamGaps } = await import("../../hooks/use-global-run-sync.ts");
+const { broadRunKeys, orgRunKeys, trackStreamGaps } =
+  await import("../../hooks/use-global-run-sync.ts");
 const { ACROSS_SPACES, removeOrgScopedQueries } = await import("../../lib/query-keys.ts");
 const { RESOURCE_READS } = await import("../../api/resource-reads.ts");
 const { SESSIONS_QUERY_KEY } = await import("@appstrate/module-chat/unread");
@@ -328,7 +329,7 @@ describe("run cache reconciliation on reconnect", () => {
     const stream = open();
     stream.connected(0);
     stream.connected(20_000);
-    for (const key of broadRunKeys("org_1")) expect(keys()).toContain(JSON.stringify(key));
+    for (const key of orgRunKeys("org_1")) expect(keys()).toContain(JSON.stringify(key));
     expect(keys()).toContain('["run"]');
 
     // A stream dropped again within the interval still owes the signal-only
@@ -340,18 +341,25 @@ describe("run cache reconciliation on reconnect", () => {
     expect(second.some((call) => "queryKey" in call && call.queryKey[0] === "run")).toBe(false);
   });
 
-  it("covers every run family except the logs, identically on both paths", () => {
-    // One list feeds the per-event throttle AND the reconnect reconciliation,
-    // so the latter cannot drift into a silent subset of the former.
-    const keys = broadRunKeys("org_1").map((key) => JSON.stringify(key));
-    expect(keys).toEqual([
-      '["paginated-runs"]',
+  it("reconciles every run family of a space's frame, org-wide, except the logs", () => {
+    // The throttled per-frame keys narrow to one space; after a gap the frames of ANY space may
+    // be lost, so each family's key must be a prefix of one the reconciliation refetches.
+    const reconciled = orgRunKeys("org_1").map((key) => JSON.stringify(key));
+    expect(reconciled).toEqual([
+      '["paginated-runs","org_1"]',
       '["agents","org_1"]',
       '["packages","agents","org_1"]',
       '["get","/api/runs"]',
+      '["get","/api/orgs/{orgId}/runs"]',
     ]);
+    for (const key of broadRunKeys("org_1", "spc_1")) {
+      const covered = orgRunKeys("org_1").some((prefix) =>
+        prefix.every((part, i) => part === key[i]),
+      );
+      expect(covered).toBe(true);
+    }
     // The run-detail page appends live frames into the log cache; refetching
     // it would drop the per-turn breadcrumbs it holds.
-    expect(keys.some((key) => key.startsWith('["run-logs"'))).toBe(false);
+    expect(reconciled.some((key) => key.startsWith('["run-logs"'))).toBe(false);
   });
 });

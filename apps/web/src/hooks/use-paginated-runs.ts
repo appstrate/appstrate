@@ -121,7 +121,6 @@ export function useRuns({
     placeholderData: (prev, prevQuery) =>
       prevQuery && keepsRunRows(prevQuery.queryKey, currentKey) ? prev : undefined,
     enabled: enabled && scope.enabled,
-    refetchInterval: scope.refetchInterval,
   });
 }
 

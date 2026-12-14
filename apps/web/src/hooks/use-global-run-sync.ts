@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
-import { useLastSpaceId } from "./use-current-space";
 import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
-import { isSpaceId } from "../lib/addresses";
-import { isSpaceEnterable } from "../lib/space-lists";
+import { ALL_SPACES } from "../lib/addresses";
+import { spacesWhere } from "../lib/space-lists";
+import { realtimeOrgUrl } from "../lib/realtime-org-url";
 import { parseSseFrames } from "@appstrate/core/sse";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
@@ -36,7 +35,7 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
-import { useAllSpaces, useChatPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
+import { useChatPath, useCurrentOrgId } from "./use-scope";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
@@ -157,24 +156,42 @@ export function patchRunDetail(
   return true;
 }
 
+/** Typed reads no key can narrow by space: the space rides a header filled when the request leaves, or the read spans spaces. */
+const ORG_WIDE_RUN_READS = [
+  ["get", "/api/runs"],
+  // The conversation panel's runs, every space's: one list per conversation.
+  ["get", "/api/orgs/{orgId}/runs"],
+] as const;
+
 /**
- * The list/agent caches a `run_update` moves but cannot patch in place. ONE list, fed to the
- * per-event throttle AND the reconnect reconciliation so they cannot drift. Exported for its test.
+ * The list/agent caches a frame of `spaceId` moves but cannot patch in place: that space's and
+ * the ones spanning spaces (`ACROSS_SPACES`), never another space's. Exported for its test.
  */
-export function broadRunKeys(orgId: string): readonly (readonly unknown[])[] {
+export function broadRunKeys(orgId: string, spaceId: string): readonly (readonly unknown[])[] {
   return [
-    paginatedRunsKeys.all,
+    ...[spaceId, ACROSS_SPACES].flatMap((space) => [
+      paginatedRunsKeys.inSpace(orgId, space),
+      agentsKeys.list(orgId, space),
+      // Agent detail keys extend the list's: the prefix refreshes them.
+      packageKeys.list("agents", orgId, space),
+    ]),
+    ...ORG_WIDE_RUN_READS,
+  ];
+}
+
+/** What a gap may have moved in ANY space: {@link broadRunKeys} for every space of the organization. */
+export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
+  return [
+    paginatedRunsKeys.inOrg(orgId),
     agentsKeys.inOrg(orgId),
-    // Agent detail keys are ["packages","agents",orgId,spaceId,id]: the org prefix refreshes them.
     packageKeys.familyInOrg("agents", orgId),
-    // The chat context sidebar reads this typed collection, not paginated-runs.
-    ["get", "/api/runs"],
+    ...ORG_WIDE_RUN_READS,
   ];
 }
 
 /** Refetch the run families after a gap. Run LOGS are absent on purpose: a refetch drops the breadcrumbs run-detail appends. */
 function reconcileRunQueries(qc: QueryClient, orgId: string) {
-  for (const queryKey of [runKeys.all, ...broadRunKeys(orgId)]) {
+  for (const queryKey of [runKeys.all, ...orgRunKeys(orgId)]) {
     qc.invalidateQueries({ queryKey }, KEEP_IN_FLIGHT);
   }
 }
@@ -182,7 +199,7 @@ function reconcileRunQueries(qc: QueryClient, orgId: string) {
 /**
  * A connection after a gap refetches what the lost frames would have moved; only a scope's first
  * attempt owes nothing. Coverage lives in the query cache, so a wipe forgets it. A frame between
- * a read and the subscription is left to the polls.
+ * a read and the subscription is lost until the next gap or refetch.
  */
 export function trackStreamGaps(
   getQueryClient: () => QueryClient,
@@ -224,11 +241,11 @@ interface StreamGaps {
   connected: (now: number) => void;
 }
 
-function handleSSEMessage(
+/** Exported for its test. Each frame is handled in its own space: the stream spans the organization. */
+export function handleSSEMessage(
   qc: QueryClient,
   broad: BroadInvalidator,
   orgId: string,
-  spaceId: string,
   raw: string,
 ) {
   let json: unknown;
@@ -240,11 +257,11 @@ function handleSSEMessage(
   const parsed = runUpdateEventSchema.safeParse(json);
   if (!parsed.success) return;
   const evt = parsed.data;
-  const { status, scheduleId } = evt;
+  const { status, scheduleId, spaceId } = evt;
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 
-  for (const key of broadRunKeys(orgId)) broad.schedule(key);
+  for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -255,11 +272,13 @@ function handleSSEMessage(
   }
 
   if (TERMINAL_RUN_STATUSES.has(status)) {
-    qc.invalidateQueries({ queryKey: runKeys.all });
+    qc.invalidateQueries({ queryKey: runKeys.inSpace(orgId, spaceId) });
     // A terminal run has finished writing its output files and memory (pinned slots, notes).
     void invalidatePaths(qc, ["/api/files", "/api/orgs/{orgId}/files"]);
     qc.invalidateQueries({ queryKey: persistenceKeys.all });
     void invalidatePaths(qc, ["/api/billing"]);
+    // The integrations a conversation reached include its runs': no chat frame says a run ended.
+    void invalidatePaths(qc, ["/api/orgs/{orgId}/chat/sessions/{id}/integrations"]);
   }
 }
 
@@ -273,59 +292,18 @@ export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: bo
   ].join(",");
 }
 
-interface SyncSpace {
-  id: string;
-  access: string;
-  personal: boolean;
-  permissions: readonly string[];
+/** Whether some listed space reads runs; `null` until the listing answers. */
+export function readsRunsInSomeSpace(spaces: Parameters<typeof spacesWhere>[0]): boolean | null {
+  return spaces ? spacesWhere(spaces, (can) => canReadRuns(can)).length > 0 : null;
 }
 
 /**
- * The space the global stream listens in (the server requires one): the page's, else under « Tous
- * les espaces » an enterable one: the last worked in, the personal one, then the first listed; none
- * before the listing answers. Other spaces' runs reach the lists spanning spaces by their polls only.
+ * The organization stream: one SSE subscription for every space the session reads. Uses fetch +
+ * ReadableStream, NOT EventSource, to avoid Safari's uncontrolled auto-reconnect — do not
+ * convert. The server ends it when the caller's grants may have moved; the reconnect recomputes
+ * them and the gap is reconciled.
  */
-export function globalSyncSpace(
-  page: { spaceId: string | null; all: boolean; lastSpaceId: string | null },
-  spaces: readonly SyncSpace[] | undefined,
-): string | null {
-  if (page.spaceId) return page.spaceId;
-  if (!page.all || !spaces) return null;
-  const enterable = spaces.filter(isSpaceEnterable);
-  const chosen =
-    enterable.find((space) => space.id === page.lastSpaceId) ??
-    enterable.find((space) => space.personal) ??
-    enterable[0];
-  return chosen?.id ?? null;
-}
-
-function useGlobalSyncSpace(): string | null {
-  const lastSpaceId = useLastSpaceId();
-  const pageSpaceId = useCurrentSpaceId();
-  const all = useAllSpaces();
-  const { data: spaces } = useSpaces();
-  return globalSyncSpace({ spaceId: pageSpaceId, all, lastSpaceId }, spaces);
-}
-
-/** What a stream opened in `spaceId` may ask for, whatever the page's grants; `null` until listed. */
-export function readsRunsIn(
-  spaceId: string | null,
-  spaces: readonly SyncSpace[] | undefined,
-): boolean | null {
-  const space = spaceId ? spaces?.find((s) => s.id === spaceId && isSpaceEnterable(s)) : undefined;
-  return space ? canReadRuns((permission) => space.permissions.includes(permission)) : null;
-}
-
-/** Unless the global stream already listens there: two streams would patch every frame twice. */
-export function extraSyncSpace(readSpace: string | null, globalSpace: string | null) {
-  return readSpace && readSpace !== globalSpace ? readSpace : null;
-}
-
-/**
- * One SSE subscription in one space. Uses fetch + ReadableStream, NOT EventSource, to avoid
- * Safari's uncontrolled auto-reconnect — do not convert.
- */
-function useRunStream(spaceId: string | null, channels: string | null) {
+function useOrgStream(channels: string | null) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
@@ -334,23 +312,19 @@ function useRunStream(spaceId: string | null, channels: string | null) {
   qcRef.current = qc;
 
   useEffect(() => {
-    if (!orgId || !spaceId || !channels) return;
+    if (!orgId || !channels) return;
 
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
 
     const backoff = streamBackoff(controller.signal);
-    const reconciler = trackStreamGaps(
-      () => qcRef.current,
-      orgId,
-      JSON.stringify([orgId, spaceId, viewAs]),
-    );
+    const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
     // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
     const connectOnce = async () => {
       const res = await fetch(
         // `verbose` is absent: it only affects `run_log`, which we do not subscribe to.
-        realtimeRunsUrl({ orgId, spaceId, channels: channels.split(","), viewAs }),
+        realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs }),
         {
           credentials: "include",
           signal: controller.signal,
@@ -386,7 +360,7 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 
         for (const { event, data } of frames) {
           if (event === "run_update" && data) {
-            handleSSEMessage(qcRef.current, broad, orgId, spaceId, data);
+            handleSSEMessage(qcRef.current, broad, orgId, data);
           } else if (event === "chat_session_update" && data) {
             handleChatSessionUpdate(qcRef.current, data);
           }
@@ -404,28 +378,22 @@ function useRunStream(spaceId: string | null, channels: string | null) {
       controller.abort();
       broad.dispose();
     };
-  }, [orgId, spaceId, viewAs, channels]);
+  }, [orgId, viewAs, channels]);
 }
 
+/** Mounted once per tab in the Work shell: whatever the address, one stream for the organization. */
 export function useGlobalRunSync() {
-  const spaceId = useGlobalSyncSpace();
   const { data: spaces } = useSpaces();
-  const readsRuns = readsRunsIn(spaceId, spaces);
   const canReach = useCanReach();
   const chat = useChatPath();
+  const readsRuns = readsRunsInSomeSpace(spaces);
   // Null until the grants are listed, or the stream would open without `run_update` and reopen.
   const channels =
-    readsRuns !== null && isSpaceId(spaceId)
-      ? globalStreamChannels({ readsRuns, readsChat: canReach(chat(undefined, spaceId)) })
-      : null;
-  useRunStream(spaceId, channels);
-}
-
-/** Under « Tous les espaces », a resource of another space than the global stream's: `run_update` only. */
-export function useReadSpaceRunSync(readSpace: string | null) {
-  const globalSpace = useGlobalSyncSpace();
-  const spaceId = extraSyncSpace(readSpace, globalSpace);
-  const { data: spaces } = useSpaces();
-  const channels = readsRunsIn(spaceId, spaces) ? "run_update" : null;
-  useRunStream(spaceId, channels);
+    readsRuns === null
+      ? null
+      : globalStreamChannels({
+          readsRuns,
+          readsChat: canReach(chat(undefined, ALL_SPACES)),
+        });
+  useOrgStream(channels);
 }

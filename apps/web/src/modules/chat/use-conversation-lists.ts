@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { $api } from "../../api/client";
-import { ACROSS_SPACES_POLL_MS } from "../../lib/across-spaces";
 import { useCurrentOrgId } from "../../hooks/use-scope";
 import { useAgents } from "../../hooks/use-packages";
 import { useFiles } from "../../hooks/use-files";
@@ -22,7 +21,7 @@ export function readShown(query: { data: unknown; error: unknown }): "ready" | "
 export function useConversationRuns(conversationId: string | null, active: boolean) {
   const admitting = useAdmittingSpaces("runs", "chat");
   const canRead = admitting.length > 0;
-  // Spanning: the conversation's runs are every space's, polled (the SSE stream carries one space).
+  // Spanning: the conversation's runs are every space's, kept live by the organization stream.
   const scope = useListScope(true, canRead);
   // Their agents are every space's too: read from the index spanning spaces, while shown.
   const shown = active && !!conversationId;
@@ -35,10 +34,7 @@ export function useConversationRuns(conversationId: string | null, active: boole
     "get",
     "/api/orgs/{orgId}/runs",
     { params: { path: { orgId: scope.orgId ?? "" }, query: filters } },
-    {
-      enabled: scope.enabled && canRead && shown,
-      refetchInterval: scope.refetchInterval,
-    },
+    { enabled: scope.enabled && canRead && shown },
   );
   return {
     query,
@@ -71,8 +67,8 @@ export function useConversationFiles(conversationId: string | null, active: bool
 
 /**
  * The integrations a conversation reached, from the call journal: its own calls and its runs'.
- * Polled like its runs, since a run in any space adds to it; a `chat_session_update` also
- * invalidates it (`matchesChatSessionQuery`).
+ * A run in any space adds to it: the organization stream's terminal `run_update` and
+ * `chat_session_update` frames invalidate it (`use-global-run-sync`).
  */
 export function useConversationIntegrations(conversationId: string | null, active: boolean) {
   const orgId = useCurrentOrgId();
@@ -80,7 +76,7 @@ export function useConversationIntegrations(conversationId: string | null, activ
     "get",
     "/api/orgs/{orgId}/chat/sessions/{id}/integrations",
     { params: { path: { orgId: orgId ?? "", id: conversationId ?? "" } } },
-    { enabled: !!orgId && !!conversationId && active, refetchInterval: ACROSS_SPACES_POLL_MS },
+    { enabled: !!orgId && !!conversationId && active },
   );
   return { query, integrations: query.data?.data ?? [] };
 }

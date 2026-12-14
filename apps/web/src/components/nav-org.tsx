@@ -44,7 +44,7 @@ const IN_FLIGHT = ["pending", "running"] as const;
 /**
  * Whether a run is in flight where the reader stands: the working space, or in « Tous les
  * espaces » any space reached. One definition in both modes: the first page of the runs in flight,
- * which the realtime stream refreshes (`broadRunKeys`) and a page spanning spaces polls.
+ * which the organization's realtime stream refreshes (`broadRunKeys`).
  */
 function useRunning(overview: boolean): boolean {
   const { data } = useFirstRunsPage({ status: [...IN_FLIGHT], spanning: overview, limit: 1 });

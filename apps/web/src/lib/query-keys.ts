@@ -58,6 +58,8 @@ export const runKeys = {
   /** Prefix — every run-detail entry. Does NOT reach {@link runKeys.logs} (`["run"]` is not a prefix of `["run-logs", …]`); see {@link invalidateRunLogs}. */
   all: ["run"] as const,
   logsAll: ["run-logs"] as const,
+  /** Prefix — every run-detail entry of one space. */
+  inSpace: (orgId: Id, spaceId: Id) => ["run", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, runId: Id) => ["run", orgId, spaceId, runId] as const,
   logs: (orgId: Id, spaceId: Id, runId: Id) => ["run-logs", orgId, spaceId, runId] as const,
 };
@@ -80,6 +82,10 @@ export function invalidateRunDetails(qc: QueryClient) {
 /** Keyset-paged run lists (runs page, agent runs tab, schedule runs tab). */
 export const paginatedRunsKeys = {
   all: ["paginated-runs"] as const,
+  /** Prefix — the organization's lists, every space's and the ones spanning spaces. */
+  inOrg: (orgId: Id) => ["paginated-runs", orgId] as const,
+  /** Prefix — the lists of one space, or of the spaces spanning ones (`ACROSS_SPACES`). */
+  inSpace: (orgId: Id, spaceId: Id) => ["paginated-runs", orgId, spaceId] as const,
   list: (
     orgId: Id,
     spaceId: Id,

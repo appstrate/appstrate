@@ -37,7 +37,6 @@ export function useAllSchedules({ spanning = false, enabled = true } = {}) {
     queryKey: scheduleKeys.list(scope.orgId, scope.keySpace),
     queryFn: () => fetchSchedules(scope.acrossOrgId, undefined, scope.spaceId),
     enabled: enabled && scope.enabled,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
@@ -95,7 +94,6 @@ export function useSchedules(
     queryKey: scheduleKeys.listForAgent(scope.orgId, scope.keySpace, packageId),
     queryFn: () => fetchSchedules(scope.acrossOrgId, packageId, scope.spaceId),
     enabled: scope.enabled && !!packageId,
-    refetchInterval: scope.refetchInterval,
   });
 }
 
