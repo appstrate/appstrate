@@ -32,6 +32,7 @@ const HOSTS = [
   "mcp.noiss.test",
   "mcp.linear.test",
   "mcp.sentry.test",
+  "mcp.prmoffline.test",
   "mcp.atlassian.test",
   "mcp.apikey.test",
   "mcp.legacy.test",
@@ -318,6 +319,22 @@ describe("discoverRemoteIntegration", () => {
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
     expect(auth.required_scopes).toEqual(["mcp:read", "mcp:invoke"]);
+  });
+
+  it("proposes no offline_access the resource's own metadata lists, as a choice or required", async () => {
+    const { fetchImpl } = fakeFetch(
+      protectedServer("mcp.prmoffline.test", {
+        prm: { scopes_supported: ["mcp:read", "offline_access"] },
+        asScopes: ["mcp:read", "offline_access"],
+      }),
+    );
+    const { manifest } = await discoverRemoteIntegration(
+      { url: "https://mcp.prmoffline.test/mcp", orgSlug: "acme" },
+      { fetchImpl },
+    );
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    expect(auth.required_scopes).toEqual(["mcp:read"]);
+    expect(auth.scope_catalog).toEqual([{ label: "mcp:read", value: "mcp:read" }]);
   });
 
   it("keeps an empty scope list empty, offline_access advertised or not", async () => {

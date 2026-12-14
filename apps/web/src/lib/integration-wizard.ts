@@ -88,6 +88,20 @@ interface ScopedAuth {
   required_scopes?: string[];
 }
 
+/** Where an auth's credential goes: one address, or every address of an origin (`origin/**`). */
+export type CredentialTarget = { kind: "exact"; url: string } | { kind: "origin"; origin: string };
+
+export function credentialTargets(auth: { authorized_uris?: unknown }): CredentialTarget[] {
+  const uris = Array.isArray(auth.authorized_uris) ? auth.authorized_uris : [];
+  return uris
+    .filter((uri): uri is string => typeof uri === "string")
+    .map((uri) =>
+      uri.endsWith("/**")
+        ? { kind: "origin", origin: uri.slice(0, -3) }
+        : { kind: "exact", url: uri },
+    );
+}
+
 /** The proposal's oauth2 auths declaring a `scope_catalog`. */
 export function wizardScopeChoices(manifest: { auths?: object }): WizardScopeChoice[] {
   return Object.entries((manifest.auths ?? {}) as Record<string, ScopedAuth>).flatMap(

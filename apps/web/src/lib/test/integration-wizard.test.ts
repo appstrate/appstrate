@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { defaultIntegrationManifest } from "../../components/agent-editor/utils.ts";
 import {
   connectBlocker,
+  credentialTargets,
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
@@ -248,6 +249,23 @@ describe("the permissions requested (required_scopes)", () => {
     });
     expect(findInvalidOptionalConnection(manifest)).toEqual([]);
     expect(schemaIssues(manifest)).toEqual([]);
+  });
+});
+
+describe("credentialTargets", () => {
+  it("reads an exact address and an origin's every address from `authorized_uris`", () => {
+    expect(
+      credentialTargets({
+        authorized_uris: ["https://h.test/mcp?t=1", "https://h.test/**", 3],
+      }),
+    ).toEqual([
+      { kind: "exact", url: "https://h.test/mcp?t=1" },
+      { kind: "origin", origin: "https://h.test" },
+    ]);
+  });
+
+  it("is empty for an auth bounding nothing", () => {
+    expect(credentialTargets({})).toEqual([]);
   });
 });
 

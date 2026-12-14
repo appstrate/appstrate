@@ -14,6 +14,7 @@ import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
 import {
+  credentialTargets,
   offersSignInWhenNeeded,
   toggleRequiredScope,
   wizardAuthKind,
@@ -160,6 +161,29 @@ export function ReviewStep({
                     {t(AUTH_KEYS[wizardAuthKind(auth)])}
                     <DiscoveryBadge provenance={provenance[`/auths/${key}`]} />
                   </span>
+                  {credentialTargets(auth).map((target) =>
+                    target.kind === "exact" ? (
+                      <p
+                        key={target.url}
+                        className="text-muted-foreground text-xs break-all"
+                        data-testid={`integration-wizard-credential-${key}`}
+                      >
+                        {t("integrationWizard.review.credential.exact", { url: target.url })}
+                      </p>
+                    ) : (
+                      <Alert
+                        key={target.origin}
+                        variant="warning"
+                        data-testid={`integration-wizard-credential-${key}`}
+                      >
+                        <AlertDescription className="break-all">
+                          {t("integrationWizard.review.credential.origin", {
+                            origin: target.origin,
+                          })}
+                        </AlertDescription>
+                      </Alert>
+                    ),
+                  )}
                   {choice && (
                     <ScopeGroup
                       legend={t("integration.auth.scopeChoice.groupRequested", { ns: "settings" })}

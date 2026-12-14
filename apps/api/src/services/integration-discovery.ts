@@ -609,8 +609,11 @@ function provisionsClientItself(endpoints: {
 }
 
 /** Distinct RFC 6749 §3.3 scope tokens; anything else is dropped. */
+/** Never `offline_access`: connect adds it whenever the authorization server lists it (`withOfflineAccess`). */
 function scopeTokens(scopes: string[]): string[] {
-  return [...new Set(scopes)].filter((scope) => scopeTokenSchema.safeParse(scope).success);
+  return [...new Set(scopes)].filter(
+    (scope) => scope !== "offline_access" && scopeTokenSchema.safeParse(scope).success,
+  );
 }
 
 const bearerDelivery = (value: string) => ({

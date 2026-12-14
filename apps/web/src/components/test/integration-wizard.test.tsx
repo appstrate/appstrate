@@ -259,6 +259,35 @@ describe("the review", () => {
       expect(html).not.toContain('data-testid="integration-wizard-scopes-oauth-none"');
     });
 
+    it("says where the credential goes: the endpoint alone, or every address as a warning", () => {
+      const bounded = (uri: string) =>
+        ({
+          ...discovery,
+          manifest: {
+            ...discovery.manifest,
+            auths: { oauth: { ...discovery.manifest.auths!.oauth, authorized_uris: [uri] } },
+          },
+        }) as unknown as DiscoveryResult;
+      const reach = (html: string) =>
+        /<(\w+)[^>]*data-testid="integration-wizard-credential-oauth"[^>]*>/.exec(html)?.[0] ?? "";
+      const exact = reviewWith(bounded("https://mcp.acme.test/mcp"), {});
+      expect(exact).toContain(
+        agentsFr["integrationWizard.review.credential.exact"].replace(
+          "{{url}}",
+          "https://mcp.acme.test/mcp",
+        ),
+      );
+      expect(reach(exact)).toStartWith("<p");
+      const origin = reviewWith(bounded("https://mcp.acme.test/**"), {});
+      expect(origin).toContain(
+        agentsFr["integrationWizard.review.credential.origin"].replace(
+          "{{origin}}",
+          "https://mcp.acme.test",
+        ),
+      );
+      expect(reach(origin)).toContain('role="alert"');
+    });
+
     it("says what a connection requests when none is ticked", () => {
       const html = reviewWith(scoped, { oauth: [] });
       expect(html).toContain('data-testid="integration-wizard-scopes-oauth-none"');
