@@ -259,9 +259,7 @@ export function ToolsChoice({
   return (
     <div className="flex flex-col gap-4">
       <FieldSet className="gap-3" disabled={pending}>
-        <FieldLegend variant="label" className="mb-0">
-          {t("integrationWizard.tools.modeLabel")}
-        </FieldLegend>
+        <FieldLegend variant="label">{t("integrationWizard.tools.modeLabel")}</FieldLegend>
         <RadioGroup
           value={trustAll ? "trust" : "review"}
           onValueChange={(next) => onTrustAllChange(next === "trust")}
