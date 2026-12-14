@@ -65,7 +65,7 @@ codex mcp login appstrate
 
 The organization comes from the URL. You can describe an API operation before choosing a space. Listing the organization's models needs only your organization. Listing the members of a named team uses the space in the operation's path. The server checks your permissions in that team, and the response identifies the space used.
 
-For an operation such as listing agents, pass the intended `space_id` when its destination is still open. The tool schema lists the spaces you can reach. In Appstrate chat, the conversation's origin supplies the destination for ordinary reads. Inline runs, new packages and direct integration calls follow the personal-space rule. If the destination is ambiguous, choose a space to continue. If the chosen space refuses the action, you decide whether to try another.
+For an operation such as listing agents, pass the intended `space_id` when its destination is still open. The tool schema lists the spaces you can reach. In Appstrate chat, the conversation's origin supplies the destination for ordinary reads. Inline runs, new packages and direct integration calls follow the personal-space rule. With no space designated, a new connection and the reading of a single integration use your personal space; a reconnection still asks. If the destination is ambiguous, choose a space to continue. If the chosen space refuses the action, you decide whether to try another.
 
 You can pass an `appfile://` URI to `read` without choosing a space. The platform resolves the file and checks your access.
 

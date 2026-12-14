@@ -193,6 +193,7 @@ export function buildServerInstructions(
       ? orgSpaces.reachable.some((s) => operationIdGranted(operationId, s.permissions, ceiling))
       : operationIdGranted(operationId, permissions, ceiling);
   const listsIntegrations = invokes && granted("listIntegrations");
+  const readsIntegration = invokes && granted("getIntegration");
   const kicksOffConnect = invokes && granted("initiateIntegrationConnect");
   const connects = runs && kicksOffConnect;
   const runningAgents = runs ? "configuring or running" : "configuring";
@@ -263,19 +264,21 @@ export function buildServerInstructions(
 - Shortcut — \`run_and_wait\` launches a run, exposes the created run to chat for live progress, then waits internally and returns \`{ id, packageId, status, done:true, result?, error?, warnings, files?${orgSpaces ? ", space" : ""} }\` once the run is terminal (\`error\`: the run's own failure; \`warnings\`: see the connect bullet). Prefer it for launch-and-wait flows; use the fully discoverable ${runOps} when you deliberately want to launch without waiting. \`done:true\` means the run is over: do not call \`getRun\` to wait for it. \`done:false\` means its wait ended first. ${doneFalseFollowUp}
 `
     : "";
-  const authKeySource = listsIntegrations
-    ? "<the error's auth_key, or a key from manifest.auths of the integration row from GET /api/integrations when the error carries none>"
+  const authKeySource = readsIntegration
+    ? `<the error's auth_key, or when it carries none an \`auth_key\` of the \`auths\` that \`getIntegration\` returns${orgSpaces ? " in the run's space" : ""}>`
     : "<the error's auth_key>";
   const teamLaunches = inlineSpaces?.filter((space) => !space.personal);
   const missingConnectionChoice = teamLaunches?.length
     ? ` For an inline run in the personal space, on \`not_connected\`, with or without a \`connect_url\`, first check \`get_me\` in these team spaces with launch permission: ${teamLaunches.map((space) => space.id).join(", ")}. In the personal space you have what your teams use and you read there (integrations, skills, agents) and their OAuth clients, never their connections. If a connection is usable there, name that space alongside connecting one's own and wait for the user's choice.`
     : "";
+  // A refusal's connection serves the run's space: a client of another space may not reach it.
+  const runSpace = orgSpaces ? ", `space_id`: <the run's space>" : "";
   const connectFlow = connects
-    ? ` For a \`not_connected\`, \`needs_reconnection\` or \`auth_key_mismatch\` item without a link, offer to connect or reconnect. For a \`needs_reconnection\` item with a \`remedy\`, the account cannot be identified: its connection_id is diagnostic. Follow \`rebind_by_admin\` or \`rebind_by_schedule_owner\` by naming who must change the binding. With \`new_connection\`, offer another available connection or creation if permitted; bind the selected ID explicitly. Existing shares, pins and schedules still use the original ID. Wait for the user to choose that remedy. Only after they choose it, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\`, \`path_params: { packageId: "<id>", authKey: "${authKeySource}" }\` and \`body: { scopes: <the error's required_scopes, verbatim, when it carries them>, connection_id: <the error's connection_id, for an owned needs_reconnection item without a remedy only — the existing connection is then reconnected in place instead of duplicated, with no scopes> }\`. Forwarding \`required_scopes\` is what makes the consent cover the scopes the run needs instead of re-granting the same insufficient set. This op is auth-type-agnostic — it works for every auth (oauth2, api_key, basic, mtls, custom), so you never inspect the auth type yourself — and its result is what carries the \`connect_url\`; without that call there is none, so never promise a connect link you did not just obtain this turn.`
+    ? ` For a \`not_connected\`, \`needs_reconnection\` or \`auth_key_mismatch\` item without a link, offer to connect or reconnect. For a \`needs_reconnection\` item with a \`remedy\`, the account cannot be identified: its connection_id is diagnostic. Follow \`rebind_by_admin\` or \`rebind_by_schedule_owner\` by naming who must change the binding. With \`new_connection\`, offer another available connection or creation if permitted; bind the selected ID explicitly. Existing shares, pins and schedules still use the original ID. Wait for the user to choose that remedy. Only after they choose it, CALL \`invoke_operation\` with \`operation_id: "initiateIntegrationConnect"\`${runSpace}, \`path_params: { packageId: "<id>", authKey: "${authKeySource}" }\` and \`body: { scopes: <the error's required_scopes, verbatim, when it carries them>, connection_id: <the error's connection_id, for an owned needs_reconnection item without a remedy only — the existing connection is then reconnected in place instead of duplicated, with no scopes> }\`. Forwarding \`required_scopes\` is what makes the consent cover the scopes the run needs instead of re-granting the same insufficient set. This op is auth-type-agnostic — it works for every auth (oauth2, api_key, basic, mtls, custom), so you never inspect the auth type yourself — and its result is what carries the \`connect_url\`; without that call there is none, so never promise a connect link you did not just obtain this turn.`
     : "";
   // Outside a run's refusal there is no error item to read the auth key from.
-  const requestedAuthKey = listsIntegrations
-    ? "<a key from manifest.auths of the integration row from GET /api/integrations>"
+  const requestedAuthKey = readsIntegration
+    ? "<an `auth_key` of the `auths` that `getIntegration` returns>"
     : "<the auth key the caller named>";
   const connectOnRequest = kicksOffConnect
     ? `
@@ -313,7 +316,7 @@ export function buildServerInstructions(
 Organization → Spaces (id \`spc_…\`, one default) → Agents → Runs. End-users (\`eu_…\`) are external identities for embedded use. Packages (agents, integrations, skills…) are identified as \`@scope/name\` (e.g. \`@appstrate/my-agent\`). Depending on the operation this is passed either as a single \`packageId\` param or split into separate \`scope\` and \`name\` params — describe shows which; always keep the \`@\`, and the \`/\` when it's a single param.
 
 ## Org & space context
-${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages) : pinnedSpaceContext}
+${orgSpaces ? orgWideSpaceContext(orgSpaces, inlineSpaces ?? [], surface.creates || importsPackages, kicksOffConnect, readsIntegration) : pinnedSpaceContext}
 
 ## Beyond the per-operation schemas
 ${runBullets}${
@@ -354,6 +357,8 @@ function orgWideSpaceContext(
   spaces: OrgWideSpaces,
   inlineSpaces: readonly McpSpace[],
   creates: boolean,
+  connects: boolean,
+  readsIntegration: boolean,
 ): string {
   const personal = spaces.reachable.find((space) => space.personal);
   const proxySpaces = spaces.reachable.filter((space) => space.surface.proxies);
@@ -365,6 +370,18 @@ function orgWideSpaceContext(
         ...(proxySpaces.length ? ["a direct integration tool call (`call_integration_tool`)"] : []),
       ]
     : [];
+  // With no designated space, the server falls back to the personal space for these.
+  const fallbackActs = personal
+    ? [
+        ...(connects
+          ? ["a new connection (`initiateIntegrationConnect` without `connection_id`)"]
+          : []),
+        ...(readsIntegration ? ["`getIntegration`"] : []),
+      ]
+    : [];
+  const personalFallback = fallbackActs.length
+    ? `; for ${fallbackActs.join(" and for ")}, omit it too: the server uses your personal space${readsIntegration ? ", so `getIntegration` gives the integration's state there (name a space to read it elsewhere)" : ""}; your reply names that space, and a refusal there is reported and asked about, never retried in another space`
+    : "";
   const personalStep = !personal
     ? "You have no personal space: steps 4 and 5 apply to every act."
     : personalActs.length === 0
@@ -375,7 +392,7 @@ function orgWideSpaceContext(
   1. Only one space is listed (a conversation limited to a space, a narrowed credential): that one.
   2. The user's request names a space: that one.
   3. ${personalStep}
-  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about. A space is not designated because the request would work there.
+  4. For an act step 3 does not name (never for one it names, whatever space the conversation was opened in): the space your context designates (for the chat, the space the conversation was opened in); with none, omit the argument so the server can list the spaces to ask the user about${personalFallback}. A space is not designated because the request would work there.
   5. A credential with no personal space (API key, end-user, delegated credential) uses its own space; when several are reachable and nothing designates one, call without the argument and ask the user which of the spaces the server lists.
 - When the space this order gives cannot serve the request, STOP: make no further call that changes anything or acts elsewhere (no activation, no offer, no connect flow, no run in another space). Reply with the reason and every option below that applies, and wait: only the user's answer in a later message chooses one. Naming an integration in the request is not that answer. Offer another space only when your role there allows the act (the \`space_id\` schema gives your role in each; \`granted_in\` and \`active_in_spaces\` list them).${inlineSpaces.length ? ` For every inline-run alternative below, the ONLY spaces with launch permission are: ${inlineSpaces.map((space) => space.id).join(", ")}. A reachable connection or active integration in any other space does not authorize a run there. Check the integration and connection only in eligible spaces; pass their space_id to search or get_me.` : ""}
   (a) The integration is off there (\`active: false\`, \`integration_not_active\`). Options: activating it there (\`activatePackage\`: path \`id\` naming that space, when your role allows; in your personal space you have what your teams use, so it is on there when a team where you may run agents and read it has it active, and a team space asks the role it asks); using it in a named space where it is active and the requested action is allowed; for an organization owner or admin, offering it to the organization (from chat, the organization catalog; otherwise \`setPackageAccess\` with an unconfined credential), which activates it in every team space (\`all_team_spaces\`) that has no row of its own, and so, derived, in the personal space of whoever may run agents and read it in one: a space's own switched-off row still wins, and no connection becomes reachable by it. Offering an agent answers \`warnings\` naming the integrations it declares that are not offered as widely: offer those too.

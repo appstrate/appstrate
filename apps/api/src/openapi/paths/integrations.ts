@@ -2296,6 +2296,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}": {
     get: {
       operationId: "getIntegration",
+      "x-appstrate-space": { kind: "request", default: "personal_fallback" },
       tags: ["Integrations"],
       summary: "Get integration detail + per-auth status",
       description:
@@ -2659,6 +2660,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/fields": {
     post: {
       operationId: "importIntegrationConnection",
+      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
       tags: ["Integrations"],
       summary: "Import a connection by submitting credentials directly (programmatic)",
       description:
@@ -2722,6 +2724,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/oauth2": {
     post: {
       operationId: "initiateIntegrationOAuth",
+      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
       tags: ["Integrations"],
       summary: "Headless OAuth2 PKCE start — returns an authorize URL (programmatic)",
       description:
@@ -2796,6 +2799,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/session": {
     post: {
       operationId: "initiateIntegrationConnect",
+      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
       tags: ["Integrations"],
       summary: "Mint a hosted Connect portal session (interactive, auth-type-agnostic)",
       description:

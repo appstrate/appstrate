@@ -12,7 +12,14 @@ const scopeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("request"),
     parameter: z.string().min(1).optional(),
-    default: z.enum(["personal", "personal_for_inline_source"]).optional(),
+    default: z
+      .enum([
+        "personal",
+        "personal_for_inline_source",
+        "personal_fallback",
+        "personal_fallback_for_new_connection",
+      ])
+      .optional(),
   }),
   z.strictObject({ kind: z.literal("aggregate"), permission: z.string().min(1).optional() }),
   z.strictObject({
@@ -73,6 +80,38 @@ const scopeSchema = z.discriminatedUnion("kind", [
 /** How a REST operation selects its space. A target's parameter is in the path unless designated otherwise. */
 export type OperationSpaceScope = z.infer<typeof scopeSchema>;
 
+type RequestSpaceDefault = NonNullable<
+  Extract<OperationSpaceScope, { kind: "request" }>["default"]
+>;
+
+/** Whether the personal space wins over a designated space, or applies only without one. */
+export type PersonalPrecedence = "first" | "fallback";
+
+/**
+ * Each request-space default: its precedence over the space the context designates (the single
+ * reachable space always wins) and, for one that holds for some bodies only, the top-level body
+ * field it reads and whether that value applies it.
+ */
+export const PERSONAL_DEFAULTS = {
+  personal: { precedence: "first" },
+  // An inline source composes an agent, as on the inline-run route.
+  personal_for_inline_source: {
+    precedence: "first",
+    field: "source",
+    applies: (value: unknown) => asRecord(value).kind === "inline",
+  },
+  personal_fallback: { precedence: "fallback" },
+  // A reconnect renews an existing row, found only from a space it serves: the caller names it.
+  personal_fallback_for_new_connection: {
+    precedence: "fallback",
+    field: "connection_id",
+    applies: (value: unknown) => value === undefined,
+  },
+} as const satisfies Record<
+  RequestSpaceDefault,
+  { precedence: PersonalPrecedence; field?: string; applies?: (value: unknown) => boolean }
+>;
+
 /** Scope enforced by mounted middleware or by the terminal handler's row check. */
 export type MountedSpaceScope =
   { kind: "request" } | { kind: "target"; parameter: string } | { kind: "resource"; source: "row" };
@@ -130,6 +169,18 @@ function schemaFields(
   return fields;
 }
 
+/** The top-level fields of an operation's documented JSON body. */
+function documentedBodyFields(
+  spec: unknown,
+  operation: object,
+  ownFields: (node: Record<string, unknown>) => Set<string> | undefined = (node) =>
+    new Set(Object.keys(asRecord(node.properties))),
+): Set<string> | undefined {
+  const body = resolveObject(spec, asRecord(operation).requestBody);
+  const json = asRecord(asRecord(body?.content)["application/json"]);
+  return schemaFields(spec, json.schema, ownFields);
+}
+
 function validateSpaceFields(
   operationId: string,
   path: string,
@@ -156,9 +207,7 @@ function validateSpaceFields(
     if ("allParameter" in scope && !names.has(scope.allParameter)) fail(scope.allParameter);
     return;
   }
-  const body = resolveObject(spec, asRecord(operation).requestBody);
-  const json = asRecord(asRecord(body?.content)["application/json"]);
-  const fields = schemaFields(spec, json.schema, (node) => {
+  const fields = documentedBodyFields(spec, operation, (node) => {
     const properties = asRecord(node.properties);
     if ("levelParameter" in scope && Object.hasOwn(properties, scope.levelParameter)) {
       const allowed = schemaFields(spec, properties[scope.levelParameter], (part) =>
@@ -229,5 +278,16 @@ export function operationSpaceScope(
     );
   }
   validateSpaceFields(operationId, path, scope, request);
+  if (scope.kind === "request" && scope.default) {
+    const personal = PERSONAL_DEFAULTS[scope.default];
+    if (
+      "field" in personal &&
+      !documentedBodyFields(request.spec, request.operation)?.has(personal.field)
+    ) {
+      throw new Error(
+        `${operationId}: default ${scope.default} reads body field ${personal.field}, absent from the documented body of ${path}`,
+      );
+    }
+  }
   return scope;
 }

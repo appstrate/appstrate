@@ -9316,6 +9316,10 @@
     "/api/integrations/{packageId}": {
       "get": {
         "operationId": "getIntegration",
+        "x-appstrate-space": {
+          "kind": "request",
+          "default": "personal_fallback"
+        },
         "tags": ["Integrations"],
         "summary": "Get integration detail + per-auth status",
         "description": "Detail of one integration, read FROM the current space: the integration must be PLACED there — homed there, holding a row there, or shipped with the deployment. An integration homed elsewhere and placed nowhere else answers 404, whatever the caller's organization role (RBAC spec §3.6), exactly as `GET /api/packages/integrations/{packageId}` does for the same row. Being placed is not being active: the response carries `active` for the current space, and `availability`, the library's projection for it (why it is placed here, whether the space runs it, and whether this caller may offer it).",
@@ -10974,6 +10978,10 @@
     "/api/integrations/{packageId}/auths/{authKey}/connect/fields": {
       "post": {
         "operationId": "importIntegrationConnection",
+        "x-appstrate-space": {
+          "kind": "request",
+          "default": "personal_fallback_for_new_connection"
+        },
         "tags": ["Integrations"],
         "summary": "Import a connection by submitting credentials directly (programmatic)",
         "description": "Porte B (programmatic/headless): the backend already holds the credential and submits it directly to create the connection — the server-to-server analogue of the hosted Connect portal. Use for api_key / basic / custom auths, and for an oauth2 auth declaring `connect.login` (AFPS §7.7): the grant its login renders from the submitted credentials (for example a refresh token) is sent to the token endpoint before the connection is stored, and a grant the server refuses is a 400 `login_rejected`, an OAuth client it refuses a 502 `oauth_client_rejected`. The answer must carry `token_type` `Bearer`; a response without `scope` is granted the `scope` the grant requested, if any; identity comes from the token response and `userinfo_endpoint`, never from an `id_token`, which is not validated. For other OAuth2 auths use the headless OAuth start (`initiateIntegrationOAuth`); for interactive/human flows where the secret should never transit the caller, use the hosted Connect portal (`initiateIntegrationConnect`).\n\nA credential the platform mints (the `private_key` of `@appstrate/ssh`) is refused with a 400 naming the field; such an auth connects through the Connect portal (`initiateIntegrationConnect`).",
@@ -11332,6 +11340,10 @@
     "/api/integrations/{packageId}/auths/{authKey}/connect/oauth2": {
       "post": {
         "operationId": "initiateIntegrationOAuth",
+        "x-appstrate-space": {
+          "kind": "request",
+          "default": "personal_fallback_for_new_connection"
+        },
         "tags": ["Integrations"],
         "summary": "Headless OAuth2 PKCE start — returns an authorize URL (programmatic)",
         "description": "Porte B (programmatic/headless): returns an `auth_url` the caller redirects the user to itself, then handles completion via the platform callback: the shared `/callback` for a system or administrator client, the authorization server's `/callback/{tag}` for an auto-provisioned (DCR) client, `/callback/cimd/{tag}` for a client metadata document. An oauth2 auth declaring `connect.login` has no authorization flow and is refused with a 400: submit its credentials through `importIntegrationConnection`. For an interactive, platform-hosted flow that also covers non-OAuth auths and keeps the secret off the caller, mint a hosted Connect portal session (`initiateIntegrationConnect`) instead.",
@@ -11480,6 +11492,10 @@
     "/api/integrations/{packageId}/auths/{authKey}/connect/session": {
       "post": {
         "operationId": "initiateIntegrationConnect",
+        "x-appstrate-space": {
+          "kind": "request",
+          "default": "personal_fallback_for_new_connection"
+        },
         "tags": ["Integrations"],
         "summary": "Mint a hosted Connect portal session (interactive, auth-type-agnostic)",
         "description": "Porte A — the hosted **Connect** portal, the primary interactive surface. Returns a single `connect_url` the caller opens; the server dispatches to the provider's OAuth screen or the platform-hosted credential form by auth type. The end-user enters the secret on the hosted form — it never transits the caller, the model, or the chat bundle. For server-to-server provisioning where the backend already holds the credential, use the programmatic surface instead (`importIntegrationConnection` / `initiateIntegrationOAuth`).",
