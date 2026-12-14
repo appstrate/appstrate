@@ -628,19 +628,17 @@ export async function listIntegrationTools(
       entry.manifest.source?.kind === "remote" &&
       (query.name === undefined || query.name.startsWith(`${entry.namespace}__`)),
   );
-  // A listing offers a connect link once, in `not_ready`: a refusal read here mints none. A call
+  // A listing offers a connect link once: in `not_ready`, so a refusal read here mints none, but
+  // for an integration whose connection is optional, never `not_ready` (its verdict is `optional`):
+  // its server's refusal (`upstream_connection_required`, in `unlisted`) carries the offer. A call
   // by name has no `not_ready`, so its refusal keeps the offer.
-  const listing = {
-    ...caller,
-    connectOffers: listingByName ? connectOffers : null,
-    signal: AbortSignal.any([caller.signal, listingDeadline(query.name !== undefined)]),
-  };
+  const signal = AbortSignal.any([caller.signal, listingDeadline(query.name !== undefined)]);
   const listed = new Map(
-    await mapWithConcurrency(
-      remote,
-      LIST_CONCURRENCY,
-      async (entry) => [entry.id, await remoteTools(listing, entry, query)] as const,
-    ),
+    await mapWithConcurrency(remote, LIST_CONCURRENCY, async (entry) => {
+      const offers = listingByName || isConnectionOptional(entry.manifest) ? connectOffers : null;
+      const listing = { ...caller, connectOffers: offers, signal };
+      return [entry.id, await remoteTools(listing, entry, query)] as const;
+    }),
   );
 
   // Judged after the catalog reads: an upstream rejection flags its connection during one.

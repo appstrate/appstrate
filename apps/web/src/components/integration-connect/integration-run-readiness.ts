@@ -66,6 +66,7 @@ export const UNBOUND_LABEL_KEYS = {
   auth_key_mismatch: "detail.integrationUnboundOtherAuth",
   integration_not_active: "detail.integrationUnboundInactive",
   integration_unbound: "detail.integrationUnboundNone",
+  integration_served_without_connection: "detail.integrationServedWithoutConnection",
 } as const satisfies Record<ConnectionResolutionWarningCode, string>;
 
 /** Why the run starts without this integration — its launch warning — else `null`. */

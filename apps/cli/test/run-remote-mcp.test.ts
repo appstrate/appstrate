@@ -340,6 +340,55 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
     expect(extensions.unavailable).toEqual([]);
   });
 
+  it("reports an integration whose connection is optional unavailable, without connecting", async () => {
+    let requests = 0;
+    const counting = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        requests += 1;
+        return new Response(null, { status: 500 });
+      },
+    });
+    try {
+      const bundle = makeBundle({
+        url: `http://127.0.0.1:${counting.port}/mcp`,
+        integration: {
+          auths: {
+            main: {
+              type: "api_key",
+              authorized_uris: ["https://mcp.example.com/**"],
+              credentials: { schema: {} },
+            },
+          },
+          _meta: { "dev.appstrate/connection": { optional: true } },
+        },
+      });
+      const { extensions, tools } = await wire(bundle);
+      expect(tools).toEqual([]);
+      expect(extensions.integrationIds.size).toBe(0);
+      expect(extensions.unavailable).toEqual([
+        {
+          id: DOCS,
+          reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
+          detail: expect.stringContaining("--remote"),
+        },
+      ]);
+      expect(requests).toBe(0);
+      const prompt = renderPlatformPrompt(
+        cliPromptInputs(
+          bundle,
+          { runId: "run_test", input: {}, memories: [] },
+          extensions.unavailable,
+          extensions.integrationIds,
+        ),
+      );
+      expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.resolve_error}`);
+    } finally {
+      counting.stop(true);
+    }
+  });
+
   for (const url of ["https://{$variable.tenant}.example.com/mcp", "{$variable.base_url}/mcp"]) {
     it(`marks the templated server address ${url} unrenderable without connecting`, async () => {
       const { extensions } = await wire(makeBundle({ url }));

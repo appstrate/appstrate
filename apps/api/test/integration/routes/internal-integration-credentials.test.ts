@@ -697,6 +697,25 @@ describe("GET /internal/integration-credentials/:scope/:name", () => {
     expect(await runMetadata(runId)).not.toHaveProperty("unavailable_tools");
   });
 
+  it("tools-observed from a run that bound no connection to it records the shared snapshot", async () => {
+    // A run serving an integration without a connection (its connection optional, nothing in
+    // reach) holds no snapshot key for it: the sidecar reports without `connection_id`.
+    await seedIntegration(INTEGRATION, true);
+    const res = await app.request(
+      `/internal/integration-credentials/${INTEGRATION}/tools-observed`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(report),
+      },
+    );
+    expect(res.status).toBe(204);
+    const snapshots = await db.select().from(integrationToolSnapshots);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toMatchObject({ connectionId: null, packageId: INTEGRATION });
+    expect(snapshots[0]!.tools.map((t) => t.name)).toEqual(["search"]);
+  });
+
   it("DENY: tools-observed for a connection the run did not bind is a 400", async () => {
     await seedIntegration(INTEGRATION, true);
     const connectionId = await seedConnectionRow(INTEGRATION);

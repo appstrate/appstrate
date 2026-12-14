@@ -398,7 +398,8 @@ export interface IntegrationCandidate extends AccessibleIntegrationConnection {
  * member pin's addition.
  */
 export interface IntegrationAgentResolution {
-  source: ConnectionResolutionSource | null;
+  /** The layer that bound the set; `connectionless` when the run serves it without a credential. */
+  source: ConnectionResolutionSource | "connectionless" | null;
   error_code: ConnectionResolutionErrorCode | null;
   warning: ResolutionFieldError | null;
   /** The set the next run binds (the whole failing set when a member fails its health check). */

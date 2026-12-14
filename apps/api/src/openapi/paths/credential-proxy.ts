@@ -1132,7 +1132,7 @@ export const credentialProxyPaths = {
         "`optional`); any other selection outcome answers as it does for any integration. Its " +
         "server's 401 or 403 is then a `502 upstream_connection_required` that flags nothing, " +
         "and a tool whose `tools_policy` entry requires scopes is refused before any exchange " +
-        "(`409 upstream_connection_required`): both carry the `not_connected` item, with a " +
+        "(`409 tool_requires_connection`): both carry the `not_connected` item, with a " +
         "`connect_url` under `X-Appstrate-Connect-Offers: 1`. " +
         "Requires `credential-proxy:call-own` or `credential-proxy:call`. A space whose " +
         "`credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
@@ -1256,7 +1256,7 @@ export const credentialProxyPaths = {
             "`owned_by_actor`, `remedy`). With `X-Appstrate-Connect-Offers: 1` and " +
             "`integrations:connect`, an item a connect flow clears carries a `connect_url` (a " +
             "reconnection of the caller's own connection; never `insufficient_scopes`, whose " +
-            "`remedy` says what to do). `upstream_connection_required` — the integration's " +
+            "`remedy` says what to do). `tool_requires_connection` — the integration's " +
             "connection is optional, the caller has none in reach, and the tool's " +
             "`tools_policy` entry requires scopes, which a call without a credential cannot " +
             "carry: nothing was sent (`errors[0]` is the `not_connected` item, with a " +

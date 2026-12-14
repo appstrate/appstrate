@@ -52,7 +52,7 @@ import {
 import { normaliseMcpToolBody, normaliseMcpToolNamespace } from "@appstrate/afps-shared/mcp-naming";
 import { isPlainObject } from "./safe-json.ts";
 import { JsonPathSyntaxError, parseJsonPath } from "@appstrate/afps-shared/jsonpath";
-import { variableRefs } from "@appstrate/afps-shared/connection-variables";
+import { isVariableTemplate, variableRefs } from "@appstrate/afps-shared/connection-variables";
 import { loginBlockIssues, type LoginBlockView } from "@appstrate/afps-shared/runtime-expression";
 import { z } from "zod";
 import { SCOPE_TOKEN_RE } from "./www-authenticate.ts";
@@ -1182,7 +1182,7 @@ export function isUnauthenticatedIntegration(
  * outcome counts as "nothing in reach" is the connection resolver's rule, not this predicate's.
  */
 export function isConnectionOptional(
-  manifest: Pick<IntegrationManifest, "auths" | "source">,
+  manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta">,
 ): boolean {
   return (
     manifest.source?.kind === "remote" &&
@@ -1193,8 +1193,10 @@ export function isConnectionOptional(
 
 /**
  * WRITE-path refusal of a malformed {@link CONNECTION_META_KEY}, or of one that cannot take
- * effect: an optional connection needs a `remote` source, at least one auth, and a server URL
- * that renders without a connection's variables.
+ * effect: an optional connection needs a `remote` source, at least one auth, none of them
+ * marked required (`_meta["dev.appstrate/auth"].required`: the server cannot work without it),
+ * and a server URL that renders without a connection's variables ({@link isVariableTemplate},
+ * the test the spawn resolver applies).
  */
 export function findInvalidOptionalConnection(
   manifest: unknown,
@@ -1227,8 +1229,21 @@ export function findInvalidOptionalConnection(
       },
     ];
   }
+  const required = isPlainObject(m.auths)
+    ? Object.keys(m.auths).filter((key) =>
+        appstrateAuthRequired((m.auths as Record<string, unknown>)[key]),
+      )
+    : [];
+  if (required.length > 0) {
+    return [
+      {
+        path,
+        message: `_meta["${CONNECTION_META_KEY}"].optional contradicts auth '${required[0]}' marked _meta["${AUTH_META_KEY}"].required: true`,
+      },
+    ];
+  }
   const url = m.source.remote?.url;
-  if (typeof url === "string" && variableRefs(url).length > 0) {
+  if (isVariableTemplate(url)) {
     return [
       {
         path,
@@ -2242,7 +2257,10 @@ export interface ConnectionResolutionError {
 
 /**
  * The warning codes the resolver emits per integration. Severity is the array (`errors` /
- * `warnings`), never the code; `integration_unbound` alone has no error twin.
+ * `warnings`), never the code. Two have no error twin: `integration_unbound` (a layer chose `[]`)
+ * and `integration_served_without_connection` (an optional connection with nothing in reach: the
+ * run calls the server without a credential, and the item carries the connect that would give it
+ * one).
  */
 export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "not_connected",
@@ -2250,11 +2268,17 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "auth_key_mismatch",
   "integration_not_active",
   "integration_unbound",
-] as const satisfies readonly (ConnectionResolutionErrorCode | "integration_unbound")[];
+  "integration_served_without_connection",
+] as const satisfies readonly (
+  ConnectionResolutionErrorCode | "integration_unbound" | "integration_served_without_connection"
+)[];
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
 
-/** A non-required integration the run starts without; fields as on {@link ConnectionResolutionError}. */
+/**
+ * A non-required integration the run starts without, or one it serves without a credential
+ * (`integration_served_without_connection`); fields as on {@link ConnectionResolutionError}.
+ */
 export interface ConnectionResolutionWarning extends Pick<
   ConnectionResolutionError,
   | "integrationId"
@@ -2304,7 +2328,8 @@ export interface ConnectionResolutionResult {
   /**
    * The integrations served without a credential: their connection is optional
    * ({@link isConnectionOptional}) and nothing is in reach. Absent from `resolved`, each is its
-   * `not_connected` item, the connect that would give it one.
+   * `not_connected` item, the connect that would give it one; `warnings` reports each as
+   * `integration_served_without_connection`.
    */
   connectionless: ConnectionResolutionError[];
 }

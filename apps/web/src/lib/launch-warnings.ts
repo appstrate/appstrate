@@ -32,23 +32,36 @@ const NONE_CHOSEN_BY_KEYS = {
   member_pin: "noneChosenBy.memberPin",
 } as const satisfies Record<NoneChoosingSource, string>;
 
-const choosesNone = (source: ConnectionResolutionSource): source is NoneChoosingSource =>
-  source in NONE_CHOSEN_BY_KEYS;
+const choosesNone = (source: string): source is NoneChoosingSource => source in NONE_CHOSEN_BY_KEYS;
 
-/** The layer that chose no connection, as an `agents` phrase; `null` when none is named. */
-export function noneChosenBy(source: ConnectionResolutionSource | null | undefined): string | null {
+/**
+ * The layer that chose no connection, as an `agents` phrase; `null` when none is named (readiness
+ * also reports `connectionless`, which chose none).
+ */
+export function noneChosenBy(
+  source: ConnectionResolutionSource | "connectionless" | null | undefined,
+): string | null {
   if (!source || !choosesNone(source)) return null;
   return i18n.t(NONE_CHOSEN_BY_KEYS[source], { ns: "agents" });
 }
 
 // Full literal keys: the locale guard cannot see a key built from a template string.
 const MESSAGE_KEYS = { run: "launchWarnings.run", schedule: "launchWarnings.schedule" } as const;
+/** The integrations are used, only without a connection: every warning says so. */
+const WITHOUT_CONNECTION_MESSAGE_KEYS = {
+  run: "launchWarnings.runWithoutConnection",
+  schedule: "launchWarnings.scheduleWithoutConnection",
+} as const;
 const CAUSES = {
   not_connected: { key: "launchWarnings.cause.notConnected", connectable: true },
   must_choose_connection: { key: "launchWarnings.cause.sharedOnly", connectable: true },
   auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", connectable: true },
   integration_not_active: { key: "launchWarnings.cause.inactive", connectable: false },
   integration_unbound: { key: "launchWarnings.cause.chosenNone", connectable: false },
+  integration_served_without_connection: {
+    key: "launchWarnings.cause.servedWithoutConnection",
+    connectable: true,
+  },
 } as const satisfies Record<ConnectionResolutionWarningCode, { key: string; connectable: boolean }>;
 
 /** Each warned integration, once, in the server's order, with its first item. */
@@ -91,11 +104,16 @@ export function launchWarningsToast(input: {
   const count = items.length;
   const oneCause = items.every((w) => w.code === first.code && w.source === first.source);
   return {
-    message: i18n.t(MESSAGE_KEYS[input.kind], {
-      ns: "agents",
-      count,
-      names: [...byId.keys()].map(input.nameOf).join(", "),
-    }),
+    message: i18n.t(
+      (oneCause && first.code === "integration_served_without_connection"
+        ? WITHOUT_CONNECTION_MESSAGE_KEYS
+        : MESSAGE_KEYS)[input.kind],
+      {
+        ns: "agents",
+        count,
+        names: [...byId.keys()].map(input.nameOf).join(", "),
+      },
+    ),
     description: oneCause
       ? causeSentence(first, count)
       : i18n.t("launchWarnings.cause.other", { ns: "agents", count }),

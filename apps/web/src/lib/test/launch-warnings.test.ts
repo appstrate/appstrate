@@ -92,6 +92,21 @@ describe("launchWarningsToast", () => {
     ).toBe("Scheduled runs will start without the Gmail integration");
   });
 
+  it("says an integration served without a connection is used, not left out", async () => {
+    await i18n.changeLanguage("fr");
+    const served = warning("@acme/gmail", { code: "integration_served_without_connection" });
+    expect(launchWarningsToast({ kind: "run", warnings: [served], nameOf })?.message).toBe(
+      "Ce run utilise l'intégration Gmail sans connexion",
+    );
+    expect(
+      launchWarningsToast({
+        kind: "run",
+        warnings: [served, warning("@acme/slack", { auth_key: "oauth" })],
+        nameOf,
+      })?.message,
+    ).toBe("Ce run s'exécute sans les intégrations Gmail, Slack");
+  });
+
   it("ignores an item about anything but an integration", async () => {
     await i18n.changeLanguage("fr");
     expect(

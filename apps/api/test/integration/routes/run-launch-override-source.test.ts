@@ -25,7 +25,13 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedSchedule, seedSpace } from "../../helpers/seed.ts";
+import {
+  seedAgent,
+  seedPackage,
+  seedPublishedVersion,
+  seedSchedule,
+  seedSpace,
+} from "../../helpers/seed.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import { setBlockUserConnections } from "../../../src/services/integration-pins-service.ts";
@@ -666,6 +672,175 @@ describe("launch override — the bound set names the launch it came from", () =
       await waitForRunPipelineSettled();
     });
   });
+  describe("an integration whose connection is optional, with no connection in reach", () => {
+    const BROWSE = "@launchorg/browse";
+    const BROWSE_AGENT = "@launchorg/browse-agent";
+    const browseManifest = {
+      type: "integration",
+      schema_version: "0.3",
+      name: BROWSE,
+      version: "1.0.0",
+      display_name: "Browse",
+      source: {
+        kind: "remote",
+        remote: { url: "https://mcp.example.com/browse/mcp", transport: "streamable-http" },
+      },
+      auths: {
+        oauth: {
+          type: "oauth2",
+          authorization_endpoint: "https://idp.example.com/authorize",
+          token_endpoint: "https://idp.example.com/token",
+          authorized_uris: ["https://mcp.example.com/**"],
+          delivery: {
+            http: {
+              in: "header",
+              name: "Authorization",
+              prefix: "Bearer ",
+              value: "{$credential.access_token}",
+            },
+          },
+          _meta: { "dev.appstrate/auth": { required: false } },
+        },
+      },
+      tools_policy: { read: {} },
+      _meta: { "dev.appstrate/connection": { optional: true } },
+    };
+
+    beforeEach(async () => {
+      await seedPackage({
+        id: BROWSE,
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "integration",
+        source: "local",
+        draftManifest: browseManifest,
+      });
+      await seedPublishedVersion(BROWSE, "1.0.0", { manifest: browseManifest });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, BROWSE);
+      await seedAgent({
+        id: BROWSE_AGENT,
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        draftManifest: {
+          ...agentManifest(BROWSE_AGENT, BROWSE),
+          integrations_configuration: { [BROWSE]: { tools: ["read"] } },
+        },
+        draftContent: "Read something.",
+      });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, BROWSE_AGENT);
+    });
+
+    function launchBrowse(body: Record<string, unknown> = {}) {
+      return app.request(`/api/agents/${BROWSE_AGENT}/run?version=draft`, {
+        method: "POST",
+        headers: {
+          ...authHeaders(ctx),
+          "Content-Type": "application/json",
+          [RUN_CONNECT_OFFERS_HEADER]: "1",
+        },
+        body: JSON.stringify(body),
+      });
+    }
+
+    /**
+     * One of the context user's rows on the integration: on `authKey`, made in `spaceId`, or at
+     * the org scope (`spaceId: null`) from `originSpaceId`.
+     */
+    async function ownRow(
+      authKey: string,
+      spaceId: string | null,
+      originSpaceId?: string,
+    ): Promise<string> {
+      const [row] = await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: BROWSE,
+          authKey,
+          accountId: `acct-${crypto.randomUUID().slice(0, 8)}`,
+          orgId: ctx.orgId,
+          spaceId,
+          ...(originSpaceId ? { originSpaceId } : {}),
+          userId: ctx.user.id,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { access_token: "t" } }),
+          scopesGranted: [],
+          label: `Connexion ${crypto.randomUUID().slice(0, 8)}`,
+        })
+        .returning({ id: integrationConnections.id });
+      return row!.id;
+    }
+
+    /** The run starts serving it without a connection, and says so on the launch and the run. */
+    async function expectServedWithoutConnection(res: Response): Promise<void> {
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: string; warnings: LaunchWarning[] };
+      expect(body.warnings).toEqual([
+        expect.objectContaining({
+          field: `integrations.${BROWSE}`,
+          code: "integration_served_without_connection",
+          auth_key: "oauth",
+          connect_url: expect.stringContaining("/api/integrations/connect/start"),
+        }),
+      ]);
+      const [row] = await db.select().from(runs).where(eq(runs.id, body.id));
+      // No snapshot key: no connection is bound, and the integration is not dropped.
+      expect(row!.resolvedConnections).toBeNull();
+      expect(await unboundOnRun(body.id)).toEqual([
+        {
+          integration_package_id: BROWSE,
+          code: "integration_served_without_connection",
+          source: null,
+        },
+      ]);
+      await waitForRunPipelineSettled();
+    }
+
+    it("with no row at all", async () => {
+      await expectServedWithoutConnection(await launchBrowse());
+    });
+
+    it("with the user's own row made in another space and not shared here", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      await ownRow("oauth", elsewhere.id);
+      await expectServedWithoutConnection(await launchBrowse());
+    });
+
+    it("with the user's org-scope row made in another space, here blocking user connections", async () => {
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      const orgRow = await ownRow("oauth", null, elsewhere.id);
+      // Control: unblocked, the org-scope row reaches here and is bound.
+      const control = (await (await launchBrowse()).json()) as { id: string };
+      const [bound] = await db.select().from(runs).where(eq(runs.id, control.id));
+      expect(bound!.resolvedConnections).toMatchObject({
+        [BROWSE]: [{ connectionId: orgRow }],
+      });
+      await waitForRunPipelineSettled();
+      await setBlockUserConnections(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        BROWSE,
+        true,
+      );
+      await expectServedWithoutConnection(await launchBrowse());
+    });
+
+    it("with the user's own row on an auth the manifest no longer declares", async () => {
+      await ownRow("retired", ctx.defaultSpaceId);
+      await expectServedWithoutConnection(await launchBrowse());
+    });
+
+    it("an empty override binds none and serves nothing without a connection", async () => {
+      const res = await launchBrowse({ connection_overrides: { [BROWSE]: [] } });
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: string; warnings: LaunchWarning[] };
+      expect(body.warnings.map((w) => [w.code, w.connect_url])).toEqual([
+        ["integration_unbound", undefined],
+      ]);
+      const [row] = await db.select().from(runs).where(eq(runs.id, body.id));
+      expect(row!.resolvedConnections).toEqual({ [BROWSE]: [] });
+      await waitForRunPipelineSettled();
+    });
+  });
+
   describe("an integration switched off in the space", () => {
     beforeEach(async () => {
       await deactivatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEGRATION);

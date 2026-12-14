@@ -210,8 +210,9 @@ const NOT_SURFACED = new Set([
   // A space client's social sign-in: the hosted page shows its own alert, the callback redirects
   // to the login page, whose banner words it (`mapLoginErrorCode`).
   "social_provider_not_configured",
-  // A launch warning, never a refusal: `lib/launch-warnings.ts` words the toast.
+  // Launch warnings, never a refusal: `lib/launch-warnings.ts` words the toast.
   "integration_unbound",
+  "integration_served_without_connection",
   // Warnings of integration discovery and server sync (`POST /api/integrations/discover`,
   // `POST /api/integrations/{packageId}/discover`), never a refusal: `agents.json` words them
   // under `integrationEditor.discover.warning.*`.

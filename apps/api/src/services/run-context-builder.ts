@@ -133,6 +133,8 @@ export async function buildRunContext(params: {
    */
   traceparent?: string;
   resolvedConnections?: ResolvedConnectionMap | null;
+  /** The integrations the snapshot serves without a credential (see `resolveIntegrationSpawns`). */
+  connectionless?: readonly string[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded into the
    * spawn resolver so it reuses the manifests already loaded by the readiness
@@ -198,6 +200,7 @@ export async function buildRunContext(params: {
     actor,
     agentManifest: agent.manifest as Record<string, unknown>,
     resolvedConnections: params.resolvedConnections ?? null,
+    ...(params.connectionless ? { connectionless: params.connectionless } : {}),
     integrationVersions: params.resolvedIntegrationVersions,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });

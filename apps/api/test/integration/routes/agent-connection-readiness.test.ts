@@ -1104,11 +1104,31 @@ describe("connection-readiness — an integration whose connection is optional",
     return { status: run.status, code: ((await run.json()) as { code?: string }).code };
   }
 
-  /** The run's cascade, then the spawn resolver on what it bound. */
-  async function spawn() {
+  const agentManifest = async () =>
+    (await db.select().from(packages).where(eq(packages.id, AGENT)))[0]!.draftManifest as Record<
+      string,
+      unknown
+    >;
+
+  /** Rewrites the agent's configuration of the integration. */
+  const configure = async (config: Record<string, unknown>) =>
+    db
+      .update(packages)
+      .set({
+        draftManifest: {
+          ...(await agentManifest()),
+          integrations_configuration: { [OPTIONAL]: config },
+        },
+      })
+      .where(eq(packages.id, AGENT));
+
+  /**
+   * The run's cascade, then the spawn resolver on what it bound and the integrations it serves
+   * without a connection, as the kickoff hands them over. `carry: false` withholds that list.
+   */
+  async function spawn({ carry = true } = {}) {
     const resolution = await resolveConnectionsForRun({
-      agentManifest: (await db.select().from(packages).where(eq(packages.id, AGENT)))[0]!
-        .draftManifest as Record<string, unknown>,
+      agentManifest: await agentManifest(),
       packageId: AGENT,
       actor: { type: "user", id: ctx.user.id },
       scope: { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
@@ -1119,9 +1139,11 @@ describe("connection-readiness — an integration whose connection is optional",
       ...(await resolveIntegrationSpawns({
         spaceId: ctx.defaultSpaceId,
         actor: { type: "user", id: ctx.user.id },
-        agentManifest: (await db.select().from(packages).where(eq(packages.id, AGENT)))[0]!
-          .draftManifest as Record<string, unknown>,
+        agentManifest: await agentManifest(),
         resolvedConnections: resolved,
+        ...(carry
+          ? { connectionless: resolution.connectionless.map((item) => item.integrationId) }
+          : {}),
       })),
     };
   }
@@ -1150,6 +1172,57 @@ describe("connection-readiness — an integration whose connection is optional",
     expect(specs[0]!.connection).toBeUndefined();
     expect(specs[0]!.hiddenTools).toContain("operate");
     expect(specs[0]!.hiddenTools).not.toContain("read");
+    // The launch warns the run is served without a connection, readiness names it as its source.
+    expect(resolution.warnings).toEqual([
+      expect.objectContaining({
+        integrationId: OPTIONAL,
+        code: "integration_served_without_connection",
+        authKey: "oauth",
+      }),
+    ]);
+    expect(body.integrations[0]!.resolution.source).toBe("connectionless");
+  });
+
+  it("withholds the scope-gated tools under the wildcard selection too", async () => {
+    await configure({ tools: "*" });
+    const { specs } = await spawn();
+    expect(specs).toHaveLength(1);
+    // The wildcard over a `tools_policy` is its catalog, the scope-gated tool hidden from it.
+    expect(specs[0]!.toolAllowlist).toEqual(["read", "operate"]);
+    expect(specs[0]!.hiddenTools).toEqual(["operate"]);
+    expect(specs[0]!.connection).toBeUndefined();
+  });
+
+  it("is a broken snapshot when the kickoff names it neither bound nor connectionless", async () => {
+    const { specs, dropped } = await spawn({ carry: false });
+    expect(specs).toEqual([]);
+    expect(dropped).toEqual([
+      {
+        integrationId: OPTIONAL,
+        reason: "resolve_error",
+        detail: `integration '${OPTIONAL}' exposes tools but the run's connection snapshot binds no connection to it`,
+      },
+    ]);
+  });
+
+  it("asks a connection of an agent naming the auth (`auth_key`), blocking when required", async () => {
+    await configure({ tools: ["read"], auth_key: "oauth", required: true });
+    const body = await readiness();
+    expect(body.integrations[0]).toMatchObject({
+      integration_package_id: OPTIONAL,
+      connection_required: true,
+      run_blocking: true,
+    });
+    expect(body.blocks_run).toBe(true);
+    expect(body.errors.map((e) => e.code)).toEqual(["not_connected"]);
+    expect((await launch()).status).toBe(409);
+    const { resolution } = await spawn();
+    expect(resolution.connectionless).toEqual([]);
+
+    await configure({ tools: ["read"], auth_key: "oauth" });
+    const optional = await readiness();
+    expect(optional.blocks_run).toBe(false);
+    expect(optional.integrations[0]).toMatchObject({ connection_required: true });
   });
 
   it("an admin pin to no connection still drops it: `[]` binds none", async () => {

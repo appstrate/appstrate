@@ -1768,7 +1768,14 @@ describe("resolveConnections — an integration whose connection is optional", (
       const result = resolve(requirement);
       expect(result.resolved).toEqual({});
       expect(result.errors).toEqual([]);
-      expect(result.warnings).toEqual([]);
+      expect(result.warnings).toEqual([
+        expect.objectContaining({
+          integrationId: INTEG,
+          code: "integration_served_without_connection",
+          authKey: "oauth",
+          requiredScopes: [],
+        }),
+      ]);
       expect(result.connectionless).toEqual([
         expect.objectContaining({ integrationId: INTEG, code: "not_connected", authKey: "oauth" }),
       ]);
@@ -3511,8 +3518,10 @@ describe("resolveConnections — a warning carries the code its state raises on 
   }
 
   it("covers every warning code with an error twin", () => {
+    // Two codes have none: a layer choosing `[]`, and an optional connection served without one.
+    const twinless = ["integration_unbound", "integration_served_without_connection"];
     expect(states.map((s) => s.code).sort()).toEqual(
-      CONNECTION_RESOLUTION_WARNING_CODES.filter((c) => c !== "integration_unbound").sort(),
+      CONNECTION_RESOLUTION_WARNING_CODES.filter((c) => !twinless.includes(c)).sort(),
     );
   });
 });

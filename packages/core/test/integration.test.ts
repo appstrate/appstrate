@@ -48,6 +48,7 @@ import {
   findInvalidOptionalConnection,
   isConnectionOptional,
   connectionScopedToolNames,
+  AUTH_META_KEY,
   CONNECTION_META_KEY,
   getLocalServer,
   getLocalServerTools,
@@ -3198,6 +3199,32 @@ describe('optional connection (_meta["dev.appstrate/connection"])', () => {
         }),
       ),
     ).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    // A URL that only mentions a variable is not one a call without a connection can reach.
+    expect(
+      at(
+        baseManifest({
+          _meta: optional,
+          source: {
+            kind: "remote",
+            remote: { url: "https://mcp.example.test/{$variable.}", transport: "sse" },
+          },
+        }),
+      ),
+    ).toEqual([`_meta.${CONNECTION_META_KEY}`]);
+    // An auth marked required says the server does not work without a connection.
+    const base = baseManifest({ _meta: optional }) as { auths: { oauth: object } };
+    const requiredAuth = {
+      ...base,
+      auths: { oauth: { ...base.auths.oauth, _meta: { [AUTH_META_KEY]: { required: true } } } },
+    };
+    expect(findInvalidOptionalConnection(requiredAuth)).toEqual([
+      {
+        path: ["_meta", CONNECTION_META_KEY],
+        message: `_meta["${CONNECTION_META_KEY}"].optional contradicts auth 'oauth' marked _meta["${AUTH_META_KEY}"].required: true`,
+      },
+    ]);
+    // Read leniently all the same.
+    expect(isConnectionOptional(parse(requiredAuth))).toBe(true);
     expect(at(baseManifest({ _meta: { [CONNECTION_META_KEY]: { optional: "yes" } } }))).toEqual([
       `_meta.${CONNECTION_META_KEY}.optional`,
     ]);

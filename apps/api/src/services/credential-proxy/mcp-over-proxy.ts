@@ -585,9 +585,10 @@ export type RemoteAccess =
   | { kind: "connectionless"; connect: ResolutionFieldError };
 
 /**
- * A call without a credential that its integration's auths can give: `upstream_connection_required`,
- * carrying the `not_connected` item so a connect offer can be attached. `upstreamStatus` is the
- * server's refusal; without one, the platform refused before sending (a tool that requires scopes).
+ * A call without a credential that its integration's auths can give, carrying the `not_connected`
+ * item so a connect offer can be attached: `upstream_connection_required` (502) when the server
+ * refused it (`upstreamStatus`), `tool_requires_connection` (409) when the platform refused before
+ * sending, the tool requiring scopes.
  */
 export function connectionRequired(
   integrationId: string,
@@ -597,8 +598,8 @@ export function connectionRequired(
   if ("tool" in refusal) {
     return new ApiError({
       status: 409,
-      code: "upstream_connection_required",
-      title: "Upstream Connection Required",
+      code: "tool_requires_connection",
+      title: "Tool Requires A Connection",
       detail:
         `Tool '${refusal.tool}' of integration '${integrationId}' requires OAuth scopes, which a call without a credential cannot carry; nothing was sent. ` +
         "Connect an account on this integration to call it.",

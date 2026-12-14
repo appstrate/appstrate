@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { integrationConnections, spaceIntegrationDefaults } from "@appstrate/db/schema";
+import { integrationConnections, spaceIntegrationDefaults, spaces } from "@appstrate/db/schema";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import { CONNECTION_META_KEY, type IntegrationManifest } from "@appstrate/core/integration";
@@ -17,6 +17,8 @@ import { drainJournal, journaledCalls } from "../../helpers/connection-calls.ts"
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedApiKey } from "../../helpers/seed.ts";
+import { loopbackHeaders } from "../../helpers/loopback.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { allowLoopbackOAuthEgress } from "../../helpers/strict-authorization-server.ts";
@@ -107,10 +109,14 @@ describe("an integration whose connection is optional, outside a run", () => {
     "X-Space-Id": ctx.defaultSpaceId,
   });
 
-  const list = async (query: Record<string, string> = {}) => {
+  const list = async (
+    query: Record<string, string> = {},
+    key = apiKey,
+    extra: Record<string, string> = {},
+  ) => {
     const res = await getTestApp().request(
       `/api/credential-proxy/tools?${new URLSearchParams(query).toString()}`,
-      { headers: headers(apiKey) },
+      { headers: headers(key, extra) },
     );
     return {
       status: res.status,
@@ -122,10 +128,14 @@ describe("an integration whose connection is optional, outside a run", () => {
     };
   };
 
-  const call = async (name: string, key = apiKey, extra: Record<string, string> = {}) => {
+  const call = async (name: string, key = apiKey, extra: Record<string, string> = {}) =>
+    callWith(name, headers(key, extra));
+
+  /** `call` under any credential's headers: an API key's, an MCP instance token's, the chat's. */
+  const callWith = async (name: string, sent: Record<string, string>) => {
     const res = await getTestApp().request("/api/credential-proxy/tools/call", {
       method: "POST",
-      headers: { ...headers(key, extra), "Content-Type": "application/json" },
+      headers: { ...sent, "Content-Type": "application/json" },
       body: JSON.stringify({ integration_package_id: ID, name, arguments: {} }),
     });
     return {
@@ -165,9 +175,10 @@ describe("an integration whose connection is optional, outside a run", () => {
 
       const { status, body } = await list({ integration_package_id: ID });
       expect(status).toBe(200);
+      // `operate` requires a scope, which a call without a connection cannot carry: the listing
+      // omits it, as a run's spec withholds it.
       expect(body.tools.map((tool) => [tool.remote_name, tool.connection_ids])).toEqual([
         ["read", []],
-        ["operate", []],
       ]);
       expect(body.not_ready).toEqual([]);
       expect(body.unlisted).toEqual([]);
@@ -205,14 +216,20 @@ describe("an integration whose connection is optional, outside a run", () => {
       // Nothing was ever sent with a credential, and nothing is flagged.
       expect(gated.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
 
-      // A listing the server refuses reports it once, in `unlisted`.
-      const listed = await list({ integration_package_id: ID });
+      // A listing the server refuses reports it once, in `unlisted`, carrying the connect: the
+      // integration is never `not_ready`, so no other entry offers it.
+      const listed = await list({ integration_package_id: ID }, connectKey, OFFERS);
       expect(listed.body.unlisted).toEqual([
         expect.objectContaining({
           integration_package_id: ID,
           refusal: expect.objectContaining({ code: "upstream_connection_required" }),
         }),
       ]);
+      const [offered] = listed.body.unlisted[0]!.refusal.errors!;
+      expect(offered).toMatchObject({ code: "not_connected", auth_key: "oauth" });
+      expect(new URL(String(offered!.connect_url)).pathname).toBe(
+        "/api/integrations/connect/start",
+      );
       expect(listed.body.not_ready).toEqual([]);
     });
 
@@ -222,7 +239,7 @@ describe("an integration whose connection is optional, outside a run", () => {
       const called = await call("operate", connectKey, OFFERS);
       expect(called.status).toBe(409);
       const [item] = called.body.errors!;
-      expect(called.body.code).toBe("upstream_connection_required");
+      expect(called.body.code).toBe("tool_requires_connection");
       expect(called.body.upstream_status).toBeUndefined();
       expect(item).toMatchObject({
         code: "not_connected",
@@ -230,6 +247,97 @@ describe("an integration whose connection is optional, outside a run", () => {
         required_scopes: ["browsers:operate"],
       });
       expect(String(item!.connect_url)).toStartWith("http");
+      expect(exchanges()).toBe(0);
+    });
+
+    it("is called without a credential through an MCP instance token and the chat's loopback token", async () => {
+      await seedProxyIntegration(ctx, browse(open));
+      const space = { "X-Space-Id": ctx.defaultSpaceId };
+      const instance = await mcpInstanceDispatchHeaders(getTestApp(), ctx);
+      const chat = loopbackHeaders(ctx, ctx.orgId, {
+        orgRole: "owner",
+        permissions: ["credential-proxy:call-own"],
+        chatSessionId: "chat_optional",
+      });
+      for (const sent of [instance, chat]) {
+        open.requests.length = 0;
+        const called = await callWith("read", { ...sent, ...space });
+        expect(called.status).toBe(200);
+        expect(open.requests.some((r) => r.body.includes('"tools/call"'))).toBe(true);
+        expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      }
+      const rows = await journaledCalls(ctx, ID);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.connectionId === null)).toBe(true);
+    });
+
+    it("refuses `api_call` through the proxy: no credential to inject (credential_not_found)", async () => {
+      await seedProxyIntegration(ctx, browse(open));
+      const res = await getTestApp().request("/api/credential-proxy/proxy", {
+        headers: headers(apiKey, {
+          "X-Integration-Id": ID,
+          "X-Target": `${open.origin}/anything`,
+          "X-Session-Id": crypto.randomUUID(),
+        }),
+      });
+      expect([res.status, ((await res.json()) as Problem).code]).toEqual([
+        404,
+        "credential_not_found",
+      ]);
+      expect(exchanges()).toBe(0);
+    });
+
+    it("refuses every call in a space that closes the credential proxy", async () => {
+      await seedProxyIntegration(ctx, browse(open));
+      await db
+        .update(spaces)
+        .set({ credentialProxyOpen: false })
+        .where(eq(spaces.id, ctx.defaultSpaceId));
+      const called = await call("read");
+      expect([called.status, called.body.code]).toEqual([403, "credential_proxy_closed"]);
+      const listed = await list({ integration_package_id: ID });
+      expect(listed.status).toBe(403);
+      expect(exchanges()).toBe(0);
+    });
+
+    it("refuses a server URL templated on connection variables, asking for a connection", async () => {
+      // The write paths refuse this manifest; one stored before the rule still reads.
+      const templated = browse(open) as unknown as Record<string, unknown>;
+      await seedProxyIntegration(ctx, {
+        ...templated,
+        source: {
+          kind: "remote",
+          remote: { url: "{$variable.base_url}/mcp", transport: "streamable-http" },
+        },
+        variables: {
+          schema: {
+            type: "object",
+            properties: { base_url: { type: "string" } },
+            required: ["base_url"],
+          },
+        },
+        // A per-connection server: its authorization server is discovered, its credential bound
+        // to the template's origin.
+        auths: {
+          oauth: {
+            type: "oauth2",
+            authorized_uris: ["{$variable.base_url}/**"],
+            delivery: {
+              http: {
+                in: "header",
+                name: "Authorization",
+                prefix: "Bearer ",
+                value: "{$credential.access_token}",
+              },
+            },
+            _meta: { "dev.appstrate/auth": { required: false } },
+          },
+        },
+      } as unknown as IntegrationManifest);
+      const called = await call("read");
+      expect([called.status, called.body.code]).toEqual([422, "remote_url_unrenderable"]);
+      expect(called.body.detail).toContain("no connection is in reach to render it");
+      expect(called.body.detail).not.toContain("reconnect");
       expect(exchanges()).toBe(0);
     });
 
@@ -292,6 +400,20 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect((await verdict()).status).toBe("default_unavailable");
       const called = await call("read", callKey);
       expect([called.status, called.body.code]).toEqual([409, "pinned_connection_unavailable"]);
+      expect(exchanges()).toBe(0);
+    });
+
+    it("call_permission_required: an enforced org default under `call-own` alone", async () => {
+      await seedProxyIntegration(ctx, browse(gated));
+      const id = await seedProxyConnection(ctx, ID, "oauth", { access_token: TOKEN });
+      await db.insert(spaceIntegrationDefaults).values({
+        spaceId: ctx.defaultSpaceId,
+        integrationId: ID,
+        connectionIds: [id],
+        enforce: true,
+      });
+      const called = await call("read");
+      expect([called.status, called.body.code]).toEqual([403, "call_permission_required"]);
       expect(exchanges()).toBe(0);
     });
 

@@ -130,10 +130,11 @@ const REMOTE_TOOL_USAGE =
   "or `upstream_authentication_required` (the server asks for a credential, HTTP " +
   "`upstream_status`, but its integration declares no authentication: do not retry; tell the " +
   "user to declare the authentication the provider documents on the integration), or " +
-  "`upstream_connection_required` (the call carried no credential and the tool needs one: the " +
-  "server asked for it, HTTP `upstream_status`, or the tool requires OAuth scopes and nothing " +
-  "was sent; do not retry: tell the user to connect an account on the integration, through " +
-  "`errors[0].connect_url` when present). " +
+  "`upstream_connection_required` (the call carried no credential and the server asked for one, " +
+  "HTTP `upstream_status`) or `tool_requires_connection` (the tool requires OAuth scopes, which " +
+  "a call without a credential cannot carry: nothing was sent); on either, do not retry: tell " +
+  "the user to connect an account on the integration, through `errors[0].connect_url` when " +
+  "present. " +
   connectionsUsage(true);
 
 /** Appended to a text block cut at the result budget. */

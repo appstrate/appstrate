@@ -29,7 +29,9 @@
  * reached, does not answer the connection and `tools/list` within
  * {@link REMOTE_MCP_STARTUP_TIMEOUT_MS}, fails its `tools/list` or exposes no admitted tool is
  * returned in `unavailable` with the platform's wording ({@link UNAVAILABLE_INTEGRATION_REASONS}),
- * and the cause in `detail`: the run starts without it.
+ * and the cause in `detail`: the run starts without it. So is a remote integration whose
+ * connection is optional (`isConnectionOptional`) the agent selects tools of: whether a call
+ * carries a connection's credential is the platform's decision, which a local run cannot make.
  */
 
 import {
@@ -50,6 +52,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import {
   getIntegrationSourceKind,
   getRemoteSource,
+  isConnectionOptional,
   isRuntimeBoundIntegration,
   isUnauthenticatedIntegration,
   resolveEffectiveToolSelection,
@@ -273,12 +276,21 @@ function remoteTarget(
 ): RemoteTarget | undefined {
   const manifest = readIntegrationManifest(bundle, ref) as IntegrationManifest | undefined;
   if (!manifest || typeof manifest !== "object") return undefined;
-  if (getIntegrationSourceKind(manifest) !== "remote" || !isUnauthenticatedIntegration(manifest)) {
-    return undefined;
-  }
+  if (getIntegrationSourceKind(manifest) !== "remote") return undefined;
+  const optional = isConnectionOptional(manifest);
+  if (!isUnauthenticatedIntegration(manifest) && !optional) return undefined;
   const selection = resolveEffectiveToolSelection(agentSelection, manifest);
   const wildcard = isToolsWildcard(selection);
   if (!wildcard && !selection?.length) return undefined;
+  // Its server takes a connection's credential when one is bound, which a local run never
+  // injects: whether a call goes with one or without is the platform's decision.
+  if (optional) {
+    return {
+      reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
+      detail:
+        "its connection is optional, and whether a call carries a connection's credential is decided on the instance; run the agent there with --remote",
+    };
+  }
   const filters = {
     allowlist: wildcard ? null : new Set(selection),
     hidden: new Set(manifest.hidden_tools ?? []),

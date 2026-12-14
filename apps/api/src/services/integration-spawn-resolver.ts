@@ -41,7 +41,6 @@ import {
   isRuntimeBoundIntegration,
   getLocalServerEnv,
   isUnauthenticatedIntegration,
-  isConnectionOptional,
   connectionScopedToolNames,
   resolveEffectiveToolSelection,
   selectedApiCallConfigs,
@@ -112,6 +111,12 @@ interface ResolveIntegrationsInput {
   agentManifest: Record<string, unknown>;
   /** The kickoff snapshot (`runs.resolved_connections`), never re-picked here. */
   resolvedConnections?: ResolvedConnectionMap | null;
+  /**
+   * The integrations the kickoff serves without a credential (an optional connection with nothing
+   * in reach, the resolution's `connectionless`): no snapshot key, one spec with no connection.
+   * Absent: none.
+   */
+  connectionless?: readonly string[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded from the
    * run kickoff path (readiness → snapshot → here) so each integration's
@@ -278,6 +283,7 @@ export async function resolveIntegrationSpawns(
           actor,
           entry.tools,
           resolvedConnections?.[entry.id],
+          input.connectionless?.includes(entry.id) === true,
           entry.auth_key,
           input.manifestCache,
           input.integrationVersions[entry.id],
@@ -323,6 +329,7 @@ async function resolveOne(
   actor: Actor,
   agentToolSelection: readonly string[] | "*" | undefined,
   boundConnections: readonly ResolvedConnection[] | undefined,
+  connectionless: boolean,
   requiredAuthKey: string | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
@@ -618,9 +625,8 @@ async function resolveOne(
   };
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
-  // So does an optional connection the cascade left without a key (nothing in reach), its
-  // scope-gated tools withheld: they take a connection, never a call without a credential.
-  const connectionless = boundConnections === undefined && isConnectionOptional(manifest);
+  // So does one the kickoff serves without a credential (`connectionless`), its scope-gated tools
+  // withheld (`connectionScopedToolNames`): they take a connection.
   if (isUnauthenticatedIntegration(manifest) || connectionless) {
     if (perConnectionRemoteUrl) return drop("remote_url_unrenderable");
     return {

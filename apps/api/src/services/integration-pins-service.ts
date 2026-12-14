@@ -65,6 +65,7 @@ import {
 import { sharedInSpace, usableInSpace, type ConnectionCaller } from "./connection-reach.ts";
 import {
   additionsOpen,
+  connectionOptionalFor,
   resolveConnectionsForRun,
   translateResolutionError,
   requirementOf,
@@ -73,7 +74,6 @@ import {
 } from "./integration-connection-resolver.ts";
 import {
   isUnauthenticatedIntegration,
-  isConnectionOptional,
   MAX_CONNECTIONS_PER_INTEGRATION,
 } from "@appstrate/core/integration";
 import type {
@@ -882,10 +882,12 @@ async function resolveAgentIntegrationPick(args: {
 
   const manifestRes = await fetchIntegrationManifest(integrationId, args.manifestCache);
   const manifest = manifestRes.ok ? manifestRes.manifest : null;
-  // Neither a set nor an error only when the integration manifest could not be
-  // fetched (buildRequirement returned null, `includeInert` notwithstanding):
-  // no verdict to report, so both fields stay null rather than guessed.
+  // Neither a set nor an error when the integration is served without a credential (`source`
+  // reads `connectionless`), else only when its manifest could not be fetched (buildRequirement
+  // returned null, `includeInert` notwithstanding): no verdict to report, so both fields stay null
+  // rather than guessed.
   const err = resolution.errors.find((e) => e.integrationId === integrationId) ?? null;
+  const connectionless = resolution.connectionless.some((e) => e.integrationId === integrationId);
   const warningItem = args.runWarnings.find((w) => w.integrationId === integrationId);
   const warning = warningItem ? translateResolutionError(warningItem) : null;
 
@@ -959,7 +961,7 @@ async function resolveAgentIntegrationPick(args: {
   const resolved = resolution.resolved[integrationId] ?? null;
 
   return {
-    source: resolved?.[0]?.source ?? err?.source ?? null,
+    source: resolved?.[0]?.source ?? err?.source ?? (connectionless ? "connectionless" : null),
     error_code: err?.code ?? null,
     warning,
     // A set that failed its health check is still the set the layer binds.
@@ -1140,14 +1142,15 @@ export async function resolveAgentConnectionReadiness(args: {
     ),
   );
 
-  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one. An
-  // optional connection needs none: with nothing in reach the run calls the server without one.
+  // Read off the memo both cascades filled: an unloadable manifest is judged as needing one. A
+  // dependency served without a credential when nothing is in reach needs none.
   const connectionRequired = await Promise.all(
     declared.map(async (e) => {
       const res = await fetchIntegrationManifest(e.id, manifestCache);
       return !(
         res.ok &&
-        (isUnauthenticatedIntegration(res.manifest) || isConnectionOptional(res.manifest))
+        (isUnauthenticatedIntegration(res.manifest) ||
+          connectionOptionalFor(requirementOf(e, res.manifest)))
       );
     }),
   );

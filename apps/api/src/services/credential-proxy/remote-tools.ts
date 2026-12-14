@@ -227,7 +227,9 @@ export async function resolveRemoteConnection(
       status: 422,
       code: "remote_url_unrenderable",
       title: "Server URL Does Not Render",
-      detail: `Integration '${input.integrationId}' builds its server URL from the connection's variables, and they do not render it; reconnect with valid values.`,
+      detail: connection
+        ? `Integration '${input.integrationId}' builds its server URL from the connection's variables, and they do not render it; reconnect with valid values.`
+        : `Integration '${input.integrationId}' builds its server URL from a connection's variables, and no connection is in reach to render it; connect an account on this integration.`,
     });
   }
   return { connectionId: connection?.id ?? null, url: remote.url, access: remoteAccess(selection) };
@@ -534,6 +536,10 @@ export async function listRemoteTools(
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
     policy,
   );
+  // Without a credential, the tools taking a connection are withheld, as from a run's spawn.
+  if (access.kind === "connectionless") {
+    for (const name of connectionScopedToolNames(manifest)) offered.delete(name);
+  }
   if (described === undefined) {
     return {
       tools: [...offered].map((name) => ({ name, input_schema: { type: "object" } })),
