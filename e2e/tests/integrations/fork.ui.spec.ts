@@ -12,7 +12,6 @@
 
 import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { sheetAction } from "../../helpers/catalogue.ts";
-import { menuItem } from "../../helpers/menu.ts";
 import { createSpace } from "../../helpers/seed.ts";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 
@@ -68,7 +67,7 @@ test("a system integration forks from its sheet into the org's scope", async ({
   });
 });
 
-test("the fork lands in the space picked on the sheet, among several the reader writes in", async ({
+test("the fork lands in the space chosen in the dialog, among several the reader writes in", async ({
   authedPage: page,
   apiClient,
   orgOnlyClient,
@@ -81,12 +80,15 @@ test("the fork lands in the space picked on the sheet, among several the reader 
   const beta = await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
 
   await page.goto(at.packageSheet(SOURCE));
-  await page.getByTestId("page-space-picker").click();
-  await menuItem(page, beta.name, { exact: true }).click();
   await sheetAction(page, "Dupliquer");
 
   const dialog = page.getByRole("dialog", { name: "Dupliquer le package" });
   await expect(dialog).toBeVisible();
+  // The space is a field of the dialog itself, not a choice made on the sheet beforehand.
+  await dialog
+    .getByRole("radiogroup", { name: "Espace" })
+    .getByRole("radio", { name: beta.name })
+    .click();
   await dialog.getByLabel("Nom du package").fill(name);
   const forked = page.waitForResponse(
     (response) =>

@@ -27,7 +27,7 @@ export function renderInSpace(
     queryClient,
     rest = "dashboard",
     search = "",
-    pageSpace,
+    readFallback,
     orgId = TEST_ORG.id,
     spaceId = "spc_a",
     userId = "u_1",
@@ -38,7 +38,7 @@ export function renderInSpace(
     rest?: StudioRest;
     search?: string;
     /** The space a package's page at `pathname` fell back to (`readSpaceStore`); none by default. */
-    pageSpace?: { pathname: string; spaceId: string };
+    readFallback?: { pathname: string; spaceId: string };
     /** At `/s/all` rather than at the space's own address. */
     spanning: boolean;
     orgId?: string;
@@ -57,7 +57,7 @@ export function renderInSpace(
     }),
     spyOn(readSpaceStore, "getInitialState").mockReturnValue({
       ...readSpaceStore.getInitialState(),
-      ...pageSpace,
+      ...readFallback,
     }),
   ];
   try {

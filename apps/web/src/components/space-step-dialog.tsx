@@ -79,9 +79,7 @@ export function SpaceField(props: Omit<Parameters<typeof SpaceChoiceList>[0], "n
   const name = useId();
   return (
     <FieldSet className="gap-3">
-      <FieldLegend variant="label" className="mb-0">
-        {t("spaceStep.field")}
-      </FieldLegend>
+      <FieldLegend variant="label">{t("spaceStep.field")}</FieldLegend>
       <SpaceChoiceList {...props} name={name} />
     </FieldSet>
   );

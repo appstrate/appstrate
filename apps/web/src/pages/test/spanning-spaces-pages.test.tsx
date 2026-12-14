@@ -144,7 +144,7 @@ function renderIn(
     queryClient,
     rest,
     search,
-    pageSpace: picked ? { pathname, spaceId: picked } : undefined,
+    readFallback: picked ? { pathname, spaceId: picked } : undefined,
   });
   /** The list queries allowed to send a request. */
   const asked = (root: string) =>
@@ -245,7 +245,6 @@ describe("a list page across spaces", () => {
     const at = html.indexOf("Nouvelle planification");
     expect(html.slice(html.lastIndexOf("<button", at), at)).not.toContain('disabled=""');
     expect(html).not.toContain("Espace :");
-    expect(html).not.toContain("page-space-picker");
   });
 });
 
@@ -585,7 +584,6 @@ describe("the dashboard across spaces", () => {
     // The card's run acts in the one space granting `agents:run`.
     const { html } = renderIn(true, <DashboardPage />, "/", seed, SPACES, null);
     expect(html).toContain('data-page-action="ask-ai"');
-    expect(html).not.toContain('data-testid="page-space-picker"');
     expect(runOf(html)).toHaveLength(1);
     expect(runOf(html)[0]).not.toContain("aria-haspopup");
     // Two spaces run the agent: still a plain button, the step opens on the click.
@@ -705,7 +703,9 @@ describe("an agent's page", () => {
     for (const overview of [true, false]) {
       const { button, html } = runButton(overview, ["spc_a", "spc_b"], spaces);
       expect(button).toContain('title="Lancer"');
-      expect(html).not.toContain('data-testid="page-space-picker"');
+      expect(button).not.toContain("aria-haspopup");
+      expect(button).not.toContain('disabled=""');
+      expect(html).not.toContain("Lancer dans");
     }
   });
 

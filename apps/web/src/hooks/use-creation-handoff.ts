@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   CREATE_INTEGRATION_PARAM,
   CREATE_SPACE_PARAM,
   chatDraftNavigationState,
   type CreationResource,
 } from "../lib/creation-handoff";
-import { searchOf } from "../lib/url-search";
-import { modalParamStep, useUrlModal } from "./use-url-modal";
+import { useUrlModal } from "./use-url-modal";
 import { useChatPath, useCurrentSpaceId } from "./use-scope";
 import { useSpansSpaces } from "./use-spans-spaces";
 
@@ -24,7 +23,6 @@ const COMPANIONS = [CREATE_INTEGRATION_PARAM, CREATE_SPACE_PARAM];
  */
 export function useCreationHandoff(resource: CreationResource, targets: readonly { id: string }[]) {
   const param = useUrlModal("create", COMPANIONS);
-  const location = useLocation();
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const chat = useChatPath();
@@ -36,16 +34,8 @@ export function useCreationHandoff(resource: CreationResource, targets: readonly
     )?.id ?? null;
 
   /** Opens the chooser in `spaceId`; across spaces the address carries it with the modal. */
-  const open = (spaceId: string) => {
-    const step = modalParamStep(location, "create", resource, COMPANIONS);
-    if (step.back) return;
-    const params = new URLSearchParams(step.search);
-    if (spanning) params.set(CREATE_SPACE_PARAM, spaceId);
-    navigate(
-      { pathname: location.pathname, search: searchOf(params), hash: location.hash },
-      { replace: step.replace, state: step.state },
-    );
-  };
+  const open = (spaceId: string) =>
+    param.open(resource, spanning ? { [CREATE_SPACE_PARAM]: spaceId } : undefined);
 
   const openChat = (prompt: string) => {
     if (!space) return;

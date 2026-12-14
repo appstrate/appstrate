@@ -83,13 +83,12 @@ export function OrgCatalogue({
   const closure = useActivationClosure();
   const list = useListParams(["state", "origin", "source"]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const select = setSelected;
   // A tick belongs to one list: another view or kind starts with none.
   const listKey = `${view}/${active}`;
   const [selectedIn, setSelectedIn] = useState(listKey);
   if (selectedIn !== listKey) {
     setSelectedIn(listKey);
-    select(new Set());
+    setSelected(new Set());
   }
 
   const discovering = view === "discover";
@@ -266,9 +265,9 @@ export function OrgCatalogue({
       const next = new Set(selected);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      select(next);
+      setSelected(next);
     },
-    onToggleAll: () => select(allSelected ? new Set() : new Set(activatable)),
+    onToggleAll: () => setSelected(allSelected ? new Set() : new Set(activatable)),
   });
   const ownerOf = usePackageOwnerOf();
   // `null` when the caller does not reach the home: the server withholds the id (RBAC spec §6.9).
@@ -280,7 +279,7 @@ export function OrgCatalogue({
   const activateIn = (spaceId: string) => {
     for (const item of installPlan.find((entry) => entry.space.id === spaceId)?.rows ?? [])
       void closure.activateIn({ ...item, name: item.displayName }, spaceId);
-    select(new Set());
+    setSelected(new Set());
   };
   /** One space receives the selection: there. Several: the reader chooses at the click. */
   const activatePicked = () => {

@@ -62,7 +62,7 @@ export function placementEntries(
       id: "manage-access",
       group: "administration",
       icon: Share2,
-      label: t("sheet.manageAccess", { ns: "agents" }),
+      label: t("packages.access", { ns: "settings" }),
       hidden: !deeds.manageAccess.offered,
       to: deeds.manageAccess.to,
     },

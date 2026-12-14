@@ -85,6 +85,23 @@ describe("a parameter that qualifies the modal's value", () => {
     ).toMatchObject({ search: "?package=p_1&version=1.2.0" });
   });
 
+  it("is set with the modal when the opening names a value, declared companions only", () => {
+    expect(
+      modalParamStep(at("?q=mail"), "package", "p_1", companions, {
+        version: "1.2.0",
+        other: "x",
+      }),
+    ).toMatchObject({ search: "?q=mail&package=p_1&version=1.2.0" });
+  });
+
+  it("is replaced, not stacked, when the opening names another object", () => {
+    expect(
+      modalParamStep(at("?package=p_1&version=1.0.0"), "package", "p_2", companions, {
+        version: "2.0.0",
+      }),
+    ).toMatchObject({ search: "?package=p_2&version=2.0.0" });
+  });
+
   it("is left alone by a modal that declares none", () => {
     expect(modalParamStep(at("?package=p_1&version=1.2.0"), "package", null)).toEqual({
       back: false,

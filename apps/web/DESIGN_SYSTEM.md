@@ -345,13 +345,13 @@ only the open tab's panel.
    destructive deeds and view settings are never the primary. Search, filters,
    columns and view changes are list controls, they never enter this menu.
    **A deed that acts in one space** (a menu entry, a header button) acts in the working space
-   when one is selected and asks in « Tous les espaces »; its label says which: plain « X » with
-   a space selected, « X dans {space} » when « Tous les espaces » leaves one space, « X dans… » when it asks
-   (the trigger is then the menu of the spaces), and no entry when none grants it. Build it with
-   `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
+   when one is selected. In « Tous les espaces » it is never a menu of spaces nor a split button:
+   it acts at once in the only space that fits, asks in the space step (`SpaceStepDialog`, through
+   `useSpaceAction` / `useSpaceStep`, § 9) when several fit, and is not offered when none fits.
+   Build it with `components/space-deed.ts`, and never twice on one page: an integration's « Activer » is its
    header button, not a menu entry. Placing a package (activate, deactivate, remove) is not one in
    « Tous les espaces »: there every placement deed leads to the package sheet's « Accès » tab
-   (« Gérer l'accès… »), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
+   (on Studio pages one « Gérer l'accès… » entry), which decides every space at once: under « Toute l'organisation » it keeps the list, each space
    switched on or off there, with no add nor remove. A reader without the home's share acts per
    space: their « Retirer » withdraws that one placement (`DELETE …/shares/{spaceId}`), never
    through the access. « Accès » is one place, the package sheet's tab
@@ -369,10 +369,9 @@ only the open tab's panel.
    scope. A Découvrir card's footer draws one control, « Gérer l'accès… » (with a check when the
    package runs in a space the reader sees), the check alone for a reader who may not change the
    access, and no footer row otherwise; never a split button nor a space picker. The table's
-   « Installer la sélection » is its one deed that names a space: the picker starts empty, the
-   reader's pick is the target (the only candidate space when there is no choice to make,
-   `catalogueBulkTarget`, `lib/catalogue-space.ts`), and until then the button is disabled with
-   the reason written beside it (`components/catalogue-bulk-activate.tsx`).
+   « Installer la sélection » asks in the install step: a single choice, each space saying what
+   it receives (« Équipe Ventes · 3 sur 5 à installer »), a space with nothing to install not
+   listed, and one space installs at once (`components/catalogue-bulk-activate.tsx`).
 
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
@@ -655,6 +654,7 @@ only the open tab's panel.
 | A model (agent, schedule, run with options, chat)                                    | `ModelSelect` (`components/model-select.tsx`, over `ModelPicker` of `packages/ui/src/components/model-picker.tsx`): the one list, in a Popover + Command, grouped by who pays (see below). Never a `Select` of models, never a flat list. The groups are `groupModelsForPicker` (`packages/ui/src/components/model-picker-groups.ts`), the chat's composer draws the same `ModelPickerList`                                                                                                                                                                                                                                    |
 | The scopes of an oauth2 connection or of a permission set                            | `ScopeComposer` (`integration-detail/scope-composer.tsx`): ONE component for the connect dialog (`mode="connect"`, which adds the organization's sets as a group) and the permission set editor (`mode="scopeSet"`): tools and agents on the left, the requested permissions on the right, which stay tickable by hand. Never a second scope picker. One exception, which authors a manifest rather than a connection: the review step of « À partir d'une URL MCP » ticks the proposed auth's `required_scopes` among its `scope_catalog` (`CheckboxField`s in the shared `ScopeGroup`), before any tool or connection exists |
 | Which connections of one integration                                                 | The connections cell and `ConnectionPickerModal` (`integration-connect/`), or `ConnectionCheckboxList` for a set an admin imposes: section 4. Never a menu of modes                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| The space an action acts in, in « Tous les espaces »                                 | `SpaceStepDialog` (`components/space-step-dialog.tsx`) through `useSpaceAction` / `useSpaceStep`, or `SpaceField` at the head of a dialog whose content does not depend on the space (§ 9)                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Where something reaches (an offer, an OAuth client's access, a connection's sharing) | `ReachEditor` (`components/reach-editor.tsx`): the one editor of a reach, the team spaces in three modes, the subject's own (« Vous uniquement », « {home} uniquement »), « Toute l'organisation » and « Espaces choisis », whose list shows under that mode (and under the offer for a package, each space keeping its switch); its summary is `reachSummaryText` (`lib/reach-summary.ts`)                                                                                                                                                                                                                                    |
 | A time                                                                               | `TimeField` (`components/time-field.tsx`): hour and minute selects, a period select only where the app's language counts in 12 hours. Never `Input type="time"`: the browser draws it in ITS locale, not the app's                                                                                                                                                                                                                                                                                                                                                                                                             |
 | A schedule's rhythm                                                                  | `FrequencyComposer` (`components/frequency-composer.tsx`; the cron model is `lib/cron-frequency.ts`), never raw presets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -698,6 +698,9 @@ surface that picks a model uses this component.
   blur; metadata keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.
 - Field error text is never `err.message` (section 10).
+- A group of controls (radios, checkboxes) is a `FieldSet` + `FieldLegend`, never a raw `<legend>` or a styled
+  `<p>`. A legend is not a flex item of its fieldset, so `FieldLegend`'s own `mb-3` is the only space below it:
+  never override it (`mb-0`, `mb-2`); `sr-only` is the one allowed className.
 
 ## 7. Collections
 
@@ -941,10 +944,26 @@ surface that picks a model uses this component.
   `Dialog` directly; a confirmation is `ConfirmModal`, an `AlertDialog` (an outside
   click does not dismiss it). A page is never a dialog (§2, the four shells). A popover that needs the whole width on a
   phone becomes a bottom `Sheet` there (`notification-bell.tsx`).
-- **An action that needs a space it does not name** in « Tous les espaces » never asks in a
-  dialog: with several eligible spaces its trigger is their menu (`SpaceChoiceDropdown`, or
-  `MenuAction.inSpaces`), with one it acts there (`useSpaceAction`). Placing a package is the
-  exception (the sheet's « Accès » tab, see § 3).
+- **An action that needs a space it does not name** in « Tous les espaces » asks in the space
+  step (`SpaceStepDialog`, `components/space-step-dialog.tsx`), at click time, never in a button or
+  a menu. `useSpaceAction().run(act)` counts the spaces that fit: none, the action is hidden or
+  greyed with its reason; one, `act(spaceId)` runs at once and the next step or the toast names the
+  space (a destructive act shows its confirmation naming it, with no selector); two or more, the
+  step opens, then `act(spaceId)` opens the usual step. The step is one single choice (radio list).
+  Its title carries the verb and the object (« Lancer “Veille IA” dans quel espace ? »), its
+  button is the verb, never « Continuer ». Spaces are ordered personal first, then alphabetical,
+  each with its `SpaceTile`. Preselection: the personal space for create, run from a list, import,
+  duplicate, install and use-in-agent; the owner on the object's own page (personal when the owner
+  does not fit); none for a destructive act, whose button stays disabled until a space is picked.
+  Nothing is remembered between openings. Spaces that do not fit are not listed, one line sums
+  them up (« 2 autres espaces : l'agent n'y est pas actif »). The step is a state modal of the
+  component that offers it (`useSpaceStep`: render its node beside the trigger), never a global
+  host; a `prepare` read runs after the pick, the confirm button pending meanwhile. The « field »
+  variant: a dialog whose content does not depend on the space (a destructive confirmation,
+  duplicate, import) carries `SpaceField` at its head instead of a separate step; Run and Schedule
+  always use the separate step, their form depends on the space. A URL modal opened for a chosen
+  space carries it as a companion (`?in=` for `?create`). Placing a package is the exception (the
+  sheet's « Accès » tab, see § 3).
 - **Two kinds of modal, nothing in between.**
   - **State** (the default): a `useState` in the component that offers it, mounted
     while open (`{open && <FooModal onClose={() => setOpen(false)} />}`). Creations,

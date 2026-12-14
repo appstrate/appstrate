@@ -24,8 +24,13 @@ import { useSpaceAction, useSpacesFor } from "./use-space-action";
 export function usePackageIndexActions(type: PackageType, createLabel: string) {
   const { t } = useTranslation(["settings", "common"]);
   const org = useOrgSlug();
+  const createTitle: Record<PackageType, () => string> = {
+    agent: () => t("createStep.agent"),
+    skill: () => t("createStep.skill"),
+    integration: () => t("createStep.integration"),
+  };
   const create = useSpaceAction({ permission: packagePermission(type, "write") }, undefined, {
-    step: { title: t(`createStep.${type}`), confirm: t("createStep.confirm") },
+    step: { title: createTitle[type](), confirm: t("createStep.confirm") },
   });
   const browse = useSpacesFor({ permission: spacePackagePermission(type, "activate") });
   const creation = useCreationHandoff(type, create.targets);

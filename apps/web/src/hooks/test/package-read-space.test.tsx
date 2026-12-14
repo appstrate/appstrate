@@ -86,7 +86,7 @@ function freshLoad(
       spaceId: null,
       readSpace: false,
       rest: "agents/@acme/reporter",
-      pageSpace: fellBackTo,
+      readFallback: fellBackTo,
     },
   );
 }
