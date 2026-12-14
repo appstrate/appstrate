@@ -13,7 +13,9 @@ import {
 } from "@appstrate/core/integration";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
+  connectActionHelps,
   isViewersLaunch,
+  launchReadinessSpace,
   launchWarningsToast,
   noneChosenBy,
   warnedIntegrationIds,
@@ -34,6 +36,9 @@ const warning = (id: string, over: Partial<LaunchWarning> = {}): LaunchWarning =
 
 const NAMES: Record<string, string> = { "@acme/gmail": "Gmail", "@acme/slack": "Slack" };
 const nameOf = (id: string) => NAMES[id] ?? id;
+/** Whether « Connecter » helps, where every integration may take a new connection unless `canAdd` says not. */
+const helps = (warnings: LaunchWarning[], canAdd: (id: string) => boolean = () => true) =>
+  connectActionHelps(warnings, canAdd);
 
 const SHARED = {
   id: "c1",
@@ -62,7 +67,6 @@ describe("launchWarningsToast", () => {
     ).toEqual({
       message: "Ce run s'exécute sans l'intégration Gmail",
       description: "Elle n'est pas connectée ; l'agent en est informé.",
-      connectable: true,
     });
   });
 
@@ -95,16 +99,28 @@ describe("launchWarningsToast", () => {
   it("says an integration served without a connection is used, not left out", async () => {
     await i18n.changeLanguage("fr");
     const served = warning("@acme/gmail", { code: "integration_served_without_connection" });
-    expect(launchWarningsToast({ kind: "run", warnings: [served], nameOf })?.message).toBe(
-      "Ce run utilise l'intégration Gmail sans connexion",
-    );
-    expect(
-      launchWarningsToast({
-        kind: "run",
-        warnings: [served, warning("@acme/slack", { auth_key: "oauth" })],
-        nameOf,
-      })?.message,
-    ).toBe("Ce run s'exécute sans les intégrations Gmail, Slack");
+    expect(launchWarningsToast({ kind: "run", warnings: [served], nameOf })).toEqual({
+      message: "Ce run utilise l'intégration Gmail sans connexion",
+      description:
+        "Aucun compte n'y est connecté : ses outils qui demandent un compte échouent tant qu'aucun n'est connecté.",
+    });
+  });
+
+  it("with mixed causes, names only the integrations left out, and adds those served without a connection", async () => {
+    await i18n.changeLanguage("fr");
+    const toast = launchWarningsToast({
+      kind: "run",
+      warnings: [
+        warning("@acme/gmail", { code: "integration_served_without_connection" }),
+        warning("@acme/slack", { auth_key: "oauth" }),
+      ],
+      nameOf,
+    });
+    expect(toast).toEqual({
+      message: "Ce run s'exécute sans l'intégration Slack",
+      description:
+        "Elle n'est pas connectée ; l'agent en est informé. L'intégration Gmail est utilisée sans connexion : ses outils qui demandent un compte échouent tant qu'aucun n'est connecté.",
+    });
   });
 
   it("ignores an item about anything but an integration", async () => {
@@ -140,14 +156,19 @@ describe("launchWarningsToast — why", () => {
       warning("@acme/gmail", { code: "must_choose_connection", candidate_connections: [SHARED] }),
     ]);
     expect(toast?.description).toBe(i18n.t("agents:launchWarnings.cause.sharedOnly", { count: 1 }));
-    expect(toast?.connectable).toBe(true);
+    // A choice among shared connections, which a block on new ones leaves open.
+    expect(helps([warning("@acme/gmail", { code: "must_choose_connection" })], () => false)).toBe(
+      true,
+    );
   });
 
   it("an integration not connected offers to connect, whatever its auth type", async () => {
     await i18n.changeLanguage("fr");
-    const toast = describeOf([warning("@acme/gmail", { auth_key: "primary" })]);
-    expect(toast?.description).toBe("Elle n'est pas connectée ; l'agent en est informé.");
-    expect(toast?.connectable).toBe(true);
+    const notConnected = [warning("@acme/gmail", { auth_key: "primary" })];
+    expect(describeOf(notConnected)?.description).toBe(
+      "Elle n'est pas connectée ; l'agent en est informé.",
+    );
+    expect(helps(notConnected)).toBe(true);
   });
 
   it("says a connection on another auth method is no 'not connected', and offers to connect", async () => {
@@ -161,7 +182,7 @@ describe("launchWarningsToast — why", () => {
     expect(toast?.description).toBe(
       "Elle est connectée avec une autre méthode d'authentification que celle attendue ; l'agent en est informé.",
     );
-    expect(toast?.connectable).toBe(true);
+    expect(helps([mismatch])).toBe(true);
     await i18n.changeLanguage("en");
     expect(describeOf([mismatch])?.description).toBe(
       "It is connected with a different authentication method than the agent expects; the agent is told it is unavailable.",
@@ -170,22 +191,22 @@ describe("launchWarningsToast — why", () => {
 
   it("says an integration switched off in the space is disabled, with nothing to connect", async () => {
     await i18n.changeLanguage("fr");
-    const toast = describeOf([warning("@acme/gmail", { code: "integration_not_active" })]);
-    expect(toast?.description).toBe(
+    const inactive = [warning("@acme/gmail", { code: "integration_not_active" })];
+    expect(describeOf(inactive)?.description).toBe(
       "Elle est désactivée dans cet espace ; l'agent en est informé.",
     );
-    expect(toast?.connectable).toBe(false);
+    expect(helps(inactive)).toBe(false);
   });
 
   it("names who chose no connection, and offers nothing to connect", async () => {
     await i18n.changeLanguage("fr");
-    const toast = describeOf([
+    const chosenNone = [
       warning("@acme/gmail", { code: "integration_unbound", source: "run_override" }),
-    ]);
-    expect(toast?.description).toBe(
+    ];
+    expect(describeOf(chosenNone)?.description).toBe(
       "Aucune connexion n'est choisie pour elle (choix pour ce run) ; l'agent en est informé.",
     );
-    expect(toast?.connectable).toBe(false);
+    expect(helps(chosenNone)).toBe(false);
     const choosingNone = CONNECTION_RESOLUTION_SOURCES.filter((s) => noneChosenBy(s) !== null);
     expect([...choosingNone].sort()).toEqual([
       "admin_pin",
@@ -203,13 +224,13 @@ describe("launchWarningsToast — why", () => {
 
   it("falls back to the neutral sentence when the causes differ", async () => {
     await i18n.changeLanguage("fr");
-    const toast = describeOf([
+    const mixed = [
       warning("@acme/gmail", { auth_key: "oauth" }),
       warning("@acme/slack", { code: "integration_not_active" }),
-    ]);
-    expect(toast?.description).toBe("L'agent est informé qu'elles sont indisponibles.");
+    ];
+    expect(describeOf(mixed)?.description).toBe("L'agent est informé qu'elles sont indisponibles.");
     // Control: one of them a connection would still bring back.
-    expect(toast?.connectable).toBe(true);
+    expect(helps(mixed)).toBe(true);
   });
 
   it("keeps two chosen nones apart when different layers chose them", async () => {
@@ -226,6 +247,45 @@ describe("launchWarningsToast — why", () => {
     expect(same?.description).toBe(
       "Aucune connexion n'est choisie pour elles (votre choix) ; l'agent en est informé.",
     );
+  });
+});
+
+describe("connectActionHelps", () => {
+  it("offers « Connecter » for an integration needing a new connection only where one may be added", () => {
+    for (const code of [
+      "not_connected",
+      "auth_key_mismatch",
+      "integration_served_without_connection",
+    ] as const) {
+      const ws = [warning("@acme/gmail", { code }), warning("@acme/slack", { code })];
+      expect(helps(ws)).toBe(true);
+      // The space blocks member connections: the Connexions tab could only say so.
+      expect(helps(ws, () => false)).toBe(false);
+      expect(helps(ws, (id) => id === "@acme/slack")).toBe(true);
+    }
+  });
+});
+
+describe("launchReadinessSpace", () => {
+  it("reads the launch's own space, else the working one, when a connection may help", () => {
+    for (const code of [
+      "not_connected",
+      "auth_key_mismatch",
+      "integration_served_without_connection",
+    ] as const) {
+      expect(launchReadinessSpace([warning("@acme/gmail", { code })], "spc_run", "spc_here")).toBe(
+        "spc_run",
+      );
+    }
+    expect(launchReadinessSpace([warning("@acme/gmail")], null, "spc_here")).toBe("spc_here");
+  });
+
+  it("reads none when no warned integration is cleared by a connection", () => {
+    const noConnect = (
+      ["must_choose_connection", "integration_not_active", "integration_unbound"] as const
+    ).map((code) => warning("@acme/gmail", { code }));
+    for (const w of noConnect) expect(launchReadinessSpace([w], "spc_run", "spc_here")).toBeNull();
+    expect(launchReadinessSpace([], "spc_run", "spc_here")).toBeNull();
   });
 });
 

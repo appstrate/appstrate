@@ -881,12 +881,10 @@ async function resolveAgentIntegrationPick(args: {
 
   const manifestRes = await fetchIntegrationManifest(integrationId, args.manifestCache);
   const manifest = manifestRes.ok ? manifestRes.manifest : null;
-  // Neither a set nor an error when the integration is served without a credential (`source`
-  // reads `connectionless`), else only when its manifest could not be fetched (buildRequirement
-  // returned null, `includeInert` notwithstanding): no verdict to report, so both fields stay null
-  // rather than guessed.
+  // Neither a set nor an error when the integration is served without a credential (`warning`
+  // says so), else only when its manifest could not be fetched (buildRequirement returned null,
+  // `includeInert` notwithstanding): both fields stay null rather than guessed.
   const err = resolution.errors.find((e) => e.integrationId === integrationId) ?? null;
-  const connectionless = resolution.connectionless.some((e) => e.integrationId === integrationId);
   const warningItem = args.runWarnings.find((w) => w.integrationId === integrationId);
   const warning = warningItem ? translateResolutionError(warningItem) : null;
 
@@ -960,7 +958,7 @@ async function resolveAgentIntegrationPick(args: {
   const resolved = resolution.resolved[integrationId] ?? null;
 
   return {
-    source: resolved?.[0]?.source ?? err?.source ?? (connectionless ? "connectionless" : null),
+    source: resolved?.[0]?.source ?? err?.source ?? null,
     error_code: err?.code ?? null,
     warning,
     // A set that failed its health check is still the set the layer binds.
@@ -1001,11 +999,7 @@ interface AgentConnectionReadiness {
     run_blocking: boolean;
     /** Declared, with nothing a run would start: the run cascade skips it. */
     inert: boolean;
-    /**
-     * False for an integration declaring no auths (AFPS §7.2): it binds no connection. One whose
-     * connection is optional binds them all the same; `resolution.source` says when it is served
-     * without one (`connectionless`).
-     */
+    /** False for an integration declaring no auths (AFPS §7.2): it binds no connection. */
     connection_required: boolean;
     resolution: IntegrationAgentResolution;
   }>;
@@ -1120,7 +1114,7 @@ export async function resolveAgentConnectionReadiness(args: {
   const blockingIds = new Set(runResolution.errors.map((e) => e.integrationId));
   const judged = (resolution: ConnectionResolutionResult, id: string) =>
     id in resolution.resolved ||
-    resolution.connectionless.some((e) => e.integrationId === id) ||
+    resolution.servedWithoutConnection.some((e) => e.integrationId === id) ||
     resolution.errors.some((e) => e.integrationId === id);
   // Judged with `includeInert` and by no run: an unloadable manifest is judged by neither.
   const inert = (id: string) => !judged(runResolution, id) && judged(pickResolution, id);

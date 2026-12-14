@@ -179,38 +179,6 @@ describe("describeResolution — resolved", () => {
   });
 });
 
-describe("describeResolution — served without a connection", () => {
-  const connectionless = resolution({
-    source: "connectionless",
-    resolved_connection_ids: [],
-    warning: {
-      field: "integrations.@acme/browse",
-      code: "integration_served_without_connection",
-      title: "Integration Served Without Connection",
-      message: "served without a connection",
-    },
-  });
-
-  it("is resolved without a connection, never a missing one, connecting still offered", () => {
-    const view = describeResolution(connectionless);
-    expect(view.servedWithoutConnection).toBe(true);
-    expect(view.resolved).toBe(false);
-    expect(view.emptyPickerPrompt).toBe("connect");
-    expect(unboundLabel(connectionless.warning)).toBe(
-      i18n.t("detail.integrationServedWithoutConnection", { ns: "agents" }),
-    );
-  });
-
-  it("holds for no other verdict", () => {
-    expect(describeResolution(resolution({})).servedWithoutConnection).toBe(false);
-    expect(
-      describeResolution(
-        resolution({ source: null, error_code: "not_connected", resolved_connection_ids: [] }),
-      ).servedWithoutConnection,
-    ).toBe(false);
-  });
-});
-
 describe("connectionStatus", () => {
   const entry = (
     over: Partial<IntegrationAgentResolution>,
@@ -221,37 +189,35 @@ describe("connectionStatus", () => {
     resolution: resolution(over),
     ...flags,
   });
+  const nothingBound = { source: null, resolved_connection_ids: [] };
+  const served = {
+    ...nothingBound,
+    warning: {
+      field: "integrations.@acme/browse",
+      code: "integration_served_without_connection" as const,
+      title: "Integration Served Without Connection",
+      message: "served without a connection",
+    },
+  };
 
   it("is ready when a healthy set binds, no connection is needed, or it is served without one", () => {
     expect(connectionStatus(entry({}))).toBe("ready");
-    expect(
-      connectionStatus(
-        entry({ source: null, resolved_connection_ids: [] }, { connection_required: false }),
-      ),
-    ).toBe("ready");
-    expect(connectionStatus(entry({ source: "connectionless", resolved_connection_ids: [] }))).toBe(
-      "ready",
+    expect(connectionStatus(entry(nothingBound, { connection_required: false }))).toBe("ready");
+    expect(connectionStatus(entry(served))).toBe("ready");
+    expect(unboundLabel(served.warning)).toBe(
+      i18n.t("detail.integrationServedWithoutConnection", { ns: "agents" }),
     );
   });
 
   it("is required when the run is refused, unbound when it starts without it", () => {
-    const missing = {
-      source: null,
-      error_code: "not_connected" as const,
-      resolved_connection_ids: [],
-    };
+    const missing = { ...nothingBound, error_code: "not_connected" as const };
     expect(connectionStatus(entry(missing, { run_blocking: true }))).toBe("required");
     expect(
       connectionStatus(
-        entry(
-          { source: null, error_code: "must_choose_connection", resolved_connection_ids: [] },
-          {
-            run_blocking: true,
-          },
-        ),
+        entry({ ...nothingBound, error_code: "must_choose_connection" }, { run_blocking: true }),
       ),
     ).toBe("required");
-    expect(connectionStatus(entry({ source: null, resolved_connection_ids: [] }))).toBe("unbound");
+    expect(connectionStatus(entry(nothingBound))).toBe("unbound");
   });
 });
 

@@ -29,20 +29,26 @@ export interface RunConnectionRow {
   bound: ConnectionUsed[];
   /** Why it started without a connection, in the launch toast's words; `null` when bound. */
   unboundCause: string | null;
+  /** Unbound, yet called without a credential: the run used it. */
+  servedWithoutConnection: boolean;
 }
 
 /** One row per integration bound, then one per declared integration the run started without (`connections_used` cannot carry those). */
 export function runConnectionRows(
   run: Pick<EnrichedRun, "connections_used" | "integrations_unbound">,
 ): RunConnectionRow[] {
-  const causes = new Map(
-    (run.integrations_unbound ?? []).map((u) => [u.integration_package_id, causeSentence(u)]),
+  const unbound = new Map(
+    (run.integrations_unbound ?? []).map((u) => [u.integration_package_id, u]),
   );
-  return groupByIntegration(run.connections_used ?? [], [...causes.keys()]).map(
-    ([integrationId, bound]) => ({
-      integrationId,
-      bound,
-      unboundCause: bound.length === 0 ? (causes.get(integrationId) ?? null) : null,
-    }),
+  return groupByIntegration(run.connections_used ?? [], [...unbound.keys()]).map(
+    ([integrationId, bound]) => {
+      const u = bound.length === 0 ? unbound.get(integrationId) : undefined;
+      return {
+        integrationId,
+        bound,
+        unboundCause: u ? causeSentence(u) : null,
+        servedWithoutConnection: u?.code === "integration_served_without_connection",
+      };
+    },
   );
 }

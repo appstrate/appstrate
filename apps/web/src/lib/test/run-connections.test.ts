@@ -114,6 +114,17 @@ describe("runConnectionRows", () => {
     );
   });
 
+  it("tells an integration served without a connection, which the run used, from one left out", () => {
+    const [served, leftOut] = rowsOf({
+      integrations_unbound: [
+        { ...SLACK_UNBOUND, code: "integration_served_without_connection" },
+        { ...SLACK_UNBOUND, integration_package_id: "@acme/gmail" },
+      ],
+    });
+    expect(served?.servedWithoutConnection).toBe(true);
+    expect(leftOut?.servedWithoutConnection).toBe(false);
+  });
+
   it("has no row when the run declared nothing to bind", () => {
     expect(rowsOf({ integrations_unbound: null })).toEqual([]);
   });

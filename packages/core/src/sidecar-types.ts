@@ -251,9 +251,8 @@ export interface IntegrationSpawnSpec {
   namespace: string;
   /**
    * The bound connection this spec serves (N specs of one integration share the
-   * namespace); `label` is the `connection` selector value. Absent on a connect run, for an
-   * unauthenticated integration (AFPS §7.2), and for an optional connection with nothing in reach
-   * (`isConnectionOptional`): each injects nothing.
+   * namespace); `label` is the `connection` selector value. Absent where nothing is injected: a
+   * connect run, an unauthenticated integration (AFPS §7.2), an optional connection without one.
    */
   connection?: { id: string; label: string; accountId: string | null };
   /**

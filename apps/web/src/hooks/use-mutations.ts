@@ -73,10 +73,10 @@ function useRunAgent(packageId: string) {
       );
       return data!;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, { spaceId }) => {
       // Stale, not refetched: every launch leaves for the run's own page.
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
-      toastWarnings({ kind: "run" }, packageId, data.warnings);
+      toastWarnings({ kind: "run" }, packageId, data.warnings, spaceId);
     },
   });
 }

@@ -89,11 +89,7 @@ export const API_META_KEY = "dev.appstrate/api";
 export const OAUTH_META_KEY = "dev.appstrate/oauth";
 export const AUTH_META_KEY = "dev.appstrate/auth";
 export const CONNECT_META_KEY = "dev.appstrate/connect";
-/**
- * Integration-level `_meta` key: `{ optional: true }` makes connecting optional. The integration
- * declares auths, and a caller with nothing in reach reaches its server without a credential
- * ({@link isConnectionOptional}); connecting stays available.
- */
+/** Integration-level `_meta` key `{ optional: true }`: see {@link isConnectionOptional}. */
 export const CONNECTION_META_KEY = "dev.appstrate/connection";
 const authMetaSchema = z.object({ required: z.boolean().optional() });
 const connectionMetaSchema = z.object({ optional: z.boolean().optional() });
@@ -1176,28 +1172,41 @@ export function isUnauthenticatedIntegration(
   return manifest.auths === undefined;
 }
 
-/**
- * A remote integration whose connection is optional ({@link CONNECTION_META_KEY}): it declares
- * auths, and a caller with nothing in reach calls its server without a credential. Which
- * outcome counts as "nothing in reach" is the connection resolver's rule, not this predicate's.
- */
+/** The {@link CONNECTION_META_KEY} flag, on a manifest passing {@link findInvalidOptionalConnection}. */
 export function isConnectionOptional(
   manifest: Pick<IntegrationManifest, "auths" | "source" | "_meta">,
 ): boolean {
   return (
-    manifest.source?.kind === "remote" &&
-    !isUnauthenticatedIntegration(manifest) &&
-    connectionMetaSchema.safeParse(metaValue(manifest, CONNECTION_META_KEY)).data?.optional === true
+    connectionMetaSchema.safeParse(metaValue(manifest, CONNECTION_META_KEY)).data?.optional ===
+      true && optionalConnectionIssue(manifest) === null
   );
 }
 
-/**
- * WRITE-path refusal of a malformed {@link CONNECTION_META_KEY}, or of one that cannot take
- * effect: an optional connection needs a `remote` source, at least one auth, none of them
- * marked required (`_meta["dev.appstrate/auth"].required`: the server cannot work without it),
- * and a server URL that renders without a connection's variables ({@link isVariableTemplate},
- * the test the spawn resolver applies).
- */
+function optionalConnectionIssue(manifest: unknown): string | null {
+  const m = manifest as {
+    auths?: unknown;
+    source?: { kind?: unknown; remote?: { url?: unknown } };
+  };
+  const flag = `_meta["${CONNECTION_META_KEY}"].optional`;
+  if (m.source?.kind !== "remote") return `${flag} requires source.kind "remote"`;
+  if (m.auths === undefined) {
+    return `${flag} requires at least one auth: an integration without auths binds no connection`;
+  }
+  const required = isPlainObject(m.auths)
+    ? Object.keys(m.auths).find((key) =>
+        appstrateAuthRequired((m.auths as Record<string, unknown>)[key]),
+      )
+    : undefined;
+  if (required !== undefined) {
+    return `${flag} contradicts auth '${required}' marked _meta["${AUTH_META_KEY}"].required: true`;
+  }
+  if (isVariableTemplate(m.source.remote?.url)) {
+    return `${flag} requires a source.remote.url without variables: without a connection it does not render`;
+  }
+  return null;
+}
+
+/** WRITE-path rule of {@link CONNECTION_META_KEY}: remote, auths, none required, a fixed URL. */
 export function findInvalidOptionalConnection(
   manifest: unknown,
 ): { path: IssuePath; message: string }[] {
@@ -1212,89 +1221,8 @@ export function findInvalidOptionalConnection(
     }));
   }
   if (parsed.data.optional !== true) return [];
-  const m = manifest as {
-    auths?: unknown;
-    source?: { kind?: unknown; remote?: { url?: unknown } };
-  };
-  if (m.source?.kind !== "remote") {
-    return [
-      { path, message: `_meta["${CONNECTION_META_KEY}"].optional requires source.kind "remote"` },
-    ];
-  }
-  if (m.auths === undefined) {
-    return [
-      {
-        path,
-        message: `_meta["${CONNECTION_META_KEY}"].optional requires at least one auth: an integration without auths binds no connection`,
-      },
-    ];
-  }
-  const required = isPlainObject(m.auths)
-    ? Object.keys(m.auths).filter((key) =>
-        appstrateAuthRequired((m.auths as Record<string, unknown>)[key]),
-      )
-    : [];
-  if (required.length > 0) {
-    return [
-      {
-        path,
-        message: `_meta["${CONNECTION_META_KEY}"].optional contradicts auth '${required[0]}' marked _meta["${AUTH_META_KEY}"].required: true`,
-      },
-    ];
-  }
-  const url = m.source.remote?.url;
-  if (isVariableTemplate(url)) {
-    return [
-      {
-        path,
-        message: `_meta["${CONNECTION_META_KEY}"].optional requires a source.remote.url without variables: without a connection it does not render`,
-      },
-    ];
-  }
-  return [];
-}
-
-/**
- * The tools a call without a credential never reaches: those whose `tools_policy` entry requires
- * a scope on some auth. They take a connection.
- */
-export function connectionScopedToolNames(
-  manifest: Pick<IntegrationManifest, "tools_policy">,
-): Set<string> {
-  return new Set(
-    Object.entries(manifest.tools_policy ?? {})
-      .filter(([, policy]) =>
-        Object.values((policy as IntegrationToolPolicy | undefined)?.required_scopes ?? {}).some(
-          (scopes) => scopes.length > 0,
-        ),
-      )
-      .map(([name]) => name),
-  );
-}
-
-/**
- * Whether an EFFECTIVE tool selection ({@link resolveEffectiveToolSelection}) reaches a tool a call
- * without a credential can run. A named tool does when it is outside
- * {@link connectionScopedToolNames}, neither hidden nor a platform `api_call`/`api_upload` (each
- * injects a connection's credential). Nothing selected reaches none. The wildcard always reaches
- * one: the catalog it stands for includes what the server lists and a space approves, which the
- * manifest does not show, and a scope-gated tool in it is withheld per call.
- */
-export function selectionReachesToolWithoutConnection(
-  manifest: IntegrationManifest,
-  selection: readonly string[] | "*" | undefined,
-): boolean {
-  if (selection === undefined) return false;
-  if (isToolsWildcard(selection)) return true;
-  const apiConfigs = getApiCallConfigs(manifest);
-  const withheld = new Set([
-    ...connectionScopedToolNames(manifest),
-    ...hiddenToolNames(manifest, apiConfigs),
-    ...apiConfigs.flatMap((config) =>
-      config.uploadToolName ? [config.toolName, config.uploadToolName] : [config.toolName],
-    ),
-  ]);
-  return selection.some((name) => !withheld.has(name));
+  const issue = optionalConnectionIssue(manifest);
+  return issue === null ? [] : [{ path, message: issue }];
 }
 
 /**
@@ -2283,9 +2211,7 @@ export interface ConnectionResolutionError {
 /**
  * The warning codes the resolver emits per integration. Severity is the array (`errors` /
  * `warnings`), never the code. Two have no error twin: `integration_unbound` (a layer chose `[]`)
- * and `integration_served_without_connection` (an optional connection with nothing in reach: the
- * run calls the server without a credential, and the item carries the connect that would give it
- * one).
+ * and `integration_served_without_connection` (an optional connection with nothing in reach).
  */
 export const CONNECTION_RESOLUTION_WARNING_CODES = [
   "not_connected",
@@ -2300,10 +2226,7 @@ export const CONNECTION_RESOLUTION_WARNING_CODES = [
 
 export type ConnectionResolutionWarningCode = (typeof CONNECTION_RESOLUTION_WARNING_CODES)[number];
 
-/**
- * A non-required integration the run starts without, or one it serves without a credential
- * (`integration_served_without_connection`); fields as on {@link ConnectionResolutionError}.
- */
+/** An integration a run starts without, or serves without a credential. */
 export interface ConnectionResolutionWarning extends Pick<
   ConnectionResolutionError,
   | "integrationId"
@@ -2350,11 +2273,6 @@ export interface ConnectionResolutionResult {
   resolved: ResolvedConnectionMap;
   errors: ConnectionResolutionError[];
   warnings: ConnectionResolutionWarning[];
-  /**
-   * The integrations served without a credential: their connection is optional
-   * ({@link isConnectionOptional}) and nothing is in reach. Absent from `resolved`, each is its
-   * `not_connected` item, the connect that would give it one; `warnings` reports each as
-   * `integration_served_without_connection`.
-   */
-  connectionless: ConnectionResolutionError[];
+  /** The optional connections served without a credential: their `not_connected` items. */
+  servedWithoutConnection: ConnectionResolutionError[];
 }

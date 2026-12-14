@@ -130,7 +130,12 @@ export function useCreateSchedule(packageId: string) {
     onSuccess: (created) => {
       invalidateSchedules(qc);
       if (created.warnings) {
-        toastWarnings({ kind: "schedule", userId: created.userId }, packageId, created.warnings);
+        toastWarnings(
+          { kind: "schedule", userId: created.userId },
+          packageId,
+          created.warnings,
+          spaceId,
+        );
       }
     },
   });
@@ -157,13 +162,14 @@ export function useUpdateSchedule() {
         await qc.invalidateQueries({ queryKey: scheduleKeys.detailAll });
       }
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { spaceId }) => {
       invalidateSchedules(qc);
       if (updated.warnings) {
         toastWarnings(
           { kind: "schedule", userId: updated.userId },
           updated.packageId,
           updated.warnings,
+          spaceId,
         );
       }
     },

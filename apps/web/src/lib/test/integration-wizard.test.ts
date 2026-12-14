@@ -7,8 +7,9 @@ import {
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
-  proposesOptionalConnection,
+  reviewedManifest,
   withConnectionChoice,
+  wizardReview,
   needsWizardFinish,
   docsChoice,
   toolsPublishBody,
@@ -88,35 +89,28 @@ const optionalProposal = {
 
 describe("an optional connection (sign in when needed)", () => {
   const defaults = defaultIntegrationManifest("org", "me@acme.test");
-  const edits = { display_name: "Acme", name: "@org/acme" };
+  const discovered = { manifest: optionalProposal } as unknown as DiscoveryResult;
 
-  it("is proposed by the flag alone", () => {
-    expect(proposesOptionalConnection(optionalProposal)).toBe(true);
-    expect(proposesOptionalConnection(proposal)).toBe(false);
+  it("is unchecked by default: « Créer » sends a manifest requiring an account, as any other", () => {
+    const review = wizardReview(discovered);
+    expect(review.signInWhenNeeded).toBe(false);
+    const manifest = reviewedManifest(defaults, review);
+    expect(manifest).not.toHaveProperty("_meta");
+    expect(manifest.auths).toEqual({
+      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } },
+    });
+    expect(manifest.display_name).toBe("Acme");
   });
 
-  it("is saved with the proposal's _meta, manifest-level and auth-level, unchanged", () => {
-    const manifest = integrationCreationManifest(
-      defaults,
-      withConnectionChoice(optionalProposal, true),
-      edits,
-    );
+  it("checked, keeps the proposal's _meta, manifest-level and auth-level, unchanged", () => {
+    const manifest = reviewedManifest(defaults, {
+      ...wizardReview(discovered),
+      signInWhenNeeded: true,
+    });
     expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
     expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
     expect(manifest.auths).toEqual({
       oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } },
-    });
-  });
-
-  it("unchecked, drops the flag and requires every auth", () => {
-    const manifest = integrationCreationManifest(
-      defaults,
-      withConnectionChoice(optionalProposal, false),
-      edits,
-    );
-    expect(manifest).not.toHaveProperty("_meta");
-    expect(manifest.auths).toEqual({
-      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } },
     });
   });
 
@@ -136,46 +130,35 @@ describe("an optional connection (sign in when needed)", () => {
 });
 
 describe("integrationWizardStep — optional connection", () => {
-  const facts = {
+  const draft = {
     remote: true,
     active: true,
     published: false,
-    connection: "optional" as const,
+    connection: "not_published" as const,
     connected: false,
+    withoutAccount: false,
   };
 
-  it("stops at the connect step until the user continues without an account", () => {
-    expect(integrationWizardStep(facts)).toBe("connect");
-    expect(integrationWizardStep({ ...facts, withoutAccount: true })).toBe("tools");
-    expect(integrationWizardStep({ ...facts, withoutAccount: true, published: true })).toBe(
-      "ready",
-    );
-  });
-
-  it("lets a never-published draft whose manifest makes the connection optional move on too", () => {
-    const draft = { ...facts, connection: "not_published" as const };
+  it("lets a never-published draft move on once the user continues without an account", () => {
     expect(integrationWizardStep(draft)).toBe("connect");
     expect(integrationWizardStep({ ...draft, withoutAccount: true })).toBe("tools");
-    expect(integrationWizardStep({ ...draft, connected: true })).toBe("tools");
   });
 
-  it("offers « Continuer sans compte » from the verdict, or the manifest before a publish", () => {
+  it("is ready once published with no account: the wizard reopened does not ask to connect", () => {
+    expect(
+      integrationWizardStep({ ...draft, published: true, connection: "optional" as const }),
+    ).toBe("ready");
+  });
+
+  it("offers « Continuer sans compte » before the first publish, as the manifest declares it", () => {
     const remote = {
-      source: { kind: "remote", url: "https://mcp.example.test/mcp" },
+      source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp" } },
       auths: { oauth: { type: "oauth2" } },
     };
     const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
-    expect(offersWithoutAccount("optional", remote)).toBe(true);
     expect(offersWithoutAccount("not_published", optional)).toBe(true);
     expect(offersWithoutAccount("not_published", remote)).toBe(false);
     expect(offersWithoutAccount("none", optional)).toBe(false);
-  });
-
-  it("offers to connect, with no blocker", () => {
-    expect(connectBlocker({ status: "optional", imposed: false })).toEqual({
-      blocker: "none",
-      offerConnect: true,
-    });
   });
 });
 
@@ -198,6 +181,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep({ ...facts, remote: false })).toBe("notRemote");
     expect(integrationWizardStep({ ...facts, connection: "none" })).toBe("connect");
@@ -213,6 +197,7 @@ describe("integrationWizardStep", () => {
       published: false,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(draft)).toBe("connect");
     expect(integrationWizardStep({ ...draft, connection: "ready" })).toBe("tools");
@@ -225,6 +210,7 @@ describe("integrationWizardStep", () => {
       published: true,
       connection: "none" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(facts)).toBe("connect");
   });
@@ -237,6 +223,7 @@ describe("integrationWizardStep — never published", () => {
     published: false,
     connection: "not_published" as const,
     connected: false,
+    withoutAccount: false,
   };
 
   it("reads whether an account exists, since the verdict hides it", () => {
@@ -259,6 +246,7 @@ describe("integrationWizardStep — governed connection", () => {
     published: true,
     connection: "ready" as const,
     connected: true,
+    withoutAccount: false,
   };
 
   it("proceeds on the proxy's verdict alone: ready, or a choice the tools step asks for", () => {
@@ -339,6 +327,7 @@ describe("integrationWizardStep — activation", () => {
       published: true,
       connection: "ready" as const,
       connected: true,
+      withoutAccount: false,
     };
     expect(integrationWizardStep(ready)).toBe("inactive");
     expect(integrationWizardStep({ ...ready, connection: "none" })).toBe("inactive");

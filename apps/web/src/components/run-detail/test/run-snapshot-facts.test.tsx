@@ -63,6 +63,22 @@ describe("RunSnapshotInspector — the run's facts", () => {
     expect(html).toContain("run_abc");
   });
 
+  it("says the agent used an integration served without a connection, never that it ran without it", () => {
+    const html = overview(
+      published({
+        integrations_unbound: [
+          {
+            integration_package_id: "@acme/browse",
+            code: "integration_served_without_connection",
+            source: null,
+          },
+        ],
+      }),
+    );
+    expect(html).toContain(agentsFr["run.integrationServedWithoutConnection"]);
+    expect(html).not.toContain(agentsFr["run.integrationUnbound"]);
+  });
+
   it("says an inline run's details expired once compaction cleared them", () => {
     const html = overview(makeRun({ inline_prompt: null, inline_manifest: null }));
     expect(html).toContain(agentsFr["runs.detailsExpired"]);

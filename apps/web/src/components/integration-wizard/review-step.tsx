@@ -12,8 +12,8 @@ import { DiscoveryBadge } from "./discovery-badge";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
 import { packageRest } from "../../lib/addresses";
+import { manifestConnectionOptional } from "../../lib/integration-server-sync";
 import {
-  proposesOptionalConnection,
   wizardAuthKind,
   type DiscoveryResult,
   type WizardAuthKind,
@@ -33,8 +33,7 @@ const AUTH_KEYS: Record<WizardAuthKind, string> = {
  * What the analysis found, to check before anything is created: the name and identifier (both
  * editable), the address, the icon and how an account connects, each marked detected or
  * suggested. The integrations this space already reaches at the same address are listed;
- * creating anyway stays possible. A proposal making connecting optional offers « Se connecter
- * seulement si nécessaire », checked by default.
+ * creating anyway stays possible.
  */
 export function ReviewStep({
   result,
@@ -165,7 +164,7 @@ export function ReviewStep({
         </Alert>
       )}
 
-      {proposesOptionalConnection(manifest) && (
+      {manifestConnectionOptional(manifest) && (
         <CheckboxField
           id="integration-wizard-sign-in-when-needed"
           checked={signInWhenNeeded}

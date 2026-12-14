@@ -32,37 +32,34 @@ const NONE_CHOSEN_BY_KEYS = {
   member_pin: "noneChosenBy.memberPin",
 } as const satisfies Record<NoneChoosingSource, string>;
 
-const choosesNone = (source: string): source is NoneChoosingSource => source in NONE_CHOSEN_BY_KEYS;
+const choosesNone = (source: ConnectionResolutionSource): source is NoneChoosingSource =>
+  source in NONE_CHOSEN_BY_KEYS;
 
-/**
- * The layer that chose no connection, as an `agents` phrase; `null` when none is named (readiness
- * also reports `connectionless`, which chose none).
- */
-export function noneChosenBy(
-  source: ConnectionResolutionSource | "connectionless" | null | undefined,
-): string | null {
+/** The layer that chose no connection, as an `agents` phrase; `null` when none is named. */
+export function noneChosenBy(source: ConnectionResolutionSource | null | undefined): string | null {
   if (!source || !choosesNone(source)) return null;
   return i18n.t(NONE_CHOSEN_BY_KEYS[source], { ns: "agents" });
 }
 
 // Full literal keys: the locale guard cannot see a key built from a template string.
 const MESSAGE_KEYS = { run: "launchWarnings.run", schedule: "launchWarnings.schedule" } as const;
-/** The integrations are used, only without a connection: every warning says so. */
-const WITHOUT_CONNECTION_MESSAGE_KEYS = {
+const SERVED_MESSAGE_KEYS = {
   run: "launchWarnings.runWithoutConnection",
   schedule: "launchWarnings.scheduleWithoutConnection",
 } as const;
+const SERVED = "integration_served_without_connection";
+/** `remedy`: what the Connexions tab offers for it — a new connection, or a choice among those shared. */
 const CAUSES = {
-  not_connected: { key: "launchWarnings.cause.notConnected", connectable: true },
-  must_choose_connection: { key: "launchWarnings.cause.sharedOnly", connectable: true },
-  auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", connectable: true },
-  integration_not_active: { key: "launchWarnings.cause.inactive", connectable: false },
-  integration_unbound: { key: "launchWarnings.cause.chosenNone", connectable: false },
-  integration_served_without_connection: {
-    key: "launchWarnings.cause.servedWithoutConnection",
-    connectable: true,
-  },
-} as const satisfies Record<ConnectionResolutionWarningCode, { key: string; connectable: boolean }>;
+  not_connected: { key: "launchWarnings.cause.notConnected", remedy: "connect" },
+  must_choose_connection: { key: "launchWarnings.cause.sharedOnly", remedy: "choose" },
+  auth_key_mismatch: { key: "launchWarnings.cause.otherAuthMethod", remedy: "connect" },
+  integration_not_active: { key: "launchWarnings.cause.inactive", remedy: null },
+  integration_unbound: { key: "launchWarnings.cause.chosenNone", remedy: null },
+  [SERVED]: { key: "launchWarnings.cause.servedWithoutConnection", remedy: "connect" },
+} as const satisfies Record<
+  ConnectionResolutionWarningCode,
+  { key: string; remedy: "connect" | "choose" | null }
+>;
 
 /** Each warned integration, once, in the server's order, with its first item. */
 function warningsByIntegration(warnings: readonly LaunchWarning[]): Map<string, LaunchWarning> {
@@ -91,32 +88,76 @@ export function warnedIntegrationIds(warnings: readonly LaunchWarning[]): string
   return [...warningsByIntegration(warnings).keys()];
 }
 
-/** The one toast a launch's warnings make, or `null` when there is nothing to say. */
+/** Whether a warning's integration asks the Connexions tab for something it can give. */
+export function connectActionHelps(
+  warnings: readonly LaunchWarning[],
+  canAddConnection: (integrationId: string) => boolean,
+): boolean {
+  return [...warningsByIntegration(warnings)].some(([id, w]) => {
+    const { remedy } = CAUSES[w.code];
+    return remedy === "choose" || (remedy === "connect" && canAddConnection(id));
+  });
+}
+
+/**
+ * The space whose readiness tells whether "Connecter" can help a launch's warnings: the launch's
+ * own (`launchSpaceId`, else the working one its request went to); `null`, read none, when no
+ * warned integration is cleared by a connection.
+ */
+export function launchReadinessSpace(
+  warnings: readonly LaunchWarning[],
+  launchSpaceId: string | null,
+  workingSpaceId: string | null,
+): string | null {
+  const asksConnect = [...warningsByIntegration(warnings).values()].some(
+    (w) => CAUSES[w.code].remedy === "connect",
+  );
+  return asksConnect ? (launchSpaceId ?? workingSpaceId) : null;
+}
+
+/**
+ * The one toast a launch's warnings make, or `null` when there is nothing to say. The integrations
+ * served without a connection run: the message names only those left out, the description adds
+ * the others.
+ */
 export function launchWarningsToast(input: {
   kind: LaunchTarget["kind"];
   warnings: readonly LaunchWarning[];
   nameOf: (integrationId: string) => string;
-}): { message: string; description: string; connectable: boolean } | null {
-  const byId = warningsByIntegration(input.warnings);
-  const items = [...byId.values()];
-  const [first] = items;
-  if (!first) return null;
-  const count = items.length;
-  const oneCause = items.every((w) => w.code === first.code && w.source === first.source);
-  return {
-    message: i18n.t(
-      (oneCause && first.code === "integration_served_without_connection"
-        ? WITHOUT_CONNECTION_MESSAGE_KEYS
-        : MESSAGE_KEYS)[input.kind],
-      {
+}): { message: string; description: string } | null {
+  const entries = [...warningsByIntegration(input.warnings)];
+  if (entries.length === 0) return null;
+  const names = (list: typeof entries) => list.map(([id]) => input.nameOf(id)).join(", ");
+  const served = entries.filter(([, w]) => w.code === SERVED);
+  const leftOut = entries.filter(([, w]) => w.code !== SERVED);
+  const [first] = leftOut;
+  if (!first) {
+    const count = served.length;
+    return {
+      message: i18n.t(SERVED_MESSAGE_KEYS[input.kind], {
         ns: "agents",
         count,
-        names: [...byId.keys()].map(input.nameOf).join(", "),
-      },
-    ),
-    description: oneCause
-      ? causeSentence(first, count)
-      : i18n.t("launchWarnings.cause.other", { ns: "agents", count }),
-    connectable: items.some((w) => CAUSES[w.code].connectable),
+        names: names(served),
+      }),
+      description: i18n.t(CAUSES[SERVED].key, { ns: "agents", count }),
+    };
+  }
+  const count = leftOut.length;
+  const oneCause = leftOut.every(
+    ([, w]) => w.code === first[1].code && w.source === first[1].source,
+  );
+  const cause = oneCause
+    ? causeSentence(first[1], count)
+    : i18n.t("launchWarnings.cause.other", { ns: "agents", count });
+  return {
+    message: i18n.t(MESSAGE_KEYS[input.kind], { ns: "agents", count, names: names(leftOut) }),
+    description:
+      served.length === 0
+        ? cause
+        : `${cause} ${i18n.t("launchWarnings.alsoServedWithoutConnection", {
+            ns: "agents",
+            count: served.length,
+            names: names(served),
+          })}`,
   };
 }

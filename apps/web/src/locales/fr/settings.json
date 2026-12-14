@@ -839,7 +839,7 @@
   "integration.defaultConnection.direct.unusable": "La connexion sélectionnée ne peut pas servir cet appel sans agent.",
   "integration.defaultConnection.direct.proxy_closed": "Cet espace autorise les appels à cette intégration uniquement depuis un agent.",
   "integration.defaultConnection.direct.not_required": "Cette intégration fonctionne sans compte.",
-  "integration.defaultConnection.direct.optional": "Connexion facultative.",
+  "integration.defaultConnection.direct.optional": "Aucun compte n’est connecté : l’appel part sans identifiant, et un outil qui demande un compte échoue.",
   "integration.defaultConnection.direct.not_published": "À publier : un appel sans agent demande une version publiée de l’intégration.",
   "integration.defaultConnection.direct.inactive": "Les appels sont indisponibles tant que cette intégration est désactivée dans cet espace.",
   "integration.defaultConnection.edit": "Modifier",

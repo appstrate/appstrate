@@ -39,17 +39,16 @@ import { encodeIconDataUri } from "../lib/icon-image";
 import { agentCreationWithIntegrationPath } from "../lib/creation-handoff";
 import { packageRest, packageListRest } from "../lib/addresses";
 import {
-  integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
+  reviewedManifest,
   type ProxyConnectionStatus,
-  withConnectionChoice,
   toolsPublishVersion,
-  type DiscoveryResult,
   type IntegrationWizardStep,
   wizardCreateBody,
   wizardResumePath,
-  type WizardEdits,
+  wizardReview,
+  type WizardReview,
 } from "../lib/integration-wizard";
 import { useCurrentSpaceId, useStudioPath } from "../hooks/use-scope";
 
@@ -83,14 +82,6 @@ export function IntegrationFromMcpUrlPage() {
   );
 }
 
-interface Review {
-  result: DiscoveryResult;
-  edits: WizardEdits;
-  icon: string | undefined;
-  /** « Se connecter seulement si nécessaire »: only offered for an optional-connection proposal. */
-  signInWhenNeeded: boolean;
-}
-
 /** Before the package exists: the address and the review. Nothing is stored. */
 function NewIntegrationWizard() {
   const { t } = useTranslation("agents");
@@ -98,7 +89,7 @@ function NewIntegrationWizard() {
   const { user } = useAuth();
   const { currentOrg } = useOrg();
   const [url, setUrl] = useState("");
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<WizardReview | null>(null);
   // Read from the space the address names (the wizard is one space's), as the package is then
   // created there.
   const analysis = $api.useMutation("post", "/api/integrations/discover", {
@@ -123,8 +114,7 @@ function NewIntegrationWizard() {
       { body: { url: url.trim() } },
       {
         onSuccess: (result) => {
-          const { display_name, name, icon } = result.manifest;
-          setReview({ result, edits: { display_name, name }, icon, signInWhenNeeded: true });
+          setReview(wizardReview(result));
           // A raster the manifest does not take as is is re-encoded; it lands only on this result.
           if (!result.manifest.icon && result.icon_source) {
             void encodeIconDataUri(result.icon_source)
@@ -140,13 +130,8 @@ function NewIntegrationWizard() {
     );
   };
 
-  const accepted = (current: Review) =>
-    integrationCreationManifest(
-      defaultIntegrationManifest(currentOrg?.slug, user?.email),
-      withConnectionChoice(current.result.manifest, current.signInWhenNeeded),
-      current.edits,
-      current.icon,
-    );
+  const accepted = (current: WizardReview) =>
+    reviewedManifest(defaultIntegrationManifest(currentOrg?.slug, user?.email), current);
 
   // Rendered, not a mutate callback: a re-render during the request cannot lose the package.
   if (create.data) {
@@ -217,7 +202,6 @@ function ExistingPackageWizard({ packageId }: { packageId: string }) {
   const studio = useStudioPath();
   const draft = usePackageDetail("integration", packageId);
   const integration = useIntegrationDetail(packageId);
-  // « Continuer sans compte »: kept here, as the step is otherwise read from the package.
   const [withoutAccount, setWithoutAccount] = useState(false);
   const activation = usePackageActivationFlow(packageId, {
     enabled: integration.data?.active === false,

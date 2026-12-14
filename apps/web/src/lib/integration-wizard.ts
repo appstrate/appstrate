@@ -4,15 +4,15 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
-import {
-  AUTH_META_KEY,
-  CONNECTION_META_KEY,
-  isConnectionOptional,
-} from "@appstrate/core/integration";
+import { AUTH_META_KEY, CONNECTION_META_KEY } from "@appstrate/core/integration";
 import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
-import { INTEGRATION_DOC, mergeServerIdentity } from "./integration-server-sync";
+import {
+  INTEGRATION_DOC,
+  manifestConnectionOptional,
+  mergeServerIdentity,
+} from "./integration-server-sync";
 
 export type DiscoveryResult =
   paths["/api/integrations/discover"]["post"]["responses"][200]["content"]["application/json"];
@@ -40,20 +40,42 @@ export function integrationCreationManifest(
   };
 }
 
-/** Whether the proposal makes connecting optional (`_meta["dev.appstrate/connection"].optional`). */
-export function proposesOptionalConnection(proposal: DiscoveredManifest): boolean {
-  return proposal._meta?.[CONNECTION_META_KEY]?.optional === true;
+/** What the review holds: the proposal, the user's edits, and « Se connecter seulement si nécessaire ». */
+export interface WizardReview {
+  result: DiscoveryResult;
+  edits: WizardEdits;
+  icon: string | undefined;
+  signInWhenNeeded: boolean;
 }
 
 /**
- * « Se connecter seulement si nécessaire » unchecked: connecting becomes required again — the
- * connection flag goes and every auth stops being optional. Checked leaves the proposal as is.
+ * Unchecked by default: discovery cannot tell a server whose tools answer without an account from
+ * one that refuses every call, as both list their tools anonymously.
  */
+export function wizardReview(result: DiscoveryResult): WizardReview {
+  const { display_name, name, icon } = result.manifest;
+  return { result, edits: { display_name, name }, icon, signInWhenNeeded: false };
+}
+
+/** The manifest « Créer » sends for `review`. */
+export function reviewedManifest(
+  defaults: Record<string, unknown>,
+  review: WizardReview,
+): Record<string, unknown> {
+  return integrationCreationManifest(
+    defaults,
+    withConnectionChoice(review.result.manifest, review.signInWhenNeeded),
+    review.edits,
+    review.icon,
+  );
+}
+
+/** Unchecked, the flag goes and every auth is required: an account is asked as for any other. */
 export function withConnectionChoice(
   proposal: DiscoveredManifest,
   signInWhenNeeded: boolean,
 ): DiscoveredManifest {
-  if (signInWhenNeeded || !proposesOptionalConnection(proposal)) return proposal;
+  if (signInWhenNeeded || !manifestConnectionOptional(proposal)) return proposal;
   const { _meta, auths, ...rest } = proposal;
   const { [CONNECTION_META_KEY]: _flag, ...meta } = _meta ?? {};
   return {
@@ -94,11 +116,10 @@ export type ProxyConnectionStatus =
   paths["/api/integrations/{packageId}"]["get"]["responses"][200]["content"]["application/json"]["proxy_connection"]["status"];
 
 /**
- * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) has nothing to
- * connect. A never-published integration (`not_published`) hides the connection's own verdict,
- * which the proxy cannot judge before the first publish, so the step reads whether an account
- * exists; the tools step then publishes. « Continuer sans compte » moves on wherever
- * {@link offersWithoutAccount} offers it.
+ * `must_choose` gets its choice at the tools step; `not_required` (AFPS §7.2) and `optional` have
+ * nothing to connect first. A never-published integration (`not_published`) hides the
+ * connection's own verdict, which the proxy cannot judge before the first publish, so the step
+ * reads whether an account exists, or « Continuer sans compte »; the tools step then publishes.
  */
 function connectionProceeds(
   status: ProxyConnectionStatus,
@@ -106,24 +127,20 @@ function connectionProceeds(
   withoutAccount: boolean,
 ): boolean {
   if (status === "not_published") return connected || withoutAccount;
-  if (status === "optional") return withoutAccount;
-  return status === "ready" || status === "must_choose" || status === "not_required";
+  return (
+    status === "ready" ||
+    status === "must_choose" ||
+    status === "not_required" ||
+    status === "optional"
+  );
 }
 
-/**
- * Whether the connect step offers « Continuer sans compte »: the connection is optional, as the
- * proxy judges it, or, before the first publish (which hides that verdict), as the manifest
- * declares it.
- */
+/** Before the first publish, whose verdict says `optional` afterwards, the manifest tells. */
 export function offersWithoutAccount(
   status: ProxyConnectionStatus,
   manifest: Record<string, unknown>,
 ): boolean {
-  return (
-    status === "optional" ||
-    (status === "not_published" &&
-      isConnectionOptional(manifest as Parameters<typeof isConnectionOptional>[0]))
-  );
+  return status === "not_published" && manifestConnectionOptional(manifest);
 }
 
 /** Why the connect step cannot move on, and whether connecting an account of one's own helps. */
@@ -177,15 +194,15 @@ interface IntegrationWizardFacts {
   connection: ProxyConnectionStatus;
   /** An account exists on some auth, or the integration declares none. */
   connected: boolean;
-  /** The user chose « Continuer sans compte », offered by {@link offersWithoutAccount}. */
-  withoutAccount?: boolean;
+  /** « Continuer sans compte », offered by {@link offersWithoutAccount}. */
+  withoutAccount: boolean;
 }
 
 /** Ready once a version is published: the tools step is the publish. */
 export function integrationWizardStep(facts: IntegrationWizardFacts): IntegrationWizardStep {
   if (!facts.remote) return "notRemote";
   if (!facts.active) return "inactive";
-  if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount === true))
+  if (!connectionProceeds(facts.connection, facts.connected, facts.withoutAccount))
     return "connect";
   return facts.published ? "ready" : "tools";
 }

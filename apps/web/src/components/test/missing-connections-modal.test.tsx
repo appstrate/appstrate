@@ -171,23 +171,6 @@ describe("MissingRow", () => {
     expect(html).not.toContain(label("missingConnections.resolved"));
   });
 
-  it("says an integration served without a connection runs, never that one is missing", () => {
-    const qc = new QueryClient();
-    qc.setQueryData(
-      readinessKey(),
-      readiness(
-        resolution({
-          source: "connectionless",
-          warning: warning("integration_served_without_connection"),
-        }),
-        false,
-      ),
-    );
-    const html = renderRow(qc, undefined, "not_connected");
-    expect(html).toContain(label("detail.integrationServedWithoutConnection"));
-    expect(html).not.toContain(refusalMessage(fieldError("not_connected"))!);
-  });
-
   it("says resolved once the integration binds", () => {
     const qc = new QueryClient();
     qc.setQueryData(

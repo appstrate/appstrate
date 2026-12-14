@@ -54,7 +54,7 @@ const ROLE_BLOCKERS: Partial<
 /**
  * Connecting an account, through the integration's own connect flow, or the blocker the space's
  * governance puts in the way (`proxy_connection`). The page moves on by itself once the verdict
- * lets a call through; an optional connection also offers to continue without an account.
+ * lets a call through.
  */
 export function ConnectStep({
   packageId,
@@ -63,7 +63,6 @@ export function ConnectStep({
 }: {
   packageId: string;
   detail: IntegrationDetailWire;
-  /** Offered while the connection is optional: the step moves on with no account. */
   onContinueWithoutAccount: () => void;
 }) {
   const { t } = useTranslation("agents");
@@ -73,6 +72,7 @@ export function ConnectStep({
   const canConnect = can("integrations:connect");
   const canConfigure = can("integrations:configure");
   const clientMissing = connectableAuthKeys(detail.manifest, detail.auths).size === 0;
+  const optional = offersWithoutAccount(detail.proxy_connection.status, detail.manifest);
   const { blocker, offerConnect } = connectBlocker(detail.proxy_connection);
   const roleBlocker = ROLE_BLOCKERS[blocker];
   const blockerFacts = useRoleRefusal(useCurrentSpaceId(), roleBlocker?.needs ?? [], !!roleBlocker);
@@ -92,7 +92,11 @@ export function ConnectStep({
   return (
     <WizardSection
       title={t("integrationWizard.connect.title")}
-      description={t("integrationWizard.connect.description")}
+      description={t(
+        optional
+          ? "integrationWizard.connect.descriptionOptional"
+          : "integrationWizard.connect.description",
+      )}
     >
       {blocker !== "none" && (
         <Alert
@@ -122,11 +126,8 @@ export function ConnectStep({
       ) : null}
       <AddConnectionAction flow={addConnection.flow} appearance="header" />
       {addConnection.dialogs}
-      {offersWithoutAccount(detail.proxy_connection.status, detail.manifest) && (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-muted-foreground text-sm">
-            {t("integrationWizard.connect.optionalHint")}
-          </p>
+      {optional && (
+        <div>
           <Button
             type="button"
             variant="outline"
@@ -138,7 +139,11 @@ export function ConnectStep({
         </div>
       )}
       <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
-        {t("integrationWizard.connect.waiting")}
+        {t(
+          optional
+            ? "integrationWizard.connect.waitingOptional"
+            : "integrationWizard.connect.waiting",
+        )}
       </p>
     </WizardSection>
   );

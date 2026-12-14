@@ -421,15 +421,19 @@ describe("the inactive step, when the integration cannot be switched on", () => 
 });
 
 describe("the connect step, when the role refuses", () => {
-  const detail = (status: string) =>
+  const detail = (status: string, manifest: object = { auths: { key: { type: "api_key" } } }) =>
     ({
-      manifest: { auths: { key: { type: "api_key" } } },
+      manifest,
       auths: [],
       proxy_connection: { status, imposed: false },
     }) as unknown as Parameters<typeof ConnectStep>[0]["detail"];
-  const connect = (status: string, space: object = OPERATOR_HERE) =>
+  const connect = (status: string, space: object = OPERATOR_HERE, manifest?: object) =>
     renderInSpace(
-      <ConnectStep packageId="@org/acme" detail={detail(status)} onContinueWithoutAccount={noop} />,
+      <ConnectStep
+        packageId="@org/acme"
+        detail={detail(status, manifest)}
+        onContinueWithoutAccount={noop}
+      />,
       {
         spanning: false,
         queryClient: memberSpaceClient([space]),
@@ -448,9 +452,19 @@ describe("the connect step, when the role refuses", () => {
     expect(connect("proxy_closed")).not.toContain('href="/o/acme/me/access');
   });
 
-  it("offers « Continuer sans compte » beside the connect action while the connection is optional", () => {
-    expect(connect("optional")).toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
-    expect(connect("none")).not.toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
+  it("offers « Continuer sans compte » for a draft not yet published whose connection is optional", () => {
+    const remote = {
+      source: { kind: "remote", remote: { url: "https://mcp.acme.test/mcp" } },
+      auths: { oauth: { type: "oauth2" } },
+    };
+    const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+    const html = connect("not_published", OPERATOR_HERE, optional);
+    expect(html).toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
+    expect(html).toContain(agentsFr["integrationWizard.connect.descriptionOptional"]);
+    expect(html).not.toContain(agentsFr["integrationWizard.connect.description"]);
+    const required = connect("not_published", OPERATOR_HERE, remote);
+    expect(required).not.toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
+    expect(required).toContain(agentsFr["integrationWizard.connect.description"]);
   });
 
   it("without the right to connect, says a member who may can finish the addition", () => {

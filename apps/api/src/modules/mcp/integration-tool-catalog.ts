@@ -107,9 +107,9 @@ const REMOTE_TOOL_USAGE =
   "call_integration_tool names the connection; without it the proxy chooses as for an " +
   "`api_call`, and `must_choose_connection` lists the candidates in " +
   "`errors[0].candidate_connections` (retry with one `id` as `connection_id`); a tool whose " +
-  "`connection_ids` is empty is called without `connection_id`: its integration binds no " +
-  "connection, or connecting it is optional and no connection of yours is in reach, so the " +
-  "call carries no credential. The result is the server's own tool result, relayed as " +
+  "`connection_ids` is empty is called without `connection_id`, and without a credential: its " +
+  "integration binds no connection, or its connection is optional and none of yours is in " +
+  "reach. The result is the server's own tool result, relayed as " +
   `is up to ${MAX_RESULT_BYTES} bytes; past that the ` +
   "tool has run: a text block that does not fit whole is cut, any other block that does not " +
   "fit is replaced by a note while one fits, a closing note counts what was cut or dropped, " +
@@ -131,10 +131,8 @@ const REMOTE_TOOL_USAGE =
   "`upstream_status`, but its integration declares no authentication: do not retry; tell the " +
   "user to declare the authentication the provider documents on the integration), or " +
   "`upstream_connection_required` (the call carried no credential and the server asked for one, " +
-  "HTTP `upstream_status`) or `tool_requires_connection` (the tool requires OAuth scopes, which " +
-  "a call without a credential cannot carry: nothing was sent); on either, do not retry: tell " +
-  "the user to connect an account on the integration, through `errors[0].connect_url` when " +
-  "present. " +
+  "HTTP `upstream_status`: do not retry; tell the user to connect an account on the " +
+  "integration, through `errors[0].connect_url` when present). " +
   connectionsUsage(true);
 
 /** Appended to a text block cut at the result budget. */

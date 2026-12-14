@@ -690,13 +690,17 @@ describe("the typed tools of an unauthenticated remote integration", () => {
     }
   });
 
-  it.each([401, 403] as const)(
-    "answers a server's %i challenge as the integration unavailable, flagging nothing",
-    async (rejectStatus) => {
+  it.each([
+    [401, undefined],
+    [403, 'Bearer error="insufficient_scope", scope="files:read"'],
+  ] as const)(
+    "answers a server's %i asking for a credential as the integration unavailable, flagging nothing",
+    async (rejectStatus, challenge) => {
       const guarded = startFakeMcpServer({
         tools: ["read_media_file"],
         bearer: "nope",
         rejectStatus,
+        ...(challenge ? { challenge } : {}),
       });
       try {
         await seedProxyIntegration(ctx, unauthenticated(guarded.url));
@@ -729,6 +733,22 @@ describe("the typed tools of an unauthenticated remote integration", () => {
       }
     },
   );
+
+  it("answers a bare 403 as bad_gateway: a refusal, not a request for a credential", async () => {
+    const forbidden = startFakeMcpServer({
+      tools: ["read_media_file"],
+      bearer: "nope",
+      rejectStatus: 403,
+    });
+    try {
+      await seedProxyIntegration(ctx, unauthenticated(forbidden.url));
+      const called = await call({ name: "read_media_file" });
+      expect([called.status, called.body.code]).toEqual([502, "bad_gateway"]);
+      expect(called.proxyStatus).toBe("appstrate; error=http_protocol_error; received-status=403");
+    } finally {
+      forbidden.stop();
+    }
+  });
 
   it("keeps the connection path for an integration declaring an auth the caller has no connection of", async () => {
     await seedProxyIntegration(

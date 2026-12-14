@@ -74,6 +74,7 @@ import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
+  remoteRunWarnings,
   toLaunchOverrides,
   type LaunchOverrides,
 } from "../services/integration-connection-resolver.ts";
@@ -491,7 +492,7 @@ export function createRunsRemoteRouter() {
       return c.json({
         id: result.runId,
         ...result.sinkCredentials,
-        warnings,
+        warnings: remoteRunWarnings(warnings),
       });
     },
   );

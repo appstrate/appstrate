@@ -1163,7 +1163,7 @@ describe("discoverRemoteIntegration", () => {
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
     });
 
-    it("still proposes the open server when the deadline cuts its authorization server lookup", async () => {
+    it("answers 502 when the deadline cuts the authorization server lookup of a matching document", async () => {
       const url = "https://mcp.lazyslowas.test/mcp";
       const origin = "https://mcp.lazyslowas.test";
       const { fetchImpl } = openServerWith(url, {
@@ -1174,19 +1174,22 @@ describe("discoverRemoteIntegration", () => {
         target.includes("/.well-known/oauth-authorization-server");
       const slow = hanging(fetchImpl, asLookup);
       const deadline = new AbortController();
-      const proposal = await discoverRemoteIntegration(
-        { url, orgSlug: "acme" },
-        {
-          fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-            if (asLookup(String(input))) deadline.abort(new Error("deadline"));
-            return slow(input, init);
-          }) as typeof fetch,
-          signal: deadline.signal,
-        },
+      const err = await refusal(
+        discoverRemoteIntegration(
+          { url, orgSlug: "acme" },
+          {
+            fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+              if (asLookup(String(input))) deadline.abort(new Error("deadline"));
+              return slow(input, init);
+            }) as typeof fetch,
+            signal: deadline.signal,
+          },
+        ),
       );
       expect(deadline.signal.aborted).toBe(true);
-      expect(proposal.manifest.auths).toBeUndefined();
-      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+      // Its metadata declared it protected: never an open server for want of time.
+      expect({ status: err.status, code: err.code }).toEqual({ status: 502, code: "bad_gateway" });
+      expect(err.message).toContain("authorization server metadata");
     });
   });
 

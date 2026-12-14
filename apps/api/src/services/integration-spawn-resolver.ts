@@ -41,7 +41,6 @@ import {
   isRuntimeBoundIntegration,
   getLocalServerEnv,
   isUnauthenticatedIntegration,
-  connectionScopedToolNames,
   resolveEffectiveToolSelection,
   selectedApiCallConfigs,
 } from "@appstrate/core/integration";
@@ -111,12 +110,8 @@ interface ResolveIntegrationsInput {
   agentManifest: Record<string, unknown>;
   /** The kickoff snapshot (`runs.resolved_connections`), never re-picked here. */
   resolvedConnections?: ResolvedConnectionMap | null;
-  /**
-   * The integrations the kickoff serves without a credential (an optional connection with nothing
-   * in reach, the resolution's `connectionless`): no snapshot key, one spec with no connection.
-   * Absent: none.
-   */
-  connectionless?: readonly string[];
+  /** The integrations the kickoff serves without a credential: one spec, no connection. */
+  servedWithoutConnection?: readonly string[];
   /**
    * Per-call-graph memo for integration manifest fetches — threaded from the
    * run kickoff path (readiness → snapshot → here) so each integration's
@@ -283,7 +278,7 @@ export async function resolveIntegrationSpawns(
           actor,
           entry.tools,
           resolvedConnections?.[entry.id],
-          input.connectionless?.includes(entry.id) === true,
+          input.servedWithoutConnection?.includes(entry.id) === true,
           entry.auth_key,
           input.manifestCache,
           input.integrationVersions[entry.id],
@@ -329,7 +324,7 @@ async function resolveOne(
   actor: Actor,
   agentToolSelection: readonly string[] | "*" | undefined,
   boundConnections: readonly ResolvedConnection[] | undefined,
-  connectionless: boolean,
+  servedWithoutConnection: boolean,
   requiredAuthKey: string | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
@@ -603,10 +598,8 @@ async function resolveOne(
   const blockedSurface = blockedTools.length > 0 ? { blockedTools } : {};
   const fingerprintSurface =
     Object.keys(approvedToolFingerprints).length > 0 ? { approvedToolFingerprints } : {};
-  const toolSurface = (loginToolName: string | undefined, withheld: readonly string[] = []) => {
-    const hiddenTools = [
-      ...new Set([...(manifest.hidden_tools ?? []), ...uncheckable, ...withheld]),
-    ];
+  const toolSurface = (loginToolName: string | undefined) => {
+    const hiddenTools = [...new Set([...(manifest.hidden_tools ?? []), ...uncheckable])];
     if (wildcardSelection && !closedWildcard) {
       if (loginToolName && !hiddenTools.includes(loginToolName)) hiddenTools.push(loginToolName);
       return {
@@ -625,15 +618,13 @@ async function resolveOne(
   };
 
   // AFPS §7.2 — an unauthenticated integration binds no connection: one spec, nothing injected.
-  // So does one the kickoff serves without a credential (`connectionless`), its scope-gated tools
-  // withheld (`connectionScopedToolNames`): they take a connection.
-  if (isUnauthenticatedIntegration(manifest) || connectionless) {
-    if (perConnectionRemoteUrl) return drop("remote_url_unrenderable");
+  // So does one the kickoff serves without a credential.
+  if (isUnauthenticatedIntegration(manifest) || servedWithoutConnection) {
     return {
       specs: [
         {
           ...specBase(serverSpec),
-          ...toolSurface(undefined, connectionless ? [...connectionScopedToolNames(manifest)] : []),
+          ...toolSurface(undefined),
           spawnEnv: serverEnv,
         } satisfies IntegrationSpawnSpec,
       ],

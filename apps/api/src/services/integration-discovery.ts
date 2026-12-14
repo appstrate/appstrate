@@ -3,12 +3,9 @@
 /**
  * What a remote MCP server URL says about the integration it would back: its
  * transport, its auth (an unauthenticated MCP connect, in whichever protocol era
- * the server speaks, then RFC 9728 → RFC 8414; a server answering openly is still
- * asked for its RFC 9728 metadata at the well-known locations, as one listing its
- * tools anonymously may require a token for its calls: its auth is then optional,
- * `_meta["dev.appstrate/connection"].optional`) and its identity
- * (`server/discover` or `initialize`, when the server answers either without a
- * credential), as a manifest proposal the editor merges. Persists nothing.
+ * the server speaks, then RFC 9728 → RFC 8414) and its identity (`server/discover`
+ * or `initialize`, when the server answers either without a credential), as a
+ * manifest proposal the editor merges. Persists nothing.
  * `provenance` marks each proposed field `detected` (the server published it)
  * or `guessed` (inferred), keyed by JSON pointer into the manifest.
  */
@@ -113,9 +110,9 @@ export async function discoverRemoteIntegration(
     challenge === undefined
       ? discoverOpenServerAuth(url, fetchImpl, deadline)
       : // The metadata lookups swallow their faults: one cut by the deadline must not read as absent.
-        discoverAuth(url, challenge, fetchImpl).then((protectedAuth) => {
+        discoverAuth(url, challenge, fetchImpl).then((found) => {
           if (deadline.aborted) throw unreachable(url, deadline.reason);
-          return protectedAuth;
+          return found;
         }),
     // Best-effort: past the deadline it finds nothing.
     fetchServerIcon(url, server.identity, iconFetch),
@@ -169,11 +166,11 @@ const AUTHENTICATION_NOT_DETECTED = {
     "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and no OAuth protected-resource metadata (RFC 9728) for this URL was found or could be read. If its tool calls are refused for lack of a credential, declare the authentication its provider documents.",
 };
 
-/** An open server's auth comes from its metadata alone: connecting it is optional. */
+/** An open server's auth comes from its metadata alone: the proposal offers an optional connection. */
 const AUTHENTICATION_FROM_METADATA = {
   code: "authentication_from_metadata",
   message:
-    "The MCP handshake and the tool listing answered without a credential, so connecting is optional: tools that need no account work without one, and a call the server refuses asks to connect. The authentication comes from the server's OAuth protected-resource metadata (RFC 9728).",
+    "The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728). The proposal offers an optional connection: with none in reach, the server is called without a credential.",
 };
 
 /**
@@ -400,7 +397,7 @@ const notAnMcpServer = (url: string) =>
 interface DiscoveredAuth {
   key: string;
   auth: Record<string, unknown>;
-  /** The server serves MCP without a credential: connecting is optional, the auth not required. */
+  /** The server serves MCP without a credential: the proposal offers an optional connection. */
   connectionOptional?: true;
   provenance: Provenance;
   warnings: { code: string; message: string }[];
@@ -458,13 +455,9 @@ async function discoverAuth(
 }
 
 /**
- * An open server's RFC 9728 metadata, at the locations the MCP authorization spec has a client
- * fall back to without a challenge (the endpoint's GET, then the well-known URIs): a server listing
- * its tools anonymously can still require a token for its calls. Only a document identifying this
- * URL counts: one identifying the origin may describe another API of the host. Never the challenge
- * path's guesses. Absent, unreadable or cut short (its own bound, the deadline): `null`. Once a
- * document identifies the URL, the server has declared itself protected: its authorization server
- * unreadable is the protected path's 502, not an open server.
+ * An open server's RFC 9728 metadata (probing a server that sent no 401 is our choice), counted only
+ * when its `resource` is this URL; none found in time: `null`. Once one is found, its authorization
+ * server unread, in time or at all, is the 502.
  */
 async function discoverOpenServerAuth(
   url: string,
@@ -478,17 +471,7 @@ async function discoverOpenServerAuth(
     fetchImpl: boundFetch,
   });
   if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
-  const auth = await authFromMetadata(
-    new URL(url).origin,
-    metadata,
-    undefined,
-    boundFetch,
-    false,
-  ).catch((err: unknown) => {
-    if (bound.aborted) return null;
-    throw err;
-  });
-  if (!auth || bound.aborted) return null;
+  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch, false);
   return {
     ...auth,
     connectionOptional: true,
@@ -497,9 +480,7 @@ async function discoverOpenServerAuth(
 }
 
 /**
- * The oauth2 auth RFC 9728 metadata describes, on its first authorization server (RFC 8414).
- * Its scopes are the challenge's, else the metadata's `scopes_supported`. `required`: whether the
- * server serves nothing without a credential (`_meta["dev.appstrate/auth"].required`).
+ * The oauth2 auth RFC 9728 metadata describes; `required`: the server serves nothing without one.
  */
 async function authFromMetadata(
   origin: string,

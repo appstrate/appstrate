@@ -937,6 +937,88 @@ describe("POST /api/runs/remote — kind: registry", () => {
     });
   });
 
+  describe("an integration whose connection is optional, nothing in reach", () => {
+    const INTEG = "@acme/browse";
+
+    it("records and warns it not_connected, its connect target kept: the runner serves nothing so", async () => {
+      const manifest = {
+        type: "integration",
+        schema_version: "0.3",
+        name: INTEG,
+        version: "1.0.0",
+        display_name: "Browse",
+        source: {
+          kind: "remote",
+          remote: { url: "https://mcp.example.com/browse/mcp", transport: "streamable-http" },
+        },
+        auths: {
+          oauth: {
+            type: "oauth2",
+            authorization_endpoint: "https://idp.example.com/authorize",
+            token_endpoint: "https://idp.example.com/token",
+            authorized_uris: ["https://mcp.example.com/**"],
+            delivery: {
+              http: {
+                in: "header",
+                name: "Authorization",
+                prefix: "Bearer ",
+                value: "{$credential.access_token}",
+              },
+            },
+          },
+        },
+        tools_policy: { read: {} },
+        _meta: { "dev.appstrate/connection": { optional: true } },
+      };
+      await seedPackage({
+        id: INTEG,
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        type: "integration",
+        source: "local",
+        draftManifest: manifest,
+      });
+      await seedPublishedVersion(INTEG, "1.0.0", { manifest });
+      await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, INTEG);
+      await seedRegistryAgent(
+        ctx,
+        {
+          ...publishedManifest("1.2.3"),
+          dependencies: { skills: {}, integrations: { [INTEG]: "^1.0.0" } },
+          integrations_configuration: { [INTEG]: { tools: ["read"] } },
+        } as unknown as Record<string, unknown>,
+        "1.2.3",
+      );
+
+      const res = await post({
+        source: {
+          kind: "registry",
+          packageId: "@acme/briefing",
+          stage: "published",
+          spec: "1.2.3",
+        },
+        spaceId: ctx.defaultSpaceId,
+        input: {},
+      });
+
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as {
+        id: string;
+        warnings: { field: string; code: string; auth_key?: string }[];
+      };
+      expect(body.warnings).toEqual([
+        expect.objectContaining({
+          field: `integrations.${INTEG}`,
+          code: "not_connected",
+          auth_key: "oauth",
+        }),
+      ]);
+      expect(await unboundOnRun(body.id)).toEqual([
+        { integration_package_id: INTEG, code: "not_connected", source: null },
+      ]);
+    });
+  });
+
   it("rejects `stage: draft` combined with a spec (400)", async () => {
     await seedPublishedAgent(ctx, "1.0.0");
     const res = await post({

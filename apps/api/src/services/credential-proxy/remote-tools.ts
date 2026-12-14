@@ -21,7 +21,6 @@ import { createCache } from "@appstrate/core/cache";
 import { getErrorMessage } from "@appstrate/core/errors";
 import {
   allowsUndeclaredTools,
-  connectionScopedToolNames,
   isUnauthenticatedIntegration,
   resolveIntegrationToolCatalog,
   type IntegrationManifest,
@@ -57,7 +56,6 @@ import { recordToolSnapshot } from "../integration-tool-snapshots.ts";
 import { ProxyCallError } from "./core.ts";
 import { assertActiveOutsideRun, noConnectionMessage } from "./integration-resolver.ts";
 import {
-  connectionRequired,
   directMcpOperation,
   isCredentialRejection,
   listToolPages,
@@ -110,7 +108,7 @@ interface ReadCatalog {
 
 /**
  * Holds no credential and decides no access: read only with a connection the selection chose, or
- * without one (an unauthenticated integration, or an optional connection with nothing in reach),
+ * without one (an unauthenticated integration, or an optional connection served without one),
  * a catalog then the same for every caller.
  */
 const catalogCache = createCache<ReadCatalog>({
@@ -185,7 +183,7 @@ export async function loadStreamableRemote(
  * The caller's connection, selected as `proxyCall` selects it (for `tool` when given), and the
  * server URL rendered from its variables (AFPS §7.12). An unauthenticated integration binds no
  * connection (`null`): one named is refused before any exchange. Nor does an optional connection
- * with nothing in reach (the resolver's rule): the exchange then goes out without a credential.
+ * served without one (the resolver's rule).
  */
 export async function resolveRemoteConnection(
   input: Pick<RemoteToolsInput, "scope" | "actor" | "reach" | "integrationId" | "connectOffers"> & {
@@ -209,7 +207,7 @@ export async function resolveRemoteConnection(
   if (unauthenticated && input.connectionId)
     throw connectionIdRefusedWithoutAuth(input.integrationId);
   const connection = selection?.row ?? null;
-  if (selection && !connection && !selection.connectionless) {
+  if (selection && !connection && !selection.servedWithoutConnection) {
     throw proxyProblem(
       "credential_not_found",
       noConnectionMessage({
@@ -227,24 +225,30 @@ export async function resolveRemoteConnection(
       status: 422,
       code: "remote_url_unrenderable",
       title: "Server URL Does Not Render",
-      detail: connection
-        ? `Integration '${input.integrationId}' builds its server URL from the connection's variables, and they do not render it; reconnect with valid values.`
-        : `Integration '${input.integrationId}' builds its server URL from a connection's variables, and no connection is in reach to render it; connect an account on this integration.`,
+      detail: `Integration '${input.integrationId}' builds its server URL from the connection's variables, and they do not render it; reconnect with valid values.`,
     });
   }
-  return { connectionId: connection?.id ?? null, url: remote.url, access: remoteAccess(selection) };
+  return {
+    connectionId: connection?.id ?? null,
+    url: remote.url,
+    access: remoteAccess(selection, manifest),
+  };
 }
 
-function remoteAccess(selection: ConnectionSelection | null): RemoteAccess {
+function remoteAccess(
+  selection: ConnectionSelection | null,
+  manifest: IntegrationManifest,
+): RemoteAccess {
   if (!selection) return { kind: "unauthenticated" };
-  if (selection.row) return { kind: "connection" };
-  return { kind: "connectionless", connect: selection.notConnected! };
+  if (selection.servedWithoutConnection) {
+    const connect = selection.notConnected;
+    const auth = connect.auth_key ? manifest.auths?.[connect.auth_key] : undefined;
+    return { kind: "served_without_connection", connect, auth };
+  }
+  return { kind: "connection" };
 }
 
-/**
- * The connection a call goes through (`null`: none, `access` saying why) and the server URL.
- * `access` is what a refusal of the server asks for.
- */
+/** The connection a call goes through (`null`: none, `access` saying why) and the server URL. */
 type ResolvedRemote = { connectionId: string | null; url: string; access: RemoteAccess };
 
 /** A `connection_id` named for an unauthenticated integration, which binds none. */
@@ -256,30 +260,11 @@ export function connectionIdRefusedWithoutAuth(integrationId: string): ApiError 
   );
 }
 
-/**
- * The refusal of `tool` before anything is sent when the server is reached without a connection in
- * reach and the tool takes one ({@link connectionScopedToolNames}): `409 tool_requires_connection`
- * with the connect target, and its `connect_url` under the caller's opt-in. `null` otherwise. The
- * call reads it, and so does a listing by name, which omits such a tool: both doors answer alike.
- */
-export async function toolRequiresConnection(
-  input: Pick<RemoteToolsInput, "scope" | "actor" | "connectOffers" | "integrationId">,
-  manifest: IntegrationManifest,
-  access: RemoteAccess,
-  tool: string,
-): Promise<ApiError | null> {
-  if (access.kind !== "connectionless" || !connectionScopedToolNames(manifest).has(tool)) {
-    return null;
-  }
-  const refusal = connectionRequired(input.integrationId, access.connect, { tool });
-  const offered = await withConnectOffers(refusal, input);
-  return offered instanceof ApiError ? offered : refusal;
-}
-
-async function withConnectOffers(
-  err: unknown,
+/** `err` with a connect offer on each item a connect clears, under the caller's opt-in. */
+export async function withConnectOffers<E>(
+  err: E,
   input: Pick<RemoteToolsInput, "scope" | "actor" | "connectOffers">,
-): Promise<unknown> {
+): Promise<E | ApiError> {
   const policy = input.connectOffers;
   if (!policy || !(err instanceof ApiError) || !err.fieldErrors?.length) return err;
   const errors = await attachConnectOffers({
@@ -443,8 +428,6 @@ export interface RemoteToolCatalog {
   truncatedAt: number | null;
   /** How many listed tools are `pending` ({@link resolveEffectiveToolCatalog}); 0 when unlisted. */
   pendingApproval: number;
-  /** What the exchange carried: without a connection in reach, the scope-gated tools are withheld. */
-  access: RemoteAccess;
 }
 
 /**
@@ -558,10 +541,6 @@ export async function listRemoteTools(
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
     policy,
   );
-  // Without a credential, the tools taking a connection are withheld, as from a run's spawn.
-  if (access.kind === "connectionless") {
-    for (const name of connectionScopedToolNames(manifest)) offered.delete(name);
-  }
   if (described === undefined) {
     return {
       tools: [...offered].map((name) => ({ name, input_schema: { type: "object" } })),
@@ -570,7 +549,6 @@ export async function listRemoteTools(
       ...(listingFailure ? { listingFailure } : {}),
       truncatedAt: null,
       pendingApproval: 0,
-      access,
     };
   }
   const judged = resolveEffectiveToolCatalog({
@@ -602,7 +580,6 @@ export async function listRemoteTools(
     listed: true,
     truncatedAt: described.truncated ? described.tools.length : null,
     pendingApproval: judged.filter((entry) => entry.status === "pending").length,
-    access,
   };
 }
 
@@ -656,8 +633,6 @@ export async function callRemoteTool(
   }
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
   const { connectionId, url, access } = resolved;
-  const withheld = await toolRequiresConnection(input, manifest, access, input.name);
-  if (withheld) throw withheld;
   if (pinned) {
     // The listing offers it only at a definition the space approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });

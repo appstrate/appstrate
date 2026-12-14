@@ -36,6 +36,7 @@ import { seedShares } from "../../helpers/connection-shares.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import { setBlockUserConnections } from "../../../src/services/integration-pins-service.ts";
 import { RUN_CONNECT_OFFERS_HEADER } from "@appstrate/core/run-and-wait-client";
+import type { SidecarLaunchSpec } from "@appstrate/core/sidecar-types";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import {
@@ -828,42 +829,38 @@ describe("launch override — the bound set names the launch it came from", () =
       await expectServedWithoutConnection(await launchBrowse());
     });
 
-    it("a selection of scope-gated tools only is not served without a connection", async () => {
-      const configure = (required: boolean) =>
-        db
-          .update(packages)
-          .set({
-            draftManifest: {
-              ...agentManifest(BROWSE_AGENT, BROWSE),
-              integrations_configuration: { [BROWSE]: { tools: ["operate"], required } },
-            },
-          })
-          .where(eq(packages.id, BROWSE_AGENT));
+    it("serves a required integration selecting a scope-gated tool alike: the server decides", async () => {
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...agentManifest(BROWSE_AGENT, BROWSE),
+            integrations_configuration: { [BROWSE]: { tools: ["operate"], required: true } },
+          },
+        })
+        .where(eq(packages.id, BROWSE_AGENT));
+      await expectServedWithoutConnection(await launchBrowse());
+    });
 
-      // Not required: the run starts without it, warned as for any integration nobody connected.
-      await configure(false);
-      const res = await launchBrowse();
-      expect(res.status).toBe(201);
-      const body = (await res.json()) as { id: string; warnings: LaunchWarning[] };
-      expect(body.warnings).toEqual([
-        expect.objectContaining({
-          field: `integrations.${BROWSE}`,
-          code: "not_connected",
-          auth_key: "oauth",
-          connect_url: expect.stringContaining("/api/integrations/connect/start"),
-        }),
+    it("hands the run its spec with no connection", async () => {
+      const sidecars: SidecarLaunchSpec[] = [];
+      const fake = createFakeOrchestrator();
+      _setOrchestratorForTesting({
+        ...fake,
+        createSidecar: (runId, boundary, spec) => {
+          sidecars.push(spec);
+          return fake.createSidecar(runId, boundary, spec);
+        },
+      });
+      try {
+        await expectServedWithoutConnection(await launchBrowse());
+      } finally {
+        _setOrchestratorForTesting(createFakeOrchestrator());
+      }
+      expect(sidecars.map((spec) => spec.integrations)).toEqual([
+        [expect.objectContaining({ integrationId: BROWSE, toolAllowlist: ["read"] })],
       ]);
-      const [row] = await db.select().from(runs).where(eq(runs.id, body.id));
-      expect(row!.resolvedConnections).toEqual({ [BROWSE]: [] });
-      await waitForRunPipelineSettled();
-
-      // Required: refused.
-      await configure(true);
-      const refused = await launchBrowse();
-      expect(refused.status).toBe(409);
-      const problem = (await refused.json()) as { code: string; errors: { code: string }[] };
-      expect(problem.code).toBe("missing_integration_connection");
-      expect(problem.errors.map((e) => e.code)).toEqual(["not_connected"]);
+      expect(sidecars[0]!.integrations![0]!.connection).toBeUndefined();
     });
 
     it("an empty override binds none and serves nothing without a connection", async () => {

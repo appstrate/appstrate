@@ -330,7 +330,6 @@
   "apiError.tool_definition_not_approved": "This tool's definition is not an approved one: review it in the integration's settings.",
   "apiError.upstream_authentication_required": "The integration's MCP server asks for a credential, but the integration declares no authentication: add the authentication its provider documents in the integration's settings.",
   "apiError.upstream_connection_required": "The integration's MCP server asks for a credential, and no connection of the integration is in reach: connect an account on this integration to use this tool.",
-  "apiError.tool_requires_connection": "The tool requires OAuth scopes, which a call without a connection cannot carry: nothing was sent. Connect an account on this integration to use it.",
   "apiError.upstream_credential_rejected": "The integration's MCP server refused the connection's credential: reconnect the integration, or check that its account has the permission the tool needs.",
   "apiError.tool_catalog_unavailable": "The integration's MCP server tool catalog could not be read in time; nothing was sent. Retry.",
   "apiError.upstream_invalid_params": "The integration's MCP server refused the tool call's arguments or tool name.",

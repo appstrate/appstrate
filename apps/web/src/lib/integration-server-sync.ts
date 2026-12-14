@@ -3,6 +3,7 @@
 // The editor's server reads: the identity a server proposes merged into the draft, and the
 // connection choice a refusal offers, shared with the tool snapshot's refresh.
 
+import { isConnectionOptional } from "@appstrate/core/integration";
 import { ApiError } from "../api/errors";
 import type { components, paths } from "../api/schema";
 import { fileTextOperation } from "./package-file-drafts";
@@ -65,11 +66,16 @@ export type ServerReadBlock = "sse" | "no_permission" | "no_connection";
 
 export type ServerReadAvailability = "available" | ServerReadBlock | null;
 
+/** {@link isConnectionOptional} of a manifest the wire types loosely. */
+export function manifestConnectionOptional(manifest: unknown): boolean {
+  return isConnectionOptional(manifest as Parameters<typeof isConnectionOptional>[0]);
+}
+
 /**
  * Whether a draft's server can be read: `null` when there is nothing to read (not a remote
  * source), `"available"`, or the reason it cannot yet. A templated URL is not a reason: the
- * server renders it with the chosen connection's variables. An optional connection
- * (`_meta["dev.appstrate/connection"]`) is read without one, through the proxy all the same.
+ * server renders it with the chosen connection's variables. An optional connection is read
+ * without one, through the proxy all the same.
  */
 export function serverReadAvailability(
   source: { kind: string; transport?: string } | null | undefined,

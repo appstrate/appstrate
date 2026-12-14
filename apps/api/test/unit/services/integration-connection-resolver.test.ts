@@ -1012,7 +1012,7 @@ describe("resolveConnections — empty requirements / inert integrations", () =>
       accessibleConnections: [],
       pins: [],
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], servedWithoutConnection: [] });
   });
 
   it("does not skip a REQUIRED inert integration: it must still bind a connection", () => {
@@ -1797,7 +1797,7 @@ describe("resolveConnections — an integration whose connection is optional", (
           requiredScopes: [],
         }),
       ]);
-      expect(result.connectionless).toEqual([
+      expect(result.servedWithoutConnection).toEqual([
         expect.objectContaining({ integrationId: INTEG, code: "not_connected", authKey: "oauth" }),
       ]);
     }
@@ -1806,13 +1806,13 @@ describe("resolveConnections — an integration whose connection is optional", (
   it("binds a connection in reach as any integration does", () => {
     const c = conn({});
     const result = resolve(selecting(optionalManifest()), { accessibleConnections: [c] });
-    expect(result.connectionless).toEqual([]);
+    expect(result.servedWithoutConnection).toEqual([]);
     expect(result.resolved[INTEG]).toMatchObject([{ connectionId: c.id, source: "fallback_auto" }]);
   });
 
   it("never falls back on any other outcome", () => {
     const outcome = (result: ReturnType<typeof resolveConnections>) => {
-      expect(result.connectionless).toEqual([]);
+      expect(result.servedWithoutConnection).toEqual([]);
       return [...result.errors, ...result.warnings].map((item) => item.code);
     };
     const required = selecting(optionalManifest(), ["read"], true);
@@ -1851,68 +1851,55 @@ describe("resolveConnections — an integration whose connection is optional", (
       resolve(selecting(optionalManifest(false), ["read"], true)).errors.map((e) => e.code),
     ).toEqual(["not_connected"]);
     const local = { ...optionalManifest(), source: oauth2Manifest().source } as IntegrationManifest;
-    expect(resolve(selecting(local, ["read"], true)).connectionless).toEqual([]);
+    expect(resolve(selecting(local, ["read"], true)).servedWithoutConnection).toEqual([]);
+    // A stored manifest breaking the write rule (an auth marked required) is not optional.
+    const base = optionalManifest() as unknown as { auths: { oauth: object } };
+    const requiredAuth = {
+      ...base,
+      auths: {
+        oauth: { ...base.auths.oauth, _meta: { "dev.appstrate/auth": { required: true } } },
+      },
+    } as unknown as IntegrationManifest;
+    expect(resolve(selecting(requiredAuth, ["read"], true)).servedWithoutConnection).toEqual([]);
   });
-  it("is not served when the selection reaches no tool a call without a credential can run", () => {
-    type Outcome = { connectionless: string[]; errors: string[]; warnings: string[] };
-    const outcome = (requirement: IntegrationRequirement): Outcome => {
-      const result = resolve(requirement);
-      return {
-        connectionless: result.connectionless.map((e) => e.integrationId),
-        errors: result.errors.map((e) => e.code),
-        warnings: result.warnings.map((w) => w.code),
-      };
-    };
-    const servedWithout = {
-      connectionless: [INTEG],
-      errors: [],
-      warnings: ["integration_served_without_connection"],
-    };
-    const notConnected = (required: boolean): Outcome =>
-      required
-        ? { connectionless: [], errors: ["not_connected"], warnings: [] }
-        : { connectionless: [], errors: [], warnings: ["not_connected"] };
-    for (const required of [true, false]) {
-      // Every selected tool requires a scope: connecting is the only way to use it.
-      expect(outcome(selecting(optionalManifest(), ["operate"], required))).toEqual(
-        notConnected(required),
-      );
-      // Nothing selected (no `tools`, no `default_tools`), or `[]`: nothing to call.
-      expect(outcome(selecting(optionalManifest(), null, required))).toEqual(
-        notConnected(required),
-      );
-      expect(outcome(selecting(optionalManifest(), [], required))).toEqual(notConnected(required));
+
+  it("is served whatever the selection: which tool needs an account is the server's to say", () => {
+    const served = (requirement: IntegrationRequirement) =>
+      resolve(requirement).servedWithoutConnection.map((e) => e.integrationId);
+    for (const tools of [["operate"], "*", [], null] as const) {
+      expect(served(selecting(optionalManifest(), tools, true))).toEqual([INTEG]);
     }
-    // One tool requiring no scope among them is enough; the others are withheld by the doors.
-    expect(outcome(selecting(optionalManifest(), ["read", "operate"], true))).toEqual(
-      servedWithout,
-    );
-    // A hidden tool is no tool to call.
-    expect(
-      outcome(
-        selecting(optionalManifest(true, { hidden_tools: ["read"] }), ["read", "operate"], true),
-      ),
-    ).toEqual(notConnected(true));
-  });
-
-  it("serves the wildcard on any catalog: approved tools are not in the manifest", () => {
-    const served = (manifest: IntegrationManifest) =>
-      resolve(selecting(manifest, "*", true)).connectionless.length === 1;
-    const gatedOnly = { tools_policy: { operate: { required_scopes: { oauth: ["x"] } } } };
-    expect(served(optionalManifest())).toBe(true);
-    expect(served(optionalManifest(true, gatedOnly))).toBe(true);
-    expect(served(optionalManifest(true, { ...gatedOnly, allow_undeclared_tools: true }))).toBe(
-      true,
-    );
-    // A closed catalog declaring nothing (a wizard-made integration): the tools a space approves run.
-    expect(served(optionalManifest(true, { tools_policy: undefined }))).toBe(true);
-  });
-
-  it("serves a credential-proxy call on the whole catalog, its scope-gated tool refused per call", () => {
     for (const tool of [undefined, "read", "operate"]) {
-      const result = resolve(proxyRequirement(INTEG, optionalManifest(), tool));
-      expect(result.connectionless.map((e) => e.integrationId)).toEqual([INTEG]);
+      expect(served(proxyRequirement(INTEG, optionalManifest(), tool))).toEqual([INTEG]);
     }
+  });
+
+  it("is not served when every selected tool is an api_call/api_upload: they inject a connection", () => {
+    const manifest = optionalManifest(true, {
+      _meta: {
+        "dev.appstrate/connection": { optional: true },
+        "dev.appstrate/api": { auths: { oauth: { upload_protocols: ["multipart"] } } },
+      },
+    });
+    const selectingTools = (tools: string[], required: boolean) => ({
+      ...selecting(manifest, tools, required),
+      agentTools: tools,
+    });
+    const required = resolve(selectingTools(["api_call"], true));
+    expect(required.servedWithoutConnection).toEqual([]);
+    expect(required.errors.map((e) => e.code)).toEqual(["not_connected"]);
+    const optional = resolve(selectingTools(["api_call", "api_upload"], false));
+    expect(optional.servedWithoutConnection).toEqual([]);
+    expect(optional.warnings.map((w) => w.code)).toEqual(["not_connected"]);
+    expect(resolve(proxyRequirement(INTEG, manifest, "api_call")).servedWithoutConnection).toEqual(
+      [],
+    );
+    // A mixed selection still reaches the server's own tools without a credential.
+    expect(
+      resolve(selectingTools(["read", "api_call"], true)).servedWithoutConnection.map(
+        (e) => e.integrationId,
+      ),
+    ).toEqual([INTEG]);
   });
 });
 
@@ -3096,7 +3083,7 @@ describe("resolveConnections — a layer absent, set to `[]`, or naming a set", 
       accessibleConnections: [],
       pins: [pin([])],
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], servedWithoutConnection: [] });
   });
 });
 
@@ -3533,7 +3520,7 @@ describe("resolveConnections — integration switched off in the space", () => {
       pins: [],
       ...inactive,
     });
-    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], connectionless: [] });
+    expect(result).toEqual({ resolved: {}, errors: [], warnings: [], servedWithoutConnection: [] });
   });
 
   it("a required integration with nothing selected is still judged: `integration_not_active`", () => {
@@ -3626,7 +3613,12 @@ describe("resolveConnections — unauthenticated integration (AFPS §7.2)", () =
         accessibleConnections: [],
         pins: [],
       });
-      expect(result).toEqual({ resolved: {}, warnings: [], errors: [], connectionless: [] });
+      expect(result).toEqual({
+        resolved: {},
+        warnings: [],
+        errors: [],
+        servedWithoutConnection: [],
+      });
     });
   }
 

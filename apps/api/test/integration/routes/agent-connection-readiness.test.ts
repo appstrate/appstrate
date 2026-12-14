@@ -100,6 +100,7 @@ function buildIntegrationManifest(id: string, required: boolean) {
 interface ReadinessResolution {
   source: string | null;
   error_code: string | null;
+  warning?: { code: string } | null;
   additional_connections_allowed: boolean;
   resolved_connection_ids: string[];
   candidates: Array<{
@@ -1142,7 +1143,11 @@ describe("connection-readiness — an integration whose connection is optional",
         agentManifest: await agentManifest(),
         resolvedConnections: resolved,
         ...(carry
-          ? { connectionless: resolution.connectionless.map((item) => item.integrationId) }
+          ? {
+              servedWithoutConnection: resolution.servedWithoutConnection.map(
+                (item) => item.integrationId,
+              ),
+            }
           : {}),
       })),
     };
@@ -1177,23 +1182,27 @@ describe("connection-readiness — an integration whose connection is optional",
       run_blocking: false,
       inert: false,
       connection_required: true,
-      resolution: { source: "connectionless", error_code: null, resolved_connection_ids: [] },
+      resolution: {
+        source: null,
+        error_code: null,
+        warning: { code: "integration_served_without_connection" },
+        resolved_connection_ids: [],
+      },
     });
     // The launch clears the connection gate and dies at the next one (no model is seeded).
     expect(await launch()).toEqual({ status: 400, code: "model_not_configured" });
 
-    // The run's spec carries no connection: the sidecar opens the server injecting nothing. The
-    // tool requiring a scope is withheld: it takes a connection.
+    // The run's spec carries no connection: the sidecar opens the server injecting nothing, every
+    // selected tool offered (the server refuses a call it wants an account for).
     const { resolution, specs, dropped } = await spawn();
-    expect(resolution.connectionless.map((e) => e.integrationId)).toEqual([OPTIONAL]);
+    expect(resolution.servedWithoutConnection.map((e) => e.integrationId)).toEqual([OPTIONAL]);
     expect(dropped).toEqual([]);
     expect(specs).toHaveLength(1);
     expect(specs[0]).toMatchObject({ integrationId: OPTIONAL, sourceKind: "remote" });
     expect(specs[0]!.manifest.server).toMatchObject({ url: "https://mcp.example.com/browse/mcp" });
     expect(specs[0]!.connection).toBeUndefined();
-    expect(specs[0]!.hiddenTools).toContain("operate");
-    expect(specs[0]!.hiddenTools).not.toContain("read");
-    // The launch warns the run is served without a connection, readiness names it as its source.
+    expect(specs[0]!.toolAllowlist).toEqual(["read", "operate"]);
+    expect(specs[0]!.hiddenTools ?? []).toEqual([]);
     expect(resolution.warnings).toEqual([
       expect.objectContaining({
         integrationId: OPTIONAL,
@@ -1201,7 +1210,6 @@ describe("connection-readiness — an integration whose connection is optional",
         authKey: "oauth",
       }),
     ]);
-    expect(body.integrations[0]!.resolution.source).toBe("connectionless");
   });
 
   it("asks a choice between two of the actor's own connections, as for any integration", async () => {
@@ -1221,45 +1229,22 @@ describe("connection-readiness — an integration whose connection is optional",
     expect(await launch()).toEqual({ status: 409, code: "missing_integration_connection" });
   });
 
-  it("asks a connection when every selected tool requires a scope: blocking when required", async () => {
-    await configure({ tools: ["operate"], required: true });
-    const body = await readiness();
-    expect(body.blocks_run).toBe(true);
-    expect(body.errors.map((e) => e.code)).toEqual(["not_connected"]);
-    expect(body.integrations[0]).toMatchObject({
-      connection_required: true,
-      run_blocking: true,
-      resolution: { source: null, error_code: "not_connected" },
-    });
-    expect(await launch()).toEqual({ status: 409, code: "missing_integration_connection" });
-    expect((await spawn()).resolution.connectionless).toEqual([]);
-
-    // Not required: the run starts without it, warned `not_connected`, never with zero tools.
-    await configure({ tools: ["operate"] });
-    const optional = await readiness();
-    expect(optional.blocks_run).toBe(false);
-    expect(optional.integrations[0]).toMatchObject({
-      run_blocking: false,
-      resolution: { source: null, error_code: null, warning: { code: "not_connected" } },
-    });
-    const { resolution, specs, dropped } = await spawn();
-    expect(resolution.connectionless).toEqual([]);
-    expect(resolution.warnings.map((w) => w.code)).toEqual(["not_connected"]);
-    expect(specs).toEqual([]);
-    expect(dropped).toEqual([{ integrationId: OPTIONAL, reason: "unbound" }]);
+  it("serves it whatever the selection, a scope-gated tool or the wildcard", async () => {
+    for (const tools of [["operate"], "*"]) {
+      await configure({ tools, required: true });
+      const body = await readiness();
+      expect(body.blocks_run).toBe(false);
+      expect(body.integrations[0]!.resolution.warning?.code).toBe(
+        "integration_served_without_connection",
+      );
+      const { specs } = await spawn();
+      expect(specs).toHaveLength(1);
+      expect(specs[0]!.connection).toBeUndefined();
+      expect(specs[0]!.hiddenTools ?? []).toEqual([]);
+    }
   });
 
-  it("withholds the scope-gated tools under the wildcard selection too", async () => {
-    await configure({ tools: "*" });
-    const { specs } = await spawn();
-    expect(specs).toHaveLength(1);
-    // The wildcard over a `tools_policy` is its catalog, the scope-gated tool hidden from it.
-    expect(specs[0]!.toolAllowlist).toEqual(["read", "operate"]);
-    expect(specs[0]!.hiddenTools).toEqual(["operate"]);
-    expect(specs[0]!.connection).toBeUndefined();
-  });
-
-  it("is a broken snapshot when the kickoff names it neither bound nor connectionless", async () => {
+  it("is a broken snapshot when the kickoff names it neither bound nor served without one", async () => {
     const { specs, dropped } = await spawn({ carry: false });
     expect(specs).toEqual([]);
     expect(dropped).toEqual([
@@ -1283,7 +1268,7 @@ describe("connection-readiness — an integration whose connection is optional",
     expect(body.errors.map((e) => e.code)).toEqual(["not_connected"]);
     expect((await launch()).status).toBe(409);
     const { resolution } = await spawn();
-    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.servedWithoutConnection).toEqual([]);
 
     await configure({ tools: ["read"], auth_key: "oauth" });
     const optional = await readiness();
@@ -1321,7 +1306,7 @@ describe("connection-readiness — an integration whose connection is optional",
       })
       .where(eq(packages.id, AGENT));
     const { resolution, specs, dropped } = await spawn();
-    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.servedWithoutConnection).toEqual([]);
     expect(resolution.warnings.map((w) => w.code)).toEqual(["integration_unbound"]);
     expect(specs).toEqual([]);
     expect(dropped).toEqual([{ integrationId: OPTIONAL, reason: "unbound" }]);
@@ -1330,7 +1315,7 @@ describe("connection-readiness — an integration whose connection is optional",
   it("binds a connection in reach: the spec carries it", async () => {
     const id = await seedOwnConnection("acct-1");
     const { resolution, specs } = await spawn();
-    expect(resolution.connectionless).toEqual([]);
+    expect(resolution.servedWithoutConnection).toEqual([]);
     expect(resolution.resolved[OPTIONAL]!.map((c) => c.connectionId)).toEqual([id]);
     expect(specs[0]!.connection).toBeDefined();
   });

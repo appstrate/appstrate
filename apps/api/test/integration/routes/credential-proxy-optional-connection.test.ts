@@ -37,6 +37,12 @@ const OFFERS = { "X-Appstrate-Connect-Offers": "1" };
 let open: FakeMcpServer;
 /** Accepts {@link TOKEN}, answers 401 to anything else: no call without a credential passes. */
 let gated: FakeMcpServer;
+/** As {@link gated}, refusing with a 403 `insufficient_scope` that names the scope it asks for. */
+let scoped: FakeMcpServer;
+/** As {@link gated}, refusing with a bare 403: a refusal, not a request for a credential. */
+let forbidden: FakeMcpServer;
+/** As {@link scoped}, asking a catalogued scope and one outside the auth's `scope_catalog`. */
+let uncatalogued: FakeMcpServer;
 let restoreEgress: () => void;
 
 beforeAll(() => {
@@ -47,11 +53,27 @@ beforeAll(() => {
   ];
   open = startFakeMcpServer({ tools });
   gated = startFakeMcpServer({ tools, bearer: TOKEN });
+  scoped = startFakeMcpServer({
+    tools,
+    bearer: TOKEN,
+    rejectStatus: 403,
+    challenge: 'Bearer error="insufficient_scope", scope="browsers:operate"',
+  });
+  forbidden = startFakeMcpServer({ tools, bearer: TOKEN, rejectStatus: 403 });
+  uncatalogued = startFakeMcpServer({
+    tools,
+    bearer: TOKEN,
+    rejectStatus: 403,
+    challenge: 'Bearer error="insufficient_scope", scope="admin:all"',
+  });
 });
 
 afterAll(() => {
   open.stop();
   gated.stop();
+  scoped.stop();
+  forbidden.stop();
+  uncatalogued.stop();
   restoreEgress();
 });
 
@@ -153,7 +175,11 @@ describe("an integration whose connection is optional, outside a run", () => {
     return ((await res.json()) as { proxy_connection: { status: string } }).proxy_connection;
   };
 
-  const exchanges = () => open.requests.length + gated.requests.length;
+  const exchanges = () =>
+    [open, gated, scoped, forbidden, uncatalogued].reduce(
+      (sum, server) => sum + server.requests.length,
+      0,
+    );
 
   afterEach(drainJournal);
 
@@ -164,8 +190,7 @@ describe("an integration whose connection is optional, outside a run", () => {
     forgetProtocolEras();
     ctx = await createTestContext({ orgSlug: "acme" });
     apiKey = await seedKey();
-    open.requests.length = 0;
-    gated.requests.length = 0;
+    for (const server of [open, gated, scoped, forbidden, uncatalogued]) server.requests.length = 0;
   });
 
   describe("with nothing in reach", () => {
@@ -175,10 +200,10 @@ describe("an integration whose connection is optional, outside a run", () => {
 
       const { status, body } = await list({ integration_package_id: ID });
       expect(status).toBe(200);
-      // `operate` requires a scope, which a call without a connection cannot carry: the listing
-      // omits it, as a run's spec withholds it.
+      // Every tool is listed, the scope-gated one included: the server says which needs an account.
       expect(body.tools.map((tool) => [tool.remote_name, tool.connection_ids])).toEqual([
         ["read", []],
+        ["operate", []],
       ]);
       expect(body.not_ready).toEqual([]);
       expect(body.unlisted).toEqual([]);
@@ -233,21 +258,64 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect(listed.body.not_ready).toEqual([]);
     });
 
-    it("refuses a tool requiring scopes before any exchange, with the connect", async () => {
+    it("calls a tool requiring scopes without a credential too: the server decides", async () => {
       await seedProxyIntegration(ctx, browse(open));
+      const called = await call("operate");
+      expect(called.status).toBe(200);
+      expect(open.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+    });
+
+    it("answers a 403 insufficient_scope as upstream_connection_required, its scope the offer's", async () => {
+      await seedProxyIntegration(ctx, browse(scoped));
       const connectKey = await seedKey(["credential-proxy:call-own", "integrations:connect"]);
       const called = await call("operate", connectKey, OFFERS);
-      expect(called.status).toBe(409);
-      const [item] = called.body.errors!;
-      expect(called.body.code).toBe("tool_requires_connection");
-      expect(called.body.upstream_status).toBeUndefined();
-      expect(item).toMatchObject({
-        code: "not_connected",
-        auth_key: "oauth",
+      expect([called.status, called.body.code, called.body.upstream_status]).toEqual([
+        502,
+        "upstream_connection_required",
+        403,
+      ]);
+      expect(called.body.errors).toEqual([
+        expect.objectContaining({
+          code: "not_connected",
+          auth_key: "oauth",
+          required_scopes: ["browsers:operate"],
+          connect_url: expect.stringContaining("/api/integrations/connect/start"),
+        }),
+      ]);
+    });
+
+    it("adds only the challenge's catalogued scopes to the item's own, keeping the connect", async () => {
+      const offered = async (server: FakeMcpServer, tool: string) => {
+        await truncateAll();
+        clearAllCachesLocally();
+        ctx = await createTestContext({ orgSlug: "acme" });
+        const key = await seedKey(["credential-proxy:call-own", "integrations:connect"]);
+        await seedProxyIntegration(ctx, browse(server));
+        const called = await call(tool, key, OFFERS);
+        expect(called.body.code).toBe("upstream_connection_required");
+        return called.body.errors![0]!;
+      };
+      // `read` requires no scope: the challenge's catalogued scope is added.
+      expect(await offered(scoped, "read")).toMatchObject({
         required_scopes: ["browsers:operate"],
+        connect_url: expect.stringContaining("/api/integrations/connect/start"),
       });
-      expect(String(item!.connect_url)).toStartWith("http");
-      expect(exchanges()).toBe(0);
+      // `operate` keeps its own; the challenge's uncatalogued scope is not asked, the link kept.
+      expect(await offered(uncatalogued, "operate")).toMatchObject({
+        required_scopes: ["browsers:operate"],
+        connect_url: expect.stringContaining("/api/integrations/connect/start"),
+      });
+      expect(await offered(uncatalogued, "read")).toMatchObject({
+        connect_url: expect.stringContaining("/api/integrations/connect/start"),
+      });
+    });
+
+    it("answers a bare 403 as bad_gateway: a refusal, not a request for a credential", async () => {
+      await seedProxyIntegration(ctx, browse(forbidden));
+      const called = await call("read");
+      expect([called.status, called.body.code]).toEqual([502, "bad_gateway"]);
+      expect(called.proxyStatus).toBe("appstrate; error=http_protocol_error; received-status=403");
+      expect(called.body.errors).toBeUndefined();
     });
 
     it("is called without a credential through an MCP instance token and the chat's loopback token", async () => {
@@ -297,47 +365,6 @@ describe("an integration whose connection is optional, outside a run", () => {
       expect([called.status, called.body.code]).toEqual([403, "credential_proxy_closed"]);
       const listed = await list({ integration_package_id: ID });
       expect(listed.status).toBe(403);
-      expect(exchanges()).toBe(0);
-    });
-
-    it("refuses a server URL templated on connection variables, asking for a connection", async () => {
-      // The write paths refuse this manifest; one stored before the rule still reads.
-      const templated = browse(open) as unknown as Record<string, unknown>;
-      await seedProxyIntegration(ctx, {
-        ...templated,
-        source: {
-          kind: "remote",
-          remote: { url: "{$variable.base_url}/mcp", transport: "streamable-http" },
-        },
-        variables: {
-          schema: {
-            type: "object",
-            properties: { base_url: { type: "string" } },
-            required: ["base_url"],
-          },
-        },
-        // A per-connection server: its authorization server is discovered, its credential bound
-        // to the template's origin.
-        auths: {
-          oauth: {
-            type: "oauth2",
-            authorized_uris: ["{$variable.base_url}/**"],
-            delivery: {
-              http: {
-                in: "header",
-                name: "Authorization",
-                prefix: "Bearer ",
-                value: "{$credential.access_token}",
-              },
-            },
-            _meta: { "dev.appstrate/auth": { required: false } },
-          },
-        },
-      } as unknown as IntegrationManifest);
-      const called = await call("read");
-      expect([called.status, called.body.code]).toEqual([422, "remote_url_unrenderable"]);
-      expect(called.body.detail).toContain("no connection is in reach to render it");
-      expect(called.body.detail).not.toContain("reconnect");
       expect(exchanges()).toBe(0);
     });
 

@@ -4,8 +4,9 @@
  * An auth that injects a credential over HTTP must bound its hosts (#1641): every path that
  * writes an integration manifest refuses `allow_all_uris` or a host-unbounded `authorized_uris`
  * entry on it (`CONFIG_BY_TYPE.checkManifest`), and accepts an auth the proxy injects nothing for.
- * The same gate refuses an expression the platform does not evaluate, and a `default_tools`
- * entry the platform can prove the integration does not expose (`findUnexposedDefaultTools`).
+ * The same gate refuses an expression the platform does not evaluate, a `default_tools` entry the
+ * platform can prove the integration does not expose (`findUnexposedDefaultTools`), and an
+ * optional connection the manifest cannot honour (`findInvalidOptionalConnection`).
  */
 
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
@@ -253,5 +254,26 @@ describe("a default_tools entry the integration provably does not expose", () =>
     expect(res.status).toBe(200);
     const body = (await res.json()) as { manifest: { hidden_tools: string[] } };
     expect(body.manifest.hidden_tools).toEqual(["search"]);
+  });
+});
+
+describe("an optional connection the manifest cannot honour", () => {
+  const optional = (m: Record<string, unknown>) => ({
+    ...m,
+    _meta: { "dev.appstrate/connection": { optional: true } },
+  });
+
+  it("create refuses it on a local source, writing nothing, and accepts it on a remote one", async () => {
+    const auths = { api: { type: "api_key" as const } };
+    const local = optional(
+      localIntegrationManifest({ name: ID, auths }) as unknown as Record<string, unknown>,
+    );
+    await expectRefused(await create(local), "manifest._meta.dev.appstrate/connection");
+    expect(await db.select({ id: packages.id }).from(packages)).toEqual([]);
+
+    const remote = optional(
+      remoteIntegrationManifest({ name: ID, auths }) as unknown as Record<string, unknown>,
+    );
+    expect((await create(remote)).status).toBe(201);
   });
 });

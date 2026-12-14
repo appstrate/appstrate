@@ -359,6 +359,14 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
               type: "api_key",
               authorized_uris: ["https://mcp.example.com/**"],
               credentials: { schema: {} },
+              delivery: {
+                http: {
+                  in: "header",
+                  name: "Authorization",
+                  prefix: "Bearer ",
+                  value: "{$credential.api_key}",
+                },
+              },
             },
           },
           _meta: { "dev.appstrate/connection": { optional: true } },
@@ -370,7 +378,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
       expect(extensions.unavailable).toEqual([
         {
           id: DOCS,
-          reason: UNAVAILABLE_INTEGRATION_REASONS.resolve_error,
+          reason: UNAVAILABLE_INTEGRATION_REASONS.unbound,
           detail: expect.stringContaining("--remote"),
         },
       ]);
@@ -383,7 +391,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
           extensions.integrationIds,
         ),
       );
-      expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.resolve_error}`);
+      expect(prompt).toContain(`- **${DOCS}**: ${UNAVAILABLE_INTEGRATION_REASONS.unbound}`);
     } finally {
       counting.stop(true);
     }
