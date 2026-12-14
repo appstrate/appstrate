@@ -590,7 +590,7 @@ const PROXY_CLOSED = "`credential_proxy_closed` — the space's `credential_prox
 /**
  * A remote MCP server failing an operation: the `refusal` of an `unlisted` entry and the 422 and
  * 502 of `tools/call`, with the members of `upstream_credential_rejected`,
- * `upstream_invalid_params` and `upstream_mcp_error`.
+ * `upstream_authentication_required`, `upstream_invalid_params` and `upstream_mcp_error`.
  */
 const upstreamMcpProblemSchema = {
   allOf: [
@@ -601,7 +601,9 @@ const upstreamMcpProblemSchema = {
         upstream_status: {
           type: "integer",
           enum: [401, 403],
-          description: "`upstream_credential_rejected`: the server's HTTP status.",
+          description:
+            "`upstream_credential_rejected` and `upstream_authentication_required`: the " +
+            "server's HTTP status.",
         },
         required_scopes: {
           type: "array",
@@ -862,7 +864,7 @@ export const credentialProxyPaths = {
         "whose server the proxy refused to list (connection selection, permission, " +
         "`authorized_uris`, the egress guard, an unrenderable URL) or whose server refused the connection's " +
         "credential (`upstream_credential_rejected`) or, declaring no auths, asked for one " +
-        "(`bad_gateway`), each with that refusal; resolving a `name` " +
+        "(`upstream_authentication_required`), each with that refusal; resolving a `name` " +
         "only the unread catalog could map (under `allow_undeclared_tools`, neither a declared " +
         "tool's nor an upstream name exposed as itself, which one ending in `_` and 8 hex digits " +
         "never is) adds the integration with `503 tool_catalog_unavailable`: the catalog could " +
@@ -1121,7 +1123,8 @@ export const credentialProxyPaths = {
         "the proxy answers them; the same exchange bound; nothing injected; activation re-checked " +
         "before each exchange), the call is journaled with no connection, a `connection_id` is refused " +
         "(`credential_not_found`) before any exchange, and the server's 401 or 403 is a " +
-        "`502 bad_gateway` (it declares no authentication) that flags nothing. " +
+        "`502 upstream_authentication_required` (it declares no authentication) that flags " +
+        "nothing. " +
         "Requires `credential-proxy:call-own` or `credential-proxy:call`. A space whose " +
         "`credential_proxy_open` is `false` answers `403 credential_proxy_closed`, " +
         "unauthenticated integrations included.",
@@ -1264,8 +1267,11 @@ export const credentialProxyPaths = {
         "502": {
           description:
             "`bad_gateway` — the MCP server failed the exchange (`Proxy-Status` error " +
-            "`http_protocol_error`, with `received-status=<status>` when it answered, a " +
-            "credential asked of an integration declaring none included); " +
+            "`http_protocol_error`, with `received-status=<status>` when it answered); " +
+            "`upstream_authentication_required` — it asked for a credential (`upstream_status`: " +
+            "401 or 403) of an integration declaring no `auths`: declare the authentication its " +
+            "provider documents on the integration (`Proxy-Status: appstrate; " +
+            "error=http_protocol_error; received-status=<401|403>`; nothing is flagged); " +
             "`upstream_credential_rejected` — " +
             "it refused the connection's credential (`upstream_status`: 401 or 403, " +
             "`Proxy-Status: appstrate; received-status=<401|403>`; " +

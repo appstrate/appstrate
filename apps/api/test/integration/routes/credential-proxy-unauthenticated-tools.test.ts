@@ -169,6 +169,7 @@ describe("the typed tools of an unauthenticated remote integration", () => {
         code?: string;
         detail?: string;
         param?: string;
+        upstream_status?: number;
       },
     };
   };
@@ -696,13 +697,18 @@ describe("the typed tools of an unauthenticated remote integration", () => {
 
       const called = await call({ name: "read_media_file" });
       expect(called.status).toBe(502);
-      expect(called.body.code).toBe("bad_gateway");
+      expect(called.body.code).toBe("upstream_authentication_required");
+      expect(called.body.upstream_status).toBe(401);
+      expect(called.proxyStatus).toBe("appstrate; error=http_protocol_error; received-status=401");
       expect(called.body.detail).toContain("declares no authentication");
       const listed = await list({ integration_package_id: ID });
       expect(listed.body.unlisted).toEqual([
         expect.objectContaining({
           integration_package_id: ID,
-          refusal: expect.objectContaining({ code: "bad_gateway" }),
+          refusal: expect.objectContaining({
+            code: "upstream_authentication_required",
+            upstream_status: 401,
+          }),
         }),
       ]);
       expect(listed.body.not_ready).toEqual([]);

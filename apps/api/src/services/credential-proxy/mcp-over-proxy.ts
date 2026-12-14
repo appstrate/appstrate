@@ -576,9 +576,9 @@ const JSON_RPC_INVALID_PARAMS = -32602;
 /**
  * The error a failed MCP operation answers: the proxy's own refusal as it is, a server fault as a
  * problem naming the server's origin only, with its `Proxy-Status`. A 401 or 403 of a server whose
- * integration declares no auth is the server asking for one: `bad_gateway`. A JSON-RPC error is
- * `upstream_mcp_error`, but Invalid params answered to the `tools/call` itself, which refuses the
- * caller's own request: `upstream_invalid_params`.
+ * integration declares no auth is the server asking for one: `upstream_authentication_required`. A
+ * JSON-RPC error is `upstream_mcp_error`, but Invalid params answered to the `tools/call` itself,
+ * which refuses the caller's own request: `upstream_invalid_params`.
  */
 export function mcpServerFailure(
   err: unknown,
@@ -622,10 +622,16 @@ export function mcpServerFailure(
   const status = err instanceof McpCredentialRejectedError ? err.status : httpStatusOf(err);
   if (status === 401 || status === 403) {
     if (input.unauthenticated) {
-      return gatewayFault(
-        `${server} asks for a credential (HTTP ${status}), but the integration declares no authentication.`,
-        upstreamProxyStatus({ error: "http_protocol_error", receivedStatus: status }),
-      );
+      return new ApiError({
+        status: 502,
+        code: "upstream_authentication_required",
+        title: "Upstream Authentication Required",
+        detail:
+          `${server} asks for a credential (HTTP ${status}), but the integration declares no authentication: ` +
+          "declare the authentication its provider documents on the integration, in the integration editor.",
+        extensions: { upstream_status: status },
+        headers: upstreamProxyStatus({ error: "http_protocol_error", receivedStatus: status }),
+      });
     }
     const rejected = err instanceof McpCredentialRejectedError ? err : undefined;
     const credential = rejected?.credential;

@@ -125,7 +125,10 @@ const REMOTE_TOOL_USAGE =
   "`needs_reconnection`, its owner must reconnect it, otherwise the connection may lack a " +
   "permission the tool needs; tell the user. With `required_scopes` the server asks for those " +
   "scopes: when the user agrees, offer the grant with `initiateIntegrationConnect`, sending the " +
-  "refusal's `connection_id` and `required_scopes` verbatim as `connection_id` and `scopes`). " +
+  "refusal's `connection_id` and `required_scopes` verbatim as `connection_id` and `scopes`), " +
+  "or `upstream_authentication_required` (the server asks for a credential, HTTP " +
+  "`upstream_status`, but its integration declares no authentication: do not retry; tell the " +
+  "user to declare the authentication the provider documents on the integration). " +
   connectionsUsage(true);
 
 /** Appended to a text block cut at the result budget. */
