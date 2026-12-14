@@ -76,8 +76,15 @@ hand-written otherwise is the other half: the entries no manifest implies
 "what reaches it" justification.
 
 **Never un-export a symbol to make this gate quiet.** If a finding survives a
-correct entry list, it is either real dead code or a symbol exported with no
-reader at all — fix it at the source, or report it.
+correct entry list, it is one of three things. Real dead code, or a symbol
+exported with no reader at all: fix it at the source by deleting it, or report
+it — dropping `export` there only hides it. Or a value (`const`, function,
+class) that no other file reads and that is read only inside its own file:
+there the `export` keyword is the defect, and removing it _is_ the fix at the
+source, not a way to quiet the gate. That exception covers values only. An
+`interface` or `type` that is the shape of another export of the same file
+stays exported, as part of that export's contract; `knip.config.ts` already
+keeps it off the report (`ignoreExportsUsedInFile`, `@typeContract`).
 
 **An `ignore*` is not forbidden, but it is not a way out either.** Two shapes
 qualify, and nothing else. The first is a false positive knip _structurally
