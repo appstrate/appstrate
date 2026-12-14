@@ -7,11 +7,12 @@ Appstrate pushes run activity over [Server-Sent Events](https://html.spec.whatwg
 
 ## Endpoints
 
-| Route                                       | Streams                                                   |
-| ------------------------------------------- | --------------------------------------------------------- |
-| `GET /api/realtime/runs`                    | Every run of the space you are subscribed to.             |
-| `GET /api/realtime/runs/{id}`               | One run. Its first frame is the current state of the run. |
-| `GET /api/realtime/agents/{packageId}/runs` | Every run of one agent (the agent id, URL-encoded).       |
+| Route                                       | Streams                                                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `GET /api/realtime/runs`                    | Every run of the space you are subscribed to.                                              |
+| `GET /api/realtime/runs/{id}`               | One run. Its first frame is the current state of the run.                                  |
+| `GET /api/realtime/agents/{packageId}/runs` | Every run of one agent (the agent id, URL-encoded).                                        |
+| `GET /api/realtime/org`                     | Run and chat changes across every space you read in an organization. Browser session only. |
 
 Streams stay open until you close them. They do not end when a run ends.
 
@@ -38,6 +39,20 @@ curl -N -b cookies.txt \
 | `verbose=true`                | Include the large fields that are stripped by default (the `data` of a log line).                                 |
 | `channels=run_update,run_log` | Subscribe only to some channels. Unknown names are ignored. If nothing recognised remains, you get every channel. |
 | `view_as=...`                 | Role preview for a session, same grammar as the `X-View-As` header. Not supported with API keys.                  |
+
+### Organization stream
+
+`GET /api/realtime/org?orgId=<org id>` is the stream the web app opens, once per tab, so that the lists spanning spaces (« Tous les espaces ») update without polling. It is for a browser session only: an API key (`?token=` or a bearer), an `Authorization` header or a request dispatched by the MCP endpoint is refused with `401`, as is a caller who is not a member of `orgId`. There is no `spaceId`.
+
+| Parameter                                 | Effect                                                                                                                                               |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `orgId`                                   | Required. The organization to follow.                                                                                                                |
+| `channels=run_update,chat_session_update` | Subscribe only to one of the two. `run_log`, `run_metric` and `connection_update` are never carried here: requested alone, the stream answers `403`. |
+| `view_as=...`                             | Role preview, as on the other streams. The `X-View-As` header is refused with `400`.                                                                 |
+
+It carries `run_update` and `chat_session_update` frames, with the same shape as on `/api/realtime/runs`. Each frame is judged by the grants of its own space, never by a union: a `run_update` reaches you when you hold `runs:read` or `runs:read-all` in the run's space (the first only for runs you launched), the same rule as the run lists spanning spaces. Another member's personal space is never read. A `chat_session_update` reaches the session's owner, who needs `chat:read`.
+
+The server **ends the stream** when something that can change what you may read changes: your organization role, a space membership, a space's visibility or default role, a custom role's permissions, the personal-space defaults. Reconnect: the grants are read again. Frames missed meanwhile are not replayed, so refetch the lists after reconnecting.
 
 ## What you may receive
 
@@ -86,7 +101,7 @@ data:
 
 - **No replay.** A reconnect resumes on the live tail: the `Last-Event-ID` header a browser sends back is not honored. Frame ids are `<subscriber>:<n>`, unique across connections, so use them to deduplicate, not to resume. After reconnecting, fetch the current state with `GET /api/runs/{id}` and then keep listening.
 - **Slow consumers are dropped.** A subscriber with more than 2000 unsent frames, or a connection that stops accepting writes for 60 seconds, is closed. Reconnect and resync.
-- **Isolation.** A subscriber only receives events of the organization and space it authenticated against.
+- **Isolation.** A subscriber only receives events of the organization and space it authenticated against. The organization stream receives those of the spaces of its organization that the caller reads.
 - **Proxies.** The response sets `X-Accel-Buffering: no`. Make sure any reverse proxy in front of the API does not buffer `text/event-stream`.
 
 Under the hood the events come from Postgres `LISTEN/NOTIFY`, so no Redis or message broker is required and the feed works the same on the embedded PGlite database.
