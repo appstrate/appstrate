@@ -70,10 +70,16 @@ export async function notifyRunMetric(db: Db, payload: RunMetricNotifyPayload): 
  * Who a table's change frames reach: the user named by `column` on each row, and only on the rows
  * whose `where.column` equals `where.equals` (a polymorphic recipient). A row outside that filter,
  * or whose column is NULL, reaches nobody and is dropped from the frame.
+ *
+ * With `via`, `column` is not read on the row itself but on the row of `via.table` whose
+ * `via.key` equals the row's id column (an aspect table whose audience is its parent's owner).
+ * When that parent row no longer exists (cascade-deleted with it) the frame reaches nobody: the
+ * parent's own frame covers it.
  */
 interface ResourceAudience {
   column: string;
   where?: { column: string; equals: string };
+  via?: { table: string; key: string };
 }
 
 /**
@@ -86,8 +92,9 @@ interface ResourceAudience {
  * - `aspect`: the table describes an aspect of the resource whose id is `idColumn`; any of its
  *   operations is an `update` of that resource.
  *
- * Without `audience` a frame reaches every member of the row's org (`org_id`, required on every
- * registered table); with one, only the users it names.
+ * Every registered table carries `org_id`. Without `audience` a frame would reach every member of
+ * that org (the capability stays, no registered table uses it: a frame names a resource, and one
+ * the members cannot read must not leak its id); with one, only the users it names.
  */
 type ResourceTable =
   | {
@@ -109,6 +116,10 @@ export const RESOURCE_TABLES = {
     type: "connection",
     idColumn: "id",
     kind: "row",
+    // A connection's id reaches its owner alone: an org-mate cannot read a private connection over
+    // HTTP, so its id must not reach them over the feed. An end-user's connection (`user_id` NULL)
+    // reaches no dashboard user.
+    audience: { column: "user_id" },
     // The token-refresh write-back and the refresh sweep's bookkeeping: a refresh that leaves the
     // connection usable as it was changes nothing a reader shows. `needs_reconnection*` is NOT
     // here: a refresh that kills the credential is a change.
@@ -120,7 +131,13 @@ export const RESOURCE_TABLES = {
       "updated_at",
     ],
   },
-  integration_connection_shares: { type: "connection", idColumn: "connection_id", kind: "aspect" },
+  integration_connection_shares: {
+    type: "connection",
+    idColumn: "connection_id",
+    kind: "aspect",
+    // The owner of the connection the share belongs to.
+    audience: { column: "user_id", via: { table: "integration_connections", key: "id" } },
+  },
   notifications: {
     type: "notification",
     idColumn: "id",
@@ -131,6 +148,13 @@ export const RESOURCE_TABLES = {
 } as const satisfies Record<string, ResourceTable>;
 
 const RESOURCE_TRIGGER_EVENTS = ["insert", "update", "delete"] as const;
+
+/** The membership triggers `createNotifyTriggers` installs on `org_members` (see `notify_membership_change`). */
+export const MEMBERSHIP_TRIGGERS = [
+  "org_members_membership_change_insert",
+  "org_members_membership_change_update",
+  "org_members_membership_change_delete",
+] as const;
 
 /** The statement triggers `createNotifyTriggers` installs for {@link RESOURCE_TABLES}. */
 export function resourceChangeTriggers(): {
@@ -165,6 +189,8 @@ function resourceTriggerArgs(entry: ResourceTable): string {
     entry.audience?.where ? sqlName(entry.audience.where.column) : "",
     entry.audience?.where?.equals ?? "",
     entry.kind === "row" ? (entry.ignoredOnUpdate ?? []).map(sqlName).join(",") : "",
+    entry.audience?.via ? sqlName(entry.audience.via.table) : "",
+    entry.audience?.via ? sqlName(entry.audience.via.key) : "",
   ];
   return args.map((arg) => `'${arg.replaceAll("'", "''")}'`).join(", ");
 }
@@ -443,6 +469,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   //   3 audience column ('' = every member of the org)
   //   4 audience filter column, 5 the value it must equal ('' = no filter)
   //   6 comma-separated columns ignored on UPDATE (`row` kind only)
+  //   7, 8 audience via: table and key column whose row (key = the frame row's id) holds the
+  //        audience column ('' = the audience column is read on the row itself)
   //
   // Rows are read generically (`to_jsonb(row) ->> col`) from the statement's
   // transition tables, whose names (`new_rows` / `old_rows`) every trigger
@@ -452,7 +480,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   // bookkeeping emits nothing.
   //
   // One payload per org (and per recipient on an audience table, so a frame
-  // never names a resource addressed to someone else). Payload budget:
+  // never names a resource addressed to someone else; a row whose recipient
+  // resolves to nobody is dropped). Payload budget:
   // pg_notify raises above 8 000 BYTES — inside the writer's statement. `ids`
   // turns into NULL ("re-read the type") past 100 ids or 6 000 bytes; the
   // rest is a type, an op, an org id and at most one user id.
@@ -468,11 +497,21 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
       _aud_where_col text := NULLIF(TG_ARGV[4], '');
       _aud_where_val text := TG_ARGV[5];
       _ignored text[] := COALESCE(string_to_array(NULLIF(TG_ARGV[6], ''), ','), '{}');
+      _via_table text := NULLIF(TG_ARGV[7], '');
+      _via_key text := NULLIF(TG_ARGV[8], '');
+      _aud_expr text;
       _op text := CASE WHEN TG_ARGV[2] = 'aspect' THEN 'update' ELSE lower(TG_OP) END;
       _source text;
       _frame record;
       _ids json;
     BEGIN
+      _aud_expr := CASE
+        WHEN _aud_col IS NULL THEN 'NULL::text'
+        WHEN _via_table IS NULL THEN 'r ->> $3'
+        ELSE format(
+          '(SELECT to_jsonb(v) ->> $3 FROM %I v WHERE v.%I::text = r ->> $1 LIMIT 1)',
+          _via_table, _via_key)
+      END;
       _source := CASE
         WHEN TG_OP = 'INSERT' THEN 'SELECT to_jsonb(t) AS r FROM new_rows t'
         WHEN TG_OP = 'DELETE' THEN 'SELECT to_jsonb(t) AS r FROM old_rows t'
@@ -485,15 +524,14 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
           || 'WHERE o.r IS NULL OR (o.r - $2) IS DISTINCT FROM (n.r - $2)'
       END;
       FOR _frame IN EXECUTE format(
-        'SELECT r ->> ''org_id'' AS org_id, '
-        || 'CASE WHEN $3 IS NULL THEN NULL ELSE r ->> $3 END AS user_id, '
-        || 'array_agg(DISTINCT r ->> $1) AS ids '
-        || 'FROM (%s) src '
-        || 'WHERE r ->> ''org_id'' IS NOT NULL AND r ->> $1 IS NOT NULL '
-        || 'AND ($3 IS NULL OR r ->> $3 IS NOT NULL) '
+        'SELECT org_id, aud AS user_id, array_agg(DISTINCT id) AS ids FROM ('
+        || 'SELECT r, r ->> ''org_id'' AS org_id, r ->> $1 AS id, %s AS aud FROM (%s) src(r)'
+        || ') x '
+        || 'WHERE org_id IS NOT NULL AND id IS NOT NULL '
+        || 'AND ($3 IS NULL OR aud IS NOT NULL) '
         || 'AND ($4 IS NULL OR r ->> $4 = $5) '
         || 'GROUP BY 1, 2',
-        _source)
+        _aud_expr, _source)
         USING _id_col, _ignored, _aud_col, _aud_where_col, _aud_where_val
       LOOP
         _ids := CASE WHEN cardinality(_frame.ids) > 100 THEN NULL ELSE to_json(_frame.ids) END;
@@ -513,6 +551,60 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     END;
     $$ LANGUAGE plpgsql
   `);
+
+  // ────────────────────────────────────────────────────────────────────
+  // membership_change — org membership gained or lost, so open change-feed streams follow it
+  // (services/realtime.ts). Statement-level on `org_members`; one payload per affected
+  // (user, org) pair. An UPDATE announces the pairs it removed and the pairs it added (a role-only
+  // update announces nothing). pg_notify is delivered at commit, in commit order with the
+  // `resource_change` frames of later writes.
+  // ────────────────────────────────────────────────────────────────────
+  await db.execute(drizzleSql`
+    CREATE OR REPLACE FUNCTION notify_membership_change()
+    RETURNS TRIGGER AS $$
+    DECLARE
+      _row record;
+      _query text;
+    BEGIN
+      _query := CASE TG_OP
+        WHEN 'INSERT' THEN 'SELECT org_id, user_id, ''added'' AS op FROM new_rows'
+        WHEN 'DELETE' THEN 'SELECT org_id, user_id, ''removed'' AS op FROM old_rows'
+        ELSE
+          'SELECT org_id, user_id, ''removed'' AS op FROM ('
+          || 'SELECT org_id, user_id FROM old_rows EXCEPT SELECT org_id, user_id FROM new_rows) o '
+          || 'UNION ALL SELECT org_id, user_id, ''added'' FROM ('
+          || 'SELECT org_id, user_id FROM new_rows EXCEPT SELECT org_id, user_id FROM old_rows) n'
+      END;
+      FOR _row IN EXECUTE _query LOOP
+        PERFORM pg_notify('membership_change', json_build_object(
+          'user_id', _row.user_id,
+          'org_id', _row.org_id,
+          'op', _row.op
+        )::text);
+      END LOOP;
+      RETURN NULL;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+
+  const membershipReferencing = {
+    insert: "REFERENCING NEW TABLE AS new_rows",
+    update: "REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows",
+    delete: "REFERENCING OLD TABLE AS old_rows",
+  } as const;
+  const membershipStatements = (["insert", "update", "delete"] as const)
+    .map(
+      (event) => `
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'org_members'::regclass AND tgname = 'org_members_membership_change_${event}') THEN
+        DROP TRIGGER org_members_membership_change_${event} ON org_members;
+      END IF;
+      CREATE TRIGGER org_members_membership_change_${event}
+        AFTER ${event.toUpperCase()} ON org_members
+        ${membershipReferencing[event]}
+        FOR EACH STATEMENT EXECUTE FUNCTION notify_membership_change();`,
+    )
+    .join("\n");
+  await db.execute(drizzleSql.raw(`DO $$ BEGIN${membershipStatements}\n    END $$;`));
 
   const referencing = {
     insert: "REFERENCING NEW TABLE AS new_rows",

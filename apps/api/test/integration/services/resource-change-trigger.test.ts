@@ -9,8 +9,8 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
-import { seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { createTestContext, createTestUser, type TestContext } from "../../helpers/auth.ts";
+import { seedEndUser, seedPackage, seedSpace } from "../../helpers/seed.ts";
 import {
   localIntegrationManifest,
   httpHeaderDelivery,
@@ -25,6 +25,7 @@ import {
   integrationConnectionShares,
   integrationConnections,
   notifications,
+  organizationMembers,
 } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { RESOURCE_TYPES } from "@appstrate/shared-types";
@@ -129,9 +130,9 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "insert", org_id: ctx.orgId, ids: [id!], user_ids: null },
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: null },
-      { type: "connection", op: "delete", org_id: ctx.orgId, ids: [id!], user_ids: null },
+      { type: "connection", op: "insert", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
+      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
+      { type: "connection", op: "delete", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
     ]);
   });
 
@@ -162,7 +163,7 @@ describe("notify_resource_change trigger", () => {
       .where(eq(integrationConnections.id, id!));
     await settle();
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: null },
+      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
     ]);
   });
 
@@ -180,7 +181,7 @@ describe("notify_resource_change trigger", () => {
       .where(inArray(integrationConnections.id, [a!, b!]));
     await settle();
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [a!], user_ids: null },
+      { type: "connection", op: "update", org_id: ctx.orgId, ids: [a!], user_ids: [ctx.user.id] },
     ]);
   });
 
@@ -204,9 +205,110 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: null },
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: null },
+      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
+      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
     ]);
+  });
+
+  it("emits nothing for an end-user's connection, which no dashboard user owns", async () => {
+    const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
+    await db
+      .insert(integrationConnections)
+      .values({ ...connectionValues("end-user"), userId: null, endUserId: endUser.id });
+    await settle();
+    expect(ofOrg()).toEqual([]);
+  });
+
+  it("frames a share for the owner of its connection, not for the sharer", async () => {
+    const owner = await createTestContext({ orgSlug: "rcorg-owner" });
+    const [row] = await db
+      .insert(integrationConnections)
+      .values({
+        ...connectionValues("owned"),
+        orgId: owner.orgId,
+        spaceId: null,
+        userId: owner.user.id,
+      })
+      .returning({ id: integrationConnections.id });
+    const team = await seedSpace({ orgId: owner.orgId, name: "Team" });
+    await settle();
+    frames.length = 0;
+
+    await db
+      .insert(integrationConnectionShares)
+      .values({ connectionId: row!.id, spaceId: team.id, orgId: owner.orgId });
+    await settle();
+    expect(frames.filter((f) => f.org_id === owner.orgId)).toEqual([
+      {
+        type: "connection",
+        op: "update",
+        org_id: owner.orgId,
+        ids: [row!.id],
+        user_ids: [owner.user.id],
+      },
+    ]);
+  });
+
+  it("deleting a connection with shares frames its delete for the owner and no share frame", async () => {
+    const [row] = await db
+      .insert(integrationConnections)
+      .values({ ...connectionValues("with-shares"), spaceId: null })
+      .returning({ id: integrationConnections.id });
+    const id = row!.id;
+    const team = await seedSpace({ orgId: ctx.orgId, name: "Team" });
+    await db
+      .insert(integrationConnectionShares)
+      .values({ connectionId: id, spaceId: team.id, orgId: ctx.orgId });
+    await settle();
+    frames.length = 0;
+
+    await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
+    await settle();
+    expect(ofOrg()).toEqual([
+      { type: "connection", op: "delete", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
+    ]);
+  });
+
+  it("announces a membership gained, lost and moved", async () => {
+    const memberships: Array<{ user_id: string; org_id: string; op: string }> = [];
+    await listenClient.listen("membership_change", (raw) => {
+      memberships.push(JSON.parse(raw));
+    });
+    const joiner = await createTestUser();
+    const second = await createTestContext({ orgSlug: "rcorg-membership" });
+    await settle();
+    memberships.length = 0;
+    const mine = () =>
+      memberships.filter((m) => m.user_id === joiner.id).sort((a, b) => a.op.localeCompare(b.op));
+
+    await db
+      .insert(organizationMembers)
+      .values({ orgId: ctx.orgId, userId: joiner.id, role: "member" });
+    await settle();
+    expect(mine()).toEqual([{ user_id: joiner.id, org_id: ctx.orgId, op: "added" }]);
+
+    memberships.length = 0;
+    await db
+      .update(organizationMembers)
+      .set({ role: "admin" })
+      .where(eq(organizationMembers.userId, joiner.id));
+    await settle();
+    expect(mine()).toEqual([]);
+
+    await db
+      .update(organizationMembers)
+      .set({ orgId: second.orgId })
+      .where(eq(organizationMembers.userId, joiner.id));
+    await settle();
+    expect(mine()).toEqual([
+      { user_id: joiner.id, org_id: second.orgId, op: "added" },
+      { user_id: joiner.id, org_id: ctx.orgId, op: "removed" },
+    ]);
+
+    memberships.length = 0;
+    await db.delete(organizationMembers).where(eq(organizationMembers.userId, joiner.id));
+    await settle();
+    expect(mine()).toEqual([{ user_id: joiner.id, org_id: second.orgId, op: "removed" }]);
   });
 
   it("emits ONE frame with every id of a multi-row statement", async () => {
@@ -224,7 +326,7 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "insert", org_id: ctx.orgId, ids: null, user_ids: null },
+      { type: "connection", op: "insert", org_id: ctx.orgId, ids: null, user_ids: [ctx.user.id] },
     ]);
   });
 

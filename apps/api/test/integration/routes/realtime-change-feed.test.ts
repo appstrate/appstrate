@@ -16,26 +16,36 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, mock } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
   addOrgMember,
   authHeaders,
   createTestContext,
+  createTestOrg,
   createTestUser,
+  memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedApiKey } from "../../helpers/seed.ts";
+import { seedApiKey, seedPackage } from "../../helpers/seed.ts";
+import {
+  localIntegrationManifest,
+  httpHeaderDelivery,
+} from "../../helpers/integration-manifests.ts";
+import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { collectSSEEvents, pgNotify } from "../../helpers/sse.ts";
 import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 import {
   addChangeSubscriber,
+  addLoadingChangeSubscriber,
+  handleMembershipChange,
   initRealtime,
   removeSubscriber,
   type ChangeFeedEvent,
 } from "../../../src/services/realtime.ts";
 import { createNotifyTriggers } from "@appstrate/db/notify";
-import { notifications } from "@appstrate/db/schema";
+import { integrationConnections, notifications, organizationMembers } from "@appstrate/db/schema";
 
 const app = getTestApp();
 const wait = (ms = 150) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -100,7 +110,7 @@ describe("realtime change feed", () => {
       const send = mock((_evt: ChangeFeedEvent) => {});
       const id = `test-changes-${crypto.randomUUID()}`;
       subscribed.push(id);
-      addChangeSubscriber({ id, userId, orgIds: new Set(orgIds), send });
+      addChangeSubscriber({ id, userId, orgIds, send });
       return send;
     }
 
@@ -122,7 +132,10 @@ describe("realtime change feed", () => {
       await wait();
 
       expect(member.mock.calls.map(([evt]) => evt)).toEqual([
-        { event: "resource_change", data: { type: "connection", op: "update", ids: ["c1"] } },
+        {
+          event: "resource_change",
+          data: { type: "connection", orgId: ctx.orgId, op: "update", ids: ["c1"] },
+        },
       ]);
       expect(stranger).not.toHaveBeenCalled();
     });
@@ -166,7 +179,7 @@ describe("realtime change feed", () => {
       expect(member).not.toHaveBeenCalled();
     });
 
-    it("reaches the stream's org memberships as of connect, never another org", async () => {
+    it("reaches the orgs the user belongs to, never another org", async () => {
       const res = await changeFeed(ctx.cookie);
       expect(res.status).toBe(200);
       await wait();
@@ -175,8 +188,214 @@ describe("realtime change feed", () => {
 
       const events = await collectSSEEvents(res.body!, 1, { ignoreEvents: ["ping"] });
       expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
-        ["resource_change", { type: "connection", op: "update", ids: ["own"] }],
+        ["resource_change", { type: "connection", orgId: ctx.orgId, op: "update", ids: ["own"] }],
       ]);
+    });
+  });
+
+  // ── 1b. audience, memberships ──────────────────────────────────────────
+
+  describe("connection audience and live memberships", () => {
+    const subscribed: string[] = [];
+    afterEach(() => {
+      for (const id of subscribed.splice(0)) removeSubscriber(id);
+    });
+
+    function listen(userId: string, orgIds: string[]) {
+      const send = mock((_evt: ChangeFeedEvent) => {});
+      const id = `test-changes-${crypto.randomUUID()}`;
+      subscribed.push(id);
+      addChangeSubscriber({ id, userId, orgIds, send });
+      return send;
+    }
+
+    const INTEG = "@feedorg/svc";
+
+    async function seedConnection(ownerId: string): Promise<string> {
+      await seedPackage({
+        id: INTEG,
+        homeSpaceId: ctx.defaultSpaceId,
+        orgId: ctx.orgId,
+        type: "integration",
+        source: "local",
+        draftManifest: localIntegrationManifest({
+          name: INTEG,
+          version: "1.0.0",
+          auths: {
+            primary: {
+              type: "api_key",
+              authorizedUris: ["https://api.example.com/**"],
+              credentialFields: ["api_key"],
+              delivery: httpHeaderDelivery({ name: "Authorization", field: "api_key" }),
+            },
+          },
+        }),
+      });
+      const [row] = await db
+        .insert(integrationConnections)
+        .values({
+          integrationId: INTEG,
+          authKey: "primary",
+          accountId: "acct",
+          label: "acct",
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          userId: ownerId,
+          credentialsEncrypted: encryptCredentialEnvelope({ outputs: { api_key: "v1" } }),
+          scopesGranted: [],
+        })
+        .returning({ id: integrationConnections.id });
+      return row!.id;
+    }
+
+    it("sends a connection frame to its owner alone, not to a member or a guest", async () => {
+      const member = await memberContext(ctx, "member");
+      const guest = await memberContext(ctx, "guest");
+      const owner = listen(ctx.user.id, [ctx.orgId]);
+      const asMember = listen(member.user.id, [ctx.orgId]);
+      const asGuest = listen(guest.user.id, [ctx.orgId]);
+
+      const id = await seedConnection(ctx.user.id);
+      await waitFor(() => owner.mock.calls.length > 0);
+      await wait();
+
+      expect(owner.mock.calls.map(([evt]) => evt)).toEqual([
+        {
+          event: "resource_change",
+          data: { type: "connection", orgId: ctx.orgId, op: "insert", ids: [id] },
+        },
+      ]);
+      expect(asMember).not.toHaveBeenCalled();
+      expect(asGuest).not.toHaveBeenCalled();
+    });
+
+    it("stops a removed member's feed from receiving the org's frames, without reconnecting", async () => {
+      const member = await memberContext(ctx, "member");
+      const feed = listen(member.user.id, [ctx.orgId]);
+
+      await seedNotification(member.user.id);
+      await waitFor(() => feed.mock.calls.length > 0);
+      expect(feed).toHaveBeenCalledTimes(1);
+
+      await db
+        .delete(organizationMembers)
+        .where(
+          and(
+            eq(organizationMembers.orgId, ctx.orgId),
+            eq(organizationMembers.userId, member.user.id),
+          ),
+        );
+      await wait();
+      await seedNotification(member.user.id);
+      await wait();
+      expect(feed).toHaveBeenCalledTimes(1);
+    });
+
+    it("follows an organization created after the stream opened, before request_done", async () => {
+      const founder = await createTestUser();
+      const stream = await changeFeed(founder.cookie);
+      expect(stream.status).toBe(200);
+      const reader = stream.body!.getReader();
+      // The first frame (a ping) is written once the memberships are read: none yet.
+      const head = await reader.read();
+      expect(new TextDecoder().decode(head.value)).toContain("event: ping");
+      reader.releaseLock();
+
+      const { org, defaultSpaceId } = await createTestOrg(founder.id, { slug: "founded" });
+      const [row] = await db
+        .insert(notifications)
+        .values({
+          orgId: org.id,
+          spaceId: defaultSpaceId,
+          recipientType: "user",
+          recipientId: founder.id,
+          type: "run_failed",
+        })
+        .returning({ id: notifications.id });
+      const founderCtx: TestContext = {
+        user: { id: founder.id, email: founder.email, name: founder.name },
+        org,
+        cookie: founder.cookie,
+        orgId: org.id,
+        defaultSpaceId,
+      };
+      const res = await app.request(`/api/notifications/${row!.id}/read`, {
+        method: "PUT",
+        headers: authHeaders(founderCtx),
+      });
+      expect(res.status).toBe(204);
+      const requestId = res.headers.get("Request-Id");
+
+      const events = await collectSSEEvents(stream.body!, 3, { ignoreEvents: ["ping"] });
+      expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
+        ["resource_change", { type: "notification", orgId: org.id, op: "insert", ids: [row!.id] }],
+        ["resource_change", { type: "notification", orgId: org.id, op: "update", ids: [row!.id] }],
+        ["request_done", { requestId }],
+      ]);
+    });
+
+    it("applies a membership event seen while the initial read runs, over the read", async () => {
+      const added = crypto.randomUUID();
+      const removed = crypto.randomUUID();
+      const send = mock((_evt: ChangeFeedEvent) => {});
+      const id = `test-changes-${crypto.randomUUID()}`;
+      subscribed.push(id);
+      const userId = "user-load-race";
+      await addLoadingChangeSubscriber({ id, userId, send }, async () => {
+        // Events delivered while the read is in flight: one org gained, one the read still lists lost.
+        handleMembershipChange(JSON.stringify({ user_id: userId, org_id: added, op: "added" }));
+        handleMembershipChange(JSON.stringify({ user_id: userId, org_id: removed, op: "removed" }));
+        return [removed, "from-read"];
+      });
+
+      const notify = (orgId: string) =>
+        pgNotify("resource_change", {
+          type: "connection",
+          op: "update",
+          org_id: orgId,
+          ids: ["c"],
+          user_ids: null,
+        });
+      await notify(added);
+      await notify(removed);
+      await notify("from-read");
+      await waitFor(() => send.mock.calls.length >= 2);
+      await wait();
+      expect(
+        send.mock.calls.map(([evt]) => (evt.event === "resource_change" ? evt.data.orgId : null)),
+      ).toEqual([added, "from-read"]);
+    });
+
+    it("holds the frames sent while the initial read runs, then sends them in order", async () => {
+      const member = crypto.randomUUID();
+      const outsider = crypto.randomUUID();
+      const send = mock((_evt: ChangeFeedEvent) => {});
+      const id = `test-changes-${crypto.randomUUID()}`;
+      subscribed.push(id);
+      const userId = "user-load-hold";
+      const frame = (orgId: string) =>
+        pgNotify("resource_change", {
+          type: "notification",
+          op: "insert",
+          org_id: orgId,
+          ids: ["n"],
+          user_ids: [userId],
+        });
+      await addLoadingChangeSubscriber({ id, userId, send }, async () => {
+        // A write made while the read runs: its frame, then its closing.
+        await frame(member);
+        await frame(outsider);
+        await pgNotify("request_done", { request_id: "req_held", user_id: userId });
+        await wait();
+        expect(send).not.toHaveBeenCalled();
+        return [member];
+      });
+      expect(send.mock.calls.map(([evt]) => evt.event)).toEqual([
+        "resource_change",
+        "request_done",
+      ]);
+      const [first] = send.mock.calls[0]!;
+      expect(first.event === "resource_change" && first.data.orgId).toBe(member);
     });
   });
 
@@ -200,7 +419,7 @@ describe("realtime change feed", () => {
 
       const events = await collectSSEEvents(stream.body!, 2, { ignoreEvents: ["ping"] });
       expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
-        ["resource_change", { type: "notification", op: "update", ids: [id] }],
+        ["resource_change", { type: "notification", orgId: ctx.orgId, op: "update", ids: [id] }],
         ["request_done", { requestId }],
       ]);
     });
@@ -212,7 +431,7 @@ describe("realtime change feed", () => {
         if (evt.event === "request_done") announced.push(evt.data.requestId);
       };
       const subId = `test-changes-${crypto.randomUUID()}`;
-      addChangeSubscriber({ id: subId, userId: ctx.user.id, orgIds: new Set([ctx.orgId]), send });
+      addChangeSubscriber({ id: subId, userId: ctx.user.id, orgIds: [ctx.orgId], send });
       try {
         // A read.
         const read = await app.request(`/api/notifications/${id}`, { headers: authHeaders(ctx) });

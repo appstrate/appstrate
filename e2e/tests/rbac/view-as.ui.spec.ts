@@ -174,6 +174,9 @@ test.describe("View as role", () => {
     await dialog.getByTestId("view-as-submit").click();
 
     await expect.poll(() => previewed?.header).toBe("org_role=guest");
+    // Captured: later reads go to the network as they are. Leaving the preview re-reads the
+    // spaces, and a read still routed when the test ends fails in `route.fetch`.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     expect(previewed?.status).toBe(200);
     expect(previewed?.marker).toBe("1");
     expect((JSON.parse(previewed?.body ?? "{}") as { data: unknown[] }).data).toEqual([]);

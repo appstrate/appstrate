@@ -118,17 +118,57 @@ describe("applyCacheEffects", () => {
     q.unsubscribe();
   });
 
-  it("restarts a read that started before the change", async () => {
+  it("awaits a read started before the change, then reads once more, cancelling nothing", async () => {
     const { qc, setClock } = freshClient();
     qc.setQueryData(detailKey("s1"), { auths: [] });
     const q = heldQuery(qc, detailKey("s1"), () => ({ auths: [] }));
     setClock(5);
-    void qc.refetchQueries({ queryKey: detailKey("s1") }); // started at 5, before the change
+    void qc.refetchQueries({ queryKey: detailKey("s1") }); // started at 5, before the changes
     await tick();
     const before = q.reads.count;
-    void applyCacheEffects(qc, [{ refresh: integrationReads }], 50);
+    let cancelled = 0;
+    qc.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "error") cancelled++;
+    });
+    setClock(50);
+    const changes = [50, 60, 70].map((at) =>
+      applyCacheEffects(qc, [{ refresh: integrationReads }], at),
+    );
     await tick();
-    expect(q.reads.count).toBe(before + 1);
+    expect(q.reads.count).toBe(before); // the read in flight runs on
+    setClock(80);
+    q.reads.release.shift()!();
+    await tick();
+    await tick();
+    expect(q.reads.count).toBe(before + 1); // one more for the three changes
+    q.reads.release.shift()!();
+    await Promise.all(changes);
+    expect(cancelled).toBe(0);
+    q.unsubscribe();
+  });
+
+  it("keeps a resource deleted while the first read, which knew it, was in flight", async () => {
+    const { qc, setClock } = freshClient();
+    // A screen opening: no data yet, its first read on the way, and it will list c1.
+    const q = heldQuery(qc, detailKey("s1"), () => ({
+      auths: [{ connections: [{ id: "c1" }, { id: "c2" }] }],
+    }));
+    setClock(5);
+    await tick();
+    expect(q.reads.count).toBe(1);
+    setClock(50);
+    const change = applyCacheEffects(
+      qc,
+      [{ deleted: { connectionId: "c1" } }, { refresh: integrationReads }],
+      50,
+    );
+    q.reads.release.shift()!(); // the first read answers, with the deleted connection
+    await tick();
+    expect(qc.getQueryData(detailKey("s1"))).toEqual({ auths: [{ connections: [{ id: "c2" }] }] });
+    await tick();
+    expect(q.reads.count).toBe(2); // and is followed by a read started since
+    q.reads.release.shift()!();
+    await change;
     q.unsubscribe();
   });
 

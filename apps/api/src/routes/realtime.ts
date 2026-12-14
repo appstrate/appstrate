@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import {
-  addChangeSubscriber,
+  addLoadingChangeSubscriber,
   addSubscriber,
   removeSubscriber,
   REALTIME_CHANNELS,
@@ -411,11 +411,11 @@ interface SpaceStreamFilter {
 
 /**
  * What a stream subscribes to: a space-scoped filter, or the change feed of one user across the
- * orgs they belong to (`/changes`, services/realtime.ts `ChangeSubscriber`).
+ * orgs they belong to, read once the stream registered (`/changes`, services/realtime.ts `ChangeSubscriber`).
  */
 type StreamSubscription =
   | { kind: "space"; filter: SpaceStreamFilter }
-  | { kind: "changes"; userId: string; orgIds: ReadonlySet<string> };
+  | { kind: "changes"; userId: string; loadOrgIds: () => Promise<Iterable<string>> };
 
 /** Open an SSE stream for a subscription, with verbose toggle and ping keep-alive. */
 function openRealtimeStream(
@@ -485,14 +485,16 @@ function openRealtimeStream(
 
     if (subscription.kind === "space") {
       addSubscriber({ id: subId, filter: subscription.filter, send });
-    } else {
-      addChangeSubscriber({
-        id: subId,
-        userId: subscription.userId,
-        orgIds: subscription.orgIds,
-        send,
-      });
     }
+    // A change feed registers first and reads its memberships meanwhile; the stream's first
+    // frame waits for the read (`membershipsLoaded`, below).
+    const membershipsLoaded: Promise<void> | null =
+      subscription.kind === "changes"
+        ? addLoadingChangeSubscriber(
+            { id: subId, userId: subscription.userId, send },
+            subscription.loadOrgIds,
+          )
+        : null;
     stream.onAbort(() => {
       removeSubscriber(subId);
       wake?.();
@@ -565,6 +567,18 @@ function openRealtimeStream(
     };
 
     try {
+      if (membershipsLoaded) {
+        try {
+          await membershipsLoaded;
+        } catch (err) {
+          logger.error("Change feed could not read the caller's memberships", {
+            subId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          stream.abort();
+          return;
+        }
+      }
       // Immediate ping confirms the connection is alive.
       await writeFrame({ event: "ping", data: "", id: allocateId() });
 
@@ -812,11 +826,14 @@ export function createRealtimeRouter() {
   // they belong to, and `request_done` after each of their own mutating requests.
   router.get("/changes", async (c) => {
     const userId = await validateChangeFeedAuth(c);
-    const orgIds = new Set((await getUserOrganizations(userId)).map((org) => org.id));
     return openRealtimeStream(
       c,
       `changes-${crypto.randomUUID()}`,
-      { kind: "changes", userId, orgIds },
+      {
+        kind: "changes",
+        userId,
+        loadOrgIds: async () => (await getUserOrganizations(userId)).map((org) => org.id),
+      },
       false,
     );
   });

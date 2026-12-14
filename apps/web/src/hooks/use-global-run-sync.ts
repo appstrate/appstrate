@@ -13,6 +13,11 @@ import { canReadRuns } from "@appstrate/core/permissions";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import {
+  isRetryableStreamStatus,
+  reconnectUntilRefused,
+  streamBackoff,
+} from "../lib/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
@@ -268,24 +273,6 @@ export function globalStreamChannels(caller: { readsRuns: boolean; readsChat: bo
   ].join(",");
 }
 
-/** A 4xx other than 429 answers the request itself: the effect reopens when its inputs change, not on a timer. Exported for its test. */
-export function isRetryableStreamStatus(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
-/** Reconnect until aborted or refused; a throw is retried like an ended stream. Exported for its test. */
-export async function reconnectUntilRefused(
-  connect: () => Promise<"refused" | "ended">,
-  signal: AbortSignal,
-  backoff: () => Promise<void>,
-): Promise<void> {
-  while (!signal.aborted) {
-    const outcome = await connect().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused") return;
-    await backoff();
-  }
-}
-
 interface SyncSpace {
   id: string;
   access: string;
@@ -352,29 +339,12 @@ function useRunStream(spaceId: string | null, channels: string | null) {
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
 
-    // Bounded exponential backoff.
-    const BASE_DELAY_MS = 1000;
-    const MAX_DELAY_MS = 30_000;
-    let attempt = 0;
+    const backoff = streamBackoff(controller.signal);
     const reconciler = trackStreamGaps(
       () => qcRef.current,
       orgId,
       JSON.stringify([orgId, spaceId, viewAs]),
     );
-
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          // Drop the abort listener so it doesn't leak for the controller's lifetime.
-          controller.signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        controller.signal.addEventListener("abort", onAbort, { once: true });
-      });
 
     // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
     const connectOnce = async () => {
@@ -411,7 +381,7 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 
         if (!firstFrameSeen && frames.length > 0) {
           firstFrameSeen = true;
-          attempt = 0;
+          backoff.reset();
         }
 
         for (const { event, data } of frames) {
@@ -427,11 +397,7 @@ function useRunStream(spaceId: string | null, channels: string | null) {
 
     void reconnectUntilRefused(connectOnce, controller.signal, () => {
       reconciler.missed();
-      // Jitter de-synchronizes reconnect stampedes after a redeploy.
-      const delay =
-        Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS) * (0.5 + Math.random() * 0.5);
-      attempt++;
-      return sleep(delay);
+      return backoff.wait();
     });
 
     return () => {

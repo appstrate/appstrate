@@ -164,10 +164,12 @@ const resourceTypeValues = Object.keys(RESOURCE_TYPES) as [ResourceType, ...Reso
  * decides what it sees. `ids` lists the resources the statement touched, `null` when there were
  * too many to list (re-read the type, drop nothing). `delete` means the resources are gone;
  * a statement on a table describing an aspect of a resource (a connection's shares) is an
- * `update` of that resource whatever its own operation.
+ * `update` of that resource whatever its own operation. `orgId` is the organization the rows belong
+ * to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.
  */
 export const resourceChangeEventSchema = z.object({
   type: z.enum(resourceTypeValues),
+  orgId: z.string(),
   op: z.enum(["insert", "update", "delete"]),
   ids: z.array(z.string()).nullable(),
 });

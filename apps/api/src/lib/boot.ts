@@ -310,16 +310,11 @@ export async function bootServing(): Promise<void> {
 
   // Parallel init: NOTIFY triggers and realtime are independent
   await Promise.all([
-    // `error`, not `warn`: without the triggers every dashboard SSE is silent
-    // for the life of the process, and without LISTEN until a retry succeeds.
+    // Fatal: without the triggers the change feed is silent while `request_done` still
+    // promises the client an echo, so a write would resolve with no refresh. A failure
+    // rejects the step (`bootStep` rethrows) and the boot with it.
     bootStep("serving", "notify-triggers", () =>
-      createNotifyTriggers(db)
-        .then(() => logger.info("NOTIFY triggers installed"))
-        .catch((err) => {
-          logger.error("Could not install NOTIFY triggers", {
-            error: getErrorMessage(err),
-          });
-        }),
+      createNotifyTriggers(db).then(() => logger.info("NOTIFY triggers installed")),
     ),
     bootStep("serving", "realtime-listen", () =>
       retryUntilSuccess("Realtime LISTEN", () => initRealtime(), {
