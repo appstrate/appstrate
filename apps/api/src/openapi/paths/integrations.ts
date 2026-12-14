@@ -2296,6 +2296,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}": {
     get: {
       operationId: "getIntegration",
+      "x-appstrate-space": { kind: "request", default: "personal" },
       tags: ["Integrations"],
       summary: "Get integration detail + per-auth status",
       description:

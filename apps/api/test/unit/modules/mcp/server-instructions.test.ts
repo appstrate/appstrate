@@ -254,11 +254,27 @@ describe("MCP server instructions — named operations follow their grant", () =
     // One more account of a connected integration is the same call: the manifest asks for the picker.
     expect(taught).toContain("a new connection has the provider ask which account");
     expect(taught).not.toContain("force_account_select");
-    expect(taught).toContain("manifest.auths of the integration row from GET /api/integrations");
-    // No listing to read the key from: the bullet names none.
+    // The key is read from the one integration, which needs no space: not from the list.
+    expect(taught).toContain("an `auth_key` of the `auths` that `getIntegration` returns");
+    expect(taught).not.toContain("GET /api/integrations");
+    // No integration to read the key from: the bullet names none.
     expect(bullet(["mcp:read", "mcp:invoke", "integrations:connect"])).not.toContain(
-      "GET /api/integrations",
+      "getIntegration",
     );
+  });
+
+  it("reads a refusal's missing auth key from `getIntegration`, and opens it in the run's space", () => {
+    const CONNECTOR = [...RUNNER, "integrations:connect"];
+    const kickoff = (text: string) =>
+      text.slice(text.indexOf("Only after they choose it, CALL"), text.indexOf("Forwarding"));
+    expect(kickoff(prose([...CONNECTOR, "integrations:read"]))).toContain(
+      "or when it carries none an `auth_key` of the `auths` that `getIntegration` returns",
+    );
+    expect(kickoff(prose(CONNECTOR))).not.toContain("getIntegration");
+    // A pinned connection has one space; an org-wide one names the run's.
+    expect(kickoff(prose(CONNECTOR))).not.toContain("space_id");
+    const space = orgSpace("spc_team", "Team", "admin", false, CONNECTOR);
+    expect(kickoff(orgWideInstructionsFor([space]))).toContain("`space_id`: <the run's space>");
   });
 
   it("offers the integration listing only to a caller granted `listIntegrations`", () => {

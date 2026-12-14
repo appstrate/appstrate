@@ -289,7 +289,7 @@ describe("mcp org-wide connection", () => {
     expect(payload(registry).data.code).toBe("missing_argument");
   });
 
-  it("opens a new connection from the personal space by default; a reconnect still asks", async () => {
+  it("reads the integration and opens a new connection from the personal space by default; a reconnect still asks", async () => {
     const orgId = headers["X-Org-Id"]!;
     const personal = await seedSpace({
       orgId,
@@ -309,6 +309,20 @@ describe("mcp org-wide connection", () => {
       }),
     });
     await seedSpacePackage(personal.id, packageId);
+    // The auth key comes from the one integration, read from the personal space; the list asks.
+    const detail = payload(
+      await call("invoke_operation", {
+        operation_id: "getIntegration",
+        path_params: { packageId },
+      }),
+    );
+    expect(detail.data).toMatchObject({ status: 200, space: { id: personal.id } });
+    expect((detail.data.body as { auths: { auth_key: string }[] }).auths).toEqual([
+      expect.objectContaining({ auth_key: "api" }),
+    ]);
+    const listed = payload(await call("invoke_operation", { operation_id: "listIntegrations" }));
+    expect(listed.data.code).toBe("missing_argument");
+
     const path_params = { packageId, authKey: "api" };
 
     const session = payload(

@@ -51,6 +51,19 @@ describe("resolveCallSpace — request-space defaults", () => {
     });
   }
 
+  it("reads one integration from the personal space, a named space winning", () => {
+    expect(destination("getIntegration", { path_params: { packageId: "@acme/mail" } })).toEqual({
+      kind: "space",
+      id: personal.id,
+    });
+    expect(
+      destination("getIntegration", {
+        path_params: { packageId: "@acme/mail" },
+        space_id: team.id,
+      }),
+    ).toEqual({ kind: "space", id: team.id });
+  });
+
   it("leaves the integration list to the caller's choice", () => {
     expect(destination("listIntegrations", { path_params: undefined })).toEqual({
       kind: "space",
