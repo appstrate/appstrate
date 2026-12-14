@@ -10,19 +10,18 @@
  */
 
 import type { TFunction } from "i18next";
+import { orgPath } from "./addresses";
 import { routeVerdict, ROUTE_ACCESS, type RoutePath } from "./route-access";
-
-/** « Mon accès »: the reader's role in the organization and in each space they can enter. */
-export const MY_ACCESS_PATH = "/org-settings/my-access" satisfies RoutePath;
 
 /** The search parameter of « Mon accès » naming the space whose rights its modal shows. */
 export const MY_ACCESS_SPACE_PARAM = "spaceRights";
 
-/** « Mon accès », showing the rights of `spaceId` when one is named: where a refusal points. */
-export function myAccessPath(spaceId: string | null): string {
+/** « Mon accès » of the organization `org`, showing the rights of `spaceId` when one is named: where a refusal points. */
+export function myAccessPath(org: string, spaceId: string | null): string {
+  const base = orgPath(org, "me/access");
   return spaceId === null
-    ? MY_ACCESS_PATH
-    : `${MY_ACCESS_PATH}?${new URLSearchParams({ [MY_ACCESS_SPACE_PARAM]: spaceId }).toString()}`;
+    ? base
+    : `${base}?${new URLSearchParams({ [MY_ACCESS_SPACE_PARAM]: spaceId }).toString()}`;
 }
 
 /** What listing files asks of the role. */

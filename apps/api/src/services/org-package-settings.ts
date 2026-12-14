@@ -13,6 +13,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { ApiError, parseBody } from "../lib/errors.ts";
 import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import {
   emptyOrgSettings,
   ORG_SETTINGS_FIELDS,
@@ -109,6 +110,26 @@ export interface VisibleSpace {
   id: string;
   name: string;
   canReset: boolean;
+}
+
+/** The order overrides are listed in: by space name (shown, so locale order), then id. */
+function byName(a: VisibleSpace, b: VisibleSpace): number {
+  return a.name.localeCompare(b.name) || codeUnitOrder(a.id, b.id);
+}
+
+/** The spaces of `seen` holding a row of `own`, by name, each with `value(row)`: a view's `overrides`. */
+export function overridesAmong<R extends { spaceId: string }, V>(
+  seen: readonly VisibleSpace[],
+  own: readonly R[],
+  value: (row: R) => V,
+): { id: string; name: string; value: V; can_reset: boolean }[] {
+  const bySpace = new Map(own.map((row) => [row.spaceId, row]));
+  return [...seen].sort(byName).flatMap((space) => {
+    const row = bySpace.get(space.id);
+    return row
+      ? [{ id: space.id, name: space.name, value: value(row), can_reset: space.canReset }]
+      : [];
+  });
 }
 
 /** A space keeping its own value of a setting, and that value as stored. */
@@ -210,9 +231,7 @@ export async function listSettingOverrides(
       ),
     );
   const byId = new Map(rows.map((row) => [row.spaceId, row]));
-  const ordered = [...visible].sort(
-    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-  );
+  const ordered = [...visible].sort(byName);
   for (const space of ordered) {
     const row = byId.get(space.id);
     if (!row) continue;

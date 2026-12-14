@@ -4,8 +4,9 @@
  * Browser E2E for leaving an organization and confirming a member's removal.
  *
  * After the leave, the SPA must step out of the org without a reload: onto
- * another org the user still belongs to, or into onboarding when none is
- * left — and never keep the gone org id in `appstrate:web:currentOrg`.
+ * another org the user still belongs to (its address, `/o/<slug>`), or into
+ * onboarding when none is left — and never keep the gone org id as the
+ * remembered last organization (`appstrate:web:lastOrg`, what `/` opens).
  *
  * @tags @critical
  */
@@ -15,6 +16,13 @@ import { test, expect, createAuthedContext } from "../../fixtures/browser.fixtur
 import { createIntegration, createOrg, registerUser, type AuthResult } from "../../helpers/seed.ts";
 import { createApiClient, createOrgOnlyClient, type ApiClient } from "../../helpers/api-client.ts";
 import { E2E_BASE_URL } from "../../helpers/base-url.ts";
+import {
+  addressesOf,
+  ONBOARDING_CREATE_PATH,
+  ONBOARDING_WAITING_PATH,
+  underPath,
+  type OrgAddressRef,
+} from "../../helpers/addresses.ts";
 
 /** Invite `user` into the org as a plain member and have them accept. */
 async function joinAsMember(
@@ -36,15 +44,18 @@ async function joinAsMember(
 }
 
 /** Leave the current org through the danger-zone card and its confirmation. */
-async function leaveFromSettings(page: Page, orgId: string): Promise<void> {
-  await page.goto("/org-settings/general");
+async function leaveFromSettings(
+  page: Page,
+  org: OrgAddressRef & { orgId: string },
+): Promise<void> {
+  const orgId = org.orgId;
+  await page.goto(addressesOf(org).settings("general"));
   await page.getByTestId("leave-org-button").click();
   const left = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && response.url().endsWith(`/api/orgs/${orgId}/leave`),
   );
   await page
-    // A confirmation is an alert dialog, apart from the settings dialog behind it.
     .getByRole("alertdialog")
     .getByRole("button", { name: /Quitter l'organisation|Leave organization/ })
     .click();
@@ -52,7 +63,7 @@ async function leaveFromSettings(page: Page, orgId: string): Promise<void> {
 }
 
 const storedOrgId = (page: Page) =>
-  page.evaluate(() => localStorage.getItem("appstrate:web:currentOrg"));
+  page.evaluate(() => localStorage.getItem("appstrate:web:lastOrg"));
 
 for (const outcome of ["succeeds", "fails"] as const) {
   test(`removal waits for the offline departure preview until it ${outcome}`, async ({
@@ -64,7 +75,7 @@ for (const outcome of ["succeeds", "fails"] as const) {
     const orgId = browserCtx.org.orgId;
     const member = await registerUser(request, { name: "Departing Member" });
     await joinAsMember(request, orgOnlyClient, orgId, member);
-    await page.goto("/org-settings/members");
+    await page.goto(addressesOf(browserCtx.org).settings("members"));
     const actions = page.getByRole("button", { name: /actions.*Departing Member/i });
     await expect(actions).toBeVisible();
 
@@ -113,17 +124,12 @@ test.describe("Leaving an organization", () => {
     const own = await createOrg(request, member.cookie);
     await joinAsMember(request, orgOnlyClient, orgId, member);
 
-    const context = await createAuthedContext(
-      browser,
-      member,
-      orgId,
-      browserCtx.org.defaultSpaceId,
-    );
+    const context = await createAuthedContext(browser, member);
     const page = await context.newPage();
     try {
-      await leaveFromSettings(page, orgId);
+      await leaveFromSettings(page, browserCtx.org);
 
-      await page.waitForURL((url) => !url.pathname.startsWith("/org-settings"));
+      await page.waitForURL(underPath(addressesOf(own).home()));
       await expect.poll(() => storedOrgId(page)).toBe(own.orgId);
 
       const orgs = await request.get("/api/orgs", { headers: { Cookie: member.cookie } });
@@ -144,17 +150,14 @@ test.describe("Leaving an organization", () => {
     const member = await registerUser(request);
     await joinAsMember(request, orgOnlyClient, orgId, member);
 
-    const context = await createAuthedContext(
-      browser,
-      member,
-      orgId,
-      browserCtx.org.defaultSpaceId,
-    );
+    const context = await createAuthedContext(browser, member);
     const page = await context.newPage();
     try {
-      await leaveFromSettings(page, orgId);
+      await leaveFromSettings(page, browserCtx.org);
 
-      await page.waitForURL(/\/onboarding\/(create|waiting)/);
+      await page.waitForURL((url) =>
+        [ONBOARDING_CREATE_PATH, ONBOARDING_WAITING_PATH].includes(url.pathname),
+      );
       await expect.poll(() => storedOrgId(page)).toBeNull();
     } finally {
       await context.close();
@@ -169,28 +172,28 @@ test.describe("Leaving an organization", () => {
     const orgId = browserCtx.org.orgId;
     const other = await createOrg(request, browserCtx.auth.cookie);
 
-    await page.goto("/org-settings/general");
+    await page.goto(addressesOf(browserCtx.org).settings("general"));
     await page.getByTestId("delete-org-button").click();
     const deleted = page.waitForResponse(
       (response) =>
         response.request().method() === "DELETE" && response.url().endsWith(`/api/orgs/${orgId}`),
     );
     await page
-      // A confirmation is an alert dialog, apart from the settings dialog behind it.
       .getByRole("alertdialog")
       .getByRole("button", { name: /^(Supprimer|Delete)$/ })
       .click();
     expect((await deleted).status()).toBe(204);
 
-    // No reload: the SPA itself moves off the gone org.
-    await page.waitForURL((url) => !url.pathname.startsWith("/org-settings"));
+    // No reload: the SPA itself moves off the gone org, to the other one's address.
+    await page.waitForURL(underPath(addressesOf(other).home()));
     await expect.poll(() => storedOrgId(page)).toBe(other.orgId);
   });
 
   test("the sole owner and member cannot leave and is pointed to delete", async ({
     authedPage: page,
+    browserCtx,
   }) => {
-    await page.goto("/org-settings/general");
+    await page.goto(addressesOf(browserCtx.org).settings("general"));
     const leave = page.getByTestId("leave-org-button");
     await expect(leave).toBeDisabled();
     await expect(leave).toHaveAccessibleDescription(/unique membre|only member/i);
@@ -290,7 +293,7 @@ for (const runsAs of ["colleague", "viewer"] as const) {
     });
     expect(schedule.status(), await schedule.text()).toBe(201);
     const { id } = await schedule.json();
-    await page.goto("/org-settings/members");
+    await page.goto(addressesOf(browserCtx.org).settings("members"));
     const openRemoval = async () => {
       await page.getByRole("button", { name: /actions.*Departing connection owner/i }).click();
       await page.getByRole("menuitem", { name: /^(Retirer|Remove)$/ }).click();
@@ -314,7 +317,7 @@ for (const runsAs of ["colleague", "viewer"] as const) {
     );
     await page.getByRole("button", { name: /^(Enregistrer|Save)$/ }).click();
     expect((await saved).ok()).toBe(true);
-    await page.goto("/org-settings/members");
+    await page.goto(addressesOf(browserCtx.org).settings("members"));
     await openRemoval();
     await expect(page.getByText(/Aucune planification|No .*schedule/i)).toBeVisible();
     const removed = page.waitForResponse(

@@ -2351,7 +2351,7 @@ export const schemas = {
       "home_shareable",
       "space_ids",
       "read_space_ids",
-      "agents",
+      "dependents",
       "definition",
     ],
     properties: {
@@ -2413,14 +2413,20 @@ export const schemas = {
         description:
           "The spaces the caller reaches where the package is ACTIVE (spc_ prefix), as its row of `GET /api/orgs/{orgId}/packages/{skills|integrations}` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted.",
       },
-      agents: {
+      dependents: {
         type: "array",
+        description:
+          "Every package of the organization whose draft manifest declares this one as a dependency, in any dependency map and whatever its type (an agent, or a skill declaring a skill or an integration), never the package itself, ordered by id. The same list whatever the caller may read: it names packages the caller may not open. While it is not empty, deleting the package answers `409 in_use`. The index's `used_by_agents` counts the distinct agents among them.",
         items: {
           type: "object",
-          required: ["id", "display_name"],
+          required: ["id", "display_name", "type"],
           properties: {
             id: { type: "string" },
-            display_name: { type: "string" },
+            display_name: {
+              type: "string",
+              description: "The dependent's draft manifest `display_name`, else its id.",
+            },
+            type: { type: "string", enum: [...packageTypeValues] },
           },
         },
       },
@@ -3102,6 +3108,7 @@ export const schemas = {
       "connection_ids",
       "allow_additional_connections",
       "agent_active",
+      "level",
       "createdAt",
       "updatedAt",
     ],
@@ -3122,6 +3129,12 @@ export const schemas = {
         type: "boolean",
         description:
           "Whether the pin's agent is active in this space — placed here and switched on, or on by the deployment's default. A pin of an inactive agent still stands and names its connections, but the agent runs nowhere here. Always true on a write's response: a pin is written only for an active agent.",
+      },
+      level: {
+        type: "string",
+        enum: ["space", "organization"],
+        description:
+          "Where the pin is stored: `space`, the space's own row (always on a write's response); `organization`, the organization's pin a team space inherits while it holds no admin pin of its own for the agent.",
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
@@ -3589,12 +3602,15 @@ export const schemas = {
         "source",
         "name",
         "description",
+        "icon",
+        "source_kind",
         "home_space_id",
         "home_writable",
         "home_deletable",
         "access",
         "allowed_actions",
         "active_by_default",
+        "used_by_agents",
         "placements",
         "activation",
       ],
@@ -3616,6 +3632,17 @@ export const schemas = {
           description:
             "Description from the package draft manifest; empty string when not provided.",
         },
+        icon: {
+          type: ["string", "null"],
+          description:
+            "An integration's logo: its draft manifest `icon`, read as written (an Iconify id or an image URL, as the integration index rows carry it), `null` when it declares none. Always `null` for an agent or a skill: an agent's identity (icon and colour) is the agent index's, a skill is drawn by its type.",
+        },
+        source_kind: {
+          type: ["string", "null"],
+          enum: ["local", "remote", "none", null],
+          description:
+            "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
+        },
         ...LIBRARY_HOME_PROPERTIES,
         access: {
           $ref: "#/components/schemas/ReachAccess",
@@ -3631,6 +3658,12 @@ export const schemas = {
           type: "boolean",
           description:
             "Active in every space by the deployment's default alone (a system-source package the deployment switches on: an agent or a skill it ships, or an integration bound to the runtime): an offer would change nothing, so `PUT …/access` refuses to turn an axis on (400) while an existing offer can still be turned off.",
+        },
+        used_by_agents: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "How many distinct agents of the organization declare this package as a dependency (an agent naming it in several dependency maps counts once, never itself), counted over every space whatever the caller reads — the count an index row carries (`used_by_agents`). While any package declares it, its deletion is refused (`409 in_use`).",
         },
         activation: {
           type: "array",

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { linkedSpacePath } from "../../lib/across-spaces";
 import { describe, expect, it } from "bun:test";
 import type { ReactElement, ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
@@ -20,6 +19,7 @@ import {
 import { FileAttachment } from "../../../../../packages/module-chat/src/ui/file-attachment.tsx";
 import { ThreadRunLine } from "../../../../../packages/module-chat/src/ui/thread-run-line.tsx";
 import { render } from "../../test/render.tsx";
+import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
 import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
 import { conversationStats } from "@appstrate/module-chat/conversation-stats";
 import { mergeTurnMetadata } from "@appstrate/core/chat-turn-metadata";
@@ -100,7 +100,14 @@ function hostWith(granted: string[]): ChatHost {
     lang: "en",
     onPackagesChanged: () => {},
     renderSpaces: () => null,
-    linkInSpace: (path, spaceId) => linkedSpacePath(path, spaceId, "spc_a"),
+    // The host owns the address: a run opens in the space its call named.
+    runHref: (packageId, runId, spaceId) =>
+      studioPath(
+        { org: "acme", space: parseStudioSpace(spaceId) ?? ALL_SPACES },
+        runRest(packageId, runId),
+      ),
+    packageHref: () => "/",
+    orgHref: (rest) => `/o/acme/${rest}`,
     useSpaceLabelOf: () => () => undefined,
   };
 }
@@ -109,7 +116,7 @@ describe("chat page session scope", () => {
   it("derives unread markers from the same space cache as its conversation list", () => {
     const qc = new QueryClient();
     qc.setQueryData(
-      sessionsQueryKey("spc_a"),
+      sessionsQueryKey("org_1", "spc_a"),
       cache([
         conversation("chat_active", "Active conversation", true),
         conversation("chat_unread", "Unread in A", true),
@@ -117,7 +124,7 @@ describe("chat page session scope", () => {
       ]),
     );
     qc.setQueryData(
-      sessionsQueryKey("spc_b"),
+      sessionsQueryKey("org_1", "spc_b"),
       cache([conversation("chat_other", "Only in B", true)]),
     );
 
@@ -137,7 +144,7 @@ describe("chat page session scope", () => {
 describe("chat surfaces held to the caller's grants", () => {
   it("tells a read-only caller with no conversations nothing about sending one", () => {
     const qc = new QueryClient();
-    qc.setQueryData(sessionsQueryKey("spc_a"), cache([]));
+    qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), cache([]));
 
     const readOnly = renderConversationList(qc, (p) => p === "chat:read");
     expect(readOnly).toContain("threads.emptyReadOnly");
@@ -193,7 +200,7 @@ describe("chat surfaces held to the caller's grants", () => {
     const granted = card(["runs:read"]);
     expect(granted).toContain("shimmer-text");
     expect(granted).toContain('title="run.openPage"');
-    expect(granted).toContain("?enterSpace=spc_b");
+    expect(granted).toContain('href="/o/acme/s/spc_b/agents/@acme/bot/runs/run_1"');
     expect(granted).toContain("<button");
   });
 });

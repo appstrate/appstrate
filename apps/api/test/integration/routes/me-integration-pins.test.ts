@@ -44,7 +44,7 @@ import type { ConnectionDeleteImpact } from "../../../src/services/me-connection
 import {
   auditEvents,
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   schedules,
 } from "@appstrate/db/schema";
@@ -853,11 +853,13 @@ describe("/api/me/integration-pins", () => {
 
       // A soft org default below the pin still names the set once the pin is gone.
       const [orgDefault] = await db
-        .insert(integrationOrgDefaults)
+        .insert(spaceIntegrationDefaults)
         .values({ spaceId: ctx.defaultSpaceId, integrationId: INTEGRATION, connectionIds: [kept] })
-        .returning({ id: integrationOrgDefaults.id });
+        .returning({ id: spaceIntegrationDefaults.id });
       expect(await counts()).toEqual([[1, 0]]);
-      await db.delete(integrationOrgDefaults).where(eq(integrationOrgDefaults.id, orgDefault!.id));
+      await db
+        .delete(spaceIntegrationDefaults)
+        .where(eq(spaceIntegrationDefaults.id, orgDefault!.id));
 
       // A pin that only shrinks stays a name.
       await pinSet([gone, kept]);
@@ -1120,7 +1122,7 @@ describe("/api/me/integration-pins", () => {
     }
 
     async function defaultRow(connectionIds: string[], enforce: boolean): Promise<void> {
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: INTEGRATION,
         connectionIds,
@@ -1148,12 +1150,12 @@ describe("/api/me/integration-pins", () => {
       },
       {
         name: "an enforced org default",
-        by: "the space's enforced default",
+        by: "the enforced default in force here",
         impose: (shared) => defaultRow([shared], true),
       },
       {
         name: "an open admin pin under an enforced default",
-        by: "an admin pin the space's enforced default closes to additions",
+        by: "an admin pin the enforced default in force here closes to additions",
         impose: async (shared) => {
           await adminPinRow([shared], true);
           await defaultRow([shared], true);

@@ -24,11 +24,13 @@ import {
   spacePackages,
   integrationConnections,
   integrationPins,
+  orgIntegrationPins,
   packages,
+  spaces,
 } from "@appstrate/db/schema";
-import type { IntegrationPinRow as PinRow } from "@appstrate/db/schema";
 import type {
   AccessibleIntegrationConnection,
+  AdminPinValue,
   ConsumingAgentSummary,
   IntegrationAgentResolution,
   IntegrationCandidate,
@@ -43,13 +45,15 @@ import {
 import { getPackageDisplayName } from "../lib/package-helpers.ts";
 import { conflict, notFound } from "../lib/errors.ts";
 import type { DbOrTx, Tx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import type { OrgRole } from "@appstrate/core/permissions";
 import type { ValidationFieldError } from "../lib/errors.ts";
 import { getPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { fetchIntegrationManifest, resolveRunIntegrationVersions } from "./integration-service.ts";
-import { getOrgDefault, isDefaultEnforced } from "./integration-org-defaults-service.ts";
+import { getSpaceDefault } from "./space-integration-defaults-service.ts";
+import { defaultInForce, spacesEnforcingDefault } from "./defaults-in-force.ts";
 import { resolveConnectionOwnerNames } from "./integration-connection-owner-names.ts";
 import {
   connectionReach,
@@ -78,12 +82,27 @@ import type {
 } from "@appstrate/core/integration";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { userConnectionsBlockedBy } from "./package-settings.ts";
-import { pinLayer, removeNamingLayer, withinFloor } from "./schedules-named-by-layer.ts";
+import {
+  disableSchedulesOfRemovedLayers,
+  pinLayer,
+  removeNamingLayer,
+  withinFloor,
+} from "./schedules-named-by-layer.ts";
+import {
+  adminPinInForce,
+  adminPinsInForce,
+  orgPinCovers,
+  type AdminPinInForce,
+} from "./admin-pins-in-force.ts";
+import { lockIntegrationGovernance, type GovernanceChange } from "./governance-levels.ts";
+import { placedSql } from "./package-activation.ts";
 
 // Canonical wire shapes live in @appstrate/shared-types so the frontend
 // hook and OpenAPI spec can't drift from the service. Local aliases keep
 // the existing call sites readable.
 type PinSummary = IntegrationPin;
+/** An admin pin as the space lists it, with the organization's pin a space's own pin replaces. */
+type ListedAdminPin = PinSummary & { organization: AdminPinValue | null };
 
 // ─────────────────────────── block_user_connections toggle ────────────────────
 
@@ -147,57 +166,101 @@ export function pinAudit(connectionIds: string[] | null): AuditPayload | null {
 }
 
 /** A pin row's set and whether the run's selection may add to it — an admin pin's audited state. */
-type PinState = { connectionIds: string[]; allowAdditionalConnections: boolean };
+export type PinState = { connectionIds: string[]; allowAdditionalConnections: boolean };
 
-/** {@link PinState} of a pin's wire summary. */
-export function adminPinAudit(pin: PinSummary): PinState {
+/** {@link PinState} of an admin pin on the wire. */
+export function adminPinAudit(
+  pin: Pick<IntegrationPin, "connection_ids" | "allow_additional_connections">,
+): PinState {
   return {
     connectionIds: pin.connection_ids,
     allowAdditionalConnections: pin.allow_additional_connections,
   };
 }
 
-function toPinSummary(pin: PinRow, agentActive: boolean): PinSummary {
+/** A stored admin pin on the wire, the space's or the organization's. */
+function adminPinWire(
+  pin: PinState & { packageId: string; integrationId: string; createdAt: Date; updatedAt: Date },
+): Omit<IntegrationPin, "agent_active" | "level"> {
   return {
     agent_package_id: pin.packageId,
     integration_package_id: pin.integrationId,
     connection_ids: pin.connectionIds,
     allow_additional_connections: pin.allowAdditionalConnections,
-    agent_active: agentActive,
     createdAt: pin.createdAt.toISOString(),
     updatedAt: pin.updatedAt.toISOString(),
   };
 }
 
+/** The pairs of `spaceIds` × `agentPackageIds` where the agent is active (activePackagesFilter). */
+export async function activeAgentPlacements(
+  executor: DbOrTx,
+  orgId: string,
+  spaceIds: readonly string[],
+  agentPackageIds: readonly string[],
+): Promise<{ spaceId: string; agentPackageId: string }[]> {
+  if (spaceIds.length === 0 || agentPackageIds.length === 0) return [];
+  return executor
+    .select({ spaceId: spaces.id, agentPackageId: packages.id })
+    .from(spaces)
+    .innerJoin(packages, inArray(packages.id, [...agentPackageIds]))
+    .where(
+      and(inArray(spaces.id, [...spaceIds]), activePackagesFilter({ orgId }, "agent", spaces.id)),
+    );
+}
+
 /**
- * List every admin pin governing a (space, integration), each with whether its agent is ACTIVE
- * here ({@link activePackagesFilter}, as {@link listOpenAdminPinAgents} asks it): a pin of an agent
- * that runs nowhere still stands, and still names its connections. Used by the admin UI to render
- * the per-agent pin section + by the runtime resolver via the dedicated `loadPins` helper (private
- * to the resolver, see integration-connection-resolver.ts).
+ * List every admin pin in force for a (space, integration) ({@link adminPinsInForce}), the space's
+ * own and those it inherits from the organization (`level`) for an agent placed here, each with
+ * whether its agent is ACTIVE here: a pin of an agent that runs nowhere still stands, and still
+ * names its connections. A space's own pin carries the organization's pin it replaces, read in
+ * one query for the whole list.
  */
 export async function listIntegrationPins(
   scope: SpaceScope,
   integrationId: string,
-): Promise<PinSummary[]> {
-  const agentActive = activePackagesFilter(scope, "agent", scope.spaceId);
-  const rows = await db
-    .select({
-      pin: integrationPins,
-      // No package row (left join): every conjunct is NULL, so not active.
-      agentActive: sql<boolean>`coalesce((${agentActive}), false)`.mapWith(Boolean),
-    })
-    .from(integrationPins)
-    .leftJoin(packages, eq(packages.id, integrationPins.packageId))
-    .where(
-      and(
-        eq(integrationPins.spaceId, scope.spaceId),
-        eq(integrationPins.integrationId, integrationId),
-        isNull(integrationPins.userId),
-      ),
-    )
-    .orderBy(integrationPins.packageId);
-  return rows.map((row) => toPinSummary(row.pin, row.agentActive));
+): Promise<ListedAdminPin[]> {
+  const inForce = await adminPinsInForce(db, scope.spaceId, { integrationIds: [integrationId] });
+  const agentsAt = (level: AdminPinInForce["level"]) =>
+    inForce.filter((pin) => pin.level === level).map((pin) => pin.packageId);
+  const [inherited, own] = [agentsAt("organization"), agentsAt("space")];
+  const [placedRows, replacedRows] = await Promise.all([
+    inherited.length === 0
+      ? []
+      : db
+          .select({ id: packages.id })
+          .from(packages)
+          .where(and(inArray(packages.id, inherited), placedSql(scope.spaceId))),
+    own.length === 0
+      ? []
+      : db
+          .select({
+            packageId: orgIntegrationPins.packageId,
+            connection_ids: orgIntegrationPins.connectionIds,
+            allow_additional_connections: orgIntegrationPins.allowAdditionalConnections,
+          })
+          .from(orgIntegrationPins)
+          .where(
+            and(
+              eq(orgIntegrationPins.integrationId, integrationId),
+              inArray(orgIntegrationPins.packageId, own),
+              orgPinCovers(scope.spaceId),
+            ),
+          ),
+  ]);
+  const placed = new Set(placedRows.map((row) => row.id));
+  const replaced = new Map(replacedRows.map(({ packageId, ...value }) => [packageId, value]));
+  // The organization's pin of an agent placed elsewhere only is not this space's to name.
+  const pins = inForce.filter((pin) => pin.level === "space" || placed.has(pin.packageId));
+  const ids = pins.map((pin) => pin.packageId);
+  const placements = await activeAgentPlacements(db, scope.orgId, [scope.spaceId], ids);
+  const active = new Set(placements.map((row) => row.agentPackageId));
+  return pins.map((pin) => ({
+    ...adminPinWire(pin),
+    agent_active: active.has(pin.packageId),
+    level: pin.level,
+    organization: (pin.level === "space" && replaced.get(pin.packageId)) || null,
+  }));
 }
 
 /**
@@ -247,9 +310,9 @@ interface SetPinInput {
  *      leak the admin's identity to other members at run time).
  * An empty set pins to none; the resolver refuses it where the running version requires the integration.
  *
- * Opening is refused with 409 `connection_additions_conflict` while the space enforces a default
- * for the integration (an enforced default is always closed, and the two would otherwise disagree
- * on what may add). Purges the member pins it masks ({@link purgeMemberPins}).
+ * The admin pin in force here (the space's own, else the organization's) goes to this one
+ * ({@link applyAdminPinTransition}): opening is refused while the space enforces a default, and
+ * the member pins it masks are purged.
  */
 export async function upsertIntegrationPin(
   scope: SpaceScope,
@@ -267,8 +330,13 @@ export async function upsertIntegrationPin(
   });
 }
 
-/** A member pin a governance write or delete purged: its owner, its agent and the set it held. */
-export type PurgedMemberPin = { userId: string; agentPackageId: string; connectionIds: string[] };
+/** A member pin a governance write or delete purged: its space, owner, agent and set. */
+export type PurgedMemberPin = {
+  spaceId: string;
+  userId: string;
+  agentPackageId: string;
+  connectionIds: string[];
+};
 
 /** A pin write: the state it replaced (`null` when there was none), the stored pin, the purge. */
 interface PinWrite {
@@ -293,31 +361,30 @@ function pinKey(
 }
 
 /**
- * Delete, on `tx`, the member pins of (space, integration) — one agent's, or every agent's for
- * `agentPackageId: null` — and return them by agent then owner, for the audit.
+ * Delete, on `tx`, the member pins of (space, integration) for each of `spaceIds` — one agent's,
+ * or every agent's for `agentPackageId: null` — and return them by space, agent then owner, for
+ * the audit.
  *
  * The rule: no member pin survives under a governance admitting no addition (a closed admin pin,
  * an enforced org default). Masked there, it would otherwise come back unasked — as an addition, or
  * as an ungoverned selection nobody chose again. So, in the writer's transaction:
- *   - an admin pin write purges its (space, agent, integration) when the pin is stored closed or
- *     replaces a closed one; none → open and open → open keep them;
- *   - an admin pin delete purges them when the pin was closed, or open under an enforced default
- *     (which masks them from then on); deleting an open pin otherwise passes its `floor`, and only
- *     those strictly narrowing it go ({@link withinFloor}): they added nothing, and ungoverned would
- *     bind fewer connections as written;
+ *   - the admin pin in force changing purges its (space, agent, integration) as
+ *     {@link applyAdminPinTransition} states;
  *   - an org default write or delete purges every agent's when the default is, or was, enforced (a
  *     closed admin pin left none, and the enforced default closes an open one).
- * A member pin write under such a governance is refused instead ({@link assertMemberPinBinds}).
+ * `floor` keeps all but those strictly narrowing it ({@link withinFloor}). A member pin write under
+ * such a governance is refused instead ({@link assertMemberPinBinds}).
  */
 export async function purgeMemberPins(
   tx: Tx,
-  scope: SpaceScope,
+  spaceIds: readonly string[],
   integrationId: string,
   agentPackageId: string | null,
   floor?: readonly string[],
 ): Promise<PurgedMemberPin[]> {
+  if (spaceIds.length === 0) return [];
   const reached = and(
-    eq(integrationPins.spaceId, scope.spaceId),
+    inArray(integrationPins.spaceId, [...spaceIds]),
     eq(integrationPins.integrationId, integrationId),
     isNotNull(integrationPins.userId),
     agentPackageId === null ? undefined : eq(integrationPins.packageId, agentPackageId),
@@ -338,87 +405,70 @@ export async function purgeMemberPins(
     .delete(integrationPins)
     .where(and(reached, within ? inArray(integrationPins.id, within) : undefined))
     .returning({
+      spaceId: integrationPins.spaceId,
       userId: integrationPins.userId,
       agentPackageId: integrationPins.packageId,
       connectionIds: integrationPins.connectionIds,
     });
-  return rows
-    .map((row) => ({ ...row, userId: row.userId! }))
-    .sort(
-      (a, b) =>
-        a.agentPackageId.localeCompare(b.agentPackageId) || a.userId.localeCompare(b.userId),
-    );
+  return rows.map((row) => ({ ...row, userId: row.userId! })).sort(byPurgedOrder);
+}
+
+function byPurgedOrder(a: PurgedMemberPin, b: PurgedMemberPin): number {
+  return (
+    codeUnitOrder(a.spaceId, b.spaceId) ||
+    codeUnitOrder(a.agentPackageId, b.agentPackageId) ||
+    codeUnitOrder(a.userId, b.userId)
+  );
 }
 
 /**
- * The agents, active in the space, whose admin pin of `integrationId` is open to additions — the
- * pins an enforced default would contradict. An inactive agent runs nowhere (the resolver closes
- * its additions under an enforced default anyway), so it is no conflict. On `tx`: the caller holds
- * {@link lockIntegrationGovernance}.
+ * The admin pin in force for (agent, integration) in each of `spaceIds` goes from `before` to
+ * `after` (`null`: none), on `tx`, behind the governance of every space: what {@link purgeMemberPins}
+ * states, the 409 an open pin meets where a space running the agent enforces a default, and, on a
+ * removal, the schedules it leaves unnamed or narrowing its floor disabled.
  */
-export async function listOpenAdminPinAgents(
+export async function applyAdminPinTransition(
   tx: Tx,
-  scope: SpaceScope,
+  orgId: string,
+  spaceIds: readonly string[],
+  agentPackageId: string,
   integrationId: string,
-): Promise<string[]> {
-  const rows = await tx
-    .select({ agentPackageId: integrationPins.packageId })
-    .from(integrationPins)
-    .innerJoin(packages, eq(packages.id, integrationPins.packageId))
-    .where(
-      and(
-        eq(integrationPins.spaceId, scope.spaceId),
-        eq(integrationPins.integrationId, integrationId),
-        isNull(integrationPins.userId),
-        eq(integrationPins.allowAdditionalConnections, true),
-        activePackagesFilter(scope, "agent", scope.spaceId),
-      ),
-    )
-    .orderBy(integrationPins.packageId);
-  return rows.map((row) => row.agentPackageId);
-}
-
-/**
- * Serialize the writers of a (space, integration)'s governance — the admin and member pin upsert
- * and delete, the org default upsert and delete, and an armed schedule write's re-check
- * (`assertScheduleGovernanceUnchanged`) — for the rest of the transaction. Each writer checks the
- * OTHER side, or purges the member pins it masks, and then writes its own, and under READ
- * COMMITTED two concurrent writers can both pass the check before either commits; with the lock the
- * second one reads the first's committed rows: refused, or purging the member pin written in
- * between. Taken FIRST, before any read.
- */
-export async function lockIntegrationGovernance(
-  tx: Tx,
-  spaceId: string,
-  integrationId: string,
-): Promise<void> {
-  await lockIntegrationGovernances(tx, [{ spaceId, integrationId }]);
-}
-
-/**
- * {@link lockIntegrationGovernance} for every pair of `pairs`, deduplicated, in one statement and
- * in (space, integration) code-unit order, the order every multi-pair writer takes them in.
- */
-export async function lockIntegrationGovernances(
-  tx: Tx,
-  pairs: readonly { spaceId: string; integrationId: string }[],
-): Promise<void> {
-  const unique = new Map(pairs.map((pair) => [`${pair.spaceId}\0${pair.integrationId}`, pair]));
-  const keys = [...unique.values()]
-    .sort(
-      (a, b) =>
-        codeUnitOrder(a.spaceId, b.spaceId) || codeUnitOrder(a.integrationId, b.integrationId),
-    )
-    .map((pair) => `integration-governance:${pair.spaceId}:${pair.integrationId}`);
-  if (keys.length === 0) return;
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(k.key)::bigint)
-    FROM (SELECT key FROM jsonb_array_elements_text(${JSON.stringify(keys)}::jsonb)
-      WITH ORDINALITY AS t(key, n) ORDER BY n) AS k`);
-}
-
-/** Code-unit order: the same on every host, where `localeCompare` follows a locale. */
-export function codeUnitOrder(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  before: PinState | null,
+  after: PinState | null,
+): Promise<{ memberPinsCleared: PurgedMemberPin[]; disabledScheduleIds: string[] }> {
+  const enforcing = await spacesEnforcingDefault(tx, spaceIds, integrationId);
+  if (after?.allowAdditionalConnections) {
+    const [running] = await activeAgentPlacements(tx, orgId, [...enforcing], [agentPackageId]);
+    if (running) {
+      throw conflict(
+        "connection_additions_conflict",
+        `An admin pin open to additions cannot govern '${agentPackageId}' in space '${running.spaceId}': that space enforces a default connection set for '${integrationId}', and an enforced default is always closed. Stop enforcing it there, or keep the pin closed.`,
+      );
+    }
+  }
+  const closed = (pin: PinState | null) => pin !== null && !pin.allowAdditionalConnections;
+  const purge = (among: readonly string[], floor?: readonly string[]) =>
+    purgeMemberPins(tx, among, integrationId, agentPackageId, floor);
+  let memberPinsCleared: PurgedMemberPin[] = [];
+  if (closed(before) || closed(after)) memberPinsCleared = await purge(spaceIds);
+  else if (before !== null && after === null) {
+    memberPinsCleared = [
+      ...(await purge([...enforcing])),
+      ...(await purge(
+        spaceIds.filter((spaceId) => !enforcing.has(spaceId)),
+        before.connectionIds,
+      )),
+    ].sort(byPurgedOrder);
+  }
+  if (before === null || after !== null) return { memberPinsCleared, disabledScheduleIds: [] };
+  const disabledScheduleIds = await disableSchedulesOfRemovedLayers(
+    tx,
+    spaceIds.map((spaceId) => ({
+      layer: pinLayer({ spaceId, agentPackageId, integrationId }, null),
+      removedFloor: before.connectionIds,
+    })),
+  );
+  return { memberPinsCleared, disabledScheduleIds };
 }
 
 /**
@@ -448,7 +498,6 @@ async function upsertPin(args: {
     await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
     // Behind the governance a client leaving the space takes, so a target it withdrew is refused.
     await validatePinTargets(scope, integrationId, connectionIds, args.validateOpts, tx);
-    if (allow) await assertNoEnforcedDefault(tx, scope, agentPackageId, integrationId);
     if (userIdValue !== null) {
       await assertMemberPinBinds(tx, scope, agentPackageId, integrationId, connectionIds);
     }
@@ -460,6 +509,10 @@ async function upsertPin(args: {
       .from(integrationPins)
       .where(pinKey(scope, agentPackageId, integrationId, userIdValue))
       .limit(1);
+    const inForce =
+      userIdValue === null
+        ? await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId)
+        : null;
     const [row] = toRows<{
       connection_ids: string | unknown[];
       allow_additional_connections: boolean;
@@ -478,61 +531,44 @@ async function upsertPin(args: {
       RETURNING connection_ids, allow_additional_connections, created_at, updated_at
     `),
     );
-    const closedBeforeOrAfter =
-      !allow || (previous !== undefined && !previous.allowAdditionalConnections);
-    const memberPinsCleared =
-      userIdValue === null && closedBeforeOrAfter
-        ? await purgeMemberPins(tx, scope, integrationId, agentPackageId)
-        : [];
+    const { memberPinsCleared } =
+      userIdValue === null
+        ? await applyAdminPinTransition(
+            tx,
+            scope.orgId,
+            [scope.spaceId],
+            agentPackageId,
+            integrationId,
+            inForce,
+            { connectionIds, allowAdditionalConnections: allow },
+          )
+        : { memberPinsCleared: [] };
+    const stored = {
+      packageId: agentPackageId,
+      integrationId,
+      connectionIds: integrationPins.connectionIds.mapFromDriverValue(row!.connection_ids),
+      allowAdditionalConnections: integrationPins.allowAdditionalConnections.mapFromDriverValue(
+        row!.allow_additional_connections,
+      ),
+      createdAt: integrationPins.createdAt.mapFromDriverValue(row!.created_at),
+      updatedAt: integrationPins.updatedAt.mapFromDriverValue(row!.updated_at),
+    } as Parameters<typeof adminPinWire>[0];
     return {
       previous: previous ?? null,
       memberPinsCleared,
-      pin: {
-        agent_package_id: agentPackageId,
-        integration_package_id: integrationId,
-        connection_ids: integrationPins.connectionIds.mapFromDriverValue(
-          row!.connection_ids,
-        ) as string[],
-        allow_additional_connections: integrationPins.allowAdditionalConnections.mapFromDriverValue(
-          row!.allow_additional_connections,
-        ) as boolean,
-        // A write requires the agent active here (`assertAgentActiveHere`).
-        agent_active: true,
-        createdAt: (
-          integrationPins.createdAt.mapFromDriverValue(row!.created_at) as Date
-        ).toISOString(),
-        updatedAt: (
-          integrationPins.updatedAt.mapFromDriverValue(row!.updated_at) as Date
-        ).toISOString(),
-      },
+      // A write requires the agent active here (`assertAgentActiveHere`).
+      pin: { ...adminPinWire(stored), agent_active: true, level: "space" },
     };
   });
-}
-
-/**
- * 409 `connection_additions_conflict` when the space enforces a default for the integration: an
- * enforced default is always closed, so an open admin pin under it would promise additions the
- * resolver never binds.
- */
-async function assertNoEnforcedDefault(
-  tx: Tx,
-  scope: SpaceScope,
-  agentPackageId: string,
-  integrationId: string,
-): Promise<void> {
-  if (!(await isDefaultEnforced(tx, scope, integrationId))) return;
-  throw conflict(
-    "connection_additions_conflict",
-    `The admin pin of '${agentPackageId}' cannot let members add connections to '${integrationId}': this space enforces a default connection set for it, and an enforced default is always closed. Stop enforcing the default first.`,
-  );
 }
 
 /**
  * A member pin is written only where it binds: 409 `connection_additions_blocked` under a governance
  * that admits no addition (an admin pin closed to additions, an enforced org default, or an open pin
  * under one — `!additionsOpen`), where it would only be masked; 409 `connection_set_too_large` under
- * an open admin pin when the floor plus the selection exceeds {@link MAX_CONNECTIONS_PER_INTEGRATION}.
- * Ungoverned, anything goes. Read on `tx`, behind {@link lockIntegrationGovernance}.
+ * an open admin pin in force (the space's or the organization's) when the floor plus the selection
+ * exceeds {@link MAX_CONNECTIONS_PER_INTEGRATION}. Ungoverned, anything goes. Read on `tx`, behind
+ * {@link lockIntegrationGovernance}.
  */
 async function assertMemberPinBinds(
   tx: Tx,
@@ -541,22 +577,15 @@ async function assertMemberPinBinds(
   integrationId: string,
   connectionIds: readonly string[],
 ): Promise<void> {
-  const [adminPin] = await tx
-    .select({
-      connectionIds: integrationPins.connectionIds,
-      allowAdditionalConnections: integrationPins.allowAdditionalConnections,
-    })
-    .from(integrationPins)
-    .where(pinKey(scope, agentPackageId, integrationId, null))
-    .limit(1);
-  const enforced = await isDefaultEnforced(tx, scope, integrationId);
+  const adminPin = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
+  const enforced = (await defaultInForce(tx, scope.spaceId, integrationId))?.enforce ?? false;
   if (!adminPin && !enforced) return;
   if (!additionsOpen(adminPin?.allowAdditionalConnections ?? false, enforced)) {
     const governance = adminPin
       ? enforced
-        ? "an admin pin the space's enforced default closes to additions"
+        ? "an admin pin the enforced default in force here closes to additions"
         : "an admin pin closed to additions"
-      : "the space's enforced default";
+      : "the enforced default in force here";
     throw conflict(
       "connection_additions_blocked",
       `The connections of '${integrationId}' for '${agentPackageId}' are imposed by ${governance}: a member's own selection cannot be added. Ask an admin to change that set.`,
@@ -573,54 +602,67 @@ async function assertMemberPinBinds(
 }
 
 /**
- * Delete one pin row — the admin pin for `userId: null`, else that member's — and disable the
- * schedules that leaves unnamed ({@link removeNamingLayer}); `previous` is the state it held, `null`
- * when there was none. Either takes {@link lockIntegrationGovernance} first: a schedule write
- * relying on the pin re-checks it behind the same lock. An admin pin delete purges the member pins
- * it masked ({@link purgeMemberPins}) before the schedules are judged — a schedule that relied on
- * one is disabled as unnamed with the rest — and removes its floor, so the schedules of the agent
- * narrowing it are disabled too (`removedFloor`).
+ * Delete one pin row behind {@link lockIntegrationGovernance}: the admin pin for `userId: null`
+ * ({@link removeOwnAdminPin}), else that member's ({@link removeNamingLayer}).
  */
 export async function deletePin(
   scope: SpaceScope,
   agentPackageId: string,
   integrationId: string,
   userId: string | null,
-): Promise<{
-  previous: PinState | null;
-  memberPinsCleared: PurgedMemberPin[];
-  disabledScheduleIds: string[];
-}> {
-  const pin = { spaceId: scope.spaceId, agentPackageId, integrationId };
-  const { previous, memberPinsCleared, disabledScheduleIds } = await removeNamingLayer(
-    pinLayer(pin, userId),
-    async (tx) => {
+): Promise<GovernanceChange<PinState>> {
+  if (userId === null) {
+    return db.transaction(async (tx) => {
       await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
-      const [row] = await tx
-        .delete(integrationPins)
-        .where(pinKey(scope, agentPackageId, integrationId, userId))
-        .returning({
-          connectionIds: integrationPins.connectionIds,
-          allowAdditionalConnections: integrationPins.allowAdditionalConnections,
-        });
-      if (!row || userId !== null) return { previous: row ?? null, memberPinsCleared: [] };
-      // Open and ungoverned after: only those strictly narrowing the floor go.
-      const keepsAdditions =
-        row.allowAdditionalConnections && !(await isDefaultEnforced(tx, scope, integrationId));
-      return {
-        previous: row,
-        memberPinsCleared: await purgeMemberPins(
-          tx,
-          scope,
-          integrationId,
-          agentPackageId,
-          keepsAdditions ? row.connectionIds : undefined,
-        ),
-        removedFloor: row.connectionIds,
-      };
-    },
-  );
-  return { previous, memberPinsCleared, disabledScheduleIds };
+      return removeOwnAdminPin(tx, scope, agentPackageId, integrationId);
+    });
+  }
+  const pin = { spaceId: scope.spaceId, agentPackageId, integrationId };
+  return removeNamingLayer(pinLayer(pin, userId), async (tx) => {
+    await lockIntegrationGovernance(tx, scope.spaceId, integrationId);
+    const [row] = await tx
+      .delete(integrationPins)
+      .where(pinKey(scope, agentPackageId, integrationId, userId))
+      .returning({
+        connectionIds: integrationPins.connectionIds,
+        allowAdditionalConnections: integrationPins.allowAdditionalConnections,
+      });
+    return { previous: row ?? null, memberPinsCleared: [] };
+  });
+}
+
+/**
+ * Delete the space's own admin pin of (agent, integration) on `tx`, behind the caller's governance
+ * lock: the admin pin in force goes from it to the one in force after it, the organization's in a
+ * team space where it pins the agent, else none ({@link applyAdminPinTransition}).
+ */
+export async function removeOwnAdminPin(
+  tx: Tx,
+  scope: SpaceScope,
+  agentPackageId: string,
+  integrationId: string,
+): Promise<GovernanceChange<PinState>> {
+  const [row] = await tx
+    .delete(integrationPins)
+    .where(pinKey(scope, agentPackageId, integrationId, null))
+    .returning({
+      connectionIds: integrationPins.connectionIds,
+      allowAdditionalConnections: integrationPins.allowAdditionalConnections,
+    });
+  if (!row) return { previous: null, memberPinsCleared: [], disabledScheduleIds: [] };
+  const after = await adminPinInForce(tx, scope.spaceId, agentPackageId, integrationId);
+  return {
+    previous: row,
+    ...(await applyAdminPinTransition(
+      tx,
+      scope.orgId,
+      [scope.spaceId],
+      agentPackageId,
+      integrationId,
+      row,
+      after,
+    )),
+  };
 }
 
 /**
@@ -650,6 +692,7 @@ export async function validatePinTargets(
 ): Promise<void> {
   if (connectionIds.length === 0) return;
   const c = integrationConnections;
+  // Key-shared until commit: a concurrent delete waits, then finds the pin (`connection_pinned`).
   const reachable = await executor
     .select({ id: c.id })
     .from(c)
@@ -661,7 +704,9 @@ export async function validatePinTargets(
           ? sharedInSpace(scope.spaceId)
           : usableInSpace(scope.spaceId, { type: "user", id: opts.allowOwnedBy }),
       ),
-    );
+    )
+    .orderBy(c.id)
+    .for("key share");
   // Postgres compares uuids case-insensitively; the ids it returns are lowercase.
   const found = new Set(reachable.map((r) => r.id));
   const refused = connectionIds.find((id) => !found.has(id.toLowerCase()));
@@ -865,14 +910,14 @@ async function resolveAgentIntegrationPick(args: {
 
   const memberPins = args.memberPins;
 
-  const [candidatesRaw, adminPins, blocked, orgDefault] = await Promise.all([
+  const [candidatesRaw, adminPins, blocked, spaceDefault] = await Promise.all([
     listAccessibleConnections(scope, integrationId, caller, orgRole),
     listIntegrationPins(scope, integrationId),
     userConnectionsBlockedBy(scope.spaceId, integrationId, {
       space: caller.governs,
       organization: caller.liftsOrgBlock(),
     }),
-    getOrgDefault(scope, integrationId),
+    getSpaceDefault(scope, integrationId),
   ]);
 
   // `null` = no pin; `[]` = a pin to no connection.
@@ -923,11 +968,11 @@ async function resolveAgentIntegrationPick(args: {
     resolved_missing_scopes: err?.missingScopes ?? [],
     admin_pinned_connection_ids: adminPinnedConnectionIds,
     member_pinned_connection_ids: memberPinnedConnectionIds,
-    org_default_connection_ids: orgDefault?.connection_ids ?? null,
-    org_default_enforced: orgDefault?.enforce ?? false,
+    org_default_connection_ids: spaceDefault?.connection_ids ?? null,
+    org_default_enforced: spaceDefault?.enforce ?? false,
     additional_connections_allowed: additionsOpen(
       adminPin?.allow_additional_connections ?? false,
-      orgDefault?.enforce ?? false,
+      spaceDefault?.enforce ?? false,
     ),
     can_add_connection: caller.canConnect && blocked === null,
     candidates,

@@ -76,8 +76,8 @@ async function catalogEntry(apiClient: {
 }
 
 /** Add the configuration with its organization key, then exactly {@link MODEL_ID}. */
-async function addConfigWithOneModel(page: Page): Promise<void> {
-  const dialog = await connectKey(page);
+async function addConfigWithOneModel(page: Page, orgSlug: string): Promise<void> {
+  const dialog = await connectKey(page, orgSlug);
   await tickOnly(dialog, MODEL_ID);
   await dialog.getByRole("button", { name: SAVE, exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -87,8 +87,8 @@ async function addConfigWithOneModel(page: Page): Promise<void> {
  * Add the configuration and answer its connect step with an organization key (Anthropic also takes
  * a subscription, so the step asks which); resolves to its model list.
  */
-async function connectKey(page: Page): Promise<Locator> {
-  await addConfiguration(page, PROVIDER);
+async function connectKey(page: Page, orgSlug: string): Promise<Locator> {
+  await addConfiguration(page, orgSlug, PROVIDER);
   return connectWithKey(page, "sk-e2e", KEY_MODE);
 }
 
@@ -105,10 +105,11 @@ test.describe("Catalogued model — UI", () => {
   test("offers the provider's catalog, narrows it, and adds the checked model", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { label } = await catalogEntry(apiClient);
     // The catalog is free to read: the list is there with no key to detect with.
-    await addConfiguration(page, PROVIDER);
+    await addConfiguration(page, browserCtx.org.orgSlug, PROVIDER);
     const dialog = await skipConnect(page);
 
     await expect(modelRow(dialog, MODEL_ID)).toBeVisible();
@@ -142,6 +143,7 @@ test.describe("Catalogued model — UI", () => {
 
   test("quits the whole flow when the connect step is closed, dismissed or escaped", async ({
     authedPage: page,
+    browserCtx,
   }) => {
     // The configuration is created at the service step: each exit leaves it waiting for its
     // connection, one more « À connecter » on the page each time (a repeated label may be
@@ -150,7 +152,7 @@ test.describe("Catalogued model — UI", () => {
 
     // « Fermer », the footer dismiss of the add flow (« Annuler » outside it), is not « go on »:
     // no model list opens.
-    await addConfiguration(page, PROVIDER);
+    await addConfiguration(page, browserCtx.org.orgSlug, PROVIDER);
     const connect = connectDialog(page);
     await footerClose(connect).click();
     await expect(connect).toBeHidden();
@@ -158,7 +160,7 @@ test.describe("Catalogued model — UI", () => {
     await expect(waiting).toHaveCount(1);
 
     // Escape ends the flow the same way.
-    await addConfiguration(page, PROVIDER);
+    await addConfiguration(page, browserCtx.org.orgSlug, PROVIDER);
     await expect(connectDialog(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(connectDialog(page)).toBeHidden();
@@ -166,7 +168,7 @@ test.describe("Catalogued model — UI", () => {
     await expect(waiting).toHaveCount(2);
 
     // So does the corner ✕, which has the same name as the footer button.
-    await addConfiguration(page, PROVIDER);
+    await addConfiguration(page, browserCtx.org.orgSlug, PROVIDER);
     await cornerClose(connectDialog(page)).click();
     await expect(connectDialog(page)).toBeHidden();
     await expect(modelChoiceDialog(page)).toHaveCount(0);
@@ -176,9 +178,10 @@ test.describe("Catalogued model — UI", () => {
   test("renames a catalogued row without freezing its catalog values", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { contextWindow } = await catalogEntry(apiClient);
-    await addConfigWithOneModel(page);
+    await addConfigWithOneModel(page, browserCtx.org.orgSlug);
 
     const dialog = await openModelSettings(page);
 
@@ -212,9 +215,10 @@ test.describe("Catalogued model — UI", () => {
   test("answers for one capability without freezing the three it did not touch", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
     const { contextWindow } = await catalogEntry(apiClient);
-    await addConfigWithOneModel(page);
+    await addConfigWithOneModel(page, browserCtx.org.orgSlug);
 
     const dialog = await openModelSettings(page);
 

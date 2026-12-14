@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { $api, client } from "../api/client";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
-import { useCurrentSpaceId } from "./use-current-space";
+import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useListScope, useOrgScope } from "./use-org-scope";
 import { markAllReadIn } from "../lib/mark-all-read";
 
@@ -113,16 +113,25 @@ export function invalidateNotificationQueries(
   }
 }
 
-/** One notification of the caller — the notification's page. */
+/** Under « Tous les espaces » read through the organization, which finds its space. */
 export function useNotification(id: string | undefined) {
   const scope = useOrgScope();
   const spaceId = useCurrentSpaceId();
-  return $api.useQuery(
+  const orgId = useCurrentOrgId();
+  const across = useAllSpaces();
+  const inSpace = $api.useQuery(
     "get",
     "/api/notifications/{id}",
     { params: { header: scope.header, path: { id: id ?? "" } } },
-    { enabled: !!spaceId && !!id },
+    { enabled: !across && !!spaceId && !!id },
   );
+  const inOrg = $api.useQuery(
+    "get",
+    "/api/orgs/{orgId}/notifications/{id}",
+    { params: { path: { orgId: orgId ?? "", id: id ?? "" } } },
+    { enabled: across && !!orgId && !!id },
+  );
+  return across ? inOrg : inSpace;
 }
 
 export function useMarkRead() {

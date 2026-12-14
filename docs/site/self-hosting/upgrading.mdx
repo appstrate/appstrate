@@ -7,7 +7,7 @@ An upgrade is more than an image swap. Migrations run at boot and cannot be roll
 
 ## 1. Check what you run and what is supported
 
-On the Docker tiers, the running version is `APPSTRATE_VERSION` in your install directory's `.env` (a Tier 0 `.env` has none). It is also shown at the bottom of the Settings sidebar, and on `/health`. Image tags are the release version without a leading `v`, for example `1.0.0-beta.68`.
+On the Docker tiers, the running version is `APPSTRATE_VERSION` in your install directory's `.env` (a Tier 0 `.env` has none). It is also shown at the foot of the side rail of the **Settings** and **Account** pages, and on `/health`. Image tags are the release version without a leading `v`, for example `1.0.0-beta.68`.
 
 Security fixes cover the last 12 releases or 6 months. An upgrade from outside that window is not supported: reinstall instead of upgrading in place. See [SECURITY.md](https://github.com/appstrate/appstrate/blob/main/SECURITY.md).
 

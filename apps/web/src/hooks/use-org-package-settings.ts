@@ -5,9 +5,14 @@ import { $api, type paths } from "../api/client";
 import { splitPackageRef } from "../lib/package-paths";
 import { invalidateOrgPackageSettings, invalidatePaths, packageKeys } from "../lib/query-keys";
 import { invalidateIntegrationQueries } from "./use-integrations";
-import { resetBody, type ResetTarget, type SettingLevel } from "../lib/setting-level";
+import {
+  resetBody,
+  type OverridesReset,
+  type ResetTarget,
+  type SettingLevel,
+} from "../lib/setting-level";
 import { useOrgOnlyScope } from "./use-org-scope";
-import { useOverviewMode } from "./use-overview-mode";
+import { useSpansSpaces } from "./use-spans-spaces";
 import { usePermissions } from "./use-permissions";
 import { useSpacesFor } from "./use-space-action";
 
@@ -47,9 +52,9 @@ export const PACKAGE_LEVELS = {
 
 /** The level settings sections edit: the organization's in « Tous les espaces », else the space's. */
 export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWrite: boolean } {
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { can } = usePermissions();
-  return on
+  return spanning
     ? { level: "organization", canWrite: can(PACKAGE_LEVELS[type].orgPermission) }
     : { level: "space", canWrite: true };
 }
@@ -60,10 +65,10 @@ export function useSettingLevel(type: PackageKind): { level: SettingLevel; canWr
  */
 export function useConfiguresPackage(type: PackageKind, spaceIds: readonly string[]): boolean {
   const { can } = usePermissions();
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const { spacePermission, orgPermission } = PACKAGE_LEVELS[type];
   const configures = useSpacesFor({ permission: spacePermission }, spaceIds).offered;
-  return configures || (overview && can(orgPermission));
+  return configures || (spanning && can(orgPermission));
 }
 
 /** A merge into them: an absent field is unchanged, null clears it. */
@@ -105,7 +110,11 @@ export function useUpdateOrgPackageSettings(packageId: string, type: PackageKind
  * Returns spaces to the organization's value of one setting of `packageId`. The answer is the
  * organization's settings, written into their cache; the space reads it changed are refreshed.
  */
-export function useResetOrgPackageSettings(packageId: string, type: PackageKind) {
+export function useResetOrgPackageSettings(
+  packageId: string,
+  type: PackageKind,
+  target: ResetTarget,
+): OverridesReset {
   const qc = useQueryClient();
   const scope = useOrgOnlyScope();
   const path = splitPackageRef(packageId);
@@ -119,10 +128,8 @@ export function useResetOrgPackageSettings(packageId: string, type: PackageKind)
     },
   });
   return {
-    ...mutation,
-    /** The spaces of the write in flight, none while idle. */
     pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
-    reset: (target: ResetTarget, spaceIds: readonly string[], onSuccess?: () => void) =>
+    reset: (spaceIds, onSuccess) =>
       mutation.mutate({ params: { path }, body: resetBody(target, spaceIds) }, { onSuccess }),
   };
 }

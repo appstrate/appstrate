@@ -20,7 +20,7 @@ import { useOrgDetail } from "../hooks/use-org";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { useEndUsers } from "../hooks/use-end-users";
 import { useScheduleCaller } from "../hooks/use-can-write-schedule";
-import { useCurrentSpaceId } from "../hooks/use-current-space";
+import { useCurrentSpaceId } from "../hooks/use-scope";
 import { usePermissions } from "../hooks/use-permissions";
 import { catalogRoleValue, spaceRoleValue, useRoles } from "../hooks/use-roles";
 import { useSpaceMembers } from "../hooks/use-space-members";

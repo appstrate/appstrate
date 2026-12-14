@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A resize handle's keys: the arrow pointing past its edge widens the panel, so the right edge
- * (the chat's sidebar) answers the arrows the other way round from the left one (the context panel).
+ * A resize handle's keys, 16 px a press: the arrow pointing past its edge widens the panel, so the
+ * right edge (the shell bars) answers the arrows the other way round from the left one (the chat's
+ * context panel).
  */
 
 import { describe, expect, it } from "bun:test";
@@ -12,13 +13,13 @@ const bounds = { width: 300, min: 224, max: 480 };
 
 describe("keyedWidth", () => {
   it("widens toward the left edge with ArrowLeft", () => {
-    expect(keyedWidth("ArrowLeft", { edge: "left", ...bounds })).toBe(324);
-    expect(keyedWidth("ArrowRight", { edge: "left", ...bounds })).toBe(276);
+    expect(keyedWidth("ArrowLeft", { edge: "left", ...bounds })).toBe(316);
+    expect(keyedWidth("ArrowRight", { edge: "left", ...bounds })).toBe(284);
   });
 
   it("widens toward the right edge with ArrowRight", () => {
-    expect(keyedWidth("ArrowRight", { edge: "right", ...bounds })).toBe(324);
-    expect(keyedWidth("ArrowLeft", { edge: "right", ...bounds })).toBe(276);
+    expect(keyedWidth("ArrowRight", { edge: "right", ...bounds })).toBe(316);
+    expect(keyedWidth("ArrowLeft", { edge: "right", ...bounds })).toBe(284);
   });
 
   it("jumps to the bounds with Home and End, whatever the edge", () => {

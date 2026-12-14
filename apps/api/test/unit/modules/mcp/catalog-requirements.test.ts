@@ -493,11 +493,17 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided(
     "`schedules:read` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/schedules"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/schedules"],
+      [["GET"], "/api/orgs/{orgId}/schedules/{id}"],
+    ],
   ),
   ...rowDecided(
     "`files:read` in each space the caller reaches, and its run-read and `files:delete` grants there per row, read in the handler",
-    [[["GET"], "/api/orgs/{orgId}/files"]],
+    [
+      [["GET"], "/api/orgs/{orgId}/files"],
+      [["GET"], "/api/orgs/{orgId}/files/{id}"],
+    ],
   ),
   ...rowDecided(
     "`agents:read` or `agents:run` in each space the caller reaches, and its run-read grant there for the counters, read in the handler",
@@ -543,10 +549,16 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ]),
   ...rowDecided("the type's read in a space where the package is readable (`GET …/home`'s rule)", [
     [["GET"], "/api/org-packages/{scope}/{name}/settings"],
+    [["GET"], "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}"],
+    [["GET"], "/api/org-integrations/{scope}/{name}/default"],
   ]),
   ...rowDecided(
     "the type's read and `<type>:configure` (`integrations:configure` for the block) in each space the body names",
-    [[["POST"], "/api/org-packages/{scope}/{name}/settings/reset"]],
+    [
+      [["POST"], "/api/org-packages/{scope}/{name}/settings/reset"],
+      [["POST"], "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}/reset"],
+      [["POST"], "/api/org-integrations/{scope}/{name}/default/reset"],
+    ],
   ),
   ...rowDecided("`assertPackageShareAccess`: `<type>:share` in the package's home", [
     [["GET", "POST"], "/api/packages/{scope}/{name}/shares"],

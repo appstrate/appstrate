@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import type { PackageType } from "@appstrate/core/validation";
 import { usePermissions } from "../hooks/use-permissions";
 import { useCanReach } from "../hooks/use-can-reach";
+import { useOrgSlug } from "../hooks/use-scope";
 import { catalogueHref } from "../lib/catalogue-link";
 import { packagePermission } from "@appstrate/core/permissions";
 
@@ -35,8 +36,9 @@ export function SpaceLibraryHint({ type }: { type: PackageType }) {
   const { t } = useTranslation("common");
   const { can } = usePermissions();
   const canReach = useCanReach();
-  const href = catalogueHref(type);
-  if (!can(packagePermission(type, "read")) || !canReach(href)) return null;
+  const org = useOrgSlug();
+  const href = org ? catalogueHref(org, type) : null;
+  if (!href || !can(packagePermission(type, "read")) || !canReach(href)) return null;
   return (
     <Trans
       t={t}

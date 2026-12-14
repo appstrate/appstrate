@@ -28,7 +28,7 @@ function renderSection(entries: ResourceEntry[]): string {
       onChange={() => {}}
       toolPolicySpaceId={null}
     />,
-    { queryClient: memberSpaceClient([testSpace("spc_a", [])]), overview: false },
+    { queryClient: memberSpaceClient([testSpace("spc_a", [])]), spanning: false },
   );
 }
 

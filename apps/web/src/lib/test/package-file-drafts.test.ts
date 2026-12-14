@@ -6,6 +6,7 @@ import {
   packageUpdateBody,
   uploadedFileOperation,
   importRefusal,
+  withEditedManifest,
 } from "../package-file-drafts";
 import { PACKAGE_FILE_INLINE_MAX_BYTES } from "@appstrate/core/package-files";
 import type { PackageFileEntry } from "../package-file-tree";
@@ -117,5 +118,33 @@ describe("importRefusal", () => {
       key: "files.errorReserved",
       path: "manifest.json",
     });
+  });
+});
+
+describe("manifest edited from the explorer", () => {
+  const tree = [
+    { path: "manifest.json", size: 2, media_kind: "text" as const, inline: "{}" },
+    { path: "SKILL.md", size: 4, media_kind: "text" as const, inline: "body" },
+  ];
+
+  it("shows the edited manifest on its own entry, in place", () => {
+    const next = withEditedManifest(tree, { name: "@acme/x" });
+    const manifest = next.find((file) => file.path === "manifest.json");
+    expect(JSON.parse(manifest?.inline ?? "")).toEqual({ name: "@acme/x" });
+    expect(manifest?.size).toBe(new TextEncoder().encode(manifest?.inline ?? "").byteLength);
+    expect(next.find((file) => file.path === "SKILL.md")).toEqual(tree[1]);
+  });
+
+  it("leaves the tree alone when the manifest is untouched", () => {
+    expect(withEditedManifest(tree, null)).toBe(tree);
+  });
+
+  it("is sent beside the file operations, not as one of them", () => {
+    const body = packageUpdateBody({
+      manifest: { name: "@acme/x" },
+      operations: [{ op: "write", path: "SKILL.md", text: "new" }],
+    });
+    expect(body.manifest).toEqual({ name: "@acme/x" });
+    expect(body.operations).toEqual([{ op: "write", path: "SKILL.md", text: "new" }]);
   });
 });

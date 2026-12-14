@@ -20,7 +20,8 @@ import { $api, client, type components } from "../../../api/client.ts";
 import { ApiError } from "../../../api/errors.ts";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import { installFakeStorage } from "../../../test/fake-storage.ts";
-import { render } from "../../../test/render.tsx";
+// The picker links to the integration's page: rendered at an address naming the organization.
+import { renderInOrganization as render } from "../../../test/render.tsx";
 import {
   invalidateIntegrationQueries,
   type IntegrationAuthStatus,

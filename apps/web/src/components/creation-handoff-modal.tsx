@@ -7,6 +7,7 @@ import { buildChatCreationDraft, type CreationResource } from "../lib/creation-h
 import { useCanReach } from "../hooks/use-can-reach";
 import { ChoiceCard } from "./choice-card";
 import { Modal } from "./modal";
+import { useChatPath } from "../hooks/use-scope";
 
 interface CreationHandoffChoicesProps {
   resource: CreationResource;
@@ -20,14 +21,16 @@ interface CreationHandoffChoicesProps {
   onFromUrl?: () => void;
 }
 
+/** `spaceId`: the space the creation acts in, named in the dialog. */
 export function CreationHandoffModal({
+  spaceId,
   onClose,
   ...choices
-}: CreationHandoffChoicesProps & { onClose: () => void }) {
+}: CreationHandoffChoicesProps & { spaceId: string; onClose: () => void }) {
   const { t } = useTranslation("settings");
   return (
     <Modal
-      inSpace
+      inSpace={spaceId}
       onClose={onClose}
       title={t(`creation.title.${choices.resource}`)}
       className="sm:max-w-xl"
@@ -52,9 +55,10 @@ export function CreationHandoffChoices({
 }: CreationHandoffChoicesProps) {
   const { t } = useTranslation("settings");
   const canReach = useCanReach();
+  const chat = useChatPath();
   const chatPrompt = buildChatCreationDraft(resource, t, integration);
   // The chat route gate covers both the feature flag and the `chat:read` permission.
-  const chatAvailable = canReach("/chat");
+  const chatAvailable = canReach(chat());
 
   const methods = [
     ...(onFromUrl

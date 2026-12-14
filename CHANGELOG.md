@@ -6,9 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+1. After the release, while the platform runs, run `0072-chat-run-notice-links.ts`, dry run then `--apply` (`set -a && . ./.env && set +a && bun scripts/migration/0072-chat-run-notice-links.ts [--apply]`). Display only, not a boot guard: until it has run, the run link of a chat notice posted before the upgrade (a run that finished after the turn that launched it) opens the not-found page, the dashboard's addresses having moved to `/o/<org>/…`. A notice whose run no longer exists keeps its link and is counted (`scripts/migration/README.md`, "0072").
+
 ### Upgrade and client changes
 
+- `GET /api/orgs/{orgId}/schedules/{id}` and `GET /api/orgs/{orgId}/files/{id}` read one schedule or one file in whichever space of the organization holds it, with the body of their single-space twins (`GET /api/schedules/{id}`, `GET /api/files/{id}`), as runs and notifications already did. Both are read-only: a schedule's edit and a file's content, deletion and keep stay on the single-space routes, in the space the resource names (#2652).
+- **BREAKING**: the detail of a skill or an integration (`GET /api/packages/{skills|integrations}/{scope}/{name}`, and the body its writes echo) names the packages declaring it under `dependents`, each `{ id, display_name, type }` with `type` the package type (`agent`, `skill`, `integration`). It was `agents`, without a type, though it already listed every package of the organization declaring it, skills included; `agents` is no longer emitted. The list is the one a deletion is refused on (`409 in_use`), whatever the caller may read; the index's `used_by_agents` counts the agents among them (#2654).
+- `GET /api/library` and `GET /api/spaces/{id}/library` rows carry `used_by_agents` (how many distinct agents of the organization declare the package as a dependency; a deletion stays refused with `409 in_use` while any package declares it), `icon` (an integration's manifest `icon`, `null` otherwise) and `source_kind` (an integration's `source.kind`, `null` otherwise) (#2652).
+- **BREAKING**: a personal space's name is fixed. `PATCH /api/spaces/{id}` on a personal space refuses every field, `name` included, with `409 personal_space_immutable` (an empty body still answers 200 and writes nothing); the dashboard names a personal space in its reader's own words, so the stored name was never shown. Its « Espace de travail › Général » page is gone, like its Membres and Clés API pages.
+- **BREAKING**: `POST /api/spaces/{id}/convert-to-team` requires a body `{ "name": "…" }`, the team space's name (1 to 100 characters, as on create), written with the conversion; a request without it is a `400`. The organization's Espaces page asks for it in the conversion dialog.
 - `@appstrate/clickup-mcp` 1.2.8 matches ClickUp's remote MCP server again: it declares the eight ClickUp Brain tools the server now exposes (`clickup_ask_brain`, `clickup_get_brain_response`, `clickup_get_brain_controls`, `clickup_prepare_brain_upload`, `clickup_get_brain_upload`, `clickup_get_brain_upload_part`, `clickup_complete_brain_upload`, `clickup_cancel_brain_upload`), all in `default_tools` since none deletes anything, and drops `clickup_get_profile`, which the server no longer lists. An agent that named `clickup_get_profile` in its tool selection no longer gets it (#2630).
+
+### Dashboard
+
+- **BREAKING**: every page's address names what it shows, at one of four levels, each drawn in its own shell under one shared header (#2652):
+  - Instance, no organization: sign-in, invitations, `/onboarding/create`;
+  - Account, `/account/<page>`: general, appearance, security, your connections and your apps, in every organization;
+  - Organization, `/o/<org>/…`: the catalogue (`/o/<org>/catalogue/<type>`), a package's sheet (`/o/<org>/packages/@<scope>/<name>`), the organization's settings (`/o/<org>/settings/<page>`) and « Moi ici » (`/o/<org>/me/<page>`);
+  - Work, `/o/<org>/s/<space>/…`: the Studio and the chat (`…/chat[/<conversation>]`), `<space>` being a space id or `all` for « Tous les espaces ».
+- The former addresses (`/agents…`, `/catalogue…`, `/org-settings/…`, `/workspace-settings/…`, `/preferences/…`, `/chat/…`) show the not-found page, with no redirect: bookmarks and links saved before the upgrade must be updated. `/` still opens your last organization. `<org>` is the organization's slug: renaming it breaks every address saved with the old one.
+- A package has a sheet, for the whole organization: Aperçu, Définition, Fichiers, Versions, Utilisé par (a skill's, an integration's: the agents declaring it, then the other packages declaring it, each opening its own sheet), and the actions on the package itself (access, versions, duplicate, download, use an integration in an agent, delete; « Lancer dans… » for an agent). What it does in a space stays on its Studio page, whose Actions menu opens with « Voir le package » (to the sheet): an agent's Aperçu · Runs · Mémoire · Configuration, an integration's Aperçu · Connexions · Configuration, a skill's Aperçu. Activating a package in spaces goes through « Gérer l'accès… ».
+- A skill has a Studio page, `/o/<org>/s/<space>/skills/@<scope>/<name>`, which its row in « Skills » opens: its description with « Voir le package », whether it is active in the space and what that offers the space's chat and MCP clients, and « Activer » / « Désactiver » in its Actions menu. The agents that use a skill are on its sheet, under « Utilisé par ».
+- On a phone the catalogue opens on its list of kinds (with counts), as the settings open on their sections, and a kind's page leads back to it; the row of kind chips is gone.
+- The Work sidebar and the Account and Organization rail share one width, resizable from `md` up (200–360 px, remembered per browser, double-click to reset).
+- Preferences are split: what concerns you in every organization is in Account (« Compte »); what concerns you in one organization is in « Paramètres › Moi ici » (« Mon accès », « Applications », « Mes clés de modèles »). « Mon accès » left the organization and space switcher.
 
 ## [1.0.0-beta.75] - 2026-12-10
 

@@ -13,7 +13,7 @@ installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 const { PersonalSpaceRoleField } =
   await import("../org-settings/member-personal-space-role-field.tsx");
 const { followLabel } = await import("../../lib/personal-space-role.ts");
-const { orgStore } = await import("../../stores/org-store.ts");
+const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { render } = await import("../../test/render.tsx");
 const { CUSTOM_ROLE_ID, ORG_ID, seedOrgAndRoles } =
   await import("../../test/personal-space-role-fixtures.ts");
@@ -49,12 +49,14 @@ function renderField(m: OrgMember, permissions: string[]): string {
     ["get", "/api/orgs/{orgId}/settings", { params: { path: { orgId: ORG_ID } } }],
     { personal_space_role: { preset_role: "operator" } },
   );
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
+  const snapshot = spyOn(orgSlugStore, "getInitialState").mockReturnValue({
+    ids: { acme: ORG_ID },
   });
   try {
-    return render(<PersonalSpaceRoleField member={m} />, { queryClient });
+    return render(<PersonalSpaceRoleField member={m} />, {
+      queryClient,
+      initialEntries: ["/o/acme/settings/members"],
+    });
   } finally {
     snapshot.mockRestore();
   }

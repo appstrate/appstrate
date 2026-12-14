@@ -132,7 +132,7 @@ function Harness({ client: row, draft, ...over }: { client: IntegrationClient } 
 const page = (row: IntegrationClient, qc = cache(), extra: Extra = {}) =>
   renderInSpace(<Harness client={row} {...extra} />, {
     queryClient: qc,
-    overview: false,
+    spanning: false,
     spaceId: HOME,
   });
 
@@ -143,7 +143,7 @@ function rows(row: IntegrationClient, qc = cache(), extra: Extra = {}) {
       items.set(id, props);
     return null;
   }
-  renderInSpace(<Probe />, { queryClient: qc, overview: false, spaceId: HOME });
+  renderInSpace(<Probe />, { queryClient: qc, spanning: false, spaceId: HOME });
   return items;
 }
 
@@ -194,7 +194,7 @@ function submittedConfirm(row: IntegrationClient, extra: Extra): Confirm | null 
     }
     return null;
   }
-  renderInSpace(<Probe />, { queryClient: cache(), overview: false, spaceId: HOME });
+  renderInSpace(<Probe />, { queryClient: cache(), spanning: false, spaceId: HOME });
   return confirm;
 }
 
@@ -226,7 +226,7 @@ describe("ClientAccessForm", () => {
     for (const id of ["spc_b", "spc_c", "spc_hidden"]) expect(html).toContain(ROW(id));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(ROW("spc_b")));
     expect(html.indexOf(ROW(HOME))).toBeLessThan(html.indexOf(OWNER));
-    expect(html.split(OWNER).length - 1).toBe(1);
+    expect(html.split(`>${OWNER}<`).length - 1).toBe(1);
     expect(rows(chosen).get(ROW(HOME))).toMatchObject({ checked: true, disabled: true });
   });
 
@@ -396,7 +396,7 @@ describe("ClientAccessForm", () => {
         }).props.description;
         return null;
       }
-      renderInSpace(<Probe />, { queryClient: cache(over), overview: false, spaceId: HOME });
+      renderInSpace(<Probe />, { queryClient: cache(over), spanning: false, spaceId: HOME });
       return said;
     };
     const short = settingsFr["integration.clients.accessDialog.description"];

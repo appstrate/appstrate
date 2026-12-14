@@ -58,10 +58,23 @@ import { activeHereSql } from "./package-activation.ts";
 /** The minting client, aliased: inside `sql` an alias renders as its name only, so `FROM` names both. */
 const mint = alias(integrationOauthClients, "mint");
 
-/** The row's minting client reaches `spaceId`; a ref naming none of the org's clients is bounded by nothing. */
-function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
+/** The row's minting client satisfies `holds`; a ref naming no client of the org bounds nothing. */
+function mintingClientHolds(holds: SQL | SQLWrapper): SQL {
   return sql`NOT EXISTS (SELECT 1 FROM ${integrationOauthClients} AS "mint" WHERE ${mint.id}::text = ${c.clientRef}
-    AND ${mint.orgId} = ${c.orgId} AND NOT ${clientReachesSpaceSql(spaceId, mint)})`;
+    AND ${mint.orgId} = ${c.orgId} AND NOT ${holds})`;
+}
+
+/** The row's minting client reaches `spaceId`. */
+function mintingClientReaches(spaceId: string | SQLWrapper): SQL {
+  return mintingClientHolds(clientReachesSpaceSql(spaceId, mint));
+}
+
+/**
+ * The row is shared into every team space of its organization, future ones included: the team
+ * axis on, and its minting client's too ({@link sharedInto} for any team space).
+ */
+export function sharedIntoEveryTeamSpace(): SQL {
+  return and(eq(c.allTeamSpaces, true), mintingClientHolds(mint.allTeamSpaces))!;
 }
 
 function orgOf(spaceId: string | SQLWrapper): SQL {

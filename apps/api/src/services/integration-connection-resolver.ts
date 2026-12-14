@@ -5,7 +5,7 @@
  * run binds to each integration.
  *
  * GOVERNED — by the admin pin (`integration_pins`, user_id IS NULL, per agent), else an enforced
- * org default (`integration_org_defaults`, every agent of the space) — the run binds
+ * default in force (`defaults-in-force.ts`, every agent of the space) — the run binds
  * `floor ∪ selection`: that set whole, in its order, then the selection's other ids, deduped. The
  * selection is the launch override (the run body's or the schedule row's `connection_overrides`),
  * else the member pin when additions are open ({@link additionsOpen}); additions come from the
@@ -16,7 +16,7 @@
  * rather than binds (`selectAccessibleConnection`, `integration-connections.ts`).
  *
  * UNGOVERNED, the cascade, highest precedence first: launch override, member pin
- * (`integration_pins`, user_id = actor), soft org default, then the fallback — the actor's ONE
+ * (`integration_pins`, user_id = actor), soft default, then the fallback — the actor's ONE
  * own usable connection on an auth serving the selection; several (one too under `noFallback`)
  * → `must_choose_connection`; none → as below.
  *
@@ -30,10 +30,8 @@
  * `resolveConnections()` is pure; `resolveConnectionsForRun()` loads its inputs.
  */
 
-import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { dedupeLabel } from "@appstrate/core/dedupe-label";
 import { db } from "@appstrate/db/client";
-import { integrationPins } from "@appstrate/db/schema";
 import type {
   IntegrationConnectionRow as ConnectionRow,
   IntegrationPinRow as PinRow,
@@ -87,11 +85,10 @@ import {
   authKeysServingSelection,
   authKeyServingNoSelectedTool,
 } from "./integration-manifest-helpers.ts";
-import {
-  listOrgDefaultsForResolver,
-  type OrgDefaultPick,
-} from "./integration-org-defaults-service.ts";
+import { listSpaceDefaultsForResolver } from "./space-integration-defaults-service.ts";
+import type { DefaultState } from "./defaults-in-force.ts";
 import { listActiveIntegrationIds, listReachableConnections } from "./integration-connections.ts";
+import { pinsBindingActor } from "./admin-pins-in-force.ts";
 
 // ─────────────────────────────────── Types ────────────────────────────────────
 
@@ -149,15 +146,21 @@ export function proxyRequirement(
   };
 }
 
+/** A pin as the cascade reads it: an admin pin in force (`userId` null) or a member's. */
+type ResolverPin = Pick<
+  PinRow,
+  "integrationId" | "userId" | "connectionIds" | "allowAdditionalConnections"
+>;
+
 interface ResolveConnectionsInput {
   requirements: IntegrationRequirement[];
   /** Oldest first, as readiness lists them: the order candidates of equal standing keep. */
   accessibleConnections: ConnectionRow[];
-  /** Admin pins (`userId` null) and the actor's member pins for (space, agent). */
-  pins: PinRow[];
+  /** The admin pins in force (`userId` null) and the actor's member pins for (space, agent). */
+  pins: ResolverPin[];
   launchOverrides?: LaunchOverrides | null;
   /** Per integration; `enforce` makes it the floor (absent an admin pin), else the soft default. */
-  orgDefaults?: Record<string, OrgDefaultPick> | null;
+  spaceDefaults?: Record<string, DefaultState> | null;
   actorUserId?: string | null;
   actorEndUserId?: string | null;
   /** Also resolve INERT integrations (never spawned): the agent-page picker still manages them. */
@@ -275,7 +278,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
         ids: adminPin.connectionIds,
         allowsAdditions: adminPin.allowAdditionalConnections,
       },
-      orgDefault: input.orgDefaults?.[req.integrationId] ?? null,
+      spaceDefault: input.spaceDefaults?.[req.integrationId] ?? null,
       launchOverride: launchOverrideFor(input.launchOverrides, req.integrationId),
       memberPinIds:
         actorUserId === null
@@ -314,7 +317,7 @@ interface ResolveOneArgs {
   agentTools: readonly string[] | "*";
   agentScopes: readonly string[];
   adminPin: { ids: readonly string[]; allowsAdditions: boolean } | null;
-  orgDefault: OrgDefaultPick | null;
+  spaceDefault: DefaultState | null;
   launchOverride: { ids: readonly string[]; source: LaunchOverrides["source"] } | null;
   memberPinIds: readonly string[] | null;
   /** This integration's rows that survived the auth filters. */
@@ -414,11 +417,11 @@ const MEMBER_PIN_LAYER: ExplicitLayerRef = {
   noun: "Your pinned connection",
 };
 
-function orgDefaultLayer(enforce: boolean): ExplicitLayerRef {
+function defaultLayer(enforce: boolean): ExplicitLayerRef {
   return {
     source: enforce ? "org_default_enforced" : "org_default",
     code: "pinned_connection_unavailable",
-    noun: "Org default connection",
+    noun: "Default connection",
   };
 }
 
@@ -448,21 +451,21 @@ export function unavailableMemberError(
 
 /**
  * Whether a selection may add connections to an admin pin's imposed set: the pin allows it and
- * no enforced org default governs the integration in the space — the more restrictive rule wins.
+ * no enforced default governs the integration in the space — the more restrictive rule wins.
  */
-export function additionsOpen(adminPinAllows: boolean, orgDefaultEnforced: boolean): boolean {
-  return adminPinAllows && !orgDefaultEnforced;
+export function additionsOpen(adminPinAllows: boolean, defaultEnforced: boolean): boolean {
+  return adminPinAllows && !defaultEnforced;
 }
 
 function resolveOne(args: ResolveOneArgs): ResolveOneResult {
-  const enforcedIds = args.orgDefault?.enforce ? args.orgDefault.connectionIds : null;
+  const enforcedIds = args.spaceDefault?.enforce ? args.spaceDefault.connectionIds : null;
   const override: ExplicitLayer<readonly string[]> | null = args.launchOverride
     ? { ids: args.launchOverride.ids, ...launchOverrideLayer(args.launchOverride.source) }
     : null;
   const floor: ExplicitLayer<readonly string[]> | null = args.adminPin
     ? { ids: args.adminPin.ids, ...ADMIN_PIN_LAYER }
     : enforcedIds
-      ? { ids: enforcedIds, ...orgDefaultLayer(true) }
+      ? { ids: enforcedIds, ...defaultLayer(true) }
       : null;
   if (floor) {
     const open =
@@ -476,7 +479,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
   const explicit: ExplicitLayer[] = [
     ...(override ? [override] : []),
     { ids: args.memberPinIds, ...MEMBER_PIN_LAYER },
-    { ids: args.orgDefault?.connectionIds ?? null, ...orgDefaultLayer(false) },
+    { ids: args.spaceDefault?.connectionIds ?? null, ...defaultLayer(false) },
   ];
   for (const layer of explicit) {
     if (layer.ids === null) continue;
@@ -1060,14 +1063,14 @@ export async function resolveConnectionsForRun(
   const { actorUserId, actorEndUserId } = actorIdentityOf(input.actor);
 
   const integrationIds = validReqs.map((r) => r.integrationId);
-  const [accessibleConnections, pins, orgDefaults, activeIds] = await Promise.all([
+  const [accessibleConnections, pins, spaceDefaults, activeIds] = await Promise.all([
     listReachableConnections(
       { spaceId: input.scope.spaceId, actor: input.actor },
       "usable",
       integrationIds,
     ),
-    loadPins(input.scope.spaceId, input.packageId, integrationIds, actorUserId),
-    listOrgDefaultsForResolver(input.scope.spaceId),
+    pinsBindingActor(db, input.scope.spaceId, input.packageId, actorUserId, integrationIds),
+    listSpaceDefaultsForResolver(input.scope.spaceId),
     listActiveIntegrationIds(integrationIds, input.scope.spaceId),
   ]);
 
@@ -1075,7 +1078,7 @@ export async function resolveConnectionsForRun(
     requirements: validReqs,
     accessibleConnections,
     pins,
-    orgDefaults,
+    spaceDefaults,
     launchOverrides: input.launchOverrides ?? null,
     actorUserId,
     actorEndUserId,
@@ -1255,32 +1258,4 @@ export function requirementOf(
     ...(effectiveTools !== undefined ? { effectiveTools } : {}),
     ...(entry.auth_key !== undefined ? { requiredAuthKey: entry.auth_key } : {}),
   };
-}
-
-async function loadPins(
-  spaceId: string,
-  packageId: string,
-  integrationIds: string[],
-  actorUserId: string | null,
-): Promise<PinRow[]> {
-  if (integrationIds.length === 0) return [];
-  // Load admin pins (userId IS NULL) plus this actor's own member pins.
-  // Other members' pins are filtered out at the SQL layer so the pure
-  // resolver never sees them — pin choices are private per actor.
-  const scopeFilter =
-    actorUserId !== null
-      ? or(isNull(integrationPins.userId), eq(integrationPins.userId, actorUserId))!
-      : isNull(integrationPins.userId);
-  const rows = await db
-    .select()
-    .from(integrationPins)
-    .where(
-      and(
-        eq(integrationPins.spaceId, spaceId),
-        eq(integrationPins.packageId, packageId),
-        inArray(integrationPins.integrationId, integrationIds),
-        scopeFilter,
-      ),
-    );
-  return rows;
 }

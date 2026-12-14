@@ -44,17 +44,17 @@ import {
   initialClientChoice,
 } from "../../lib/integration-client-choice";
 import { OAuthClientChoiceModal } from "../integration-connect/oauth-client-choice-modal";
-import { useCurrentOrgId } from "../../hooks/use-org";
 import type { ConnectionRow } from "../../lib/connection-rows";
-import { spaceHeader } from "../../lib/scoping-headers";
+import { scopeHeader } from "../../lib/scoping-headers";
 import { connectionShareTargets } from "../../lib/connection-share-targets";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
+import { useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for
@@ -148,9 +148,11 @@ export function AccountCell({
         testId={`label-edit-${connection.id}`}
         onSave={async (next) => {
           await renameConnection.mutateAsync({
-            params: { path: { packageId, connectionId: connection.id } },
+            params: {
+              path: { packageId, connectionId: connection.id },
+              header: scopeHeader({ spaceId }),
+            },
             body: { label: next },
-            ...spaceHeader(spaceId),
           });
         }}
       />
@@ -188,7 +190,7 @@ export function SharingCell({
   const setAccess = useSetConnectionAccess(packageId, spaceId);
   const unshareConnection = useConnectionShare("unshare", packageId, spaceId);
   const { text: lockText } = useLockText(connection, packageId, isAdmin, lockKey);
-  const { on } = useOverviewMode();
+  const spanning = useSpansSpaces();
   const labelOf = useSpaceLabelOf();
   // Only the owner carries either list.
   const { targets: orgSpaces } = useReachSpaceTargets({ enabled: canShare });
@@ -233,7 +235,7 @@ export function SharingCell({
         onUnshare={(targetSpaceId) =>
           unshareConnection.mutate({ connectionId: connection.id, spaceId: targetSpaceId })
         }
-        spaceNameOf={on ? labelOf : undefined}
+        spaceNameOf={spanning ? labelOf : undefined}
         audienceDoor={{ packageId, orgId, spaceId }}
       />
     </div>
@@ -271,6 +273,7 @@ export function ConnectionActionsCell({
 }) {
   const { t } = useTranslation(["settings", "common"]);
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
+  const studio = useStudioPath();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
   const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
@@ -397,11 +400,11 @@ export function ConnectionActionsCell({
           </DropdownMenuLabel>
         )}
         {(isOwn ? pinningAgents : [])
-          .filter((agent) => canReach(packageDetailPath("agent", agent.id)))
+          .filter((agent) => canReach(studio(packageRest("agent", agent.id))))
           .map((agent) => (
             <DropdownMenuLinkItem
               key={agent.id}
-              render={<Link to={packageDetailPath("agent", agent.id)} />}
+              render={<Link to={studio(packageRest("agent", agent.id))} />}
             >
               <Bot />
               {agent.name}

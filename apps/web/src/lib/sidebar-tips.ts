@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { catalogueHref } from "./catalogue-link";
-import { isUnder } from "./route-access";
-
 /**
  * The getting-started cards of the sidebar's foot, in the order a new organization meets them:
  * connect a service, create an agent from the chat, invite colleagues, schedule an agent, then
@@ -12,21 +9,6 @@ import { isUnder } from "./route-access";
 const SIDEBAR_TIPS = ["connect", "chat", "invite", "schedule", "catalogue"] as const;
 
 export type SidebarTipId = (typeof SIDEBAR_TIPS)[number];
-
-/** Where each card's button leads. */
-export const SIDEBAR_TIP_TARGET: Record<SidebarTipId, string> = {
-  connect: "/integrations",
-  chat: "/chat",
-  invite: "/org-settings/members",
-  schedule: "/schedules",
-  catalogue: catalogueHref("agent"),
-};
-
-/** The pages a card says nothing new on: the one its button opens, or a whole overlay of it. */
-const SIDEBAR_TIP_PAGE: Record<SidebarTipId, string> = {
-  ...SIDEBAR_TIP_TARGET,
-  catalogue: "/catalogue",
-};
 
 /**
  * What the cards are decided on. A count is `undefined` while it is read (or not read at all):
@@ -59,21 +41,9 @@ const RELEVANT: Record<SidebarTipId, (facts: SidebarTipFacts) => boolean> = {
   catalogue: (f) => f.canBrowseCatalogue,
 };
 
-/**
- * The cards to draw, in {@link SIDEBAR_TIPS} order: relevant, not dismissed, and not leading to
- * the page already on screen (`here`: the page's path, or the open overlay's).
- */
-export function sidebarTips(
-  facts: SidebarTipFacts,
-  dismissed: readonly string[],
-  here: readonly string[],
-): SidebarTipId[] {
-  return SIDEBAR_TIPS.filter(
-    (id) =>
-      !dismissed.includes(id) &&
-      RELEVANT[id](facts) &&
-      !here.some((path) => isUnder(path, SIDEBAR_TIP_PAGE[id])),
-  );
+/** The cards to draw, in {@link SIDEBAR_TIPS} order: relevant and not dismissed. */
+export function sidebarTips(facts: SidebarTipFacts, dismissed: readonly string[]): SidebarTipId[] {
+  return SIDEBAR_TIPS.filter((id) => !dismissed.includes(id) && RELEVANT[id](facts));
 }
 
 /** A dismissed list as stored: card ids only, anything else dropped. */

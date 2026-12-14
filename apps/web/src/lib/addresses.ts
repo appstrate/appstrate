@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The address grammar of the signed-in app: Account `/account/…`, Organization `/o/<org>/…`, Work
+ * `/o/<org>/s/<all|spc_…>/…` (the Studio and the chat). Pure: the API's tests import it.
+ */
+
+import { runRest as runRestOf, type OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
+import type { PackageType } from "@appstrate/core/validation";
+
+/** « Tous les espaces »: the reserved value of the space segment. */
+export const ALL_SPACES = "all";
+
+export type SpaceId = `spc_${string}`;
+
+export type StudioSpace = typeof ALL_SPACES | SpaceId;
+
+export function isSpaceId(value: string | null | undefined): value is SpaceId {
+  return typeof value === "string" && value.startsWith("spc_") && value.length > 4;
+}
+
+export function parseStudioSpace(raw: string | null | undefined): StudioSpace | null {
+  if (raw === ALL_SPACES) return ALL_SPACES;
+  return isSpaceId(raw) ? raw : null;
+}
+
+export interface StudioScope {
+  org: string;
+  space: StudioSpace;
+}
+
+export type AccountSection = "general" | "appearance" | "security" | "connections" | "devices";
+
+/**
+ * An arm of `OrgRest`, built by inference (`knip.config.ts`).
+ * @typeContract
+ */
+export type OrgMeSection = "access" | "apps" | "models";
+
+/**
+ * An arm of `StudioRest`, built by inference (`knip.config.ts`).
+ * @typeContract
+ */
+export type SpaceSettingsSection =
+  | "general"
+  | "members"
+  | "api-keys"
+  | "end-users"
+  | "end-users/sso"
+  | "end-users/sign-in-methods"
+  | "webhooks"
+  | `webhooks/${string}`;
+
+/** Both segments literal: they match `:scope/:name`. */
+type PackageRef = `@${string}`;
+
+export type OrgRest =
+  | "catalogue"
+  | `catalogue/${PackageType}`
+  | `packages/${PackageRef}`
+  | `packages/${PackageRef}/versions/${string}`
+  | "settings"
+  | `settings/${OrgSettingsSection}`
+  | "me"
+  | `me/${OrgMeSection}`;
+
+export type StudioRest =
+  | "dashboard"
+  | "chat"
+  | `chat/${string}`
+  | "runs"
+  | "files"
+  | `files/${string}`
+  | "schedules"
+  | `schedules/${string}`
+  | `notifications/${string}`
+  | "agents"
+  | `agents/${PackageRef}`
+  | "skills"
+  | `skills/${PackageRef}`
+  | "integrations"
+  | "integrations/new/mcp"
+  | `integrations/${PackageRef}`
+  | "settings"
+  | `settings/${SpaceSettingsSection}`;
+
+export const accountPath = (section?: AccountSection): string =>
+  section ? `/account/${section}` : "/account";
+
+export const orgHomePath = (org: string): string => `/o/${org}`;
+
+export const orgPath = (org: string, rest: OrgRest): string => `/o/${org}/${rest}`;
+
+/** The steps configuring the organization just created: they name it. */
+export const ONBOARDING_STEPS = ["plan", "model", "members", "done"] as const;
+
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+
+export const onboardingPath = (org: string, step: OnboardingStep): string =>
+  `/o/${org}/onboarding/${step}`;
+
+export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
+  `/o/${scope.org}/s/${scope.space}/${rest}`;
+
+/** The same Work page in another space segment, `suffix` (query and hash) appended. */
+export const withSpaceSegment = (
+  address: Extract<Address, { level: "work" }>,
+  space: StudioSpace,
+  suffix = "",
+): string => `/o/${address.org}/s/${space}/${address.rest}${suffix}`;
+
+const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
+
+export function packageRest(type: PackageType, packageId: string): StudioRest {
+  return `${PACKAGE_SEGMENT[type]}/${packageId as PackageRef}`;
+}
+
+export const SHEET_TABS = ["overview", "definition", "files", "versions", "used-by"] as const;
+
+export type SheetTab = (typeof SHEET_TABS)[number];
+
+export function sheetRest(packageId: string, version?: string): OrgRest {
+  const base = `packages/${packageId as PackageRef}` as const;
+  return version ? `${base}/versions/${encodeURIComponent(version)}` : base;
+}
+
+export function packageListRest(type: PackageType): StudioRest {
+  return PACKAGE_SEGMENT[type];
+}
+
+export const runRest = (packageId: string, runId: string): StudioRest =>
+  runRestOf(packageId as PackageRef, runId);
+
+export const scheduleRest = (scheduleId: string): StudioRest =>
+  `schedules/${encodeURIComponent(scheduleId)}`;
+
+export const fileRest = (fileId: string): StudioRest => `files/${encodeURIComponent(fileId)}`;
+
+export const notificationRest = (notificationId: string): StudioRest =>
+  `notifications/${encodeURIComponent(notificationId)}`;
+
+export const chatRest = (conversationId?: string): StudioRest =>
+  conversationId ? `chat/${encodeURIComponent(conversationId)}` : "chat";
+
+export type Address =
+  | { level: "work"; org: string; space: StudioSpace; rest: string }
+  | { level: "organization"; org: string; rest: string }
+  | { level: "account"; rest: string }
+  | { level: "instance" };
+
+const INSTANCE: Address = { level: "instance" };
+
+export function isSheetAddress(address: Address): boolean {
+  return address.level === "organization" && address.rest.startsWith("packages/");
+}
+
+export function isChatAddress(address: Address): address is Extract<Address, { level: "work" }> {
+  return address.level === "work" && (address.rest === "chat" || address.rest.startsWith("chat/"));
+}
+
+/** `null` for a new conversation; a segment that does not decode is kept as `useParams` hands it. */
+export function chatConversationOf(address: Address): string | null {
+  if (!isChatAddress(address)) return null;
+  const id = address.rest.slice("chat/".length);
+  if (!id) return null;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
+/**
+ * A space segment the grammar refuses names no space: the address reads as the organization's, so
+ * its requests carry no space, while the Work shell's `SpaceScopeGate` answers not-found.
+ */
+export function readAddress(pathname: string): Address {
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments[0] === "account") return { level: "account", rest: segments.slice(1).join("/") };
+  if (segments[0] !== "o" || !segments[1]) return INSTANCE;
+  const org = segments[1];
+  if (segments[2] === "s") {
+    const space = parseStudioSpace(segments[3]);
+    if (space) return { level: "work", org, space, rest: segments.slice(4).join("/") };
+  }
+  return { level: "organization", org, rest: segments.slice(2).join("/") };
+}

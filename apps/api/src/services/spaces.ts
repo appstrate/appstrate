@@ -36,6 +36,11 @@ import {
 } from "./space-members.ts";
 import { DEFAULT_SPACE_NAME, ensurePersonalSpace } from "@appstrate/db/provision-org";
 import { hasFullAccess } from "../lib/permissions.ts";
+import { applyAdminPinTransition, type PurgedMemberPin } from "./integration-pins-service.ts";
+import { lockGovernanceEnteringTeam, lockOrgGovernanceKey } from "./governance-levels.ts";
+import { applyDefaultTransition } from "./space-integration-defaults-service.ts";
+import { adminPinsInForce } from "./admin-pins-in-force.ts";
+import { defaultsInForce } from "./defaults-in-force.ts";
 import type { OrgRole, SpaceRolePreset, SpaceVisibility } from "@appstrate/core/permissions";
 
 type SpaceRow = InferSelectModel<typeof spaces>;
@@ -58,6 +63,8 @@ export async function createSpace(
 ) {
   const id = prefixedId("spc");
   return db.transaction(async (tx) => {
+    // Else an in-flight org write misses it; a member pin written here meanwhile escapes its purge.
+    await lockOrgGovernanceKey(tx, orgId, "exclusive");
     await lockOrganizationRow(tx, orgId);
     const [space] = await tx
       .insert(spaces)
@@ -130,18 +137,12 @@ export async function updateSpace(
   judged: Pick<SpaceRow, "visibility" | "defaultRole" | "ownerUserId" | "isDefault">,
 ) {
   const changesAccess = params.visibility !== undefined || params.defaultRole !== undefined;
-  const changesAppearance = params.icon !== undefined || params.color !== undefined;
-  const changesProxy = params.credentialProxyOpen !== undefined;
-  // A personal space is `private` with one member by construction; there is no
-  // visibility to choose and no implicit member to give a default role to
-  // (RBAC spec §3.6), nor an icon or colour to set, nor a credential proxy to close
-  // against its one member, who decides alone what they call. `name` stays editable, and
-  // `is_default` is not a field of this route at all. The access rules are DB
-  // CHECKs too, but a named 4xx beats a 23514.
-  if ((changesAccess || changesAppearance || changesProxy) && judged.ownerUserId !== null) {
+  // A personal space has no field to write (RBAC spec §3.6); the error message says why. An empty
+  // body still answers 200. The access rules are DB CHECKs too, but a named 4xx beats a 23514.
+  if (judged.ownerUserId !== null && Object.values(params).some((value) => value !== undefined)) {
     throw conflict(
       "personal_space_immutable",
-      "A personal space is always private, has no implicit members, no icon or colour of its own and keeps its credential proxy open: only its name can be changed.",
+      "A personal space has nothing to change: it is always private, has no implicit members, is drawn and named as its owner, serves no end-user and keeps its credential proxy open.",
     );
   }
   if (params.visibility !== undefined && params.visibility !== "open" && judged.isDefault) {
@@ -518,8 +519,12 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
  * administrative takeover of an active member's private workspace, which §3.6
  * exists to refuse.
  *
+ * The team space takes `name` in the same write: a personal space's stored name is never shown.
+ *
  * System packages' rows there, decisions in a personal space (`placed_by_offer`), become the
- * space's own, as in any team space.
+ * space's own, as in any team space. The organization's admin pins and defaults it sets none of
+ * come in force with the transition of their write ({@link applyDefaultTransition},
+ * {@link applyAdminPinTransition}): purging member pins, or refusing with its 409.
  *
  * The 404-vs-409 decision belongs to {@link assertSpaceAdminAct}, which the
  * route applies first; the refusals here are the in-transaction backstop, taken
@@ -531,8 +536,10 @@ export async function ensurePersonalSpaceFor(orgId: string, userId: string): Pro
 export async function convertPersonalSpaceToTeam(
   orgId: string,
   spaceId: string,
-): Promise<SpaceRow> {
+  name: string,
+): Promise<{ space: SpaceRow; memberPinsCleared: PurgedMemberPin[] }> {
   return db.transaction(async (tx) => {
+    await lockGovernanceEnteringTeam(tx, orgId, spaceId);
     // The space row, "no key update": it excludes every reader and writer of the owner and the
     // orphan stamp (they take "share" or stronger), not a foreign key's insert.
     const [current] = await tx
@@ -558,7 +565,7 @@ export async function convertPersonalSpaceToTeam(
 
     const [space] = await tx
       .update(spaces)
-      .set({ ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
+      .set({ name, ownerUserId: null, orphanedAt: null, updatedAt: new Date() })
       .where(eq(spaces.id, spaceId))
       .returning();
     await tx
@@ -573,7 +580,28 @@ export async function convertPersonalSpaceToTeam(
           ),
         ),
       );
-    return space!;
+    // Read once the space is a team space.
+    const memberPinsCleared: PurgedMemberPin[] = [];
+    for (const def of await defaultsInForce(tx, spaceId)) {
+      if (def.level !== "organization") continue;
+      const done = await applyDefaultTransition(tx, orgId, [spaceId], def.integrationId, null, def);
+      memberPinsCleared.push(...done.memberPinsCleared);
+    }
+    for (const pin of await adminPinsInForce(tx, spaceId)) {
+      if (pin.level !== "organization") continue;
+      const { packageId, integrationId } = pin;
+      const done = await applyAdminPinTransition(
+        tx,
+        orgId,
+        [spaceId],
+        packageId,
+        integrationId,
+        null,
+        pin,
+      );
+      memberPinsCleared.push(...done.memberPinsCleared);
+    }
+    return { space: space!, memberPinsCleared };
   });
 }
 

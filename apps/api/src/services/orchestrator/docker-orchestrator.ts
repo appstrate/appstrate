@@ -18,6 +18,19 @@ import { logger } from "../../lib/logger.ts";
 import { SIDECAR_MEMORY_BYTES, SIDECAR_NANO_CPUS } from "./constants.ts";
 import { buildBaseSidecarEnv } from "./sidecar-env.ts";
 import { warnOnRuntimeImageRevisionDrift } from "./runtime-image-pair.ts";
+import { listFinishedRunIds } from "../state/runs.ts";
+import { getErrorMessage } from "@appstrate/core/errors";
+
+/** How often {@link DockerOrchestrator.reapFinishedRuns} sweeps. */
+const FINISHED_RUN_REAPER_INTERVAL_MS = 60_000;
+
+/**
+ * How long a run must have been terminal before the reaper takes what it
+ * still holds. A live launcher tears a finished run down within seconds (the
+ * agent exits, the sidecar gets its SIGTERM grace); past this bound nobody is
+ * coming. It also keeps the reaper out of a healthy launcher's way.
+ */
+const FINISHED_RUN_REAP_AFTER_MS = 60_000;
 
 class DockerWorkloadHandle implements WorkloadHandle {
   constructor(
@@ -87,6 +100,7 @@ export class DockerOrchestrator implements RunOrchestrator {
    * run until the next restart.
    */
   private verifiedImages = new Set<string>();
+  private finishedRunReaper: ReturnType<typeof setInterval> | null = null;
 
   async initialize(): Promise<void> {
     // Ensure runtime images are present (may have been pruned by host cleanup).
@@ -118,9 +132,24 @@ export class DockerOrchestrator implements RunOrchestrator {
       piImage: env.PI_IMAGE,
       sidecarImage: env.SIDECAR_IMAGE,
     });
+
+    // `initialize()` is retried until it resolves once: arm the reaper a
+    // single time. `unref` — a housekeeping timer never keeps the process up.
+    if (!this.finishedRunReaper) {
+      this.finishedRunReaper = setInterval(() => {
+        void this.reapFinishedRuns().catch((err) => {
+          logger.warn("Finished-run reaper sweep failed", { error: getErrorMessage(err) });
+        });
+      }, FINISHED_RUN_REAPER_INTERVAL_MS);
+      this.finishedRunReaper.unref();
+    }
   }
 
   async shutdown(): Promise<void> {
+    if (this.finishedRunReaper) {
+      clearInterval(this.finishedRunReaper);
+      this.finishedRunReaper = null;
+    }
     // The egress network is intentionally left in place: it is durable
     // infra shared with any other Appstrate process on this daemon.
     // Removing it here used to break the runs of a concurrently-running
@@ -135,8 +164,57 @@ export class DockerOrchestrator implements RunOrchestrator {
   }
 
   async cleanupOrphans(): Promise<CleanupReport> {
+    // Finished runs first, by database proof: it frees the networks and
+    // volumes their live containers were holding, which the state-based sweep
+    // below could not have taken. A failure here must not cost the boot its
+    // sweep.
+    const finished = await this.reapFinishedRuns().catch((err) => {
+      logger.warn("Could not reclaim the resources of finished runs", {
+        error: getErrorMessage(err),
+      });
+      return { runs: 0, containers: 0 };
+    });
     const { containers, networks, volumes } = await docker.cleanupOrphanedContainers();
-    return { workloads: containers, isolationBoundaries: networks, workspaces: volumes };
+    return {
+      workloads: finished.containers + containers,
+      isolationBoundaries: networks,
+      workspaces: volumes,
+    };
+  }
+
+  /**
+   * Reclaim whatever runs this instance records as finished still hold on the
+   * daemon: containers in any state, the run network, the workspace volume.
+   *
+   * A run's teardown belongs to the launcher that created it
+   * (`run-launcher/pi.ts`), and a launcher dies with its process. A run that
+   * outlives an API restart still finishes on its own — the agent finalizes
+   * through the run sink and exits — but its sidecar stays `running` with
+   * nobody left to stop it, pinning the network and holding the run's
+   * credentials. The daemon-wide sweep rightly refuses a `running` container:
+   * a label does not say whose it is. The `runs` table does. A run it records
+   * as terminal for longer than {@link FINISHED_RUN_REAP_AFTER_MS} needs
+   * nothing any more, whichever process launched it — and a run it does not
+   * know (a sibling instance on its own database) is never touched.
+   *
+   * Runs at boot ({@link cleanupOrphans}) and on a timer for the process's
+   * lifetime ({@link initialize}): the restart that orphans a sidecar is over
+   * long before the run that owns it ends. Force-removes without a SIGTERM
+   * grace — the only thing a sidecar does with one is flush its call journal,
+   * which the platform accepts only while the run is `running`.
+   */
+  async reapFinishedRuns(): Promise<{ runs: number; containers: number }> {
+    const held = await docker.listRunIdsWithContainers();
+    const finished = await listFinishedRunIds(
+      held,
+      new Date(Date.now() - FINISHED_RUN_REAP_AFTER_MS),
+    );
+    if (finished.length === 0) return { runs: 0, containers: 0 };
+
+    const removed = await Promise.all(finished.map((runId) => docker.removeRunResources(runId)));
+    const containers = removed.reduce((sum, count) => sum + count, 0);
+    logger.info("Reclaimed resources left by finished runs", { runIds: finished, containers });
+    return { runs: finished.length, containers };
   }
 
   async createIsolationBoundary(runId: string): Promise<IsolationBoundary> {

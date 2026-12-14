@@ -7,6 +7,7 @@ import {
   type CreationResource,
 } from "../lib/creation-handoff";
 import { useUrlModal } from "./use-url-modal";
+import { useChatPath } from "./use-scope";
 
 const COMPANIONS = [CREATE_INTEGRATION_PARAM];
 
@@ -19,12 +20,13 @@ export function useCreationHandoff(resource: CreationResource, canCreate: boolea
   const param = useUrlModal("create", COMPANIONS);
   const [search] = useSearchParams();
   const navigate = useNavigate();
+  const chat = useChatPath();
 
   const open = () => param.open(resource);
 
   const openChat = (prompt: string) => {
     if (!canCreate) return;
-    navigate("/chat", { replace: true, state: chatDraftNavigationState(prompt) });
+    navigate(chat(), { replace: true, state: chatDraftNavigationState(prompt) });
   };
 
   return {

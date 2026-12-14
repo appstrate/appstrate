@@ -25,11 +25,42 @@ import {
   index,
   uniqueIndex,
   check,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { user } from "./auth.ts";
+import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
 import { packages } from "./packages.ts";
+
+/** An admin pin's set and openness, at either level. */
+function pinSetColumns() {
+  return {
+    /** The bound set; `{}` pins to no connection (no row = no pin). */
+    connectionIds: uuid("connection_ids").array().notNull(),
+    /** Admin pin only: whether the run's selection may add to the floor (see the table doc). */
+    allowAdditionalConnections: boolean("allow_additional_connections").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  };
+}
+
+/** The checks on {@link pinSetColumns}, named after `tableName`. */
+function pinSetChecks(tableName: string) {
+  return [
+    // 20 = MAX_CONNECTIONS_PER_INTEGRATION, spelled out for drizzle-kit; no FK on elements, by design.
+    // 0 is a pin to no connection: the layer wins and binds nothing.
+    check(
+      `${tableName}_connection_ids_cardinality`,
+      sql`cardinality(connection_ids) BETWEEN 0 AND 20`,
+    ),
+    // An empty floor imposes nothing to add to: `[]` stays a pin to no connection, closed.
+    check(
+      `${tableName}_additions_need_imposed`,
+      sql`NOT allow_additional_connections OR cardinality(connection_ids) > 0`,
+    ),
+  ];
+}
 
 export const integrationPins = pgTable(
   "integration_pins",
@@ -52,12 +83,7 @@ export const integrationPins = pgTable(
      * pick agents — see the table-level doc).
      */
     userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
-    /** The bound set; `{}` pins to no connection (no row = no pin). */
-    connectionIds: uuid("connection_ids").array().notNull(),
-    /** Admin pin only: whether the run's selection may add to the floor (see the table doc). */
-    allowAdditionalConnections: boolean("allow_additional_connections").notNull().default(false),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    ...pinSetColumns(),
   },
   (table) => [
     // One row per (space, agent, integration, scope). The
@@ -75,21 +101,44 @@ export const integrationPins = pgTable(
     index("idx_integration_pins_user")
       .on(table.userId)
       .where(sql`${table.userId} IS NOT NULL`),
-    // 20 = MAX_CONNECTIONS_PER_INTEGRATION, spelled out for drizzle-kit; no FK on elements, by design.
-    // 0 is a pin to no connection: the layer wins and binds nothing.
-    check(
-      "integration_pins_connection_ids_cardinality",
-      sql`cardinality(connection_ids) BETWEEN 0 AND 20`,
-    ),
+    ...pinSetChecks("integration_pins"),
     // A member pin is a selection, never a floor: only an admin pin opens.
     check(
       "integration_pins_additions_admin_only",
       sql`user_id IS NULL OR NOT allow_additional_connections`,
     ),
-    // An empty floor imposes nothing to add to: `[]` stays a pin to no connection, closed.
-    check(
-      "integration_pins_additions_need_imposed",
-      sql`NOT allow_additional_connections OR cardinality(connection_ids) > 0`,
-    ),
+  ],
+);
+
+/**
+ * The organization's admin pin per (agent, integration), inherited by every TEAM space holding no
+ * admin pin of its own for the pair; a personal space never inherits it. One rule decides the pin
+ * in force: `apps/api/src/services/admin-pins-in-force.ts`. Targets are connections of the
+ * organization shared with every team space (`all_team_spaces`).
+ */
+export const orgIntegrationPins = pgTable(
+  "org_integration_pins",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    /** Agent package (`packages.id`). */
+    packageId: text("package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    integrationId: text("integration_package_id")
+      .notNull()
+      .references(() => packages.id, { onDelete: "cascade" }),
+    ...pinSetColumns(),
+  },
+  (table) => [
+    primaryKey({
+      name: "org_integration_pins_pk",
+      columns: [table.orgId, table.packageId, table.integrationId],
+    }),
+    index("idx_org_integration_pins_package_id").on(table.packageId),
+    index("idx_org_integration_pins_integration_id").on(table.integrationId),
+    index("idx_org_integration_pins_connection_ids").using("gin", table.connectionIds),
+    ...pinSetChecks("org_integration_pins"),
   ],
 );

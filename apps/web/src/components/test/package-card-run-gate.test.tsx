@@ -15,8 +15,7 @@
  * a row the server already filtered, or need a fact the wire no longer carries.
  */
 
-import { describe, expect, it, spyOn } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it } from "bun:test";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -24,46 +23,25 @@ installFakeStorage({
 });
 
 const { PackageCard } = await import("../package-card.tsx");
-const { orgStore } = await import("../../stores/org-store.ts");
-const { render } = await import("../../test/render.tsx");
+const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
 
 await i18nModule.i18nReady;
 await i18nModule.default.changeLanguage("fr");
 
 const i18n = i18nModule.default;
-const ORG_ID = "org_a";
 
-/** Render one agent card for a caller who holds `agents:run`. */
+/**
+ * Render one agent card on the agents' index of a space whose role holds `agents:run`: the Work
+ * shell is where a card offers to run (the catalogue's cards do not, `showRun`).
+ */
 function agentCard(): string {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
-  queryClient.setQueryData(
-    ["orgs"],
-    [
-      {
-        id: ORG_ID,
-        name: "Acme",
-        slug: "acme",
-        role: "member",
-        permissions: ["agents:run"],
-        createdAt: "2026-01-01T00:00:00Z",
-      },
-    ],
+  const queryClient = memberSpaceClient([testSpace("spc_a", ["agents:read", "agents:run"])]);
+  queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
+  return renderInSpace(
+    <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
+    { queryClient, spanning: false, spaceId: "spc_a", rest: "agents" },
   );
-  const snapshot = spyOn(orgStore, "getInitialState").mockReturnValue({
-    ...orgStore.getInitialState(),
-    id: ORG_ID,
-  });
-  try {
-    return render(
-      <PackageCard id="@acme/worker" displayName="Worker" type="agent" source="local" />,
-      {
-        queryClient,
-      },
-    );
-  } finally {
-    snapshot.mockRestore();
-  }
 }
 
 /**

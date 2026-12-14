@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** `/` for a role with and without the chat or the Studio. */
+/** An organization's home for a role with and without the chat or the Studio. */
 
 import { describe, expect, it } from "bun:test";
 import { homeOf } from "../home-route.ts";
@@ -16,8 +16,8 @@ describe("homeOf", () => {
     expect(homeOf({ ready: true, studio: true, chat: undefined })).toBe("pending");
   });
 
-  it("opens the dashboard where the chat is not the reader's and the Studio opens", () => {
-    expect(homeOf({ ready: true, studio: true, chat: false })).toBe("dashboard");
+  it("opens the Studio where the chat is not the reader's and the Studio opens", () => {
+    expect(homeOf({ ready: true, studio: true, chat: false })).toBe("studio");
   });
 
   it("does not refuse before the grants are known", () => {

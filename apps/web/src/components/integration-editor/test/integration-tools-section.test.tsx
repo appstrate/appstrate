@@ -67,7 +67,7 @@ describe("IntegrationToolsSection for a reader who decides for the organization 
         tools={[{ name: "search", status: "pending", origin: "listed", modified: false }]}
         spacePolicy={{ packageId, review: false, organization: true }}
       />,
-      { queryClient, overview: false },
+      { queryClient, spanning: false },
     );
   }
 

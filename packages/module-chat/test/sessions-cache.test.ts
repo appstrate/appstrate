@@ -67,18 +67,22 @@ describe("a deleted conversation", () => {
   it("leaves every cached list: each space filter, the overview and a title search", async () => {
     const queryClient = new QueryClient();
     const keys = [
-      sessionsQueryKey("spc_a"),
-      sessionsQueryKey("spc_b"),
-      sessionsQueryKey(null),
-      sessionsSearchQueryKey(null, "plan"),
+      sessionsQueryKey("org_1", "spc_a"),
+      sessionsQueryKey("org_1", "spc_b"),
+      sessionsQueryKey("org_1", null),
+      sessionsSearchQueryKey("org_1", null, "plan"),
     ];
     for (const key of keys) queryClient.setQueryData(key, twoPages());
+    const otherOrg = sessionsQueryKey("org_2", null);
+    queryClient.setQueryData(otherOrg, twoPages());
 
-    await dropSessionFromLists(queryClient, "b");
+    await dropSessionFromLists(queryClient, "org_1", "b");
 
     for (const key of keys) {
       expect(ids(queryClient.getQueryData<SessionsCache>(key))).toEqual(["a", "c"]);
     }
+    // Another organization's list is not its organization's: untouched.
+    expect(ids(queryClient.getQueryData<SessionsCache>(otherOrg))).toEqual(["a", "b", "c"]);
   });
 });
 

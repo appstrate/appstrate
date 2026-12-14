@@ -268,8 +268,8 @@ const DYNAMIC_KEY_PREFIXES = [
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
   "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
-  "integration.admin.orgDefault.connection.", // components/integration-detail/org-default-section.tsx — forced / default
-  "integration.admin.usage.", // components/integration-detail/org-default-section.tsx — t(`integration.admin.usage.${mode}Help`)
+  "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
+  "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)
   "integration.auth.type.", // components/integration-connect/connection-picker-modal.tsx
   "integration.connect.fields.", // components/integration-connect/credential-fields.tsx
   "integration.connect.handoff.", // components/integration-connect/handoff-steps.tsx — stepLabel()/stepNote()
@@ -284,7 +284,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "orgRolesGuide.access.", // pages/org-settings/org-roles.tsx — space reach per org role
   "orgRolesGuide.can.", // pages/org-settings/org-roles.tsx — one key per capability row
   "orgSettings.roleHint.", // components/org-invitation-form.tsx + OAuth signup form
-  "packages.type.", // components/package-detail/shared-header.tsx, pages/unified-package-detail.tsx
+  "packages.type.", // components/package-detail/use-package-actions.tsx, pages/package-index.tsx, hooks/use-package-list-crumb.ts
   "permissions.label.", // lib/permission-labels.ts — permissionLabel()
   "permissions.resource.", // lib/permission-labels.ts — permissionResourceLabel()
   "purpose.", // components/document-columns.tsx — t(`purpose.${doc.purpose}`)

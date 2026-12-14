@@ -44,6 +44,7 @@ describe("fetchRunPage", () => {
               q: "rap",
               unread: undefined,
             },
+            header: { "X-Org-Id": undefined, "X-Space-Id": undefined },
           },
         },
       ],

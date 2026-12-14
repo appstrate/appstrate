@@ -20,7 +20,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from "bun:test"
 import { eq, sql } from "drizzle-orm";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   runs,
   schedules,
@@ -56,7 +56,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { twoAuthApiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
-import { getSchedule, triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import { loadSchedule, triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import { _setOrchestratorForTesting } from "../../../src/services/orchestrator/index.ts";
 import { seedShares } from "../../helpers/connection-shares.ts";
 
@@ -167,7 +167,7 @@ describe("schedule writes — the connection choice is made up front", () => {
         connectionIds: [connectionId],
       });
     } else {
-      await db.insert(integrationOrgDefaults).values({
+      await db.insert(spaceIntegrationDefaults).values({
         spaceId: ctx.defaultSpaceId,
         integrationId: INTEGRATION,
         connectionIds: [connectionId],
@@ -689,7 +689,7 @@ describe("schedule writes for another actor — only what both reach", () => {
       userId: ctx.user.id,
       enabled: false,
     });
-    const judged = (await getSchedule(seeded.id, scope, null, undefined))!;
+    const judged = (await loadSchedule(seeded.id, scope))!;
     // P1 commits between P2's read and P2's write, bumping the stamp as every schedule write does.
     await db
       .update(schedules)

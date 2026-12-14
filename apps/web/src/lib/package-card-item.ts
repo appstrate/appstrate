@@ -22,6 +22,7 @@ export interface CardItem {
   keywords?: string[];
   usedByAgents?: number;
   unreadCount?: number;
+  /** The card's footer row, under a rule at the card's full width (the catalogue's « Ajouter »). */
   actions?: ReactNode;
   autoInstalled?: boolean;
   /** A tile drawn left of the title, instead of the one the type and identity give. */
@@ -34,8 +35,6 @@ export interface CardItem {
   inactiveIntegrations?: string[];
   /** An integration's logo (its manifest `icon`). */
   logo?: string;
-  /** The card's state, top right. */
-  status?: ReactNode;
   /** One muted line under the description. */
   meta?: ReactNode;
 }

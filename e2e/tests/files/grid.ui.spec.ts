@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-import { createOverviewContext } from "../../helpers/overview.ts";
+import { createAuthedContext } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, atPath, fileRest } from "../../helpers/addresses.ts";
 import { createSpace } from "../../helpers/seed.ts";
 import { menuItem } from "../../helpers/menu.ts";
 import { Sidebar } from "../../pages/sidebar.ts";
-import type { FileDto } from "../../../apps/web/src/hooks/use-files.ts";
+import type { paths } from "../../../apps/web/src/api/schema.d.ts";
+
+/** Wire shape of a single file (the list item of `GET /api/files`). */
+type FileDto =
+  paths["/api/files"]["get"]["responses"][200]["content"]["application/json"]["data"][number];
 
 // Controlled file responses exercise gallery layout and capability gates without an LLM run.
 function file(id: string, name: string, spaceId: string): FileDto {
@@ -99,7 +104,8 @@ for (const appearance of [
       if (url.pathname === "/api/files/file_private/content") privateReads++;
       return route.fulfill({ json: { ...image, preview_url: "/api/files/file_grid/content" } });
     });
-    await page.goto("/files");
+    const at = addressesOf(browserCtx.org);
+    await page.goto(at.studio("files"));
     const cards = page.getByRole("button", { name: "Vue cartes", exact: true });
     const table = page.getByRole("button", { name: "Vue tableau", exact: true });
     await expect(cards).toHaveAttribute("aria-pressed", "true");
@@ -124,7 +130,7 @@ for (const appearance of [
 
     // A file opens on its page, never in a modal over the list.
     await tile.click();
-    await expect(page).toHaveURL(/\/files\/file_grid\?/);
+    await expect(page).toHaveURL(atPath(at.studio(fileRest("file_grid"))));
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.goBack();
     await expect(tile).toBeVisible();
@@ -174,12 +180,7 @@ for (const view of ["Vue cartes", "Vue tableau"]) {
   }) => {
     const working = await createSpace(orgOnlyClient, "Gallery A");
     const other = await createSpace(orgOnlyClient, "Gallery B");
-    const context = await createOverviewContext(
-      browser,
-      browserCtx.auth,
-      browserCtx.org.orgId,
-      working.id,
-    );
+    const context = await createAuthedContext(browser, browserCtx.auth);
     const page = await context.newPage();
     const name = "only-in-b.txt";
     const row = {
@@ -197,7 +198,9 @@ for (const view of ["Vue cartes", "Vue tableau"]) {
         await release.promise;
         await route.fulfill({ json: { object: "list", data: [], hasMore: false } });
       });
-      await page.goto("/files");
+      // « Tous les espaces »: the organization's listing.
+      const at = addressesOf(browserCtx.org);
+      await page.goto(at.all("files"));
       await page.getByRole("button", { name: view, exact: true }).click();
       await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
       const pending = page.waitForRequest(
@@ -205,6 +208,7 @@ for (const view of ["Vue cartes", "Vue tableau"]) {
       );
       await new Sidebar(page).switchSpace(working.name);
       expect((await pending).headers()["x-space-id"]).toBe(working.id);
+      await expect(page).toHaveURL(atPath(at.studio("files", working.id)));
       await expect(page.getByText(name, { exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: `Plus d'actions pour ${name}` })).toHaveCount(
         0,

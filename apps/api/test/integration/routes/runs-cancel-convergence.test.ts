@@ -112,6 +112,7 @@ async function installTerminalSpy(): Promise<TerminalSpy> {
     getOrgOwnerEmails: async () => [],
     getOrgMembers: async () => [],
     getOrgName: async () => null,
+    getOrgSlug: async () => null,
     services: {} as never,
   });
   return {

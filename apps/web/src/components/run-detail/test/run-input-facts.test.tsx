@@ -59,7 +59,7 @@ function facts(
       error={null}
       filesDenied={extra.filesDenied ?? false}
     />,
-    { overview: false, queryClient: memberSpaceClient([ATELIER]) },
+    { spanning: false, queryClient: memberSpaceClient([ATELIER]) },
   );
 }
 

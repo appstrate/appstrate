@@ -22,14 +22,9 @@
  * image, and nothing on npm. The npm package literally named `actionlint` is
  * NOT it — an unrelated wasm build published by `hops-release`, no source
  * repository declared, last touched in 2022. Depending on it would be handing
- * a third party the right to run code in every developer's install.
- *
- * So the binary comes from the author's own release page, pinned to an exact
- * version, and its SHA-256 is verified against {@link CHECKSUMS} BEFORE the
- * file is ever marked executable. Those digests are transcribed from the
- * signed `actionlint_<version>_checksums.txt` of that release. A mismatch
- * aborts and leaves nothing on disk. Bumping the version means replacing every
- * digest in the same commit — that is the point, not an inconvenience.
+ * a third party the right to run code in every developer's install. So the
+ * binary comes from the author's release page, checksum-verified
+ * (`scripts/lib/pinned-release-binary.ts`).
  *
  * ## Why shellcheck and pyflakes are switched off
  *
@@ -60,101 +55,32 @@
  * actions/checkout@v99999` passes, because resolving it needs the network.
  */
 
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { ensurePinnedBinary, type PinnedRelease } from "./lib/pinned-release-binary.ts";
 
-/** Pinned release. Bumping this means re-transcribing every digest below. */
+/** Pinned release. Bumping the version means re-transcribing every digest. */
 const VERSION = "1.7.12";
 
-/**
- * SHA-256 of each release tarball, from
- * `https://github.com/rhysd/actionlint/releases/download/v{VERSION}/actionlint_{VERSION}_checksums.txt`.
- * Keyed by the `<os>_<arch>` slug that appears in the asset name.
- */
-const CHECKSUMS: Readonly<Record<string, string>> = {
-  darwin_amd64: "5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644",
-  darwin_arm64: "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f",
-  linux_amd64: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
-  linux_arm64: "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6",
+const ACTIONLINT: PinnedRelease = {
+  name: "actionlint",
+  version: VERSION,
+  // From `actionlint_{VERSION}_checksums.txt` of the release.
+  checksums: {
+    darwin_amd64: "5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644",
+    darwin_arm64: "aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f",
+    linux_amd64: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+    linux_arm64: "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6",
+  },
+  assetUrl: (slug) =>
+    `https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_${slug}.tar.gz`,
 };
 
 const ROOT = join(import.meta.dir, "..");
-const CACHE_DIR = join(ROOT, "node_modules/.cache/actionlint", VERSION);
-const BINARY = join(CACHE_DIR, "actionlint");
-
-/** Map Bun's platform/arch onto the slug used in the release asset names. */
-export function platformSlug(platform: string, arch: string): string {
-  const os = platform === "darwin" ? "darwin" : platform === "linux" ? "linux" : undefined;
-  const cpu = arch === "arm64" ? "arm64" : arch === "x64" ? "amd64" : undefined;
-  if (!os || !cpu) {
-    throw new Error(
-      `actionlint publishes no release for ${platform}/${arch}. ` +
-        `Supported here: darwin|linux × arm64|x64.`,
-    );
-  }
-  return `${os}_${cpu}`;
-}
-
-function assetUrl(slug: string): string {
-  return (
-    `https://github.com/rhysd/actionlint/releases/download/v${VERSION}/` +
-    `actionlint_${VERSION}_${slug}.tar.gz`
-  );
-}
-
-/**
- * Fetch the tarball, refuse it unless its digest matches, then extract the
- * single binary we want. Nothing is made executable before the digest check.
- */
-async function download(slug: string): Promise<void> {
-  const url = assetUrl(slug);
-  const expected = CHECKSUMS[slug];
-  if (!expected) throw new Error(`No pinned checksum for ${slug} — add one before using it.`);
-
-  process.stdout.write(`[verify:workflows] fetching actionlint ${VERSION} (${slug})…\n`);
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok) {
-    throw new Error(
-      `Could not download actionlint ${VERSION} (${slug}): HTTP ${res.status} from ${url}. ` +
-        `This gate needs network access on its first run; the binary is cached afterwards.`,
-    );
-  }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-
-  const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-  if (actual !== expected) {
-    throw new Error(
-      `Checksum mismatch for actionlint ${VERSION} (${slug}).\n` +
-        `  expected ${expected}\n  actual   ${actual}\n` +
-        `Refusing to run it. Either the release was re-cut, or the download was tampered with.`,
-    );
-  }
-
-  // Extract only after the bytes are vouched for. A fresh directory each time
-  // so a half-extracted previous attempt cannot be mistaken for a good cache.
-  rmSync(CACHE_DIR, { recursive: true, force: true });
-  mkdirSync(CACHE_DIR, { recursive: true });
-  const tarball = join(CACHE_DIR, "actionlint.tar.gz");
-  await Bun.write(tarball, bytes);
-
-  const tar = Bun.spawnSync(["tar", "xzf", tarball, "-C", CACHE_DIR, "actionlint"], {
-    stderr: "pipe",
-  });
-  if (tar.exitCode !== 0) {
-    throw new Error(`Extracting actionlint failed: ${tar.stderr.toString().trim()}`);
-  }
-  rmSync(tarball, { force: true });
-  chmodSync(BINARY, 0o755);
-}
 
 async function main(): Promise<number> {
-  if (!existsSync(BINARY)) {
-    await download(platformSlug(process.platform, process.arch));
-  }
-
   const run = Bun.spawnSync(
     [
-      BINARY,
+      await ensurePinnedBinary(ACTIONLINT),
       "-no-color",
       "-oneline",
       // Both integrations off on purpose — see the header.

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback } from "react";
-import { useStore } from "zustand";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { $api, client } from "../api/client";
-import { orgStore } from "../stores/org-store";
-import { spaceStore } from "../stores/space-store";
-import { exitViewAs, serializeViewAs, type ViewAsPersona } from "../stores/view-as-store";
-import { useAutoSelect } from "./use-auto-select";
+import {
+  exitViewAs,
+  serializeViewAs,
+  viewAsStore,
+  type ViewAsPersona,
+} from "../stores/view-as-store";
+import { learnOrgSlugs } from "../lib/request-scope";
+import { orgHomePath } from "../lib/addresses";
+import { rememberOrg } from "../stores/scope-memory-store";
+import { useCurrentOrgId } from "./use-scope";
 import {
   invalidateOrgDetail,
   invalidatePackageCaches,
@@ -19,11 +25,6 @@ import {
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { memberPersonalSpaceRoleRequest } from "../lib/personal-space-role";
 import { viewAsRefusalCode } from "../lib/view-as-refusal";
-
-// Reactive hook for query key usage — re-renders when org changes
-export function useCurrentOrgId(): string | null {
-  return useStore(orgStore, (s) => s.id);
-}
 
 /** The current org's detail (members, invitations, storage): one cache entry for every reader. */
 export function useOrgDetail(options?: { enabled?: boolean }) {
@@ -122,10 +123,19 @@ export function useChangeMemberRole() {
   });
 }
 
-async function requestOrgs(viewAs?: string) {
+/**
+ * Names the persona's organization itself: at boot the address's slug resolves only once this
+ * very listing is learnt.
+ */
+async function requestOrgs(persona: ViewAsPersona | null) {
   const { data } = await client.GET(
     "/api/orgs",
-    viewAs ? { params: { header: { [VIEW_AS_HEADER]: viewAs } } } : {},
+    persona
+      ? {
+          params: { header: { [VIEW_AS_HEADER]: serializeViewAs(persona) } },
+          headers: { "X-Org-Id": persona.orgId },
+        }
+      : {},
   );
   return data?.data ?? [];
 }
@@ -144,9 +154,11 @@ export async function readPastRefusedPreview<T>(read: () => Promise<T>): Promise
   }
 }
 
-/** The caller's org list, boot prime and mounted query alike. */
-function fetchOrgs() {
-  return readPastRefusedPreview(() => requestOrgs());
+async function fetchOrgs() {
+  // Read at each try: a refused preview is ended by the first one.
+  const orgs = await readPastRefusedPreview(() => requestOrgs(viewAsStore.getState().persona));
+  learnOrgSlugs(orgs);
+  return orgs;
 }
 
 type OrgList = Awaited<ReturnType<typeof requestOrgs>>;
@@ -157,7 +169,7 @@ type OrgList = Awaited<ReturnType<typeof requestOrgs>>;
  * renders the previewer's authority under the persona's banner.
  */
 export function fetchOrgsAs(persona: ViewAsPersona) {
-  return requestOrgs(serializeViewAs(persona));
+  return requestOrgs(persona);
 }
 
 /** In-flight list from `primeOrgList()`, adopted once by the first `useOrg()` to mount. */
@@ -178,6 +190,7 @@ export function primeOrgList(): Promise<OrgList> {
   return request;
 }
 
+/** The boot prime's answer when one is in flight, else a fresh read. */
 function orgListQueryFn() {
   const primed = primedOrgs;
   primedOrgs = null;
@@ -186,47 +199,41 @@ function orgListQueryFn() {
 
 export function useOrg() {
   const queryClient = useQueryClient();
-  const currentOrgId = useStore(orgStore, (s) => s.id);
+  const navigate = useNavigate();
+  const currentOrgId = useCurrentOrgId();
 
   const { data: orgs = [], isLoading } = useQuery({
-    // The one query NOT wiped on org switch, invalidated by name: a literal key, not the typed one.
     queryKey: orgKeys.all,
     queryFn: orgListQueryFn,
   });
 
-  const setOrgId = useCallback((id: string) => orgStore.getState().setId(id), []);
-
-  useAutoSelect(orgs.length > 0 ? orgs : undefined, currentOrgId, setOrgId);
-
-  const selectOrg = useCallback(
-    (orgId: string | null) => {
-      // A persona is validated in ONE organization; it must not carry across.
-      exitViewAs();
-      orgStore.getState().setId(orgId);
-      spaceStore.getState().setId(null);
-      removeOrgScopedQueries(queryClient);
-    },
-    [queryClient],
-  );
-
+  /** The address is the selection; a preview belongs to the organization left: it ends. */
   const switchOrg = useCallback(
     (orgId: string) => {
-      if (orgId !== orgStore.getState().id) selectOrg(orgId);
+      if (orgId === currentOrgId) return;
+      const target = orgs.find((o) => o.id === orgId);
+      if (!target) return;
+      exitViewAs();
+      navigate(orgHomePath(target.slug));
     },
-    [selectOrg],
+    [currentOrgId, orgs, navigate],
   );
 
-  /** Step out of an org the caller left or deleted; dropped from the cache first so auto-select cannot re-pick it. */
+  /** Dropped from the cache first so `/` cannot re-pick it. */
   const forgetOrg = useCallback(
     (orgId: string) => {
       const remaining = (queryClient.getQueryData<OrgList>(orgKeys.all) ?? []).filter(
         (o) => o.id !== orgId,
       );
       queryClient.setQueryData<OrgList>(orgKeys.all, remaining);
-      selectOrg(remaining[0]?.id ?? null);
+      learnOrgSlugs(remaining);
+      exitViewAs();
+      rememberOrg(remaining[0]?.id ?? null);
+      removeOrgScopedQueries(queryClient);
+      navigate("/", { replace: true });
       void queryClient.invalidateQueries({ queryKey: orgKeys.all });
     },
-    [queryClient, selectOrg],
+    [queryClient, navigate],
   );
 
   const currentOrg = orgs.find((o) => o.id === currentOrgId) ?? null;

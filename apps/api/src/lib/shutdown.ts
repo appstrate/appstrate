@@ -2,6 +2,7 @@
 
 import { closeDb } from "@appstrate/db/client";
 import { logger } from "./logger.ts";
+import { beginShutdownDrain, endShutdownDrain } from "../middleware/shutdown-gate.ts";
 import { shutdownInfra } from "../infra/index.ts";
 import { shutdownModules } from "./modules/module-loader.ts";
 import { hasRedis } from "../infra/mode.ts";
@@ -49,13 +50,15 @@ const AUDIT_DRAIN_TIMEOUT_MS = 5_000;
  */
 const SHUTDOWN_DEADLINE_MS = 40_000;
 
-export function createShutdownHandler(setShuttingDown: () => void): () => Promise<void> {
+export function createShutdownHandler(): () => Promise<void> {
   let called = false;
 
   return async () => {
     if (called) return;
     called = true;
-    setShuttingDown();
+    // New work is refused from here; the runs waited for below keep being
+    // served until `endShutdownDrain()` (`middleware/shutdown-gate.ts`).
+    beginShutdownDrain();
 
     const deadline = setTimeout(() => {
       logger.error("Shutdown deadline exceeded — forcing exit", {
@@ -80,9 +83,9 @@ export function createShutdownHandler(setShuttingDown: () => void): () => Promis
     // stale cancel messages during shutdown
     await stopCancelSubscriber();
 
-    // In-flight LLM proxy streams keep flowing (and get metered) while the
-    // runs drain; the shutdown gate already refuses new calls.
-    const proxyDrain = drainProxyMetering(SHUTDOWN_TIMEOUT_MS);
+    // ONE window of SHUTDOWN_TIMEOUT_MS covers both waits below, so the
+    // drain as a whole stays inside SHUTDOWN_DEADLINE_MS.
+    const drainEndsAt = Date.now() + SHUTDOWN_TIMEOUT_MS;
 
     const inFlight = getInFlightCount();
     if (inFlight > 0) {
@@ -98,12 +101,22 @@ export function createShutdownHandler(setShuttingDown: () => void): () => Promis
       }
     }
 
-    const proxy = await proxyDrain;
+    // LLM proxy streams and their usage rows, AFTER the runs: a run being
+    // drained keeps opening streams until it ends, so an earlier drain could
+    // observe an empty registry between two of its calls and report done.
+    // Streams of other callers (API keys, chat) were open throughout and are
+    // awaited here for whatever is left of the window.
+    const proxy = await drainProxyMetering(Math.max(0, drainEndsAt - Date.now()));
     if (!proxy.drained) {
       logger.warn("Shutdown timeout reached with LLM proxy streams still open", {
         pending: proxy.pending,
       });
     }
+
+    // Drain window over. A run that outlived it is not stopped — its workload
+    // keeps running and reattaches to the next process — but this one no
+    // longer answers it.
+    endShutdownDrain();
 
     logger.info("Stopping run watchdog...");
     await stopRunWatchdog();

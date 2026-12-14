@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The connect step of « Ajouter une configuration » (Settings › Models) for Anthropic, which takes
+ * The connect step of « Ajouter une configuration » (« Paramètres › Paramètres de l'organisation › Modèles ») for Anthropic, which takes
  * a key or a Claude Code subscription: the subscription's pairing is shown in the same dialog
  * (the `npx @appstrate/connect-helper` command, not the API key form), « Retour » goes back to the
  * choice, « Connecter plus tard » moves on to the models and leaves the pairing alive, and closing
@@ -38,8 +38,11 @@ import type { Locator, Page } from "@playwright/test";
 const PROVIDER = "Anthropic";
 
 /** Open the add flow, pick the subscription and read the pairing token off the shown command. */
-async function startPairing(page: Page): Promise<{ dialog: Locator; token: string }> {
-  await addConfiguration(page, PROVIDER);
+async function startPairing(
+  page: Page,
+  orgSlug: string,
+): Promise<{ dialog: Locator; token: string }> {
+  await addConfiguration(page, orgSlug, PROVIDER);
   const dialog = connectDialog(page);
   await pickConnectMode(dialog, SUBSCRIPTION_MODE);
 
@@ -52,8 +55,9 @@ async function startPairing(page: Page): Promise<{ dialog: Locator; token: strin
 test.describe("Add a configuration — subscription pairing", () => {
   test("shows the pairing in the connect step, returns to the choice, and skips the connection", async ({
     authedPage: page,
+    browserCtx,
   }) => {
-    const { dialog } = await startPairing(page);
+    const { dialog } = await startPairing(page, browserCtx.org.orgSlug);
 
     // « Retour » is the way back to the tiles.
     await dialog.getByRole("button", { name: "Retour", exact: true }).click();
@@ -71,8 +75,9 @@ test.describe("Add a configuration — subscription pairing", () => {
   test("« Connecter plus tard » leaves the pairing alive: the helper still connects the configuration", async ({
     authedPage: page,
     apiClient,
+    browserCtx,
   }) => {
-    const { dialog, token } = await startPairing(page);
+    const { dialog, token } = await startPairing(page, browserCtx.org.orgSlug);
     await dialog.getByRole("button", { name: "Connecter plus tard", exact: true }).click();
 
     const list = modelChoiceDialog(page);
@@ -97,10 +102,11 @@ test.describe("Add a configuration — subscription pairing", () => {
 
   test("closing while a pairing is in flight asks first, and confirming ends the flow", async ({
     authedPage: page,
+    browserCtx,
   }) => {
     // The corner ✕, then the footer's « Fermer » (the add flow's dismiss): both go through the guard.
     for (const close of [cornerClose, footerClose]) {
-      const { dialog } = await startPairing(page);
+      const { dialog } = await startPairing(page, browserCtx.org.orgSlug);
       await close(dialog).click();
 
       // Asked first: the pairing is still shown behind the guard (which hides the dialog from

@@ -76,7 +76,7 @@ function renderSection(state: {
     },
   );
   return renderInSpace(<AgentConfigurationTab packageId="@acme/reporter" section="size" />, {
-    overview: false,
+    spanning: false,
     queryClient: qc,
   });
 }

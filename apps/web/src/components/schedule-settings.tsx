@@ -34,6 +34,8 @@ import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choic
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useActorName } from "../hooks/use-actor-name";
+import { useStudioPath } from "../hooks/use-scope";
+import { scheduleRest, packageRest } from "../lib/addresses";
 import { ManualSave } from "./settings/manual-save";
 import { EmptyState, ErrorState } from "./page-states";
 import { SettingsSkeleton } from "./loading-skeletons";
@@ -138,7 +140,12 @@ export function ScheduleActionsMenu({
         onSelect: () =>
           schedule.etag &&
           toggle.mutate(
-            { id: schedule.id, etag: schedule.etag, enabled: !schedule.enabled },
+            {
+              id: schedule.id,
+              etag: schedule.etag,
+              spaceId: schedule.spaceId,
+              enabled: !schedule.enabled,
+            },
             { onError: (err) => toastScheduleConnectionChoice(err) },
           ),
         disabled: !schedule.etag || toggle.isPending || !ready,
@@ -220,6 +227,7 @@ function ScheduleSettingsPanel({
   const { t } = useTranslation(["agents", "common"]);
   const { can } = usePermissions();
   const navigate = useNavigate();
+  const studio = useStudioPath();
   const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
   const update = useUpdateSchedule();
   const [editor, setEditor] = useState<{ base: Schedule | null; draft: ScheduleDraft }>({
@@ -289,7 +297,12 @@ function ScheduleSettingsPanel({
   const save = async () => {
     try {
       if (!schedule.etag || conflict) return;
-      await update.mutateAsync({ id: schedule.id, etag: schedule.etag, ...body });
+      await update.mutateAsync({
+        id: schedule.id,
+        etag: schedule.etag,
+        spaceId: schedule.spaceId,
+        ...body,
+      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 412) setConflict(true);
       const choices = scheduleConnectionChoices(err);
@@ -303,7 +316,8 @@ function ScheduleSettingsPanel({
       if (err instanceof Error) {
         toastScheduleConnectionChoice(err, {
           label: t("schedule.settings.chooseConnections"),
-          onClick: () => navigate(scheduleSettingsHref(schedule.id, "connections")),
+          onClick: () =>
+            navigate(scheduleSettingsHref(studio(scheduleRest(schedule.id)), "connections")),
         });
       }
       throw err;
@@ -383,6 +397,7 @@ function SectionBody({ section, ...props }: BodyProps & { section: ScheduleSetti
 // ─── Général ─────────────────────────────────────────────
 
 function GeneralSection({ schedule, draft, edit }: SectionProps) {
+  const studio = useStudioPath();
   const { t } = useTranslation(["agents"]);
   const agentsQuery = useAgents();
   const agent = agentsQuery.data?.find((a) => a.id === schedule.packageId);
@@ -400,7 +415,7 @@ function GeneralSection({ schedule, draft, edit }: SectionProps) {
       <SettingRow label={t("schedule.agent")} description={t("schedule.settings.agentHint")}>
         {/* The agent's identity, as its own Général previews it. */}
         <Link
-          to={`/agents/${schedule.packageId}`}
+          to={studio(packageRest("agent", schedule.packageId))}
           className="border-border bg-muted/40 hover:bg-muted flex w-full items-center gap-3 rounded-lg border p-3 transition-colors"
         >
           {agentPending ? (

@@ -4,6 +4,8 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
 import { withDeclaredConnections } from "./connection-set";
+import { splitPackageRef } from "./package-paths";
+import { scopeHeader } from "./scoping-headers";
 import {
   integrationIdOfField,
   missingConnectionErrors,
@@ -23,6 +25,39 @@ export interface RunLaunch {
   generation?: ModelGenerationSettings;
   /** `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`; "draft" runs the working copy, else replaces the manifest pin. */
   dependencyOverrides?: Record<string, string>;
+}
+
+/** It names `spaceId` itself, so the launch never depends on the address it leaves from. */
+export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: string | null) {
+  const {
+    input,
+    rerun_from,
+    version,
+    connectionOverrides,
+    modelId,
+    proxyId,
+    generation,
+    dependencyOverrides,
+  } = launch;
+  return {
+    params: {
+      path: splitPackageRef(packageId),
+      // Pass-through, NO default: omitted `version` means the server's default (`published`);
+      // "run the working copy" is `version: "draft"` at the call site, never inferred here.
+      query: { version },
+      header: scopeHeader({ spaceId }),
+    },
+    body: {
+      // The spec types free-form input as `Record<string, never>`; the server validates it.
+      ...(input !== undefined ? { input: input as Record<string, never> } : {}),
+      ...(rerun_from !== undefined ? { rerun_from } : {}),
+      ...(connectionOverrides !== undefined ? { connection_overrides: connectionOverrides } : {}),
+      ...(modelId !== undefined ? { modelId } : {}),
+      ...(generation !== undefined ? { generation } : {}),
+      ...(proxyId !== undefined ? { proxyId } : {}),
+      ...(dependencyOverrides !== undefined ? { dependency_overrides: dependencyOverrides } : {}),
+    },
+  };
 }
 
 /** Lets one launch through at a time: a mutation's `isPending` is render state, so two clicks in one frame both read it `false`. */

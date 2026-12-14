@@ -27,6 +27,7 @@ export async function installDeathSpy(): Promise<void> {
     getOrgOwnerEmails: async () => [],
     getOrgMembers: async () => [],
     getOrgName: async () => null,
+    getOrgSlug: async () => null,
     services: {} as never,
   });
 }

@@ -8,7 +8,7 @@ import { NoMatchState } from "./page-states";
 import { useLocalListParams, type ListState } from "../lib/list-params";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
-import { useOverviewMode } from "../hooks/use-overview-mode";
+import { useSpansSpaces } from "../hooks/use-spans-spaces";
 
 /** One agent's runs (its name is the page's), or one schedule's (named once for every row). */
 type RunScope = { packageId: string } | { scheduleId: string; agentName: string };
@@ -40,12 +40,12 @@ export function ScopedRunList({
   const { statuses, filter: statusFilter } = useRunStatusFilter(list);
   const filtered = !!list.search || statuses.length > 0;
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.runs"));
-  const { on: overview } = useOverviewMode();
+  const spanning = useSpansSpaces();
 
   return (
     <RunList
       {...("packageId" in scope
-        ? { packageId: scope.packageId, spanning: overview }
+        ? { packageId: scope.packageId, spanning }
         : { scheduleId: scope.scheduleId, fixedAgentName: scope.agentName })}
       status={statuses}
       search={list.search}

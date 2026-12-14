@@ -7,7 +7,8 @@ import { SettingsHeading } from "../settings/settings-heading";
 import { DataTable } from "../data-table";
 import { ErrorState } from "../page-states";
 import { usePinColumns } from "./pin-columns";
-import { usePinEditor } from "./use-pin-editor";
+import { useSpacePinEditor } from "./use-pin-editor";
+import { isInherited, openPin } from "../package-detail/pin-row-actions";
 
 /**
  * Per-agent pins: one per (agent, integration), holding the whole imposed SET and its mode (runs
@@ -15,7 +16,8 @@ import { usePinEditor } from "./use-pin-editor";
  * org default in place, these are per-agent EXCEPTIONS. An empty set pins "no connection"; whether
  * that blocks a run is the running version's `required` to say. The table only reads: a pin is
  * added and edited in one form modal, and deleted only through its confirmation, the same two the
- * agent's Connexions rows open (`usePinEditor`).
+ * agent's Connexions rows open (`useSpacePinEditor`). A pin inherited from the organization opens
+ * as the space's own, prefilled with it.
  */
 export function PinManagementSection({
   packageId,
@@ -25,19 +27,16 @@ export function PinManagementSection({
   existingOnly?: boolean;
 }) {
   const { t } = useTranslation(["settings", "common"]);
-  const editor = usePinEditor(packageId);
+  const editor = useSpacePinEditor(packageId);
 
-  const columns = usePinColumns({
-    agentName: (pin) => editor.agentName(pin.agent_package_id),
-    pinnable: editor.pinnable,
-    connections: editor.connections,
-    connectionsLoading: editor.connectionsLoading,
-    isDeleting: editor.isDeleting,
-    onEdit: editor.edit,
-    onDelete: editor.remove,
-  });
+  const columns = usePinColumns(editor);
 
-  if (existingOnly && editor.pins?.length === 0) return null;
+  // No method left: nothing new can be pinned, so an inherited pin (whose row opens a new space
+  // pin) is not offered; the space's own stay listed for cleanup.
+  const pins = existingOnly
+    ? editor.pins?.filter((pin) => !isInherited(pin, editor.level))
+    : editor.pins;
+  if (existingOnly && pins?.length === 0) return null;
 
   return (
     <div className="pb-0" data-testid="pin-management-section">
@@ -52,9 +51,10 @@ export function PinManagementSection({
           tableId="integration-pins"
           label={t("integration.admin.exceptions.title")}
           columns={columns}
-          rows={editor.pins ?? []}
+          rows={pins ?? []}
           rowKey={(pin) => pin.agent_package_id}
-          rowAction={editor.edit}
+          rowAction={(pin) => openPin(pin, editor, pin.agent_active)?.()}
+          rowActionable={(pin) => openPin(pin, editor, pin.agent_active) !== undefined}
           isLoading={editor.pinsLoading || editor.agentsLoading}
           failure={editor.pinsError}
           empty={

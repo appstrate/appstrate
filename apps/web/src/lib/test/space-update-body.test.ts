@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  convertToTeamBody,
   domainsChanged,
   spaceAppearanceBody,
   spaceSettingsUpdate,
@@ -63,5 +64,12 @@ describe("spaceAppearanceBody", () => {
     expect(spaceAppearanceBody({ field: "icon", value: null })).toEqual({ icon: null });
     expect(spaceAppearanceBody({ field: "color", value: "violet" })).toEqual({ color: "violet" });
     expect(spaceAppearanceBody({ field: "color", value: null })).toEqual({ color: null });
+  });
+});
+
+describe("convertToTeamBody", () => {
+  it("sends the typed team name, trimmed, and nothing else", () => {
+    expect(convertToTeamBody("  Reprise de Léa ")).toEqual({ name: "Reprise de Léa" });
+    expect(Object.keys(convertToTeamBody("Équipe"))).toEqual(["name"]);
   });
 });

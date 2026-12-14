@@ -11,7 +11,7 @@ import {
   connectionCalls,
   integrationConnectionShares,
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationToolSnapshots,
   packages,
   spacePackages,
@@ -268,7 +268,7 @@ describe("POST /api/integrations/{packageId}/discover", () => {
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
     });
-    await db.insert(integrationOrgDefaults).values({
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: ID,
       connectionIds: [imposed],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SESSION_STORAGE_KEYS, storageKey } from "@appstrate/ui/local-storage";
+import { sanitizeReturnTo } from "../../../lib/auth-flow";
 
 /** OIDC PKCE helpers for the SPA: the Better Auth session cookie is the real auth, the OIDC tokens are discarded. */
 
@@ -41,7 +42,7 @@ export function generateState(redirectTo?: string): string {
   return base64url(new TextEncoder().encode(JSON.stringify(payload)));
 }
 
-/** Post-login redirect from an echoed `state`; `undefined` unless a same-origin relative path (no open redirect). */
+/** Post-login redirect from an echoed `state`; `undefined` unless a same-origin relative path (`sanitizeReturnTo`). */
 export function decodeStateRedirect(state: string): string | undefined {
   try {
     const b64 = state.replace(/-/g, "+").replace(/_/g, "/");
@@ -49,9 +50,7 @@ export function decodeStateRedirect(state: string): string | undefined {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
     if (typeof parsed !== "object" || parsed === null) return undefined;
     const r = (parsed as Record<string, unknown>).r;
-    if (typeof r !== "string") return undefined;
-    if (!r.startsWith("/") || r.startsWith("//") || r.includes("\\")) return undefined;
-    return r;
+    return typeof r === "string" ? sanitizeReturnTo(r) : undefined;
   } catch {
     return undefined;
   }

@@ -26,7 +26,7 @@ function renderInSpaces(node: ReactElement, overview = false): string {
       ["spc_c", "Coffre"],
     ].map(([id, name]) => testSpace(id!, ["runs:read"], name)),
   );
-  return renderInSpace(node, { overview, queryClient });
+  return renderInSpace(node, { spanning: overview, queryClient });
 }
 
 describe("PackageSharedFrom", () => {

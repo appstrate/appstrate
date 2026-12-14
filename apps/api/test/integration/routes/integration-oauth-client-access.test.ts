@@ -48,7 +48,7 @@ import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
 import {
   auditEvents,
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   integrationOauthClients,
   packages,
@@ -1148,7 +1148,7 @@ describe("converting a personal space to a team space", () => {
       userId: null,
       connectionIds: [connection],
     });
-    await db.insert(integrationOrgDefaults).values({
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: personal.id,
       integrationId: INTEGRATION,
       connectionIds: [connection],
@@ -1159,7 +1159,8 @@ describe("converting a personal space to a team space", () => {
 
     const res = await app.request(`/api/spaces/${personal.id}/convert-to-team`, {
       method: "POST",
-      headers: authHeaders(ctx),
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Converted" }),
     });
     expect(res.status, await res.clone().text()).toBe(200);
 
@@ -1174,9 +1175,9 @@ describe("converting a personal space to a team space", () => {
     ).toEqual([{ connectionIds: [connection] }]);
     expect(
       await db
-        .select({ connectionIds: integrationOrgDefaults.connectionIds })
-        .from(integrationOrgDefaults)
-        .where(eq(integrationOrgDefaults.spaceId, personal.id)),
+        .select({ connectionIds: spaceIntegrationDefaults.connectionIds })
+        .from(spaceIntegrationDefaults)
+        .where(eq(spaceIntegrationDefaults.spaceId, personal.id)),
     ).toEqual([{ connectionIds: [connection] }]);
     expect(await spaceClientChoice(personal.id, INTEGRATION, "google")).toBe(client);
     const trail = await db

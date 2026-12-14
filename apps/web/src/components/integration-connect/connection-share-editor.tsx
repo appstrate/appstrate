@@ -9,6 +9,7 @@ import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { FormBody } from "../form-modal";
 import { Modal } from "../modal";
 import { ReachEditor } from "../reach-editor";
+import { SpaceTag } from "../here-badge";
 import type { TeamSpace } from "../../lib/team-space";
 import { reachSummaryText } from "../../lib/reach-summary";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
@@ -340,24 +341,27 @@ export function ConnectionAccessForm({
             // Under the axis the connection is shared there whatever the owner may add.
             const refused = !draft.all_team_spaces && refusedOf(space.id);
             const people = audience?.spaces.find((entry) => entry.id === space.id);
-            const lines = [
-              people && (
-                <span key="people" className="flex items-center gap-1.5">
-                  <AudienceStack summary={spaceSummary(people)} max={ROW_NAMES} />
-                  <span>{spaceAudienceText(t, lng, people)}</span>
-                </span>
-              ),
-              refused && (
-                <span key="refused">{t("integration.connection.share.notShareable")}</span>
-              ),
-            ].filter(Boolean);
+            // On the row's line, after the name: who the space holds, then why it is locked.
+            const marker = (people || refused) && (
+              <>
+                {people && (
+                  <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs font-normal">
+                    <AudienceStack summary={spaceSummary(people)} max={ROW_NAMES} />
+                    <span className="truncate">{spaceAudienceText(t, lng, people)}</span>
+                  </span>
+                )}
+                {refused && (
+                  <SpaceTag title={t("integration.connection.share.notShareable")}>
+                    {t("reach.locked")}
+                  </SpaceTag>
+                )}
+              </>
+            );
             return {
               space,
               ...chosenSpaceRow(draft, space.id),
               ...(refused && { disabled: true }),
-              ...(lines.length > 0 && {
-                description: lines,
-              }),
+              ...(marker && { marker }),
             };
           }),
           onToggle: (spaceId, checked) => onDraftChange(accessAfterToggle(draft, spaceId, checked)),

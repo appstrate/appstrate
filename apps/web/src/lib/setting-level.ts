@@ -65,7 +65,19 @@ export type ResetTarget =
 
 /** `POST …/settings/reset`: `target` in `spaceIds`, `field` only for an input value. */
 export function resetBody(target: ResetTarget, spaceIds: readonly string[]): ResetBody {
-  return { ...target, space_ids: [...spaceIds] };
+  return { ...target, ...spacesResetBody(spaceIds) };
+}
+
+/** `POST …/default/reset` and `…/pins/{agentPackageId}/reset` of an integration: the spaces alone. */
+export function spacesResetBody(spaceIds: readonly string[]): { space_ids: string[] } {
+  return { space_ids: [...spaceIds] };
+}
+
+/** How the overrides pill returns spaces to the organization's value. */
+export interface OverridesReset {
+  /** The spaces of the reset in flight, null while idle. */
+  pendingIds: readonly string[] | null;
+  reset: (spaceIds: readonly string[], onSuccess?: () => void) => void;
 }
 
 /** One space of the overrides popover: its value as its setting names values, and what it may do. */
@@ -80,11 +92,21 @@ export interface OverrideRow {
   locked: boolean;
 }
 
-export function overrideRows(
-  overrides: readonly (SpaceOverride | ValueOverride)[],
-  organization: unknown,
-  format: (value: unknown) => string,
-  same: (a: unknown, b: unknown) => boolean = (a, b) => a === b,
+/** A space setting its own value of a setting holding `T`, as an organization's read lists it. */
+export interface SpaceValueOverride<T> {
+  id: string;
+  name: string;
+  value: T;
+  can_reset: boolean;
+  /** An input field the space locks. */
+  locked?: boolean;
+}
+
+export function overrideRows<T>(
+  overrides: readonly SpaceValueOverride<T>[],
+  organization: T | null,
+  format: (value: T) => string,
+  same: (a: T, b: T | null) => boolean = (a, b) => a === b,
 ): OverrideRow[] {
   return overrides.map((space) => ({
     id: space.id,
@@ -92,7 +114,7 @@ export function overrideRows(
     label: format(space.value),
     sameAsOrganization: same(space.value, organization),
     canReset: space.can_reset,
-    locked: "locked" in space && space.locked,
+    locked: space.locked === true,
   }));
 }
 

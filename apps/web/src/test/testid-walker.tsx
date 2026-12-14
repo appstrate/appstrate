@@ -6,7 +6,7 @@
  * props (the handlers included). Call it inside a component render (they use hooks).
  */
 
-import { isValidElement, type ReactNode } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 
 export type TestIdProps = Record<string, unknown> & {
   disabled?: boolean;
@@ -39,4 +39,21 @@ export function textsOf(node: unknown): string[] {
   if (Array.isArray(node)) return node.flatMap(textsOf);
   if (!isValidElement<{ children?: unknown }>(node)) return [];
   return textsOf(node.props.children);
+}
+
+/** The first element of an element tree `match` accepts, children read as written (no expansion). */
+export function findElement<P = Record<string, unknown>>(
+  node: unknown,
+  match: (element: ReactElement<Record<string, unknown>>) => boolean,
+): ReactElement<P> | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement<P>(child, match);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  if (match(node)) return node as unknown as ReactElement<P>;
+  return findElement<P>(node.props.children, match);
 }

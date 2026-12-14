@@ -1,281 +1,261 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the compiler cannot prove about the one-declaration-per-route rule
- * (`lib/route-access.ts`). Source-scanned: `app.tsx` pulls in the typed API
- * client, which the bun runner cannot evaluate. The `anyOf` ↔ API guard pin is
+ * What the compiler cannot prove about the route declarations (`lib/route-access.ts`, joined from
+ * the levels' tables in `routes/access/`). That every declared page is mounted is walked on the
+ * levels' React tables (`routes/test/shell-coherence.test.tsx`). The `anyOf` ↔ API guard pin is
  * `apps/api/test/unit/spa-route-access.test.ts`.
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { matchRoutes } from "react-router-dom";
 import {
-  isOverlayPath,
-  OVERLAY_NOT_FOUND_PATHS,
-  OVERLAY_PREFIXES,
+  acceptsScope,
+  bypassesOrgGate,
+  isSectionListIndex,
   ROUTE_ACCESS,
   routeVerdict,
+  settingsScopeFromPath,
+  switchFallbackOf,
   type RoutePath,
 } from "../route-access.ts";
 import { routeOf } from "../route-match.ts";
-
-const source = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+import { ORG_SETTINGS_SECTIONS, orgSettingsPath } from "@appstrate/core/dashboard-addresses";
+import { ACCOUNT_ROUTES } from "../../routes/access/account.ts";
+import { ORGANIZATION_ROUTES } from "../../routes/access/organization.ts";
+import { CHAT_ROUTES, STUDIO_ROUTES } from "../../routes/access/work.ts";
 
 describe("route declarations", () => {
-  const declared = new Set(Object.keys(ROUTE_ACCESS));
+  it("keeps each level's routes under its own prefix", () => {
+    for (const path of Object.keys(STUDIO_ROUTES)) expect(path).toStartWith("/o/:org/s/:space/");
+    for (const path of Object.keys(CHAT_ROUTES)) {
+      expect(path).toMatch(/^\/o\/:org\/s\/:space\/chat(\/|$)/);
+    }
+    for (const path of Object.keys(ORGANIZATION_ROUTES)) {
+      expect(path).toMatch(/^\/o\/:org\/(catalogue|packages|settings|me)(\/|$)/);
+    }
+    for (const path of Object.keys(ACCOUNT_ROUTES)) expect(path).toMatch(/^\/account(\/|$)/);
+  });
+});
 
-  it("mounts every declared route from the PAGES table, never by hand", () => {
-    // `PAGES: Record<RoutePath, …>` pairs each route with its declaration at
-    // compile time; a hand-written `<Route path=…>` in the main layout or the
-    // overlay tree would bypass it.
-    const app = source("../../app.tsx");
-    const mounted = app.slice(app.indexOf("<MainLayout "));
-    expect(mounted.match(/<Route\s+path=/g)).toEqual(["<Route path="]);
-    expect(mounted).toContain('<Route path="*"');
-    expect(app).toMatch(/const PAGES: Record<RoutePath, ReactNode> =/);
+describe("the organization gate", () => {
+  it("opens the Account shell to a reader of no organization", () => {
+    expect(bypassesOrgGate("/account")).toBe(true);
+    expect(bypassesOrgGate("/account/security")).toBe(true);
   });
 
-  /** The shell: whatever renders on every page and links into the registry. */
-  const SHELL = [
-    "components/nav-org.tsx",
-    "components/org-switcher.tsx",
-    "components/notification-bell.tsx",
-    "components/nav-user.tsx",
-    "components/app-shell.tsx",
-    "components/product-tabs.tsx",
-    "components/shell-breadcrumb.tsx",
-  ].map((file) => ({ file, text: source(`../../${file}`) }));
-  /** Routes outside `MainLayout`, which no declaration covers. */
-  const OUTSIDE_MAIN_LAYOUT = new Set(["/onboarding/create"]);
-  const links = (text: string) => [...text.matchAll(/\bto(?:=|: )"([^"]+)"/g)].map((m) => m[1]!);
-  /** A route gated by its declaration: `canReach`, or `useSpaceAction` / `useSpacesFor`, which read it per space in « Tous les espaces ». */
-  const reached = (text: string) =>
-    [...text.matchAll(/(?:canReach\(|useSpace(?:Action|sFor)\(\{ route: )"([^"]+)"/g)].map(
-      (m) => m[1]!,
-    );
-
-  it("points every shell link at a declared route", () => {
-    const targets = SHELL.flatMap(({ text }) => [
-      ...links(text),
-      ...reached(text),
-      ...[...text.matchAll(/(?:path|landsOn): "([^"]+)"/g)].map((m) => m[1]!),
-    ]);
-    // Pinned, so a shell link that moves out of these files or out of reach of
-    // the patterns above is a diff here. The settings rail, not the shell,
-    // links every settings page.
-    expect([...new Set(targets)].sort()).toEqual([
-      "/agents",
-      "/catalogue",
-      "/chat",
-      "/dashboard",
-      "/files",
-      "/integrations",
-      "/onboarding/create",
-      "/org-settings",
-      "/preferences",
-      "/runs",
-      "/schedules",
-      "/skills",
-      "/workspace-settings",
-    ]);
-    expect(targets.filter((t) => !declared.has(t) && !OUTSIDE_MAIN_LAYOUT.has(t))).toEqual([]);
+  it("opens the org-less entry pages, segment by segment", () => {
+    expect(bypassesOrgGate("/onboarding/create")).toBe(true);
+    expect(bypassesOrgGate("/invite/tok_1")).toBe(true);
+    expect(bypassesOrgGate("/welcome")).toBe(true);
+    expect(bypassesOrgGate("/accounting")).toBe(false);
   });
 
-  it("shows a shell link to a gated route only behind `canReach` of that route", () => {
-    const allOn = new Proxy({}, { get: () => true });
-    const unguarded = SHELL.flatMap(({ file, text }) =>
-      links(text)
-        .filter((t) => declared.has(t))
-        .filter((t) => routeVerdict(t as RoutePath, () => false, true, allOn, false) !== "granted")
-        .filter((t) => !reached(text).includes(t))
-        .map((t) => `${file} → ${t}`),
-    );
-    expect(unguarded).toEqual([]);
+  it("gates every organization address, its onboarding steps included", () => {
+    expect(bypassesOrgGate("/o/acme/onboarding/plan")).toBe(false);
+    expect(bypassesOrgGate("/o/acme/s/all/agents")).toBe(false);
+    expect(bypassesOrgGate("/")).toBe(false);
+  });
+});
+
+describe("scope acceptance", () => {
+  it("refuses `all` to the space settings and to a creation in one space", () => {
+    expect(acceptsScope("/o/:org/s/:space/settings/general", "all")).toBe(false);
+    expect(acceptsScope("/o/:org/s/:space/settings", "all")).toBe(false);
+    expect(acceptsScope("/o/:org/s/:space/integrations/new/mcp", "all")).toBe(false);
+    expect(acceptsScope("/o/:org/s/:space/settings/general", "spc_1")).toBe(true);
   });
 
-  it("leaves shell visibility to the declarations, never to a local permission or flag check", () => {
-    // A deed is not a destination: the switcher's "add a workspace" asks for the
-    // right to CREATE one (`spaces:write`), which no route declaration says; the
-    // Chat tab asks whether there is anything to DO there (`chat:write`, else a
-    // conversation of one's own to reread), on top of the route's own verdict.
-    const DEEDS: Record<string, string[]> = {
-      "components/org-switcher.tsx": ["usePermissions(", "can("],
-      "components/product-tabs.tsx": ["usePermissions(", "can("],
-    };
-    const local = SHELL.flatMap(({ file, text }) =>
-      (text.match(/\busePermissions\(|\bcan\(|\bfeatures\./g) ?? [])
-        .filter((m) => !DEEDS[file]?.includes(m))
-        .map((m) => `${file}: ${m}`),
-    );
-    expect(local).toEqual([]);
+  it("opens lists, package pages and single resources in either scope", () => {
+    for (const path of [
+      "/o/:org/s/:space/agents",
+      "/o/:org/s/:space/agents/:scope/:name",
+      "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+      "/o/:org/s/:space/files/:fileId",
+      "/o/:org/s/:space/dashboard",
+    ] as const) {
+      expect(acceptsScope(path, "all")).toBe(true);
+      expect(acceptsScope(path, "spc_1")).toBe(true);
+    }
+  });
+
+  it("names no scope outside the Studio", () => {
+    expect(acceptsScope("/o/:org/settings/members", "all")).toBe(true);
+    expect(acceptsScope("/account/general", null)).toBe(true);
+  });
+
+  it("sends a single-space resource to its parent page on a switch", () => {
+    expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name/runs/:runId")).toBe("runs");
+    expect(switchFallbackOf("/o/:org/s/:space/schedules/:id")).toBe("schedules");
+    expect(switchFallbackOf("/o/:org/s/:space/files/:fileId")).toBe("files");
+    expect(switchFallbackOf("/o/:org/s/:space/notifications/:id")).toBe("dashboard");
+    expect(switchFallbackOf("/o/:org/s/:space/agents/:scope/:name")).toBeUndefined();
+    expect(switchFallbackOf("/o/:org/s/:space/chat")).toBeUndefined();
+  });
+});
+
+describe("settings scopes", () => {
+  it("reads the scope a concrete address lies under", () => {
+    expect(settingsScopeFromPath("/o/acme/settings/members")).toBe("organization");
+    expect(settingsScopeFromPath("/o/acme/me/access")).toBe("me");
+    expect(settingsScopeFromPath("/o/acme/s/spc_1/settings/webhooks/wh_1")).toBe("workspace");
+    expect(settingsScopeFromPath("/account/security")).toBe("account");
+    expect(settingsScopeFromPath("/o/acme/catalogue/agent")).toBeUndefined();
+    expect(settingsScopeFromPath("/o/acme/s/all/agents")).toBeUndefined();
+  });
+
+  it("tells a rail shell's index, whose phone page is the list, from its pages", () => {
+    expect(isSectionListIndex("/account")).toBe(true);
+    expect(isSectionListIndex("/o/acme/settings")).toBe(true);
+    expect(isSectionListIndex("/o/acme/me")).toBe(true);
+    expect(isSectionListIndex("/o/acme/catalogue")).toBe(true);
+    expect(isSectionListIndex("/o/acme/s/spc_1/settings")).toBe(false);
+    expect(isSectionListIndex("/o/acme/settings/general")).toBe(false);
+    expect(isSectionListIndex("/o/acme/catalogue/agent")).toBe(false);
+    expect(isSectionListIndex("/o/acme/packages/@acme/notes")).toBe(false);
   });
 });
 
 describe("routeVerdict", () => {
   const none = () => false;
-
-  const studio =
+  const holding =
     (...held: string[]) =>
     (p: string) =>
       held.includes(p);
 
   it("opens a gated route on any one of its permissions", () => {
-    expect(routeVerdict("/runs", studio("runs:read-all"), true, {}, false)).toBe("granted");
-    expect(routeVerdict("/runs", studio(), true, {}, false)).toBe("denied");
+    const runs: RoutePath = "/o/:org/s/:space/runs";
+    expect(routeVerdict(runs, holding("runs:read-all"), true, {}, false)).toBe("granted");
+    expect(routeVerdict(runs, holding(), true, {}, false)).toBe("denied");
+  });
+
+  it("opens a skill's Studio page on `skills:read`, as its list", () => {
+    const page: RoutePath = "/o/:org/s/:space/skills/:scope/:name";
+    expect(routeVerdict(page, holding("skills:read"), true, {}, false)).toBe("granted");
+    expect(routeVerdict(page, holding("agents:read", "skills:write"), true, {}, false)).toBe(
+      "denied",
+    );
   });
 
   it("opens none of the Studio's screens without the Studio, whatever else is granted", () => {
-    const withoutStudio = () => true;
-    expect(routeVerdict("/runs", withoutStudio, false, {}, false)).toBe("denied");
-    expect(routeVerdict("/agents/:scope/:name", withoutStudio, false, {}, false)).toBe("denied");
+    const all = () => true;
+    expect(routeVerdict("/o/:org/s/:space/runs", all, false, {}, false)).toBe("denied");
+    expect(routeVerdict("/o/:org/s/:space/agents/:scope/:name", all, false, {}, false)).toBe(
+      "denied",
+    );
   });
 
-  it("keeps the chat, the overlays and the reader pages without the Studio", () => {
-    const withoutStudio = () => true;
-    expect(routeVerdict("/chat", withoutStudio, false, { chat: true }, false)).toBe("granted");
-    expect(routeVerdict("/workspace-settings/general", withoutStudio, false, {}, false)).toBe(
+  it("keeps the chat, the Organization shell and the reader pages without the Studio", () => {
+    const all = () => true;
+    expect(routeVerdict("/o/:org/s/:space/chat", all, false, { chat: true }, false)).toBe(
       "granted",
     );
-    expect(routeVerdict("/org-settings/members", withoutStudio, false, {}, false)).toBe("granted");
-    expect(routeVerdict("/catalogue/:type", withoutStudio, false, {}, false)).toBe("granted");
-    expect(routeVerdict("/files/:fileId", none, true, {}, false)).toBe("granted");
-    expect(routeVerdict("/notifications/:id", none, true, {}, false)).toBe("granted");
-    expect(routeVerdict("/", none, true, {}, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/settings/members", all, false, {}, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/catalogue/:type", all, false, {}, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/s/:space/files/:fileId", none, true, {}, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/s/:space/notifications/:id", none, true, {}, false)).toBe(
+      "granted",
+    );
   });
 
   it("treats a route whose module is off as absent, whatever the grants", () => {
     const all = () => true;
-    expect(routeVerdict("/chat", all, true, {}, false)).toBe("absent");
-    expect(routeVerdict("/chat", all, true, { chat: true }, false)).toBe("granted");
-    expect(routeVerdict("/chat", none, true, { chat: true }, false)).toBe("denied");
+    expect(routeVerdict("/o/:org/s/:space/chat", all, true, {}, false)).toBe("absent");
+    expect(routeVerdict("/o/:org/s/:space/chat", none, true, { chat: true }, false)).toBe("denied");
+    expect(routeVerdict("/account/devices", all, true, {}, false)).toBe("absent");
+    expect(routeVerdict("/account/devices", none, true, { oidc: true }, false)).toBe("granted");
+  });
+
+  it("opens « Moi ici › Connecter une application » while one of the modules filling it loads, never empty", () => {
+    const all = () => true;
+    expect(routeVerdict("/o/:org/me/apps", all, true, {}, false)).toBe("absent");
+    expect(routeVerdict("/o/:org/me/apps", none, false, { oidc: true }, false)).toBe("granted");
+    expect(routeVerdict("/o/:org/me/apps", none, true, { mcp: true }, false)).toBe("granted");
+  });
+
+  it("serves « Mes connexions » from the Account shell", () => {
+    expect(routeVerdict("/account/connections", none, true, {}, false)).toBe("granted");
   });
 
   it("treats a team-space route as absent in a personal space, whatever the grants", () => {
-    // The owner of a personal space holds the admin preset there, and the server
-    // still answers 409 `personal_space_*` to every write behind these pages.
     const all = () => true;
     const teamSpaceOnly: RoutePath[] = [
-      "/workspace-settings/members",
-      "/workspace-settings/api-keys",
-      "/workspace-settings/end-users/sso",
-      "/workspace-settings/end-users",
+      "/o/:org/s/:space/settings/general",
+      "/o/:org/s/:space/settings/members",
+      "/o/:org/s/:space/settings/api-keys",
+      "/o/:org/s/:space/settings/end-users/sso",
+      "/o/:org/s/:space/settings/end-users",
     ];
     for (const path of teamSpaceOnly) {
       expect(routeVerdict(path, all, true, { oidc: true }, true)).toBe("absent");
       expect(routeVerdict(path, all, true, { oidc: true }, false)).toBe("granted");
     }
-    expect(routeVerdict("/workspace-settings/general", all, true, {}, true)).toBe("granted");
-    // Its deletes stay open there, so a row the space holds can always be removed.
     expect(
       routeVerdict(
-        "/workspace-settings/end-users/sign-in-methods",
+        "/o/:org/s/:space/settings/end-users/sign-in-methods",
         all,
         true,
         { oidc: true },
         true,
       ),
     ).toBe("granted");
-    expect(routeVerdict("/agents", all, true, {}, true)).toBe("granted");
   });
 
   it("opens an ungated route to a caller holding nothing", () => {
-    const open: RoutePath[] = ["/", "/org-settings", "/preferences/general"];
+    const open: RoutePath[] = ["/o/:org/settings", "/account/general", "/o/:org/me/access"];
     for (const path of open) expect(routeVerdict(path, none, true, {}, false)).toBe("granted");
-  });
-
-  it("opens « Mon accès » to every org role, guest included, whatever the space and its Studio", () => {
-    const operator = studio("agents:read", "agents:run", "runs:read");
-    const viewer = studio("agents:read", "runs:read");
-    for (const can of [none, operator, viewer]) {
-      for (const inPersonalSpace of [false, true]) {
-        for (const showsStudio of [false, true]) {
-          expect(
-            routeVerdict("/org-settings/my-access", can, showsStudio, {}, inPersonalSpace),
-          ).toBe("granted");
-        }
-      }
-    }
-  });
-});
-
-describe("file reader route", () => {
-  it("opens a reader link whatever the current space grants: the link's space judges the file", () => {
-    const none = () => false;
-    const reader = routeOf("/files/file_1?org=org_1&space=spc_1");
-    expect(reader).toBe("/files/:fileId");
-    expect(routeVerdict(reader!, none, true, {}, false)).toBe("granted");
-    expect(routeVerdict("/files", none, true, {}, false)).toBe("denied");
-  });
-});
-
-describe("overlay paths", () => {
-  it("are the overlay prefixes, segment by segment", () => {
-    expect(isOverlayPath("/org-settings")).toBe(true);
-    expect(isOverlayPath("/workspace-settings/webhooks/wh_1")).toBe(true);
-    expect(isOverlayPath("/preferences/x")).toBe(true);
-    expect(isOverlayPath("/catalogueX")).toBe(false);
-    expect(isOverlayPath("/org-settingsfoo")).toBe(false);
-  });
-
-  // The overlay tree as `app.tsx` mounts it: the declared overlay pages, then the not-found routes.
-  const routes = [
-    ...Object.keys(ROUTE_ACCESS)
-      .filter(isOverlayPath)
-      .map((path) => ({ path })),
-    ...OVERLAY_NOT_FOUND_PATHS.map((path) => ({ path })),
-  ];
-  const matched = (url: string) => matchRoutes(routes, url)?.[0]?.route.path;
-
-  it("answer an unknown address under every overlay inside that overlay", () => {
-    for (const prefix of OVERLAY_PREFIXES) {
-      // One segment under a page that takes a parameter there (`/catalogue/:type`) is that
-      // page's to answer; anywhere else, and any deeper, it is the catch-all's.
-      const param = Object.keys(ROUTE_ACCESS).find((path) =>
-        new RegExp(`^${prefix}/:[^/]+$`).test(path),
-      );
-      expect(matched(`${prefix}/no-such-page`)).toBe(param ?? `${prefix}/*`);
-      expect(matched(`${prefix}/no-such/page`)).toBe(`${prefix}/*`);
-    }
-    // Below a declared page too: no prefix of it stands in.
-    expect(matched("/org-settings/general/no-such-page")).toBe("/org-settings/*");
-    // Outside the overlays the main tree answers.
-    expect(matched("/agents/no-such-page")).toBeUndefined();
-  });
-
-  it("leave every declared overlay page ahead of the not-found catch-all", () => {
-    expect(matched("/org-settings/general")).toBe("/org-settings/general");
-    expect(matched("/workspace-settings/webhooks/wh_1")).toBe("/workspace-settings/webhooks/:id");
-    expect(matched("/catalogue/agent")).toBe("/catalogue/:type");
-    expect(matched("/preferences/x")).toBe("/preferences/*");
   });
 });
 
 describe("routeOf", () => {
   it("returns a declared pattern as is", () => {
-    expect(routeOf("/agents/:scope/:name/runs/:runId")).toBe("/agents/:scope/:name/runs/:runId");
-  });
-
-  it("ranks a concrete URL the way the router does: static segments first", () => {
-    expect(routeOf("/agents/@acme/triage")).toBe("/agents/:scope/:name");
-    expect(routeOf("/agents/@acme/triage/1.2.0")).toBe("/agents/:scope/:name/:version");
-    expect(routeOf("/agents/@acme/triage/runs/run_1?tab=logs#x")).toBe(
-      "/agents/:scope/:name/runs/:runId",
+    expect(routeOf("/o/:org/s/:space/agents/:scope/:name/runs/:runId")).toBe(
+      "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
     );
-    expect(routeOf("/integrations/@acme/gmail#settings")).toBe("/integrations/:scope/:name");
-    expect(routeOf("/integrations/new/mcp?package=@acme/gmail")).toBe("/integrations/new/mcp");
   });
 
-  it("covers no URL outside the declarations", () => {
+  it("ranks a concrete address the way the router does: static segments first", () => {
+    expect(routeOf("/o/acme/s/all/agents/@acme/triage")).toBe(
+      "/o/:org/s/:space/agents/:scope/:name",
+    );
+    expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/runs/run_1?tab=logs#x")).toBe(
+      "/o/:org/s/:space/agents/:scope/:name/runs/:runId",
+    );
+    expect(routeOf("/o/acme/s/spc_1/integrations/new/mcp")).toBe(
+      "/o/:org/s/:space/integrations/new/mcp",
+    );
+    expect(routeOf("/o/acme/catalogue/skill")).toBe("/o/:org/catalogue/:type");
+    expect(routeOf("/o/acme/packages/@acme/notes")).toBe("/o/:org/packages/:scope/:name");
+    expect(routeOf("/o/acme/packages/@acme/notes/versions/1.2.0")).toBe(
+      "/o/:org/packages/:scope/:name/versions/:version",
+    );
+  });
+
+  it("covers a skill's Studio page, and no version page: a package's versions are on its sheet", () => {
+    expect(routeOf("/o/acme/s/spc_1/skills/@acme/notes")).toBe(
+      "/o/:org/s/:space/skills/:scope/:name",
+    );
+    expect(routeOf("/o/acme/s/all/skills/@acme/notes")).toBe(
+      "/o/:org/s/:space/skills/:scope/:name",
+    );
+    expect(routeOf("/o/acme/s/all/skills/@acme/notes/1.0.0")).toBeUndefined();
+    expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/1.2.0")).toBeUndefined();
+  });
+
+  it("covers no address outside the declarations", () => {
     expect(routeOf("/onboarding/create")).toBeUndefined();
-    expect(routeOf("/agents/@acme/triage/runs/run_1/logs")).toBeUndefined();
+    expect(routeOf("/o/acme/onboarding/plan")).toBeUndefined();
+    expect(routeOf("/agents")).toBeUndefined();
+    expect(routeOf("/o/acme/s/spc_1/agents/@acme/triage/runs/run_1/logs")).toBeUndefined();
   });
+});
 
-  it("feeds routeVerdict, so a concrete link is judged by its route's gate", () => {
-    const runsOnly = (p: string) => p === "runs:read";
-    const verdict = (url: string) => routeVerdict(routeOf(url)!, runsOnly, true, {}, false);
-    expect(verdict("/agents/@acme/triage/runs/run_1")).toBe("granted");
-    expect(verdict("/agents/@acme/triage")).toBe("denied");
+describe("the organization settings pages the server links to", () => {
+  // The server writes these addresses where no browser builds them (`@appstrate/core/dashboard-addresses`).
+  it("are each a declared route, and each address lands on it", () => {
+    for (const section of ORG_SETTINGS_SECTIONS) {
+      const pattern = `/o/:org/settings/${section}`;
+      expect(Object.keys(ROUTE_ACCESS)).toContain(pattern);
+      expect(routeOf(orgSettingsPath("acme", section))).toBe(pattern as RoutePath);
+    }
   });
 });

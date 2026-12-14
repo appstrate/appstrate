@@ -10,7 +10,7 @@ import { PackageIcon } from "../package-icon";
 import { DiscoveryBadge } from "./discovery-badge";
 import { DiscoveryWarnings } from "../integration-editor/discovery-warnings";
 import { errorMessage } from "../../lib/mutation-error";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import {
   wizardAuthKind,
   type DiscoveryResult,
@@ -18,6 +18,7 @@ import {
   type WizardEdits,
 } from "../../lib/integration-wizard";
 import { WizardSection } from "./wizard-section";
+import { useStudioPath } from "../../hooks/use-scope";
 
 const AUTH_KEYS: Record<WizardAuthKind, string> = {
   oauthAuto: "integrationWizard.review.auth.oauthAuto",
@@ -54,6 +55,7 @@ export function ReviewStep({
   onManual: () => void;
 }) {
   const { t } = useTranslation("agents");
+  const studio = useStudioPath();
   const { manifest, provenance } = result;
   const nameTaken = createError instanceof ApiError && createError.code === "name_collision";
   const complete = edits.display_name.trim() !== "" && edits.name.trim() !== "";
@@ -74,7 +76,7 @@ export function ReviewStep({
                 <li key={match.integration_package_id}>
                   <Link
                     className="text-foreground font-medium underline-offset-4 hover:underline"
-                    to={packageDetailPath("integration", match.integration_package_id)}
+                    to={studio(packageRest("integration", match.integration_package_id))}
                   >
                     {match.display_name}
                   </Link>{" "}

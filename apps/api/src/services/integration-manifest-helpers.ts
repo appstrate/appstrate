@@ -10,6 +10,7 @@ import {
   isUnauthenticatedIntegration,
   selectedApiCallConfigs,
   type IntegrationManifest,
+  type IntegrationSourceKind,
 } from "@appstrate/core/integration";
 import { isToolsWildcard } from "@appstrate/core/dependencies";
 import type { IntegrationSpawnSpec, ManifestDeliveryHttp } from "@appstrate/core/sidecar-types";
@@ -188,6 +189,16 @@ export function syntheticToolNames(manifest: IntegrationManifest): Set<string> {
 }
 
 /**
+ * An integration's `source.kind` as every read reports it (`source_kind`): `none` when the manifest
+ * names no kind the platform knows, or when there is no manifest to read.
+ */
+export function sourceKindOrNone(
+  manifest: IntegrationManifest | null | undefined,
+): IntegrationSourceKind {
+  return (manifest && getIntegrationSourceKind(manifest)) ?? "none";
+}
+
+/**
  * Auths whose connection exposes a tool of `selection` — a server's own tools via any auth, an
  * `api_call` only via its own. `null` when every auth does, or none does (not a connection
  * problem).
@@ -296,15 +307,19 @@ export function usesAutoProvisionedClient(
   );
 }
 
-/**
- * Whether a connect may name its OAuth client (`client_ref`): an authorization-flow oauth2 auth
- * whose client an administrator registers.
- */
-export function isClientChoosable(manifest: IntegrationManifest, auth: AfpsManifestAuth): boolean {
+/** Whether an oauth2 auth connects through a client an administrator registers (or adopts). */
+export function usesRegisteredClient(
+  manifest: IntegrationManifest,
+  auth: AfpsManifestAuth,
+): boolean {
   return (
     auth.type === "oauth2" &&
-    !acquiresByConnectLogin(auth) &&
     !usesAutoProvisionedClient(manifest, auth) &&
     !hasPerConnectionAuthServer(manifest, auth)
   );
+}
+
+/** Whether a connect may name its OAuth client (`client_ref`): an authorization flow through a registered client. */
+export function isClientChoosable(manifest: IntegrationManifest, auth: AfpsManifestAuth): boolean {
+  return !acquiresByConnectLogin(auth) && usesRegisteredClient(manifest, auth);
 }

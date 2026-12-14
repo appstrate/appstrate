@@ -13,7 +13,7 @@ export function documentTitle(trail: readonly BreadcrumbEntry[]): string {
   return current ? `${current.label} · ${APP_NAME}` : APP_NAME;
 }
 
-/** Fed by the trail the shell draws, so no page opts in. */
+/** Fed by the trail the shared header draws: no page names its own tab. */
 export function useDocumentTitle(trail: readonly BreadcrumbEntry[]) {
   const title = documentTitle(trail);
   useEffect(() => {

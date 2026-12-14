@@ -22,7 +22,7 @@ await i18n.changeLanguage("fr");
 /** `node` rendered with the reader standing in Atelier, who reaches Atelier, Studio and Coffre. */
 const renderInSpaces = (node: ReactElement, overview = false) =>
   renderInSpace(node, {
-    overview,
+    spanning: overview,
     queryClient: memberSpaceClient(["spc_a", "spc_b", "spc_c"].map((id) => testSpace(id, []))),
   });
 

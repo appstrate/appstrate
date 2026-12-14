@@ -85,7 +85,7 @@ function renderAdd(
     );
   const html = renderInSpace(
     <Add canConfigure={permissions.includes("integrations:configure")} />,
-    { overview: false, queryClient },
+    { spanning: false, queryClient },
   );
   const listRead = queryClient.getQueryCache().findAll({ queryKey: ["get", CLIENTS] }).length > 0;
   return { html, listRead };
@@ -157,7 +157,7 @@ function reconnectReadsList(permissions: string[]): boolean {
       renaming={false}
       onRename={() => {}}
     />,
-    { overview: false, queryClient },
+    { spanning: false, queryClient },
   );
   // The hook always builds its query; a member's is disabled, on no package.
   const keyed = { params: { path: { packageId: PACKAGE } } };
@@ -222,7 +222,7 @@ function reconnectAction(clients: ReturnType<typeof integrationClient>[]): MenuA
     );
     return null;
   }
-  renderInSpace(<Probe />, { overview: false, queryClient });
+  renderInSpace(<Probe />, { spanning: false, queryClient });
   return actions.find((action) => action.id === "reconnect");
 }
 

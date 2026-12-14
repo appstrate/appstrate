@@ -7,6 +7,7 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf } from "../../helpers/addresses.ts";
 import { chooseReachMode } from "../../helpers/reach.ts";
 import { createSpace } from "../../helpers/seed.ts";
 
@@ -61,7 +62,11 @@ test("a refused access keeps « Accès » and its refusal over the inactive step
         : route.continue(),
   );
 
-  await page.goto(`/integrations/new/mcp?package=${encodeURIComponent(integration)}`);
+  await page.goto(
+    addressesOf(browserCtx.org).studio(
+      `integrations/new/mcp?package=${encodeURIComponent(integration)}`,
+    ),
+  );
   await page.getByTestId("integration-wizard-activate").click();
   // The other space holds it switched off: ticked, and unticking it takes the access away.
   await chooseReachMode(page, "audience-space", "chosen");

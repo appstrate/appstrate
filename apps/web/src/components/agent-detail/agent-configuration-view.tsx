@@ -2,13 +2,12 @@
 
 import { useTranslation } from "react-i18next";
 import type { AgentDetail } from "@appstrate/shared-types";
-import type { SchemaWrapper } from "@appstrate/core/form";
 import { AgentConfigurationTab } from "../package-detail/agent-configuration-tab";
 import { AgentConnectionsSection } from "../package-detail/agent-connections-section";
 import { AgentSchedulesTab } from "../package-detail/agent-tabs";
 import { SettingsHeading } from "../settings/settings-heading";
-import { useOverviewMode } from "../../hooks/use-overview-mode";
-import { setInEachSpace, type ConfigurationSection } from "../../lib/settings-section-href";
+import { useSpansSpaces } from "../../hooks/use-spans-spaces";
+import type { ConfigurationSection } from "../../lib/settings-section-href";
 
 /** Each section's heading; `organizationDescriptionKey`: its description in « Tous les espaces ». */
 const CONFIGURATION_SECTION_TEXT: Record<
@@ -35,7 +34,7 @@ const CONFIGURATION_SECTION_TEXT: Record<
   connections: {
     labelKey: "detail.configuration.connections",
     descriptionKey: "detail.configuration.connectionsDescription",
-    organizationDescriptionKey: "detail.configuration.connectionsPerSpace",
+    organizationDescriptionKey: "detail.configuration.connectionsOrganization",
   },
   schedules: {
     labelKey: "detail.configuration.schedulesShort",
@@ -46,39 +45,27 @@ const CONFIGURATION_SECTION_TEXT: Record<
 export function AgentConfigurationView({
   packageId,
   detail,
-  inputWrapperOverride,
-  isHistorical,
   section,
 }: {
   packageId: string;
   detail: AgentDetail;
-  /** The pinned version's input wrapper, when a version is pinned. */
-  inputWrapperOverride?: SchemaWrapper;
-  isHistorical?: boolean;
   section: ConfigurationSection;
 }) {
   const { t } = useTranslation("agents");
-  const { on: overview } = useOverviewMode();
-  const perSpace = overview && setInEachSpace("agent", section);
-  const sharedConfigurationProps = {
-    packageId,
-    inputWrapperOverride,
-    isHistorical,
-  };
+  const spanning = useSpansSpaces();
 
   const sectionBody = (() => {
     if (section === "model" || section === "proxy" || section === "size" || section === "inputs") {
-      return <AgentConfigurationTab {...sharedConfigurationProps} section={section} />;
+      return <AgentConfigurationTab packageId={packageId} section={section} />;
     }
-    // Both are set per space, whatever version is being read.
     if (section === "connections") {
-      return perSpace ? null : <AgentConnectionsSection packageId={packageId} detail={detail} />;
+      return <AgentConnectionsSection packageId={packageId} detail={detail} />;
     }
     return <AgentSchedulesTab packageId={packageId} />;
   })();
 
   const text = CONFIGURATION_SECTION_TEXT[section];
-  const description = t((overview && text.organizationDescriptionKey) || text.descriptionKey);
+  const description = t((spanning && text.organizationDescriptionKey) || text.descriptionKey);
 
   return (
     <section className="min-w-0 p-6">

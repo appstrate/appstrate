@@ -8,6 +8,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
+import { addressesOf, atPath } from "../../helpers/addresses.ts";
 import { createSkill } from "../../helpers/seed.ts";
 
 /** The skills are a level of the composer's tools panel (its chip shows only off the default selection). */
@@ -34,7 +35,9 @@ test("carries the pins and discovery with the first message, and writes nothing 
     if (req.method() !== "GET" && req.url().includes(chat)) writes.push(req.url());
   });
 
-  await page.goto("/chat");
+  const a = addressesOf(browserCtx.org);
+  // The skill was created in the default space: the chat opens there.
+  await page.goto(a.chat(browserCtx.org.defaultSpaceId));
   await openSkillsPicker(page);
   const popover = page.getByTestId("composer-panel");
   const discovery = popover.getByTestId("skills-discovery");
@@ -65,7 +68,7 @@ test("carries the pins and discovery with the first message, and writes nothing 
   await expect(popover).toBeHidden();
 
   // Choosing created nothing: same page, no conversation, no write.
-  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page).toHaveURL(atPath(a.chat(browserCtx.org.defaultSpaceId)));
   const sessions = (await (await apiClient.get(`${chatRoute}/sessions`)).json()) as {
     data: unknown[];
   };

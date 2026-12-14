@@ -38,6 +38,13 @@ interface PackageFileSourceProps {
   className?: string;
 }
 
+/**
+ * The source's height: the frame's height below the sheet's header, tabs and the pane's own band
+ * (a page, not a dialog's box), never under the 520 px a small viewport keeps. The tree beside it
+ * stretches to the same row; the loading box is as tall.
+ */
+const FILE_SOURCE_HEIGHT = "max(520px, calc(100svh - 16rem))";
+
 export function PackageFileSource({
   id,
   packageId,
@@ -81,12 +88,12 @@ export function PackageFileSource({
       ) : isError ? (
         <ErrorState />
       ) : isLoading || text === undefined ? (
-        <EditorSkeleton height="520px" />
+        <EditorSkeleton height={FILE_SOURCE_HEIGHT} />
       ) : (
         // No `path` prop on purpose: it creates one Monaco model per URI, and the singleton only
         // disposes the current one, so browsing a 200-file artifact would retain 200 models.
         <CodeEditor
-          height="520px"
+          height={FILE_SOURCE_HEIGHT}
           language={languageForPath(entry.path)}
           value={text}
           options={{

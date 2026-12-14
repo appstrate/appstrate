@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { lazy, Suspense } from "react";
-import { useCurrentSpaceId } from "../../hooks/use-current-space";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { SettingsSkeleton } from "../../components/loading-skeletons";
 import { UnavailableState } from "../../components/route-gate";

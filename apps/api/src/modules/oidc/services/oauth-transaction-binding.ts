@@ -187,7 +187,7 @@ type CallbackURLAnalysis =
 export function analyzeOAuthCallbackURL(callbackURL: string): CallbackURLAnalysis {
   let url: URL;
   try {
-    // Base handles relative callbackURLs ("/", "/dashboard", …); only the
+    // Base handles relative callbackURLs ("/", "/account/general", …); only the
     // pathname + query are inspected.
     url = new URL(callbackURL, "http://relative.invalid");
   } catch {

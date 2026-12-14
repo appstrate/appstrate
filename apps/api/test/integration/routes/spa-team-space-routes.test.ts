@@ -3,7 +3,7 @@
 /**
  * The SPA's `teamSpaceOnly` route flags (`apps/web/src/lib/route-access.ts`)
  * pinned to the server: a flagged page disappears in a personal space, so the
- * write it exists for must be one the server refuses there by rule (409
+ * write it exists for (a create, or the space's own update) must be one the server refuses there by rule (409
  * `personal_space_*`, RBAC spec §3.6) — and a page left unflagged must be one
  * whose write still works. Flagging a route with no refusal behind it hides a
  * usable page; this suite fails until the route has an entry here, or, for a
@@ -41,12 +41,19 @@ const json = (ctx: TestContext, spaceId: string) => ({
   "Content-Type": "application/json",
 });
 
-/** The create each flagged page is for, sent in the caller's own personal space. */
+/** The write each flagged page is for, sent in the caller's own personal space. */
 const CREATE_IN_PERSONAL_SPACE: Record<
   string,
   (ctx: TestContext, personalId: string) => Response | Promise<Response>
 > = {
-  "/workspace-settings/members": async (ctx, personalId) => {
+  // Its name is the reader's own words and everything else its owner's: no field to write.
+  "/o/:org/s/:space/settings/general": (ctx, personalId) =>
+    app.request(`/api/spaces/${personalId}`, {
+      method: "PATCH",
+      headers: json(ctx, personalId),
+      body: JSON.stringify({ name: "Brouillons" }),
+    }),
+  "/o/:org/s/:space/settings/members": async (ctx, personalId) => {
     const colleague = await createTestUser();
     await addOrgMember(ctx.orgId, colleague.id, "member");
     return app.request(`/api/spaces/${personalId}/members`, {
@@ -55,13 +62,13 @@ const CREATE_IN_PERSONAL_SPACE: Record<
       body: JSON.stringify({ userId: colleague.id, preset_role: "viewer" }),
     });
   },
-  "/workspace-settings/api-keys": (ctx, personalId) =>
+  "/o/:org/s/:space/settings/api-keys": (ctx, personalId) =>
     app.request("/api/api-keys", {
       method: "POST",
       headers: json(ctx, personalId),
       body: JSON.stringify({ name: "headless", scopes: ["agents:read"] }),
     }),
-  "/workspace-settings/end-users": (ctx, personalId) =>
+  "/o/:org/s/:space/settings/end-users": (ctx, personalId) =>
     app.request("/api/end-users", {
       method: "POST",
       headers: json(ctx, personalId),
@@ -82,7 +89,7 @@ describe("SPA teamSpaceOnly routes ↔ personal-space refusals", () => {
     personalId = data.find((space) => space.personal)!.id;
   });
 
-  it("pins every flagged core route to a create, and no other", () => {
+  it("pins every flagged core route to a write, and no other", () => {
     expect(coreFlagged.length).toBeGreaterThan(0);
     expect(Object.keys(CREATE_IN_PERSONAL_SPACE).sort()).toEqual([...coreFlagged].sort());
   });
@@ -97,7 +104,7 @@ describe("SPA teamSpaceOnly routes ↔ personal-space refusals", () => {
   });
 
   for (const path of coreFlagged) {
-    it(`${path}: its create is refused in a personal space`, async () => {
+    it(`${path}: its write is refused in a personal space`, async () => {
       const res = await CREATE_IN_PERSONAL_SPACE[path]!(ctx, personalId);
       const problem = await expectProblem(res, 409);
       expect(problem.code).toMatch(/^personal_space_/);
@@ -105,13 +112,23 @@ describe("SPA teamSpaceOnly routes ↔ personal-space refusals", () => {
   }
 
   it("CONTROL: an unflagged space page keeps its write in a personal space", async () => {
-    // `/workspace-settings/general` stays: renaming one's own space is allowed.
-    expect("teamSpaceOnly" in ROUTE_ACCESS["/workspace-settings/general"]).toBe(false);
-    const res = await app.request(`/api/spaces/${personalId}`, {
-      method: "PATCH",
+    // `/o/:org/s/:space/agents` stays: a personal space is where its owner drafts agents.
+    expect("teamSpaceOnly" in ROUTE_ACCESS["/o/:org/s/:space/agents"]).toBe(false);
+    const res = await app.request("/api/packages/agents", {
+      method: "POST",
       headers: json(ctx, personalId),
-      body: JSON.stringify({ name: "Brouillons" }),
+      body: JSON.stringify({
+        manifest: {
+          name: "@teamonly/draft",
+          version: "1.0.0",
+          type: "agent",
+          schema_version: "0.1",
+          display_name: "Draft",
+          description: "Drafted in a personal space",
+        },
+        content: "You draft.",
+      }),
     });
-    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.status, await res.clone().text()).toBe(201);
   });
 });

@@ -16,6 +16,8 @@ import {
   invalidateIntegrationQueries,
   useInitiateIntegrationConnect,
 } from "../../hooks/use-integrations";
+import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { scopeHeader } from "../../lib/scoping-headers";
 
 const CONNECT_POPUP_TIMEOUT_MS = 5 * 60_000;
 const POPUP_POLL_INTERVAL_MS = 500;
@@ -31,6 +33,9 @@ export function useHostedConnectPopup() {
   const { t } = useTranslation("settings");
   const qc = useQueryClient();
   const initiateConnect = useInitiateIntegrationConnect();
+  // Without `space`, the kickoff acts in the page's space: under « Tous les espaces », the one the
+  // integration's page reads in (the address names none).
+  const pageSpaceId = useCurrentSpaceId();
 
   const openPopup = useCallback(
     async (input: {
@@ -52,10 +57,10 @@ export function useHostedConnectPopup() {
         let scopesDenied: string[];
         try {
           const session = await initiateConnect.mutateAsync({
-            params: { path: { packageId: input.packageId, authKey: input.authKey } },
-            ...(input.space
-              ? { headers: { "X-Org-Id": input.space.orgId, "X-Space-Id": input.space.spaceId } }
-              : {}),
+            params: {
+              path: { packageId: input.packageId, authKey: input.authKey },
+              header: scopeHeader(input.space ?? { spaceId: pageSpaceId }),
+            },
             body: connectSessionBody(input),
           });
           popup.location.href = session.connect_url;
@@ -126,7 +131,7 @@ export function useHostedConnectPopup() {
         return false;
       }
     },
-    [initiateConnect, qc, t],
+    [initiateConnect, pageSpaceId, qc, t],
   );
 
   return { openPopup, isPending: initiateConnect.isPending };

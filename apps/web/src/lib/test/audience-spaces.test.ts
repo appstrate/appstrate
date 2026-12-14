@@ -10,7 +10,7 @@ import {
   type AudienceInput,
   type AudienceSpace,
 } from "../audience-spaces.ts";
-import { reachNarrowing } from "../reach-narrowing.ts";
+import { narrows, reachNarrowing } from "../reach-narrowing.ts";
 import type { LibraryPackageItem, LibraryPlacement } from "../../hooks/use-library.ts";
 import type { ReachAxes } from "../reach-axes.ts";
 import { libraryItem } from "../../test/library-item.ts";
@@ -512,25 +512,51 @@ describe("planning on a move of the owner", () => {
   });
 });
 
-describe("the owner a move keeps in place", () => {
+describe("the owner a move leaves", () => {
   const homed = pkg({
     home_space_id: ON,
     access: stands(NONE),
     placements: [at(ON, "home", "active")],
   });
-  const moved = projectMove(homed, { spaceId: OFF, keep: true, leavingTeam: true });
+  const move = (keep: boolean) => projectMove(homed, { spaceId: OFF, keep, leavingTeam: true });
+  const planned = (keep: boolean, more: Partial<AudienceInput> = {}) =>
+    planOf(move(keep), { choice: null, leftSpaceId: ON, ...more });
 
-  it("is listed after the new home, ticked and locked, and leaves the mode on the owner alone", () => {
-    const plan = planOf(moved, { choice: null, keptSpaceId: ON });
+  it("is a row after the new home, ticked by default: a chosen space the reader may untick", () => {
+    const plan = planned(true);
     expect(plan.rows.map((entry) => [entry.id, entry.home, entry.previous])).toEqual([
       [OFF, true, false],
       [ON, false, true],
       [NEW, false, false],
     ]);
-    expect(plan.rows[1]).toMatchObject({ checked: true, verb: null });
-    expect(packageMode(plan)).toBe("own");
-    expect(homeOnlyUnticks(plan.rows)).toEqual([]);
+    expect(plan.rows[1]).toMatchObject({ checked: true, verb: "remove", write: null });
+    expect(packageMode(plan)).toBe("chosen");
+    expect(homeOnlyUnticks(plan.rows)).toEqual([ON]);
     expect(homeOnlyBlocked(plan.rows)).toBe(false);
+    // The move writes it (`keep_in_previous_home`): the access has nothing to add.
     expect(plan.steps).toEqual([]);
+    expect(narrows(reachNarrowing(plan.stored, plan.reachAfter, [ON, NEW]))).toBe(false);
+  });
+
+  it("unticked, is left by the move: a narrowing of the access, written by the move alone", () => {
+    const plan = planned(false, { ticks: { [ON]: false } });
+    expect(plan.rows[1]).toMatchObject({ id: ON, checked: false, verb: "share", write: null });
+    expect(packageMode(plan)).toBe("own");
+    expect(plan.steps).toEqual([]);
+    expect(reachNarrowing(plan.stored, plan.reachAfter, [ON, NEW]).teamSpaceIds).toEqual([ON]);
+  });
+
+  it("under the offer is an ordinary row of it", () => {
+    const offered = pkg({
+      home_space_id: ON,
+      access: stands(TEAMS),
+      placements: [at(ON, "home", "active")],
+    });
+    const plan = planOf(projectMove(offered, { spaceId: OFF, keep: true, leavingTeam: true }), {
+      choice: null,
+      leftSpaceId: ON,
+    });
+    expect(plan.rows[1]).toMatchObject({ id: ON, previous: true, checked: true, verb: null });
+    expect(plan.stored).toEqual(stands(TEAMS));
   });
 });

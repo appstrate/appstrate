@@ -36,12 +36,12 @@ describe("EmptyStateAction", () => {
         action={{
           label: "Aller aux intégrations",
           icon: Boxes,
-          to: "/integrations",
+          to: "/o/acme/s/spc_a/integrations",
           testId: "go-integrations",
         }}
       />,
     );
-    expect(html).toContain('href="/integrations"');
+    expect(html).toContain('href="/o/acme/s/spc_a/integrations"');
     // The page's own entry keeps the bare id: this copy is told apart.
     expect(html).toContain('data-testid="go-integrations-empty"');
     expect(html).toContain("lucide-boxes");
@@ -50,7 +50,9 @@ describe("EmptyStateAction", () => {
 
   it("hides a route action too", () => {
     const html = render(
-      <EmptyStateAction action={{ label: "Ajouter", to: "/org-settings/proxies", hidden: true }} />,
+      <EmptyStateAction
+        action={{ label: "Ajouter", to: "/o/acme/settings/proxies", hidden: true }}
+      />,
     );
     expect(html).toBe("");
   });

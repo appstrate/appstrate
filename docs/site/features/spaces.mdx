@@ -60,8 +60,9 @@ Every member gets a **personal space** that belongs to them alone.
 - It is private. An organization owner or admin can neither read nor write it. It is not even listed to them.
 - Its owner is its `admin` when they are an organization owner or admin. Otherwise they hold the role the organization chose with `personal_space_role` (see [Organizations](/features/organizations)): a preset or a custom role, `admin` by default, which an administrator can override per member. A guest, who may only use what others built, never holds more than `operator` there. Below `admin`, the owner can still delete resources already there (agents, skills, integrations, schedules), and under `operator` they can launch published, active agents. They can launch a shared draft if they can edit it in its home space. Schedules already authorized to run a draft continue. A refused inline run names the spaces where they can compose one.
 - It takes no API keys and no end-users (`409 personal_space_takes_no_keys`, `409 personal_space_takes_no_end_users`).
+- It has no setting of its own: the dashboard names it **My space** for its owner, and `PATCH /api/spaces/{id}` refuses every field, its name included (`409 personal_space_immutable`).
 - It cannot be deleted or converted while its owner is a member.
-- When the owner leaves the organization, the space enters a **30-day offboarding window**: it is listed to owners and admins as orphaned, and can be turned into a team space with `POST /api/spaces/{id}/convert-to-team` (it keeps its contents and stays private) or emptied immediately with `POST /api/spaces/{id}/sweep-now`. After 30 days an hourly sweeper deletes it. A package homed in it is re-homed to the default space when another space still holds it, and deleted otherwise. Re-inviting the owner inside the window gives the space back.
+- When the owner leaves the organization, the space enters a **30-day offboarding window**: it is listed to owners and admins as orphaned, and can be turned into a team space with `POST /api/spaces/{id}/convert-to-team` and a body `{ "name": "…" }` naming the team space (it keeps its contents and stays private) or emptied immediately with `POST /api/spaces/{id}/sweep-now`. After 30 days an hourly sweeper deletes it. A package homed in it is re-homed to the default space when another space still holds it, and deleted otherwise. Re-inviting the owner inside the window gives the space back.
 
 Use a personal space to build and test before sharing something with a team.
 
@@ -81,9 +82,9 @@ curl -X PATCH https://your-instance/api/spaces/spc_... \
   -d '{ "visibility": "closed", "default_role": "operator" }'
 ```
 
-- `name`: 1 to 100 characters.
+- `name`: 1 to 100 characters, on a team space.
 - `settings.allowedRedirectDomains`: up to 20 domains allowed as OAuth redirect targets.
-- `icon` and `color` (Preview): the space's visual identity, shown in the organization switcher and the list of spaces (**Icon and colour** in the space settings). `icon` is a Lucide icon (`lucide:<name>`) or an emoji (`emoji:<emoji>`), `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`, and `null` clears either. A personal space accepts neither (`409 personal_space_immutable`).
+- `icon` and `color` (Preview): the space's visual identity, shown in the organization switcher and the list of spaces (**Icon and colour** under **Workspace › General** in the Studio sidebar, with the space selected). `icon` is a Lucide icon (`lucide:<name>`) or an emoji (`emoji:<emoji>`), `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`, and `null` clears either. A personal space accepts neither (`409 personal_space_immutable`).
 - `visibility` and `default_role` are changed with `PATCH`. Setting a default role or opening a space requires that you hold every permission of that role.
 - API keys cannot create spaces, and a key only lists its own space.
 - `GET /api/spaces` lists the spaces you reach, each with your `role`, your effective `permissions` and `access` (`member` or `none`).

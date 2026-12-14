@@ -51,10 +51,15 @@ export type {
   IntegrationManifestAuth,
   IntegrationManifestView,
   IntegrationOAuthClient,
-  IntegrationOrgDefault,
+  SpaceIntegrationDefault,
   OAuthClientAction,
   ReachAccessWire,
   IntegrationPin,
+  GovernanceLevel,
+  AdminPinValue,
+  OrgIntegrationDefaultView,
+  OrgIntegrationPinView,
+  OrgNameableConnection,
   IntegrationSummary,
 } from "./integrations.ts";
 
@@ -961,7 +966,12 @@ export interface OrgPackageItemDetail extends Omit<OrgPackageItem, "used_by_agen
    * published projection reads the archive entry this type is authored around.
    */
   content: string | null;
-  agents: { id: string; display_name: string }[];
+  /**
+   * Every package of the organization declaring this one, whatever its type (an agent, or a skill
+   * declaring a skill or an integration), never itself. While one exists the deletion answers
+   * `409 in_use`; the index's `used_by_agents` counts the agents among them.
+   */
+  dependents: { id: string; display_name: string; type: PackageType }[];
   manifest?: Record<string, unknown>;
   manifest_name?: string | null;
   version_count?: number;

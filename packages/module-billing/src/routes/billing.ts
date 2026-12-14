@@ -6,6 +6,7 @@ import { z } from "zod";
 import { getBillingDb } from "../db.ts";
 import { billingAccounts } from "../../drizzle/schema.ts";
 import { eq } from "drizzle-orm";
+import { billingSettingsUrl } from "../emails/layout.ts";
 import { createCheckoutSession } from "../stripe/checkout.ts";
 import { changeSubscriptionPlan } from "../stripe/plan.ts";
 import { createPortalSession } from "../stripe/portal.ts";
@@ -57,6 +58,8 @@ type BillingEnv = {
   Variables: {
     orgId: string;
     orgRole: OrgRole;
+    /** The org's slug, the `<org>` segment of its dashboard addresses. */
+    orgSlug: string;
     user: { id: string; email: string; name: string };
     permissions: ReadonlySet<string>;
   };
@@ -283,7 +286,10 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
       const body = await readJsonBody(c, checkoutBodySchema);
 
       try {
-        const url = await createCheckoutSession(orgId, body.plan_id, appUrl, body.return_url);
+        const returnUrl = body.return_url
+          ? `${appUrl}${body.return_url}`
+          : billingSettingsUrl(appUrl, c.get("orgSlug"));
+        const url = await createCheckoutSession(orgId, body.plan_id, returnUrl);
         // The session URL is a bearer link to a payment page: it stays out of the trail.
         await auditBilling(c, "billing.checkout_created", { planId: body.plan_id });
         return c.json({ url });
@@ -329,7 +335,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
       const orgId = c.get("orgId");
 
       try {
-        const url = await createPortalSession(orgId, appUrl);
+        const url = await createPortalSession(orgId, billingSettingsUrl(appUrl, c.get("orgSlug")));
         return c.json({ url });
       } catch (err) {
         logger.error("Stripe portal session creation failed", {

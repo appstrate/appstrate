@@ -138,8 +138,9 @@ export function needsWizardFinish(facts: {
   );
 }
 
-export function wizardResumePath(packageId: string): string {
-  return `/integrations/new/mcp?${new URLSearchParams({ package: packageId })}`;
+/** The wizard's address: it creates in the one space `wizardAddress` names (`SPACE_SCOPE`). */
+export function wizardResumePath(wizardAddress: string, packageId: string): string {
+  return `${wizardAddress}?${new URLSearchParams({ package: packageId })}`;
 }
 
 /** The draft's own version until a publish, then the next minor — never below the draft's. */

@@ -52,6 +52,20 @@ export function projectDraftFiles(
   return Object.entries(result).map(([path, entry]) => ({ ...entry, path }));
 }
 
+/** The manifest is not a file operation, so its entry is rewritten the way a staged write is. */
+export function withEditedManifest(
+  entries: readonly DraftFile[],
+  manifest: Record<string, unknown> | null,
+): readonly DraftFile[] {
+  if (manifest === null) return entries;
+  const inline = JSON.stringify(manifest, null, 2);
+  return entries.map((entry) =>
+    entry.path === "manifest.json"
+      ? { ...entry, size: new TextEncoder().encode(inline).byteLength, media_kind: "text", inline }
+      : entry,
+  );
+}
+
 /** Coalesce typing until the next structural operation on that file. */
 export function stageFileOperations(
   current: readonly PackageFileWriteOperation[],

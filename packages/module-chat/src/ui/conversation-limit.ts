@@ -20,9 +20,9 @@ import { errorStatus, type ChatTransport } from "./runtime-context.ts";
 import { useLatest } from "./use-latest.ts";
 import {
   dropSessionFromLists,
+  orgSessionsQueryKey,
   patchSessionsCache,
   sessionQueryKey,
-  SESSIONS_QUERY_KEY,
   setSessionLimit,
   type SessionHistory,
   type SessionsCache,
@@ -148,7 +148,7 @@ export function useConversationLimit({
           under: selectedSpaceId,
         });
         // An optimistic row of the failed turn must not be read back as `stored`.
-        void dropSessionFromLists(queryClient, limitChange.id);
+        void dropSessionFromLists(queryClient, transport?.orgId, limitChange.id);
         return;
       }
       setDraft((prev) => ({
@@ -160,8 +160,10 @@ export function useConversationLimit({
         detailKey,
         (row) => row && limitedRow(row, limitChange),
       );
-      queryClient.setQueriesData<SessionsCache>({ queryKey: SESSIONS_QUERY_KEY }, (cache) =>
-        patchSessionsCache(cache, (rows) => rows.map((row) => limitedRow(row, limitChange))),
+      queryClient.setQueriesData<SessionsCache>(
+        { queryKey: orgSessionsQueryKey(transport?.orgId) },
+        (cache) =>
+          patchSessionsCache(cache, (rows) => rows.map((row) => limitedRow(row, limitChange))),
       );
     },
   });

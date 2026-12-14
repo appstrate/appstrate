@@ -3,10 +3,11 @@
 import { realtimeRunsUrl } from "@appstrate/core/realtime-url";
 import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
-import { useCurrentOrgId } from "./use-org";
-import { useCurrentSpaceId } from "./use-current-space";
-import { usePermissions } from "./use-permissions";
+import { useLastSpaceId } from "./use-current-space";
 import { useCanReach } from "./use-can-reach";
+import { useSpaces } from "./use-spaces";
+import { isSpaceId } from "../lib/addresses";
+import { isSpaceEnterable } from "../lib/space-lists";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { invalidateNotificationQueries } from "./use-notifications";
 import { parseSseFrames } from "@appstrate/core/sse";
@@ -32,6 +33,7 @@ import {
   runUpdateEventSchema,
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
+import { useAllSpaces, useChatPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 
 /**
  * Refresh every cache an `integration_connections` change moves. `refetchOnWindowFocus` is off,
@@ -299,22 +301,63 @@ export async function reconnectUntilRefused(
   }
 }
 
+interface SyncSpace {
+  id: string;
+  access: string;
+  personal: boolean;
+  permissions: readonly string[];
+}
+
 /**
- * Global SSE subscription on run changes. Uses fetch + ReadableStream, NOT EventSource, to avoid
+ * The space the global stream listens in (the server requires one): the page's, else under « Tous
+ * les espaces » an enterable one: the last worked in, the personal one, then the first listed; none
+ * before the listing answers. Other spaces' runs reach the lists spanning spaces by their polls only.
+ */
+export function globalSyncSpace(
+  page: { spaceId: string | null; all: boolean; lastSpaceId: string | null },
+  spaces: readonly SyncSpace[] | undefined,
+): string | null {
+  if (page.spaceId) return page.spaceId;
+  if (!page.all || !spaces) return null;
+  const enterable = spaces.filter(isSpaceEnterable);
+  const chosen =
+    enterable.find((space) => space.id === page.lastSpaceId) ??
+    enterable.find((space) => space.personal) ??
+    enterable[0];
+  return chosen?.id ?? null;
+}
+
+function useGlobalSyncSpace(): string | null {
+  const lastSpaceId = useLastSpaceId();
+  const pageSpaceId = useCurrentSpaceId();
+  const all = useAllSpaces();
+  const { data: spaces } = useSpaces();
+  return globalSyncSpace({ spaceId: pageSpaceId, all, lastSpaceId }, spaces);
+}
+
+/** What a stream opened in `spaceId` may ask for, whatever the page's grants; `null` until listed. */
+export function readsRunsIn(
+  spaceId: string | null,
+  spaces: readonly SyncSpace[] | undefined,
+): boolean | null {
+  const space = spaceId ? spaces?.find((s) => s.id === spaceId && isSpaceEnterable(s)) : undefined;
+  return space ? canReadRuns((permission) => space.permissions.includes(permission)) : null;
+}
+
+/** Unless the global stream already listens there: two streams would patch every frame twice. */
+export function extraSyncSpace(readSpace: string | null, globalSpace: string | null) {
+  return readSpace && readSpace !== globalSpace ? readSpace : null;
+}
+
+/**
+ * One SSE subscription in one space. Uses fetch + ReadableStream, NOT EventSource, to avoid
  * Safari's uncontrolled auto-reconnect — do not convert.
  */
-export function useGlobalRunSync() {
+function useRunStream(spaceId: string | null, channels: string | null) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
   const viewAs = useViewAsHeader();
-  const { can, ready } = usePermissions();
-  const canReach = useCanReach();
-  // Null until the grants load, or the stream opens without `run_update` and reopens.
-  const channels = ready
-    ? globalStreamChannels({ readsRuns: canReadRuns(can), readsChat: canReach("/chat") })
-    : null;
   const qcRef = useRef(qc);
   qcRef.current = qc;
 
@@ -413,4 +456,27 @@ export function useGlobalRunSync() {
       broad.dispose();
     };
   }, [orgId, spaceId, viewAs, channels]);
+}
+
+export function useGlobalRunSync() {
+  const spaceId = useGlobalSyncSpace();
+  const { data: spaces } = useSpaces();
+  const readsRuns = readsRunsIn(spaceId, spaces);
+  const canReach = useCanReach();
+  const chat = useChatPath();
+  // Null until the grants are listed, or the stream would open without `run_update` and reopen.
+  const channels =
+    readsRuns !== null && isSpaceId(spaceId)
+      ? globalStreamChannels({ readsRuns, readsChat: canReach(chat(undefined, spaceId)) })
+      : null;
+  useRunStream(spaceId, channels);
+}
+
+/** Under « Tous les espaces », a resource of another space than the global stream's: `run_update` only. */
+export function useReadSpaceRunSync(readSpace: string | null) {
+  const globalSpace = useGlobalSyncSpace();
+  const spaceId = extraSyncSpace(readSpace, globalSpace);
+  const { data: spaces } = useSpaces();
+  const channels = readsRunsIn(spaceId, spaces) ? "run_update" : null;
+  useRunStream(spaceId, channels);
 }

@@ -9,7 +9,7 @@
 import type { MenuAction, SpaceChoiceMenu } from "../lib/menu-action";
 import { usePageSpace } from "../hooks/use-page-space";
 import { usePageSpaceReason } from "../hooks/use-role-refusal";
-import type { useSpaceAction } from "../hooks/use-space-action";
+import type { SpaceAct, useSpaceAction } from "../hooks/use-space-action";
 
 type ChoiceSpace = SpaceChoiceMenu["spaces"][number];
 
@@ -20,7 +20,7 @@ export interface SpaceDeed {
   onSelect?: () => void;
   /** The spaces to choose among: the entry opens their menu instead of acting. */
   inSpaces?: SpaceChoiceMenu;
-  /** In the mode, replaces the entry's own label: it names its space, or asks it. */
+  /** Across spaces, replaces the entry's own label: it names its space, or asks it. */
   label?: string;
   /** Shown, not available now (an act already in flight, no space chosen yet). */
   disabled?: boolean;
@@ -29,10 +29,7 @@ export interface SpaceDeed {
 }
 
 /** `useSpaceAction`'s verdict as a deed: `act` performed in the space the action enters. */
-export function deedOfAction(
-  action: ReturnType<typeof useSpaceAction>,
-  act: () => void,
-): SpaceDeed {
+export function deedOfAction(action: ReturnType<typeof useSpaceAction>, act: SpaceAct): SpaceDeed {
   return {
     offered: action.offered,
     disabled: !action.ready,
@@ -42,7 +39,7 @@ export function deedOfAction(
 }
 
 /**
- * A deed acting on a named space without entering it, among `spaces`: the page's, in the mode.
+ * A deed acting on a named space without entering it, among `spaces`: the page's, across spaces.
  * `permissions`, all of which `spaces` were drawn on: a page's space lacking one, and holding the
  * deed's object when `among` (the spaces holding it) is given, is refused by the role, and its
  * reason names the first missing; any other cause keeps « Indisponible dans … ».
@@ -58,11 +55,11 @@ export function usePageSpaceDeed(
   const permission = permissions.find((needed) => !page.space?.permissions.includes(needed));
   const reason = usePageSpaceReason(
     page,
-    page.on && spaces.length > 0 && !target,
+    page.spanning && spaces.length > 0 && !target,
     permission ? { permission } : undefined,
     among,
   );
-  if (!page.on) {
+  if (!page.spanning) {
     const [only] = spaces;
     return only ? { offered: true, onSelect: () => act(only.id) } : { offered: false };
   }

@@ -7,8 +7,7 @@ import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { placementIn, type CataloguePlacement } from "../lib/catalogue-placement";
 import { NO_CATALOGUE_DEEDS, type CatalogueDeeds } from "../lib/catalogue-deeds";
 import type { DataColumn } from "./data-table";
-import { CatalogueRowMenu, type CatalogueActs } from "./catalogue-row";
-import { HereBadge } from "./here-badge";
+import { CatalogueRowMenu } from "./catalogue-row";
 import { rowActionsColumn } from "./row-actions-column";
 import { CellEmpty, CellText } from "./table-cells";
 import { MetaBadge } from "./status-badge";
@@ -95,13 +94,13 @@ export function useCatalogueActionsColumn({
   isPending,
   deedsOf,
   onOpen,
-  acts,
+  onAccess,
 }: {
   isPending: boolean;
   /** `undefined` for a row the library does not carry: its menu only opens it. */
   deedsOf: (item: CardItem) => CatalogueDeeds | undefined;
   onOpen: (item: CardItem) => void;
-  acts: CatalogueActs;
+  onAccess: (item: CardItem) => void;
 }): DataColumn<CardItem> {
   return rowActionsColumn((item) => (
     <CatalogueRowMenu
@@ -110,7 +109,7 @@ export function useCatalogueActionsColumn({
       deeds={deedsOf(item) ?? NO_CATALOGUE_DEEDS}
       isPending={isPending}
       onOpen={onOpen}
-      acts={acts}
+      onAccess={onAccess}
     />
   ));
 }
@@ -135,66 +134,49 @@ export function useCatalogueSourceColumn<T = CardItem>(
 }
 
 /**
- * The « Par espace » map: how many team spaces « Accès » chose for the package beyond its home
- * (`reachOf`), then one column per team space saying its state there. A map, not a control: the row opens « Accès ».
+ * The « Par espace » map: a check when the package runs in at least one space the reader sees,
+ * theirs included, then one column per team space saying its state there. A map, not a control:
+ * the row opens « Accès ».
  */
 export function useCatalogueSpaceColumns({
   spaces,
-  currentSpaceId,
   placementOf,
-  reachOf,
 }: {
   /** The team spaces the caller reaches. */
   spaces: readonly { id: string; name: string }[];
-  currentSpaceId: string | null;
   placementOf: (item: CardItem) => CataloguePlacement | undefined;
-  /** `"all"` under the team axis, else how many team spaces « Accès » chose beyond the home. */
-  reachOf: (item: CardItem) => "all" | number;
 }): DataColumn<CardItem>[] {
   const { t } = useTranslation("settings");
 
-  const reach: DataColumn<CardItem> = {
-    id: "team-spaces",
-    header: t("catalogue.col.teamSpaces"),
-    width: 144,
-    cell: (item) => {
-      const count = reachOf(item);
-      if (count === "all") {
-        return (
-          <CellText title={t("catalogue.addedAllTeams")}>{t("catalogue.allTeamsShort")}</CellText>
-        );
-      }
-      return count > 0 ? <CellText>{count}</CellText> : <CellEmpty />;
-    },
+  const activeCheck = (label: string) => (
+    <span className="text-success flex items-center">
+      <Check className="size-4" aria-hidden />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+  const anywhere: DataColumn<CardItem> = {
+    id: "active",
+    header: t("catalogue.filter.active"),
+    width: 96,
+    cell: (item) =>
+      (placementOf(item)?.activeIn.length ?? 0) > 0 ? (
+        activeCheck(t("catalogue.activeSomewhere"))
+      ) : (
+        <CellEmpty />
+      ),
   };
 
   return [
-    reach,
-    ...spaces.map((space, index): DataColumn<CardItem> => ({
+    anywhere,
+    ...spaces.map((space): DataColumn<CardItem> => ({
       id: `space:${space.id}`,
       header: space.name,
-      // The catalogue spans every space, so the one the app acts in (launches, runs) has to be SAID.
-      headerNode:
-        space.id === currentSpaceId ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate">{space.name}</span>
-            <HereBadge />
-          </span>
-        ) : undefined,
-      // The pinned first column also carries the "ici" pill.
-      width: index === 0 ? 140 : 104,
+      width: 104,
       elastic: true,
       cell: (item) => {
         const placement = placementOf(item);
         const state = placement ? placementIn(placement, space.id) : null;
-        if (state === "active") {
-          return (
-            <span className="text-success flex items-center">
-              <Check className="size-4" aria-hidden />
-              <span className="sr-only">{t("catalogue.filter.active")}</span>
-            </span>
-          );
-        }
+        if (state === "active") return activeCheck(t("catalogue.filter.active"));
         // Placed and off: the map is the one place an administrator sees it (no « Retirer » here).
         if (state === "inactive") return <CellText>{t("catalogue.filter.inactive")}</CellText>;
         return <CellEmpty />;

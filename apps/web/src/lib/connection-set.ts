@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
+import type { SpaceIntegrationDefault } from "@appstrate/shared-types";
 import type { IntegrationConnection } from "../hooks/use-integrations";
 import type { RunOverridesValue } from "./schedule-payload";
 import { sameSet } from "./strings";
@@ -78,6 +79,65 @@ export function connectionSetToSave(input: {
   return unchanged ? undefined : value;
 }
 
+/** An integration's stored default, at either level: its set, and whether it is imposed. */
+export type StoredDefault = Pick<SpaceIntegrationDefault, "connection_ids" | "enforce">;
+
+/** The organization's default in its read (`connection_ids: null`: none), `null` too while the read is not there. */
+export function orgDefaultOf(
+  read: { connection_ids: string[] | null; enforce: boolean } | null | undefined,
+): StoredDefault | null {
+  return read?.connection_ids
+    ? { connection_ids: read.connection_ids, enforce: read.enforce }
+    : null;
+}
+
+/** An integration's default as its editor holds it: members choose (none), soft, or enforced. */
+export interface DefaultDraft {
+  connection_ids: string[];
+  mode: "choice" | "default" | "forced";
+}
+
+/** The draft a stored default (`null`: none) opens. */
+export function defaultDraft(stored: StoredDefault | null): DefaultDraft {
+  if (!stored) return { connection_ids: [], mode: "choice" };
+  return { connection_ids: stored.connection_ids, mode: stored.enforce ? "forced" : "default" };
+}
+
+/**
+ * « Rétablir » on a space's own default: removes it (`save(null)`), then, once removed, drops the
+ * draft (`discard`), which saved would write it back. A refusal keeps the draft (it is toasted).
+ */
+export function restoreDefault(
+  save: (value: null) => Promise<unknown>,
+  discard: () => void,
+): Promise<void> {
+  return save(null).then(discard, () => {});
+}
+
+/** Two defaults binding the same: the same set (any order), enforced alike. */
+export function sameDefault(a: StoredDefault, b: StoredDefault | null): boolean {
+  return b !== null && a.enforce === b.enforce && sameSet(a.connection_ids, b.connection_ids);
+}
+
+/** The `settings` sentence of a team space's own default deleted back to the organization's. */
+export function defaultResetConsequence(
+  organization: StoredDefault | null,
+  own: StoredDefault,
+): string | null {
+  if (organization === null) return "integration.admin.default.resetConsequence";
+  // No member choice survives an enforced default; enforced to soft disables narrowing schedules.
+  if (own.enforce === organization.enforce) return null;
+  return own.enforce
+    ? "integration.admin.default.resetDisablesSchedules"
+    : "integration.admin.default.resetClearsChoices";
+}
+
+/** The default a draft writes (the PUT body), `null` for none: « choice », or no connection ticked. */
+export function defaultToSave(draft: DefaultDraft): StoredDefault | null {
+  if (draft.mode === "choice" || draft.connection_ids.length === 0) return null;
+  return { connection_ids: [...draft.connection_ids], enforce: draft.mode === "forced" };
+}
+
 /**
  * What the connection picker's « Enregistrer » writes for its ticks: a member's pin
  * (`overrideMode` false) or a schedule's override (true). Under an imposed set (`imposedIds`: an
@@ -142,6 +202,35 @@ export function placeCreatedConnection(input: {
 }
 
 /** Admin pickers list org-wide shared connections whose labels can collide across members, so the owner is part of the identity. */
-export function connectionOptionLabel(c: IntegrationConnection): string {
+export function connectionOptionLabel(
+  c: Pick<IntegrationConnection, "label" | "owner_name">,
+): string {
   return c.owner_name ? `${c.label} — ${c.owner_name}` : c.label;
+}
+
+/** One connection of a pin, by name. */
+export interface PinConnectionEntry {
+  id: string;
+  label: string;
+  /** Not among the connections the pin may name. */
+  missing: boolean;
+}
+
+/** A pin's connections by name, in its order; `missingLabel` names one `connections` does not hold. */
+export function pinConnectionEntries(
+  ids: readonly string[],
+  connections: readonly Pick<IntegrationConnection, "id" | "label" | "owner_name">[],
+  missingLabel: string,
+): PinConnectionEntry[] {
+  return ids.map((id) => {
+    const connection = connections.find((c) => c.id === id);
+    return connection
+      ? { id, label: connectionOptionLabel(connection), missing: false }
+      : { id, label: missingLabel, missing: true };
+  });
+}
+
+/** The entries as one line of text. */
+export function pinConnectionsText(entries: readonly PinConnectionEntry[]): string {
+  return entries.map((entry) => entry.label).join(" · ");
 }

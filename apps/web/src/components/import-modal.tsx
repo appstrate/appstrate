@@ -14,12 +14,13 @@ import {
 } from "../hooks/use-mutations";
 import type { PackageType } from "../hooks/use-packages";
 import { ApiError } from "../api/errors";
-import { packageDetailPath } from "../lib/package-paths";
 import { errorMessage, onMutationError } from "../lib/mutation-error";
+import { usePackageAddress } from "../hooks/use-scope";
 
 interface ImportModalProps {
   onClose: () => void;
-  spaceId?: string;
+  /** The space the import writes in. */
+  spaceId: string;
   /**
    * The package type imported for, when the import is opened from that type's
    * page or field: the server refuses an archive of another type before
@@ -57,6 +58,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
   const [confirmIntegrity, setConfirmIntegrity] = useState<{ version: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const packagePage = usePackageAddress();
   const importPackage = useImportPackage({ errorHandledByCaller: true });
   const importGithub = useImportFromGithub();
 
@@ -98,7 +100,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
       onImported(result);
       onClose();
     } else {
-      navigate(packageDetailPath(result.type, result.packageId));
+      navigate(packagePage(result.type, result.packageId));
     }
   };
 
@@ -148,7 +150,7 @@ export function ImportModal({ onClose, type, onImported, spaceId }: ImportModalP
 
   return (
     <FormModal
-      inSpace={spaceId ?? true}
+      inSpace={spaceId}
       onClose={onClose}
       onSubmit={(e) => {
         e.preventDefault();

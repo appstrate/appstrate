@@ -34,7 +34,7 @@ import { seedShares } from "../../helpers/connection-shares.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
   integrationConnections,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   integrationPins,
   organizationMembers,
 } from "@appstrate/db/schema";
@@ -242,7 +242,7 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
       connectionIds: [pinned],
     });
     // Named by both: the pin takes precedence.
-    await db.insert(integrationOrgDefaults).values({
+    await db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: INTEGRATION,
       connectionIds: [pinned, defaulted],

@@ -2,7 +2,7 @@
 
 /**
  * Browser smoke tests for the OAuth Model Providers UI surface
- * (`apps/web/src/pages/org-settings/models.tsx`).
+ * (« Paramètres › Paramètres de l'organisation › Modèles », `/o/<org>/settings/models`).
  *
  * The `/initiate` + `/callback` browser flow + the `?oauthError=` toast
  * mechanism were removed when the pairing flow replaced platform-hosted
@@ -19,12 +19,14 @@
  */
 
 import { test, expect } from "../../fixtures/browser.fixture.ts";
-
-const SETTINGS_PATH = "/org-settings/models";
+import { addressesOf } from "../../helpers/addresses.ts";
 
 test.describe("OAuth Model Providers — UI smoke", () => {
-  test("models settings page renders for an authenticated admin", async ({ authedPage: page }) => {
-    await page.goto(SETTINGS_PATH);
+  test("models settings page renders for an authenticated admin", async ({
+    authedPage: page,
+    browserCtx,
+  }) => {
+    await page.goto(addressesOf(browserCtx.org).settings("models"));
     // The default model's row and the configurations' heading prove the page
     // mounted and the guard let us through. The labels come from i18n
     // (`modelConfigs.default.label` / `modelConfigs.title`), rendered as French

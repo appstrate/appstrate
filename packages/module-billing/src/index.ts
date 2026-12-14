@@ -122,12 +122,13 @@ const billingModule: AppstrateModule = {
       initBillingRedis(ctx.redisUrl);
     }
 
-    // Initialize billing email transport. `getOrgName` is a required member of
-    // the workspace `ModuleInitContext`, so it is read directly — no fallback.
+    // Initialize billing email transport. `getOrgName` and `getOrgSlug` are required members of
+    // the workspace `ModuleInitContext`, so they are read directly — no fallback.
     initBillingEmail({
       sendMail: await ctx.getSendMail(),
       getRecipients: resolveBillingRecipients,
       getOrgName: ctx.getOrgName,
+      getOrgSlug: ctx.getOrgSlug,
     });
 
     // Seed the billing cursor synchronously, BEFORE the sweeper starts and

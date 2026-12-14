@@ -10,7 +10,7 @@ import { db } from "@appstrate/db/client";
 import {
   integrationConnections,
   integrationConnectionShares,
-  integrationOrgDefaults,
+  spaceIntegrationDefaults,
   spacePackages,
   spaces,
 } from "@appstrate/db/schema";
@@ -95,7 +95,7 @@ describe("GET /api/integrations/{packageId} — proxy_connection", () => {
       .insert(integrationConnectionShares)
       .values({ connectionId, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
   const enforce = (connectionIds: string[]) =>
-    db.insert(integrationOrgDefaults).values({
+    db.insert(spaceIntegrationDefaults).values({
       spaceId: ctx.defaultSpaceId,
       integrationId: ID,
       connectionIds,

@@ -32,10 +32,11 @@ import {
   shownConnectionPick,
   unavailableConnectionIds,
 } from "../../lib/connection-set";
-import { packageDetailPath } from "../../lib/package-paths";
+import { packageRest } from "../../lib/addresses";
 import { toastError } from "../../lib/mutation-error";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCanReach } from "../../hooks/use-can-reach";
+import { useStudioPath } from "../../hooks/use-scope";
 
 /**
  * - `pin`: writes the member `integration_pin` (agent-wide default for this member).
@@ -129,10 +130,11 @@ export function useConnectionPicker(
   const openPopup = deps.openPopup ?? hostedPopup.openPopup;
   const oauthPending = hostedPopup.isPending;
   const qc = useQueryClient();
+  const studio = useStudioPath();
   // Renew/upgrade need `integrations:connect`; adding is the server's `can_add_connection`
   // (includes it): here the grant only tells a role refusal from the admin's block policy.
   const canConnect = usePermissions().can("integrations:connect");
-  const integrationPath = packageDetailPath("integration", integrationId);
+  const integrationPath = studio(packageRest("integration", integrationId));
   const canOpenIntegration = useCanReach()(integrationPath);
 
   const overrideMode = persistence.mode === "override";

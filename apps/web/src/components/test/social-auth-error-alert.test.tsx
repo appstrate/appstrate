@@ -19,7 +19,7 @@ const { render } = await import("../../test/render.tsx");
 const { SocialAuthErrorAlert } = await import("../social-auth-error-alert.tsx");
 const { LoginForm } = await import("../login-form.tsx");
 const { RegisterForm } = await import("../register-form.tsx");
-const { PreferencesSecurityPage } = await import("../../pages/preferences/security.tsx");
+const { AccountSecurityPage } = await import("../../pages/account/security.tsx");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 await i18nReady;
 
@@ -51,8 +51,8 @@ describe("a refused social sign-in", () => {
 
 describe("a refused social link", () => {
   it("is shown on the security page", () => {
-    const html = render(<PreferencesSecurityPage />, {
-      initialEntries: ["/preferences/security?error=account_already_linked_to_different_user"],
+    const html = render(<AccountSecurityPage />, {
+      initialEntries: ["/account/security?error=account_already_linked_to_different_user"],
     });
     expect(html).toContain(
       i18n.t("apiError.account_already_linked_to_different_user", { ns: "common" }),
