@@ -20,6 +20,7 @@ import {
   discoverProtectedResourceMetadata,
   resolveOAuthEndpoints,
   sameUrlIdentifier,
+  type ProtectedResourceMetadata,
 } from "@appstrate/connect";
 import { parseBearerChallenge, type BearerChallenge } from "@appstrate/core/www-authenticate";
 import { isIconImage } from "@appstrate/core/appearance";
@@ -159,6 +160,13 @@ const AUTHENTICATION_NOT_DETECTED = {
   code: "authentication_not_detected",
   message:
     "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and no OAuth protected-resource metadata (RFC 9728) for this URL was found or could be read. If its tool calls are refused for lack of a credential, declare the authentication its provider documents.",
+};
+
+/** An open server's auth comes from its metadata alone: it may also serve its tools without one. */
+const AUTHENTICATION_FROM_METADATA = {
+  code: "authentication_from_metadata",
+  message:
+    "The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728). If the provider also serves its tools without a credential, remove the authentication through manual configuration or in the integration editor.",
 };
 
 /**
@@ -392,16 +400,8 @@ interface DiscoveredAuth {
   policyUri?: string;
 }
 
-type ProtectedResourceMetadata = NonNullable<
-  Awaited<ReturnType<typeof discoverProtectedResourceMetadata>>["metadata"]
->;
-
-/** Metadata a lookup could not read (an outage): not a verdict that it is absent. */
-interface UnreadableMetadata {
-  unreadable: "protected_resource" | "authorization_server";
-}
-
-const unreadableMetadata = (which: UnreadableMetadata["unreadable"]) =>
+/** Metadata a lookup could not read (an outage): a 502 to retry, never a verdict that it is absent. */
+const unreadableMetadata = (which: "protected_resource" | "authorization_server") =>
   badGateway(
     which === "authorization_server"
       ? "The authorization server metadata could not be read. Retry shortly."
@@ -426,11 +426,7 @@ async function discoverAuth(
   });
   if (metadataUnreachable) throw unreadableMetadata("protected_resource");
 
-  if (md) {
-    const auth = await authFromMetadata(origin, md, challenge.scopes, fetchImpl);
-    if ("unreadable" in auth) throw unreadableMetadata(auth.unreadable);
-    return auth;
-  }
+  if (md) return authFromMetadata(origin, md, challenge.scopes, fetchImpl);
 
   const atOrigin = await resolveOAuthEndpoints({ issuer: origin, fetchImpl });
   if (atOrigin.metadataUnreachable) throw unreadableMetadata("authorization_server");
@@ -451,7 +447,9 @@ async function discoverAuth(
  * fall back to without a challenge (the endpoint's GET, then the well-known URIs): a server listing
  * its tools anonymously can still require a token for its calls. Only a document identifying this
  * URL counts: one identifying the origin may describe another API of the host. Never the challenge
- * path's guesses. Absent, unreadable or cut short (its own bound, the deadline): `null`.
+ * path's guesses. Absent, unreadable or cut short (its own bound, the deadline): `null`. Once a
+ * document identifies the URL, the server has declared itself protected: its authorization server
+ * unreadable is the protected path's 502, not an open server.
  */
 async function discoverOpenServerAuth(
   url: string,
@@ -465,8 +463,14 @@ async function discoverOpenServerAuth(
     fetchImpl: boundFetch,
   });
   if (!metadata || !sameUrlIdentifier(metadata.resource, url)) return null;
-  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch);
-  return "unreadable" in auth || bound.aborted ? null : auth;
+  const auth = await authFromMetadata(new URL(url).origin, metadata, undefined, boundFetch).catch(
+    (err: unknown) => {
+      if (bound.aborted) return null;
+      throw err;
+    },
+  );
+  if (!auth || bound.aborted) return null;
+  return { ...auth, warnings: [...auth.warnings, AUTHENTICATION_FROM_METADATA] };
 }
 
 /**
@@ -478,11 +482,11 @@ async function authFromMetadata(
   md: ProtectedResourceMetadata,
   challengeScopes: string[] | undefined,
   fetchImpl: typeof fetch,
-): Promise<DiscoveredAuth | UnreadableMetadata> {
+): Promise<DiscoveredAuth> {
   const advertised = md.authorizationServers[0]!;
   const issuer = isBlockedEgressUrl(advertised) ? undefined : advertised;
   const endpoints = issuer ? await resolveOAuthEndpoints({ issuer, fetchImpl }) : {};
-  if (endpoints.metadataUnreachable) return { unreadable: "authorization_server" };
+  if (endpoints.metadataUnreachable) throw unreadableMetadata("authorization_server");
   const scopes = scopeTokens(challengeScopes ?? md.scopesSupported ?? []);
   const autoClient = provisionsClientItself(endpoints);
   const warning = !issuer
@@ -501,7 +505,8 @@ async function authFromMetadata(
     // A pre-registered client's connect resolves its endpoints from the issuer.
     auth: oauth2Auth(origin, {
       ...(autoClient || !issuer ? {} : { issuer }),
-      resource: md.resource,
+      // A provisioned client's connect reads the metadata's `resource` itself.
+      ...(autoClient ? {} : { resource: md.resource }),
       method: autoClient ? "none" : "client_secret_post",
       scopes,
       catalog: scopeTokens([...scopes, ...(md.scopesSupported ?? [])]),

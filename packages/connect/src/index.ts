@@ -117,7 +117,8 @@ export type {
 // dynamic client registration). The apps/api orchestrator chains these to
 // self-register an OAuth client when an integration opts into dynamic
 // registration and no client is pre-registered.
-// Callers build the arguments inline and read the results via inference, so
-// neither module's input/output types are re-exported here.
+// Callers build the arguments inline and read the results via inference; only the
+// metadata document's type is re-exported, for callers passing it on.
 export { discoverProtectedResourceMetadata } from "./mcp-oauth-discovery.ts";
+export type { ProtectedResourceMetadata } from "./mcp-oauth-discovery.ts";
 export { registerDynamicClient, DynamicClientRegistrationError } from "./dcr.ts";

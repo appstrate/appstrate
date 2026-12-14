@@ -1452,6 +1452,55 @@ describe("mcp integration tools", () => {
       expect(server.requests).toEqual([]);
     });
 
+    it("names the credential its server asks of a call while listing openly", async () => {
+      // In front of the open server: everything passes but `tools/call`, refused with a challenge.
+      const gate = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const body = await req.text();
+          if (body.includes('"tools/call"')) {
+            return new Response("unauthorized", {
+              status: 401,
+              headers: { "WWW-Authenticate": 'Bearer realm="files"' },
+            });
+          }
+          return fetch(server.url, {
+            method: req.method,
+            headers: req.headers,
+            ...(body ? { body } : {}),
+          });
+        },
+      });
+      try {
+        const gatedId = "@cporg/gated";
+        await seedProxyIntegration(
+          owner,
+          remoteIntegrationManifest({
+            name: gatedId,
+            displayName: "Gated",
+            url: `http://127.0.0.1:${gate.port}/mcp`,
+            tools_policy: { read_media_file: {} },
+          }),
+        );
+        const envelope = await mcp(await instanceCaller(owner), "tools/call", {
+          name: "call_integration_tool",
+          arguments: { tool: "cporg_gated__read_media_file", arguments: {} },
+        });
+        const result = envelope.result as { isError?: boolean; content: Array<{ text: string }> };
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+          code: "upstream_authentication_required",
+          upstream_status: 401,
+        });
+        // It listed openly, then refused the call: no credential was ever sent.
+        expect(server.requests.some((r) => r.body.includes('"tools/list"'))).toBe(true);
+        expect(server.requests.every((r) => r.headers.get("authorization") === null)).toBe(true);
+      } finally {
+        gate.stop(true);
+      }
+    });
+
     for (const preset of ["admin", "operator"] as const) {
       it(`is searched and called with no connection by a space ${preset}`, async () => {
         const member = preset === "admin" ? owner : await memberContext(owner, "member", preset);
