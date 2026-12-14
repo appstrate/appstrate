@@ -942,18 +942,18 @@ export async function listIntegrations(
 }
 
 /**
- * The integrations {@link listIntegrations} shows in `scope` whose remote MCP server is `url`:
- * equal after {@link canonicalUrl}, nothing looser. Ordered by package id.
+ * The integrations {@link listIntegrations} shows in `scope` whose remote MCP server is one of
+ * `urls`: equal after {@link canonicalUrl}, nothing looser. Ordered by package id.
  */
-export async function listIntegrationsAtRemoteUrl(
+export async function listIntegrationsAtRemoteUrls(
   scope: SpaceScope,
-  url: string,
+  urls: readonly string[],
 ): Promise<IntegrationSummary[]> {
-  const target = canonicalUrl(url);
-  if (!target) return [];
+  const targets = new Set(urls.flatMap((url) => canonicalUrl(url) ?? []));
+  if (targets.size === 0) return [];
   const summaries = await listIntegrations(scope);
   return summaries.filter(({ manifest }) => {
     const source = manifest.source;
-    return source?.kind === "remote" && canonicalUrl(source.remote.url) === target;
+    return source?.kind === "remote" && targets.has(canonicalUrl(source.remote.url) ?? "");
   });
 }

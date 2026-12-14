@@ -490,6 +490,31 @@ describe("connectRemoteHttpIntegration — credential injection", () => {
     expect(fetchCalls).toBe(0);
   });
 
+  it("sends a credential bounded to the endpoint exactly there, and to no sibling path", async () => {
+    const initial = wire(
+      [{ authKey: "oauth", authType: "oauth2" }],
+      { oauth: { headerName: "Authorization", headerPrefix: "Bearer ", value: "TOKEN" } },
+      [SERVER_URL],
+    );
+    const { deps, source, getFetch } = makeDeps(initial, async () => true);
+    await connectRemoteHttpIntegration(spec(), source, noJournal, deps);
+
+    const sent: (string | null)[] = [];
+    await withGlobalFetch(
+      (async (_input: unknown, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get("Authorization"));
+        return new Response("{}", { status: 200 });
+      }) as unknown as typeof fetch,
+      async () => {
+        expect((await getFetch()(SERVER_URL, { method: "POST" })).status).toBe(200);
+        await expect(getFetch()(`${SERVER_URL}/other`, { method: "POST" })).rejects.toThrow(
+          /outside the authorized URIs/,
+        );
+      },
+    );
+    expect(sent).toEqual(["Bearer TOKEN"]);
+  });
+
   it("names only the origin of an endpoint outside the authorized URIs, never its path", async () => {
     const initial = wire(
       [{ authKey: "oauth", authType: "oauth2" }],

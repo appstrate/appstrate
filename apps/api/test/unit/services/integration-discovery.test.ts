@@ -9,13 +9,15 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { _resetCacheForTesting as resetEnvCache } from "@appstrate/env";
-import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
+import { createMcpHttpClient, type AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import {
+  forgetProtocolEras,
   legacyMcpHandler,
   modernMcpHandler,
   MODERN_PROTOCOL_VERSION,
   type McpHandler,
 } from "@appstrate/mcp-transport/testing";
+import { matchesAuthorizedUriSpec } from "@appstrate/afps-shared/authorized-uris";
 import { isConnectionOptional, type IntegrationManifest } from "@appstrate/core/integration";
 import { ApiError } from "../../../src/lib/errors.ts";
 import {
@@ -30,11 +32,15 @@ const HOSTS = [
   "mcp.noiss.test",
   "mcp.linear.test",
   "mcp.sentry.test",
+  "mcp.prmoffline.test",
   "mcp.atlassian.test",
   "mcp.apikey.test",
   "mcp.legacy.test",
   "mcp.legacyauth.test",
   "mcp.asana.test",
+  "mcp.bound.test",
+  "mcp.redirect.test",
+  "mcp.elsewhere.test",
   "mcp.open.test",
   "www.html.test",
   "mcp.manual.test",
@@ -114,6 +120,12 @@ function fakeFetch(routes: Record<string, Route>) {
   }) as typeof fetch;
   return { fetchImpl, seen };
 }
+
+/** Every POST refused with a bare Bearer challenge, no metadata: the API-key guess. */
+const protectedAnywhere = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  new Request(String(input), init).method === "POST"
+    ? unauthorized("Bearer")
+    : new Response("not found", { status: 404 })) as typeof fetch;
 
 /** A protected MCP server publishing RFC 9728 metadata and an RFC 8414 document. */
 function protectedServer(
@@ -196,7 +208,7 @@ describe("discoverRemoteIntegration", () => {
           token_endpoint_auth_method: "none",
           required_scopes: ["default"],
           scope_catalog: [{ value: "default", label: "default" }],
-          authorized_uris: ["https://mcp.notion.test/**"],
+          authorized_uris: ["https://mcp.notion.test/mcp"],
           delivery: {
             http: {
               in: "header",
@@ -307,6 +319,22 @@ describe("discoverRemoteIntegration", () => {
     );
     const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
     expect(auth.required_scopes).toEqual(["mcp:read", "mcp:invoke"]);
+  });
+
+  it("proposes no offline_access the resource's own metadata lists, as a choice or required", async () => {
+    const { fetchImpl } = fakeFetch(
+      protectedServer("mcp.prmoffline.test", {
+        prm: { scopes_supported: ["mcp:read", "offline_access"] },
+        asScopes: ["mcp:read", "offline_access"],
+      }),
+    );
+    const { manifest } = await discoverRemoteIntegration(
+      { url: "https://mcp.prmoffline.test/mcp", orgSlug: "acme" },
+      { fetchImpl },
+    );
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    expect(auth.required_scopes).toEqual(["mcp:read"]);
+    expect(auth.scope_catalog).toEqual([{ label: "mcp:read", value: "mcp:read" }]);
   });
 
   it("keeps an empty scope list empty, offline_access advertised or not", async () => {
@@ -577,7 +605,7 @@ describe("discoverRemoteIntegration", () => {
     expect(manifest.auths).toEqual({
       primary: {
         type: "api_key",
-        authorized_uris: ["https://mcp.apikey.test/**"],
+        authorized_uris: ["https://mcp.apikey.test/mcp"],
         credentials: {
           schema: {
             type: "object",
@@ -636,6 +664,168 @@ describe("discoverRemoteIntegration", () => {
     expect(manifest.source).toEqual({
       kind: "remote",
       remote: { url: "https://mcp.asana.test/sse", transport: "sse" },
+    });
+    // The SSE server names the endpoint its messages go to: the credential keeps the origin.
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+    expect(auth.authorized_uris).toEqual(["https://mcp.asana.test/**"]);
+  });
+
+  describe("a Streamable HTTP server's credential, bounded to its endpoint", () => {
+    const echo: AppstrateToolDefinition = {
+      descriptor: { name: "echo", inputSchema: { type: "object" } },
+      handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    };
+
+    /** The platform's MCP client against `handler` at `url`: every URL it requested. */
+    const requestedUrls = async (url: string, handler: McpHandler): Promise<string[]> => {
+      forgetProtocolEras();
+      const requested: string[] = [];
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(String(input), init);
+        requested.push(req.url);
+        return handler(req);
+      }) as typeof fetch;
+      const client = await createMcpHttpClient(url, { fetch: fetchImpl, bearerToken: "tok" });
+      try {
+        expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["echo"]);
+        expect((await client.callTool({ name: "echo", arguments: {} })).content).toEqual([
+          { type: "text", text: "ok" },
+        ]);
+      } finally {
+        await client.close();
+      }
+      return requested;
+    };
+
+    for (const [url, bound] of [
+      ["https://mcp.bound.test/mcp", "https://mcp.bound.test/mcp"],
+      ["https://mcp.bound.test/mcp/", "https://mcp.bound.test/mcp/"],
+      [
+        "https://mcp.bound.test/mcp?tenant=acme&region=eu",
+        "https://mcp.bound.test/mcp?tenant=acme&region=eu",
+      ],
+      ["https://mcp.bound.test", "https://mcp.bound.test/"],
+      // Spelled as WHATWG serialises it: a query on a bare origin would read as its authority.
+      ["https://mcp.bound.test?tenant=acme", "https://mcp.bound.test/?tenant=acme"],
+      ["https://MCP.bound.test:443/v1/mcp", "https://mcp.bound.test/v1/mcp"],
+    ] as const) {
+      it(`bounds it to ${url} exactly, which every request of the platform's client matches`, async () => {
+        const { manifest } = await discoverRemoteIntegration(
+          { url, orgSlug: "acme" },
+          { fetchImpl: protectedAnywhere },
+        );
+        const auth = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
+        expect(auth.authorized_uris).toEqual([bound]);
+        for (const handler of [
+          modernMcpHandler({ tools: [echo] }),
+          legacyMcpHandler({ tools: [echo] }),
+          // A session (`Mcp-Session-Id` rides a header), its answers as event streams.
+          legacyMcpHandler({ tools: [echo], stateful: true, sse: true }),
+        ]) {
+          const requested = await requestedUrls(url, handler);
+          expect(requested.length).toBeGreaterThan(1);
+          expect(requested.filter((target) => !matchesAuthorizedUriSpec(bound, target))).toEqual(
+            [],
+          );
+        }
+        // Nothing else on the server's origin.
+        for (const sibling of [
+          "https://mcp.bound.test/api/v1/me",
+          "https://mcp.bound.test/mcp/other",
+          "https://mcp.bound.test/mcp?tenant=other",
+        ]) {
+          if (sibling !== bound) expect(matchesAuthorizedUriSpec(bound, sibling)).toBe(false);
+        }
+      });
+    }
+  });
+
+  it("proposes the URL as WHATWG serialises it, the address saved and bounded", async () => {
+    const { manifest } = await discoverRemoteIntegration(
+      { url: "https://MCP.bound.test:443/v1/mcp#section", orgSlug: "acme" },
+      { fetchImpl: protectedAnywhere },
+    );
+    expect((manifest.source as { remote: { url: string } }).remote.url).toBe(
+      "https://mcp.bound.test/v1/mcp",
+    );
+  });
+
+  it("keeps the origin as the bound of an endpoint whose URL holds a `*`, a wildcard there", async () => {
+    const url = "https://mcp.bound.test/mcp/*";
+    const { manifest } = await discoverRemoteIntegration(
+      { url, orgSlug: "acme" },
+      { fetchImpl: protectedAnywhere },
+    );
+    expect((manifest.source as { remote: { url: string } }).remote.url).toBe(url);
+    const auth = (manifest.auths as Record<string, Record<string, unknown>>).primary!;
+    expect(auth.authorized_uris).toEqual(["https://mcp.bound.test/**"]);
+  });
+
+  describe("an endpoint reached through a redirect", () => {
+    const redirect = (status: number, location: string) => () =>
+      new Response(null, { status, headers: { Location: location } });
+    const authOf = (manifest: Record<string, unknown>, key: string) =>
+      (manifest.auths as Record<string, Record<string, unknown>>)[key]!;
+
+    for (const status of [307, 308]) {
+      it(`proposes the endpoint a same-origin ${status} leads to, bounded to it`, async () => {
+        const { fetchImpl } = fakeFetch({
+          "POST https://mcp.redirect.test/mcp": redirect(status, "/mcp/"),
+          "POST https://mcp.redirect.test/mcp/": () => unauthorized("Bearer"),
+        });
+        const { manifest } = await discoverRemoteIntegration(
+          { url: "https://mcp.redirect.test/mcp", orgSlug: "acme" },
+          { fetchImpl },
+        );
+        expect(manifest.source).toEqual({
+          kind: "remote",
+          remote: { url: "https://mcp.redirect.test/mcp/", transport: "streamable-http" },
+        });
+        expect(authOf(manifest, "primary").authorized_uris).toEqual([
+          "https://mcp.redirect.test/mcp/",
+        ]);
+      });
+    }
+
+    it("keeps the URL given when the redirect leaves its origin", async () => {
+      const { fetchImpl } = fakeFetch({
+        "POST https://mcp.redirect.test/cross": redirect(307, "https://mcp.elsewhere.test/mcp"),
+        "POST https://mcp.elsewhere.test/mcp": () => unauthorized("Bearer"),
+      });
+      const { manifest } = await discoverRemoteIntegration(
+        { url: "https://mcp.redirect.test/cross", orgSlug: "acme" },
+        { fetchImpl },
+      );
+      expect((manifest.source as { remote: { url: string } }).remote.url).toBe(
+        "https://mcp.redirect.test/cross",
+      );
+      expect(authOf(manifest, "primary").authorized_uris).toEqual([
+        "https://mcp.redirect.test/cross",
+      ]);
+    });
+
+    it("judges RFC 9728 metadata against the endpoint that answered, not the URL given", async () => {
+      const discover = async (resource: string) => {
+        const { fetchImpl } = fakeFetch({
+          ...protectedServer("mcp.redirect.test", {
+            path: "/v2/mcp",
+            prm: { resource },
+          }),
+          "POST https://mcp.redirect.test/old": redirect(308, "/v2/mcp"),
+        });
+        return discoverRemoteIntegration(
+          { url: "https://mcp.redirect.test/old", orgSlug: "acme" },
+          { fetchImpl },
+        );
+      };
+      const answered = await discover("https://mcp.redirect.test/v2/mcp");
+      expect(answered.provenance["/auths/oauth"]).toBe("detected");
+      expect(authOf(answered.manifest, "oauth").authorized_uris).toEqual([
+        "https://mcp.redirect.test/v2/mcp",
+      ]);
+      // A document naming the URL given describes another resource: the origin's server is guessed.
+      const given = await discover("https://mcp.redirect.test/old");
+      expect(given.provenance["/auths/oauth"]).toBe("guessed");
     });
   });
 
@@ -961,7 +1151,7 @@ describe("discoverRemoteIntegration", () => {
             { value: "browsers:read", label: "browsers:read" },
             { value: "browsers:operate", label: "browsers:operate" },
           ],
-          authorized_uris: ["https://mcp.lazy.test/**"],
+          authorized_uris: ["https://mcp.lazy.test/mcp"],
           delivery: {
             http: {
               in: "header",

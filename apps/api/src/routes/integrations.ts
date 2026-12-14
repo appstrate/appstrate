@@ -111,7 +111,7 @@ import {
 } from "./../services/audit.ts";
 import {
   listIntegrations,
-  listIntegrationsAtRemoteUrl,
+  listIntegrationsAtRemoteUrls,
   readIntegrationIdentity,
 } from "../services/integration-service.ts";
 import { discoverRemoteIntegration } from "../services/integration-discovery.ts";
@@ -1411,8 +1411,8 @@ export function createIntegrationsRouter() {
       { url, orgSlug: c.get("orgSlug") },
       { signal: c.req.raw.signal },
     );
-    // What the caller can already reach at this URL, under the listing's own visibility.
-    const existing = await listIntegrationsAtRemoteUrl(getSpaceScope(c), url);
+    // What the caller can already reach at this URL or the endpoint it led to, as the listing shows.
+    const existing = await listIntegrationsAtRemoteUrls(getSpaceScope(c), [url, proposal.endpoint]);
     return c.json({
       manifest: proposal.manifest,
       icon_source: proposal.iconSource,

@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { defaultIntegrationManifest } from "../../components/agent-editor/utils.ts";
 import {
   connectBlocker,
+  credentialTargets,
   integrationCreationManifest,
   integrationWizardStep,
   isRemoteSource,
@@ -20,7 +21,11 @@ import {
   type DiscoveryResult,
   offersSignInWhenNeeded,
   offersWithoutAccount,
+  toggleRequiredScope,
+  withRequiredScopes,
+  wizardScopeChoices,
 } from "../integration-wizard.ts";
+import { findInvalidScopeTokens, integrationManifestSchema } from "@appstrate/core/integration";
 import { findInvalidOptionalConnection } from "@appstrate/core/integration";
 import { manifestConnectionOptional } from "../integration-server-sync.ts";
 
@@ -142,6 +147,125 @@ describe("an optional connection (sign in when needed)", () => {
   it("unchecked, leaves the manifest untouched", () => {
     const manifest = { ...anonymousDiscovery.manifest };
     expect(withConnectionChoice(manifest, false)).toBe(manifest);
+  });
+});
+
+/** What discovery proposes for a server advertising three scopes: all of them required. */
+const browsers = ["browsers:read", "browsers:operate", "browsers:manage"];
+const scopedOauth = {
+  ...requiredOauth,
+  delivery: {
+    http: { in: "header", name: "Authorization", value: "Bearer {$credential.access_token}" },
+  },
+  required_scopes: browsers,
+  scope_catalog: browsers.map((value) => ({ value, label: value })),
+};
+const scopedDiscovery = {
+  ...anonymousDiscovery,
+  manifest: { ...proposal, auths: { oauth: scopedOauth } },
+} as unknown as DiscoveryResult;
+
+const schemaIssues = (manifest: unknown) =>
+  integrationManifestSchema.safeParse(manifest).error?.issues ?? [];
+
+describe("the permissions requested (required_scopes)", () => {
+  const defaults = defaultIntegrationManifest("org", "me@acme.test");
+  const auth = (manifest: Record<string, unknown>) =>
+    (manifest.auths as { oauth: typeof scopedOauth }).oauth;
+
+  it("lists an oauth2 auth's catalog, ticked as discovered", () => {
+    expect(wizardScopeChoices(scopedDiscovery.manifest)).toEqual([
+      { authKey: "oauth", catalog: scopedOauth.scope_catalog, required: browsers },
+    ]);
+    expect(wizardReview(scopedDiscovery).requiredScopes).toEqual({ oauth: browsers });
+    const manifest = reviewedManifest(defaults, wizardReview(scopedDiscovery));
+    expect(auth(manifest).required_scopes).toEqual(browsers);
+  });
+
+  it("lists nothing for an auth without a catalog, an API key or no auth", () => {
+    expect(wizardScopeChoices(proposal)).toEqual([]);
+    expect(wizardReview(anonymousDiscovery).requiredScopes).toEqual({});
+    const apiKey = { type: "api_key", scope_catalog: [{ value: "x" }] };
+    expect(wizardScopeChoices({ auths: { key: apiKey } })).toEqual([]);
+    expect(wizardScopeChoices({})).toEqual([]);
+    const manifest = reviewedManifest(defaults, wizardReview(anonymousDiscovery));
+    expect(manifest).toEqual(
+      integrationCreationManifest(defaults, anonymousDiscovery.manifest, { ...proposal }),
+    );
+  });
+
+  it("unticked, a scope leaves required_scopes and stays in scope_catalog", () => {
+    const review = wizardReview(scopedDiscovery);
+    const requiredScopes = toggleRequiredScope(
+      toggleRequiredScope(review.requiredScopes, "oauth", "browsers:manage", false),
+      "oauth",
+      "browsers:operate",
+      false,
+    );
+    expect(requiredScopes).toEqual({ oauth: ["browsers:read"] });
+    const manifest = reviewedManifest(defaults, { ...review, requiredScopes });
+    expect(wizardCreateBody(manifest, "guided").manifest.auths).toEqual({
+      oauth: { ...scopedOauth, required_scopes: ["browsers:read"] },
+    });
+    expect(schemaIssues(manifest)).toEqual([]);
+  });
+
+  it("emits catalog order whatever the order ticked, without duplicates", () => {
+    let requiredScopes = toggleRequiredScope({ oauth: [] }, "oauth", "browsers:manage", true);
+    requiredScopes = toggleRequiredScope(requiredScopes, "oauth", "browsers:read", true);
+    requiredScopes = toggleRequiredScope(requiredScopes, "oauth", "browsers:read", true);
+    const manifest = withRequiredScopes({ auths: { oauth: scopedOauth } }, requiredScopes);
+    expect(auth(manifest).required_scopes).toEqual(["browsers:read", "browsers:manage"]);
+  });
+
+  it("allows none: an empty required_scopes is a valid manifest, the catalog kept whole", () => {
+    const review = wizardReview(scopedDiscovery);
+    const manifest = reviewedManifest(defaults, { ...review, requiredScopes: { oauth: [] } });
+    expect(auth(manifest).required_scopes).toEqual([]);
+    expect(auth(manifest).scope_catalog).toEqual(scopedOauth.scope_catalog);
+    expect(schemaIssues(manifest)).toEqual([]);
+    expect(findInvalidScopeTokens(manifest)).toEqual([]);
+    // CONTROL: the schema does judge required_scopes here (⊆ scope_catalog).
+    const outside = structuredClone(manifest);
+    (outside.auths as { oauth: { required_scopes: string[] } }).oauth.required_scopes = ["x"];
+    expect(schemaIssues(outside).map((issue) => issue.path)).toEqual([
+      ["auths", "oauth", "required_scopes"],
+    ]);
+  });
+
+  it("combines with « Se connecter seulement si nécessaire »: both apply", () => {
+    const manifest = reviewedManifest(defaults, {
+      ...wizardReview(scopedDiscovery),
+      signInWhenNeeded: true,
+      requiredScopes: { oauth: ["browsers:read"] },
+    });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
+    expect(manifest.auths).toEqual({
+      oauth: {
+        ...scopedOauth,
+        required_scopes: ["browsers:read"],
+        _meta: { "dev.appstrate/auth": { required: false } },
+      },
+    });
+    expect(findInvalidOptionalConnection(manifest)).toEqual([]);
+    expect(schemaIssues(manifest)).toEqual([]);
+  });
+});
+
+describe("credentialTargets", () => {
+  it("reads an exact address and an origin's every address from `authorized_uris`", () => {
+    expect(
+      credentialTargets({
+        authorized_uris: ["https://h.test/mcp?t=1", "https://h.test/**", 3],
+      }),
+    ).toEqual([
+      { kind: "exact", url: "https://h.test/mcp?t=1" },
+      { kind: "origin", origin: "https://h.test" },
+    ]);
+  });
+
+  it("is empty for an auth bounding nothing", () => {
+    expect(credentialTargets({})).toEqual([]);
   });
 });
 
