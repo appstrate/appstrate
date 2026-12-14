@@ -713,7 +713,7 @@ describe("discoverRemoteIntegration", () => {
     ]);
     const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
     expect(proposal.manifest.auths).toBeUndefined();
-    expect(proposal.warnings).toEqual([]);
+    expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
   });
 
   it("proposes an open modern-only server as unauthenticated", async () => {
@@ -1004,7 +1004,7 @@ describe("discoverRemoteIntegration", () => {
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
       expect(proposal.manifest.auths).toBeUndefined();
       expect(Object.keys(proposal.provenance).some((key) => key.startsWith("/auths"))).toBe(false);
-      expect(proposal.warnings).toEqual([]);
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
     });
 
     it("keeps an open server without metadata unauthenticated, never guessing an auth", async () => {
@@ -1016,7 +1016,7 @@ describe("discoverRemoteIntegration", () => {
       });
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
       expect(proposal.manifest.auths).toBeUndefined();
-      expect(proposal.warnings).toEqual([]);
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
       expect(seen).toContain(`GET ${origin}/.well-known/oauth-protected-resource/mcp`);
       expect(seen).toContain(`GET ${origin}/.well-known/oauth-protected-resource`);
       expect(seen).not.toContain(`GET ${origin}/.well-known/oauth-authorization-server`);
@@ -1031,7 +1031,7 @@ describe("discoverRemoteIntegration", () => {
       });
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
       expect(proposal.manifest.auths).toBeUndefined();
-      expect(proposal.warnings).toEqual([]);
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
     });
 
     it("still proposes the open server when its authorization server cannot be read", async () => {
@@ -1045,7 +1045,7 @@ describe("discoverRemoteIntegration", () => {
       });
       const proposal = await discoverRemoteIntegration({ url, orgSlug: "acme" }, { fetchImpl });
       expect(proposal.manifest.auths).toBeUndefined();
-      expect(proposal.warnings).toEqual([]);
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
     });
 
     it("still proposes the open server when the metadata lookup outlasts the deadline", async () => {
@@ -1059,6 +1059,8 @@ describe("discoverRemoteIntegration", () => {
         },
       );
       expect(proposal.manifest.auths).toBeUndefined();
+      expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_not_detected"]);
+      expect(proposal.warnings[0]?.message).toContain("time bound");
     });
   });
 

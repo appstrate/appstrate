@@ -782,6 +782,7 @@
   "integrationEditor.discover.warning.authorization_server_pkce_unsupported": "This authorization server does not advertise PKCE with the S256 method: an integration created from this server cannot connect, the connection will be refused.",
   "integrationEditor.discover.warning.authorization_server_blocked": "The authorization server this MCP server points to is at a refused address: it was not queried.",
   "integrationEditor.discover.warning.instructions_truncated": "The server's instructions exceed the limit: they are cut at the last line that fits.",
+  "integrationEditor.discover.warning.authentication_not_detected": "No authentication was detected: only the connection and the tool listing were tested without a credential. If tool calls then fail because the server asks for a credential, declare the authentication its provider documents with “Continue with manual configuration”, or in the integration editor.",
   "integrationEditor.connectionChoice.choose": "Choose the connection to use",
   "integrationEditor.identityFromServer.button": "Fill in from the server",
   "integrationEditor.identityFromServer.help": "Reads the server of this draft and fills only the empty identity fields and, when there is none, INTEGRATION.md with the server’s instructions; save the draft to keep them.",

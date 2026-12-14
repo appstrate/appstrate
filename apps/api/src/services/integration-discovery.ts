@@ -109,7 +109,7 @@ export async function discoverRemoteIntegration(
     fetchServerIcon(url, server.identity, iconFetch),
   ]);
   // AFPS §7.2: an open server without readable RFC 9728 metadata declares no auths.
-  const auth = found === null || "unreadable" in found ? null : found;
+  const auth = isDiscoveredAuth(found) ? found : null;
 
   const identity = serverIdentityFields(server.identity);
   const detectedName = server.identity?.title?.trim() || auth?.resourceName;
@@ -147,7 +147,23 @@ export async function discoverRemoteIntegration(
     manifest.icon = iconSource;
     provenance["/icon"] = "detected";
   }
-  return { manifest, iconSource, provenance, warnings: auth?.warnings ?? [] };
+  const warnings = isDiscoveredAuth(found) ? found.warnings : [authenticationNotDetected(found)];
+  return { manifest, iconSource, provenance, warnings };
+}
+
+const UNREADABLE_REASON: Record<UnreadableMetadata["unreadable"], string> = {
+  protected_resource: "protected-resource metadata unavailable",
+  authorization_server: "authorization-server metadata unavailable",
+  deadline: "the discovery's time bound was reached",
+};
+
+/** An open server declares no auths: say so, since its tool calls may still need a credential. */
+function authenticationNotDetected(found: UnreadableMetadata | null) {
+  const message =
+    found !== null
+      ? `No authentication was detected: the server's OAuth metadata could not be read (${UNREADABLE_REASON[found.unreadable]}). If its tool calls are refused for lack of a credential, declare the authentication its provider documents, or retry the discovery.`
+      : "No authentication was detected: only the MCP handshake and the tool listing were tested without a credential, and the server publishes no OAuth protected-resource metadata (RFC 9728). If its tool calls are refused for lack of a credential, declare the authentication its provider documents.";
+  return { code: "authentication_not_detected", message };
 }
 
 /**
@@ -392,6 +408,9 @@ interface UnreadableMetadata {
 
 /** An open server's auth: its RFC 9728 metadata's, none (`null`), or none readable. */
 type OpenServerAuth = DiscoveredAuth | UnreadableMetadata | null;
+
+const isDiscoveredAuth = (found: OpenServerAuth): found is DiscoveredAuth =>
+  found !== null && !("unreadable" in found);
 
 const unreadableMetadata = (which: UnreadableMetadata["unreadable"]) =>
   badGateway(
