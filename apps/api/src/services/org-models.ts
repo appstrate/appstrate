@@ -62,7 +62,7 @@ import {
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
-import { createDefaultPointer } from "./org-default-pointer.ts";
+import { defaultModel } from "./org-default-pointer.ts";
 import { readSettingLevels, type SpacePackageSettings } from "./package-settings.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
@@ -106,23 +106,6 @@ export function resolveModelMetadata(
     cost: src.cost ?? defaults.cost ?? null,
   };
 }
-
-// --- Default pointer (org-level) ---
-
-/**
- * The org's default model pointer — a flat id naming a system model or an
- * `org_models.id` (UUID), or `null` when no explicit default is set (the
- * resolver then falls to the system-flagged model). Single read path for the
- * pointer so list/resolve agree. The four pointer operations (read, first-row
- * promotion, set-default, dangling-clear) are the `createDefaultPointer` helper.
- */
-export const defaultModel = createDefaultPointer({
-  table: orgModels,
-  isSystem: isSystemModel,
-  scopeWhere: (orgId, rowId) =>
-    scopedWhere(orgModels, { orgId, extra: rowId !== undefined ? [eq(orgModels.id, rowId)] : [] }),
-  entityName: "Model",
-});
 
 // --- Model-alias projection (Threat A: dashboard user) ---
 
@@ -902,7 +885,7 @@ export async function seedOrgModelsForConfig(
 export async function setDefaultModel(orgId: string, modelDbId: string | null): Promise<void> {
   // The pointer feeds every run, chat and schedule: an enabled custom model of an
   // `organization` configuration must be served by a live organization connection. The check
-  // lives in this service — NOT in `createDefaultPointer`, which knows no configuration.
+  // lives in this service — NOT in `defaultModel.setDefault`, which knows no configuration.
   // System ids, unknown rows and non-UUIDs carry no configuration, so the pointer helper
   // below still owns the 404.
   const row =

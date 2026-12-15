@@ -45,9 +45,9 @@ const LIMITED_ORG_READS: ReadonlySet<string> = new Set<OrgLevelPermission>([
 /**
  * The permissions of a conversation limited to its origin space: its space-level grants, and of
  * the org-level half (`orgHalf`, every space's share of the set) only {@link LIMITED_ORG_READS}.
- * An org-level resource (a proxy, an org model or credential, an org OAuth client, an invitation,
- * the organization's settings) serves every space, so a conversation limited to one neither
- * creates nor changes one, whatever the caller's org role grants. An unlimited conversation keeps
+ * An org-level resource (an org model or credential, an org OAuth client, an invitation, the
+ * organization's settings) serves every space, so a conversation limited to one neither creates
+ * nor changes one, whatever the caller's org role grants. An unlimited conversation keeps
  * its org-level grants: it acts for the caller across their spaces.
  */
 export function limitedConversationPermissions(

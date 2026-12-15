@@ -26,6 +26,7 @@ import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
 import { FILE_ROW_MEDIA } from "../file-tile.tsx";
 import { useListView, type ListView } from "../../stores/list-view-store.ts";
+import { SCHEDULE_SETTINGS_SECTIONS } from "../../lib/schedule-options.ts";
 
 // The rail shells' skeletons draw the shared header, which reads the window as it renders; the route
 // tree, which says what they stand for at an address, reads the document on import.
@@ -243,6 +244,13 @@ describe("detail page skeleton", () => {
     expect(at("#runs")).toContain("sm:max-w-[280px]");
     expect(at("")).not.toContain(rail);
     expect(at("")).not.toContain("sm:max-w-[280px]");
+  });
+
+  it("draws a schedule's Paramètres rail as its heading over its sections", () => {
+    const html = render(<ScheduleDetailSkeleton />, {
+      initialEntries: ["/o/acme/s/spc_a/schedules/sched_1#settings"],
+    });
+    expect(count(html, "h-7 w-full")).toBe(1 + SCHEDULE_SETTINGS_SECTIONS.length);
   });
 });
 

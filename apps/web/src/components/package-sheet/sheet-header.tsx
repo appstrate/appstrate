@@ -25,6 +25,10 @@ import {
   TextSkeleton,
 } from "../loading-skeletons";
 import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
+import {
+  AGENT_DEFINITION_SECTIONS,
+  INTEGRATION_DEFINITION_SECTIONS,
+} from "../../lib/settings-section-href";
 import { CATALOGUE_TYPE_LABEL_KEY } from "../../lib/catalogue-link";
 import { sheetTrail } from "../../lib/catalogue-trail";
 import { useOrgSlug, useSheetPath } from "../../hooks/use-scope";
@@ -151,13 +155,20 @@ function SheetPanelBlocks({ tab, type }: { tab: SheetTab; type: PackageType | un
           <EditorPanelSkeleton />
         </div>
       ) : (
-        <RailPanelBlocks>
+        <RailPanelBlocks
+          rows={
+            1 +
+            (type === "integration" ? INTEGRATION_DEFINITION_SECTIONS : AGENT_DEFINITION_SECTIONS)
+              .length
+          }
+        >
           <EditorPanelSkeleton />
         </RailPanelBlocks>
       );
     case "files":
       return (
-        <RailPanelBlocks>
+        // A file tree, not sections: five rows stand for a short one.
+        <RailPanelBlocks rows={5}>
           <TextSkeleton lines={5} className="p-6" />
         </RailPanelBlocks>
       );

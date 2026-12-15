@@ -43,6 +43,8 @@ import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { useRouteHandle } from "../hooks/use-route-handle";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
+import { agentConfigurationSections } from "../lib/agent-configuration-sections";
+import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions } from "../hooks/use-permissions";
@@ -246,13 +248,16 @@ function ListTabBlocks({
   );
 }
 
-/** A framed two-pane tab (`AgentDetailSplit`); `children` is the section's blocks, a form's by default. */
-export function RailPanelBlocks({ children }: { children?: ReactNode }) {
+/**
+ * A framed two-pane tab (`AgentDetailSplit`): its rail's `rows` (a sectioned rail's group heading
+ * included), then `children`, the section's blocks, a form's by default.
+ */
+export function RailPanelBlocks({ rows, children }: { rows: number; children?: ReactNode }) {
   return (
     <Card className="@container/split overflow-hidden">
       <div className="grid min-h-[610px] grid-cols-1 @xl/split:grid-cols-[14rem_minmax(0,1fr)]">
         <div className="bg-card hidden flex-col gap-2 border-r p-3 @xl/split:flex">
-          {Array.from({ length: 5 }, (_, i) => (
+          {Array.from({ length: rows }, (_, i) => (
             <Skeleton key={i} className="h-7 w-full" />
           ))}
         </div>
@@ -353,6 +358,16 @@ const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 
 const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integration: 2, skill: 1 };
 
 /**
+ * The Configuration rail's rows, its heading included: the sections every package of the type
+ * shows. An agent's inputs and connections, an integration's tools, show only when declared.
+ */
+const CONFIGURATION_RAIL_ROWS = {
+  agent: 1 + agentConfigurationSections({ integrations: false, inputs: false }).length,
+  // Authentification, Accès.
+  integration: 1 + 2,
+};
+
+/**
  * A package's page while its detail loads (and its route's fallback): its
  * family's list as the parent, and its name when the list was read on the way here.
  */
@@ -379,7 +394,9 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       actions={PACKAGE_HEADER_CONTROLS[type]}
       panel={
         tab === CONFIGURATION_TAB ? (
-          <RailPanelBlocks />
+          <RailPanelBlocks
+            rows={CONFIGURATION_RAIL_ROWS[type === "agent" ? "agent" : "integration"]}
+          />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" ? (
@@ -428,7 +445,8 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         tab === "journal" ? (
           <JournalTabBlocks />
         ) : tab === "results" ? (
-          <RailPanelBlocks />
+          // As many as the results' own loading frame (`RunResultsView`): an unheaded rail.
+          <RailPanelBlocks rows={2} />
         ) : (
           <RunOverviewSkeleton />
         )
@@ -508,7 +526,7 @@ export function ScheduleDetailSkeleton() {
       meta={false}
       panel={
         tab === "settings" ? (
-          <RailPanelBlocks />
+          <RailPanelBlocks rows={1 + SCHEDULE_SETTINGS_SECTIONS.length} />
         ) : tab === "runs" ? (
           <ListTabBlocks />
         ) : (

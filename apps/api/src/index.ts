@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { getEnv } from "@appstrate/env";
 import { recordProcessAnomaly } from "@appstrate/core/telemetry";
 import { logger } from "./lib/logger.ts";
+import { formatErrorChain } from "@appstrate/core/errors";
 import {
   bootCritical,
   bootServing,
@@ -482,10 +483,15 @@ void bootServing()
   })
   .catch(logBootFailureAndExit);
 
-/** Any boot failure, in either phase: one structured line, then exit 1. */
+/**
+ * Any boot failure, in either phase: one structured line, then exit 1. The cause chain is in
+ * `error` because `.stack` never walks it, and a refused migration arrives as drizzle's
+ * `Failed query` wrapper whose `cause` holds the Postgres message.
+ */
 function logBootFailureAndExit(err: unknown): never {
   logger.error("Boot failed — exiting", {
-    error: err instanceof Error ? (err.stack ?? err.message) : String(err),
+    error: formatErrorChain(err),
+    ...(err instanceof Error && err.stack ? { stack: err.stack } : {}),
   });
   process.exit(1);
 }

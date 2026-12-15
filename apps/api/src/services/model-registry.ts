@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../lib/logger.ts";
-import { loadSystemRegistry, systemIdSchema } from "../lib/system-registry.ts";
+import { isUuid } from "../lib/db-helpers.ts";
 import { modelCostSchema, modelInputModalitySchema } from "@appstrate/core/module";
 import { checkAliasInvariants } from "@appstrate/core/model-swap";
 import type { ModelMetadata } from "@appstrate/shared-types";
@@ -72,6 +72,17 @@ let systemModels: Map<string, ModelDefinition> | null = null;
 
 // --- Parsing ---
 
+/**
+ * A system entry's id. System ids resolve before the organization's own rows,
+ * whose ids are UUIDs, so a UUID-shaped system id would shadow one.
+ */
+const systemIdSchema = z
+  .string()
+  .refine(
+    (id) => !isUuid(id),
+    "id must not be UUID-shaped: an organization's own ids are UUIDs, and a system id would shadow one",
+  );
+
 const rawModelSchema = z.object({
   id: systemIdSchema.optional(),
   modelId: z.string().min(1),
@@ -123,8 +134,6 @@ const rawModelProviderCredentialSchema = z.object({
   models: z.array(rawModelSchema).optional(),
 });
 
-type RawModelProviderCredential = z.infer<typeof rawModelProviderCredentialSchema>;
-
 /**
  * Initialize system model provider keys and models from the SYSTEM_PROVIDER_KEYS env var.
  * Call once at boot AFTER `registerModelProviders()` — the env entries
@@ -151,158 +160,160 @@ type RawModelProviderCredential = z.infer<typeof rawModelProviderCredentialSchem
  * `anthropic-compatible`), add `"baseUrlOverride": "https://my-endpoint/v1"`.
  */
 export function initSystemModelProviderKeys(rawOverride?: unknown[]): void {
+  const keyMap = new Map<string, SystemModelProviderCredentialDefinition>();
   const mdlMap = new Map<string, ModelDefinition>();
 
-  // The provider-key map uses the shared registry skeleton (parse → validate →
-  // dedupe → log). The nested models are built as a side effect of mapping each
-  // key (they inherit the key's resolved apiShape/baseUrl/apiKey), so they live
-  // inside `toDefinition` rather than a second pass.
-  systemModelProviderCredentials = loadSystemRegistry<
-    RawModelProviderCredential,
-    SystemModelProviderCredentialDefinition
-  >({
-    name: "model-registry",
-    envVar: "SYSTEM_PROVIDER_KEYS",
-    // Production reads the parsed env; tests inject a raw array directly (the
-    // env is cached at first access, so an override seam is cleaner than
-    // mutating process.env after boot) — mirrors initSystemIntegrations.
-    entries: rawOverride ?? (getEnv().SYSTEM_PROVIDER_KEYS as unknown[]),
-    schema: rawModelProviderCredentialSchema,
-    // toDefinition populates mdlMap (the nested models) as a side effect, so a
-    // duplicate id must be rejected BEFORE it runs — else the losing entry's
-    // models still leak into systemModels while its credential is dropped.
-    idOf: (raw) => raw.id,
-    redact: (entry) => {
+  // Production reads the parsed env; tests inject a raw array directly (the env
+  // is cached at first access, so an override seam is cleaner than mutating
+  // process.env after boot) — mirrors initSystemIntegrations. An invalid entry
+  // is skipped with a logged error and never blocks the rest.
+  for (const entry of rawOverride ?? (getEnv().SYSTEM_PROVIDER_KEYS as unknown[])) {
+    const parsed = rawModelProviderCredentialSchema.safeParse(entry);
+    if (!parsed.success) {
       const e = entry as Record<string, unknown>;
-      return { ...e, apiKey: e.apiKey ? "***" : undefined };
-    },
-    toDefinition: (validCredential) => {
-      const provider = getModelProvider(validCredential.providerId);
-      if (!provider) {
-        logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping entry — unknown providerId", {
+      logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping invalid entry", {
+        error: parsed.error.issues[0]?.message,
+        entry: { ...e, apiKey: e.apiKey ? "***" : undefined },
+      });
+      continue;
+    }
+    const validCredential = parsed.data;
+    // A duplicate is rejected before its models are registered: the losing
+    // entry's models must not reach systemModels while its credential is dropped.
+    if (keyMap.has(validCredential.id)) {
+      logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping duplicate id", {
+        id: validCredential.id,
+      });
+      continue;
+    }
+
+    const provider = getModelProvider(validCredential.providerId);
+    if (!provider) {
+      logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping entry — unknown providerId", {
+        modelProviderCredentialId: validCredential.id,
+        providerId: validCredential.providerId,
+      });
+      continue;
+    }
+
+    // ENFORCED INVARIANT: SYSTEM_PROVIDER_KEYS entries are static API keys.
+    // A system key is shared by every organization on the instance, while a
+    // subscription token is per-user/org and never pooled across tenants
+    // (docs/architecture/SUBSCRIPTION_COMPLIANCE.md). It also has no stored
+    // credential row, which the sidecar's OAuth delivery refreshes the token
+    // from. Declared-but-invalid = boot crash (throw, not skip):
+    // silently dropping the entry would leave the operator believing the
+    // model exists while runs mysteriously fall through the cascade.
+    if (provider.authMode === "oauth2") {
+      throw new Error(
+        `[model-registry] SYSTEM_PROVIDER_KEYS entry "${validCredential.id}" binds providerId ` +
+          `"${validCredential.providerId}", which declares authMode "oauth2". OAuth ` +
+          `subscription tokens cannot be configured as static system API keys — a system key ` +
+          `is shared by every organization, a subscription is not. Store it as an org model provider credential ` +
+          `instead and remove this entry from SYSTEM_PROVIDER_KEYS.`,
+      );
+    }
+
+    if (validCredential.baseUrlOverride && !provider.baseUrlOverridable) {
+      logger.error(
+        "[model-registry] SYSTEM_PROVIDER_KEYS: skipping entry — baseUrlOverride supplied " +
+          "but provider does not allow it",
+        {
           modelProviderCredentialId: validCredential.id,
           providerId: validCredential.providerId,
-        });
-        return null;
-      }
+        },
+      );
+      continue;
+    }
 
-      // ENFORCED INVARIANT: SYSTEM_PROVIDER_KEYS entries are static API keys.
-      // A system key is shared by every organization on the instance, while a
-      // subscription token is per-user/org and never pooled across tenants
-      // (docs/architecture/SUBSCRIPTION_COMPLIANCE.md). It also has no stored
-      // credential row, which the sidecar's OAuth delivery refreshes the token
-      // from. Declared-but-invalid = boot crash (throw, not skip):
-      // silently dropping the entry would leave the operator believing the
-      // model exists while runs mysteriously fall through the cascade.
-      if (provider.authMode === "oauth2") {
-        throw new Error(
-          `[model-registry] SYSTEM_PROVIDER_KEYS entry "${validCredential.id}" binds providerId ` +
-            `"${validCredential.providerId}", which declares authMode "oauth2". OAuth ` +
-            `subscription tokens cannot be configured as static system API keys — a system key ` +
-            `is shared by every organization, a subscription is not. Store it as an org model provider credential ` +
-            `instead and remove this entry from SYSTEM_PROVIDER_KEYS.`,
-        );
-      }
+    const apiShape = provider.apiShape;
+    const baseUrl = validCredential.baseUrlOverride ?? provider.defaultBaseUrl;
 
-      if (validCredential.baseUrlOverride && !provider.baseUrlOverridable) {
-        logger.error(
-          "[model-registry] SYSTEM_PROVIDER_KEYS: skipping entry — baseUrlOverride supplied " +
-            "but provider does not allow it",
-          {
+    // Parse models under this model provider key.
+    if (Array.isArray(validCredential.models)) {
+      for (const m of validCredential.models) {
+        const mResult = rawModelSchema.safeParse(m);
+        if (!mResult.success) {
+          logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping invalid model", {
             modelProviderCredentialId: validCredential.id,
-            providerId: validCredential.providerId,
-          },
-        );
-        return null;
-      }
+            error: mResult.error.issues[0]?.message,
+            model: m,
+          });
+          continue;
+        }
+        const validM = mResult.data;
+        if (
+          restrictsToOffer(provider) &&
+          !lookupCatalogModel(provider, validM.modelId, "bundled")
+        ) {
+          throw new Error(
+            `[model-registry] SYSTEM_PROVIDER_KEYS entry "${validCredential.id}" declares model ` +
+              `${JSON.stringify(validM.modelId)}, which provider ` +
+              `${JSON.stringify(validCredential.providerId)} does not offer. Remove it or ` +
+              `pick an offered model id.`,
+          );
+        }
 
-      const apiShape = provider.apiShape;
-      const baseUrl = validCredential.baseUrlOverride ?? provider.defaultBaseUrl;
-
-      // Parse models under this model provider key (side effect → mdlMap).
-      if (Array.isArray(validCredential.models)) {
-        for (const m of validCredential.models) {
-          const mResult = rawModelSchema.safeParse(m);
-          if (!mResult.success) {
-            logger.error("[model-registry] SYSTEM_PROVIDER_KEYS: skipping invalid model", {
-              modelProviderCredentialId: validCredential.id,
-              error: mResult.error.issues[0]?.message,
-              model: m,
-            });
+        // Model-alias guards — same invariants the
+        // POST /api/models route enforces for DB models. A misconfigured
+        // alias would leak its backing rather than hide it, so skip it
+        // (loud) instead of registering a half-working alias.
+        if (validM.aliased === true) {
+          // SYSTEM_PROVIDER_KEYS entries are static API keys — ENFORCED by
+          // the authMode boot check above — so only `missing_label` is
+          // reachable here.
+          const violation = checkAliasInvariants({
+            label: validM.label,
+            authMode: "api_key",
+          });
+          if (violation === "missing_label") {
+            logger.error(
+              "[model-registry] SYSTEM_PROVIDER_KEYS: skipping aliased model without an explicit label (the derived label would name the backing)",
+              { modelProviderCredentialId: validCredential.id, model: m },
+            );
             continue;
           }
-          const validM = mResult.data;
-          if (
-            restrictsToOffer(provider) &&
-            !lookupCatalogModel(provider, validM.modelId, "bundled")
-          ) {
-            throw new Error(
-              `[model-registry] SYSTEM_PROVIDER_KEYS entry "${validCredential.id}" declares model ` +
-                `${JSON.stringify(validM.modelId)}, which provider ` +
-                `${JSON.stringify(validCredential.providerId)} does not offer. Remove it or ` +
-                `pick an offered model id.`,
-            );
-          }
-
-          // Model-alias guards — same invariants the
-          // POST /api/models route enforces for DB models. A misconfigured
-          // alias would leak its backing rather than hide it, so skip it
-          // (loud) instead of registering a half-working alias.
-          if (validM.aliased === true) {
-            // SYSTEM_PROVIDER_KEYS entries are static API keys — ENFORCED by
-            // the authMode boot check above — so only `missing_label` is
-            // reachable here.
-            const violation = checkAliasInvariants({
-              label: validM.label,
-              authMode: "api_key",
-            });
-            if (violation === "missing_label") {
-              logger.error(
-                "[model-registry] SYSTEM_PROVIDER_KEYS: skipping aliased model without an explicit label (the derived label would name the backing)",
-                { modelProviderCredentialId: validCredential.id, model: m },
-              );
-              continue;
-            }
-          }
-
-          const modelId = validM.id ?? `${validCredential.id}:${validM.modelId}`;
-          mdlMap.set(modelId, {
-            id: modelId,
-            // Pass through env-supplied label; read path falls back to the
-            // catalog label.
-            ...(validM.label ? { label: validM.label } : {}),
-            providerId: validCredential.providerId,
-            apiShape,
-            baseUrl,
-            modelId: validM.modelId,
-            apiKey: validCredential.apiKey,
-            credentialId: validCredential.id,
-            input: validM.input ?? null,
-            contextWindow: validM.contextWindow ?? null,
-            maxTokens: validM.maxTokens ?? null,
-            reasoning: validM.reasoning ?? null,
-            cost: validM.cost ?? null,
-            isDefault: validM.isDefault,
-            enabled: validM.enabled,
-            aliased: validM.aliased === true,
-            ...(validM.iconUrl ? { iconUrl: validM.iconUrl } : {}),
-          });
         }
-      }
 
-      return {
-        id: validCredential.id,
-        // Pass through the env-supplied label as-is. The read path
-        // (`org-models.ts` resolved-model builders) falls back to
-        // `getModelProvider(providerId).displayName` when unset.
-        ...(validCredential.label ? { label: validCredential.label } : {}),
-        providerId: validCredential.providerId,
-        apiShape,
-        baseUrl,
-        apiKey: validCredential.apiKey,
-      };
-    },
-  });
+        const modelId = validM.id ?? `${validCredential.id}:${validM.modelId}`;
+        mdlMap.set(modelId, {
+          id: modelId,
+          // Pass through env-supplied label; read path falls back to the
+          // catalog label.
+          ...(validM.label ? { label: validM.label } : {}),
+          providerId: validCredential.providerId,
+          apiShape,
+          baseUrl,
+          modelId: validM.modelId,
+          apiKey: validCredential.apiKey,
+          credentialId: validCredential.id,
+          input: validM.input ?? null,
+          contextWindow: validM.contextWindow ?? null,
+          maxTokens: validM.maxTokens ?? null,
+          reasoning: validM.reasoning ?? null,
+          cost: validM.cost ?? null,
+          isDefault: validM.isDefault,
+          enabled: validM.enabled,
+          aliased: validM.aliased === true,
+          ...(validM.iconUrl ? { iconUrl: validM.iconUrl } : {}),
+        });
+      }
+    }
+
+    keyMap.set(validCredential.id, {
+      id: validCredential.id,
+      // Pass through the env-supplied label as-is. The read path
+      // (`org-models.ts` resolved-model builders) falls back to
+      // `getModelProvider(providerId).displayName` when unset.
+      ...(validCredential.label ? { label: validCredential.label } : {}),
+      providerId: validCredential.providerId,
+      apiShape,
+      baseUrl,
+      apiKey: validCredential.apiKey,
+    });
+  }
+  logger.info("[model-registry] loaded", { count: keyMap.size });
+  systemModelProviderCredentials = keyMap;
   systemModels = mdlMap;
 }
 
