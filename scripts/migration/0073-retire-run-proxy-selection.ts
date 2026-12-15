@@ -3,11 +3,12 @@
 
 /**
  * 0073 — retire the run proxy selection (#2666). After the release the only upstream route is the
- * instance's `PROXY_URL` (`http://` only): drizzle `0134` drops `org_proxies`,
+ * instance's `PROXY_URL` (`http://` only): drizzle `0135` drops `org_proxies`,
  * `organizations.default_proxy_id`, `org_package_settings.proxy_id`, `space_packages.proxy_id` and
- * `package_schedules.proxy_id_override`, and refuses to apply while any of `RETIRED` below is left.
- * Run with the release's image (or checkout), app stopped, `pg_dump` taken, BEFORE the migrations.
- * Why, upgrade order and rollback: scripts/migration/README.md, "0073".
+ * `package_schedules.proxy_id_override`, and refuses to apply while any of `GATED` below is left.
+ * Run with the release's image (or checkout), BEFORE the migrations: the dry run on the live
+ * release, `--apply` with the app stopped and a `pg_dump` taken. Why, upgrade order and rollback:
+ * scripts/migration/README.md, "0073".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0073-retire-run-proxy-selection.ts [--apply]
  *
@@ -15,25 +16,23 @@
  * proxies, its default pointer, every package's selection at the organization and space levels and
  * every schedule override (each `custom`, `system`, `none` or a stale reference), and the
  * `proxies:read|write|delete` grants of API keys and space roles; then the same strings in the other
- * permission-bearing columns (those drizzle `0046` lists, `oauth_clients.client_credentials_scopes`
- * and `space_roles.permissions`, as script `0054` scrubbed `mcp-servers:*`), and the count of
- * `proxy.created` / `proxy.updated` audit events whose recorded `url` carries credentials. Before
- * the database it reads the instance's `SYSTEM_PROXIES` and `PROXY_URL` from `process.env` (the env
- * schema no longer knows the first; `PROXY_URL` is judged by the release's own rule,
- * `parseUpstreamProxyUrl`) and prints the route every run takes after the upgrade. It never prints a
- * proxy URL, host or credential.
+ * permission-bearing columns, and the count of `proxy.created` / `proxy.updated` audit events whose
+ * `after` records a `url`. Before the database it reads the instance's `SYSTEM_PROXIES` and
+ * `PROXY_URL` from `process.env` (`PROXY_URL` judged by the release's own rule,
+ * `parseUpstreamProxyUrl`) and prints the route every run takes after the upgrade. It never prints
+ * a proxy URL, host or credential.
  *
  * `--apply`, one transaction: deletes every `org_proxies` row, sets each selection column and the
- * default pointer NULL, and removes the three permission strings from those columns, each `WHERE`
- * exactly the condition it removes, and strips the userinfo from the `url` those audit events
- * recorded (the rest of the URL and of the event stays); then verifies nothing of `RETIRED` is left,
- * or rolls back. It touches no run (`runs.proxy_label` is history, `0134` drops it) and writes no
- * `PROXY_URL`.
+ * default pointer NULL, removes the three permission strings from the permission-bearing columns
+ * and the `url` key from those audit events' `after`, each `WHERE` exactly the condition it
+ * removes; then verifies nothing of `RETIRED` is left, or rolls back. It touches no run
+ * (`runs.proxy_label` is history, `0135` drops it) and writes no `PROXY_URL`.
  *
- * Exit: 0 nothing to retire; 1 something remains (dry run: a row, a `SYSTEM_PROXIES` entry or an
- * unusable `PROXY_URL`; `--apply`: a row after the commit, or a failure); 2 usage, or neither
- * `DATABASE_URL` nor `PGLITE_DATA_DIR` set (`lib/database-target.ts`). `--apply` exits 0 exactly
- * when `0134`'s precondition passes; the environment stays the operator's to change.
+ * Exit: 0 nothing to retire; 1 something `--apply` would change is left (dry run), a
+ * `SYSTEM_PROXIES` key or an unusable `PROXY_URL` (dry run), or a failure; 2 usage, or neither
+ * `DATABASE_URL` nor `PGLITE_DATA_DIR` set (`lib/database-target.ts`). `--apply` exits 0 once
+ * nothing of `RETIRED` is left, `0135`'s precondition included; the environment stays the
+ * operator's to change.
  */
 
 import { parseArgs } from "node:util";
@@ -50,22 +49,19 @@ const PERMISSION_TOKEN = String.raw`'(^|\s)proxies:(read|write|delete)(\s|$)'`;
  * userinfo, up to the last `@` before the path; the retired proxy routes recorded `url` as given.
  * Replaced by `\1`, the userinfo goes and the result no longer matches.
  */
-const USERINFO = String.raw`'^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@'`;
-const AUDIT_URL = (field: "before" | "after") => `${field}->>'url'`;
-
 interface Retired {
   table: string;
   column: string;
   /**
    * `rows`: the table goes whole; `selection`: a proxy id; `array` / `delimited`: a permission
-   * column; `credentials`: the userinfo of the `url` a retired proxy route recorded in the audit log.
+   * column; `audit-url`: the `url`, credentials included, a proxy route recorded in `after`.
    */
-  kind: "rows" | "selection" | "array" | "delimited" | "credentials";
+  kind: "rows" | "selection" | "array" | "delimited" | "audit-url";
   /** The table carries an `updated_at` the write bumps. */
   touch: boolean;
 }
 
-/** Everything drizzle `0134` drops or refuses, in the order `--apply` retires it. */
+/** Everything `--apply` retires, in that order. */
 export const RETIRED: readonly Retired[] = [
   { table: "org_proxies", column: "id", kind: "rows", touch: false },
   { table: "organizations", column: "default_proxy_id", kind: "selection", touch: true },
@@ -81,10 +77,15 @@ export const RETIRED: readonly Retired[] = [
   { table: "space_roles", column: "permissions", kind: "array", touch: true },
   { table: "cli_refresh_tokens", column: "scope", kind: "delimited", touch: false },
   { table: "device_codes", column: "scope", kind: "delimited", touch: false },
-  { table: "audit_events", column: "url", kind: "credentials", touch: false },
+  { table: "audit_events", column: "after", kind: "audit-url", touch: false },
 ];
 
-/** The row-level condition of `r`: what `--apply` removes and `0134` refuses. */
+/** What drizzle `0135` drops: its precondition refuses while one is left. */
+export const GATED: readonly Retired[] = RETIRED.filter(
+  (r) => r.kind === "rows" || r.kind === "selection",
+);
+
+/** The row-level condition of `r`: what `--apply` removes. */
 function retiredWhere(r: Retired): string {
   switch (r.kind) {
     case "rows":
@@ -95,13 +96,12 @@ function retiredWhere(r: Retired): string {
       return `${r.column} && ARRAY[${PERMISSION_LIST}]::text[]`;
     case "delimited":
       return `${r.column} ~ ${PERMISSION_TOKEN}`;
-    case "credentials":
-      // `resource_type` first: `idx_audit_events_resource` bounds the scan to the proxy events.
-      return `resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND (${AUDIT_URL("before")} ~ ${USERINFO} OR ${AUDIT_URL("after")} ~ ${USERINFO})`;
+    case "audit-url":
+      return `resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND ${r.column} ? 'url'`;
   }
 }
 
-/** `0134`'s precondition for `r`: true while something is left. */
+/** True while something of `r` is left; for `GATED`, drizzle `0135`'s precondition verbatim. */
 export function retiredCondition(r: Retired): string {
   return r.kind === "rows"
     ? `EXISTS (SELECT 1 FROM ${r.table})`
@@ -125,13 +125,8 @@ function retireStatement(r: Retired): string {
           FROM regexp_split_to_table(${r.column}, '\\s+') WITH ORDINALITY AS x(tok, ord)
           WHERE tok <> '' AND tok NOT IN (${PERMISSION_LIST}))${touched}
         WHERE ${where} RETURNING 1`;
-    case "credentials": {
-      const strip = (field: "before" | "after") =>
-        `${field} = CASE WHEN ${AUDIT_URL(field)} ~ ${USERINFO}
-          THEN jsonb_set(${field}, '{url}', to_jsonb(regexp_replace(${AUDIT_URL(field)}, ${USERINFO}, '\\1')))
-          ELSE ${field} END`;
-      return `UPDATE ${r.table} SET ${strip("before")}, ${strip("after")} WHERE ${where} RETURNING 1`;
-    }
+    case "audit-url":
+      return `UPDATE ${r.table} SET ${r.column} = ${r.column} - 'url' WHERE ${where} RETURNING 1`;
   }
 }
 
@@ -162,7 +157,10 @@ export interface SystemProxy {
 export type SystemProxiesState =
   { state: "unset" | "unparseable" } | { state: "listed"; entries: SystemProxy[] };
 
-/** The raw `SYSTEM_PROXIES`, never its urls. A parse error is not printed: it may quote the value. */
+/**
+ * The raw `SYSTEM_PROXIES`, never its urls. Empty is unset, as the release's unread-key warning
+ * reads it; `[]` is a key still set. A parse error is not printed: it may quote the value.
+ */
 export function readSystemProxies(raw: string | undefined): SystemProxiesState {
   if (raw === undefined || raw === "") return { state: "unset" };
   let parsed: unknown;
@@ -230,9 +228,9 @@ function auditEnvironment(out: (line: string) => void): {
   if (system.state === "unparseable") {
     out("  SYSTEM_PROXIES: set but not a JSON array — its entries cannot be listed");
     remains.push("SYSTEM_PROXIES is set");
-  } else if (system.state === "listed" && system.entries.length > 0) {
+  } else if (system.state === "listed") {
     out(
-      `  SYSTEM_PROXIES: ${system.entries.length} entry(ies), retired: the release reads it no more, remove it from the environment`,
+      `  SYSTEM_PROXIES: ${system.entries.length} entry(ies), retired: the release does not read it, remove it from the environment`,
     );
     for (const [i, entry] of system.entries.entries()) {
       if (entry.id !== null) systemProxies.set(entry.id, entry.label);
@@ -273,27 +271,27 @@ async function runRetireRunProxySelection(options: {
     await tx.execute("SET LOCAL statement_timeout = '300s'");
     const read = async <T>(text: string) => toRows<T>(await tx.execute(sql.raw(text)));
 
-    const [schema] = await read<{ present: boolean }>(
-      "SELECT to_regclass('org_proxies') IS NOT NULL AS present",
+    const [schema] = await read<{ dropped: boolean }>(
+      "SELECT to_regclass('org_proxies') IS NULL AS dropped",
     );
-    if (!schema!.present) {
-      out(
-        "0073: nothing to do — the schema no longer has org_proxies: the proxy selection is dropped.",
-      );
-      return [];
-    }
+    const dropped = schema!.dropped;
+    // `0135` gates on `GATED` only: past it, the grants and audit urls are still this script's.
+    const scope = dropped ? RETIRED.filter((r) => !GATED.includes(r)) : RETIRED;
+    if (dropped) out("drizzle 0135 has dropped the proxy selection: grants and audit urls only");
+    const selection = async <T>(text: string) => (dropped ? [] : read<T>(text));
 
     const orgs = await read<{ id: string; slug: string; default_proxy_id: string | null }>(
-      "SELECT id::text AS id, slug, default_proxy_id FROM organizations ORDER BY slug, id",
+      `SELECT id::text AS id, slug, ${dropped ? "NULL::text" : "default_proxy_id"} AS default_proxy_id
+        FROM organizations ORDER BY slug, id`,
     );
-    const custom = await read<{ id: string; org_id: string; label: string; enabled: boolean }>(
+    const custom = await selection<{ id: string; org_id: string; label: string; enabled: boolean }>(
       "SELECT id::text AS id, org_id::text AS org_id, label, enabled FROM org_proxies ORDER BY org_id, label, id",
     );
-    const orgSelections = await read<{ org_id: string; package_id: string; proxy_id: string }>(
+    const orgSelections = await selection<{ org_id: string; package_id: string; proxy_id: string }>(
       `SELECT org_id::text AS org_id, package_id, proxy_id FROM org_package_settings
         WHERE proxy_id IS NOT NULL ORDER BY org_id, package_id`,
     );
-    const spaceSelections = await read<{
+    const spaceSelections = await selection<{
       org_id: string;
       space_id: string;
       space_name: string;
@@ -304,7 +302,7 @@ async function runRetireRunProxySelection(options: {
         FROM space_packages sp JOIN spaces s ON s.id = sp.space_id
         WHERE sp.proxy_id IS NOT NULL ORDER BY s.org_id, sp.space_id, sp.package_id`,
     );
-    const schedules = await read<{
+    const schedules = await selection<{
       org_id: string;
       id: string;
       name: string | null;
@@ -414,14 +412,12 @@ async function runRetireRunProxySelection(options: {
       );
       if (count!.n > 0) out(`${name(r)}: ${count!.n} row(s) hold ${RETIRED_PERMISSIONS.join("|")}`);
     }
-    for (const r of RETIRED.filter((r) => r.kind === "credentials")) {
+    for (const r of RETIRED.filter((r) => r.kind === "audit-url")) {
       const [count] = await read<{ n: number }>(
         `SELECT count(*)::int AS n FROM ${r.table} WHERE ${retiredWhere(r)}`,
       );
       if (count!.n > 0) {
-        out(
-          `${name(r)}: ${count!.n} proxy.created|proxy.updated event(s) record proxy credentials`,
-        );
+        out(`${name(r)}: ${count!.n} proxy.created|proxy.updated event(s) record a proxy url`);
       }
     }
     const enabledSchedules = schedules.filter((row) => row.enabled).length;
@@ -433,19 +429,15 @@ async function runRetireRunProxySelection(options: {
     );
 
     if (apply) {
-      for (const r of RETIRED) {
+      for (const r of scope) {
         const written = toRows(await tx.execute(sql.raw(retireStatement(r)))).length;
         const verb =
-          r.kind === "rows"
-            ? "deleted"
-            : r.kind === "credentials"
-              ? "credentials stripped"
-              : "cleared";
+          r.kind === "rows" ? "deleted" : r.kind === "audit-url" ? "url removed" : "cleared";
         if (written > 0) out(`  ${name(r)}: ${verb} in ${written} row(s)`);
       }
     }
     const remaining: string[] = [];
-    for (const r of RETIRED) {
+    for (const r of scope) {
       const [row] = await read<{ left: boolean }>(`SELECT ${retiredCondition(r)} AS left`);
       if (row!.left) remaining.push(name(r));
     }
@@ -467,6 +459,8 @@ async function runRetireRunProxySelection(options: {
       ...env.remains,
       ...(left.length > 0 ? [`in the database: ${left.join(", ")}`] : []),
     ];
+    const gated = left.filter((n) => GATED.some((r) => name(r) === n));
+    if (gated.length > 0) out(`drizzle 0135 refuses while left: ${gated.join(", ")}`);
     out(remains.length > 0 ? `left to retire: ${remains.join("; ")}` : "nothing to retire");
     out(
       "0073: DRY RUN — nothing written. Re-run with --apply to retire the rows above (pg_dump first: their values are lost).",

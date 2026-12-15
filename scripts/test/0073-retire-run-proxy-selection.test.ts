@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0073` on a database at drizzle `0133`, the last schema holding the proxy selection, as
- * an operator runs it before the migration that drops it: the dry run lists every selection and
- * grant without a URL or a credential and writes nothing; `--apply` clears exactly those, strips the
- * credentials the retired proxy routes recorded in the audit log, leaves every other setting,
- * input, schedule, scope and audit event as it was, and leaves `0134`'s precondition
- * (`retiredCondition`) false; a second `--apply` matches nothing. Drizzle `0134` refuses, applying
- * nothing, until it has run, then drops the selection and keeps the rest.
+ * Script `0073` on a database at drizzle `0134`, the last schema holding the proxy selection, as
+ * an operator runs it before the migration that drops it: the dry run lists every selection, grant
+ * and audit url without a URL or a credential and writes nothing; `--apply` clears exactly those,
+ * leaves every other setting, input, schedule, scope and audit event as it was, and leaves nothing
+ * of `RETIRED`; a second `--apply` matches nothing. Drizzle `0135` refuses, applying nothing, while
+ * one of `GATED` is left, then drops the selection and keeps the rest; past it the script still
+ * retires the grants and audit urls.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SQL } from "bun";
+import { PGlite } from "@electric-sql/pglite";
 import { CORE_MIGRATIONS_FOLDER } from "@appstrate/db/core-migrations";
+import { journalPGlite } from "../../apps/api/test/helpers/journal.ts";
 import { describeRequiresPostgres } from "../../apps/api/test/helpers/tier.ts";
 import {
-  floorDataDir,
-  inspectDataDir,
-  migrateEmbeddedToHead,
-  migratePostgres,
-  rows,
-  useTempDirs,
-} from "./helpers/floor-database.ts";
-import {
+  GATED,
   readProxyUrl,
   readSystemProxies,
   RETIRED,
@@ -31,22 +29,19 @@ import {
 } from "../migration/0073-retire-run-proxy-selection.ts";
 
 const SCRIPT = new URL("../migration/0073-retire-run-proxy-selection.ts", import.meta.url).pathname;
-const THROUGH = "0133_integration_connection_reconnected_at";
-const DROP = "0134_drop_run_proxy_selection";
-/** `0134`'s refusal for `FIXTURE`, counts in `RETIRED` order. */
+const FLOOR = "0134_drop_oauth_client_space_id";
+const DROP = "0135_drop_run_proxy_selection";
+const BREAKPOINT = "--> statement-breakpoint";
+const migrationSql = async (tag: string) =>
+  (await Bun.file(`${CORE_MIGRATIONS_FOLDER}/${tag}.sql`).text()).replaceAll(BREAKPOINT, "");
+const DROP_SQL = await migrationSql(DROP);
+/** `0135`'s refusal for `FIXTURE`, counts in `GATED` order. */
 const REFUSAL =
   "the run proxy selection is still stored (org_proxies: 3, organizations.default_proxy_id: 2, " +
-  "org_package_settings.proxy_id: 1, space_packages.proxy_id: 4, package_schedules.proxy_id_override: 2, " +
-  "api_keys.scopes: 1, oauth_clients.scopes: 1, space_roles.permissions: 1, cli_refresh_tokens.scope: 1, " +
-  "audit_events.url: 2): " +
+  "org_package_settings.proxy_id: 1, space_packages.proxy_id: 4, package_schedules.proxy_id_override: 2): " +
   "run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then --apply " +
   "(app stopped, pg_dump taken), then migrate again";
-/** A migrator's refusal: drizzle's names the failed query and keeps the database's error as `cause`. */
-const refusal = (error: unknown) => {
-  const { message, cause } = error as Error & { cause?: Error };
-  return `${message}\n${cause?.message ?? ""}`;
-};
-/** What `0134` drops, as `information_schema` lists it. */
+/** What `0135` drops, as `information_schema` lists it. */
 const DROPPED_COLUMNS = `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
   WHERE table_schema = 'public' AND (table_name = 'org_proxies'
     OR (table_name, column_name) IN (('organizations', 'default_proxy_id'),
@@ -92,35 +87,30 @@ const ENV = {
 };
 const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
 const json = (value: unknown) => `'${JSON.stringify(value)}'`;
-/** What the retired proxy routes recorded, credentials in clear; the rest of the log is no proxy's. */
-const AUDIT: [id: string, action: string, before: unknown, after: unknown][] = [
+/** What the proxy routes recorded, a `url` in `after`; the rest of the log is no proxy's. */
+const AUDIT: [id: string, action: string, after: unknown][] = [
   [
     "aud_created",
     "proxy.created",
-    null,
     { label: "Paris", url: "http://custuser:custpass@cust.example:1" },
   ],
   [
     "aud_updated",
     "proxy.updated",
-    // Backslashes read as slashes: the WHATWG parser takes `custuser:custpass` as credentials.
-    { url: "HTTP:\\\\custuser:custpass@cust.example:2" },
-    { url: "socks5://custuser@cust.example:2/", enabled: true },
+    { url: "http://custuser:custpass@cust.example:2", enabled: true },
   ],
-  ["aud_toggled", "proxy.updated", null, { enabled: false }],
-  ["aud_plain", "proxy.created", null, { label: "Plain", url: "http://cust.example:3/a@b" }],
-  ["aud_deleted", "proxy.deleted", null, null],
-  ["aud_model", "model.created", null, { url: "http://custuser:custpass@cust.example:4" }],
+  ["aud_toggled", "proxy.updated", { enabled: false }],
+  ["aud_plain", "proxy.created", { label: "Plain", url: "http://cust.example:3" }],
+  ["aud_deleted", "proxy.deleted", null],
+  ["aud_model", "model.created", { url: "http://custuser:custpass@cust.example:4" }],
 ];
-/** `AUDIT` once `--apply` has stripped the credentials: only those `url` values differ. */
-const AUDIT_STRIPPED: Record<string, { before: unknown; after: unknown }> = {
-  aud_created: { before: null, after: { label: "Paris", url: "http://cust.example:1" } },
-  aud_updated: {
-    before: { url: "HTTP:\\\\cust.example:2" },
-    after: { url: "socks5://cust.example:2/", enabled: true },
-  },
+/** `AUDIT` once `--apply` has removed the `url`s: only those events differ. */
+const AUDIT_RETIRED: Record<string, unknown> = {
+  aud_created: { label: "Paris" },
+  aud_updated: { enabled: true },
+  aud_plain: { label: "Plain" },
 };
-/** Run history: `0134` drops its `proxy_label`, nothing else. */
+/** Run history: `0135` drops its `proxy_label`, nothing else. */
 const RUNS = `
   INSERT INTO runs (id, package_id, user_id, space_id, org_id, status, started_at, version_label,
       model_label, proxy_label) VALUES
@@ -166,18 +156,29 @@ const FIXTURE = `
     ('key_0073_plain', '${ORG_B}', '${B_HOME}', 'Plain', 'h2', 'apst_2', '{agents:read}');
   INSERT INTO space_roles (id, org_id, key, name, permissions) VALUES
     ('srl_0073', '${ORG_A}', 'ops', 'Ops', '{agents:read,proxies:write}');
-  INSERT INTO oauth_clients (id, client_id, redirect_uris, scopes) VALUES
-    ('occ_0073', 'cli-0073', '{http://127.0.0.1/cb}', '{openid,proxies:delete}');
+  INSERT INTO oauth_clients (id, client_id, redirect_uris, scopes, client_credentials_scopes) VALUES
+    ('occ_0073', 'cli-0073', '{http://127.0.0.1/cb}', '{openid,proxies:delete}', '{agents:read,proxies:read}');
+  INSERT INTO oauth_consents (id, client_id, user_id, scopes) VALUES
+    ('ocs_0073', 'cli-0073', '${USER}', '{openid,proxies:write}');
+  INSERT INTO oauth_refresh_tokens (id, token, client_id, user_id, scopes) VALUES
+    ('ort_0073', 'rt', 'cli-0073', '${USER}', '{openid,proxies:read,proxies:write}');
+  INSERT INTO oauth_access_tokens (id, client_id, scopes) VALUES ('oat_0073', 'cli-0073', '{proxies:delete}');
   INSERT INTO cli_refresh_tokens (id, token_hash, user_id, client_id, family_id, scope, expires_at) VALUES
     ('crt_0073', 'th', '${USER}', 'cli-0073', 'fam', 'openid  proxies:read agents:read', now() + interval '1 day');
-  INSERT INTO audit_events (org_id, actor_type, actor_id, action, resource_type, resource_id, before, after) VALUES
+  INSERT INTO device_codes (id, device_code, user_code, expires_at, status, client_id, scope) VALUES
+    ('dvc_0073', 'dc', 'UC-0073', now() + interval '1 day', 'pending', 'cli-0073', 'proxies:write openid');
+  INSERT INTO audit_events (org_id, actor_type, actor_id, action, resource_type, resource_id, after) VALUES
     ${AUDIT.map(
-      ([id, action, before, after]) =>
+      ([id, action, after]) =>
         `('${ORG_A}', 'user', '${USER}', '${action}', '${action.split(".")[0]}', '${id}', ${
-          before === null ? "NULL" : json(before)
-        }, ${after === null ? "NULL" : json(after)})`,
+          after === null ? "NULL" : json(after)
+        })`,
     ).join(",\n    ")};
 `;
+/** `FIXTURE` with nothing of `GATED` left: only the grants and the audit urls remain. */
+const UNGATED = GATED.map((r) =>
+  r.kind === "rows" ? `DELETE FROM ${r.table};` : `UPDATE ${r.table} SET ${r.column} = NULL;`,
+).join("\n");
 
 const SNAPSHOT = {
   organizations: "SELECT id::text, slug, default_proxy_id FROM organizations ORDER BY id",
@@ -191,13 +192,17 @@ const SNAPSHOT = {
     FROM package_schedules ORDER BY id`,
   api_keys: "SELECT id, scopes FROM api_keys ORDER BY id",
   space_roles: "SELECT id, permissions FROM space_roles ORDER BY id",
-  oauth_clients: "SELECT id, scopes FROM oauth_clients ORDER BY id",
+  oauth_clients: "SELECT id, scopes, client_credentials_scopes FROM oauth_clients ORDER BY id",
+  oauth_consents: "SELECT id, scopes FROM oauth_consents ORDER BY id",
+  oauth_refresh_tokens: "SELECT id, scopes FROM oauth_refresh_tokens ORDER BY id",
+  oauth_access_tokens: "SELECT id, scopes FROM oauth_access_tokens ORDER BY id",
   cli_refresh_tokens: "SELECT id, scope FROM cli_refresh_tokens ORDER BY id",
+  device_codes: "SELECT id, scope FROM device_codes ORDER BY id",
   audit_events: `SELECT resource_id, action, resource_type, before, after FROM audit_events
     WHERE resource_id LIKE 'aud\\_%' ORDER BY resource_id`,
 };
 type Snapshot = Record<keyof typeof SNAPSHOT, Record<string, unknown>[]>;
-/** `SNAPSHOT` on the schema `0134` leaves: every query but the dropped table and columns. */
+/** `SNAPSHOT` on the schema `0135` leaves: every query but the dropped table and columns. */
 const KEPT = Object.fromEntries(
   Object.entries(SNAPSHOT)
     .filter(([key]) => key !== "org_proxies")
@@ -239,16 +244,60 @@ function retired(before: Snapshot): Snapshot {
       { id: "key_0073_proxy", scopes: ["agents:read", "runs:read"] },
     ],
     space_roles: [{ id: "srl_0073", permissions: ["agents:read"] }],
-    oauth_clients: [{ id: "occ_0073", scopes: ["openid"] }],
+    oauth_clients: [
+      { id: "occ_0073", scopes: ["openid"], client_credentials_scopes: ["agents:read"] },
+    ],
+    oauth_consents: [{ id: "ocs_0073", scopes: ["openid"] }],
+    oauth_refresh_tokens: [{ id: "ort_0073", scopes: ["openid"] }],
+    oauth_access_tokens: [{ id: "oat_0073", scopes: [] }],
     cli_refresh_tokens: [{ id: "crt_0073", scope: "openid agents:read" }],
-    audit_events: before.audit_events.map((row) => ({
-      ...row,
-      ...AUDIT_STRIPPED[row.resource_id as string],
-    })),
+    device_codes: [{ id: "dvc_0073", scope: "openid" }],
+    audit_events: before.audit_events.map((row) => {
+      const id = row.resource_id as string;
+      return id in AUDIT_RETIRED ? { ...row, after: AUDIT_RETIRED[id] } : row;
+    }),
   };
 }
 
-const tempDir = useTempDirs();
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+const rows = async <R>(pg: PGlite, query: string) => (await pg.query<R>(query)).rows;
+async function inspectDataDir<T>(dataDir: string, read: (pg: PGlite) => Promise<T>): Promise<T> {
+  const pg = new PGlite(dataDir);
+  try {
+    return await read(pg);
+  } finally {
+    await pg.close();
+  }
+}
+
+/** An embedded data directory at `FLOOR` holding `fixture`, closed, for the script to open. */
+async function floorDataDir(fixture: string): Promise<string> {
+  const pg = await journalPGlite({ through: FLOOR });
+  let dump: Blob;
+  try {
+    await pg.exec(fixture);
+    dump = await pg.dumpDataDir("none");
+  } finally {
+    await pg.close();
+  }
+  const dir = tempDir("pglite-0073-");
+  const disk = new PGlite(dir, { loadDataDir: dump });
+  await disk.waitReady;
+  await disk.close();
+  return dir;
+}
+/** Drizzle `0135` on the embedded `dataDir`, one transaction, as the boot applies a file. */
+const migrateToDrop = (dataDir: string) =>
+  inspectDataDir(dataDir, (pg) => pg.transaction((tx) => tx.exec(DROP_SQL)));
 
 function run(
   database: { PGLITE_DATA_DIR: string } | { DATABASE_URL: string } | Record<string, never>,
@@ -277,39 +326,25 @@ const snapshot = (dataDir: string) =>
     for (const [key, query] of Object.entries(SNAPSHOT)) out[key] = await rows(pg, query);
     return out as Snapshot;
   });
-/** The names of `RETIRED` whose `0134` precondition is true. */
-const preconditions = (dataDir: string) =>
+/** The names of `entries` with something left. */
+const leftOf = (dataDir: string, entries: typeof RETIRED) =>
   inspectDataDir(dataDir, async (pg) => {
     const left: string[] = [];
-    for (const r of RETIRED) {
+    for (const r of entries) {
       const [row] = await rows<{ left: boolean }>(pg, `SELECT ${retiredCondition(r)} AS left`);
       if (row!.left) left.push(`${r.table}.${r.column}`);
     }
     return left;
   });
-const LEFT_BEFORE = [
-  "org_proxies.id",
-  "organizations.default_proxy_id",
-  "org_package_settings.proxy_id",
-  "space_packages.proxy_id",
-  "package_schedules.proxy_id_override",
-  "api_keys.scopes",
-  "oauth_clients.scopes",
-  "space_roles.permissions",
-  "cli_refresh_tokens.scope",
-  "audit_events.url",
-];
+const ALL_NAMES = RETIRED.map((r) => `${r.table}.${r.column}`);
+const UNGATED_ENTRIES = RETIRED.filter((r) => !GATED.includes(r));
 
 describe("0073 — retire the run proxy selection", () => {
-  it("the dry run lists every selection without a URL or credential and writes nothing; --apply clears exactly those; a second --apply matches nothing", async () => {
-    const dataDir = await floorDataDir({
-      through: THROUGH,
-      fixture: FIXTURE,
-      dir: tempDir("pglite-0073-"),
-    });
+  it("the dry run lists every selection, grant and audit url without a URL or credential and writes nothing; --apply clears exactly those; a second --apply matches nothing", async () => {
+    const dataDir = await floorDataDir(FIXTURE);
     const db = { PGLITE_DATA_DIR: dataDir };
     const before = await snapshot(dataDir);
-    expect(await preconditions(dataDir)).toEqual(LEFT_BEFORE);
+    expect(await leftOf(dataDir, RETIRED)).toEqual(ALL_NAMES);
 
     const dry = run(db, [], ENV, 1);
     const text = dry.join("\n");
@@ -336,10 +371,18 @@ describe("0073 — retire the run proxy selection", () => {
       '  custom proxies: 1 (1 enabled, 0 disabled): "Berlin"',
       "  default: dangling reference gone-proxy",
       `  space ${B_HOME} "Home": ${B_AGENT} → stale reference gone-proxy`,
-      "oauth_clients.scopes: 1 row(s) hold proxies:read|proxies:write|proxies:delete",
-      "cli_refresh_tokens.scope: 1 row(s) hold proxies:read|proxies:write|proxies:delete",
-      "audit_events.url: 2 proxy.created|proxy.updated event(s) record proxy credentials",
+      ...[
+        "oauth_clients.scopes",
+        "oauth_clients.client_credentials_scopes",
+        "oauth_consents.scopes",
+        "oauth_refresh_tokens.scopes",
+        "oauth_access_tokens.scopes",
+        "cli_refresh_tokens.scope",
+        "device_codes.scope",
+      ].map((column) => `${column}: 1 row(s) hold proxies:read|proxies:write|proxies:delete`),
+      "audit_events.after: 3 proxy.created|proxy.updated event(s) record a proxy url",
       "custom proxies: 3, default pointers: 2, organization-level selections: 1, space-level selections: 4, schedule overrides: 2 (1 enabled), api keys: 1, space roles: 1",
+      "drizzle 0135 refuses while left: org_proxies.id, organizations.default_proxy_id, org_package_settings.proxy_id, space_packages.proxy_id, package_schedules.proxy_id_override",
     ]) {
       expect(dry).toContain(line);
     }
@@ -348,53 +391,57 @@ describe("0073 — retire the run proxy selection", () => {
 
     const applied = run(db, ["--apply"], ENV, 0);
     for (const secret of SECRETS) expect(applied.join("\n")).not.toContain(secret);
-    for (const line of [
+    expect(applied.filter((l) => / in \d+ row\(s\)$/.test(l))).toEqual([
       "  org_proxies.id: deleted in 3 row(s)",
       "  organizations.default_proxy_id: cleared in 2 row(s)",
       "  org_package_settings.proxy_id: cleared in 1 row(s)",
       "  space_packages.proxy_id: cleared in 4 row(s)",
       "  package_schedules.proxy_id_override: cleared in 2 row(s)",
       "  api_keys.scopes: cleared in 1 row(s)",
+      "  oauth_clients.scopes: cleared in 1 row(s)",
+      "  oauth_clients.client_credentials_scopes: cleared in 1 row(s)",
+      "  oauth_consents.scopes: cleared in 1 row(s)",
+      "  oauth_refresh_tokens.scopes: cleared in 1 row(s)",
+      "  oauth_access_tokens.scopes: cleared in 1 row(s)",
       "  space_roles.permissions: cleared in 1 row(s)",
-      "  audit_events.url: credentials stripped in 2 row(s)",
+      "  cli_refresh_tokens.scope: cleared in 1 row(s)",
+      "  device_codes.scope: cleared in 1 row(s)",
+      "  audit_events.after: url removed in 3 row(s)",
+    ]);
+    expect(applied).toContain(
       "left in the environment, the operator's to change: SYSTEM_PROXIES is set",
-    ]) {
-      expect(applied).toContain(line);
-    }
+    );
     expect(applied.at(-1)).toBe("0073: APPLIED — committed.");
     expect(await snapshot(dataDir)).toEqual(retired(before));
-    expect(await preconditions(dataDir)).toEqual([]);
+    expect(await leftOf(dataDir, RETIRED)).toEqual([]);
 
     const again = run(db, ["--apply"], ENV, 0);
     expect(again.filter((l) => / in \d+ row\(s\)$/.test(l))).toEqual([]);
     expect(await snapshot(dataDir)).toEqual(retired(before));
 
-    // SYSTEM_PROXIES is still the operator's to remove; once it is, nothing is left.
+    // SYSTEM_PROXIES is still the operator's to remove, even as an empty list; once unset or
+    // empty, nothing is left.
     expect(run(db, [], ENV, 1).at(-2)).toBe("left to retire: SYSTEM_PROXIES is set");
+    const emptyList = run(db, [], { SYSTEM_PROXIES: "[]" }, 1);
+    expect(emptyList).toContain(
+      "  SYSTEM_PROXIES: 0 entry(ies), retired: the release does not read it, remove it from the environment",
+    );
+    expect(emptyList.at(-2)).toBe("left to retire: SYSTEM_PROXIES is set");
+    expect(run(db, [], { SYSTEM_PROXIES: "" }, 0).at(-2)).toBe("nothing to retire");
     expect(run(db, [], { PROXY_URL: ENV.PROXY_URL }, 0).at(-2)).toBe("nothing to retire");
   }, 60_000);
 
-  it("drizzle 0134 refuses, applying nothing, while the selection is stored; after --apply it drops it and keeps every other setting and the run history", async () => {
-    const dataDir = await floorDataDir({
-      through: THROUGH,
-      fixture: FIXTURE + RUNS,
-      dir: tempDir("pglite-0134-"),
-    });
+  it("drizzle 0135 refuses, applying nothing, while the selection is stored; after --apply it drops it and keeps every other setting and the run history", async () => {
+    const dataDir = await floorDataDir(FIXTURE + RUNS);
     const before = await snapshot(dataDir);
     const history = await inspectDataDir(dataDir, (pg) => rows(pg, RUN_HISTORY));
-    const lastApplied = `SELECT hash FROM "__drizzle_migrations" ORDER BY id DESC LIMIT 1`;
 
-    const refused = await migrateEmbeddedToHead(dataDir).catch((e: unknown) => e);
-    expect(refusal(refused)).toContain(REFUSAL);
-    expect(await inspectDataDir(dataDir, (pg) => rows(pg, lastApplied))).toEqual([
-      { hash: THROUGH },
-    ]);
+    await expect(migrateToDrop(dataDir)).rejects.toThrow(REFUSAL);
     expect(await snapshot(dataDir)).toEqual(before);
 
     run({ PGLITE_DATA_DIR: dataDir }, ["--apply"], { PROXY_URL: ENV.PROXY_URL }, 0);
-    await migrateEmbeddedToHead(dataDir);
+    await migrateToDrop(dataDir);
     await inspectDataDir(dataDir, async (pg) => {
-      expect(await rows(pg, lastApplied)).toEqual([{ hash: DROP }]);
       expect(await rows(pg, DROPPED_COLUMNS)).toEqual([]);
       const after: Record<string, unknown> = {};
       for (const [key, query] of Object.entries(KEPT)) after[key] = await rows(pg, query);
@@ -403,17 +450,47 @@ describe("0073 — retire the run proxy selection", () => {
     });
   }, 60_000);
 
+  it("drizzle 0135 applies with only grants and audit urls left; the script then retires them on the dropped schema", async () => {
+    const dataDir = await floorDataDir(FIXTURE + UNGATED);
+    const ungated = UNGATED_ENTRIES.map((r) => `${r.table}.${r.column}`);
+    expect(await leftOf(dataDir, RETIRED)).toEqual(ungated);
+    await migrateToDrop(dataDir);
+    expect(await inspectDataDir(dataDir, (pg) => rows(pg, DROPPED_COLUMNS))).toEqual([]);
+
+    const env = { PROXY_URL: ENV.PROXY_URL };
+    const dry = run({ PGLITE_DATA_DIR: dataDir }, [], env, 1);
+    expect(dry).toContain(
+      "drizzle 0135 has dropped the proxy selection: grants and audit urls only",
+    );
+    expect(dry).toContain('  api key key_0073_proxy "Ops": proxies:read');
+    expect(dry.at(-2)).toBe(`left to retire: in the database: ${ungated.join(", ")}`);
+
+    const applied = run({ PGLITE_DATA_DIR: dataDir }, ["--apply"], env, 0);
+    expect(applied).toContain("  audit_events.after: url removed in 3 row(s)");
+    expect(await leftOf(dataDir, UNGATED_ENTRIES)).toEqual([]);
+    expect(run({ PGLITE_DATA_DIR: dataDir }, [], env, 0).at(-2)).toBe("nothing to retire");
+  }, 60_000);
+
   it("refuses an unknown flag and a database it was not named", () => {
     expect(run({}, ["--bogus"], {}, 2)[0]).toContain("usage:");
     expect(run({}, [], {}, 2)[0]).toContain("neither DATABASE_URL nor PGLITE_DATA_DIR is set");
   });
 });
 
-describe("0073 — drizzle 0134's precondition", () => {
-  it("is RETIRED's conditions, verbatim and no other", async () => {
+describe("0073 — drizzle 0135's precondition", () => {
+  it("is GATED's conditions, verbatim and no other", async () => {
     const migration = await Bun.file(`${CORE_MIGRATIONS_FOLDER}/${DROP}.sql`).text();
-    for (const r of RETIRED) expect(migration).toContain(`CASE WHEN ${retiredCondition(r)}\n`);
-    expect(migration.match(/CASE WHEN EXISTS/g)).toHaveLength(RETIRED.length);
+    for (const r of GATED) expect(migration).toContain(`CASE WHEN ${retiredCondition(r)}\n`);
+    expect(migration.match(/CASE WHEN EXISTS/g)).toHaveLength(GATED.length);
+  });
+
+  it("follows the floor in the journal", async () => {
+    const { entries } = (await Bun.file(`${CORE_MIGRATIONS_FOLDER}/meta/_journal.json`).json()) as {
+      entries: { tag: string }[];
+    };
+    const floor = entries.findIndex((e) => e.tag === FLOOR);
+    expect(floor).toBeGreaterThanOrEqual(0);
+    expect(entries[floor + 1]?.tag).toBe(DROP);
   });
 });
 
@@ -452,6 +529,8 @@ describe("0073 — the instance environment, never echoed", () => {
 
   it("lists SYSTEM_PROXIES entries without their urls", () => {
     expect(readSystemProxies(undefined)).toEqual({ state: "unset" });
+    expect(readSystemProxies("")).toEqual({ state: "unset" });
+    expect(readSystemProxies("[]")).toEqual({ state: "listed", entries: [] });
     expect(readSystemProxies("[")).toEqual({ state: "unparseable" });
     expect(readSystemProxies('{"id": "x"}')).toEqual({ state: "unparseable" });
     expect(readSystemProxies(ENV.SYSTEM_PROXIES)).toEqual({
@@ -464,8 +543,21 @@ describe("0073 — the instance environment, never echoed", () => {
   });
 });
 
+/** Replays the core journal through `through` on `pg`, one transaction per file. */
+async function replayPostgres(pg: SQL, through: string): Promise<void> {
+  const { entries } = (await Bun.file(`${CORE_MIGRATIONS_FOLDER}/meta/_journal.json`).json()) as {
+    entries: { tag: string }[];
+  };
+  const end = entries.findIndex((e) => e.tag === through);
+  if (end < 0) throw new Error(`journal has no entry tagged ${through}`);
+  for (const { tag } of entries.slice(0, end + 1)) {
+    const source = await migrationSql(tag);
+    await pg.begin((tx) => tx.unsafe(source));
+  }
+}
+
 describeRequiresPostgres("0073 — on PostgreSQL", () => {
-  it("drizzle 0134 refuses, applying nothing; the dry run writes nothing; --apply clears the selection and 0134 then applies", async () => {
+  it("drizzle 0135 refuses, applying nothing; the dry run writes nothing; --apply clears the selection and 0135 then applies", async () => {
     const name = `mig_0073_${crypto.randomUUID().replaceAll("-", "")}`;
     const admin = new SQL(process.env.DATABASE_URL!);
     await admin.unsafe(`CREATE DATABASE "${name}"`);
@@ -474,7 +566,7 @@ describeRequiresPostgres("0073 — on PostgreSQL", () => {
     const url = target.toString();
     const pg = new SQL(url);
     try {
-      await migratePostgres(url, THROUGH);
+      await replayPostgres(pg, FLOOR);
       await pg.unsafe(FIXTURE);
       const left = async () => {
         const names: string[] = [];
@@ -484,20 +576,16 @@ describeRequiresPostgres("0073 — on PostgreSQL", () => {
         }
         return names;
       };
-      const applied = () =>
-        pg.unsafe(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
-      const [atThrough] = await applied();
-      const refused = await migratePostgres(url, DROP).catch((e: unknown) => e);
-      expect(refusal(refused)).toContain(REFUSAL);
-      expect(await applied()).toEqual([atThrough]);
+      const present = await pg.unsafe(DROPPED_COLUMNS);
+      await expect(pg.begin((tx) => tx.unsafe(DROP_SQL))).rejects.toThrow(REFUSAL);
+      expect(await pg.unsafe(DROPPED_COLUMNS)).toEqual(present);
 
       const dry = run({ DATABASE_URL: url }, [], ENV, 1);
       for (const secret of SECRETS) expect(dry.join("\n")).not.toContain(secret);
-      expect(await left()).toEqual(LEFT_BEFORE);
+      expect(await left()).toEqual(ALL_NAMES);
       run({ DATABASE_URL: url }, ["--apply"], ENV, 0);
       expect(await left()).toEqual([]);
-      await migratePostgres(url, DROP);
-      expect(await applied()).toEqual([{ n: atThrough.n + 1 }]);
+      await pg.begin((tx) => tx.unsafe(DROP_SQL));
       expect(await pg.unsafe(DROPPED_COLUMNS)).toEqual([]);
       expect(
         await pg.unsafe("SELECT id, enabled, cron_expression FROM package_schedules ORDER BY id"),
