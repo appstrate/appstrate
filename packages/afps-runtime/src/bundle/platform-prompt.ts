@@ -129,6 +129,13 @@ export interface PlatformPromptOptions {
     readonly cpu: number;
     readonly semantics: "limits" | "sizing";
   };
+  /**
+   * The network ceiling the machine's code runs under. `integrations`: it reaches no Internet
+   * (HTTP, DNS and package registries refused by policy), only the run's integrations reach the
+   * outside, and the prompt says so instead of offering direct HTTP and `pip install`. Absent or
+   * `open`: outbound HTTP/HTTPS is available.
+   */
+  sandboxEgress?: "open" | "integrations";
 
   /**
    * Integrations available in this run, rendered as a catalog shaped like
@@ -615,9 +622,14 @@ function renderMachineBullets(
   machine: MachineWording,
   workspaceBullet: string,
 ): void {
+  const closed = opts.sandboxEgress === "integrations";
   sections.push(
-    "- **Network access**: Outbound HTTP/HTTPS is available. " +
-      "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
+    closed
+      ? "- **Network access**: This machine has no Internet access. HTTP requests, DNS lookups and " +
+          "package registries are refused by the platform's policy, not by an outage: do not retry them. " +
+          "Reach external data and services only through your integration tools."
+      : "- **Network access**: Outbound HTTP/HTTPS is available. " +
+          "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
   );
   // What the runtime image bakes. Stating the Python libraries stops agents
   // (and weaker models especially) from running speculative `pip install`
@@ -626,8 +638,10 @@ function renderMachineBullets(
     sections.push(
       "- **Python**: `python3` is available with common data libraries pre-installed " +
         "(`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`). Import them directly — no `pip install` needed. " +
-        "Nothing else is installed: for any other package, run `pip install` before the first import " +
-        "(it takes a few seconds; the environment is discarded when the run ends).",
+        (closed
+          ? "Nothing else is installed, and no other package can be installed: package registries are unreachable."
+          : "Nothing else is installed: for any other package, run `pip install` before the first import " +
+            "(it takes a few seconds; the environment is discarded when the run ends)."),
     );
     sections.push(
       "- **PDF tools**: `pdftotext`, `pdfinfo`, `pdftoppm` and `pdfimages` (poppler) are installed. " +

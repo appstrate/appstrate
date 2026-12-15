@@ -95,7 +95,7 @@ import {
   DEFAULT_DELIVERY_FILE_MODE,
   type AfpsManifestAuth,
 } from "./integration-manifest-helpers.ts";
-import { runnerGrants } from "./runner-grants.ts";
+import { runnerGrants, type SandboxEgress } from "./runner-grants.ts";
 
 interface ResolveIntegrationsInput {
   orgId: string;
@@ -125,6 +125,8 @@ interface ResolveIntegrationsInput {
    * dropped, since the byte route would refuse its fetch.
    */
   integrationVersions: ResolvedIntegrationVersionMap;
+  /** The operator's network ceiling a runner's requested network is granted under. */
+  sandboxEgress: SandboxEgress;
 }
 
 /**
@@ -281,6 +283,7 @@ export async function resolveIntegrationSpawns(
           entry.auth_key,
           input.manifestCache,
           input.integrationVersions[entry.id],
+          input.sandboxEgress,
         );
       } catch (err) {
         // Every failure (not active / not connected / unusable manifest) stays a
@@ -326,6 +329,7 @@ async function resolveOne(
   requiredAuthKey: string | undefined,
   manifestCache: IntegrationManifestCache | undefined,
   frozenVersion: ResolvedIntegrationVersionMap[string] | undefined,
+  sandboxEgress: SandboxEgress,
 ): Promise<ResolveOneResult> {
   // (a) Package exists + integration type. The manifest is read through the
   // per-run `manifestCache`, which `resolveRunIntegrationVersions` seeds at
@@ -547,8 +551,8 @@ async function resolveOne(
     specSourceKind === "local" ? resolveWorkspaceMount(integrationId, manifest) : {};
   // Literal `source.server.mcp_config.env`, merged under each connection's `delivery.env`.
   const serverEnv = specSourceKind === "local" ? getLocalServerEnv(manifest) : {};
-  // The run's size and the proxy network, granted to a system package only.
-  const grants = runnerGrants(integrationId, manifest);
+  // The run's size and a network, granted to a system package only.
+  const grants = runnerGrants(integrationId, manifest, sandboxEgress);
 
   // What every spec of this integration shares; `server` differs per connection with a templated URL.
   const specBase = (server: typeof serverSpec) => ({
@@ -561,7 +565,7 @@ async function resolveOne(
       ...(server ? { server: serverWire(server) } : {}),
     },
     ...workspaceMount,
-    ...(specSourceKind === "local" && grants.proxyNetwork ? { network: "proxy" as const } : {}),
+    ...(specSourceKind === "local" && grants.network ? { network: grants.network } : {}),
     ...(specSourceKind === "local" && grants.sized ? { sized: true as const } : {}),
   });
   const approvedByTool = approvedFingerprintsByTool(policy);

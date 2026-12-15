@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the spawn resolver hands the sandbox of an organization's local integration: never the
- * run's size nor the egress proxy network, whatever its stored manifest asks
- * (`_meta["dev.appstrate/runner"]`). Those go to a system package only (`runnerGrants`), and this
- * suite reads the resolver's output, the spec the sandbox is started with.
+ * What the spawn resolver hands the sandbox of a local integration: an organization's never gets
+ * the run's size nor a network, whatever its stored manifest asks (`_meta["dev.appstrate/runner"]`).
+ * Those go to a system package only (`runnerGrants`), whose requested proxy network becomes the
+ * closed one under `SANDBOX_EGRESS=integrations`. This suite reads the resolver's output, the spec
+ * the sandbox is started with.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { integrationConnections } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { declaresSizedRunner, requestsProxyNetwork } from "@appstrate/core/integration";
@@ -21,6 +22,7 @@ import {
   localIntegrationManifest,
   httpHeaderDelivery,
 } from "../../helpers/integration-manifests.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 
 const INTEG = "@grantorg/runner";
 const AGENT = "@grantorg/agent";
@@ -103,5 +105,49 @@ describe("resolveIntegrationSpawns — an organization's local runner", () => {
     expect(specs[0]!.sourceKind).toBe("local");
     expect(specs[0]).not.toHaveProperty("network");
     expect(specs[0]).not.toHaveProperty("sized");
+  });
+});
+
+describe("resolveIntegrationSpawns — the system sandbox's runner", () => {
+  const SANDBOX_ID = "@appstrate/sandbox";
+  let ctx: TestContext;
+  let restoreSystem: () => void;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "grantsys" });
+    restoreSystem = await installRuntimeBoundSystemPackages();
+  });
+
+  afterEach(() => restoreSystem());
+
+  const resolveUnder = (sandboxEgress: "open" | "integrations") =>
+    resolveIntegrationSpawns({
+      spaceId: ctx.defaultSpaceId,
+      actor: { type: "user", id: ctx.user.id },
+      agentManifest: {
+        schema_version: "0.2",
+        type: "agent",
+        name: AGENT,
+        version: "1.0.0",
+        display_name: "Agent",
+        dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
+        integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
+      },
+      resolvedConnections: {},
+      integrationVersions: { [SANDBOX_ID]: { version: null, source: "system" } },
+      sandboxEgress,
+    });
+
+  it("gets the proxy network it asks for under open egress", async () => {
+    const { specs, dropped } = await resolveUnder("open");
+    expect(dropped).toEqual([]);
+    expect(specs.map((spec) => [spec.network, spec.sized])).toEqual([["proxy", true]]);
+  });
+
+  it("gets the closed network instead under integrations-only egress, keeping its size", async () => {
+    const { specs, dropped } = await resolveUnder("integrations");
+    expect(dropped).toEqual([]);
+    expect(specs.map((spec) => [spec.network, spec.sized])).toEqual([["closed", true]]);
   });
 });

@@ -33,6 +33,39 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("run `pip install` before the first import");
   });
 
+  it("offers direct HTTP and `pip install` when the sandbox's network is open", () => {
+    for (const sandboxEgress of [undefined, "open"] as const) {
+      const out = renderPlatformPrompt({
+        template: "TEMPLATE",
+        context: ctx(),
+        runsInAgentImage: true,
+        ...(sandboxEgress ? { sandboxEgress } : {}),
+      });
+      expect(out).toContain("Outbound HTTP/HTTPS is available");
+      expect(out).toContain("run `pip install` before the first import");
+      expect(out).not.toContain("no Internet access");
+    }
+  });
+
+  it("states no Internet and no package installs when the sandbox reaches only integrations", () => {
+    for (const sandbox of [undefined, { readTool: "read", skills: [] as const }]) {
+      const out = renderPlatformPrompt({
+        template: "TEMPLATE",
+        context: ctx(),
+        runsInAgentImage: true,
+        sandboxEgress: "integrations",
+        ...(sandbox ? { sandbox } : {}),
+      });
+      expect(out).toContain("This machine has no Internet access");
+      expect(out).toContain("refused by the platform's policy, not by an outage");
+      expect(out).toContain("only through your integration tools");
+      expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
+      expect(out).toContain("no other package can be installed");
+      expect(out).not.toContain("Outbound HTTP/HTTPS is available");
+      expect(out).not.toContain("run `pip install` before the first import");
+    }
+  });
+
   it("advertises the baked shell tools in the pi runner image", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",

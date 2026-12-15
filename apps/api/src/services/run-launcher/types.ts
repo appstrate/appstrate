@@ -7,6 +7,7 @@ import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
+import type { SandboxEgress } from "../runner-grants.ts";
 
 export type { ToolMeta, TokenUsage };
 
@@ -96,4 +97,10 @@ export interface AppstrateRunPlan {
   integrations?: ReadonlyArray<import("@appstrate/core/sidecar-types").IntegrationSpawnSpec>;
   /** Declared integrations (or connections) the run starts without — named in the prompt. */
   droppedIntegrations?: ReadonlyArray<DroppedIntegration>;
+  /**
+   * The network ceiling the run's sandbox starts under (`SANDBOX_EGRESS` at launch): set exactly
+   * when one of `integrations` is local, i.e. the run has a sandbox. Recorded on the run, told in
+   * the prompt.
+   */
+  sandboxEgress?: SandboxEgress;
 }
