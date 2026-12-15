@@ -918,24 +918,12 @@ export function createDockerIntegrationRuntimeAdapter({
       // DNS — only external lookups are forwarded. MITM-delivery runners are
       // deliberately excluded: splicing their traffic would silently bypass
       // credential injection; their contract stays proxy-env + CA trust.
-      // A forward-proxy runner (`network`) has a null CA path too: the
-      // splicers refuse it (its policy allows nothing) and its proxy resolves
-      // names sidecar-side, so an open runner loses nothing. A closed runner
-      // always gets it, whatever its listener: it is what keeps Docker's
-      // embedded DNS (≥ 27, even on an `internal` network) from forwarding
-      // its lookups out, so without it the runner is refused.
-      const closed = spec.network === "closed";
+      // A forward-proxy runner (`network`) is plain-CONNECT too: the splicers
+      // refuse it (its policy allows nothing), and its proxy resolves names.
       const dnsFlags: string[] =
-        transparentEgress && (closed || (egress && egress.caCertHostPath === null))
+        egress && egress.caCertHostPath === null && transparentEgress
           ? ["--dns", transparentEgress.ipv4]
           : [];
-      if (closed && dnsFlags.length === 0) {
-        throw new Error(
-          `${spec.integrationId}: refusing to spawn — this run has no Internet access, and the ` +
-            "sidecar's DNS responder is not up to keep the runner's lookups inside the run " +
-            "(see the earlier 'transparent egress unavailable' warning)",
-        );
-      }
 
       // Deliver integration credentials off-argv via a 0600 env-file. `docker
       // create` reads the file synchronously and bakes the values into the
