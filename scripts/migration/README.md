@@ -1920,3 +1920,14 @@ whose run no longer exists keeps its link and is counted as left as is.
 Rows: UNMEASURED; rehearse on a restored dump.
 
 Rollback: restore the `pg_dump`; the previous release reads only the former addresses.
+
+## Detail — drizzle 0132 to 0134 (no data script)
+
+None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
+same, because two of them are one-way.
+
+| Migration | What it does                                                                                                                                                                                                | Rollback                                                                                                                                                                                                    |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0132`    | Creates `org_integration_pins` and `org_integration_defaults`, the organization's level that team spaces inherit (#2653), and renames `integration_org_defaults` to `space_integration_defaults`. DDL only. | **One-way at boot**: the beta.75 image reads `integration_org_defaults` by name, so every space default read fails after the rename. Restore the `pg_dump`. SQL or BI reading the old name must be updated. |
+| `0133`    | Adds the nullable `integration_connections.reconnected_at` (#2673). No backfill: `NULL` means no reconnection was recorded.                                                                                 | Reversible: an older image ignores the column.                                                                                                                                                              |
+| `0134`    | Drops `integration_oauth_clients.space_id` and its foreign key. Refuses first, naming `0070` at tag `v1.0.0-beta.75`, while a client still holds a space.                                                   | **One-way at boot**: the beta.75 image reads the column. Restore the `pg_dump`.                                                                                                                             |
