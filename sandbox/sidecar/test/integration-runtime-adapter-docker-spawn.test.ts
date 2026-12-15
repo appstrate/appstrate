@@ -20,6 +20,7 @@ import { join } from "node:path";
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import {
+  createDockerIntegrationRuntimeAdapter,
   runnerLimitFlags,
   stageFileMountsOnHost,
   writeSecretEnvFile,
@@ -856,5 +857,85 @@ describe("docker create — the runner's confinement", () => {
         await adapter.shutdown();
       });
     }
+  });
+});
+
+describe("docker adapter — a runner's DNS (`--dns` to the sidecar's responder)", () => {
+  const forwardProxy = {
+    proxyUrl: "http://sidecar:39001",
+    caCertHostPath: null,
+    policy: { authorizedUris: [], allowAllUris: false },
+  } as unknown as RuntimeEgressContext;
+
+  /** The `docker create` args of one runner, the transparent plane up (127.0.0.1) or down. */
+  async function createArgs(
+    s: IntegrationSpawnSpec,
+    egress: RuntimeEgressContext | null,
+    plane: "up" | "down",
+  ): Promise<string[]> {
+    return withFakeDocker(
+      async (calls) => {
+        const adapter =
+          plane === "up"
+            ? createDockerIntegrationRuntimeAdapter({
+                transparentPlane: { ports: { dns: 0, tls: 0, http: 0 } },
+              })
+            : dockerAdapter();
+        await withRunId("run-dns-1", () => adapter.prepare("run-dns-1"));
+        try {
+          await adapter.spawn({
+            runId: "run-dns-1",
+            spec: s,
+            bundleRoot: "/tmp/bundle-does-not-need-to-exist",
+            egress,
+            workspaceHandle: null,
+            onStderrLine: () => {},
+          });
+          return calls.find((c) => c.args[0] === "create")!.args;
+        } finally {
+          await adapter.shutdown();
+        }
+      },
+      // `inspect` of the sidecar itself: its address on the run network.
+      (args) => (args[0] === "inspect" && plane === "up" ? "127.0.0.1" : ""),
+    );
+  }
+  const dnsOf = (args: string[]) =>
+    args.includes("--dns") ? args[args.indexOf("--dns") + 1] : null;
+
+  it("points a closed runner at the responder, whatever its listener", async () => {
+    expect(dnsOf(await createArgs(spec({ network: "closed" }), forwardProxy, "up"))).toBe(
+      "127.0.0.1",
+    );
+    expect(dnsOf(await createArgs(spec({ network: "closed" }), null, "up"))).toBe("127.0.0.1");
+  });
+
+  it("points an open forward-proxy runner at the responder, as every plain-CONNECT runner", async () => {
+    expect(dnsOf(await createArgs(spec({ network: "proxy" }), forwardProxy, "up"))).toBe(
+      "127.0.0.1",
+    );
+  });
+
+  it("refuses a closed runner when the responder is down, creating no container", async () => {
+    await withFakeDocker(async (calls) => {
+      const adapter = dockerAdapter();
+      await withRunId("run-dns-2", () => adapter.prepare("run-dns-2"));
+      await expect(
+        adapter.spawn({
+          runId: "run-dns-2",
+          spec: spec({ network: "closed" }),
+          bundleRoot: "/tmp/bundle-does-not-need-to-exist",
+          egress: forwardProxy,
+          workspaceHandle: null,
+          onStderrLine: () => {},
+        }),
+      ).rejects.toThrow(/no Internet access/);
+      expect(calls.some((c) => c.args[0] === "create")).toBe(false);
+      await adapter.shutdown();
+    });
+  });
+
+  it("leaves an open runner on Docker's DNS when the responder is down", async () => {
+    expect(dnsOf(await createArgs(spec({ network: "proxy" }), forwardProxy, "down"))).toBeNull();
   });
 });

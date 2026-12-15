@@ -659,14 +659,20 @@ async function startLocalIntegration(params: {
       localUrl: listener.proxyUrl(),
       runnerProxyUrl: egressCtx.proxyUrl,
     });
-  } else if (spec.network === "proxy") {
+  } else if (spec.network) {
     // A runner the platform lets out (`network: "proxy"`, system packages only) gets a forward
     // proxy of its own: any public destination, chained to the run's upstream proxy when there is
     // one, every internal address refused (private and link-local ranges, metadata, this
     // sidecar's listeners, the platform API too), names resolved and pinned against rebinding.
-    // It admits this runner and nobody else, and its port is never published.
+    // `"closed"` (the instance withholds Internet access) keeps the listener so proxy-aware
+    // clients get a policy refusal for every destination, not a connection error. Either way it
+    // admits this runner and nobody else, and its port is never published. Its transparent-plane
+    // policy (`policy`, from an absent `spec.egress`) allows nothing.
+    const closed = spec.network === "closed";
     const forward = createForwardProxy({
-      ...(params.upstreamProxyUrl ? { proxyUrl: params.upstreamProxyUrl } : {}),
+      integrationId: spec.integrationId,
+      closed,
+      ...(params.upstreamProxyUrl && !closed ? { proxyUrl: params.upstreamProxyUrl } : {}),
       listenPort: 0,
       listenHost: adapterCtx.listenerBindHost,
       ...(bundleFetchOpts.resolveHostFn ? { resolveHostFn: bundleFetchOpts.resolveHostFn } : {}),
@@ -683,6 +689,7 @@ async function startLocalIntegration(params: {
     egressCtx = { proxyUrl: adapterCtx.proxyUrlFor(port), caCertHostPath: null, policy };
     logger.info(`${logLabel} forward proxy ready`, {
       integrationId: spec.integrationId,
+      network: spec.network,
       runnerProxyUrl: egressCtx.proxyUrl,
     });
   }
