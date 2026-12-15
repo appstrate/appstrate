@@ -10,23 +10,32 @@
  */
 
 import { useTranslation } from "react-i18next";
+import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import type { DataColumn } from "./data-table";
 import { RunStatusBadge } from "./status-badge";
+import { buttonVariants } from "@appstrate/ui/components/button";
 import { RunAgentButton } from "./run-agent-button";
 import { PackageIcon } from "./package-icon";
 import { useCatalogueOriginColumn } from "./catalogue-columns";
 import { CountBadge } from "./count-badge";
 import { rowActionsColumn } from "./row-actions-column";
 import { PackageSharedFrom } from "./package-shared-from";
-import { usePackageSpaceColumn } from "./space-column";
-import { CellEmpty, CellPlaceholder, CellText } from "./table-cells";
+import { PackageSpaces } from "./package-spaces";
+import { CellEmpty, CellIdentity, CellPlaceholder } from "./table-cells";
 import { useOrg } from "../hooks/use-org";
 import type { CardItem } from "../lib/package-card-item";
 import { IntegrationLogoStack } from "@appstrate/ui/components/integration-logo-stack";
 
-/** The package identity shared by the index, usage and catalogue tables. */
-export function usePackageNameColumn(holds?: PackageType): DataColumn<CardItem> {
+/**
+ * The package identity shared by the index, usage and catalogue tables. Its sub-line describes the
+ * package: the description and the keywords, else the id (an identifier, so mono) when the name is
+ * not already it, else the dash. `spanning`: the package's spaces end it.
+ */
+/** The run button's classes, shared by its cell and the box its loading row holds. */
+const RUN_BUTTON_CLASS = "text-muted-foreground hover:text-primary desktop-pointer:size-7";
+
+export function usePackageNameColumn(holds?: PackageType, spanning = false): DataColumn<CardItem> {
   const { t } = useTranslation(["agents", "common"]);
   return {
     id: "name",
@@ -46,63 +55,83 @@ export function usePackageNameColumn(holds?: PackageType): DataColumn<CardItem> 
         twoLines
       />
     ),
-    cell: (item) => (
-      <div className="flex min-w-0 items-center gap-3">
-        {item.identity && (
-          <PackageIcon
-            type="agent"
-            id={item.id}
-            name={item.displayName}
-            icon={item.identity.icon}
-            color={item.identity.color}
-            className="size-8 rounded-md"
-          />
-        )}
-        {item.type === "integration" && (
-          <PackageIcon type="integration" icon={item.logo} size="sm" />
-        )}
-        <div className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium">{item.displayName}</span>
-            <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
-            <CountBadge
-              count={item.unreadCount ?? 0}
-              label={t("dashboard.unreadRuns", { count: item.unreadCount ?? 0 })}
-              className="relative z-10 shrink-0"
-            />
-          </span>
-          {/* Second line: the description, else the id. When the name line already
-              is the id (no display_name), a dash keeps the row height. */}
-          {item.description ? (
-            <CellText>{item.description}</CellText>
-          ) : item.displayName !== item.id ? (
-            <CellText mono title={item.id}>
-              {item.id}
-            </CellText>
-          ) : (
-            <CellText>
-              <CellEmpty />
-            </CellText>
-          )}
-        </div>
-      </div>
-    ),
+    cell: (item) => {
+      const described = [item.description, ...(item.keywords ?? [])].filter(Boolean);
+      const idAlone = described.length === 0 && item.displayName !== item.id;
+      return (
+        <CellIdentity
+          media={
+            item.identity ? (
+              <PackageIcon
+                type="agent"
+                id={item.id}
+                name={item.displayName}
+                icon={item.identity.icon}
+                color={item.identity.color}
+                className="size-8 rounded-md"
+              />
+            ) : item.type === "integration" ? (
+              <PackageIcon type="integration" icon={item.logo} size="sm" />
+            ) : undefined
+          }
+          name={item.displayName}
+          marks={
+            <>
+              <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
+              <CountBadge
+                count={item.unreadCount ?? 0}
+                label={t("dashboard.unreadRuns", { count: item.unreadCount ?? 0 })}
+                className="relative z-10 shrink-0"
+              />
+            </>
+          }
+          detail={idAlone ? [item.id] : described}
+          mono={idAlone}
+          detailNodes={spanning ? [<PackageSpaces key="spaces" item={item} />] : undefined}
+        />
+      );
+    },
   };
 }
 
 /**
- * Only agents have integrations, a run state and a run action, which runs in one of the row's spaces.
- * `spanning`: an index across spaces, each row naming its spaces.
+ * Only agents have integrations, a run state and a run action, which runs in one of the row's
+ * spaces; the other types count the agents using them. `spanning`: an index across spaces, each
+ * row naming its spaces on its sub-line.
  */
 export function usePackageColumns(holds: PackageType, spanning = false): DataColumn<CardItem>[] {
   const { t } = useTranslation(["agents", "common"]);
-  const name = usePackageNameColumn(holds);
-  const spaceColumn = usePackageSpaceColumn<CardItem>(spanning, (item) => item);
-  const runnable = holds === "agent";
+  const name = usePackageNameColumn(holds, spanning);
   const origin = useCatalogueOriginColumn<CardItem>(useOrg().currentOrg?.name ?? "");
-  const columns: DataColumn<CardItem>[] = [
+  if (holds !== "agent") {
+    return [
+      name,
+      origin,
+      {
+        id: "usedBy",
+        header: t("list.column.agents"),
+        width: 96,
+        align: "end",
+        cell: (item) => {
+          if (item.usedByAgents === undefined) return <CellEmpty />;
+          // Counted over the organization, not the space the list stands in: the hover says so.
+          return (
+            <span
+              className={cn(
+                "relative z-10 tabular-nums",
+                !item.usedByAgents && "text-muted-foreground",
+              )}
+              title={t("list.usedByAgents", { count: item.usedByAgents })}
+            >
+              {item.usedByAgents}
+            </span>
+          );
+        },
+      },
+    ];
+  }
+  return [
     name,
-    ...spaceColumn,
     origin,
     {
       id: "integrations",
@@ -120,34 +149,19 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
         ),
     },
     {
-      id: "keywords",
-      header: t("manifest.keywords"),
-      width: 140,
-      elastic: true,
-      cell: (item) => {
-        const used =
-          item.type !== "agent" && item.usedByAgents
-            ? t("list.usedByAgents", { count: item.usedByAgents })
-            : null;
-        const labels = [...(item.keywords ?? []), ...(used ? [used] : [])];
-        if (labels.length === 0) return <CellEmpty />;
-        return <CellText title={labels.join(", ")}>{labels.join(" · ")}</CellText>;
-      },
-    },
-    {
       id: "state",
       header: t("list.column.state"),
       width: 104,
       // A badge only while a run is in flight, an em dash the rest of the time.
       cell: (item) =>
-        item.type === "agent" && !!item.runningRuns && item.runningRuns > 0 ? (
+        !!item.runningRuns && item.runningRuns > 0 ? (
           <RunStatusBadge status="running" compact />
         ) : (
           <CellEmpty />
         ),
     },
-    rowActionsColumn((item) =>
-      item.type === "agent" ? (
+    {
+      ...rowActionsColumn<CardItem>((item) => (
         // Raised above the row's link overlay, or the row would swallow the
         // click and open the agent instead of running it.
         <span className="relative z-10">
@@ -157,14 +171,20 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
             displayName={item.displayName}
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground hover:text-primary desktop-pointer:size-7"
+            className={RUN_BUTTON_CLASS}
           />
         </span>
-      ) : null,
-    ),
+      )),
+      // The button's box, held but not drawn: on a touch screen it is taller than the two lines.
+      placeholder: (
+        <span
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-sm" }),
+            RUN_BUTTON_CLASS,
+            "invisible",
+          )}
+        />
+      ),
+    },
   ];
-
-  return runnable
-    ? columns
-    : columns.filter((c) => c.id !== "integrations" && c.id !== "state" && c.id !== "actions");
 }

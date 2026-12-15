@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
@@ -9,10 +10,12 @@ import {
   CardTitle,
   CardDescription,
 } from "@appstrate/ui/components/card";
+import { cn } from "@appstrate/ui/cn";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { isImageMime } from "@appstrate/core/mime";
 import { useFileImageSrc, type FileDto } from "../hooks/use-files";
 import { formatBytes } from "../lib/format-bytes";
+import { hasListThumbnail } from "../lib/files";
 import { formatDateField } from "../lib/format-date";
 import { DocumentRowActions } from "./document-row-actions";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
@@ -28,12 +31,48 @@ function MimePlaceholder({ file }: { file: FileDto }) {
   );
 }
 
-// Mount the authenticated read only for images the caller can download.
-function FileTileImage({ file }: { file: FileDto }) {
+/**
+ * A file's image, read once for the grid and the list (`useFileImageSrc`'s cache): `loading` until
+ * it arrives, `fallback` when it cannot be read. Mounted only for an image the caller may download,
+ * so no other file is ever read.
+ */
+function FileImage({
+  file,
+  loading,
+  fallback,
+}: {
+  file: FileDto;
+  loading: ReactNode;
+  fallback: ReactNode;
+}) {
   const src = useFileImageSrc(file.id, file.spaceId);
-  if (src === undefined) return <Skeleton className="size-full rounded-none" />;
-  if (!src) return <MimePlaceholder file={file} />;
-  return <img src={src} alt="" className="size-full object-cover" />;
+  if (src === undefined) return loading;
+  if (!src) return fallback;
+  return <img src={src} alt="" decoding="async" className="size-full object-cover" />;
+}
+
+/** The size and radius of a list row's file media ({@link FileRowMedia}), its placeholder's too. */
+export const FILE_ROW_MEDIA = "size-8 rounded-md";
+
+/**
+ * A file in a list row: its type icon, or its image as a thumbnail (`hasListThumbnail`); the icon
+ * while the image loads or when it cannot be read, never a skeleton. The exact type on hover.
+ */
+export function FileRowMedia({ file }: { file: FileDto }) {
+  const icon = (
+    <MimeIcon mime={file.mime} name={file.name} className="text-muted-foreground size-4" />
+  );
+  return (
+    <span
+      className={cn(
+        "bg-muted flex shrink-0 items-center justify-center overflow-hidden",
+        FILE_ROW_MEDIA,
+      )}
+      title={file.mime}
+    >
+      {hasListThumbnail(file) ? <FileImage file={file} loading={icon} fallback={icon} /> : icon}
+    </span>
+  );
 }
 
 const TILE_TARGET =
@@ -64,7 +103,11 @@ export function FileTile({
   const { download } = file.capabilities;
   const media =
     download && isImageMime(file.mime) ? (
-      <FileTileImage file={file} />
+      <FileImage
+        file={file}
+        loading={<Skeleton className="size-full rounded-none" />}
+        fallback={<MimePlaceholder file={file} />}
+      />
     ) : (
       <MimePlaceholder file={file} />
     );

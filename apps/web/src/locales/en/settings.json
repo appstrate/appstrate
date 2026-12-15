@@ -810,7 +810,6 @@
   "integrations.count_one": "{{count}} integration",
   "integrations.count_other": "{{count}} integrations",
   "integrations.col.name": "Name",
-  "integrations.col.version": "Version",
   "integrations.col.connections": "Connections",
   "integrations.connectionNotRequired": "No connection required",
   "integrations.filter.origin": "Origin",

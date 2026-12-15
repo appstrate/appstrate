@@ -740,6 +740,7 @@
   "list.column.name": "Name",
   "list.column.state": "State",
   "list.column.integrations": "Integrations",
+  "list.column.agents": "Agents",
   "list.usedByAgents_one": "Used by {{count}} agent in the organization",
   "list.usedByAgents_other": "Used by {{count}} agents in the organization",
   "packages.usedBy": "Used by",

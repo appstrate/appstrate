@@ -5,6 +5,8 @@ import {
   fileExpiryInfo,
   fileRunHref,
   featuredRunFile,
+  hasListThumbnail,
+  LIST_THUMBNAIL_MAX_BYTES,
   producedRunFiles,
   isMarkdownFile,
   isPublishedFileLogEvent,
@@ -106,6 +108,21 @@ describe("isImageMime", () => {
     expect(isImageMime(null)).toBe(false);
     expect(isImageMime(undefined)).toBe(false);
     expect(isImageMime("")).toBe(false);
+  });
+});
+
+describe("hasListThumbnail", () => {
+  const image = { mime: "image/png", size: 1024, capabilities: { download: true } };
+
+  it("draws an image the reader may download, up to the cap included", () => {
+    expect(hasListThumbnail(image)).toBe(true);
+    expect(hasListThumbnail({ ...image, size: LIST_THUMBNAIL_MAX_BYTES })).toBe(true);
+  });
+
+  it("keeps the icon past the cap, without the download grant, or for any other type", () => {
+    expect(hasListThumbnail({ ...image, size: LIST_THUMBNAIL_MAX_BYTES + 1 })).toBe(false);
+    expect(hasListThumbnail({ ...image, capabilities: { download: false } })).toBe(false);
+    expect(hasListThumbnail({ ...image, mime: "application/pdf" })).toBe(false);
   });
 });
 

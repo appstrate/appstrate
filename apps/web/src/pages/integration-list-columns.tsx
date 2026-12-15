@@ -5,58 +5,65 @@ import type { IntegrationIndexItem } from "@appstrate/shared-types";
 import type { DataColumn } from "../components/data-table";
 import { PackageIcon } from "../components/package-icon";
 import { PackageSharedFrom } from "../components/package-shared-from";
-import { usePackageSpaceColumn } from "../components/space-column";
-import {
-  useCatalogueOriginColumn,
-  useCatalogueSourceColumn,
-} from "../components/catalogue-columns";
+import { PackageSpaces } from "../components/package-spaces";
+import { LocalUnavailableHint } from "../components/integration-source-label";
+import { useCatalogueOriginColumn } from "../components/catalogue-columns";
+import { CellIdentity, CellPlaceholder } from "../components/table-cells";
 import { useOrg } from "../hooks/use-org";
 import { packageCardItem } from "../lib/package-card-item";
 
 /**
- * One comparable integration fact per column. `connectionCount` is the caller's own connections
- * of an integration in a row's spaces (`useConnectionCounts`); `undefined` while unknown, when the
- * cell stays empty. An integration that binds no connection (`authenticated: false`) has no count
- * at all, drawn « — » like every other fact that does not apply. `spanning`: an index across
- * spaces, each row naming its spaces.
+ * The integration table: the name over what the integration is (its source, its version, and its
+ * spaces when `spanning`, an index across spaces), then one comparable fact per column.
+ * `connectionCount` is the caller's own connections of an integration in a row's spaces
+ * (`useConnectionCounts`); `undefined` while unknown, when the cell stays empty. An integration
+ * that binds no connection (`authenticated: false`) has no count at all, drawn « — » like every
+ * other fact that does not apply.
  */
 export function useIntegrationListColumns(
   connectionCount: ((sourceId: string, spaceIds: readonly string[]) => number) | undefined,
   spanning: boolean,
 ): DataColumn<IntegrationIndexItem>[] {
   const { t } = useTranslation("settings");
-  const spaceColumn = usePackageSpaceColumn<IntegrationIndexItem>(spanning, (integration) =>
-    packageCardItem(integration, "integration"),
-  );
   const origin = useCatalogueOriginColumn<IntegrationIndexItem>(useOrg().currentOrg?.name ?? "");
-  const source = useCatalogueSourceColumn<IntegrationIndexItem>(
-    (integration) => integration.source_kind,
-  );
 
   return [
     {
       id: "name",
       header: t("integrations.col.name"),
-      width: 132,
+      width: 188,
       elastic: true,
+      // `PackageIcon size="sm"`'s box.
+      placeholder: <CellPlaceholder icon="size-7 rounded-md" twoLines />,
       cell: (integration) => (
-        <div className="flex min-w-0 items-center gap-2">
-          <PackageIcon type="integration" icon={integration.icon} size="sm" />
-          <span className="truncate font-medium">{integration.name}</span>
-          <PackageSharedFrom
-            homeSpaceId={integration.home_space_id}
-            system={integration.source === "system"}
-          />
-        </div>
+        <CellIdentity
+          media={<PackageIcon type="integration" icon={integration.icon} size="sm" />}
+          name={integration.name}
+          marks={
+            <PackageSharedFrom
+              homeSpaceId={integration.home_space_id}
+              system={integration.source === "system"}
+            />
+          }
+          detail={[
+            t(`integrations.source.${integration.source_kind}`),
+            integration.version && `v${integration.version}`,
+          ]}
+          detailNodes={[
+            integration.source_kind === "local" && <LocalUnavailableHint key="local" />,
+            spanning && (
+              <PackageSpaces key="spaces" item={packageCardItem(integration, "integration")} />
+            ),
+          ]}
+        />
       ),
     },
-    ...spaceColumn,
     origin,
-    source,
     {
       id: "connections",
       header: t("integrations.col.connections"),
-      width: 112,
+      // The uppercase header with its end padding needs 113px.
+      width: 120,
       align: "end",
       cell: (integration) => {
         if (!integration.authenticated) {
@@ -75,16 +82,6 @@ export function useIntegrationListColumns(
           </span>
         );
       },
-    },
-    {
-      id: "version",
-      header: t("integrations.col.version"),
-      width: 88,
-      cell: (integration) => (
-        <span className="text-muted-foreground truncate font-mono text-xs">
-          {integration.version ?? "—"}
-        </span>
-      ),
     },
   ];
 }
