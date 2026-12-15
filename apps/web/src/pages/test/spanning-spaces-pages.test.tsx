@@ -273,8 +273,9 @@ describe("the agent index across spaces", () => {
     expect(rowsOf(html)).toHaveLength(1);
     // The row opens in its first space, the working one here.
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/reporter"');
-    // The « Espace » column names the home and counts the other, named in the badge's label.
-    expect(html).toContain(">Espace<");
+    // The name's sub-line, not a column of its own, names the home and counts the other, named in
+    // the badge's label.
+    expect(html).not.toContain(">Espace<");
     expect(html).toMatch(/title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b"/);
     expect(html).toContain("1 élément");
   });

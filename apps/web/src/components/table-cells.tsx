@@ -92,9 +92,11 @@ export function CellIdentity({
           </CellText>
           {detailNodes?.map((node, i) => (
             <span
-              // Positional: the caller's pieces in a fixed order.
+              // Positional: the caller's pieces in a fixed order. Whole up to half the line, so
+              // a long text ellipsizes before it instead of both shrinking by their widths (a
+              // short text clipped beside a long space name, a space name crushed to its tile).
               key={i}
-              className="flex min-w-0 items-center gap-1 before:content-['·'] empty:hidden"
+              className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 before:content-['·'] empty:hidden"
             >
               {node}
             </span>

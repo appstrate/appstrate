@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { SpaceNameOf, SpaceTilesOf } from "./space-name";
-import { PackageSpaces, type PackageSpacesOf } from "./package-spaces";
 import type { DataColumn } from "./data-table";
 
 /** The « Espace » column of a list spanning spaces; none otherwise. Spread into a column set. */
@@ -28,12 +27,4 @@ export function useRowSpacesColumn<T>(
   return useSpaceColumnOf<T>(spanning, (row) => (
     <SpaceTilesOf spaceIds={spaceIdsOf(row)} className="text-muted-foreground" />
   ));
-}
-
-/** The column of package rows, each listed once for every space it is active in. */
-export function usePackageSpaceColumn<T>(
-  spanning: boolean,
-  read: (row: T) => PackageSpacesOf,
-): DataColumn<T>[] {
-  return useSpaceColumnOf<T>(spanning, (row) => <PackageSpaces item={read(row)} />);
 }
