@@ -3,8 +3,9 @@
 /**
  * Script `0073` on a database at drizzle `0133`, the last schema holding the proxy selection, as
  * an operator runs it before the migration that drops it: the dry run lists every selection and
- * grant without a URL or a credential and writes nothing; `--apply` clears exactly those, leaves
- * every other setting, input, schedule and scope as it was, and leaves `0134`'s precondition
+ * grant without a URL or a credential and writes nothing; `--apply` clears exactly those, strips the
+ * credentials the retired proxy routes recorded in the audit log, leaves every other setting,
+ * input, schedule, scope and audit event as it was, and leaves `0134`'s precondition
  * (`retiredCondition`) false; a second `--apply` matches nothing. Drizzle `0134` refuses, applying
  * nothing, until it has run, then drops the selection and keeps the rest.
  */
@@ -36,7 +37,8 @@ const DROP = "0134_drop_run_proxy_selection";
 const REFUSAL =
   "the run proxy selection is still stored (org_proxies: 3, organizations.default_proxy_id: 2, " +
   "org_package_settings.proxy_id: 1, space_packages.proxy_id: 4, package_schedules.proxy_id_override: 2, " +
-  "api_keys.scopes: 1, oauth_clients.scopes: 1, space_roles.permissions: 1, cli_refresh_tokens.scope: 1): " +
+  "api_keys.scopes: 1, oauth_clients.scopes: 1, space_roles.permissions: 1, cli_refresh_tokens.scope: 1, " +
+  "audit_events.url: 2): " +
   "run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then --apply " +
   "(app stopped, pg_dump taken), then migrate again";
 /** A migrator's refusal: drizzle's names the failed query and keeps the database's error as `cause`. */
@@ -89,6 +91,35 @@ const ENV = {
   ]),
 };
 const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
+const json = (value: unknown) => `'${JSON.stringify(value)}'`;
+/** What the retired proxy routes recorded, credentials in clear; the rest of the log is no proxy's. */
+const AUDIT: [id: string, action: string, before: unknown, after: unknown][] = [
+  [
+    "aud_created",
+    "proxy.created",
+    null,
+    { label: "Paris", url: "http://custuser:custpass@cust.example:1" },
+  ],
+  [
+    "aud_updated",
+    "proxy.updated",
+    // Backslashes read as slashes: the WHATWG parser takes `custuser:custpass` as credentials.
+    { url: "HTTP:\\\\custuser:custpass@cust.example:2" },
+    { url: "socks5://custuser@cust.example:2/", enabled: true },
+  ],
+  ["aud_toggled", "proxy.updated", null, { enabled: false }],
+  ["aud_plain", "proxy.created", null, { label: "Plain", url: "http://cust.example:3/a@b" }],
+  ["aud_deleted", "proxy.deleted", null, null],
+  ["aud_model", "model.created", null, { url: "http://custuser:custpass@cust.example:4" }],
+];
+/** `AUDIT` once `--apply` has stripped the credentials: only those `url` values differ. */
+const AUDIT_STRIPPED: Record<string, { before: unknown; after: unknown }> = {
+  aud_created: { before: null, after: { label: "Paris", url: "http://cust.example:1" } },
+  aud_updated: {
+    before: { url: "HTTP:\\\\cust.example:2" },
+    after: { url: "socks5://cust.example:2/", enabled: true },
+  },
+};
 /** Run history: `0134` drops its `proxy_label`, nothing else. */
 const RUNS = `
   INSERT INTO runs (id, package_id, user_id, space_id, org_id, status, started_at, version_label,
@@ -139,6 +170,13 @@ const FIXTURE = `
     ('occ_0073', 'cli-0073', '{http://127.0.0.1/cb}', '{openid,proxies:delete}');
   INSERT INTO cli_refresh_tokens (id, token_hash, user_id, client_id, family_id, scope, expires_at) VALUES
     ('crt_0073', 'th', '${USER}', 'cli-0073', 'fam', 'openid  proxies:read agents:read', now() + interval '1 day');
+  INSERT INTO audit_events (org_id, actor_type, actor_id, action, resource_type, resource_id, before, after) VALUES
+    ${AUDIT.map(
+      ([id, action, before, after]) =>
+        `('${ORG_A}', 'user', '${USER}', '${action}', '${action.split(".")[0]}', '${id}', ${
+          before === null ? "NULL" : json(before)
+        }, ${after === null ? "NULL" : json(after)})`,
+    ).join(",\n    ")};
 `;
 
 const SNAPSHOT = {
@@ -155,6 +193,8 @@ const SNAPSHOT = {
   space_roles: "SELECT id, permissions FROM space_roles ORDER BY id",
   oauth_clients: "SELECT id, scopes FROM oauth_clients ORDER BY id",
   cli_refresh_tokens: "SELECT id, scope FROM cli_refresh_tokens ORDER BY id",
+  audit_events: `SELECT resource_id, action, resource_type, before, after FROM audit_events
+    WHERE resource_id LIKE 'aud\\_%' ORDER BY resource_id`,
 };
 type Snapshot = Record<keyof typeof SNAPSHOT, Record<string, unknown>[]>;
 /** `SNAPSHOT` on the schema `0134` leaves: every query but the dropped table and columns. */
@@ -201,6 +241,10 @@ function retired(before: Snapshot): Snapshot {
     space_roles: [{ id: "srl_0073", permissions: ["agents:read"] }],
     oauth_clients: [{ id: "occ_0073", scopes: ["openid"] }],
     cli_refresh_tokens: [{ id: "crt_0073", scope: "openid agents:read" }],
+    audit_events: before.audit_events.map((row) => ({
+      ...row,
+      ...AUDIT_STRIPPED[row.resource_id as string],
+    })),
   };
 }
 
@@ -253,6 +297,7 @@ const LEFT_BEFORE = [
   "oauth_clients.scopes",
   "space_roles.permissions",
   "cli_refresh_tokens.scope",
+  "audit_events.url",
 ];
 
 describe("0073 — retire the run proxy selection", () => {
@@ -293,6 +338,7 @@ describe("0073 — retire the run proxy selection", () => {
       `  space ${B_HOME} "Home": ${B_AGENT} → stale reference gone-proxy`,
       "oauth_clients.scopes: 1 row(s) hold proxies:read|proxies:write|proxies:delete",
       "cli_refresh_tokens.scope: 1 row(s) hold proxies:read|proxies:write|proxies:delete",
+      "audit_events.url: 2 proxy.created|proxy.updated event(s) record proxy credentials",
       "custom proxies: 3, default pointers: 2, organization-level selections: 1, space-level selections: 4, schedule overrides: 2 (1 enabled), api keys: 1, space roles: 1",
     ]) {
       expect(dry).toContain(line);
@@ -310,6 +356,7 @@ describe("0073 — retire the run proxy selection", () => {
       "  package_schedules.proxy_id_override: cleared in 2 row(s)",
       "  api_keys.scopes: cleared in 1 row(s)",
       "  space_roles.permissions: cleared in 1 row(s)",
+      "  audit_events.url: credentials stripped in 2 row(s)",
       "left in the environment, the operator's to change: SYSTEM_PROXIES is set",
     ]) {
       expect(applied).toContain(line);
@@ -374,25 +421,27 @@ describe("0073 — the instance environment, never echoed", () => {
   it("judges PROXY_URL as the release reads it", () => {
     expect(readProxyUrl(undefined)).toEqual({ state: "unset" });
     expect(readProxyUrl("")).toEqual({ state: "empty" });
+    expect(readProxyUrl(" \t")).toEqual({ state: "empty" });
     expect(readProxyUrl("http://u:p@h:1")).toEqual({ state: "usable", credentials: true });
-    expect(readProxyUrl("http://h:1")).toEqual({ state: "usable", credentials: false });
-    const reasons = [
-      "https://u:p@h:1",
-      "socks5://h:1",
-      "user:pass@host:1",
-      "host:1",
-      "not a url",
-    ].map((raw) => {
-      const state = readProxyUrl(raw);
-      return state.state === "unusable" ? state.reason : state.state;
-    });
-    expect(reasons).toEqual([
-      "an https:// proxy (only http:// is supported)",
-      "a SOCKS proxy (only http:// is supported)",
-      "an unsupported scheme (only http:// is supported)",
-      "an unsupported scheme (only http:// is supported)",
-      "not a URL",
-    ]);
+    expect(readProxyUrl("http://:p@h:1")).toEqual({ state: "usable", credentials: true });
+    expect(readProxyUrl(" http://h:1/ ")).toEqual({ state: "usable", credentials: false });
+    const scheme =
+      "must use the http:// scheme (https://, socks and other schemes are not supported)";
+    const refused: [raw: string, reason: string][] = [
+      ["https://u:p@h:1", scheme],
+      ["socks5://h:1", scheme],
+      ["user:pass@host:1", scheme],
+      ["not a url", "is not a valid URL"],
+      ["http://h:3128/path", "must not carry a path"],
+      ["http://h:3128?x=1", "must not carry a query"],
+      ["http://h:3128#f", "must not carry a fragment"],
+      ["http://us%3Ar:p@h:1", "user name must not contain ':'"],
+      ["http://u%ZZ:p@h:1", "credentials are not valid percent-encoding"],
+      ["http://h:0", "port must be between 1 and 65535"],
+    ];
+    expect(refused.map(([raw]) => readProxyUrl(raw))).toEqual(
+      refused.map(([, reason]) => ({ state: "unusable", reason })),
+    );
     expect(routeAfterUpgrade({ state: "unset" })).toBe(
       "direct, no upstream proxy (PROXY_URL is unset)",
     );

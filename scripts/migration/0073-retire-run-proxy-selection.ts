@@ -16,15 +16,19 @@
  * every schedule override (each `custom`, `system`, `none` or a stale reference), and the
  * `proxies:read|write|delete` grants of API keys and space roles; then the same strings in the other
  * permission-bearing columns (those drizzle `0046` lists, `oauth_clients.client_credentials_scopes`
- * and `space_roles.permissions`, as script `0054` scrubbed `mcp-servers:*`). Before the database it
- * reads the instance's `SYSTEM_PROXIES` and `PROXY_URL` from `process.env` (the env schema no longer
- * knows the first) and prints the route every run takes after the upgrade. It never prints a proxy
- * URL, host or credential.
+ * and `space_roles.permissions`, as script `0054` scrubbed `mcp-servers:*`), and the count of
+ * `proxy.created` / `proxy.updated` audit events whose recorded `url` carries credentials. Before
+ * the database it reads the instance's `SYSTEM_PROXIES` and `PROXY_URL` from `process.env` (the env
+ * schema no longer knows the first; `PROXY_URL` is judged by the release's own rule,
+ * `parseUpstreamProxyUrl`) and prints the route every run takes after the upgrade. It never prints a
+ * proxy URL, host or credential.
  *
  * `--apply`, one transaction: deletes every `org_proxies` row, sets each selection column and the
  * default pointer NULL, and removes the three permission strings from those columns, each `WHERE`
- * exactly the condition it removes; then verifies nothing of `RETIRED` is left, or rolls back. It
- * touches no run (`runs.proxy_label` is history, `0134` drops it) and writes no `PROXY_URL`.
+ * exactly the condition it removes, and strips the userinfo from the `url` those audit events
+ * recorded (the rest of the URL and of the event stays); then verifies nothing of `RETIRED` is left,
+ * or rolls back. It touches no run (`runs.proxy_label` is history, `0134` drops it) and writes no
+ * `PROXY_URL`.
  *
  * Exit: 0 nothing to retire; 1 something remains (dry run: a row, a `SYSTEM_PROXIES` entry or an
  * unusable `PROXY_URL`; `--apply`: a row after the commit, or a failure); 2 usage, or neither
@@ -35,17 +39,28 @@
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { parseUpstreamProxyUrl } from "@appstrate/afps-shared/upstream-proxy";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 const RETIRED_PERMISSIONS = ["proxies:read", "proxies:write", "proxies:delete"] as const;
 const PERMISSION_LIST = RETIRED_PERMISSIONS.map((p) => `'${p}'`).join(", ");
 const PERMISSION_TOKEN = String.raw`'(^|\s)proxies:(read|write|delete)(\s|$)'`;
+/**
+ * A URL's scheme, its slashes (backslashes too: the WHATWG parser reads them as slashes) and its
+ * userinfo, up to the last `@` before the path; the retired proxy routes recorded `url` as given.
+ * Replaced by `\1`, the userinfo goes and the result no longer matches.
+ */
+const USERINFO = String.raw`'^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@'`;
+const AUDIT_URL = (field: "before" | "after") => `${field}->>'url'`;
 
 interface Retired {
   table: string;
   column: string;
-  /** `rows`: the table goes whole; `selection`: a proxy id; `array` / `delimited`: a permission column. */
-  kind: "rows" | "selection" | "array" | "delimited";
+  /**
+   * `rows`: the table goes whole; `selection`: a proxy id; `array` / `delimited`: a permission
+   * column; `credentials`: the userinfo of the `url` a retired proxy route recorded in the audit log.
+   */
+  kind: "rows" | "selection" | "array" | "delimited" | "credentials";
   /** The table carries an `updated_at` the write bumps. */
   touch: boolean;
 }
@@ -66,6 +81,7 @@ export const RETIRED: readonly Retired[] = [
   { table: "space_roles", column: "permissions", kind: "array", touch: true },
   { table: "cli_refresh_tokens", column: "scope", kind: "delimited", touch: false },
   { table: "device_codes", column: "scope", kind: "delimited", touch: false },
+  { table: "audit_events", column: "url", kind: "credentials", touch: false },
 ];
 
 /** The row-level condition of `r`: what `--apply` removes and `0134` refuses. */
@@ -79,6 +95,9 @@ function retiredWhere(r: Retired): string {
       return `${r.column} && ARRAY[${PERMISSION_LIST}]::text[]`;
     case "delimited":
       return `${r.column} ~ ${PERMISSION_TOKEN}`;
+    case "credentials":
+      // `resource_type` first: `idx_audit_events_resource` bounds the scan to the proxy events.
+      return `resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND (${AUDIT_URL("before")} ~ ${USERINFO} OR ${AUDIT_URL("after")} ~ ${USERINFO})`;
   }
 }
 
@@ -106,6 +125,13 @@ function retireStatement(r: Retired): string {
           FROM regexp_split_to_table(${r.column}, '\\s+') WITH ORDINALITY AS x(tok, ord)
           WHERE tok <> '' AND tok NOT IN (${PERMISSION_LIST}))${touched}
         WHERE ${where} RETURNING 1`;
+    case "credentials": {
+      const strip = (field: "before" | "after") =>
+        `${field} = CASE WHEN ${AUDIT_URL(field)} ~ ${USERINFO}
+          THEN jsonb_set(${field}, '{url}', to_jsonb(regexp_replace(${AUDIT_URL(field)}, ${USERINFO}, '\\1')))
+          ELSE ${field} END`;
+      return `UPDATE ${r.table} SET ${strip("before")}, ${strip("after")} WHERE ${where} RETURNING 1`;
+    }
   }
 }
 
@@ -118,28 +144,12 @@ export type ProxyUrlState =
   | { state: "usable"; credentials: boolean }
   | { state: "unusable"; reason: string };
 
-/** The raw `PROXY_URL` judged as the release reads it: an `http://` URL or nothing. Names no part of it. */
+/** The raw `PROXY_URL` judged by the release's own rule. Names no part of it, nor does the reason. */
 export function readProxyUrl(raw: string | undefined): ProxyUrlState {
-  if (raw === undefined) return { state: "unset" };
-  if (raw === "") return { state: "empty" };
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return { state: "unusable", reason: "not a URL" };
-  }
-  if (url.protocol === "http:") {
-    return { state: "usable", credentials: url.username !== "" || url.password !== "" };
-  }
-  // Only a scheme from this list is named: a value without one parses its first segment
-  // (a host, a username) as the scheme.
-  if (url.protocol === "https:") {
-    return { state: "unusable", reason: "an https:// proxy (only http:// is supported)" };
-  }
-  if (/^socks[45]?[ah]?:$/.test(url.protocol)) {
-    return { state: "unusable", reason: "a SOCKS proxy (only http:// is supported)" };
-  }
-  return { state: "unusable", reason: "an unsupported scheme (only http:// is supported)" };
+  const parsed = parseUpstreamProxyUrl(raw);
+  if (!parsed.ok) return { state: "unusable", reason: parsed.reason };
+  if (parsed.proxy === null) return { state: raw === undefined ? "unset" : "empty" };
+  return { state: "usable", credentials: parsed.proxy.authorization !== null };
 }
 
 export interface SystemProxy {
@@ -186,7 +196,7 @@ export function routeAfterUpgrade(proxyUrl: ProxyUrlState): string {
     case "empty":
       return `direct, no upstream proxy (PROXY_URL is ${proxyUrl.state})`;
     case "unusable":
-      return `none until PROXY_URL is fixed: the release refuses ${proxyUrl.reason}; set an http:// URL or unset it`;
+      return `none until PROXY_URL is fixed (the release refuses it: ${proxyUrl.reason}); set an http:// URL or unset it`;
   }
 }
 
@@ -211,7 +221,7 @@ function auditEnvironment(out: (line: string) => void): {
       proxyUrl.state === "usable"
         ? `an http:// URL, ${proxyUrl.credentials ? "with" : "without"} credentials`
         : proxyUrl.state === "unusable"
-          ? `UNUSABLE — ${proxyUrl.reason}`
+          ? `UNUSABLE — the release refuses it: ${proxyUrl.reason}`
           : proxyUrl.state
     }`,
   );
@@ -404,6 +414,16 @@ async function runRetireRunProxySelection(options: {
       );
       if (count!.n > 0) out(`${name(r)}: ${count!.n} row(s) hold ${RETIRED_PERMISSIONS.join("|")}`);
     }
+    for (const r of RETIRED.filter((r) => r.kind === "credentials")) {
+      const [count] = await read<{ n: number }>(
+        `SELECT count(*)::int AS n FROM ${r.table} WHERE ${retiredWhere(r)}`,
+      );
+      if (count!.n > 0) {
+        out(
+          `${name(r)}: ${count!.n} proxy.created|proxy.updated event(s) record proxy credentials`,
+        );
+      }
+    }
     const enabledSchedules = schedules.filter((row) => row.enabled).length;
     out(
       `custom proxies: ${custom.length}, default pointers: ${orgs.filter((o) => o.default_proxy_id !== null).length}, ` +
@@ -415,8 +435,13 @@ async function runRetireRunProxySelection(options: {
     if (apply) {
       for (const r of RETIRED) {
         const written = toRows(await tx.execute(sql.raw(retireStatement(r)))).length;
-        if (written > 0)
-          out(`  ${name(r)}: ${r.kind === "rows" ? "deleted" : "cleared"} in ${written} row(s)`);
+        const verb =
+          r.kind === "rows"
+            ? "deleted"
+            : r.kind === "credentials"
+              ? "credentials stripped"
+              : "cleared";
+        if (written > 0) out(`  ${name(r)}: ${verb} in ${written} row(s)`);
       }
     }
     const remaining: string[] = [];

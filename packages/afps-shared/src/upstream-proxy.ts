@@ -36,6 +36,7 @@ export function parseUpstreamProxyUrl(raw: string | undefined): UpstreamProxyPar
     );
   }
   if (url.hostname === "") return refuse("has no host");
+  if (url.port === "0") return refuse("port must be between 1 and 65535");
   if (url.pathname !== "/") return refuse("must not carry a path");
   if (url.search !== "") return refuse("must not carry a query");
   if (url.hash !== "") return refuse("must not carry a fragment");

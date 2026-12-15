@@ -4,9 +4,10 @@
 -- and `runs.proxy_label`. The only upstream route is now the instance's `PROXY_URL`; nothing reads
 -- these columns any more.
 --
--- The first statement refuses to apply, applying nothing, while a proxy, a selection or a
--- `proxies:read|write|delete` grant is left: each condition is `retiredCondition()` of script
--- `0073` verbatim. Run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then
+-- The first statement refuses to apply, applying nothing, while a proxy, a selection, a
+-- `proxies:read|write|delete` grant or a proxy credential recorded by a `proxy.created` /
+-- `proxy.updated` audit event is left: each condition is `retiredCondition()` of script `0073`
+-- verbatim. Run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then
 -- `--apply` (app stopped, `pg_dump` taken), then migrate again.
 --
 -- DATA LOSS. `runs.proxy_label` is dropped with its values: the run history keeps everything else,
@@ -14,8 +15,9 @@
 -- `pg_dump` is its only copy.
 --
 -- LOCK AND COST. One transaction. Each refusal condition scans its table up to the first matching
--- row (the whole table when none matches: no index covers these columns, `runs` is not read); a
--- table holding one is scanned again to count it for the message. `DROP TABLE` takes ACCESS
+-- row (the whole table when none matches: no index covers these columns, `runs` is not read;
+-- `audit_events` is read through `idx_audit_events_resource`, its proxy events only); a table
+-- holding one is scanned again to count it for the message. `DROP TABLE` takes ACCESS
 -- EXCLUSIVE on `org_proxies`, empty by then, and drops its foreign keys to `organizations` and
 -- `user` under a lock on those tables held until commit. Each `DROP COLUMN` is a catalog-only change:
 -- no table rewrite, ACCESS EXCLUSIVE on `organizations`, `org_package_settings`, `space_packages`,
@@ -50,7 +52,9 @@ DECLARE
     CASE WHEN EXISTS (SELECT 1 FROM cli_refresh_tokens WHERE scope ~ '(^|\s)proxies:(read|write|delete)(\s|$)')
       THEN 'cli_refresh_tokens.scope: ' || (SELECT count(*) FROM cli_refresh_tokens WHERE scope ~ '(^|\s)proxies:(read|write|delete)(\s|$)') END,
     CASE WHEN EXISTS (SELECT 1 FROM device_codes WHERE scope ~ '(^|\s)proxies:(read|write|delete)(\s|$)')
-      THEN 'device_codes.scope: ' || (SELECT count(*) FROM device_codes WHERE scope ~ '(^|\s)proxies:(read|write|delete)(\s|$)') END
+      THEN 'device_codes.scope: ' || (SELECT count(*) FROM device_codes WHERE scope ~ '(^|\s)proxies:(read|write|delete)(\s|$)') END,
+    CASE WHEN EXISTS (SELECT 1 FROM audit_events WHERE resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND (before->>'url' ~ '^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@' OR after->>'url' ~ '^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@'))
+      THEN 'audit_events.url: ' || (SELECT count(*) FROM audit_events WHERE resource_type = 'proxy' AND action IN ('proxy.created', 'proxy.updated') AND (before->>'url' ~ '^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@' OR after->>'url' ~ '^(\s*[A-Za-z][A-Za-z0-9+.-]*:[/\\]*)[^/\\?#]*@')) END
   );
 BEGIN
   IF left_over <> '' THEN

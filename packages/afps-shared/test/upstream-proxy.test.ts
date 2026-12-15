@@ -82,6 +82,12 @@ describe("parseUpstreamProxyUrl — refused, never quoting the value", () => {
     ["socks5h", `socks5h://u:${SECRET}@proxy.internal:1080`, "must use the http:// scheme"],
     ["no host", `http://u:${SECRET}@:3128`, "is not a valid URL"],
     ["empty authority", "http://", "is not a valid URL"],
+    ["port 0", `http://u:${SECRET}@proxy.internal:0`, "port must be between 1 and 65535"],
+    [
+      "port 0, zero-padded",
+      `http://u:${SECRET}@proxy.internal:000`,
+      "port must be between 1 and 65535",
+    ],
     ["a path", `http://u:${SECRET}@proxy.internal:3128/path`, "must not carry a path"],
     ["a query", `http://u:${SECRET}@proxy.internal:3128/?x=1`, "must not carry a query"],
     ["a fragment", `http://u:${SECRET}@proxy.internal:3128#frag`, "must not carry a fragment"],
