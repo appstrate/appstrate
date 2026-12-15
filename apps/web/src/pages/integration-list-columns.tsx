@@ -62,7 +62,8 @@ export function useIntegrationListColumns(
     {
       id: "connections",
       header: t("integrations.col.connections"),
-      width: 112,
+      // The uppercase header with its end padding needs 113px.
+      width: 120,
       align: "end",
       cell: (integration) => {
         if (!integration.authenticated) {

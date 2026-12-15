@@ -24,6 +24,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { renderAtAddress } from "../../test/render-at-address.ts";
 import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
+import { FILE_ROW_MEDIA } from "../file-tile.tsx";
+import { useListView, type ListView } from "../../stores/list-view-store.ts";
 
 // The rail shells' skeletons draw the shared header, which reads the window as it renders; the route
 // tree, which says what they stand for at an address, reads the document on import.
@@ -37,6 +39,12 @@ const { routeHandleAt } = await import("../../test/route-tree.ts");
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 await i18nReady;
+
+/** Picks a screen's cards-or-table view, as its switch does. */
+function ViewAs({ list, view }: { list: string; view: ListView }) {
+  useListView(list)[1](view);
+  return null;
+}
 
 describe("loading skeletons", () => {
   it("announce one status and hide their blocks from assistive technology", () => {
@@ -78,6 +86,34 @@ describe("loading skeletons", () => {
     const cardGrid = "grid-cols-[repeat(auto-fill";
     expect(render(<ListPageSkeleton list="integrations" />)).toContain(cardGrid);
     expect(render(<ListPageSkeleton list="agent" />)).not.toContain(cardGrid);
+  });
+
+  it("draws a collection's table rows as its identity rows: media tile, name over sub-line", () => {
+    const nameLine = "w-32 max-w-full text-sm font-medium";
+    const subLine = "w-48 max-w-full text-xs";
+    // The run button's box, held on an agent's row only.
+    const runBox = "invisible shrink-0";
+    const lists = [
+      { list: "agent", media: "size-8 rounded-md", defaultView: "table" },
+      { list: "skill", media: undefined, defaultView: "table" },
+      { list: "integrations", media: "size-7 rounded-md", defaultView: "cards" },
+      { list: "documents", media: FILE_ROW_MEDIA, defaultView: "cards" },
+    ] as const;
+    for (const { list, media, defaultView } of lists) {
+      render(<ViewAs list={list} view="table" />);
+      const html = render(<ListPageSkeleton list={list} views />);
+      render(<ViewAs list={list} view={defaultView} />);
+      expect(count(html, nameLine), list).toBe(3);
+      expect(count(html, subLine), list).toBe(3);
+      expect(count(html, "min-h-12 gap-1.5 py-2"), list).toBe(3);
+      expect(count(html, "shrink-0 size-"), list).toBe(media ? 3 : 0);
+      if (media) expect(count(html, `shrink-0 ${media}`), list).toBe(3);
+      expect(count(html, runBox), list).toBe(list === "agent" ? 3 : 0);
+    }
+    // A list that is not an identity table (runs, schedules) keeps its one bar per row.
+    const plain = render(<ListPageSkeleton />);
+    expect(plain).not.toContain(nameLine);
+    expect(count(plain, "h-3.5 w-full")).toBe(3);
   });
 
   it("draws a settings table frameless, as the panel's integrated surface does", () => {

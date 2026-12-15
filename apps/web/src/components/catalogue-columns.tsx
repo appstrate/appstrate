@@ -69,7 +69,8 @@ export function useCatalogueOriginColumn<
   return {
     id: "origin",
     header: t("catalogue.origin"),
-    width: 128,
+    // Fits « Appstrate (système) », the longest provider label.
+    width: 144,
     cell: (item) => {
       const owner = item.source === "system" ? null : ownerOf?.(item);
       return (

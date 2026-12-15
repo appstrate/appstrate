@@ -14,6 +14,7 @@ import { cn } from "@appstrate/ui/cn";
 import type { PackageType } from "@appstrate/core/validation";
 import type { DataColumn } from "./data-table";
 import { RunStatusBadge } from "./status-badge";
+import { buttonVariants } from "@appstrate/ui/components/button";
 import { RunAgentButton } from "./run-agent-button";
 import { PackageIcon } from "./package-icon";
 import { useCatalogueOriginColumn } from "./catalogue-columns";
@@ -31,6 +32,9 @@ import { IntegrationLogoStack } from "@appstrate/ui/components/integration-logo-
  * package: the description and the keywords, else the id (an identifier, so mono) when the name is
  * not already it, else the dash. `spanning`: the package's spaces end it.
  */
+/** The run button's classes, shared by its cell and the box its loading row holds. */
+const RUN_BUTTON_CLASS = "text-muted-foreground hover:text-primary desktop-pointer:size-7";
+
 export function usePackageNameColumn(holds?: PackageType, spanning = false): DataColumn<CardItem> {
   const { t } = useTranslation(["agents", "common"]);
   return {
@@ -156,19 +160,31 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
           <CellEmpty />
         ),
     },
-    rowActionsColumn((item) => (
-      // Raised above the row's link overlay, or the row would swallow the
-      // click and open the agent instead of running it.
-      <span className="relative z-10">
-        <RunAgentButton
-          packageId={item.id}
-          spaceIds={item.spaceIds}
-          displayName={item.displayName}
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-foreground hover:text-primary desktop-pointer:size-7"
+    {
+      ...rowActionsColumn<CardItem>((item) => (
+        // Raised above the row's link overlay, or the row would swallow the
+        // click and open the agent instead of running it.
+        <span className="relative z-10">
+          <RunAgentButton
+            packageId={item.id}
+            spaceIds={item.spaceIds}
+            displayName={item.displayName}
+            variant="ghost"
+            size="icon-sm"
+            className={RUN_BUTTON_CLASS}
+          />
+        </span>
+      )),
+      // The button's box, held but not drawn: on a touch screen it is taller than the two lines.
+      placeholder: (
+        <span
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon-sm" }),
+            RUN_BUTTON_CLASS,
+            "invisible",
+          )}
         />
-      </span>
-    )),
+      ),
+    },
   ];
 }

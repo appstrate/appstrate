@@ -53,14 +53,16 @@ export function useDocumentColumns({
     {
       id: "created",
       header: t("column.created"),
-      width: 120,
+      // « 15/12/2026 09:17 » needs ~132px of xs text; 140 like the other date-and-time columns.
+      width: 140,
       align: "end",
       cell: (doc) => <CellDate value={doc.createdAt} granularity="datetime" />,
     },
     {
       id: "retention",
       header: t("column.retention"),
-      width: 112,
+      // The uppercase « CONSERVATION » header with its padding.
+      width: 128,
       cell: (doc) => (
         <span className="text-xs">
           {doc.expiresAt ? (

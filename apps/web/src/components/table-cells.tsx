@@ -77,9 +77,11 @@ export function CellIdentity({
 }) {
   const text = detail.filter(Boolean).join(" · ");
   return (
-    <div className="flex min-w-0 items-center gap-3">
+    // `flex-1` at both levels: the sub-line spans the whole cell (the table wraps an identity cell
+    // in a flex row of its own), so a trailing node's half-line cap reads the cell, not the text.
+    <div className="flex min-w-0 flex-1 items-center gap-3">
       {media}
-      <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <CellText strong title={nameTitle ?? (typeof name === "string" ? name : undefined)}>
             {name}

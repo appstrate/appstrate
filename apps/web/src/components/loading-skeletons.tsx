@@ -51,7 +51,9 @@ import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgentReach } from "../hooks/use-agent-reach";
 import { CardGridSkeleton } from "./card-grid";
-import { FileTileSkeleton } from "./file-tile";
+import { FILE_ROW_MEDIA, FileTileSkeleton } from "./file-tile";
+import { CellPlaceholder } from "./table-cells";
+import { buttonVariants } from "@appstrate/ui/components/button";
 import { ShellHeaderActions, ShellHeaderTabs } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
 import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
@@ -528,7 +530,7 @@ export function ListPageSkeleton({
   deeds = 1,
   views = false,
 }: {
-  list?: string;
+  list?: ViewedList;
   /** The namespaced key of the page's title, published as its crumb like the page does. */
   titleKey?: string;
   /** The header's buttons (`HeaderBlocks`): `/o/:org/s/:space/files` has none, an index its catalogue and menu. */
@@ -545,7 +547,27 @@ export function ListPageSkeleton({
   );
 }
 
-function ViewedCollectionBlocks({ list, views }: { list: string; views: boolean }) {
+/** A table row that leads with its object's identity (`CellIdentity`). */
+interface IdentityRow {
+  /** The media tile's size and radius, as the column's `placeholder` draws it; none without. */
+  media?: string;
+  /** The row ends with the agent's run button, taller than the two lines on a touch screen. */
+  run?: boolean;
+}
+
+/** The screens a collection page shows as cards or a table, and the identity row of their table. */
+const IDENTITY_ROWS = {
+  // `usePackageNameColumn`'s agent tile.
+  agent: { media: "size-8 rounded-md", run: true },
+  skill: {},
+  // `PackageIcon size="sm"`'s box.
+  integrations: { media: "size-7 rounded-md" },
+  documents: { media: FILE_ROW_MEDIA },
+} as const satisfies Record<string, IdentityRow>;
+
+type ViewedList = keyof typeof IDENTITY_ROWS;
+
+function ViewedCollectionBlocks({ list, views }: { list: ViewedList; views: boolean }) {
   const [view] = useListView(list);
   // « Tous les espaces » names each card's space.
   const spanning = useSpansSpaces();
@@ -558,6 +580,7 @@ function ViewedCollectionBlocks({ list, views }: { list: string; views: boolean 
       cardMeta={list === "integrations" ? "both" : "version"}
       views={views}
       spaceName={spanning}
+      identity={IDENTITY_ROWS[list]}
     />
   );
 }
@@ -590,8 +613,18 @@ function ToolbarBlocks({
 /**
  * `DataTable`'s head and rows: in its own card on a page, frameless (the head ruled above and
  * below) on an integrated surface. `twoLine`: rows that carry a name over a description.
+ * `identity`: rows built from the loaded row's own pieces — `DataTable`'s cell box (`py-2`,
+ * `gap-1.5`) around the name column's `CellPlaceholder` — so their height is the real row's.
  */
-function TableBlocks({ framed, twoLine = false }: { framed: boolean; twoLine?: boolean }) {
+function TableBlocks({
+  framed,
+  twoLine = false,
+  identity,
+}: {
+  framed: boolean;
+  twoLine?: boolean;
+  identity?: IdentityRow;
+}) {
   const body = (
     <>
       <div
@@ -607,11 +640,26 @@ function TableBlocks({ framed, twoLine = false }: { framed: boolean; twoLine?: b
           key={i}
           className={cn(
             "border-border/60 flex items-center border-b px-3",
-            twoLine ? "h-16" : "h-12",
+            identity ? "min-h-12 gap-1.5 py-2" : twoLine ? "h-16" : "h-12",
             framed && "last:border-b-0",
           )}
         >
-          <Skeleton className="h-3.5 w-full" />
+          {identity ? (
+            <>
+              <CellPlaceholder icon={identity.media} twoLines />
+              {identity.run && (
+                // The run button's box (`size="icon-sm"`), held but not drawn.
+                <span
+                  className={cn(
+                    buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                    "invisible shrink-0",
+                  )}
+                />
+              )}
+            </>
+          ) : (
+            <Skeleton className="h-3.5 w-full" />
+          )}
         </div>
       ))}
     </>
@@ -629,6 +677,7 @@ function CollectionBlocks({
   views = false,
   columns = false,
   frameless = false,
+  identity,
 }: {
   /** Inside a surface that is already framed, the table draws no card of its own. */
   frameless?: boolean;
@@ -644,6 +693,8 @@ function CollectionBlocks({
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
+  /** The table's rows lead with their object's identity. */
+  identity?: IdentityRow;
 }) {
   return (
     <>
@@ -664,7 +715,7 @@ function CollectionBlocks({
           />
         )
       ) : (
-        <TableBlocks framed={!frameless} />
+        <TableBlocks framed={!frameless} identity={identity} />
       )}
     </>
   );
