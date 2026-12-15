@@ -23,6 +23,8 @@
  *     `paths[path][method].responses[status].content["application/json"].schema`.
  */
 
+import { sseEventSchemas } from "./sse-events.ts";
+
 type ResponseTypeEntry = {
   /** Named component schema under `components.schemas`. Mutually exclusive with path/method/status. */
   specSchemaName?: string;
@@ -242,6 +244,14 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
  * gate. Each entry carries the reason it has no shared-type twin.
  */
 export const EXEMPT_SCHEMAS: Record<string, string> = {
+  // SSE frame data, derived from the Zod schema the server validates it with (`sse-events.ts`);
+  // `openapi-sse-events.test.ts` holds each equal to that schema.
+  ...Object.fromEntries(
+    Object.keys(sseEventSchemas).map((name) => [
+      name,
+      "SSE frame data derived from its Zod schema",
+    ]),
+  ),
   // AFPS manifest schemas — the spec mirrors the AFPS standard (AJV-validated
   // at runtime), no hand-written shared-type.
   AgentManifest: "AFPS manifest standard; validated by AJV, not a shared-type",

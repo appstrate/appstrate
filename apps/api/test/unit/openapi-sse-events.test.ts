@@ -58,8 +58,9 @@ describe("SSE event schemas in the OpenAPI spec", () => {
   it("publishes each event's data as the JSON Schema of its Zod schema", () => {
     const published = new Set<string>();
     for (const events of Object.values(streams)) {
-      for (const [event, schema] of Object.entries(events ?? {})) {
-        expect([event, schema]).toEqual([
+      for (const [event, ref] of Object.entries(events ?? {})) {
+        const name = ((ref as { $ref: string }).$ref ?? "").replace("#/components/schemas/", "");
+        expect([event, spec.components.schemas[name]]).toEqual([
           event,
           zodDerived(event as keyof typeof REALTIME_EVENT_SCHEMAS),
         ]);
@@ -78,12 +79,9 @@ describe("SSE event schemas in the OpenAPI spec", () => {
   });
 
   it("names the operation of a resource_change in the vocabulary of connection_update", () => {
-    const changes = streams["/api/realtime/changes"]!.resource_change as {
-      properties: { operation: { enum: string[] } };
-    };
-    const connection = streams["/api/realtime/runs"]!.connection_update as {
-      properties: { operation: { enum: string[] } };
-    };
-    expect(changes.properties.operation.enum).toEqual(connection.properties.operation.enum);
+    type Frame = { properties: { operation: { enum: string[] } } };
+    const { RealtimeResourceChangeEvent: changes, RealtimeConnectionUpdateEvent: connection } = spec
+      .components.schemas as Record<string, Frame>;
+    expect(changes!.properties.operation.enum).toEqual(connection!.properties.operation.enum);
   });
 });

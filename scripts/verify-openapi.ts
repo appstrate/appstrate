@@ -44,6 +44,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
+import { sseEventSchemas } from "../apps/api/src/openapi/sse-events.ts";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { resolveRef } from "./lib/openapi-pointer.ts";
@@ -234,6 +235,11 @@ try {
     // RunAndWaitResult is the MCP `run_and_wait` tool's `outputSchema` (`modules/mcp/catalog.ts`),
     // which no HTTP path references. Scoped to that component only.
     "no-unused-components@#/components/schemas/RunAndWaitResult",
+    // Each SSE event's `data` component is referenced from the `x-sse-events` extension of the
+    // streams, which the linter does not walk.
+    ...Object.keys(sseEventSchemas).map(
+      (name) => `no-unused-components@#/components/schemas/${name}`,
+    ),
   ]);
   const problems = rawProblems.filter((p) => {
     const pointer = p.location?.[0]?.pointer ?? "";

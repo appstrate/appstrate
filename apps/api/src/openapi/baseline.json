@@ -71,7 +71,7 @@
     },
     {
       "name": "Realtime",
-      "description": "Server-Sent Events (SSE) for real-time updates.\n\n**Frames.** Each stream's `text/event-stream` schema declares the named events it can send under the extension `x-sse-events`: each key is an `event:` name, its value the JSON Schema of that frame's `data` (one JSON document per frame). A named `ping` frame with empty data is sent on connect and every 30 s; it is a keep-alive and carries no `data` to parse.\n\n**Reconnecting.** The first `ping` carries a `retry:` field, a delay of 1 to 5 s chosen at random per stream: wait that long before reconnecting once the stream ends, so that the clients of streams ended together do not reconnect together. Nothing is replayed (`Last-Event-ID` is ignored): after a reconnection, re-read what the missed frames would have changed.\n\n**Why a stream ends.** Besides the client going away, the server ends a stream when the authority it was opened with may have changed: a change of the caller's organization membership or role, of a space membership, role or visibility, of a custom role, of the personal-space default (space and organization streams); the revocation or deletion of the API key, or the sign-out or revocation of the session, it was opened with; the expiry of that credential. It also ends every stream when the server lost its database notifications for a moment, since frames were lost. The reconnection is authorized again, and refused when the credential no longer authenticates.\n\n**Limit.** One user (their sessions together) or one API key holds at most 64 open streams at once on one server; one more is refused with `429` `too_many_streams` and `Retry-After`."
+      "description": "Server-Sent Events (SSE) for real-time updates.\n\n**Frames.** Each stream's `text/event-stream` schema declares the named events it can send under the extension `x-sse-events`: each key is an `event:` name, its value a reference to the `Realtime…Event` component holding the JSON Schema of that frame's `data` (one JSON document per frame). A named `ping` frame with empty data is sent on connect and every 30 s; it is a keep-alive and carries no `data` to parse.\n\n**Reconnecting.** The first `ping` carries a `retry:` field, a delay of 1 to 5 s chosen at random per stream: wait that long before reconnecting once the stream ends, so that the clients of streams ended together do not reconnect together. Nothing is replayed (`Last-Event-ID` is ignored): after a reconnection, re-read what the missed frames would have changed.\n\n**Why a stream ends.** Besides the client going away, the server ends a stream when the authority it was opened with may have changed: a change of the caller's organization membership or role, of a space membership, role or visibility, of a custom role, of the personal-space default (space and organization streams); the revocation or deletion of the API key, or the sign-out or revocation of the session, it was opened with; the expiry of that credential. It also ends every stream when the server lost its database notifications for a moment, since frames were lost. The reconnection is authorized again, and refused when the credential no longer authenticates.\n\n**Limit.** One user (their sessions together) or one API key holds at most 64 open streams at once on one server; one more is refused with `429` `too_many_streams` and `Retry-After`."
     },
     {
       "name": "Invitations",
@@ -6527,295 +6527,19 @@
                   "type": "string",
                   "x-sse-events": {
                     "run_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": ["string", "null"]
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "pending",
-                            "running",
-                            "success",
-                            "failed",
-                            "timeout",
-                            "cancelled"
-                          ]
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "scheduleId": {
-                          "type": ["string", "null"]
-                        },
-                        "error": {
-                          "type": ["string", "null"]
-                        },
-                        "modelError": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "category": {
-                                  "type": "string",
-                                  "enum": [
-                                    "credential_unavailable",
-                                    "rate_limited",
-                                    "upstream_unavailable",
-                                    "invalid_request",
-                                    "unknown"
-                                  ]
-                                },
-                                "status": {
-                                  "anyOf": [
-                                    {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "message": {
-                                  "type": ["string", "null"]
-                                }
-                              },
-                              "required": ["category", "status", "message"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "startedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "completedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "duration": {
-                          "type": ["number", "null"]
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "packageId",
-                        "status",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "scheduleId",
-                        "error",
-                        "modelError",
-                        "startedAt",
-                        "completedAt",
-                        "duration"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
                     },
                     "run_log": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "number"
-                        },
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "type": {
-                          "type": "string"
-                        },
-                        "level": {
-                          "type": "string",
-                          "enum": ["debug", "info", "warn", "error"]
-                        },
-                        "event": {
-                          "type": ["string", "null"]
-                        },
-                        "message": {
-                          "type": ["string", "null"]
-                        },
-                        "data": {
-                          "anyOf": [
-                            {
-                              "anyOf": [
-                                {
-                                  "type": "object",
-                                  "propertyNames": {
-                                    "type": "string"
-                                  },
-                                  "additionalProperties": {}
-                                },
-                                {
-                                  "type": "string"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "type",
-                        "level",
-                        "event",
-                        "message",
-                        "createdAt"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
-                      "type": "object",
-                      "properties": {
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": "string"
-                        },
-                        "tokenUsage": {
-                          "anyOf": [
-                            {
-                              "$ref": "#/components/schemas/TokenUsage"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "costSoFar": {
-                          "type": "number"
-                        },
-                        "costPricingStatus": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "enum": ["priced", "partial", "unpriced"]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "packageId",
-                        "tokenUsage",
-                        "costSoFar",
-                        "costPricingStatus"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunMetricEvent"
                     },
                     "connection_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE", "DELETE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "integrationPackageId": {
-                          "type": "string"
-                        },
-                        "authKey": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "needsReconnection": {
-                          "type": ["boolean", "null"]
-                        },
-                        "deleted": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "integrationPackageId",
-                        "authKey",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "needsReconnection",
-                        "deleted"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeConnectionUpdateEvent"
                     },
                     "chat_session_update": {
-                      "type": "object",
-                      "properties": {
-                        "sessionId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["sessionId", "orgId", "userId"],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeChatSessionUpdateEvent"
                     }
                   }
                 }
@@ -6903,295 +6627,19 @@
                   "type": "string",
                   "x-sse-events": {
                     "run_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": ["string", "null"]
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "pending",
-                            "running",
-                            "success",
-                            "failed",
-                            "timeout",
-                            "cancelled"
-                          ]
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "scheduleId": {
-                          "type": ["string", "null"]
-                        },
-                        "error": {
-                          "type": ["string", "null"]
-                        },
-                        "modelError": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "category": {
-                                  "type": "string",
-                                  "enum": [
-                                    "credential_unavailable",
-                                    "rate_limited",
-                                    "upstream_unavailable",
-                                    "invalid_request",
-                                    "unknown"
-                                  ]
-                                },
-                                "status": {
-                                  "anyOf": [
-                                    {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "message": {
-                                  "type": ["string", "null"]
-                                }
-                              },
-                              "required": ["category", "status", "message"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "startedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "completedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "duration": {
-                          "type": ["number", "null"]
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "packageId",
-                        "status",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "scheduleId",
-                        "error",
-                        "modelError",
-                        "startedAt",
-                        "completedAt",
-                        "duration"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
                     },
                     "run_log": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "number"
-                        },
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "type": {
-                          "type": "string"
-                        },
-                        "level": {
-                          "type": "string",
-                          "enum": ["debug", "info", "warn", "error"]
-                        },
-                        "event": {
-                          "type": ["string", "null"]
-                        },
-                        "message": {
-                          "type": ["string", "null"]
-                        },
-                        "data": {
-                          "anyOf": [
-                            {
-                              "anyOf": [
-                                {
-                                  "type": "object",
-                                  "propertyNames": {
-                                    "type": "string"
-                                  },
-                                  "additionalProperties": {}
-                                },
-                                {
-                                  "type": "string"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "type",
-                        "level",
-                        "event",
-                        "message",
-                        "createdAt"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
-                      "type": "object",
-                      "properties": {
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": "string"
-                        },
-                        "tokenUsage": {
-                          "anyOf": [
-                            {
-                              "$ref": "#/components/schemas/TokenUsage"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "costSoFar": {
-                          "type": "number"
-                        },
-                        "costPricingStatus": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "enum": ["priced", "partial", "unpriced"]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "packageId",
-                        "tokenUsage",
-                        "costSoFar",
-                        "costPricingStatus"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunMetricEvent"
                     },
                     "connection_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE", "DELETE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "integrationPackageId": {
-                          "type": "string"
-                        },
-                        "authKey": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "needsReconnection": {
-                          "type": ["boolean", "null"]
-                        },
-                        "deleted": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "integrationPackageId",
-                        "authKey",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "needsReconnection",
-                        "deleted"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeConnectionUpdateEvent"
                     },
                     "chat_session_update": {
-                      "type": "object",
-                      "properties": {
-                        "sessionId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["sessionId", "orgId", "userId"],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeChatSessionUpdateEvent"
                     }
                   }
                 }
@@ -7280,295 +6728,19 @@
                   "type": "string",
                   "x-sse-events": {
                     "run_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": ["string", "null"]
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "pending",
-                            "running",
-                            "success",
-                            "failed",
-                            "timeout",
-                            "cancelled"
-                          ]
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "scheduleId": {
-                          "type": ["string", "null"]
-                        },
-                        "error": {
-                          "type": ["string", "null"]
-                        },
-                        "modelError": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "category": {
-                                  "type": "string",
-                                  "enum": [
-                                    "credential_unavailable",
-                                    "rate_limited",
-                                    "upstream_unavailable",
-                                    "invalid_request",
-                                    "unknown"
-                                  ]
-                                },
-                                "status": {
-                                  "anyOf": [
-                                    {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "message": {
-                                  "type": ["string", "null"]
-                                }
-                              },
-                              "required": ["category", "status", "message"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "startedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "completedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "duration": {
-                          "type": ["number", "null"]
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "packageId",
-                        "status",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "scheduleId",
-                        "error",
-                        "modelError",
-                        "startedAt",
-                        "completedAt",
-                        "duration"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
                     },
                     "run_log": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "number"
-                        },
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "type": {
-                          "type": "string"
-                        },
-                        "level": {
-                          "type": "string",
-                          "enum": ["debug", "info", "warn", "error"]
-                        },
-                        "event": {
-                          "type": ["string", "null"]
-                        },
-                        "message": {
-                          "type": ["string", "null"]
-                        },
-                        "data": {
-                          "anyOf": [
-                            {
-                              "anyOf": [
-                                {
-                                  "type": "object",
-                                  "propertyNames": {
-                                    "type": "string"
-                                  },
-                                  "additionalProperties": {}
-                                },
-                                {
-                                  "type": "string"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "type",
-                        "level",
-                        "event",
-                        "message",
-                        "createdAt"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunLogEvent"
                     },
                     "run_metric": {
-                      "type": "object",
-                      "properties": {
-                        "runId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": "string"
-                        },
-                        "tokenUsage": {
-                          "anyOf": [
-                            {
-                              "$ref": "#/components/schemas/TokenUsage"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "costSoFar": {
-                          "type": "number"
-                        },
-                        "costPricingStatus": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "enum": ["priced", "partial", "unpriced"]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "runId",
-                        "orgId",
-                        "spaceId",
-                        "packageId",
-                        "tokenUsage",
-                        "costSoFar",
-                        "costPricingStatus"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunMetricEvent"
                     },
                     "connection_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE", "DELETE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "integrationPackageId": {
-                          "type": "string"
-                        },
-                        "authKey": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": ["string", "null"]
-                        },
-                        "needsReconnection": {
-                          "type": ["boolean", "null"]
-                        },
-                        "deleted": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "integrationPackageId",
-                        "authKey",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "needsReconnection",
-                        "deleted"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeConnectionUpdateEvent"
                     },
                     "chat_session_update": {
-                      "type": "object",
-                      "properties": {
-                        "sessionId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["sessionId", "orgId", "userId"],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeChatSessionUpdateEvent"
                     }
                   }
                 }
@@ -7644,129 +6816,10 @@
                   "type": "string",
                   "x-sse-events": {
                     "run_update": {
-                      "type": "object",
-                      "properties": {
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE"]
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "packageId": {
-                          "type": ["string", "null"]
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "pending",
-                            "running",
-                            "success",
-                            "failed",
-                            "timeout",
-                            "cancelled"
-                          ]
-                        },
-                        "userId": {
-                          "type": ["string", "null"]
-                        },
-                        "endUserId": {
-                          "type": ["string", "null"]
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "spaceId": {
-                          "type": "string"
-                        },
-                        "scheduleId": {
-                          "type": ["string", "null"]
-                        },
-                        "error": {
-                          "type": ["string", "null"]
-                        },
-                        "modelError": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "category": {
-                                  "type": "string",
-                                  "enum": [
-                                    "credential_unavailable",
-                                    "rate_limited",
-                                    "upstream_unavailable",
-                                    "invalid_request",
-                                    "unknown"
-                                  ]
-                                },
-                                "status": {
-                                  "anyOf": [
-                                    {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "message": {
-                                  "type": ["string", "null"]
-                                }
-                              },
-                              "required": ["category", "status", "message"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "startedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "completedAt": {
-                          "type": ["string", "null"]
-                        },
-                        "duration": {
-                          "type": ["number", "null"]
-                        }
-                      },
-                      "required": [
-                        "operation",
-                        "id",
-                        "packageId",
-                        "status",
-                        "userId",
-                        "endUserId",
-                        "orgId",
-                        "spaceId",
-                        "scheduleId",
-                        "error",
-                        "modelError",
-                        "startedAt",
-                        "completedAt",
-                        "duration"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeRunUpdateEvent"
                     },
                     "chat_session_update": {
-                      "type": "object",
-                      "properties": {
-                        "sessionId": {
-                          "type": "string"
-                        },
-                        "orgId": {
-                          "type": "string"
-                        },
-                        "userId": {
-                          "type": "string"
-                        }
-                      },
-                      "required": ["sessionId", "orgId", "userId"],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/RealtimeChatSessionUpdateEvent"
                     }
                   }
                 }
@@ -7821,50 +6874,10 @@
                   "type": "string",
                   "x-sse-events": {
                     "resource_change": {
-                      "type": "object",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "enum": ["connection", "notification"]
-                        },
-                        "orgId": {
-                          "type": "string",
-                          "description": "The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved."
-                        },
-                        "operation": {
-                          "type": "string",
-                          "enum": ["INSERT", "UPDATE", "DELETE"]
-                        },
-                        "ids": {
-                          "anyOf": [
-                            {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "description": "The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `DELETE` means they are gone."
-                        }
-                      },
-                      "required": ["type", "orgId", "operation", "ids"],
-                      "additionalProperties": false,
-                      "description": "A change HINT, not the resource's state: one committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `UPDATE` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id."
+                      "$ref": "#/components/schemas/RealtimeResourceChangeEvent"
                     },
                     "request_done": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "description": "The request's `Request-Id` response header (`req_` prefix)."
-                        }
-                      },
-                      "required": ["requestId"],
-                      "additionalProperties": false,
-                      "description": "The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`."
+                      "$ref": "#/components/schemas/RealtimeRequestDoneEvent"
                     }
                   }
                 }
@@ -51014,6 +50027,336 @@
             "description": "Spaces (`spc_…`) where this caller holds the package type's read AND the placement grants it — the home, or a space holding a `space_packages` row for it; every reachable space holding that read for a system package. The home comes first when it is one of them, the rest sorted by id. Never empty: a package readable from nowhere is a 404."
           }
         }
+      },
+      "RealtimeRunUpdateEvent": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": ["INSERT", "UPDATE"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "packageId": {
+            "type": ["string", "null"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+          },
+          "userId": {
+            "type": ["string", "null"]
+          },
+          "endUserId": {
+            "type": ["string", "null"]
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": "string"
+          },
+          "scheduleId": {
+            "type": ["string", "null"]
+          },
+          "error": {
+            "type": ["string", "null"]
+          },
+          "modelError": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "credential_unavailable",
+                      "rate_limited",
+                      "upstream_unavailable",
+                      "invalid_request",
+                      "unknown"
+                    ]
+                  },
+                  "status": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "message": {
+                    "type": ["string", "null"]
+                  }
+                },
+                "required": ["category", "status", "message"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startedAt": {
+            "type": ["string", "null"]
+          },
+          "completedAt": {
+            "type": ["string", "null"]
+          },
+          "duration": {
+            "type": ["number", "null"]
+          }
+        },
+        "required": [
+          "operation",
+          "id",
+          "packageId",
+          "status",
+          "userId",
+          "endUserId",
+          "orgId",
+          "spaceId",
+          "scheduleId",
+          "error",
+          "modelError",
+          "startedAt",
+          "completedAt",
+          "duration"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeRunLogEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "number"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": ["string", "null"]
+          },
+          "type": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": ["debug", "info", "warn", "error"]
+          },
+          "event": {
+            "type": ["string", "null"]
+          },
+          "message": {
+            "type": ["string", "null"]
+          },
+          "data": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "runId",
+          "orgId",
+          "spaceId",
+          "type",
+          "level",
+          "event",
+          "message",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeRunMetricEvent": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": "string"
+          },
+          "packageId": {
+            "type": "string"
+          },
+          "tokenUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "costSoFar": {
+            "type": "number"
+          },
+          "costPricingStatus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["priced", "partial", "unpriced"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "runId",
+          "orgId",
+          "spaceId",
+          "packageId",
+          "tokenUsage",
+          "costSoFar",
+          "costPricingStatus"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeConnectionUpdateEvent": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": ["INSERT", "UPDATE", "DELETE"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrationPackageId": {
+            "type": "string"
+          },
+          "authKey": {
+            "type": "string"
+          },
+          "userId": {
+            "type": ["string", "null"]
+          },
+          "endUserId": {
+            "type": ["string", "null"]
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": ["string", "null"]
+          },
+          "needsReconnection": {
+            "type": ["boolean", "null"]
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation",
+          "id",
+          "integrationPackageId",
+          "authKey",
+          "userId",
+          "endUserId",
+          "orgId",
+          "spaceId",
+          "needsReconnection",
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "RealtimeChatSessionUpdateEvent": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": ["sessionId", "orgId", "userId"],
+        "additionalProperties": false
+      },
+      "RealtimeResourceChangeEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["connection", "notification"]
+          },
+          "orgId": {
+            "type": "string",
+            "description": "The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved."
+          },
+          "operation": {
+            "type": "string",
+            "enum": ["INSERT", "UPDATE", "DELETE"]
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `DELETE` means they are gone."
+          }
+        },
+        "required": ["type", "orgId", "operation", "ids"],
+        "additionalProperties": false,
+        "description": "A change HINT, not the resource's state: one committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `UPDATE` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id."
+      },
+      "RealtimeRequestDoneEvent": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "description": "The request's `Request-Id` response header (`req_` prefix)."
+          }
+        },
+        "required": ["requestId"],
+        "additionalProperties": false,
+        "description": "The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`."
       }
     },
     "responses": {

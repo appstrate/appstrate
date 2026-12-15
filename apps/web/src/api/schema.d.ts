@@ -8481,6 +8481,87 @@ export interface components {
             /** @description The team spaces chosen one by one (`spc_…`): unique (a repeat is a 400), never the home, empty while `all_team_spaces` is true. A write takes them in any order; a read lists them by id. A space the caller cannot see is not listed in a read, and is kept by a write while the team axis stays off. */
             space_ids: string[];
         };
+        RealtimeChatSessionUpdateEvent: {
+            sessionId: string;
+            orgId: string;
+            userId: string;
+        };
+        RealtimeConnectionUpdateEvent: {
+            /** @enum {string} */
+            operation: "INSERT" | "UPDATE" | "DELETE";
+            id: string;
+            integrationPackageId: string;
+            authKey: string;
+            userId: string | null;
+            endUserId: string | null;
+            orgId: string;
+            spaceId: string | null;
+            needsReconnection: boolean | null;
+            deleted: boolean;
+        };
+        /** @description The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`. */
+        RealtimeRequestDoneEvent: {
+            /** @description The request's `Request-Id` response header (`req_` prefix). */
+            requestId: string;
+        };
+        /** @description A change HINT, not the resource's state: one committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `UPDATE` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id. */
+        RealtimeResourceChangeEvent: {
+            /** @enum {string} */
+            type: "connection" | "notification";
+            /** @description The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved. */
+            orgId: string;
+            /** @enum {string} */
+            operation: "INSERT" | "UPDATE" | "DELETE";
+            /** @description The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `DELETE` means they are gone. */
+            ids: string[] | null;
+        };
+        RealtimeRunLogEvent: {
+            id: number;
+            runId: string;
+            orgId: string;
+            spaceId: string | null;
+            type: string;
+            /** @enum {string} */
+            level: "debug" | "info" | "warn" | "error";
+            event: string | null;
+            message: string | null;
+            data?: ({
+                [key: string]: unknown;
+            } | string) | null;
+            createdAt: string;
+        };
+        RealtimeRunMetricEvent: {
+            runId: string;
+            orgId: string;
+            spaceId: string;
+            packageId: string;
+            tokenUsage: components["schemas"]["TokenUsage"] | null;
+            costSoFar: number;
+            costPricingStatus: ("priced" | "partial" | "unpriced") | null;
+        };
+        RealtimeRunUpdateEvent: {
+            /** @enum {string} */
+            operation: "INSERT" | "UPDATE";
+            id: string;
+            packageId: string | null;
+            /** @enum {string} */
+            status: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+            userId: string | null;
+            endUserId: string | null;
+            orgId: string;
+            spaceId: string;
+            scheduleId: string | null;
+            error: string | null;
+            modelError: {
+                /** @enum {string} */
+                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                status: number | null;
+                message: string | null;
+            } | null;
+            startedAt: string | null;
+            completedAt: string | null;
+            duration: number | null;
+        };
         ResolutionFieldError: {
             field: string;
             /** @description On a connection-resolution item (`field: integrations.<id>`) one of `not_connected`, `needs_reconnection`, `pinned_connection_unavailable`, `override_connection_unavailable`, `override_outranked`, `connection_set_too_large`, `must_choose_connection`, `insufficient_scopes`, `auth_key_mismatch`, `auth_serves_no_selected_tool`, `auth_key_serves_no_selected_tool`, `auth_key_on_unauthenticated_integration`, `required_integration_unbound`, `integration_not_active` — the extras below are keyed on it — or one of `integration_not_found`, `integration_wrong_type`, `integration_invalid_manifest` (the declared integration's manifest could not be loaded; no extras), or, on `POST /api/runs/remote` only, `remote_binds_one_connection` (the cascade binds several connections to an integration, and a remote runner addresses one per integration; no extras). On a launch response's `warnings[]` item, one of `not_connected`, `must_choose_connection`, `auth_key_mismatch`, `integration_not_active`, `integration_unbound`, `integration_served_without_connection` (see ConnectionResolutionWarning). On a refused launch override key (`field: connection_overrides.<id>` or `dependency_overrides.<id>`), one of `undeclared_connection_override`, `undeclared_dependency_override`. On any other validation item, the validator's own code. */
