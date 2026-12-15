@@ -39,18 +39,18 @@ The run size applies to the sandbox: on Docker, to the memory and CPU of the run
 
 ## What the agent can and cannot do
 
-| Can                                                                                         | Cannot                                                                         |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Use its terminal and file tools in its own workspace, when it declares `@appstrate/sandbox` | Read a credential: they stay in the platform and the sidecar                   |
-| Call the tools of its integrations, `@appstrate/platform` among them                        | Reach the platform, or call the sidecar: its token never leaves the platform   |
-| Reach public hosts through its runner's forward proxy                                       | Reach the host network, a private address or another run (Docker, Firecracker) |
-| Write deliverables under `./outputs/`                                                       | Keep anything after the run: the sandbox is ephemeral                          |
+| Can                                                                                                                      | Cannot                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Use its terminal and file tools in its own workspace, when it declares `@appstrate/sandbox`                              | Read a credential: they stay in the platform and the sidecar                   |
+| Call the tools of its integrations, `@appstrate/platform` among them                                                     | Reach the platform, or call the sidecar: its token never leaves the platform   |
+| Reach public hosts through its runner's forward proxy, unless the instance's [network policy](#network-policy) closes it | Reach the host network, a private address or another run (Docker, Firecracker) |
+| Write deliverables under `./outputs/`                                                                                    | Keep anything after the run: the sandbox is ephemeral                          |
 
 ## Where each tool runs
 
 - **The platform.** `api_call` and `api_upload` go through the platform's credential proxy: it fetches the connection's credentials at request time, checks the target against the integration's `authorized_uris`, substitutes them into the request and sends it. The response comes back without any credential. A call that would carry a credential to a host the integration did not name is refused. Remote MCP servers and the [platform tools](/features/tools#platform-tools) of `@appstrate/platform` (memory, run history, logs, notifications) are reached from the platform too. The harness tools `output` and `publish_file` are registered by the loop itself.
 - **The model.** An API-key model is called through the platform's LLM proxy, which meters usage (see [Run cost](/features/run-cost)). A subscription model is called with a token the platform keeps in memory.
-- **The sandbox.** A local integration, `@appstrate/sandbox` included, runs in its own runner, which the sidecar starts on the run network. The sidecar serves its tools at `/mcp` to the platform, and every request must carry the run's sidecar token. A runner gets its credentials from the sidecar and reaches only the hosts of its connection's allowlist; `@appstrate/sandbox`'s runner, which receives no secret, gets a forward proxy that leaves through the [proxy](/features/proxies) that resolved for the run, if any.
+- **The sandbox.** A local integration, `@appstrate/sandbox` included, runs in its own runner, which the sidecar starts on the run network. The sidecar serves its tools at `/mcp` to the platform, and every request must carry the run's sidecar token. A runner gets its credentials from the sidecar and reaches only the hosts of its connection's allowlist; `@appstrate/sandbox`'s runner, which receives no secret, gets a forward proxy that leaves through the [proxy](/features/proxies) that resolved for the run, if any, or refuses every destination under the [network policy](#network-policy) `integrations`.
 
 ### SSRF protection
 
@@ -59,6 +59,58 @@ Every target, and every redirect hop, is checked three ways: a literal check aga
 ### Large results
 
 The text output of a tool above an inline cap, from `api_call` as well as from the tools of an MCP-backed integration, is not pushed into the model's context. It is kept for the run, and the model receives a link it reads in chunks, or, when the run has a workspace, a file under `resources/`. See [Tools](/features/tools#integration-tools). For the tools of local integrations, which the sidecar serves, the caps (per call and per run) are operator settings, see [Environment Variables](/self-hosting/environment-variables).
+
+## Network policy
+
+<Callout type="info" title="Preview">
+  The sandbox network policy (`SANDBOX_EGRESS`) is not yet in the latest release.
+</Callout>
+
+`SANDBOX_EGRESS` is the operator's ceiling on the network of the code an agent runs in its sandbox. It is read from the platform's environment at boot, and nothing else widens it: not a manifest, a prompt, a launch parameter or a schedule. See [Environment Variables](/self-hosting/environment-variables).
+
+- `open`, the default: `@appstrate/sandbox`'s runner reaches public hosts through its own forward proxy.
+- `integrations`: the sandbox reaches no Internet. Only the agent's integrations reach the outside, each through its own path.
+
+| From the run                                                                                  | `open`                                                    | `integrations`                                                                                          |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Bash commands, scripts and the processes they start (`curl`, Python `requests`, `fetch`, ...) | HTTP and HTTPS to public hosts, through the forward proxy | Refused by policy, every destination                                                                    |
+| A direct connection that ignores the proxy settings                                           | No route out: it fails at the network level               | No route out: it fails at the network level                                                             |
+| DNS from the sandbox                                                                          | The forward proxy resolves the names it is asked for      | No lookup leaves the run: a name resolves to the sidecar itself, which never forwards it, or not at all |
+| Package installs (`pip install`, `npm install`)                                               | Work, through the forward proxy                           | Refused: registries are unreachable. The [preinstalled libraries](/features/tools#sandbox-tools) remain |
+| Integration tools (`api_call`, remote MCP servers, other local integrations)                  | Unchanged                                                 | Unchanged: each reaches only what its manifest and connection authorize                                 |
+| Model calls and platform tools                                                                | From the platform, never through the sandbox              | From the platform, never through the sandbox                                                            |
+
+Private addresses, the platform and other runs stay out of reach in both modes ([SSRF protection](#ssrf-protection)).
+
+### What a refusal looks like
+
+Under `integrations` the runner keeps a forward proxy, so a client that honours the proxy settings (`curl`, `pip`, `requests`, `fetch`) gets an answer at once instead of a timeout: `403` with the header `X-Appstrate-Refusal: egress_policy`, for a plain HTTP request and for an HTTPS `CONNECT` alike. The proxy resolves and dials nothing. The sidecar logs each refusal as a `forward proxy event` with `reason: "egress-policy"` and the refused `target` (`host:port`). A program that opens a raw socket and ignores the proxy fails at the network level and leaves no application trace.
+
+The platform prompt tells the model before its first turn that the machine has no Internet access, that these refusals come from the platform's policy and are not to be retried, that no package can be installed, and that external data and services are reached through its integration tools.
+
+### What each backend guarantees
+
+- **Docker.** The runner sits on the run's internal network, which has no route out: its only exit is its forward proxy, which refuses every destination. A name resolves only through the sidecar's responder, which never forwards a query and answers with the sidecar's own address, or not at all.
+- **Firecracker.** The guest firewall gives the integration runners' uids the loopback only, and redirects their DNS queries to the sidecar's local responder, which never forwards one. The guest rules are the same in both modes; what changes is the runner's forward proxy. See [Firecracker](/self-hosting/firecracker#network-and-egress-policy).
+- **Runs on the caller's machine.** A run that executes outside the platform and reports to it (`POST /api/runs/remote`: a local `appstrate run`, the GitHub Action) is refused with `409 sandbox_egress_unenforceable` before anything is created, because the platform does not control that machine's network. Run the agent on the platform instead.
+
+### Limits
+
+- An integration the agent declares talks to third parties under its own contract. One allowed to reach any URI (`allow_all_uris`), or a remote MCP server that fetches web pages, carries data out by design: this mode closes the sandbox's own network, it is not a general guarantee against every leak. Choose an agent's integrations with that in mind.
+- `PROXY_URL`, a system proxy or an organization proxy is only the route outbound traffic takes, never a right to leave: under `integrations` the sandbox sends nothing through it.
+
+### On the run
+
+Each run with a sandbox records the mode it started under in `sandbox_egress` (`open` or `integrations`), shown in the run's details. It is `null` for a run without a sandbox and for a run created before the field existed.
+
+### Before switching to `integrations`
+
+The default stays `open`. Before closing it:
+
+1. **Inventory what the sandboxes reach.** In `open` mode the forward proxy logs every destination it opens as a `forward proxy event` with `kind` `tunnel-opened` (HTTPS) or `request-forwarded` (plain HTTP) and `target` as `host:port`, never a path or a query. The sidecar writes these lines to its standard output: under Docker, the sidecar container's output, removed with the container at the end of the run, so collect it with your Docker logging driver; under Firecracker, the microVM's console log on the runner host.
+2. **Replace direct web access with integrations.** Each host an agent needs becomes an integration (an API with its `authorized_uris`, or a remote MCP server), which the agent declares.
+3. **Review the skills that ship scripts.** A script that downloads something or runs `pip install` must rely on the preinstalled libraries, or get its data through an integration.
+4. **Switch.** Set `SANDBOX_EGRESS=integrations` and restart the platform. Refusals then appear as `forward proxy event` lines with `reason: "egress-policy"`.
 
 ## Observability
 
