@@ -209,12 +209,9 @@ function defaultPattern(): RegExp {
   return /\$\{([A-Z_][A-Z0-9_]*):-([^}]*)\}/g;
 }
 
-// The literal shapes — the ones `defaultPattern()` is blind to, and the
-// reason `test/setup/docker-compose.health-e2e.yml` pinned `MODULES` and
-// `SYSTEM_PROVIDER_KEYS` at their schema defaults for a whole release while
-// this module reported the file clean. A pinned literal is the WORSE half of
-// that drift: `${MODULES:-…}` at least still lets the host environment win, a
-// literal does not.
+// The literal shapes, which `defaultPattern()` is blind to. A pinned literal
+// is worse drift than `${MODULES:-…}`: there the host environment still wins,
+// with a literal it cannot.
 //
 // Both are anchored and capture at most once per line, so unlike
 // `defaultPattern()` they carry no `/g` `lastIndex` state and can safely be

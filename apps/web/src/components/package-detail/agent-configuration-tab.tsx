@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { BrainCircuit } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
-import type { SelectOption } from "@/components/app-ui/option-select";
 import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
 import { useUploadClient } from "../../hooks/use-upload";
 import {
@@ -473,99 +472,18 @@ function ModelSectionEditor({
   );
 }
 
-// ─── Run Size: applied at once ──────────────────────────────────────
+// ─── Run Size Section ───────────────────────────────────────────────
 
 const INHERIT = "__inherit__";
 
-/**
- * A setting applied as soon as it is picked (the run size): its select, whose first
- * option inherits, the note against the other level, and the write's feedback.
- */
-function AppliedSettingRow<V extends string>({
-  packageId,
-  level,
-  canWrite,
-  label,
-  description,
-  overrides,
-  stored,
-  inherited,
-  name,
-  options,
-  space,
-  orgBody,
-}: Omit<LevelProps, "organization"> & {
-  label: string;
-  description: ReactNode;
-  overrides: readonly SpaceOverride[];
-  stored: V | null;
-  /** What `null` takes: the default at the organization's level, the organization's in a space. */
-  inherited: V | null;
-  name: (value: V) => string;
-  options: SelectOption[];
-  /** The space's write. */
-  space: {
-    mutate: (value: V | null) => void;
-    isPending: boolean;
-    isSuccess: boolean;
-    isError: boolean;
-  };
-  orgBody: (
-    value: V | null,
-  ) => Parameters<ReturnType<typeof useUpdateOrgPackageSettings>["set"]>[0];
-}) {
-  const { t } = useTranslation(["agents"]);
-  const setOrg = useUpdateOrgPackageSettings(packageId, "agent");
-  const atOrg = level === "organization";
-  const mutation = atOrg ? setOrg : space;
-  const write = (value: V | null) => (atOrg ? setOrg.set(orgBody(value)) : space.mutate(value));
-  return (
-    <SettingRow
-      label={label}
-      description={description}
-      note={levelNote(t, level, {
-        packageId,
-        type: "agent",
-        target: { setting: "run_size" },
-        overrides,
-        value: stored,
-        inherited,
-        format: (value) => name(value as V),
-        onReset: canWrite ? () => write(null) : undefined,
-        pending: mutation.isPending,
-      })}
-      status={
-        <SaveFeedback
-          pending={mutation.isPending}
-          success={mutation.isSuccess}
-          error={mutation.isError}
-        />
-      }
-    >
-      {(labelId) => (
-        <SelectOrText
-          canWrite={canWrite}
-          aria-labelledby={labelId}
-          value={stored ?? INHERIT}
-          onValueChange={(v) => write(v === INHERIT ? null : (v as V))}
-          disabled={mutation.isPending}
-          leading={[
-            { value: INHERIT, label: inheritOptionLabel(t, level, inherited && name(inherited)) },
-          ]}
-          options={options}
-        />
-      )}
-    </SettingRow>
-  );
-}
-
-function RunSizeSection(props: LevelProps) {
-  const { packageId, level, organization } = props;
+/** Applied as soon as it is picked: the first option inherits. */
+function RunSizeSection({ packageId, level, canWrite, organization }: LevelProps) {
   const { t, i18n } = useTranslation(["agents"]);
   const atOrg = level === "organization";
   // The sizes the instance offers, read in the working space at either level.
   const { data: runSize, isLoading, error } = useAgentRunSize(packageId);
   const setAgentRunSize = useSetAgentRunSize(packageId);
+  const setOrg = useUpdateOrgPackageSettings(packageId, "agent");
   if (isLoading) return <SettingsSkeleton rows={1} />;
   if (error) return <ErrorState error={error} compact />;
   if (!runSize || (atOrg && !organization)) return null;
@@ -587,10 +505,13 @@ function RunSizeSection(props: LevelProps) {
   // A stored size the instance ceiling lowers; the inherit option names the size runs get.
   const ceilinged = stored !== null && stored !== effective;
   const fallback = inheritedValue(level, runSize.organization.run_size, runSize.default_size);
+  const inherited = fallback && held(fallback);
+  const mutation = atOrg ? setOrg : setAgentRunSize;
+  const write = (size: RunSize | null) =>
+    atOrg ? setOrg.set({ run_size: size }) : setAgentRunSize.mutate(size);
 
   return (
-    <AppliedSettingRow
-      {...props}
+    <SettingRow
       label={t("detail.configuration.runSize")}
       description={
         <>
@@ -611,18 +532,46 @@ function RunSizeSection(props: LevelProps) {
           )}
         </>
       }
-      overrides={organization?.overrides.run_size ?? []}
-      stored={stored}
-      inherited={fallback && held(fallback)}
-      name={sizeLabel}
-      options={runSize.sizes.map((s) => ({
-        value: s.size,
-        label: sizeLabel(s.size),
-        disabled: !s.allowed && s.size !== stored,
-      }))}
-      space={setAgentRunSize}
-      orgBody={(size) => ({ run_size: size })}
-    />
+      note={levelNote(t, level, {
+        packageId,
+        type: "agent",
+        target: { setting: "run_size" },
+        overrides: organization?.overrides.run_size ?? [],
+        value: stored,
+        inherited,
+        format: (value) => sizeLabel(value as RunSize),
+        onReset: canWrite ? () => write(null) : undefined,
+        pending: mutation.isPending,
+      })}
+      status={
+        <SaveFeedback
+          pending={mutation.isPending}
+          success={mutation.isSuccess}
+          error={mutation.isError}
+        />
+      }
+    >
+      {(labelId) => (
+        <SelectOrText
+          canWrite={canWrite}
+          aria-labelledby={labelId}
+          value={stored ?? INHERIT}
+          onValueChange={(v) => write(v === INHERIT ? null : (v as RunSize))}
+          disabled={mutation.isPending}
+          leading={[
+            {
+              value: INHERIT,
+              label: inheritOptionLabel(t, level, inherited && sizeLabel(inherited)),
+            },
+          ]}
+          options={runSize.sizes.map((s) => ({
+            value: s.size,
+            label: sizeLabel(s.size),
+            disabled: !s.allowed && s.size !== stored,
+          }))}
+        />
+      )}
+    </SettingRow>
   );
 }
 

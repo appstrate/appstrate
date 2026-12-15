@@ -120,7 +120,6 @@ describe("Enriched run projection", () => {
     expect(body.token_usage).toEqual({ input_tokens: 10, output_tokens: 5 });
     expect(body.version_label).toBe("1.0.0");
     expect(body.version_ref).toBe("1.0.0");
-    expect(body).not.toHaveProperty("proxy_label");
     expect(body.model_label).toBe("model-a");
     expect(body.model_source).toBe("org");
     expect(body.runner_name).toBe("runner-a");

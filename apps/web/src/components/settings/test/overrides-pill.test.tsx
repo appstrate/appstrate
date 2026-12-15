@@ -23,8 +23,8 @@ await i18n.changeLanguage("fr");
 
 const VENTES = { id: "spc_v", name: "Ventes", value: "m_gpt", can_reset: true };
 const MARKETING = { id: "spc_m", name: "Marketing", value: "m_claude", can_reset: true };
-const RH = { id: "spc_r", name: "RH", value: "none", can_reset: false };
-const NAMES: Record<string, string> = { m_gpt: "GPT", m_claude: "Claude", none: "Aucun" };
+const RH = { id: "spc_r", name: "RH", value: "m_mistral", can_reset: false };
+const NAMES: Record<string, string> = { m_gpt: "GPT", m_claude: "Claude", m_mistral: "Mistral" };
 
 const JURIDIQUE = {
   id: "spc_l",

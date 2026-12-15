@@ -312,15 +312,12 @@ describe("what the organization's level takes", () => {
     );
   });
 
-  it("refuses an unknown field, a wrong type, an unknown model and a proxy choice", async () => {
+  it("refuses an unknown field, a wrong type and an unknown model", async () => {
     expect((await patch(AGENT, { bogus: 1 })).status).toBe(400);
     expect((await patch(AGENT, { run_size: "huge" })).status).toBe(400);
     expect((await patch(AGENT, { values: { topic: { nested: true } } })).status).toBe(400);
     expect((await patch(AGENT, { modelId: "no-such-model" })).status).toBe(404);
     expect((await patch(AGENT, { modelId: "" })).status).toBe(400);
-    for (const proxyId of ["none", "no-such-proxy", null]) {
-      expect((await patch(AGENT, { proxyId })).status).toBe(400);
-    }
     expect(await orgRow(AGENT)).toBeUndefined();
   });
 

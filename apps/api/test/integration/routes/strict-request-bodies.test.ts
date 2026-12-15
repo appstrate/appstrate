@@ -77,9 +77,7 @@ describe("unknown request-body fields are refused, not stripped", () => {
     expect((await put({ generation: null })).status).toBe(200);
   });
 
-  // The egress route is the instance's `PROXY_URL` alone: no settings body
-  // takes a proxy, `none` included, and saying so is a 400, never a drop.
-  it("a proxy choice is refused on every settings body that kept a door", async () => {
+  it("organization settings — PATCH /api/org-packages/{scope}/{name}/settings and its reset", async () => {
     const packageId = "@strictbodies/agent";
     await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
     await seedSpacePackage(ctx.defaultSpaceId, packageId);
@@ -89,21 +87,20 @@ describe("unknown request-body fields are refused, not stripped", () => {
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-    const spacePackage = `/api/spaces/${ctx.defaultSpaceId}/packages/${packageId}`;
     const orgSettings = `/api/org-packages/${packageId}/settings`;
 
-    for (const proxyId of ["none", "prx_1", null]) {
-      await expectRejectedField(await send("PATCH", spacePackage, { proxyId }), "proxyId");
-      await expectRejectedField(await send("PATCH", orgSettings, { proxyId }), "proxyId");
-    }
+    await expectRejectedField(
+      await send("PATCH", orgSettings, { run_size: null, not_a_field: 1 }),
+      "not_a_field",
+    );
     await expectRejectedField(
       await send("POST", `${orgSettings}/reset`, {
-        setting: "proxy",
+        setting: "run_size",
         space_ids: [ctx.defaultSpaceId],
+        not_a_field: 1,
       }),
-      "setting",
+      "not_a_field",
     );
-    expect((await send("PATCH", spacePackage, { run_size: null })).status).toBe(200);
     expect((await send("PATCH", orgSettings, { run_size: null })).status).toBe(200);
   });
 

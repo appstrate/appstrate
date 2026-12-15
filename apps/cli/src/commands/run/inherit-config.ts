@@ -11,7 +11,7 @@
  * one otherwise — the space holds no pin to carry over.
  *
  * Merge order (highest priority first):
- *   1. Explicit CLI flags (--model / @spec)
+ *   1. Explicit CLI flag --model
  *   2. Environment variable APPSTRATE_MODEL_ID
  *   3. `run-config` payload returned by the API
  *   4. Built-in defaults (none for these fields)

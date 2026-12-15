@@ -248,10 +248,7 @@ function ListTabBlocks({
   );
 }
 
-/**
- * A framed two-pane tab (`AgentDetailSplit`): its rail's `rows` (a sectioned rail's group heading
- * included), then `children`, the section's blocks, a form's by default.
- */
+/** A framed two-pane tab (`AgentDetailSplit`): `rows` rail rows, then `children` (a form by default). */
 export function RailPanelBlocks({ rows, children }: { rows: number; children?: ReactNode }) {
   return (
     <Card className="@container/split overflow-hidden">
@@ -357,14 +354,10 @@ const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 
  */
 const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integration: 2, skill: 1 };
 
-/**
- * The Configuration rail's rows, its heading included: the sections every package of the type
- * shows. An agent's inputs and connections, an integration's tools, show only when declared.
- */
-const CONFIGURATION_RAIL_ROWS = {
+/** The Configuration rail's rows: its heading, then the sections every package of the type shows. */
+const CONFIGURATION_RAIL_ROWS: Record<"agent" | "integration", number> = {
   agent: 1 + agentConfigurationSections({ integrations: false, inputs: false }).length,
-  // Authentification, Accès.
-  integration: 1 + 2,
+  integration: 1 + 2, // Authentification, Accès
 };
 
 /**
@@ -393,10 +386,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       meta={false}
       actions={PACKAGE_HEADER_CONTROLS[type]}
       panel={
-        tab === CONFIGURATION_TAB ? (
-          <RailPanelBlocks
-            rows={CONFIGURATION_RAIL_ROWS[type === "agent" ? "agent" : "integration"]}
-          />
+        type !== "skill" && tab === CONFIGURATION_TAB ? (
+          <RailPanelBlocks rows={CONFIGURATION_RAIL_ROWS[type]} />
         ) : tab === "memory" ? (
           <MemoryTabBlocks />
         ) : tab === "runs" || tab === "connections" ? (
@@ -445,7 +436,7 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         tab === "journal" ? (
           <JournalTabBlocks />
         ) : tab === "results" ? (
-          // As many as the results' own loading frame (`RunResultsView`): an unheaded rail.
+          // As many as `RunResultsView`'s own loading rail.
           <RailPanelBlocks rows={2} />
         ) : (
           <RunOverviewSkeleton />

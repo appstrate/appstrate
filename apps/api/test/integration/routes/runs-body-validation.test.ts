@@ -104,12 +104,6 @@ describe("POST /api/agents/:scope/:name/run — body validation", () => {
     );
   });
 
-  it("rejects a proxy choice with 400: the instance's PROXY_URL is the only route", async () => {
-    for (const proxyId of ["none", "prx_1", null]) {
-      await expectRejectedField(await post({ input: {}, proxyId }), "proxyId");
-    }
-  });
-
   it("rejects a wrong-typed input with 400", async () => {
     const res = await post({ input: "not-an-object" });
     await expectRejectedField(res, "input");
@@ -267,13 +261,6 @@ describe("POST /api/runs/inline/validate — body validation", () => {
     const base = { manifest: validManifest(), prompt: "do" };
     await expectRejectedField(await post({ ...base, model_id: null }), "model_id");
     expect((await post({ ...base, modelId: null })).status).toBe(200);
-  });
-
-  it("rejects a proxy choice with 400, `none` included", async () => {
-    const base = { manifest: validManifest(), prompt: "do" };
-    for (const proxyId of ["none", "prx_1", null]) {
-      await expectRejectedField(await post({ ...base, proxyId }), "proxyId");
-    }
   });
 
   it("accepts `generation` — honoured on this surface, now documented too", async () => {

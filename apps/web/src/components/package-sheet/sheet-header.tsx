@@ -167,7 +167,7 @@ function SheetPanelBlocks({ tab, type }: { tab: SheetTab; type: PackageType | un
       );
     case "files":
       return (
-        // A file tree, not sections: five rows stand for a short one.
+        // A short file tree.
         <RailPanelBlocks rows={5}>
           <TextSkeleton lines={5} className="p-6" />
         </RailPanelBlocks>
