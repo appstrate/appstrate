@@ -505,7 +505,7 @@ describe("POST /mcp — api_call", () => {
 
   async function makeApiCallApp(overrides?: Partial<AppDeps>) {
     const appDeps = makeDeps(overrides);
-    const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+    const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
     const host = await buildApiCallHost(
       [
         {

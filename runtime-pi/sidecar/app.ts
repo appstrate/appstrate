@@ -6,6 +6,7 @@ import pLimit, { type LimitFunction } from "p-limit";
 import { mountMcp } from "./mcp.ts";
 import type { ApiCallBaseDeps } from "./credential-proxy.ts";
 import type { CookieJar } from "@appstrate/afps-runtime/resolvers";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { BlobStore } from "./blob-store.ts";
 import { SIDECAR_AUTH_HEADER, type IntegrationBootReport } from "@appstrate/core/sidecar-types";
@@ -570,7 +571,10 @@ const RUN_BLOB_STORE_MAX_BYTES = 128 * 1024 * 1024;
  * construction (no I/O beyond reading env vars + one info log). Called
  * once in `server.ts`.
  */
-export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
+export function buildSidecarRuntimeDeps(
+  deps: AppDeps,
+  upstreamProxy: UpstreamProxy | null,
+): SidecarRuntimeDeps {
   const blobStore = new BlobStore(deps.runId ?? "unknown", {
     maxTotalBytes: RUN_BLOB_STORE_MAX_BYTES,
   });
@@ -605,6 +609,7 @@ export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
   const proxyDeps: ApiCallBaseDeps = {
     config: deps.config,
     cookieJar: deps.cookieJar,
+    upstreamProxy,
     ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
     reportedAuthFailures: new Set<string>(),
   };

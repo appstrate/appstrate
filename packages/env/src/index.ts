@@ -7,6 +7,7 @@ import {
   type RuntimeImageTagMismatch,
 } from "@appstrate/core/image-ref";
 import { parseEgressAllowInternalHosts } from "@appstrate/afps-shared/ssrf";
+import { parseUpstreamProxyUrl } from "@appstrate/afps-shared/upstream-proxy";
 
 // Boolean-from-string env transform: `"true"`/`"1"` (case-insensitive) → true,
 // anything else → false. Shared by every on/off flag so the parse semantics
@@ -726,8 +727,21 @@ export const envSchema = z
     // Redis (optional — falls back to in-memory adapters when absent)
     REDIS_URL: z.string().optional(),
 
-    // Outbound proxy
-    PROXY_URL: z.string().optional(),
+    // The instance's upstream egress proxy for run sidecars. Same rule as the
+    // sidecar's own start (`parseUpstreamProxyUrl`): blank is no proxy, an
+    // invalid value fails boot with a reason that never quotes it (it can carry
+    // credentials). The value is kept as given (trimmed): the sidecar re-parses it.
+    PROXY_URL: z
+      .string()
+      .optional()
+      .transform((raw, ctx) => {
+        const parsed = parseUpstreamProxyUrl(raw);
+        if (!parsed.ok) {
+          ctx.addIssue({ code: "custom", message: parsed.reason });
+          return z.NEVER;
+        }
+        return parsed.proxy ? raw!.trim() : undefined;
+      }),
 
     // Internal-host SSRF allowlist (opt-in). Comma-separated hostnames the
     // operator explicitly trusts on a private address — every platform egress

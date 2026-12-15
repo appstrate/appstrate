@@ -67,7 +67,7 @@ function makeMultipartDeps(overrides?: Partial<AppDeps>): AppDeps {
  */
 async function makeMultipartApp(overrides?: Partial<AppDeps>) {
   const appDeps = makeMultipartDeps(overrides);
-  const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+  const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
   const host = await buildApiCallHost(
     [
       {

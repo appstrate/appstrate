@@ -48,7 +48,7 @@ function makeDeps(overrides: Partial<AppDeps> = {}): AppDeps {
  */
 async function makeResourcesApp(overrides: Partial<AppDeps> = {}) {
   const appDeps = makeDeps(overrides);
-  const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+  const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
   const host = await buildApiCallHost(
     [
       {
@@ -497,7 +497,7 @@ describe("POST /mcp — api_call response body survives (no outputSchema / no st
 describe("POST /mcp — resources/list + resources/read", () => {
   it("reads a hosted tool link on the connection which emitted it, including later refusals", async () => {
     const deps = makeDeps();
-    const runtime = buildSidecarRuntimeDeps(deps);
+    const runtime = buildSidecarRuntimeDeps(deps, null);
     const host = new McpHost({ outputBudget: runtime });
     const shared = "records://service/42";
     let firstActive = true;

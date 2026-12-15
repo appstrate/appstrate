@@ -59,7 +59,8 @@
     "./runtime-expression": "./src/runtime-expression.ts",
     "./request-template": "./src/request-template.ts",
     "./json-text": "./src/json-text.ts",
-    "./output-schema": "./src/output-schema.ts"
+    "./output-schema": "./src/output-schema.ts",
+    "./upstream-proxy": "./src/upstream-proxy.ts"
   },
   "dependencies": {
     "@types/semver": "^7.8.0",

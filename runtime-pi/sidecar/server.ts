@@ -123,7 +123,6 @@ const config = {
   // everyone (see `SidecarConfig.sidecarAuthToken`) — there is no
   // unauthenticated mode to fall back to.
   sidecarAuthToken: env.sidecarAuthToken,
-  proxyUrl: env.proxyUrl,
   llm: readLlmConfigFromEnv(),
   modelContextWindow: readPositiveIntFromEnv("MODEL_CONTEXT_WINDOW"),
   modelMaxTokens: readPositiveIntFromEnv("MODEL_MAX_TOKENS"),
@@ -182,6 +181,7 @@ const cookieJar: CookieJar = new Map();
 let peerAttribution: PeerAttribution = noRunnerPeers;
 const proxy = createForwardProxy({
   config,
+  upstreamProxy: env.upstreamProxy,
   listenPort: env.forwardProxyPort,
   listenHost: env.listenHost,
   isPeerAllowed: (peer) => admitsAgentProxyPeer(peerAttribution, peer),
@@ -212,11 +212,10 @@ const oauthTokenCache = new OAuthTokenCache({
 // (in-process `api_call` MCP server); its blob store also goes to the HTTP
 // `/mcp` surface (`createApp`), so resource_link spillover from api_call
 // resolves via the outer server's resources/read.
-const runtimeDeps = buildSidecarRuntimeDeps({
-  config,
-  cookieJar,
-  ...(env.runId && { runId: env.runId }),
-});
+const runtimeDeps = buildSidecarRuntimeDeps(
+  { config, cookieJar, ...(env.runId && { runId: env.runId }) },
+  env.upstreamProxy,
+);
 
 // The run's call journal: drained by `POST /calls/flush` before the agent finalizes, and on
 // SIGTERM (`docs/architecture/SIDECAR.md`, Call journal).

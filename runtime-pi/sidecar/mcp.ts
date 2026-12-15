@@ -571,7 +571,6 @@ export function createApiCallToolDefs(
   deps: ApiCallToolDeps,
 ): AppstrateToolDefinition[] {
   const { blobStore, proxyDeps, tokenBudget, apiCallLimit } = deps;
-  const { config } = proxyDeps;
   // Input schema for the generic `{ns}__api_call` per-integration tool —
   // the integration is implied by the tool name, so the request carries no
   // integration identifier (just target + method + headers + body).
@@ -1005,7 +1004,6 @@ export function createApiCallToolDefs(
           callerHeaders,
           body: resolved.body,
           substituteBody: !!args.substituteBody,
-          proxyUrl: config.proxyUrl,
         },
         ctx.proxyDeps,
       );

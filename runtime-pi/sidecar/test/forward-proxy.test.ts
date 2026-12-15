@@ -6,8 +6,26 @@ import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node
 import { connect as netConnect, createServer as netCreateServer } from "node:net";
 import type { Server as NetServer } from "node:net";
 import { createForwardProxy, type ForwardProxyResult } from "../forward-proxy.ts";
-import { logger } from "../logger.ts";
+import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+import { logger, _setLogSinkForTesting } from "../logger.ts";
 import { halfCloseClient, startLateReplyServer } from "./helpers/half-close.ts";
+import {
+  closedPort,
+  startRecordingTarget,
+  startWitnessProxy,
+  WITNESS_AUTHORIZATION,
+  WITNESS_PASSWORD,
+  type RecordingTarget,
+  type WitnessMode,
+  type WitnessProxy,
+} from "./helpers/witness-proxy.ts";
+
+/** The upstream `PROXY_URL` names, parsed by the production parser. */
+function upstreamAt(url: string): UpstreamProxy {
+  const parsed = parseUpstreamProxyUrl(url);
+  if (!parsed.ok || !parsed.proxy) throw new Error("test PROXY_URL must parse");
+  return parsed.proxy;
+}
 
 // Track servers for cleanup
 const servers: (HttpServer | ForwardProxyResult)[] = [];
@@ -105,7 +123,8 @@ function makeProxy(
   overrides?: Partial<Parameters<typeof createForwardProxy>[0]>,
 ): ForwardProxyResult {
   const result = createForwardProxy({
-    config: { platformApiUrl: "http://mock:3000", runToken: "tok", proxyUrl: "" },
+    config: { platformApiUrl: "http://mock:3000", runToken: "tok" },
+    upstreamProxy: null,
     listenPort: 0,
     listenHost: "127.0.0.1",
     // Allow 127.0.0.1 by default for testing (otherwise echo server is blocked)
@@ -513,7 +532,6 @@ describe("DNS rebind guard", () => {
       config: {
         platformApiUrl: `http://localhost:${echo.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
       resolveHostFn: async () => {
@@ -539,7 +557,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -557,7 +574,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: "http://host.docker.internal:3000",
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -574,7 +590,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       // Block any host containing uppercase to prove the exemption matches before blocking
       isBlockedHostFn: () => true,
@@ -588,7 +603,7 @@ describe("platform host exemption", () => {
 
   it("HTTP: tolerates an invalid platformApiUrl without crashing (falls back to blocklist only)", async () => {
     const proxy = makeProxy({
-      config: { platformApiUrl: "::not a url::", runToken: "tok", proxyUrl: "" },
+      config: { platformApiUrl: "::not a url::", runToken: "tok" },
       isBlockedHostFn: undefined,
     });
     await proxy.ready;
@@ -604,7 +619,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -621,7 +635,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: "http://host.docker.internal:3000",
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -641,7 +654,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${platform.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -659,7 +671,6 @@ describe("platform host exemption", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${platform.port}`,
         runToken: "tok",
-        proxyUrl: "",
       },
       isBlockedHostFn: undefined,
     });
@@ -672,7 +683,7 @@ describe("platform host exemption", () => {
 
   it("CONNECT: a platform URL without a port exempts only its scheme's default port", async () => {
     const proxy = makeProxy({
-      config: { platformApiUrl: "https://127.0.0.1", runToken: "tok", proxyUrl: "" },
+      config: { platformApiUrl: "https://127.0.0.1", runToken: "tok" },
       isBlockedHostFn: undefined,
     });
     await proxy.ready;
@@ -686,7 +697,7 @@ describe("platform host exemption", () => {
 
 // --- Upstream proxy bypass for platform host ---
 //
-// A residential / datacenter egress proxy configured via `config.proxyUrl`
+// A residential / datacenter egress proxy configured via `PROXY_URL`
 // (Decodo, Bright Data, …) typically refuses RFC1918 / docker-bridge
 // hostnames as "restricted targets" with a 403. Platform sink traffic must
 // keep flowing even when such a proxy is wired up, otherwise the agent
@@ -700,8 +711,8 @@ describe("upstream proxy bypass for platform host", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -724,8 +735,8 @@ describe("upstream proxy bypass for platform host", () => {
         // Platform points elsewhere — the target below is NOT the platform.
         platformApiUrl: "http://platform-host:3000",
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -745,8 +756,8 @@ describe("upstream proxy bypass for platform host", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${platform.port}`,
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -765,8 +776,8 @@ describe("upstream proxy bypass for platform host", () => {
         // Mixed case platform host — comparison should lower-case both sides.
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -784,8 +795,8 @@ describe("upstream proxy bypass for platform host", () => {
       config: {
         platformApiUrl: `http://127.0.0.1:${echo.port}`,
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -803,8 +814,8 @@ describe("upstream proxy bypass for platform host", () => {
       config: {
         platformApiUrl: "http://platform-host:3000",
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${upstream.port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${upstream.port}`),
       isBlockedHostFn: () => false,
     });
     await proxy.ready;
@@ -841,14 +852,179 @@ describe("CONNECT tunnels half-close", () => {
       config: {
         platformApiUrl: "http://platform-host:3000",
         runToken: "tok",
-        proxyUrl: `http://127.0.0.1:${(hangUp.address() as { port: number }).port}`,
       },
+      upstreamProxy: upstreamAt(`http://127.0.0.1:${(hangUp.address() as { port: number }).port}`),
     });
     await proxy.ready;
 
     const res = await connectViaProxy(proxy.address().port, "example.com:443");
     expect(res.statusCode).toBe(502);
     hangUp.close();
+  });
+});
+
+// --- PROXY_URL: the instance's upstream proxy, end to end ---
+//
+// A witness proxy that demands credentials stands in for `PROXY_URL`; the target
+// counts every connection reaching it, so a direct fallback cannot go unseen.
+
+describe("PROXY_URL upstream (witness proxy)", () => {
+  const closers: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    await Promise.all(closers.splice(0).map((close) => close()));
+  });
+
+  async function witness(mode?: WitnessMode): Promise<WitnessProxy> {
+    const w = await startWitnessProxy({ ...(mode ? { mode } : {}) });
+    closers.push(w.close);
+    return w;
+  }
+  async function target(): Promise<RecordingTarget> {
+    const t = await startRecordingTarget();
+    closers.push(t.close);
+    return t;
+  }
+  async function sidecarVia(proxyUrl: string, platformApiUrl = "http://platform-host:3000") {
+    const proxy = makeProxy({
+      config: { platformApiUrl, runToken: "tok" },
+      upstreamProxy: upstreamAt(proxyUrl),
+      upstreamReplyTimeoutMs: 300,
+      isBlockedHostFn: () => false,
+    });
+    await proxy.ready;
+    return proxy.address().port;
+  }
+
+  /** CONNECT through the forward proxy, then one GET inside the tunnel. */
+  function getThroughTunnel(
+    proxyPort: number,
+    tunnelTarget: string,
+    path: string,
+  ): Promise<{ statusLine: string; body: string }> {
+    return new Promise((resolve, reject) => {
+      const socket = netConnect(proxyPort, "127.0.0.1", () =>
+        socket.write(`CONNECT ${tunnelTarget} HTTP/1.1\r\nHost: ${tunnelTarget}\r\n\r\n`),
+      );
+      let data = "";
+      let statusLine = "";
+      socket.on("data", (chunk) => {
+        data += chunk.toString();
+        if (statusLine) return;
+        const end = data.indexOf("\r\n\r\n");
+        if (end === -1) return;
+        statusLine = data.split("\r\n")[0]!;
+        data = data.slice(end + 4);
+        if (!statusLine.includes(" 200 ")) return void socket.destroy();
+        socket.write(`GET ${path} HTTP/1.1\r\nHost: target\r\nConnection: close\r\n\r\n`);
+      });
+      socket.on("close", () => resolve({ statusLine, body: data }));
+      socket.on("error", reject);
+    });
+  }
+
+  it("HTTP: an absolute-form request goes through the upstream, with its credentials", async () => {
+    const t = await target();
+    const w = await witness();
+    const port = await sidecarVia(w.url);
+
+    const res = await httpViaProxy(port, `http://127.0.0.1:${t.port}/plain`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-via-witness"]).toBe("1");
+    expect(res.body).toBe("target:/plain");
+    expect(w.requests).toEqual([
+      {
+        kind: "http",
+        target: `http://127.0.0.1:${t.port}/plain`,
+        proxyAuthorization: WITNESS_AUTHORIZATION,
+      },
+    ]);
+    expect(t.hits).toEqual(["/plain"]);
+  });
+
+  it("CONNECT: the tunnel is chained through the upstream, with its credentials", async () => {
+    const t = await target();
+    const w = await witness();
+    const port = await sidecarVia(w.url);
+
+    const res = await getThroughTunnel(port, `127.0.0.1:${t.port}`, "/tunnel");
+    expect(res.statusLine).toBe("HTTP/1.1 200 Connection Established");
+    expect(res.body).toContain("target:/tunnel");
+    expect(w.requests).toEqual([
+      { kind: "connect", target: `127.0.0.1:${t.port}`, proxyAuthorization: WITNESS_AUTHORIZATION },
+    ]);
+    expect(t.connections()).toBe(1);
+  });
+
+  it("the platform endpoint skips the upstream, on both paths", async () => {
+    const platform = await target();
+    const w = await witness();
+    const port = await sidecarVia(w.url, `http://127.0.0.1:${platform.port}`);
+
+    expect((await httpViaProxy(port, `http://127.0.0.1:${platform.port}/sink`)).status).toBe(200);
+    const tunnel = await getThroughTunnel(port, `127.0.0.1:${platform.port}`, "/sink-tls");
+    expect(tunnel.statusLine).toBe("HTTP/1.1 200 Connection Established");
+    expect(platform.hits).toEqual(["/sink", "/sink-tls"]);
+    expect(w.requests).toEqual([]);
+  });
+
+  it("upstream down: 502 on both paths, and nothing reaches the target directly", async () => {
+    const t = await target();
+    const port = await sidecarVia(`http://u:p@127.0.0.1:${await closedPort()}`);
+
+    expect((await httpViaProxy(port, `http://127.0.0.1:${t.port}/x`)).status).toBe(502);
+    expect((await connectViaProxy(port, `127.0.0.1:${t.port}`)).statusCode).toBe(502);
+    expect(t.connections()).toBe(0);
+  });
+
+  it("credentials refused (407): relayed on both paths, nothing direct", async () => {
+    const t = await target();
+    const w = await witness();
+    const port = await sidecarVia(`http://intruder:wrong@127.0.0.1:${w.port}`);
+
+    expect((await httpViaProxy(port, `http://127.0.0.1:${t.port}/x`)).status).toBe(407);
+    expect((await connectViaProxy(port, `127.0.0.1:${t.port}`)).statusCode).toBe(407);
+    expect(w.requests.map((r) => r.kind)).toEqual(["http", "connect"]);
+    expect(t.connections()).toBe(0);
+  });
+
+  it.each([["garbage" as const], ["silent" as const]])(
+    "CONNECT answered with %s: 502, nothing direct",
+    async (mode) => {
+      const t = await target();
+      const w = await witness(mode);
+      const port = await sidecarVia(w.url);
+
+      expect((await connectViaProxy(port, `127.0.0.1:${t.port}`)).statusCode).toBe(502);
+      expect(w.requests).toHaveLength(1);
+      expect(t.connections()).toBe(0);
+    },
+  );
+
+  it("never logs the proxy credentials, whatever fails", async () => {
+    const lines: string[] = [];
+    _setLogSinkForTesting((_level, line) => lines.push(line));
+    try {
+      const t = await target();
+      const credentials = `proxy-user:${encodeURIComponent(WITNESS_PASSWORD)}`;
+      const dead = await sidecarVia(`http://${credentials}@127.0.0.1:${await closedPort()}`);
+      await httpViaProxy(dead, `http://127.0.0.1:${t.port}/x`);
+      await connectViaProxy(dead, `127.0.0.1:${t.port}`);
+      for (const mode of ["garbage", "silent"] as const) {
+        const port = await sidecarVia((await witness(mode)).url);
+        await connectViaProxy(port, `127.0.0.1:${t.port}`);
+      }
+    } finally {
+      _setLogSinkForTesting(null);
+    }
+    expect(lines.length).toBeGreaterThan(0);
+    const logged = lines.join("\n");
+    for (const secret of [
+      WITNESS_PASSWORD,
+      encodeURIComponent(WITNESS_PASSWORD),
+      WITNESS_AUTHORIZATION.slice("Basic ".length),
+    ]) {
+      expect(logged).not.toContain(secret);
+    }
   });
 });
 

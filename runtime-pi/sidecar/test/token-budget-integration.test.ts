@@ -380,7 +380,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
       // Build runtimeDeps explicitly so the env-var-driven TokenBudget is
       // shared with the in-process api_call host (mirrors server.ts).
       const appDeps = makeDeps({ fetchFn: fetchFn as unknown as typeof fetch });
-      const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+      const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
       const host = await buildApiCallHost(
         [
           {
@@ -428,7 +428,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
     const original = process.env.SIDECAR_INLINE_TOOL_OUTPUT_TOKENS;
     process.env.SIDECAR_INLINE_TOOL_OUTPUT_TOKENS = "not-a-number";
     try {
-      expect(() => buildSidecarRuntimeDeps(makeDeps())).toThrow(/positive integer/);
+      expect(() => buildSidecarRuntimeDeps(makeDeps(), null)).toThrow(/positive integer/);
     } finally {
       if (original === undefined) delete process.env.SIDECAR_INLINE_TOOL_OUTPUT_TOKENS;
       else process.env.SIDECAR_INLINE_TOOL_OUTPUT_TOKENS = original;
@@ -452,7 +452,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
     });
     let runtimeDeps!: ReturnType<typeof buildSidecarRuntimeDeps>;
     expect(() => {
-      runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+      runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
     }).not.toThrow();
     expect(runtimeDeps.tokenBudget.contextWindowTokens).toBe(256_000);
     // Impossible cap dropped → derived default max(16384, 256000 × 0.2).
@@ -470,7 +470,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
         modelMaxTokens: 64_000, // Claude Sonnet thinking — must be preserved
       },
     });
-    const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+    const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
     expect(runtimeDeps.tokenBudget.reserveTokens).toBe(64_000);
   });
 
@@ -484,7 +484,7 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
         modelMaxTokens: 384_000,
       },
     });
-    const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
+    const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
     expect(runtimeDeps.tokenBudget.reserveTokens).toBe(64_000);
   });
 });

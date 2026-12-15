@@ -55,6 +55,7 @@ import {
 } from "@appstrate/afps-runtime/resolvers";
 import { buildInjectedCredentialHeader } from "@appstrate/connect/proxy-primitives";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { logger } from "./logger.ts";
 import { filterSensitiveHeaders } from "./redact.ts";
@@ -110,8 +111,6 @@ interface ApiCallArgs {
   body: ApiCallRequestBody;
   /** When true, substitute `{{credential}}` placeholders inside the body. */
   substituteBody?: boolean;
-  /** Outbound HTTP proxy URL — empty string disables. */
-  proxyUrl?: string;
 }
 
 /**
@@ -147,6 +146,8 @@ export interface ApiCallBaseDeps {
   config: SidecarConfig;
   /** Run-wide sticky-cookie store, read and written through `cookieScope`. */
   cookieJar: CookieJar;
+  /** The instance's `PROXY_URL`, parsed at start: every upstream request goes through it. Absent = none. */
+  upstreamProxy?: UpstreamProxy | null;
   /** Transport override (tests); disables the address pin of `api_call` upstreams. */
   fetchFn?: typeof fetch;
   /**
@@ -247,6 +248,18 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 }
 
 /**
+ * Bun's `proxy` option for an `api_call`: the instance proxy, or explicitly none.
+ * Bun lets a startup `NO_PROXY` bypass even this option, so `parseSidecarEnv`
+ * refuses one alongside `PROXY_URL`.
+ */
+function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
+  if (!upstream) return false;
+  return upstream.authorization
+    ? { url: upstream.origin, headers: { "Proxy-Authorization": upstream.authorization } }
+    : upstream.origin;
+}
+
+/**
  * Execute an integration call end-to-end: fetch credentials, validate
  * the URL, substitute placeholders, inject the credential header
  * server-side, send the request, retry once on 401, capture cookies,
@@ -256,6 +269,7 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Promise<ApiCallResult> {
   const { config, cookieJar, fetchFn, fetchCredentials, refreshCredentials, reportedAuthFailures } =
     deps;
+  const proxy = bunFetchProxy(deps.upstreamProxy ?? null);
   const { integrationId, targetUrl, method, body, substituteBody } = args;
   const scope = credentialScope(integrationId, args.connectionId);
 
@@ -432,7 +446,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
       headers: resolvedHeaders,
       body: buildBody(caller),
       signal: args.signal,
-      proxy: args.proxyUrl || undefined,
+      proxy,
     };
     const sent = await fetchApiCall({
       url: resolvedUrl,

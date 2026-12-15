@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Fixtures for the `PROXY_URL` tests: a witness upstream proxy that requires
+ * `Proxy-Authorization` and records what it was asked, and a target that
+ * records every connection reaching it, so a direct fallback cannot go unseen.
+ */
+
+import { createServer, request as httpRequest } from "node:http";
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
+import { connect as netConnect } from "node:net";
+import type { Socket } from "node:net";
+
+export const WITNESS_USER = "proxy-user";
+export const WITNESS_PASSWORD = "Wh1sper-P@ss";
+export const WITNESS_AUTHORIZATION = `Basic ${btoa(`${WITNESS_USER}:${WITNESS_PASSWORD}`)}`;
+
+/**
+ * - `relay`: a real proxy (HTTP absolute-form + CONNECT), after checking the credentials (407 otherwise).
+ * - `garbage`: answers a CONNECT with bytes that are no HTTP status line.
+ * - `silent`: accepts the socket and never answers.
+ */
+export type WitnessMode = "relay" | "garbage" | "silent";
+
+interface WitnessRequest {
+  kind: "http" | "connect";
+  /** Absolute URL (http) or `host:port` (connect). */
+  target: string;
+  proxyAuthorization: string | undefined;
+}
+
+export interface WitnessProxy {
+  port: number;
+  /** `http://user:pass@127.0.0.1:port`, the credentials percent-encoded. */
+  url: string;
+  requests: WitnessRequest[];
+  close(): Promise<void>;
+}
+
+async function listen(server: HttpServer): Promise<number> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  return typeof addr === "object" && addr ? addr.port : 0;
+}
+
+function closer(server: HttpServer, sockets: Set<Socket>): () => Promise<void> {
+  return () =>
+    new Promise<void>((resolve) => {
+      for (const s of sockets) s.destroy();
+      server.close(() => resolve());
+    });
+}
+
+/**
+ * Every target the witness relays to is rewritten to `127.0.0.1:<route(port)>`
+ * when `route` is given, so a test can name a host that only the proxy reaches.
+ */
+export async function startWitnessProxy(
+  opts: { mode?: WitnessMode; route?: (host: string, port: number) => number } = {},
+): Promise<WitnessProxy> {
+  const mode = opts.mode ?? "relay";
+  const requests: WitnessRequest[] = [];
+  const sockets = new Set<Socket>();
+  const destination = (host: string, port: number) =>
+    opts.route ? { host: "127.0.0.1", port: opts.route(host, port) } : { host, port };
+
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const proxyAuthorization = req.headers["proxy-authorization"];
+    requests.push({ kind: "http", target: req.url ?? "", proxyAuthorization });
+    if (proxyAuthorization !== WITNESS_AUTHORIZATION) {
+      res.writeHead(407, { "Proxy-Authenticate": 'Basic realm="witness"' });
+      res.end("proxy authentication required");
+      return;
+    }
+    const url = new URL(req.url ?? "");
+    const to = destination(url.hostname, Number(url.port) || 80);
+    const headers = { ...req.headers };
+    delete headers["proxy-authorization"];
+    const upstream = httpRequest(
+      {
+        host: to.host,
+        port: to.port,
+        path: url.pathname + url.search,
+        method: req.method,
+        headers,
+      },
+      (upRes) => {
+        res.writeHead(upRes.statusCode ?? 502, { ...upRes.headers, "x-via-witness": "1" });
+        upRes.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  });
+  server.on("connection", (socket: Socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  server.on("connect", (req: IncomingMessage, client: Socket, head: Buffer) => {
+    const proxyAuthorization = req.headers["proxy-authorization"];
+    requests.push({ kind: "connect", target: req.url ?? "", proxyAuthorization });
+    client.on("error", () => {});
+    if (mode === "silent") return;
+    if (mode === "garbage") {
+      client.write("NOT-HTTP garbage\r\n\r\n");
+      return;
+    }
+    if (proxyAuthorization !== WITNESS_AUTHORIZATION) {
+      client.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+      return;
+    }
+    const [host, port] = [
+      (req.url ?? "").replace(/:\d+$/, ""),
+      Number(/:(\d+)$/.exec(req.url ?? "")?.[1]),
+    ];
+    const to = destination(host, port);
+    const upstream = netConnect(to.port, to.host, () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on("error", () => client.destroy());
+    client.on("close", () => upstream.destroy());
+  });
+  const port = await listen(server);
+  return {
+    port,
+    url: `http://${encodeURIComponent(WITNESS_USER)}:${encodeURIComponent(WITNESS_PASSWORD)}@127.0.0.1:${port}`,
+    requests,
+    close: closer(server, sockets),
+  };
+}
+
+export interface RecordingTarget {
+  port: number;
+  /** TCP connections accepted, whatever was sent on them. */
+  connections: () => number;
+  /** Request paths served. */
+  hits: string[];
+  close(): Promise<void>;
+}
+
+/** An HTTP server answering `target:<path>` and counting every connection. */
+export async function startRecordingTarget(): Promise<RecordingTarget> {
+  const hits: string[] = [];
+  const sockets = new Set<Socket>();
+  let connections = 0;
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? "");
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end(`target:${req.url}`);
+  });
+  server.on("connection", (socket: Socket) => {
+    connections++;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  const port = await listen(server);
+  return { port, connections: () => connections, hits, close: closer(server, sockets) };
+}
+
+/** A port nothing listens on (bound then released). */
+export async function closedPort(): Promise<number> {
+  const server = createServer();
+  const port = await listen(server);
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
