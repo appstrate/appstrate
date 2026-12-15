@@ -34,7 +34,6 @@ export const PACKAGE_LEVELS = {
     invalidate: (qc: QueryClient) => {
       void invalidatePaths(qc, [
         "/api/agents/{scope}/{name}/model",
-        "/api/agents/{scope}/{name}/proxy",
         "/api/agents/{scope}/{name}/run-size",
         // The models' pinned counts.
         "/api/model-configs",

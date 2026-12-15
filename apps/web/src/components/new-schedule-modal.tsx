@@ -308,7 +308,6 @@ export function ScheduleFieldsReady({
           packageId={agentId}
           persistedModelId={deps.persistedModelId}
           persistedGenerationConfig={deps.persistedGenerationConfig}
-          persistedProxyId={deps.persistedProxyId}
           {...(runsAsViewer && firedIntegrations ? { agentIntegrations: firedIntegrations } : {})}
           value={overrides}
           onChange={(next) => setRun((prev) => ({ ...prev, overrides: next }))}

@@ -81,13 +81,11 @@ function renderSection(
       packageId: INTEGRATION,
       modelId: null,
       generation: null,
-      proxyId: null,
       run_size: null,
       values: {},
       block_user_connections: blockedByOrganization,
       overrides: {
         model: [],
-        proxy: [],
         run_size: [],
         block_user_connections: blockingSpaces,
         values: {},

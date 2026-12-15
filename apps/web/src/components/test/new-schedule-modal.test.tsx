@@ -38,7 +38,6 @@ const DEPS = {
   } as unknown as AgentDetail["input"],
   persistedModelId: null,
   persistedGenerationConfig: null,
-  persistedProxyId: null,
   homeWritable: true,
   hasFileInputs: false,
   agentIntegrations: [],

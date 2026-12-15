@@ -73,7 +73,7 @@ const CODE_PATTERNS = [
  */
 const TEST_RESULT_PATTERN = /\berror:\s*"([A-Z][A-Z_]*)"/g;
 const BUILDS_TEST_RESULTS =
-  /^apps\/api\/src\/(lib\/network-error|services\/(org-models|org-proxies|model-providers\/)|routes\/(models|proxies|model-provider-credentials))/;
+  /^apps\/api\/src\/(lib\/network-error|services\/(org-models|model-providers\/)|routes\/(models|model-provider-credentials))/;
 
 /** Every member of a closed union: a missing or a stale one is a type error. */
 const membersOf = <T extends string>(members: Record<T, true>): string[] => Object.keys(members);

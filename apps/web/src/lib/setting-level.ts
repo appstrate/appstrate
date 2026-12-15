@@ -10,7 +10,7 @@ type OrgPackageSettings =
 /** Where settings are edited: the organization's level (« Tous les espaces »), or the working space's. */
 export type SettingLevel = "space" | "organization";
 
-/** What an unset model, proxy or run size falls back to: in a space the organization's choice, else its default. */
+/** What an unset model or run size falls back to: in a space the organization's choice, else its default. */
 export function inheritedValue<T>(
   level: SettingLevel,
   organization: T | null,

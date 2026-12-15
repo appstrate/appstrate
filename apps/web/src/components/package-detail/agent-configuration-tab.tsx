@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BrainCircuit, Globe } from "lucide-react";
+import { BrainCircuit } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
 import type { SelectOption } from "@/components/app-ui/option-select";
@@ -16,11 +16,9 @@ import {
 } from "../../hooks/use-models";
 import { isModelPinUnavailable } from "../../lib/model-selectability";
 import { ModelSelect } from "../model-select";
-import { useProxies, useAgentProxy, useSetAgentProxy } from "../../hooks/use-proxies";
 import { useAgentRunSize, useSetAgentRunSize, type RunSize } from "../../hooks/use-run-size";
 import { formatMemoryMb } from "../../lib/format-memory";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { usePermissions } from "../../hooks/use-permissions";
 import { EmptyState, EmptyStateAction } from "../page-states";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
@@ -475,32 +473,28 @@ function ModelSectionEditor({
   );
 }
 
-// ─── Proxy & Run Size: applied at once ──────────────────────────────
+// ─── Run Size: applied at once ──────────────────────────────────────
 
 const INHERIT = "__inherit__";
-const NO_OPTIONS: SelectOption[] = [];
 
 /**
- * A setting applied as soon as it is picked (the proxy, the run size): its select, whose first
+ * A setting applied as soon as it is picked (the run size): its select, whose first
  * option inherits, the note against the other level, and the write's feedback.
  */
 function AppliedSettingRow<V extends string>({
   packageId,
   level,
   canWrite,
-  setting,
   label,
   description,
   overrides,
   stored,
   inherited,
   name,
-  leading = NO_OPTIONS,
   options,
   space,
   orgBody,
 }: Omit<LevelProps, "organization"> & {
-  setting: "proxy" | "run_size";
   label: string;
   description: ReactNode;
   overrides: readonly SpaceOverride[];
@@ -508,8 +502,6 @@ function AppliedSettingRow<V extends string>({
   /** What `null` takes: the default at the organization's level, the organization's in a space. */
   inherited: V | null;
   name: (value: V) => string;
-  /** Options after the inherit one, before `options`. */
-  leading?: SelectOption[];
   options: SelectOption[];
   /** The space's write. */
   space: {
@@ -534,7 +526,7 @@ function AppliedSettingRow<V extends string>({
       note={levelNote(t, level, {
         packageId,
         type: "agent",
-        target: { setting },
+        target: { setting: "run_size" },
         overrides,
         value: stored,
         inherited,
@@ -559,72 +551,11 @@ function AppliedSettingRow<V extends string>({
           disabled={mutation.isPending}
           leading={[
             { value: INHERIT, label: inheritOptionLabel(t, level, inherited && name(inherited)) },
-            ...leading,
           ]}
           options={options}
         />
       )}
     </SettingRow>
-  );
-}
-
-/** The organization has no proxy to route through: the button opens the proxy creation itself. */
-function NoProxyState() {
-  const { t } = useTranslation(["agents", "settings"]);
-  const canReach = useCanReach();
-  const proxies = useOrgPath()("settings/proxies");
-  const { can } = usePermissions();
-  return (
-    <EmptyState
-      icon={Globe}
-      compact
-      message={t("detail.configuration.proxyEmpty")}
-      hint={t("detail.configuration.proxyEmptyHint")}
-    >
-      <EmptyStateAction
-        action={{
-          label: t("proxies.add", { ns: "settings" }),
-          to: `${proxies}?newProxy=1`,
-          hidden: !canReach(proxies) || !can("proxies:write"),
-        }}
-      />
-    </EmptyState>
-  );
-}
-
-function ProxySection(props: LevelProps) {
-  const { packageId, level, organization } = props;
-  const { t } = useTranslation(["agents", "settings"]);
-  const atOrg = level === "organization";
-  const { data: orgProxies, isLoading: orgProxiesLoading } = useProxies();
-  const space = useAgentProxy(atOrg ? undefined : packageId);
-  const setAgentProxy = useSetAgentProxy(packageId);
-  if (orgProxiesLoading || space.isLoading) return <SettingsSkeleton rows={1} />;
-  if (!orgProxies) return null;
-  if (orgProxies.length === 0) return <NoProxyState />;
-  const stored = atOrg ? organization : space.data;
-  if (!stored) return null;
-
-  const none = t("proxies.agent.none", { ns: "settings" });
-  return (
-    <AppliedSettingRow
-      {...props}
-      setting="proxy"
-      label={t("detail.configuration.proxyRoute")}
-      description={t("detail.configuration.proxyDescription")}
-      overrides={organization?.overrides.proxy ?? []}
-      stored={stored.proxyId}
-      inherited={inheritedValue(
-        level,
-        space.data?.organization.proxyId ?? null,
-        orgProxies.find((p) => p.is_default && p.enabled)?.id ?? null,
-      )}
-      name={(id) => (id === "none" ? none : (orgProxies.find((p) => p.id === id)?.label ?? id))}
-      leading={[{ value: "none", label: none }]}
-      options={orgProxies.map((p) => ({ value: p.id, label: p.label }))}
-      space={setAgentProxy}
-      orgBody={(proxyId) => ({ proxyId })}
-    />
   );
 }
 
@@ -660,7 +591,6 @@ function RunSizeSection(props: LevelProps) {
   return (
     <AppliedSettingRow
       {...props}
-      setting="run_size"
       label={t("detail.configuration.runSize")}
       description={
         <>
@@ -704,7 +634,7 @@ export function AgentConfigurationTab({
 }: {
   packageId: string;
   /** One section per settings entry: the rail decides which, this renders it. */
-  section: "model" | "proxy" | "size" | "inputs";
+  section: "model" | "size" | "inputs";
 }) {
   const { data: detail } = usePackageDetail("agent", packageId);
   const { level, canWrite } = useSettingLevel("agent");
@@ -725,7 +655,6 @@ export function AgentConfigurationTab({
   const orgSettings = readsOrganization ? organization.data : undefined;
   const levelProps = { packageId, level, canWrite, organization: orgSettings };
   if (section === "model") return <ModelSection {...levelProps} />;
-  if (section === "proxy") return <ProxySection {...levelProps} />;
   if (section === "size") return <RunSizeSection {...levelProps} />;
 
   if (!detail) return null;

@@ -6,11 +6,9 @@ import { useTranslation } from "react-i18next";
 import { Label } from "@appstrate/ui/components/label";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { isQueryInFlight } from "../lib/query-state";
-import { OptionSelect } from "@/components/app-ui/option-select";
 import { useModels } from "../hooks/use-models";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { ModelSelect } from "./model-select";
-import { useProxies } from "../hooks/use-proxies";
 import { useIntegrationDetail } from "../hooks/use-integrations";
 import { useIntegrationName } from "../hooks/use-integration-name";
 import {
@@ -28,11 +26,6 @@ import {
   type ModelGenerationSettings,
 } from "@appstrate/core/model-generation";
 
-const INHERIT = "__inherit__";
-// Wire value the server recognizes as "no proxy" (distinct from INHERIT). Emitted
-// verbatim so a scheduled run with "None" is not silently routed through the org-default proxy.
-const NONE = "none";
-
 interface AgentIntegrationRef {
   id: string;
   tools?: string[] | "*";
@@ -45,13 +38,11 @@ interface RunOverridesPanelProps {
   persistedModelId: string | null;
   /** The generation defaults going with it, shown as the inherit baseline. */
   persistedGenerationConfig: ModelGenerationSettings | null;
-  /** The agent's proxy in the space (`in_force`); null = the org default. */
-  persistedProxyId: string | null;
   /** The agent's `dependencies.integrations`; drives the connection pickers (empty hides the section). */
   agentIntegrations?: AgentIntegrationRef[];
   /** Current value (controlled). */
   value: RunOverridesValue;
-  /** A model, generation or proxy change: the whole next value. */
+  /** A model or generation change: the whole next value. */
   onChange: (next: RunOverridesValue) => void;
   /**
    * One integration's connection pick. A picker calls it once its connect popup settles,
@@ -97,7 +88,7 @@ function OverrideRow({
 }
 
 /**
- * Override editor for model, proxy and integration connections, shared by the schedule
+ * Override editor for model and integration connections, shared by the schedule
  * editor and the run launcher (no pick = the agent default). The value is a delta: a
  * field is present only when it differs from the persisted default. Agent parameters
  * ({@link AgentInputForm}) and version ({@link AgentVersionField}) are deliberately NOT here.
@@ -106,7 +97,6 @@ export function RunOverridesPanel({
   packageId,
   persistedModelId,
   persistedGenerationConfig,
-  persistedProxyId,
   agentIntegrations,
   value,
   onChange,
@@ -117,35 +107,18 @@ export function RunOverridesPanel({
 }: RunOverridesPanelProps) {
   const { t } = useTranslation(["agents", "settings"]);
   const modelsQuery = useModels();
-  const proxiesQuery = useProxies();
   const { data: orgModels } = modelsQuery;
-  const { data: orgProxies } = proxiesQuery;
   // A row stands in as a skeleton until its list lands, and is dropped only if it lands empty.
   const modelsPending = isQueryInFlight(modelsQuery);
-  const proxiesPending = isQueryInFlight(proxiesQuery);
 
   // The inherited row stays visible even when the default is unavailable, so an override can be cleared.
   const orgDefaultModel = orgModels?.find((model) => model.is_default);
-  const orgDefaultProxy = orgProxies?.find((proxy) => proxy.is_default && proxy.enabled);
   const inheritedModel = inheritedEntry(
     orgModels,
     persistedModelId,
     orgDefaultModel,
     isModelSelectable,
   );
-  const inheritedProxy = inheritedEntry(
-    orgProxies,
-    persistedProxyId,
-    orgDefaultProxy,
-    (proxy) => proxy.enabled,
-  );
-  // A schedule keeps an override whose entry was deleted: show it, not a blank select.
-  const goneProxyOverride =
-    value.proxy_id_override &&
-    value.proxy_id_override !== NONE &&
-    !orgProxies?.some((p) => p.id === value.proxy_id_override)
-      ? value.proxy_id_override
-      : null;
 
   const setModel = (next: string | null) => {
     const nextModel =
@@ -170,16 +143,6 @@ export function RunOverridesPanel({
     onChange(nextValue);
   };
 
-  const setProxy = (next: string) => {
-    if (next === INHERIT || next === (persistedProxyId ?? INHERIT)) {
-      const { proxy_id_override: _omit, ...rest } = value;
-      void _omit;
-      onChange(rest);
-    } else {
-      onChange({ ...value, proxy_id_override: next });
-    }
-  };
-
   const setGeneration = (generation: ModelGenerationSettings) => {
     if (Object.keys(generation).length === 0) {
       const { generation_config_override: _omit, ...rest } = value;
@@ -192,7 +155,6 @@ export function RunOverridesPanel({
 
   const selectedModel =
     orgModels?.find((model) => model.id === value.model_id_override) ?? inheritedModel;
-  const proxySelectValue = value.proxy_id_override ?? INHERIT;
 
   return (
     <div className={layout === "launch" ? "flex flex-col gap-4" : undefined}>
@@ -260,53 +222,6 @@ export function RunOverridesPanel({
             {t("run.overrides.generationInheritHint", { ns: "agents" })}
           </p>
         )}
-
-      {(proxiesPending || (orgProxies && orgProxies.length > 0)) && (
-        <OverrideRow
-          layout={layout}
-          label={t("detail.configSectionProxy", { ns: "agents" })}
-          description={t("schedule.settings.proxyHint", { ns: "agents" })}
-        >
-          {proxiesPending || !orgProxies ? (
-            <Skeleton className="h-10 w-full" />
-          ) : (
-            <OptionSelect
-              value={proxySelectValue}
-              onValueChange={setProxy}
-              leading={[
-                {
-                  value: INHERIT,
-                  label:
-                    persistedProxyId === NONE
-                      ? t("run.overrides.proxyInheritWithDefault", {
-                          ns: "agents",
-                          name: t("run.overrides.proxyNone", { ns: "agents" }),
-                        })
-                      : inheritedProxy
-                        ? t("run.overrides.proxyInheritWithDefault", {
-                            ns: "agents",
-                            name: inheritedProxy.label,
-                          })
-                        : t("run.overrides.proxyInherit", { ns: "agents" }),
-                },
-              ]}
-              options={[
-                { value: NONE, label: t("run.overrides.proxyNone", { ns: "agents" }) },
-                ...(goneProxyOverride
-                  ? [
-                      {
-                        value: goneProxyOverride,
-                        label: t("run.overrides.proxyGone", { ns: "agents" }),
-                        disabled: true,
-                      },
-                    ]
-                  : []),
-                ...orgProxies.map((p) => ({ value: p.id, label: p.label })),
-              ]}
-            />
-          )}
-        </OverrideRow>
-      )}
 
       {agentIntegrations && agentIntegrations.length > 0 && onConnectionPick && (
         <ConnectionOverridesSection

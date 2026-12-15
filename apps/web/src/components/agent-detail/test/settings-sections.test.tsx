@@ -129,7 +129,6 @@ describe("agent Configuration", () => {
     // A text only its own panel shows, per section.
     const ownText: Record<string, keyof typeof agentsFr> = {
       model: "detail.configuration.modelIntro",
-      proxy: "detail.configuration.proxyIntro",
       size: "detail.configuration.runSizeIntro",
       inputs: "detail.configuration.inputsDescription",
       connections: "detail.configuration.connectionsDescription",
@@ -153,7 +152,6 @@ describe("agent Configuration", () => {
     const hidden = renderSection("model", DETAIL);
     expect(railIds(hidden.slice(0, hidden.indexOf("</aside>")))).toEqual([
       "model",
-      "proxy",
       "size",
       "schedules",
     ]);

@@ -7,8 +7,7 @@ export const SECTION_PARAM = "section";
 
 export const CONFIGURATION_TAB = "configuration";
 
-export type ConfigurationSection =
-  "model" | "proxy" | "size" | "inputs" | "connections" | "schedules";
+export type ConfigurationSection = "model" | "size" | "inputs" | "connections" | "schedules";
 
 export type IntegrationConfigurationSection = "authentication" | "access" | "tools";
 

@@ -22,7 +22,6 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     duration: 4200,
     error: null,
     file_counts: { input: 2, output: 1 },
-    proxy_label: "eu-proxy",
     user_name: "Alice",
     package_ephemeral: true,
     token_usage: {

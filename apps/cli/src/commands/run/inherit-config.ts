@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Fetch the per-space run-config (model / generation / proxy /
- * stored input layer) for `<spaceId, packageId>` and
+ * Fetch the per-space run-config (model / generation / stored input
+ * layer) for `<spaceId, packageId>` and
  * merge it with the user's CLI flags + env vars. Source of truth lives server-side at
  * `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`
  * — the UI consumes the same payload, so a CLI run with no overrides
@@ -11,8 +11,8 @@
  * one otherwise — the space holds no pin to carry over.
  *
  * Merge order (highest priority first):
- *   1. Explicit CLI flags (--model / --proxy / @spec)
- *   2. Environment variables (APPSTRATE_MODEL_ID / APPSTRATE_PROXY)
+ *   1. Explicit CLI flags (--model / @spec)
+ *   2. Environment variable APPSTRATE_MODEL_ID
  *   3. `run-config` payload returned by the API
  *   4. Built-in defaults (none for these fields)
  *
@@ -33,8 +33,6 @@ export interface InheritedRunConfig {
   modelId: string | null;
   /** Persisted generation defaults for local parity with platform runs. */
   generation: ModelGenerationSettings | null;
-  /** Proxy id to pass to the run pipeline, or null when nothing is set. */
-  proxyId: string | null;
   /**
    * `space_packages.input_settings.values` — layer 2 of the platform's
    * input resolution. Empty when nothing was inherited.
@@ -136,23 +134,18 @@ interface MergeRunConfigInputs {
   inherited: ResolvedRunConfig | null;
   /** `--model <id>` flag value. */
   flagModel?: string;
-  /** `--proxy <id>` flag value. */
-  flagProxy?: string;
   /** APPSTRATE_MODEL_ID env var. */
   envModel?: string;
-  /** APPSTRATE_PROXY env var. */
-  envProxy?: string;
 }
 
 /**
  * Apply the documented merge order.
  *
- * `modelId` / `proxyId`: first-non-null wins (`flag > env > inherited`).
- * Mirrors the platform's per-run override precedence on
- * `POST /api/agents/.../run` where the request body's `modelId` /
- * `proxyId` win over the value persisted in `space_packages` —
- * the CLI just adds an `env` rung so `APPSTRATE_MODEL_ID` /
- * `APPSTRATE_PROXY` keep working in CI.
+ * `modelId`: first-non-null wins (`flag > env > inherited`). Mirrors the
+ * platform's per-run override precedence on `POST /api/agents/.../run`,
+ * where the request body's `modelId` wins over the value persisted in
+ * `space_packages` — the CLI just adds an `env` rung so
+ * `APPSTRATE_MODEL_ID` keeps working in CI.
  *
  * `inputValues` / `lockedInputFields`: passed through untouched — they are
  * not a CLI flag's business. `run.ts` layers them between the author
@@ -161,11 +154,9 @@ interface MergeRunConfigInputs {
 export function mergeRunConfig(inputs: MergeRunConfigInputs): InheritedRunConfig {
   const inherited = inputs.inherited;
   const modelId = inputs.flagModel ?? inputs.envModel ?? inherited?.modelId ?? null;
-  const proxyId = inputs.flagProxy ?? inputs.envProxy ?? inherited?.proxyId ?? null;
   return {
     modelId,
     generation: inherited?.generation ?? null,
-    proxyId,
     inputValues: inherited?.input.values ?? {},
     lockedInputFields: inherited?.input.locked_fields ?? [],
     inherited: inherited !== null,

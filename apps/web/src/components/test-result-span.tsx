@@ -6,7 +6,7 @@ import { refusalMessage } from "../lib/mutation-error";
 
 /**
  * Inline connection-test result — green latency on success, red message on
- * failure. Shared by every "test this credential/model/proxy" surface so the
+ * failure. Shared by every "test this credential/model" surface so the
  * success/failure rendering never forks. The caller supplies the i18n keys for
  * its own namespace (`{ latency }` / `{ message }` interpolation).
  */

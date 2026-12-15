@@ -189,8 +189,6 @@ export interface RunRemoteOptions {
   input: Record<string, unknown>;
   /** Model id override (or `null` to clear). */
   modelId?: string | null;
-  /** Proxy id override (or `"none"` to disable). */
-  proxyId?: string | null;
   /** `--connection` picks, sent as the trigger body's `connection_overrides`. */
   connectionOverrides?: ConnectionOverrides | undefined;
 
@@ -577,7 +575,6 @@ async function triggerRun(
     input: opts.input,
   };
   if (opts.modelId != null) body.modelId = opts.modelId;
-  if (opts.proxyId != null) body.proxyId = opts.proxyId;
   if (opts.connectionOverrides) body.connection_overrides = opts.connectionOverrides;
 
   const headers = platformHeaders(opts, { "Content-Type": "application/json" });

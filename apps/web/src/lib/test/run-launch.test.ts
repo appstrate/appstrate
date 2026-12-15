@@ -20,6 +20,7 @@ import {
   readinessRefusal,
   launchFlight,
   retryLaunch,
+  runAgentRequest,
 } from "../run-launch.ts";
 
 describe("launchFlight", () => {
@@ -182,7 +183,6 @@ describe("retryLaunch", () => {
     const launch = {
       version: "draft",
       modelId: "model_1",
-      proxyId: "none",
       generation: { temperature: 0.2 },
       dependencyOverrides: { "@acme/skill": "draft" },
     };
@@ -255,7 +255,6 @@ describe("launchFromOptions", () => {
         overrides: {
           model_id_override: "model_1",
           generation_config_override: { temperature: 0.2 },
-          proxy_id_override: "proxy_1",
           connection_overrides: { "@acme/crm": ["conn_1"] },
         },
         declaredIntegrations: ["@acme/crm"],
@@ -266,7 +265,6 @@ describe("launchFromOptions", () => {
       version: "1.0.0",
       modelId: "model_1",
       generation: { temperature: 0.2 },
-      proxyId: "proxy_1",
       connectionOverrides: { "@acme/crm": ["conn_1"] },
       dependencyOverrides: { "@acme/skill": "draft" },
     });
@@ -291,19 +289,42 @@ describe("launchFromOptions", () => {
     ).toEqual(picks);
   });
 
-  it('passes the "none" proxy pick through: it is the wire value for no proxy', () => {
-    expect(
-      launchFromOptions({ ...untouched, overrides: { proxy_id_override: "none" } }).proxyId,
-    ).toBe("none");
-  });
-
   it("leaves out empty overrides instead of sending blanks", () => {
     expect(
       launchFromOptions({
         ...untouched,
-        overrides: { model_id_override: "", proxy_id_override: "" },
+        overrides: { model_id_override: "" },
       }),
     ).toEqual({ version: "draft" });
+  });
+});
+
+describe("the launch body", () => {
+  it("carries every option a launch sets, and no route choice: the instance owns it", () => {
+    const { body } = runAgentRequest(
+      "@acme/reporter",
+      launchFromOptions({
+        input: { prompt: "bonjour" },
+        version: "1.0.0",
+        overrides: {
+          model_id_override: "model_1",
+          generation_config_override: { temperature: 0.2 },
+          connection_overrides: { "@acme/crm": ["conn_1"] },
+        },
+        declaredIntegrations: ["@acme/crm"],
+        dependencyOverrides: { "@acme/skill": "draft" },
+      }),
+      "spc_a",
+    );
+    // Read as a plain record: the spec types free-form input as `Record<string, never>`.
+    const sent: Record<string, unknown> = body;
+    expect(sent).toEqual({
+      input: { prompt: "bonjour" },
+      connection_overrides: { "@acme/crm": ["conn_1"] },
+      modelId: "model_1",
+      generation: { temperature: 0.2 },
+      dependency_overrides: { "@acme/skill": "draft" },
+    });
   });
 });
 

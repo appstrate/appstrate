@@ -21,15 +21,15 @@ import { IntegrationOverridesPill } from "../../integration-detail/integration-o
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const VENTES = { id: "spc_v", name: "Ventes", value: "prx_us", can_reset: true };
-const MARKETING = { id: "spc_m", name: "Marketing", value: "prx_eu", can_reset: true };
+const VENTES = { id: "spc_v", name: "Ventes", value: "m_gpt", can_reset: true };
+const MARKETING = { id: "spc_m", name: "Marketing", value: "m_claude", can_reset: true };
 const RH = { id: "spc_r", name: "RH", value: "none", can_reset: false };
-const NAMES: Record<string, string> = { prx_us: "Proxy US", prx_eu: "Proxy EU", none: "Aucun" };
+const NAMES: Record<string, string> = { m_gpt: "GPT", m_claude: "Claude", none: "Aucun" };
 
 const JURIDIQUE = {
   id: "spc_l",
   name: "Juridique",
-  value: "prx_us",
+  value: "m_gpt",
   can_reset: false,
   locked: true,
 };
@@ -44,8 +44,8 @@ function body(
   return render(
     <OverridesPopoverBody
       type={type}
-      organization="Proxy EU"
-      rows={overrideRows(overrides, "prx_eu", (value) => NAMES[String(value)] ?? String(value))}
+      organization="Claude"
+      rows={overrideRows(overrides, "m_claude", (value) => NAMES[String(value)] ?? String(value))}
       pending={pending}
       onReset={() => {}}
       onResetAll={() => {}}
@@ -59,13 +59,13 @@ const row = (html: string, id: string) =>
 
 describe("the overrides popover", () => {
   it("opens on the organization's value", () => {
-    expect(body([VENTES])).toContain("Organisation : Proxy EU");
+    expect(body([VENTES])).toContain("Organisation : Claude");
   });
 
   it("names each space's value, « même valeur » when it equals the organization's", () => {
     const html = body([VENTES, MARKETING]);
     expect(row(html, "spc_v")).toContain("Ventes");
-    expect(row(html, "spc_v")).toContain("Proxy US");
+    expect(row(html, "spc_v")).toContain("GPT");
     expect(row(html, "spc_m")).toContain("Même valeur que l’organisation");
   });
 
@@ -109,15 +109,15 @@ describe("the overrides popover", () => {
   });
 });
 
-const SUD = { id: "spc_s", name: "Sud", value: "prx_us", can_reset: true };
-const NORD = { id: "spc_n", name: "Nord", value: "prx_ca", can_reset: true };
-/** A reset's consequence by the space's own value, under the organization's « Proxy EU ». */
+const SUD = { id: "spc_s", name: "Sud", value: "m_gpt", can_reset: true };
+const NORD = { id: "spc_n", name: "Nord", value: "m_mistral", can_reset: true };
+/** A reset's consequence by the space's own value, under the organization's « Claude ». */
 const SENTENCES: Record<string, string> = {
-  prx_us: "Les choix seront supprimés.",
-  prx_ca: "Des planifications pourront être désactivées.",
+  m_gpt: "Les choix seront supprimés.",
+  m_mistral: "Des planifications pourront être désactivées.",
 };
 const consequenceOf = (organization: string | null, own: string) =>
-  organization === "prx_eu" ? (SENTENCES[own] ?? null) : "Mauvaise valeur d’organisation.";
+  organization === "m_claude" ? (SENTENCES[own] ?? null) : "Mauvaise valeur d’organisation.";
 
 /**
  * The pill over Ventes, Marketing, Sud and Nord after one click in its popover (a space's
@@ -137,7 +137,7 @@ function pillAfter(
     tree = OverridesPill({
       type: "integration",
       overrides: clicked ? then : [VENTES, MARKETING, SUD, NORD],
-      organization: { value: "prx_eu", label: "Proxy EU" },
+      organization: { value: "m_claude", label: "Claude" },
       format: (value) => NAMES[value] ?? value,
       reset: { pendingIds: null, reset: (ids) => void resets.push(ids) },
       consequence,
@@ -163,7 +163,7 @@ function pillAfter(
 
 describe("returning spaces to the organization's value", () => {
   const ALL =
-    "Ventes, Marketing, Sud et Nord reprendront la valeur de l’organisation (Proxy EU) et perdront la leur.";
+    "Ventes, Marketing, Sud et Nord reprendront la valeur de l’organisation (Claude) et perdront la leur.";
 
   it("resets one space at once when its reset has no consequence", () => {
     for (const consequence of [undefined, consequenceOf]) {
@@ -179,7 +179,7 @@ describe("returning spaces to the organization's value", () => {
     expect(confirm).toMatchObject({
       title: "Rétablir la valeur de l’organisation dans Ventes ?",
       description:
-        "Ventes reprendra la valeur de l’organisation (Proxy EU) et perdra la sienne. Les choix seront supprimés.",
+        "Ventes reprendra la valeur de l’organisation (Claude) et perdra la sienne. Les choix seront supprimés.",
     });
     confirm!.onConfirm();
     expect(resets).toEqual([[VENTES.id]]);
@@ -283,14 +283,14 @@ describe("an integration's governance pill (its default, an agent's pin)", () =>
   }
 
   it("names the organization's value, or what a space following none gets", () => {
-    expect(pillProps("prx_eu").organization.label).toBe("prx_eu (Connexion indisponible)");
+    expect(pillProps("m_claude").organization.label).toBe("m_claude (Connexion indisponible)");
     expect(pillProps(null).organization.label).toBe("Aucune");
   });
 
   it("names a space's own connection the organization's cannot, and states a consequence by its key", () => {
     const pill = pillProps(null);
-    expect(pill.format("prx_us")).toBe("prx_us (Connexion de l’espace)");
-    expect(pill.consequence?.(null, "prx_us")).toBe("Rétablir");
-    expect(pillProps("prx_eu").consequence?.("prx_eu", "prx_us")).toBeNull();
+    expect(pill.format("m_gpt")).toBe("m_gpt (Connexion de l’espace)");
+    expect(pill.consequence?.(null, "m_gpt")).toBe("Rétablir");
+    expect(pillProps("m_claude").consequence?.("m_claude", "m_gpt")).toBeNull();
   });
 });

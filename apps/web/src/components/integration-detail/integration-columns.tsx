@@ -4,7 +4,7 @@
  * The column sets of the integration detail's two tables (`connections-table.tsx`,
  * `clients-table.tsx`).
  *
- * Both are the same FAMILY as the models, credentials and proxies tables. A
+ * Both are the same FAMILY as the models and credentials tables. A
  * stable provenance value gets its own text column; badges are reserved for
  * row states that benefit from visual emphasis.
  *
@@ -258,7 +258,7 @@ export function useConnectionColumns({
     ...spaceColumn,
     {
       id: "status",
-      header: t("proxies.col.status"),
+      header: t("table.column.status"),
       width: 120,
       elastic: true,
       cell: (c) => <StatusCell connection={c} />,

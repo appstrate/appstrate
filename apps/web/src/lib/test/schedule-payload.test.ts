@@ -51,10 +51,10 @@ describe("scheduleCreatePayload", () => {
     });
   });
 
-  it("sends the picked actor, version, model and picks", () => {
+  it("sends the picked actor, version, model and picks, and no route choice", () => {
     expect(
       create({
-        overrides: { connection_overrides: PICKS, model_id_override: "m1", proxy_id_override: "p" },
+        overrides: { connection_overrides: PICKS, model_id_override: "m1" },
         versionOverride: "draft",
         actor: BOB,
         input: { topic: "ai" },
@@ -65,7 +65,6 @@ describe("scheduleCreatePayload", () => {
       timezone: "UTC",
       input: { topic: "ai" },
       model_id_override: "m1",
-      proxy_id_override: "p",
       connection_overrides: PICKS,
       version_override: "draft",
       actor: BOB,
@@ -152,7 +151,6 @@ describe("scheduleUpdatePayload", () => {
     expect(update({ overrides: { model_id_override: "m1" } })).toEqual({
       model_id_override: "m1",
       generation_config_override: null,
-      proxy_id_override: null,
     });
   });
 
@@ -162,18 +160,14 @@ describe("scheduleUpdatePayload", () => {
 });
 
 describe("scheduleExecutionPayload", () => {
-  it("sends every override, null when cleared", () => {
+  it("sends every override, null when cleared, and no route choice", () => {
     expect(scheduleExecutionPayload({})).toEqual({
       model_id_override: null,
       generation_config_override: null,
-      proxy_id_override: null,
     });
-    expect(
-      scheduleExecutionPayload({ model_id_override: "gpt", proxy_id_override: "prx_1" }),
-    ).toEqual({
+    expect(scheduleExecutionPayload({ model_id_override: "gpt" })).toEqual({
       model_id_override: "gpt",
       generation_config_override: null,
-      proxy_id_override: "prx_1",
     });
   });
 
