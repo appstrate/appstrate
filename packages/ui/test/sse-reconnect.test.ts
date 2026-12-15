@@ -5,50 +5,10 @@
 import { describe, it, expect } from "bun:test";
 import {
   followSseStream,
-  isRetryableStreamStatus,
-  reconnectUntilRefused,
   retryAfterMs,
   sleepUnlessAborted,
   streamBackoff,
 } from "../src/sse-reconnect";
-
-describe("isRetryableStreamStatus", () => {
-  it("gives up on a refusal of the request itself", () => {
-    for (const status of [400, 401, 403, 404]) expect(isRetryableStreamStatus(status)).toBe(false);
-  });
-
-  it("retries a rate limit and a server-side failure", () => {
-    for (const status of [429, 500, 502, 503]) expect(isRetryableStreamStatus(status)).toBe(true);
-  });
-});
-
-describe("reconnectUntilRefused", () => {
-  it("stops at the first refusal, without backing off", async () => {
-    let connects = 0;
-    let backoffs = 0;
-    await reconnectUntilRefused(
-      async () => (++connects, "refused"),
-      new AbortController().signal,
-      async () => void backoffs++,
-    );
-    expect([connects, backoffs]).toEqual([1, 0]);
-  });
-
-  it("backs off and retries an ended stream or a failed attempt until aborted", async () => {
-    const controller = new AbortController();
-    let connects = 0;
-    await reconnectUntilRefused(
-      async () => {
-        if (++connects === 3) controller.abort();
-        if (connects === 1) throw new Error("503");
-        return "ended";
-      },
-      controller.signal,
-      async () => {},
-    );
-    expect(connects).toBe(3);
-  });
-});
 
 describe("sleepUnlessAborted", () => {
   it("leaves no abort listener behind once the delay elapsed", async () => {
@@ -156,7 +116,10 @@ describe("followSseStream", () => {
 
   it("gives up on a refusal the server would repeat, and on a 2xx that is no event stream", async () => {
     for (const answer of [
-      new Response("{}", { status: 403, headers: { "Content-Type": "application/problem+json" } }),
+      ...[400, 401, 403, 404].map(
+        (status) =>
+          new Response("{}", { status, headers: { "Content-Type": "application/problem+json" } }),
+      ),
       new Response("<html>", { headers: { "Content-Type": "text/html" } }),
     ]) {
       let fetches = 0;

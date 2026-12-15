@@ -302,11 +302,6 @@ export function readsRunsInSomeSpace(spaces: Parameters<typeof spacesWhere>[0]):
   return spaces ? spacesWhere(spaces, (can) => canReadRuns(can)).length > 0 : null;
 }
 
-/** The organization stream's URL: the organization in the path, the channels and a role preview in the query. Exported for its test. */
-export function orgStreamUrl(orgId: string, channels: string, viewAs: string | null): string {
-  return realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs });
-}
-
 /**
  * The organization stream: one SSE subscription for every space the session reads, followed by
  * `followSseStream` (fetch + ReadableStream, NOT EventSource — do not convert).
@@ -329,7 +324,8 @@ function useOrgStream(channels: string | null) {
 
     const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
-    void followSseStream(orgStreamUrl(orgId, channels, viewAs), controller.signal, {
+    const url = realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs });
+    void followSseStream(url, controller.signal, {
       onOpen: () => reconciler.connected(Date.now()),
       onFrame: ({ event, data }) => {
         if (event === "run_update" && data) {

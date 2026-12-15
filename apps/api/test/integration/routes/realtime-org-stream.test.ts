@@ -64,9 +64,8 @@ async function orgStream(
   query = "",
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  // Queries are written `&name=value`, as appended to the org parameter the stream used to take.
-  const q = query.replace(/^&/, "");
-  return await app.request(`/api/orgs/${caller.orgId}/realtime${q ? `?${q}` : ""}`, {
+  // Queries are written `&name=value`.
+  return await app.request(`/api/orgs/${caller.orgId}/realtime${query.replace(/^&/, "?")}`, {
     headers: { Cookie: caller.cookie, Accept: "text/event-stream", ...headers },
   });
 }

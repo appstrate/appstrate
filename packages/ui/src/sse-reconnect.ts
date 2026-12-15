@@ -11,24 +11,6 @@
 
 import { parseSseFrames, type SseFrame } from "@appstrate/core/sse";
 
-/** A 4xx other than 429 answers the request itself: the stream reopens when its inputs change, not on a timer. */
-export function isRetryableStreamStatus(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
-/** Reconnect until aborted or refused; a throw is retried like an ended stream. */
-export async function reconnectUntilRefused(
-  connect: () => Promise<"refused" | "ended">,
-  signal: AbortSignal,
-  backoff: () => Promise<void>,
-): Promise<void> {
-  while (!signal.aborted) {
-    const outcome = await connect().catch(() => "failed" as const);
-    if (signal.aborted || outcome === "refused") return;
-    await backoff();
-  }
-}
-
 const BASE_DELAY_MS = 1000;
 const MAX_DELAY_MS = 30_000;
 
@@ -99,7 +81,7 @@ export interface SseStreamHandlers {
  * 429, or a 2xx that is not `text/event-stream`). Between attempts it waits {@link streamBackoff},
  * at least the stream's last `retry:` or the refusal's `Retry-After`. Resolves when it stops.
  */
-export function followSseStream(
+export async function followSseStream(
   url: string | (() => string),
   signal: AbortSignal,
   handlers: SseStreamHandlers,
@@ -117,7 +99,9 @@ export function followSseStream(
     const isEventStream = res.headers.get("Content-Type")?.startsWith("text/event-stream");
     if (!res.ok || !res.body || !isEventStream) {
       await handlers.onRejected?.(res);
-      if (!res.ok ? !isRetryableStreamStatus(res.status) : !isEventStream) {
+      // A 4xx other than 429 answers the request itself: the stream reopens when its inputs
+      // change, not on a timer.
+      if (res.ok ? !isEventStream : res.status !== 429 && res.status < 500) {
         handlers.onRefused?.(res);
         return "refused" as const;
       }
@@ -149,8 +133,11 @@ export function followSseStream(
     return "ended" as const;
   };
 
-  return reconnectUntilRefused(connectOnce, signal, () => {
+  // A throw is retried like an ended stream.
+  while (!signal.aborted) {
+    const outcome = await connectOnce().catch(() => "failed" as const);
+    if (signal.aborted || outcome === "refused") return;
     handlers.onRetry?.();
-    return backoff.wait();
-  });
+    await backoff.wait();
+  }
 }

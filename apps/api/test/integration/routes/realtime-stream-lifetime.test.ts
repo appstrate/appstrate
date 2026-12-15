@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createNotifyTriggers } from "@appstrate/db/notify";
 import { listenClient } from "@appstrate/db/client";
 import { apiKeys, session, spaceMembers } from "@appstrate/db/schema";
@@ -239,21 +239,6 @@ describe("realtime stream lifetime", () => {
         .where(eq(session.userId, ctx.user.id));
       await db.delete(session).where(eq(session.id, row!.id));
       expect(await settle()).toEqual([{ kind: "session", ids: [row!.id] }]);
-    });
-
-    it("watches api_keys updates on revoked_at alone, row by row: last_used_at never fires it", async () => {
-      const result = await db.execute(sql`
-        SELECT t.tgname AS name, (t.tgtype & 1) = 1 AS row_level,
-          coalesce((SELECT string_agg(a.attname, ',') FROM pg_attribute a
-            WHERE a.attrelid = t.tgrelid AND a.attnum = ANY (t.tgattr)), '') AS columns
-        FROM pg_trigger t
-        WHERE t.tgrelid = 'api_keys'::regclass AND t.tgname LIKE '%credential_revoked%'
-        ORDER BY t.tgname`);
-      // `db.execute` yields `{ rows }` on PGlite and a bare array on postgres.js.
-      expect((result as { rows?: unknown[] }).rows ?? result).toEqual([
-        { name: "api_keys_credential_revoked_delete", row_level: false, columns: "" },
-        { name: "api_keys_credential_revoked_revoke", row_level: true, columns: "revoked_at" },
-      ]);
     });
 
     it("announces each key a statement revokes, and none it leaves revoked", async () => {

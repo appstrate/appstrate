@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -88,7 +88,7 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 
 const openStreamsByPrincipal = new Map<string, number>();
 
-/** Take one of the principal's stream slots, or refuse with 429; the release frees it once. */
+/** Take one of the principal's stream slots, or refuse with 429; call the release once. */
 function acquireStreamSlot(principal: string): () => void {
   const held = openStreamsByPrincipal.get(principal) ?? 0;
   if (held >= MAX_STREAMS_PER_PRINCIPAL) {
@@ -101,11 +101,8 @@ function acquireStreamSlot(principal: string): () => void {
     });
   }
   openStreamsByPrincipal.set(principal, held + 1);
-  let released = false;
   return () => {
-    if (released) return;
-    released = true;
-    const left = (openStreamsByPrincipal.get(principal) ?? 1) - 1;
+    const left = openStreamsByPrincipal.get(principal)! - 1;
     if (left > 0) openStreamsByPrincipal.set(principal, left);
     else openStreamsByPrincipal.delete(principal);
   };
@@ -349,7 +346,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
  */
 async function validateChangeFeedAuth(
   c: Context<AppEnv>,
-): Promise<{ user: SessionUser; credential: ExpiringCredential }> {
+): Promise<StreamIdentity & { credential: ExpiringCredential }> {
   refuseNonCookieCredential(c, "The change feed accepts the dashboard session cookie only");
   const viewAsParam =
     c.req.header(VIEW_AS_HEADER) !== undefined
@@ -368,7 +365,8 @@ async function validateChangeFeedAuth(
   }
   const session = await sseSession(c);
   if (!session) throw unauthorized("Invalid or missing session");
-  return session;
+  // `orgId: null`: memberships are followed live, no grant is read.
+  return { userId: session.user.id, orgId: null, credential: session.credential };
 }
 
 /** Same refusal as `X-View-As` on the pipeline: never ignored, so a previewing client never gets real authority. */
@@ -533,52 +531,49 @@ interface SpaceStreamFilter {
 }
 
 /**
- * What a stream subscribes to: a space-scoped filter, the change feed of one user across the
- * orgs they belong to, read once the stream registered (`/changes`, services/realtime.ts
- * `ChangeSubscriber`), or one user's organization stream with the grants its route read.
+ * What a stream subscribes to: a space-scoped filter, or the change feed of one user across the
+ * orgs they belong to, read once the stream registered (`/changes`, services/realtime.ts `ChangeSubscriber`).
  */
 type StreamSubscription =
   | { kind: "space"; filter: SpaceStreamFilter }
   | { kind: "changes"; userId: string; loadOrgIds: () => Promise<Iterable<string>> }
-  | { kind: "org"; orgId: string; userId: string; grants: OrgStreamGrants };
+  | { kind: "org"; grants: OrgStreamGrants };
 
 type StreamAuthorization = ReturnType<typeof beginStreamAuthorization>;
 
-/**
- * A realtime route: its stream authorization begins before the handler's first read, so a
- * revocation committed while it reads ends the stream as soon as it opens. A handler that throws
- * before opening abandons it; once open, abandoning is a no-op.
- */
-function streamRoute(
-  handler: (c: Context<AppEnv>, auth: StreamAuthorization) => Promise<Response>,
-): (c: Context<AppEnv>) => Promise<Response> {
-  return async (c) => {
-    const auth = beginStreamAuthorization();
-    try {
-      return await handler(c, auth);
-    } finally {
-      auth.abandon();
-    }
-  };
-}
+/** Each stream request's authorization, begun by {@link beginAuthorization}. */
+const authorizations = new WeakMap<Context, StreamAuthorization>();
 
-interface StreamOpening {
-  subId: string;
-  subscription: StreamSubscription;
-  /** Whose grants and credential the stream carries: what ends it (services/realtime.ts). */
-  identity: StreamIdentity;
-  credentialExpiresAt: Date | null;
-  verbose: boolean;
-  onSubscribe?: (send: (evt: RealtimeEvent) => void) => void | Promise<void>;
-}
+/**
+ * Mounted ahead of every stream route: the stream's authorization begins before the handler's
+ * first read, so a revocation committed while it reads ends the stream as soon as it opens. A
+ * handler that throws before opening abandons it; once open, abandoning is a no-op.
+ */
+const beginAuthorization: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const auth = beginStreamAuthorization();
+  authorizations.set(c, auth);
+  try {
+    await next();
+  } finally {
+    auth.abandon();
+  }
+};
 
 /**
  * Open an SSE stream for a subscription, with verbose toggle and ping keep-alive. It ends when a
- * signal names its identity, when its credential expires, or when the client goes away; the
- * client reconnects after the `retry:` it was sent and is authorized again.
+ * signal names its `identity` (whose grants and credential it carries, services/realtime.ts), when
+ * its credential expires, or when the client goes away; the client reconnects after the `retry:`
+ * it was sent and is authorized again.
  */
-function openRealtimeStream(c: Context<AppEnv>, auth: StreamAuthorization, opening: StreamOpening) {
-  const { subId, subscription, identity, verbose, onSubscribe } = opening;
+function openRealtimeStream(
+  c: Context<AppEnv>,
+  subId: string,
+  subscription: StreamSubscription,
+  identity: StreamIdentity & { credential: ExpiringCredential },
+  verbose: boolean,
+  onSubscribe?: (send: (evt: RealtimeEvent) => void) => void | Promise<void>,
+) {
+  const auth = authorizations.get(c)!;
   const releaseSlot = acquireStreamSlot(
     identity.credential.kind === "api_key" ? `apikey:${identity.credential.id}` : identity.userId,
   );
@@ -613,17 +608,13 @@ function openRealtimeStream(c: Context<AppEnv>, auth: StreamAuthorization, openi
     // First, synchronously: a signal received while the route read its grants ends it at once.
     const close = () => {
       end();
-      removeSubscriber(subId);
       logger.debug("SSE stream ended: its authorization may have changed", { subId });
     };
     if (!auth.open(subId, identity, close)) close();
-    const expiry =
-      opening.credentialExpiresAt === null
-        ? undefined
-        : setTimeout(
-            close,
-            Math.min(Math.max(0, opening.credentialExpiresAt.getTime() - Date.now()), MAX_TIMER_MS),
-          );
+    const { expiresAt } = identity.credential;
+    const expiry = expiresAt
+      ? setTimeout(close, Math.min(expiresAt.getTime() - Date.now(), MAX_TIMER_MS))
+      : undefined;
 
     const send = (evt: RealtimeEvent) => {
       if (ended) return;
@@ -664,8 +655,8 @@ function openRealtimeStream(c: Context<AppEnv>, auth: StreamAuthorization, openi
     if (subscription.kind === "org") {
       addOrgSubscriber({
         id: subId,
-        orgId: subscription.orgId,
-        userId: subscription.userId,
+        orgId: identity.orgId!,
+        userId: identity.userId,
         ...subscription.grants,
         send,
       });
@@ -764,14 +755,13 @@ function openRealtimeStream(c: Context<AppEnv>, auth: StreamAuthorization, openi
           return;
         }
       }
-      // Immediate ping confirms the connection is alive, and tells the client how long to wait
-      // before reconnecting once the stream ends.
+      // Immediate ping confirms the connection is alive. Its `retry:` is jittered, so the streams
+      // one change ends (an `authz_change` naming every member, a LISTEN reconnect) do not
+      // reconnect at once.
       await writeFrame({
         event: "ping",
         data: "",
         id: allocateId(),
-        // Jittered, so the streams one change ends (an `authz_change` naming every member, a
-        // LISTEN reconnect) do not reconnect at once.
         retry:
           RECONNECT_RETRY_MS.min +
           Math.floor(Math.random() * (RECONNECT_RETRY_MS.max - RECONNECT_RETRY_MS.min)),
@@ -906,149 +896,140 @@ async function sendInitialRunSnapshot(
   });
 }
 
-/** The identity a space stream answers for (`validateSSEAuth`). */
-function spaceStreamIdentity(validated: SSEAuthResult): StreamIdentity {
-  const { expiresAt: _expiresAt, ...credential } = validated.credential;
-  return { userId: validated.userId, orgId: validated.orgId, credential };
-}
-
 export function createRealtimeRouter() {
   const router = new Hono<AppEnv>();
+  router.use("*", beginAuthorization);
 
   // These streams are pipeline-exempt and mount no guard at all —
   // `validateSSEAuth` resolves the principal and its grants in the space from
   // inside the handler; each route asks them what it opens.
 
   // GET /api/realtime/runs/:id — stream run status + log changes
-  router.get(
-    "/runs/:id",
-    streamRoute(async (c, auth) => {
-      const validated = await validateSSEAuth(c);
-      if (!validated) throw unauthorized("Invalid session or org");
-      requireRunRead(validated);
+  router.get("/runs/:id", async (c) => {
+    const validated = await validateSSEAuth(c);
+    if (!validated) throw unauthorized("Invalid session or org");
+    requireRunRead(validated);
 
-      const runId = c.req.param("id")!;
-      // Refuse the subscription instead of filtering every frame of it, with the
-      // same 404 the HTTP run routes answer: a run the caller may not read must
-      // be indistinguishable from one that does not exist, on this transport
-      // too. A run id with no row is NOT refused — the SPA opens this stream the
-      // moment it fires a launch, before the row is necessarily visible here —
-      // and such a stream simply carries no snapshot.
-      const caller = realtimeCaller(c, validated);
-      if (!(await mayFollowRun(caller, runId))) throw notFound("Run not found");
+    const runId = c.req.param("id")!;
+    const subId = `run-${runId}-${crypto.randomUUID().slice(0, 8)}`;
+    const verbose = c.req.query("verbose") === "true";
 
-      const scope = { orgId: validated.orgId, spaceId: validated.spaceId };
-      return openRealtimeStream(c, auth, {
-        subId: `run-${runId}-${crypto.randomUUID().slice(0, 8)}`,
-        subscription: {
-          kind: "space",
-          filter: {
-            runId,
-            ...scope,
-            isAdmin: validated.canReadDebugLogs,
-            readAll: validated.canReadEveryRun,
-            userId: validated.userId,
-            channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
-          },
+    // Refuse the subscription instead of filtering every frame of it, with the
+    // same 404 the HTTP run routes answer: a run the caller may not read must
+    // be indistinguishable from one that does not exist, on this transport
+    // too. A run id with no row is NOT refused — the SPA opens this stream the
+    // moment it fires a launch, before the row is necessarily visible here —
+    // and such a stream simply carries no snapshot.
+    const caller = realtimeCaller(c, validated);
+    if (!(await mayFollowRun(caller, runId))) throw notFound("Run not found");
+
+    return openRealtimeStream(
+      c,
+      subId,
+      {
+        kind: "space",
+        filter: {
+          runId,
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels: subscribedChannels(caller, parseChannels(c.req.query("channels"))),
         },
-        identity: spaceStreamIdentity(validated),
-        credentialExpiresAt: validated.credential.expiresAt,
-        verbose: c.req.query("verbose") === "true",
-        onSubscribe: (send) => sendInitialRunSnapshot(runId, scope, send),
-      });
-    }),
-  );
+      },
+      validated,
+      verbose,
+      (send) =>
+        sendInitialRunSnapshot(runId, { orgId: validated.orgId, spaceId: validated.spaceId }, send),
+    );
+  });
 
   // GET /api/realtime/agents/:packageId/runs — stream run changes for an agent
-  router.get(
-    "/agents/:packageId/runs",
-    streamRoute(async (c, auth) => {
-      const validated = await validateSSEAuth(c);
-      if (!validated) throw unauthorized("Invalid session or org");
-      requireRunRead(validated);
+  router.get("/agents/:packageId/runs", async (c) => {
+    const validated = await validateSSEAuth(c);
+    if (!validated) throw unauthorized("Invalid session or org");
+    requireRunRead(validated);
 
-      const packageId = c.req.param("packageId")!;
-      return openRealtimeStream(c, auth, {
-        subId: `agent-${packageId}-${crypto.randomUUID().slice(0, 8)}`,
-        subscription: {
-          kind: "space",
-          filter: {
-            packageId,
-            orgId: validated.orgId,
-            spaceId: validated.spaceId,
-            isAdmin: validated.canReadDebugLogs,
-            readAll: validated.canReadEveryRun,
-            userId: validated.userId,
-            channels: subscribedChannels(
-              realtimeCaller(c, validated),
-              parseChannels(c.req.query("channels")),
-            ),
-          },
+    const packageId = c.req.param("packageId");
+    const subId = `agent-${packageId}-${crypto.randomUUID().slice(0, 8)}`;
+    const verbose = c.req.query("verbose") === "true";
+
+    return openRealtimeStream(
+      c,
+      subId,
+      {
+        kind: "space",
+        filter: {
+          packageId,
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels: subscribedChannels(
+            realtimeCaller(c, validated),
+            parseChannels(c.req.query("channels")),
+          ),
         },
-        identity: spaceStreamIdentity(validated),
-        credentialExpiresAt: validated.credential.expiresAt,
-        verbose: c.req.query("verbose") === "true",
-      });
-    }),
-  );
+      },
+      validated,
+      verbose,
+    );
+  });
 
-  // GET /api/realtime/runs — the space stream: every channel of one space the caller may receive
-  router.get(
-    "/runs",
-    streamRoute(async (c, auth) => {
-      const validated = await validateSSEAuth(c);
-      if (!validated) throw unauthorized("Invalid session or org");
+  // GET /api/realtime/runs — stream all run changes (for agent list)
+  router.get("/runs", async (c) => {
+    const validated = await validateSSEAuth(c);
+    if (!validated) throw unauthorized("Invalid session or org");
 
-      // A multiplex, not a run stream: refused only when no requested channel is left.
-      const channels = subscribedChannels(
-        realtimeCaller(c, validated),
-        parseChannels(c.req.query("channels")),
-      );
-      if (channels.size === 0) {
-        throw forbidden("Caller may receive none of the requested channels in this space");
-      }
+    const subId = `all-run-${crypto.randomUUID().slice(0, 8)}`;
+    const verbose = c.req.query("verbose") === "true";
+    // A multiplex, not a run stream: refused only when no requested channel is left.
+    const channels = subscribedChannels(
+      realtimeCaller(c, validated),
+      parseChannels(c.req.query("channels")),
+    );
+    if (channels.size === 0) {
+      throw forbidden("Caller may receive none of the requested channels in this space");
+    }
 
-      return openRealtimeStream(c, auth, {
-        subId: `all-run-${crypto.randomUUID().slice(0, 8)}`,
-        subscription: {
-          kind: "space",
-          filter: {
-            orgId: validated.orgId,
-            spaceId: validated.spaceId,
-            isAdmin: validated.canReadDebugLogs,
-            readAll: validated.canReadEveryRun,
-            userId: validated.userId,
-            channels,
-          },
+    return openRealtimeStream(
+      c,
+      subId,
+      {
+        kind: "space",
+        filter: {
+          orgId: validated.orgId,
+          spaceId: validated.spaceId,
+          isAdmin: validated.canReadDebugLogs,
+          readAll: validated.canReadEveryRun,
+          userId: validated.userId,
+          channels,
         },
-        identity: spaceStreamIdentity(validated),
-        credentialExpiresAt: validated.credential.expiresAt,
-        verbose: c.req.query("verbose") === "true",
-      });
-    }),
-  );
+      },
+      validated,
+      verbose,
+    );
+  });
 
   // GET /api/realtime/changes — the caller's change feed: `resource_change` hints for the orgs
   // they belong to, and `request_done` after each of their own mutating requests.
-  router.get(
-    "/changes",
-    streamRoute(async (c, auth) => {
-      const { user, credential } = await validateChangeFeedAuth(c);
-      const { expiresAt, ...streamCredential } = credential;
-      return openRealtimeStream(c, auth, {
-        subId: `changes-${crypto.randomUUID()}`,
-        subscription: {
-          kind: "changes",
-          userId: user.id,
-          loadOrgIds: async () => (await getUserOrganizations(user.id)).map((org) => org.id),
-        },
-        // `orgId: null`: memberships are followed live, no grant is read.
-        identity: { userId: user.id, orgId: null, credential: streamCredential },
-        credentialExpiresAt: expiresAt,
-        verbose: false,
-      });
-    }),
-  );
+  router.get("/changes", async (c) => {
+    const identity = await validateChangeFeedAuth(c);
+    const { userId } = identity;
+    return openRealtimeStream(
+      c,
+      `changes-${crypto.randomUUID()}`,
+      {
+        kind: "changes",
+        userId,
+        loadOrgIds: async () => (await getUserOrganizations(userId)).map((org) => org.id),
+      },
+      identity,
+      false,
+    );
+  });
 
   return router;
 }
@@ -1062,46 +1043,43 @@ export function createRealtimeRouter() {
  */
 export function createOrgRealtimeRouter() {
   const router = new Hono<AppEnv>();
-  router.get(
-    "/:orgId/realtime",
-    streamRoute(async (c, auth) => {
-      refuseNonCookieCredential(
-        c,
-        "The organization stream accepts the dashboard session cookie only",
-      );
-      refuseViewAsHeader(c);
-      const session = await sseSession(c);
-      if (!session) throw unauthorized("Invalid or missing session");
-      const { user } = session;
-      const orgId = c.req.param("orgId")!;
+  router.use("/:orgId/realtime", beginAuthorization);
+  router.get("/:orgId/realtime", async (c) => {
+    refuseNonCookieCredential(
+      c,
+      "The organization stream accepts the dashboard session cookie only",
+    );
+    refuseViewAsHeader(c);
+    const session = await sseSession(c);
+    if (!session) throw unauthorized("Invalid or missing session");
+    const { user } = session;
+    const orgId = c.req.param("orgId");
 
-      const member = await getOrgMember(orgId, user.id);
-      // The answer of the HTTP pipeline to a non-member (`requireOrgPathMembership`).
-      if (!member) throw forbidden("Not a member of this organization");
-      await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
-      // The org half the pipeline writes (`orgPathContext`), read by `effectiveInSpace`.
-      c.set(
-        "orgPermissions",
-        orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
-      );
-      const grants = await readOrgStreamGrants(
-        c,
-        orgId,
-        user.id,
-        parseChannels(c.req.query("channels")),
-      );
-      if (grants.channels.size === 0) {
-        throw forbidden("Caller may receive none of the requested channels in this organization");
-      }
-      const { expiresAt, ...credential } = session.credential;
-      return openRealtimeStream(c, auth, {
-        subId: `org-${crypto.randomUUID()}`,
-        subscription: { kind: "org", orgId, userId: user.id, grants },
-        identity: { userId: user.id, orgId, credential },
-        credentialExpiresAt: expiresAt,
-        verbose: false,
-      });
-    }),
-  );
+    const member = await getOrgMember(orgId, user.id);
+    // The answer of the HTTP pipeline to a non-member (`requireOrgPathMembership`).
+    if (!member) throw forbidden("Not a member of this organization");
+    await enterSessionOrg(c, user, orgId, member.role, c.req.query(VIEW_AS_QUERY));
+    // The org half the pipeline writes (`orgPathContext`), read by `effectiveInSpace`.
+    c.set(
+      "orgPermissions",
+      orgHalfFor(c, orgId, member.role, await principalGrants(c, orgId)).orgPermissions,
+    );
+    const grants = await readOrgStreamGrants(
+      c,
+      orgId,
+      user.id,
+      parseChannels(c.req.query("channels")),
+    );
+    if (grants.channels.size === 0) {
+      throw forbidden("Caller may receive none of the requested channels in this organization");
+    }
+    return openRealtimeStream(
+      c,
+      `org-${crypto.randomUUID()}`,
+      { kind: "org", grants },
+      { userId: user.id, orgId, credential: session.credential },
+      false,
+    );
+  });
   return router;
 }

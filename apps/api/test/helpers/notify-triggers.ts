@@ -2,8 +2,8 @@
 
 import { sql } from "drizzle-orm";
 import {
+  API_KEY_REVOKE_TRIGGER,
   authzChangeTriggers,
-  credentialRevocationRowTriggers,
   credentialRevokedTriggers,
   MEMBERSHIP_TRIGGERS,
   resourceChangeTriggers,
@@ -26,7 +26,7 @@ export async function dropNotifyTriggers(): Promise<void> {
     ...resourceChangeTriggers(),
     ...authzChangeTriggers(),
     ...credentialRevokedTriggers(),
-    ...credentialRevocationRowTriggers(),
+    API_KEY_REVOKE_TRIGGER,
   ]) {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${name} ON ${table}`));
   }

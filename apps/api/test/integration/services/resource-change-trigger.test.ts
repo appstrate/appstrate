@@ -95,6 +95,14 @@ describe("notify_resource_change trigger", () => {
 
   /** Frames of this test's org only: the listener is shared with every earlier write. */
   const ofOrg = () => frames.filter((f) => f.org_id === ctx.orgId);
+  /** The frame of a write on the caller's own connections. */
+  const ownConnection = (operation: string, ids: string[] | null): Frame => ({
+    type: "connection",
+    operation,
+    org_id: ctx.orgId,
+    ids,
+    user_ids: [ctx.user.id],
+  });
 
   function connectionValues(label: string) {
     return {
@@ -134,27 +142,9 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "INSERT",
-        org_id: ctx.orgId,
-        ids: [id!],
-        user_ids: [ctx.user.id],
-      },
-      {
-        type: "connection",
-        operation: "UPDATE",
-        org_id: ctx.orgId,
-        ids: [id!],
-        user_ids: [ctx.user.id],
-      },
-      {
-        type: "connection",
-        operation: "DELETE",
-        org_id: ctx.orgId,
-        ids: [id!],
-        user_ids: [ctx.user.id],
-      },
+      ownConnection("INSERT", [id!]),
+      ownConnection("UPDATE", [id!]),
+      ownConnection("DELETE", [id!]),
     ]);
   });
 
@@ -184,15 +174,7 @@ describe("notify_resource_change trigger", () => {
       .set({ needsReconnection: true, updatedAt: new Date() })
       .where(eq(integrationConnections.id, id!));
     await settle();
-    expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "UPDATE",
-        org_id: ctx.orgId,
-        ids: [id!],
-        user_ids: [ctx.user.id],
-      },
-    ]);
+    expect(ofOrg()).toEqual([ownConnection("UPDATE", [id!])]);
   });
 
   it("keeps only the rows an UPDATE statement really changed", async () => {
@@ -208,15 +190,7 @@ describe("notify_resource_change trigger", () => {
       })
       .where(inArray(integrationConnections.id, [a!, b!]));
     await settle();
-    expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "UPDATE",
-        org_id: ctx.orgId,
-        ids: [a!],
-        user_ids: [ctx.user.id],
-      },
-    ]);
+    expect(ofOrg()).toEqual([ownConnection("UPDATE", [a!])]);
   });
 
   it("announces a share insert and delete as an update of the connection", async () => {
@@ -238,22 +212,7 @@ describe("notify_resource_change trigger", () => {
       .where(eq(integrationConnectionShares.connectionId, id));
     await settle();
 
-    expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "UPDATE",
-        org_id: ctx.orgId,
-        ids: [id],
-        user_ids: [ctx.user.id],
-      },
-      {
-        type: "connection",
-        operation: "UPDATE",
-        org_id: ctx.orgId,
-        ids: [id],
-        user_ids: [ctx.user.id],
-      },
-    ]);
+    expect(ofOrg()).toEqual([ownConnection("UPDATE", [id]), ownConnection("UPDATE", [id])]);
   });
 
   it("emits nothing for an end-user's connection, which no dashboard user owns", async () => {
@@ -310,15 +269,7 @@ describe("notify_resource_change trigger", () => {
 
     await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
     await settle();
-    expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "DELETE",
-        org_id: ctx.orgId,
-        ids: [id],
-        user_ids: [ctx.user.id],
-      },
-    ]);
+    expect(ofOrg()).toEqual([ownConnection("DELETE", [id])]);
   });
 
   it("announces a membership gained, lost, re-roled and moved", async () => {
@@ -384,15 +335,7 @@ describe("notify_resource_change trigger", () => {
     await insertConnections(101);
     await settle();
 
-    expect(ofOrg()).toEqual([
-      {
-        type: "connection",
-        operation: "INSERT",
-        org_id: ctx.orgId,
-        ids: null,
-        user_ids: [ctx.user.id],
-      },
-    ]);
+    expect(ofOrg()).toEqual([ownConnection("INSERT", null)]);
   });
 
   it("addresses a notification frame to its user recipient, and an end-user's to nobody", async () => {

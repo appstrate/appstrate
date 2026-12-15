@@ -635,9 +635,8 @@ async function installChannels(
     if (installed.has(channel)) continue;
     // Marked only AFTER the ack: flagging first loses the retry, and
     // re-listening a resolved channel doubles the fan-out.
-    // A channel re-subscribed after a dropped connection lost what was sent meanwhile: a frame, a
-    // grant change or a revocation nobody heard. Every stream ends; its client reconnects and
-    // resyncs (no frame is replayed). A reconnect re-subscribes every channel, so the first ends them.
+    // A channel re-subscribed after a dropped connection lost what was sent meanwhile (a frame, a
+    // grant change, a revocation): every stream ends, and its client reconnects and resyncs.
     await listen(channel, handler, () => endEveryStream(`${channel} re-subscribed`));
     installed.add(channel);
   }

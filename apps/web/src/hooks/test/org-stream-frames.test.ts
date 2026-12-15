@@ -9,7 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
-import { broadRunKeys, handleSSEMessage, orgStreamUrl } from "../use-global-run-sync.ts";
+import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
 import { ACROSS_SPACES, runKeys, scheduleKeys } from "../../lib/query-keys.ts";
 
 const ORG = "org_1";
@@ -108,18 +108,5 @@ describe("handleSSEMessage", () => {
     const { spaceId: _omitted, ...withoutSpace } = JSON.parse(frame({}));
     handleSSEMessage(qc, broad, ORG, JSON.stringify(withoutSpace));
     expect(scheduled).toHaveLength(0);
-  });
-});
-
-describe("orgStreamUrl", () => {
-  it("names the organization, the channels and a role preview, never a space", () => {
-    const url = new URL(
-      orgStreamUrl(ORG, "run_update,chat_session_update", null),
-      "https://a.test",
-    );
-    expect(url.pathname).toBe(`/api/orgs/${ORG}/realtime`);
-    expect([...url.searchParams]).toEqual([["channels", "run_update,chat_session_update"]]);
-    const preview = new URL(orgStreamUrl(ORG, "run_update", "role:viewer"), "https://a.test");
-    expect(preview.searchParams.get("view_as")).toBe("role:viewer");
   });
 });
