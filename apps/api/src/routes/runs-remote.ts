@@ -106,13 +106,13 @@ export const CreateRemoteRunBodySchema = z
     //                  catalog. Deterministic attribution, no fingerprint
     //                  reconciliation, no spoof surface.
     //
-    // Neither shape accepts `modelId` / `proxyId`. A remote run resolves no
+    // Neither shape accepts `modelId`. A remote run resolves no
     // platform model at creation — the runner executes on its own host with
     // its own model + credentials, so `runs.model_label` / `runs.model_source`
     // stay NULL and inference routed through `/api/llm-proxy` is resolved from
     // each call's own body. Both variants are `.strict()` (like the envelope),
-    // so a client that still sends them gets an explicit 400 instead of the
-    // silent drop the fields used to get.
+    // so a client that still sends it gets an explicit 400 instead of the
+    // silent drop the field used to get.
     source: z.discriminatedUnion("kind", [
       z
         .object({

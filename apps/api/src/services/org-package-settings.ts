@@ -31,7 +31,6 @@ export interface OrgSettingsPatch {
   generationConfig?: (
     stored: ModelGenerationSettings | null,
   ) => ModelGenerationSettings | null | undefined;
-  proxyId?: string | null;
   runSize?: RunSize | null;
   blockUserConnections?: boolean;
   /** Of the stored values, applied to the locked row: the route's merge, held to the input schema. */
@@ -145,7 +144,6 @@ interface ValueOverride extends SpaceOverride {
 /** Per setting, the spaces that set their own value; generation settings follow the model. */
 interface SettingOverrides {
   model: SpaceOverride[];
-  proxy: SpaceOverride[];
   runSize: SpaceOverride[];
   blockUserConnections: SpaceOverride[];
   /** Per input field, only fields some space sets. */
@@ -154,7 +152,7 @@ interface SettingOverrides {
 
 type OwnRow = Pick<
   typeof spacePackages.$inferSelect,
-  "modelId" | "generationConfig" | "proxyId" | "runSize" | "blockUserConnections"
+  "modelId" | "generationConfig" | "runSize" | "blockUserConnections"
 >;
 
 /**
@@ -169,7 +167,6 @@ const COLUMN_SETTINGS = {
       row.modelId ?? (orgModelId == null && row.generationConfig != null ? null : undefined),
     inherit: { modelId: null, generationConfig: null },
   },
-  proxy: { own: (row: OwnRow) => row.proxyId ?? undefined, inherit: { proxyId: null } },
   runSize: { own: (row: OwnRow) => row.runSize ?? undefined, inherit: { runSize: null } },
   blockUserConnections: {
     own: (row: OwnRow) => (row.blockUserConnections ? true : undefined),
@@ -206,7 +203,6 @@ export async function listSettingOverrides(
 ): Promise<SettingOverrides> {
   const overrides: SettingOverrides = {
     model: [],
-    proxy: [],
     runSize: [],
     blockUserConnections: [],
     values: {},
@@ -217,7 +213,6 @@ export async function listSettingOverrides(
       spaceId: spacePackages.spaceId,
       modelId: spacePackages.modelId,
       generationConfig: spacePackages.generationConfig,
-      proxyId: spacePackages.proxyId,
       runSize: spacePackages.runSize,
       blockUserConnections: spacePackages.blockUserConnections,
       inputSettings: spacePackages.inputSettings,

@@ -268,14 +268,25 @@ const SYSTEM_ENV_ALLOWLIST = new Set([
 const SYSTEM_ENV_PREFIXES = ["LC_", "BUN_", "XDG_"];
 
 /**
- * Full `process.env` (undefined values dropped). Used ONLY for the trusted
- * sidecar spawn — the sidecar is the credential-isolating proxy, not untrusted
- * agent code. The untrusted agent workload uses {@link systemBaselineEnv}.
+ * Proxy variables the sidecar must not inherit from the host. Bun's `fetch` applies a startup
+ * `HTTP(S)_PROXY` / `ALL_PROXY` even over an explicit `proxy` option and sends a `NO_PROXY` host
+ * direct, so either would route `api_call` around the instance's route; `PROXY_URL` reaches the
+ * sidecar from the launch spec alone (`applySpecToSidecarEnv`).
+ */
+const HOST_PROXY_ENV_KEYS = new Set(
+  ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
+);
+
+/**
+ * `process.env` (undefined values dropped) minus {@link HOST_PROXY_ENV_KEYS} and `PROXY_URL`.
+ * Used ONLY for the trusted sidecar spawn — the sidecar is the credential-isolating proxy, not
+ * untrusted agent code. The untrusted agent workload uses {@link systemBaselineEnv}.
  */
 function cleanProcessEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined) env[k] = v;
+    if (v === undefined || k === "PROXY_URL" || HOST_PROXY_ENV_KEYS.has(k)) continue;
+    env[k] = v;
   }
   return env;
 }

@@ -300,7 +300,8 @@ async function runPlatformContainerImpl(
     const sidecarSpec: SidecarLaunchSpec = {
       runToken: plan.runToken,
       sidecarAuthToken,
-      proxyUrl: plan.proxyUrl ?? undefined,
+      // The instance's route, never the run's: no run chooses or skips it.
+      proxyUrl: getEnv().PROXY_URL,
       llm: sidecarLlm,
       // Propagate the resolved model's context window so the sidecar's
       // TokenBudget can spill `api_call` outputs that would push the

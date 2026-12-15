@@ -57,20 +57,8 @@ import { orgSettingsPatchSchema } from "../services/organizations.ts";
 // --- Welcome schemas (routes/welcome.ts) ---
 import { welcomeSetupSchema } from "../routes/welcome.ts";
 
-// --- Proxy schemas (routes/proxies.ts) ---
-import {
-  createProxySchema,
-  updateProxySchema,
-  setDefaultSchema as proxiesSetDefaultSchema,
-} from "../routes/proxies.ts";
-
 // --- Agent schemas (routes/agents.ts) ---
-import {
-  proxyIdSchema,
-  modelIdSchema,
-  agentInputSettingsSchema,
-  agentRunSizeSchema,
-} from "../routes/agents.ts";
+import { modelIdSchema, agentInputSettingsSchema, agentRunSizeSchema } from "../routes/agents.ts";
 
 // --- Model Provider Credential schemas (routes/model-provider-credentials.ts) ---
 import {
@@ -364,33 +352,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Welcome setup",
   },
 
-  // ─── Proxies ────────────────────────────────────────────────────────────
-  {
-    method: "POST",
-    path: "/api/proxies",
-    jsonSchema: toJsonSchema(createProxySchema),
-    description: "Create proxy",
-  },
-  {
-    method: "PATCH",
-    path: "/api/proxies/{id}",
-    jsonSchema: toJsonSchema(updateProxySchema),
-    description: "Update proxy",
-  },
-  {
-    method: "PUT",
-    path: "/api/proxies/default",
-    jsonSchema: toJsonSchema(proxiesSetDefaultSchema),
-    description: "Set default proxy",
-  },
-
-  // ─── Agent config (proxy/model) ─────────────────────────────────────────
-  {
-    method: "PUT",
-    path: "/api/agents/{scope}/{name}/proxy",
-    jsonSchema: toJsonSchema(proxyIdSchema),
-    description: "Set agent proxy",
-  },
+  // ─── Agent config (model, run size) ─────────────────────────────────────
   {
     method: "PUT",
     path: "/api/agents/{scope}/{name}/run-size",

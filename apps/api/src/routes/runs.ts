@@ -102,7 +102,6 @@ export const runAgentBodySchema = z
     rerun_from: z.string().optional(),
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),
-    proxyId: z.string().optional(),
     connection_overrides: connectionOverridesSchema.optional(),
     dependency_overrides: z.record(z.string(), z.string()).optional(),
   })
@@ -127,7 +126,6 @@ const inlineRunBodySchema = z
     input: z.record(z.string(), z.unknown()).optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),
-    proxyId: z.string().nullable().optional(),
     /**
      * `appfile://` URIs to mount read-only into the run's input-file directory
      * without declaring a file field in the manifest (fan-in by reference). Entry
@@ -396,7 +394,6 @@ export function createRunsRouter() {
           consumedFiles,
           modelIdOverride,
           generationConfigOverride,
-          proxyIdOverride,
           connectionOverrides,
           dependencyOverrides,
         } = inputResult;
@@ -477,7 +474,6 @@ export function createRunsRouter() {
           modelIds: [...(modelIdOverride ? [modelIdOverride] : []), ...packageSettings.modelIds],
           generationConfig: packageSettings.generationConfig,
           generationConfigOverride: generationConfigOverride ?? null,
-          proxyIds: [...(proxyIdOverride ? [proxyIdOverride] : []), ...packageSettings.proxyIds],
           runSize: packageSettings.runSize,
           overrideVersionLabel,
           dependencyOverrides: dependencyOverrides ?? null,

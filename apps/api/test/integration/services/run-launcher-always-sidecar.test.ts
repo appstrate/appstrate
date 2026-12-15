@@ -30,6 +30,7 @@ import { mintSinkCredentials } from "../../../src/lib/mint-sink-credentials.ts";
 import type { AppstrateRunPlan } from "../../../src/services/run-launcher/types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
 import { defaultTestAgentResources } from "../../helpers/run-resources.ts";
+import { withEnv } from "../../helpers/env.ts";
 
 // Every model host below is on the test preload's EGRESS_ALLOW_INTERNAL_HOSTS,
 // so the launch-time egress check resolves no DNS.
@@ -222,6 +223,22 @@ describe("run-launcher — sidecar wiring", () => {
     });
   }
 
+  // The upstream route is the instance's: `PROXY_URL` from the platform's own
+  // env, whatever the run. The agent still egresses through the sidecar.
+  for (const proxyUrl of ["http://user:pass@egress.test:3128", undefined]) {
+    it(`hands the sidecar the instance PROXY_URL (${proxyUrl ? "set" : "unset"})`, async () => {
+      const counts = await withEnv({ PROXY_URL: proxyUrl }, () =>
+        launchWithKey("sk-ant-api03-proxy-case", false),
+      );
+      const spec = counts.capturedSidecarSpec!;
+      expect(spec.proxyUrl).toBe(proxyUrl);
+      const sidecarEnv: Record<string, string> = {};
+      applySpecToSidecarEnv(spec, sidecarEnv);
+      expect(sidecarEnv.PROXY_URL).toBe(proxyUrl);
+      expect(JSON.stringify(counts.capturedAgentEnv)).not.toContain("egress.test");
+    });
+  }
+
   const KIMI_DIALECT = { name: "Kimi K2.6", compat: { thinkingFormat: "moonshot" } };
 
   // The sidecar builds the backing under its Pi provider key — here one that
@@ -269,7 +286,6 @@ describe("run-launcher — sidecar wiring", () => {
       runId: "run_pi_key",
       context: buildContext("run_pi_key"),
       plan: buildRunPlan({
-        proxyUrl: "http://proxy.test:8080",
         llmConfig: {
           providerId: "moonshot",
           piProvider: "moonshotai",

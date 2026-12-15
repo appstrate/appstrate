@@ -28,7 +28,6 @@ function makeDeps(fetchFn: typeof fetch): AppDeps {
     config: {
       platformApiUrl: "http://mock:3000",
       runToken: "tok",
-      proxyUrl: "",
       llm: {
         authMode: "platform",
         apiShape: "openai-completions",

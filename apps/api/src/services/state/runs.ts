@@ -198,7 +198,6 @@ const enrichedRunColumns = {
   tokenUsage: runs.tokenUsage,
   versionLabel: runs.versionLabel,
   versionRef: runs.versionRef,
-  proxyLabel: runs.proxyLabel,
   modelLabel: runs.modelLabel,
   modelSource: runs.modelSource,
   generationConfig: runs.generationConfig,
@@ -321,7 +320,6 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     token_usage: readTokenUsage(row.tokenUsage, row.id),
     version_label: row.versionLabel,
     version_ref: row.versionRef,
-    proxy_label: row.proxyLabel,
     model_label: row.modelLabel,
     model_source: row.modelSource,
     generation: row.generationConfig,
@@ -618,7 +616,6 @@ interface CreateRunParams {
   scheduleId?: string;
   versionLabel?: string;
   versionRef?: string;
-  proxyLabel?: string;
   modelLabel?: string;
   modelSource?: ModelPayer;
   /** The model the run launched with — see `runs.model_id`. */
@@ -787,7 +784,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       scheduleId: params.scheduleId,
       versionLabel: params.versionLabel,
       versionRef: params.versionRef ?? "draft",
-      proxyLabel: params.proxyLabel,
       modelLabel: params.modelLabel,
       modelSource: params.modelSource,
       modelId: params.modelId,

@@ -79,7 +79,6 @@ export interface SidecarConfig {
    */
   sidecarAuthToken?: string;
   platformApiUrl: string;
-  proxyUrl?: string;
   llm?: LlmProxyConfig;
   /**
    * Upstream model's total context window (tokens). When set, the sidecar's
@@ -120,6 +119,11 @@ export interface SidecarLaunchSpec {
    * sidecar exits before it ever serves the agent surface.
    */
   sidecarAuthToken?: string;
+  /**
+   * The instance's upstream egress proxy (`PROXY_URL`), set by the platform from its own
+   * environment and handed to the sidecar as `PROXY_URL` (a remote runner daemon gets it here).
+   * Absent: no upstream proxy. No organization, agent, schedule or run chooses it.
+   */
   proxyUrl?: string;
   llm?: LlmProxyConfig;
   /** See {@link SidecarConfig.modelContextWindow}. */

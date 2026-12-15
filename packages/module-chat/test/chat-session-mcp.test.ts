@@ -316,7 +316,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
       })}`,
       "X-Org-Id": owner.orgId,
     });
-    const proxy = { label: "Egress", url: "http://proxy.example.com:8080" };
+    const space = { name: "Egress" };
     const statusOf = async (
       permissions: readonly string[],
       operationId: string,
@@ -328,7 +328,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
 
     // Limited: an org-level write is refused, whatever the org role; a space write in the origin
     // is not, and the reads the turn needs stay.
-    expect(await statusOf(limited, "createProxy", proxy)).toBe(403);
+    expect(await statusOf(limited, "createSpace", space)).toBe(403);
     expect(
       await statusOf(
         limited,
@@ -340,7 +340,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
     expect(await statusOf(limited, "createEndUser", { name: "Alice" })).toBe(201);
     expect(await statusOf(limited, "listSpaces", undefined)).toBe(200);
     // Unlimited (same allowlist kind, the caller's org grants kept): the same write goes through.
-    expect(await statusOf(union, "createProxy", proxy)).toBe(201);
+    expect(await statusOf(union, "createSpace", space)).toBe(201);
     expect(
       await statusOf(
         union,

@@ -19,7 +19,6 @@ export const ENCRYPTED_COLUMNS: readonly EncryptedColumn[] = [
   { table: "integration_connections", column: "credentials_encrypted", key: ["id"] },
   { table: "integration_oauth_clients", column: "client_secret_encrypted", key: ["id"] },
   { table: "model_provider_credentials", column: "credentials_encrypted", key: ["id"] },
-  { table: "org_proxies", column: "url_encrypted", key: ["id"] },
   {
     table: "runs",
     column: "sink_secret_encrypted",

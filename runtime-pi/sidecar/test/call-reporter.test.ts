@@ -530,7 +530,7 @@ describe("POST /calls/flush", () => {
       flushIntervalMs: 60_000,
     });
     const app = createTestApp({
-      config: { platformApiUrl: "http://platform", runToken: "run-tok", proxyUrl: "" },
+      config: { platformApiUrl: "http://platform", runToken: "run-tok" },
       cookieJar: new Map(),
       flushCallJournal: () => reporter.drain(),
     });
@@ -553,7 +553,7 @@ describe("POST /calls/flush", () => {
 
   it("answers 204 on a sidecar with no journal", async () => {
     const app = createTestApp({
-      config: { platformApiUrl: "http://platform", runToken: "run-tok", proxyUrl: "" },
+      config: { platformApiUrl: "http://platform", runToken: "run-tok" },
       cookieJar: new Map(),
     });
     expect((await app.request("/calls/flush", { method: "POST" })).status).toBe(204);

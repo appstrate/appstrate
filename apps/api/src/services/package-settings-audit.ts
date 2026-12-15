@@ -2,7 +2,7 @@
 
 /**
  * The ONE audit event of a change to a package's settings, whichever door wrote it (the space's
- * `/model`, `/proxy`, `/run-size` and `/input-settings`, the placement `PATCH`, the organization's
+ * `/model`, `/run-size` and `/input-settings`, the placement `PATCH`, the organization's
  * `PATCH` and its reset): `package.settings_updated`, `after.level` naming the level written and
  * `after.spaceId` the space of a space-level write. `before` / `after` carry only the fields that
  * changed; an agent's input values are its data, so the trail names the fields (`after.fields`)

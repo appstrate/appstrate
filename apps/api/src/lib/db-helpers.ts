@@ -11,7 +11,7 @@ import { logger } from "./logger.ts";
 /**
  * Shared helpers for system+DB merge patterns and partial update building.
  *
- * Used by org-models, org-proxies, model-provider-credentials, and any
+ * Used by org-models, model-provider-credentials, and any
  * service that merges system-registry entries with database rows.
  */
 

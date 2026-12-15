@@ -31,8 +31,6 @@ describe("401 — unauthenticated requests", () => {
     { method: "POST", path: "/api/spaces" },
     { method: "GET", path: "/api/end-users" },
     { method: "GET", path: "/api/models" },
-    { method: "GET", path: "/api/proxies" },
-    { method: "POST", path: "/api/proxies" },
     { method: "GET", path: "/api/model-provider-credentials" },
     { method: "GET", path: "/api/notifications" },
     { method: "GET", path: "/api/packages" },
@@ -66,7 +64,6 @@ describe("400 — missing X-Org-Id header on org-scoped routes", () => {
     { method: "GET", path: "/api/integrations" },
     { method: "GET", path: "/api/spaces" },
     { method: "GET", path: "/api/models" },
-    { method: "GET", path: "/api/proxies" },
     { method: "GET", path: "/api/model-provider-credentials" },
     { method: "GET", path: "/api/packages" },
   ];

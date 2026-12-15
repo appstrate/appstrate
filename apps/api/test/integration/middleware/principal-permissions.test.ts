@@ -161,12 +161,12 @@ describe("per-principal org permissions", () => {
   });
 
   it("drops a string the module never declared in mayGrant", async () => {
-    answers.set(`${ctx.orgId}:${granted.id}`, ["proxies:delete"]);
+    answers.set(`${ctx.orgId}:${granted.id}`, ["models:delete"]);
 
     const body = (await (
       await app.request("/api/orgs", { headers: { Cookie: granted.cookie } })
     ).json()) as { data: Array<{ permissions: string[] }> };
-    expect(body.data[0]!.permissions).not.toContain("proxies:delete");
+    expect(body.data[0]!.permissions).not.toContain("models:delete");
     // Positive control: the same request DOES carry a declared string.
     answers.set(`${ctx.orgId}:${granted.id}`, ["model-provider-credentials:read"]);
     invalidatePrincipalPermissions(ctx.orgId, granted.id);

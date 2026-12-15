@@ -506,23 +506,12 @@ column org_package_settings.input_values jsonb not null default '{}'::jsonb
 column org_package_settings.model_id text
 column org_package_settings.org_id uuid not null
 column org_package_settings.package_id text not null
-column org_package_settings.proxy_id text
 column org_package_settings.run_size text
 column org_package_settings.updated_at timestamp with time zone not null default now()
-column org_proxies.created_at timestamp with time zone not null default now()
-column org_proxies.created_by text
-column org_proxies.enabled boolean not null default true
-column org_proxies.id uuid not null default gen_random_uuid()
-column org_proxies.label text not null
-column org_proxies.org_id uuid not null
-column org_proxies.source text not null default 'custom'::text
-column org_proxies.updated_at timestamp with time zone not null default now()
-column org_proxies.url_encrypted text not null
 column organizations.color text
 column organizations.created_at timestamp with time zone not null default now()
 column organizations.created_by text
 column organizations.default_model_id text
-column organizations.default_proxy_id text
 column organizations.deleting_at timestamp with time zone
 column organizations.files_bytes_limit bigint
 column organizations.files_bytes_used bigint not null default 0
@@ -566,7 +555,6 @@ column package_schedules.name text
 column package_schedules.next_run_at timestamp with time zone
 column package_schedules.org_id uuid not null
 column package_schedules.package_id text not null
-column package_schedules.proxy_id_override text
 column package_schedules.space_id text not null
 column package_schedules.timezone text not null default 'UTC'::text
 column package_schedules.updated_at timestamp with time zone not null default now()
@@ -664,7 +652,6 @@ column runs.model_source credential_source
 column runs.org_id uuid not null
 column runs.package_id text
 column runs.payer_user_id text
-column runs.proxy_label text
 column runs.resolved_connections jsonb
 column runs.resolved_integration_versions jsonb
 column runs.result jsonb
@@ -715,7 +702,6 @@ column space_packages.model_id text
 column space_packages.oauth_client_defaults jsonb not null default '{}'::jsonb
 column space_packages.package_id text not null
 column space_packages.placed_by_offer boolean not null default false
-column space_packages.proxy_id text
 column space_packages.run_size text
 column space_packages.shared_by text
 column space_packages.space_id text not null
@@ -1054,10 +1040,6 @@ constraint org_package_settings org_package_settings_org_id_organizations_id_fk 
 constraint org_package_settings org_package_settings_org_id_package_id_pk PRIMARY KEY (org_id, package_id)
 constraint org_package_settings org_package_settings_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
 constraint org_package_settings org_package_settings_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
-constraint org_proxies org_proxies_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
-constraint org_proxies org_proxies_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
-constraint org_proxies org_proxies_pkey PRIMARY KEY (id)
-constraint org_proxies org_proxies_source_valid CHECK ((source = ANY (ARRAY['built-in'::text, 'custom'::text])))
 constraint organizations organizations_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint organizations organizations_icon_length CHECK ((octet_length(icon) <= 16384))
 constraint organizations organizations_personal_space_preset_valid CHECK (((personal_space_preset_role IS NULL) OR (personal_space_preset_role = ANY (ARRAY['admin'::text, 'builder'::text, 'operator'::text, 'runner'::text, 'viewer'::text]))))
@@ -1310,8 +1292,6 @@ index CREATE INDEX idx_org_models_org_id ON public.org_models USING btree (org_i
 index CREATE INDEX idx_org_package_offers_offered_by ON public.org_package_offers USING btree (offered_by)
 index CREATE INDEX idx_org_package_offers_package_id ON public.org_package_offers USING btree (package_id)
 index CREATE INDEX idx_org_package_settings_package_id ON public.org_package_settings USING btree (package_id)
-index CREATE INDEX idx_org_proxies_created_by ON public.org_proxies USING btree (created_by)
-index CREATE INDEX idx_org_proxies_org_id ON public.org_proxies USING btree (org_id)
 index CREATE INDEX idx_organizations_created_by ON public.organizations USING btree (created_by)
 index CREATE INDEX idx_organizations_personal_space_role_id ON public.organizations USING btree (personal_space_role_id)
 index CREATE INDEX idx_package_schedules_org_id ON public.package_schedules USING btree (org_id)
@@ -1437,7 +1417,6 @@ index CREATE UNIQUE INDEX org_members_org_id_user_id_pk ON public.org_members US
 index CREATE UNIQUE INDEX org_models_pkey ON public.org_models USING btree (id)
 index CREATE UNIQUE INDEX org_package_offers_org_id_package_id_pk ON public.org_package_offers USING btree (org_id, package_id)
 index CREATE UNIQUE INDEX org_package_settings_org_id_package_id_pk ON public.org_package_settings USING btree (org_id, package_id)
-index CREATE UNIQUE INDEX org_proxies_pkey ON public.org_proxies USING btree (id)
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
 index CREATE UNIQUE INDEX organizations_slug_unique ON public.organizations USING btree (slug)
 index CREATE UNIQUE INDEX package_dist_tags_package_id_tag_pk ON public.package_dist_tags USING btree (package_id, tag)

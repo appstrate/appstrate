@@ -26,7 +26,7 @@
 type ResponseTypeEntry = {
   /** Named component schema under `components.schemas`. Mutually exclusive with path/method/status. */
   specSchemaName?: string;
-  /** Inline response: spec path (e.g. "/api/agents/{scope}/{name}/proxy"). */
+  /** Inline response: spec path (e.g. "/api/agents/{scope}/{name}/run-size"). */
   path?: string;
   /** Inline response: HTTP method (lowercase). */
   method?: string;
@@ -94,11 +94,6 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
   },
   // --- Org resources ---
   {
-    specSchemaName: "OrgProxy",
-    sharedTypeName: "OrgProxyInfo",
-    description: "OrgProxy ↔ OrgProxyInfo",
-  },
-  {
     specSchemaName: "OrgModel",
     sharedTypeName: "OrgModelInfo",
     description: "OrgModel ↔ OrgModelInfo",
@@ -135,7 +130,7 @@ export const responseTypeRegistry: ResponseTypeEntry[] = [
     description: "SpacePackage",
   },
   // Inline run-config response — the CLI's only source for the per-space model /
-  // generation / proxy / stored input layer. Unregistered, the
+  // generation / stored input layer. Unregistered, the
   // shared-type was free to mark `generation` and `input` optional while the
   // spec required them, which is exactly the drift this step exists to catch.
   {

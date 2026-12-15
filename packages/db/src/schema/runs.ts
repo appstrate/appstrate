@@ -157,7 +157,6 @@ export const runs = pgTable(
     // concrete version stamped on the run is `versionLabel` everywhere.
     versionLabel: text("version_label"),
     versionRef: text("version_ref").default("draft").notNull(),
-    proxyLabel: text("proxy_label"),
     modelLabel: text("model_label"),
     // Whose credential the run's inference spends; NULL when no model was resolved.
     modelSource: credentialSourceEnum("model_source"),
@@ -844,7 +843,6 @@ export const schedules = pgTable(
     input: jsonb("input").$type<Record<string, unknown>>(),
     modelIdOverride: text("model_id_override"),
     generationConfigOverride: jsonb("generation_config_override").$type<ModelGenerationSettings>(),
-    proxyIdOverride: text("proxy_id_override"),
     // Version pin. Either a literal label ("1.2.3") or a dist-tag
     // ("latest", "next"). Resolved at fire time the same way the run
     // route resolves `?version=`.

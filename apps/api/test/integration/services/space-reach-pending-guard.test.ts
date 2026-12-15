@@ -83,7 +83,7 @@ const writers: Record<string, (spaceId: string, packageId: string) => Promise<un
   "the settings door of a placement": (spaceId, packageId) =>
     updateSpacePackage(scopeOf(spaceId), packageId, { modelId: null }, { requirePlacement: true }),
   "the settings door of an agent": (spaceId, packageId) =>
-    updateSpacePackage(scopeOf(spaceId), packageId, { proxyId: null }),
+    updateSpacePackage(scopeOf(spaceId), packageId, { runSize: null }),
   "the activation door": (spaceId, packageId) => activatePackage(scopeOf(spaceId), packageId),
   "the activation door of a sharer": (spaceId, packageId) =>
     activatePackage(scopeOf(spaceId), packageId, { placeAs: placeAs() }),

@@ -11,7 +11,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node
 import { connect as netConnect } from "node:net";
 import type { Socket } from "node:net";
 
-export const WITNESS_USER = "proxy-user";
+const WITNESS_USER = "proxy-user";
 export const WITNESS_PASSWORD = "Wh1sper-P@ss";
 export const WITNESS_AUTHORIZATION = `Basic ${btoa(`${WITNESS_USER}:${WITNESS_PASSWORD}`)}`;
 

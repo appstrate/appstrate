@@ -37,7 +37,7 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       },
     });
     // A published version EXISTS and must not leak into this response: the
-    // run-config is the per-space model/proxy/input layer, and which bytes run
+    // run-config is the per-space model/input layer, and which bytes run
     // is the launch selector's business.
     await seedPackageVersion({ packageId: "@testorg/agent", version: "1.2.3" });
 
@@ -47,7 +47,6 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       packageId: "@testorg/agent",
       modelId: "claude-sonnet",
       generationConfig: { temperature: 0.2, reasoning_level: "high" },
-      proxyId: null,
     });
 
     const res = await app.request(
@@ -61,7 +60,6 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       generation: { temperature: 0.2, reasoning_level: "high" },
       input: { values: {}, locked_fields: [] },
       modelId: "claude-sonnet",
-      proxyId: null,
       run_size: "m",
     });
     // `input` carries the per-space layer, and it is NOT a second source
@@ -155,7 +153,6 @@ describe("GET /api/spaces/:id/packages/:scope/:name/run-config", () => {
       expect(await res.json()).toEqual({
         generation: null,
         modelId: null,
-        proxyId: null,
         run_size: "m",
         input: { values: {}, locked_fields: [] },
       });

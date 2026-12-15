@@ -89,7 +89,6 @@ function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto {
     input: asRecordOrNull(row.input),
     generation_config_override: row.generationConfigOverride ?? null,
     model_id_override: row.modelIdOverride,
-    proxy_id_override: row.proxyIdOverride,
     version_override: row.versionOverride,
     connection_overrides: (row.connectionOverrides as ConnectionOverrides | null) ?? null,
     dependency_overrides: (row.dependencyOverrides as Record<string, string> | null) ?? null,
@@ -586,7 +585,7 @@ export async function triggerScheduledRun(
     }
 
     // The settings in force: editor defaults + locked fields for the input
-    // resolution below, and the model/proxy this fire launches with.
+    // resolution below, and the model this fire launches with.
     const packageSettings = await getPackageSettingsInForce({ orgId, spaceId }, packageId);
 
     // Shared preflight: validate readiness
@@ -692,10 +691,6 @@ export async function triggerScheduledRun(
       ...(row.modelIdOverride ? [row.modelIdOverride] : []),
       ...packageSettings.modelIds,
     ];
-    const finalProxyIds = [
-      ...(row.proxyIdOverride ? [row.proxyIdOverride] : []),
-      ...packageSettings.proxyIds,
-    ];
 
     try {
       await prepareAndExecuteRun({
@@ -709,7 +704,6 @@ export async function triggerScheduledRun(
         modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,
         generationConfigOverride: row.generationConfigOverride ?? null,
-        proxyIds: finalProxyIds,
         runSize: packageSettings.runSize,
         overrideVersionLabel,
         scheduleId,
@@ -983,7 +977,6 @@ export async function createSchedule(
     input?: Record<string, unknown>;
     modelIdOverride?: string | null;
     generationConfigOverride?: ModelGenerationSettings | null;
-    proxyIdOverride?: string | null;
     versionOverride?: string | null;
     connectionOverrides?: ConnectionOverrides | null;
     dependencyOverrides?: Record<string, string> | null;
@@ -1014,7 +1007,6 @@ export async function createSchedule(
         input: data.input ?? null,
         modelIdOverride: data.modelIdOverride ?? null,
         generationConfigOverride: data.generationConfigOverride ?? null,
-        proxyIdOverride: data.proxyIdOverride ?? null,
         versionOverride: data.versionOverride ?? null,
         connectionOverrides: data.connectionOverrides ?? null,
         dependencyOverrides: data.dependencyOverrides ?? null,
@@ -1080,7 +1072,6 @@ export async function updateSchedule(
     enabled?: boolean;
     modelIdOverride?: string | null;
     generationConfigOverride?: ModelGenerationSettings | null;
-    proxyIdOverride?: string | null;
     versionOverride?: string | null;
     connectionOverrides?: ConnectionOverrides | null;
     dependencyOverrides?: Record<string, string> | null;
@@ -1118,7 +1109,6 @@ export async function updateSchedule(
   if (data.modelIdOverride !== undefined) payload.modelIdOverride = data.modelIdOverride;
   if (data.generationConfigOverride !== undefined)
     payload.generationConfigOverride = data.generationConfigOverride;
-  if (data.proxyIdOverride !== undefined) payload.proxyIdOverride = data.proxyIdOverride;
   if (data.versionOverride !== undefined) payload.versionOverride = data.versionOverride;
   if (data.connectionOverrides !== undefined)
     payload.connectionOverrides = data.connectionOverrides;

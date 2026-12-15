@@ -288,30 +288,6 @@ const agentListResponses = {
 
 /** Agents paths. */
 
-/** The proxy-setting resource of an agent in a space: GET and PUT …/proxy. */
-const AGENT_PROXY_RESPONSE = {
-  type: "object",
-  required: ["proxyId", "organization", "in_force"],
-  properties: {
-    proxyId: {
-      type: ["string", "null"],
-      description:
-        'The proxy chosen in this space: an id, "none" to opt out, or null to inherit the organization\'s choice for this agent, else the organization default.',
-    },
-    organization: {
-      type: "object",
-      required: ["proxyId"],
-      description:
-        "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
-      properties: { proxyId: { type: ["string", "null"] } },
-    },
-    in_force: inForce(
-      { type: ["string", "null"] },
-      "The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `\"none\"` is a choice of no proxy.",
-    ),
-  },
-} as const;
-
 /** The model-setting resource of an agent in a space: GET and PATCH …/model. */
 const AGENT_MODEL_RESPONSE = {
   type: "object",
@@ -424,83 +400,6 @@ export const agentsPaths = {
         "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
-      },
-    },
-  },
-  "/api/agents/{scope}/{name}/proxy": {
-    get: {
-      operationId: "getAgentProxy",
-      tags: ["Agents"],
-      summary: "Get agent proxy configuration",
-      description:
-        "Returns the proxy chosen for an agent in this space (null inherits) and the organization's choice beside it.",
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        { $ref: "#/components/parameters/PackageScope" },
-        { $ref: "#/components/parameters/PackageName" },
-      ],
-      responses: {
-        "200": {
-          description: "Agent proxy config",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/json": {
-              schema: AGENT_PROXY_RESPONSE,
-            },
-          },
-        },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-      },
-    },
-    put: {
-      operationId: "setAgentProxy",
-      tags: ["Agents"],
-      summary: "Set agent proxy override",
-      description:
-        "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.",
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        { $ref: "#/components/parameters/PackageScope" },
-        { $ref: "#/components/parameters/PackageName" },
-      ],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: {
-              type: "object",
-              required: ["proxyId"],
-              properties: {
-                proxyId: {
-                  type: ["string", "null"],
-                  description:
-                    'Proxy ID, "none" to opt out, or null to inherit the organization\'s choice for this agent, else the org default',
-                },
-              },
-              additionalProperties: false,
-            },
-          },
-        },
-      },
-      responses: {
-        "200": {
-          description: "Agent proxy updated — returns the bare proxy-setting resource",
-          headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/json": {
-              // Bare proxy-setting resource — same shape as GET …/proxy.
-              schema: AGENT_PROXY_RESPONSE,
-            },
-          },
-        },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
       },
     },
   },

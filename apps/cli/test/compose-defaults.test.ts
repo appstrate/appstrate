@@ -77,13 +77,13 @@ describe("extractComposeDefaults", () => {
   it("unquotes a literal value before reporting it", () => {
     // `"[]"` and `[]` are the same value to compose; only one of them
     // would ever compare equal to the code default if quotes survived.
-    expect(extractComposeDefaults('      SYSTEM_PROXIES: "[]"')[0]).toMatchObject({
+    expect(extractComposeDefaults('      SYSTEM_PROVIDER_KEYS: "[]"')[0]).toMatchObject({
       yamlDefault: "[]",
     });
-    expect(extractComposeDefaults("      SYSTEM_PROXIES: []")[0]).toMatchObject({
+    expect(extractComposeDefaults("      SYSTEM_PROVIDER_KEYS: []")[0]).toMatchObject({
       yamlDefault: "[]",
     });
-    expect(extractComposeDefaults("      SYSTEM_PROXIES: '[]'")[0]).toMatchObject({
+    expect(extractComposeDefaults("      SYSTEM_PROVIDER_KEYS: '[]'")[0]).toMatchObject({
       yamlDefault: "[]",
     });
   });
@@ -183,12 +183,12 @@ describe("analyzeComposeDefaults", () => {
   });
 
   it("flags a quoted literal that mirrors an unquoted code default", () => {
-    // SYSTEM_PROXIES' code default is the string "[]"; YAML lets it be
+    // SYSTEM_PROVIDER_KEYS' code default is the string "[]"; YAML lets it be
     // written three ways and all three are the same duplication.
     for (const written of ['"[]"', "'[]'", "[]"]) {
-      const findings = analyzeComposeDefaults(`      SYSTEM_PROXIES: ${written}`);
+      const findings = analyzeComposeDefaults(`      SYSTEM_PROVIDER_KEYS: ${written}`);
       expect(findings).toHaveLength(1);
-      expect(findings[0]).toMatchObject({ varName: "SYSTEM_PROXIES", kind: "duplicate" });
+      expect(findings[0]).toMatchObject({ varName: "SYSTEM_PROVIDER_KEYS", kind: "duplicate" });
     }
   });
 

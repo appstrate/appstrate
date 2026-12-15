@@ -113,7 +113,6 @@ const MEMBER_ORG_PERMISSIONS: ReadonlySet<OrgLevelPermission> = new Set<OrgLevel
   // defining a bundle stays owner/admin (RBAC spec §13.6).
   "roles:read",
   "models:read",
-  "proxies:read",
   // Completions with the org's models (first-party chat, remote CLI); metered per call in `llm_usage`.
   "llm-proxy:call",
   // Brings its own key: spends the member's money, not the org's, and never picks the model.
@@ -128,8 +127,7 @@ const GUEST_ORG_PERMISSIONS: ReadonlySet<OrgLevelPermission> = new Set<OrgLevelP
   "org:read",
   "spaces:read",
   "models:read",
-  "proxies:read",
-  // The proxy is org-metered, not space-scoped, so a guest's grant lives here.
+  // The LLM proxy is org-metered, not space-scoped, so a guest's grant lives here.
   "llm-proxy:call",
   // Same reason as for members: a guest's own key spends the guest's money, never the org's.
   "model-provider-credentials:connect",
@@ -314,9 +312,6 @@ export const API_KEY_ALLOWED_SCOPES: ReadonlySet<Permission> = new Set<Permissio
   "models:read",
   "models:write",
   "models:delete",
-  "proxies:read",
-  "proxies:write",
-  "proxies:delete",
   // Integrations (author/edit the manifest + browse catalog + activate/connect
   // via API key for headless flows, incl. end-user OAuth via Appstrate-User
   // header)

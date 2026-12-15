@@ -115,7 +115,6 @@ const CORE_TABLES = [
   "org_models",
   "model_provider_credentials",
   "model_configs",
-  "org_proxies",
   "org_invitations",
   // Space membership: rows first, then the custom bundles they may reference
   // (`custom_role_id` is ON DELETE RESTRICT, so the order is load-bearing).

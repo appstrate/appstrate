@@ -21,20 +21,19 @@ export const systemIdSchema = z
  * every entry with Zod, skips invalid/duplicate entries with a logged error
  * (one bad entry never blocks the rest), and returns a `Map` keyed by `id`.
  *
- * Used by the two FLAT id-keyed registries — model-provider keys
- * (`model-registry.ts` / `SYSTEM_PROVIDER_KEYS`) and proxies (`proxy-registry.ts`
- * / `SYSTEM_PROXIES`) — which hand-rolled this identical parse→validate→
- * dedupe→log loop. The integration registry (`integration-client-registry.ts` /
- * `SYSTEM_INTEGRATIONS`) keeps its own loop: its entries are a NESTED
+ * Used by the FLAT id-keyed registry of model-provider keys
+ * (`model-registry.ts` / `SYSTEM_PROVIDER_KEYS`). The integration registry
+ * (`integration-client-registry.ts` / `SYSTEM_INTEGRATIONS`) keeps its own
+ * loop: its entries are a NESTED
  * integration→clients[] shape (one entry yields N flattened clients), which
  * doesn't fit this one-entry-one-id Map. Callers keep their own typed accessors
  * over the returned Map.
  */
 
 interface LoadSystemRegistryOptions<Raw, Def extends { id: string }> {
-  /** Log prefix / source label, e.g. `"proxy-registry"`. */
+  /** Log prefix / source label, e.g. `"model-registry"`. */
   name: string;
-  /** Env var the entries came from, e.g. `"SYSTEM_PROXIES"` — for error context. */
+  /** Env var the entries came from, e.g. `"SYSTEM_PROVIDER_KEYS"` — for error context. */
   envVar: string;
   /** Raw entries already read from the env (or a test override). */
   entries: unknown[];

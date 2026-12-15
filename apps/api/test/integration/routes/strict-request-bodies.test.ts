@@ -20,6 +20,7 @@ import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedSpacePackage } from "../../helpers/seed.ts";
+import { expectRejectedField } from "../../helpers/body-validation.ts";
 import webhooksModule from "../../../src/modules/webhooks/index.ts";
 import oidcModule from "../../../src/modules/oidc/index.ts";
 
@@ -76,18 +77,34 @@ describe("unknown request-body fields are refused, not stripped", () => {
     expect((await put({ generation: null })).status).toBe(200);
   });
 
-  it("proxies — POST /api/proxies", async () => {
-    const post = (body: Record<string, unknown>) =>
-      app.request("/api/proxies", {
-        method: "POST",
+  // The egress route is the instance's `PROXY_URL` alone: no settings body
+  // takes a proxy, `none` included, and saying so is a 400, never a drop.
+  it("a proxy choice is refused on every settings body that kept a door", async () => {
+    const packageId = "@strictbodies/agent";
+    await seedPackage({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    await seedSpacePackage(ctx.defaultSpaceId, packageId);
+    const send = (method: string, path: string, body: Record<string, unknown>) =>
+      app.request(path, {
+        method,
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    const spacePackage = `/api/spaces/${ctx.defaultSpaceId}/packages/${packageId}`;
+    const orgSettings = `/api/org-packages/${packageId}/settings`;
 
-    await expectUnknownField(
-      await post({ label: "P", url: "http://proxy.example:8080", enabled: true }),
+    for (const proxyId of ["none", "prx_1", null]) {
+      await expectRejectedField(await send("PATCH", spacePackage, { proxyId }), "proxyId");
+      await expectRejectedField(await send("PATCH", orgSettings, { proxyId }), "proxyId");
+    }
+    await expectRejectedField(
+      await send("POST", `${orgSettings}/reset`, {
+        setting: "proxy",
+        space_ids: [ctx.defaultSpaceId],
+      }),
+      "setting",
     );
-    expect((await post({ label: "P", url: "http://proxy.example:8080" })).status).toBe(201);
+    expect((await send("PATCH", spacePackage, { run_size: null })).status).toBe(200);
+    expect((await send("PATCH", orgSettings, { run_size: null })).status).toBe(200);
   });
 
   it("organizations — POST /api/orgs", async () => {

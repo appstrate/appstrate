@@ -132,6 +132,13 @@ describe("POST /api/agents/:scope/:name/schedules — body validation", () => {
     await expectRejectedField(res, "config");
   });
 
+  it("rejects a proxy override with 400, `none` included: the instance's PROXY_URL is the only route", async () => {
+    for (const value of ["none", "prx_1", null]) {
+      const res = await post({ cron_expression: "0 9 * * 1-5", proxy_id_override: value });
+      await expectRejectedField(res, "proxy_id_override");
+    }
+  });
+
   it("rejects an empty or non-uuid connection id inside a connection_overrides set", async () => {
     // An id that matches no row is refused per fire, not per write, so the
     // frozen pin would answer 201 here and fail for ever after.
@@ -384,6 +391,17 @@ describe("PATCH /api/schedules/:id — body validation", () => {
   it("rejects an unknown field with 400 instead of applying the rest of the patch", async () => {
     const res = await put({ enabled: false, config: { days: 30 } });
     await expectRejectedField(res, "config");
+  });
+
+  it("rejects a proxy override with 400, `none` included, and keeps the row", async () => {
+    for (const value of ["none", "prx_1", null]) {
+      await expectRejectedField(
+        await put({ enabled: false, proxy_id_override: value }),
+        "proxy_id_override",
+      );
+    }
+    const [row] = await db.select().from(schedules).where(eq(schedules.id, scheduleId));
+    expect(row!.enabled).toBe(true);
   });
 
   it("rejects an empty or non-uuid connection id inside a connection_overrides set", async () => {

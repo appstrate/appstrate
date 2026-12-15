@@ -93,7 +93,6 @@ import type { PackageType } from "@appstrate/core/validation";
 import type { SpaceSweepResult } from "@appstrate/shared-types";
 import { recordAuditFromContext, recordReachChange } from "../services/audit.ts";
 import { recordSettingsChanges } from "../services/package-settings-audit.ts";
-import { assertProxyChoiceExists } from "../services/org-proxies.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import { recordSharesRemoved } from "../services/connection-shares.ts";
 import { listSpaceRoles } from "../services/space-roles.ts";
@@ -251,7 +250,6 @@ export const updatePackageSchema = z
   .object({
     generation: modelGenerationSettingsSchema.nullable().optional(),
     modelId: z.string().nullable().optional(),
-    proxyId: z.string().nullable().optional(),
     run_size: runSizeSchema.nullable().optional(),
   })
   .strict();
@@ -950,11 +948,9 @@ export function createSpacesRouter() {
 
     const updates = {
       ...(data.modelId !== undefined ? { modelId: data.modelId } : {}),
-      ...(data.proxyId !== undefined ? { proxyId: data.proxyId } : {}),
       ...(data.run_size !== undefined ? { runSize: data.run_size } : {}),
       ...(generationConfig !== undefined ? { generationConfig } : {}),
     };
-    await assertProxyChoiceExists(orgId, data.proxyId);
     // An EXISTING placement only: a package not placed here (or not visible
     // to the org) is a 404, never an implicit activation via upsert.
     await updateSpacePackage(scope, packageId, updates, { requirePlacement: true });
@@ -967,7 +963,6 @@ export function createSpacesRouter() {
         spaceId,
         changes: {
           modelId: [space.modelId, updated?.modelId ?? null],
-          proxyId: [space.proxyId, updated?.proxyId ?? null],
           runSize: [space.runSize, updated?.run_size ?? null],
           generation: [space.generationConfig, updated?.generation ?? null],
         },
@@ -1004,7 +999,7 @@ export function createSpacesRouter() {
   });
 
   // GET /api/spaces/:id/packages/:scope/:name/run-config —
-  // single source of truth for the per-space config and the model/proxy
+  // single source of truth for the per-space config and the model
   // override. Consumed by the CLI to reproduce a UI run without hand-stitching
   // three separate calls. It carries no version: the space selects no
   // definition, so a run without an explicit selector is the latest published

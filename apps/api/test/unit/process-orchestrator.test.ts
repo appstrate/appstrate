@@ -664,6 +664,104 @@ describe("ProcessOrchestrator", () => {
     }, 10_000);
   });
 
+  // The host's own proxy variables never reach a workload: Bun's fetch honours
+  // them over an explicit `proxy` (and sends NO_PROXY hosts direct), so an
+  // inherited one would reroute the sidecar's upstream. Its route is the spec's
+  // `proxyUrl` (the instance's PROXY_URL); the agent's is the sidecar.
+  describe("proxy environment", () => {
+    const HOST_PROXY_ENV = {
+      HTTP_PROXY: "http://host-proxy.test:1",
+      https_proxy: "http://host-proxy.test:2",
+      ALL_PROXY: "http://host-proxy.test:3",
+      no_proxy: "api.anthropic.test",
+      PROXY_URL: "http://host-proxy.test:4",
+    };
+    const STRIPPED = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [
+      k,
+      k.toLowerCase(),
+    ]);
+
+    let saved: Record<string, string | undefined>;
+    beforeEach(async () => {
+      await resetDataDir();
+      saved = Object.fromEntries(Object.keys(HOST_PROXY_ENV).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, HOST_PROXY_ENV);
+      orchestrator = new ProcessOrchestrator();
+      await orchestrator.initialize();
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+
+    /** Spawns `start` with an idle stand-in for the entrypoint, returning the env it was given. */
+    async function spawnedEnv(dir: string, start: () => Promise<unknown>) {
+      const fake = join(dir, "fake-entrypoint.ts");
+      await writeFile(fake, "setInterval(()=>{},60000);");
+      const originalSpawn = Bun.spawn;
+      let env: Record<string, string> | undefined;
+      (Bun as { spawn: typeof Bun.spawn }).spawn = ((
+        cmd: string[],
+        opts: Parameters<typeof Bun.spawn>[1],
+      ) => {
+        env = (opts as { env?: Record<string, string> } | undefined)?.env;
+        return originalSpawn(
+          cmd[0] === "bun" && cmd[1] === "run" ? ["bun", "run", fake] : cmd,
+          opts,
+        );
+      }) as typeof Bun.spawn;
+      try {
+        await start();
+      } finally {
+        (Bun as { spawn: typeof Bun.spawn }).spawn = originalSpawn;
+      }
+      return env ?? {};
+    }
+
+    for (const proxyUrl of ["http://user:pass@egress.test:3128", undefined]) {
+      it(`gives the sidecar the spec's PROXY_URL (${proxyUrl ? "set" : "unset"}) and none of the host's`, async () => {
+        const runId = `test-run-proxy-${proxyUrl ? "set" : "unset"}`;
+        const boundary = await orchestrator.createIsolationBoundary(runId);
+        const env = await spawnedEnv(boundary.id, () =>
+          orchestrator.createSidecar(runId, boundary, { runToken: "tok", proxyUrl }),
+        );
+        try {
+          expect(env.PROXY_URL).toBe(proxyUrl);
+          for (const key of STRIPPED) expect(env).not.toHaveProperty(key);
+          expect(JSON.stringify(env)).not.toContain("host-proxy.test");
+        } finally {
+          await orchestrator.stopByRunId(runId);
+        }
+      }, 10_000);
+    }
+
+    it("keeps the agent's HTTP(S)_PROXY on the sidecar, whatever the host sets", async () => {
+      const runId = "test-run-proxy-agent";
+      const boundary = await orchestrator.createIsolationBoundary(runId);
+      const forward = boundary.sidecarEndpoints.forwardProxyUrl;
+      const handle = await orchestrator.createWorkload(
+        {
+          runId,
+          role: "agent",
+          image: "unused-in-process-mode",
+          env: { HTTP_PROXY: forward, HTTPS_PROXY: forward },
+          resources: { memoryBytes: 512 * 1024 * 1024, nanoCpus: 1_000_000_000 },
+        },
+        boundary,
+      );
+      const env = await spawnedEnv(boundary.id, () => orchestrator.startWorkload(handle));
+      try {
+        expect(env.HTTP_PROXY).toBe(forward);
+        expect(env.HTTPS_PROXY).toBe(forward);
+        expect(JSON.stringify(env)).not.toContain("host-proxy.test");
+      } finally {
+        await orchestrator.stopByRunId(runId);
+      }
+    }, 10_000);
+  });
+
   describe("stopByRunId", () => {
     it("returns not_found for unknown run", async () => {
       orchestrator = new ProcessOrchestrator();

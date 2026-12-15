@@ -114,12 +114,10 @@ export function resolveModelMetadata(
  * `org_models.id` (UUID), or `null` when no explicit default is set (the
  * resolver then falls to the system-flagged model). Single read path for the
  * pointer so list/resolve agree. The four pointer operations (read, first-row
- * promotion, set-default, dangling-clear) are the generic `createDefaultPointer`
- * helper — shared byte-for-byte with `org-proxies`.
+ * promotion, set-default, dangling-clear) are the `createDefaultPointer` helper.
  */
 export const defaultModel = createDefaultPointer({
   table: orgModels,
-  pointerField: "defaultModelId",
   isSystem: isSystemModel,
   scopeWhere: (orgId, rowId) =>
     scopedWhere(orgModels, { orgId, extra: rowId !== undefined ? [eq(orgModels.id, rowId)] : [] }),
@@ -904,9 +902,9 @@ export async function seedOrgModelsForConfig(
 export async function setDefaultModel(orgId: string, modelDbId: string | null): Promise<void> {
   // The pointer feeds every run, chat and schedule: an enabled custom model of an
   // `organization` configuration must be served by a live organization connection. The check
-  // lives in this service — NOT in `createDefaultPointer`, which is shared byte-for-byte with
-  // `org-proxies` and must stay generic. System ids, unknown rows and non-UUIDs carry no
-  // configuration, so the pointer helper below still owns the 404.
+  // lives in this service — NOT in `createDefaultPointer`, which knows no configuration.
+  // System ids, unknown rows and non-UUIDs carry no configuration, so the pointer helper
+  // below still owns the 404.
   const row =
     modelDbId === null || isSystemModel(modelDbId)
       ? null

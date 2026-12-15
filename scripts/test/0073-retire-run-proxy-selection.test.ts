@@ -5,15 +5,18 @@
  * an operator runs it before the migration that drops it: the dry run lists every selection and
  * grant without a URL or a credential and writes nothing; `--apply` clears exactly those, leaves
  * every other setting, input, schedule and scope as it was, and leaves `0134`'s precondition
- * (`retiredCondition`) false; a second `--apply` matches nothing.
+ * (`retiredCondition`) false; a second `--apply` matches nothing. Drizzle `0134` refuses, applying
+ * nothing, until it has run, then drops the selection and keeps the rest.
  */
 
 import { describe, expect, it } from "bun:test";
 import { SQL } from "bun";
+import { CORE_MIGRATIONS_FOLDER } from "@appstrate/db/core-migrations";
 import { describeRequiresPostgres } from "../../apps/api/test/helpers/tier.ts";
 import {
   floorDataDir,
   inspectDataDir,
+  migrateEmbeddedToHead,
   migratePostgres,
   rows,
   useTempDirs,
@@ -28,6 +31,26 @@ import {
 
 const SCRIPT = new URL("../migration/0073-retire-run-proxy-selection.ts", import.meta.url).pathname;
 const THROUGH = "0133_integration_connection_reconnected_at";
+const DROP = "0134_drop_run_proxy_selection";
+/** `0134`'s refusal for `FIXTURE`, counts in `RETIRED` order. */
+const REFUSAL =
+  "the run proxy selection is still stored (org_proxies: 3, organizations.default_proxy_id: 2, " +
+  "org_package_settings.proxy_id: 1, space_packages.proxy_id: 4, package_schedules.proxy_id_override: 2, " +
+  "api_keys.scopes: 1, oauth_clients.scopes: 1, space_roles.permissions: 1, cli_refresh_tokens.scope: 1): " +
+  "run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then --apply " +
+  "(app stopped, pg_dump taken), then migrate again";
+/** A migrator's refusal: drizzle's names the failed query and keeps the database's error as `cause`. */
+const refusal = (error: unknown) => {
+  const { message, cause } = error as Error & { cause?: Error };
+  return `${message}\n${cause?.message ?? ""}`;
+};
+/** What `0134` drops, as `information_schema` lists it. */
+const DROPPED_COLUMNS = `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
+  WHERE table_schema = 'public' AND (table_name = 'org_proxies'
+    OR (table_name, column_name) IN (('organizations', 'default_proxy_id'),
+      ('org_package_settings', 'proxy_id'), ('space_packages', 'proxy_id'),
+      ('package_schedules', 'proxy_id_override'), ('runs', 'proxy_label')))
+  ORDER BY 1`;
 
 const USER = "usr_0073_owner";
 const ORG_A = "e0000000-0000-4000-8000-000000000073";
@@ -66,6 +89,14 @@ const ENV = {
   ]),
 };
 const SETTINGS = '{"values": {"tone": "dry"}, "locked": ["tone"]}';
+/** Run history: `0134` drops its `proxy_label`, nothing else. */
+const RUNS = `
+  INSERT INTO runs (id, package_id, user_id, space_id, org_id, status, started_at, version_label,
+      model_label, proxy_label) VALUES
+    ('run_0073_paris', '${AGENT}', '${USER}', '${A_TEAM}', '${ORG_A}', 'success', now(), '1.0.0', 'Model T', 'Paris'),
+    ('run_0073_plain', '${OTHER}', '${USER}', '${A_HOME}', '${ORG_A}', 'failed', now(), NULL, NULL, NULL);
+`;
+const RUN_HISTORY = "SELECT id, status, version_label, model_label FROM runs ORDER BY id";
 
 const FIXTURE = `
   INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0073@test.com');
@@ -126,6 +157,32 @@ const SNAPSHOT = {
   cli_refresh_tokens: "SELECT id, scope FROM cli_refresh_tokens ORDER BY id",
 };
 type Snapshot = Record<keyof typeof SNAPSHOT, Record<string, unknown>[]>;
+/** `SNAPSHOT` on the schema `0134` leaves: every query but the dropped table and columns. */
+const KEPT = Object.fromEntries(
+  Object.entries(SNAPSHOT)
+    .filter(([key]) => key !== "org_proxies")
+    .map(([key, query]) => [
+      key,
+      query.replace(/, (?:default_proxy_id|proxy_id_override|proxy_id)(?=\s+FROM)/, ""),
+    ]),
+);
+/** `retired(before)` without the dropped table and columns. */
+function kept(before: Snapshot): Record<string, Record<string, unknown>[]> {
+  const after: Record<string, Record<string, unknown>[]> = { ...retired(before) };
+  delete after.org_proxies;
+  for (const key of Object.keys(after)) {
+    after[key] = after[key]!.map((row) => {
+      const {
+        default_proxy_id: _a,
+        proxy_id: _b,
+        proxy_id_override: _c,
+        ...rest
+      } = row as Record<string, unknown>;
+      return rest;
+    });
+  }
+  return after;
+}
 
 /** The fixture's state once the proxy selection is retired: only those fields differ. */
 function retired(before: Snapshot): Snapshot {
@@ -270,9 +327,46 @@ describe("0073 — retire the run proxy selection", () => {
     expect(run(db, [], { PROXY_URL: ENV.PROXY_URL }, 0).at(-2)).toBe("nothing to retire");
   }, 60_000);
 
+  it("drizzle 0134 refuses, applying nothing, while the selection is stored; after --apply it drops it and keeps every other setting and the run history", async () => {
+    const dataDir = await floorDataDir({
+      through: THROUGH,
+      fixture: FIXTURE + RUNS,
+      dir: tempDir("pglite-0134-"),
+    });
+    const before = await snapshot(dataDir);
+    const history = await inspectDataDir(dataDir, (pg) => rows(pg, RUN_HISTORY));
+    const lastApplied = `SELECT hash FROM "__drizzle_migrations" ORDER BY id DESC LIMIT 1`;
+
+    const refused = await migrateEmbeddedToHead(dataDir).catch((e: unknown) => e);
+    expect(refusal(refused)).toContain(REFUSAL);
+    expect(await inspectDataDir(dataDir, (pg) => rows(pg, lastApplied))).toEqual([
+      { hash: THROUGH },
+    ]);
+    expect(await snapshot(dataDir)).toEqual(before);
+
+    run({ PGLITE_DATA_DIR: dataDir }, ["--apply"], { PROXY_URL: ENV.PROXY_URL }, 0);
+    await migrateEmbeddedToHead(dataDir);
+    await inspectDataDir(dataDir, async (pg) => {
+      expect(await rows(pg, lastApplied)).toEqual([{ hash: DROP }]);
+      expect(await rows(pg, DROPPED_COLUMNS)).toEqual([]);
+      const after: Record<string, unknown> = {};
+      for (const [key, query] of Object.entries(KEPT)) after[key] = await rows(pg, query);
+      expect(after).toEqual(kept(before));
+      expect(await rows(pg, RUN_HISTORY)).toEqual(history);
+    });
+  }, 60_000);
+
   it("refuses an unknown flag and a database it was not named", () => {
     expect(run({}, ["--bogus"], {}, 2)[0]).toContain("usage:");
     expect(run({}, [], {}, 2)[0]).toContain("neither DATABASE_URL nor PGLITE_DATA_DIR is set");
+  });
+});
+
+describe("0073 — drizzle 0134's precondition", () => {
+  it("is RETIRED's conditions, verbatim and no other", async () => {
+    const migration = await Bun.file(`${CORE_MIGRATIONS_FOLDER}/${DROP}.sql`).text();
+    for (const r of RETIRED) expect(migration).toContain(`CASE WHEN ${retiredCondition(r)}\n`);
+    expect(migration.match(/CASE WHEN EXISTS/g)).toHaveLength(RETIRED.length);
   });
 });
 
@@ -322,7 +416,7 @@ describe("0073 — the instance environment, never echoed", () => {
 });
 
 describeRequiresPostgres("0073 — on PostgreSQL", () => {
-  it("the dry run writes nothing; --apply clears the selection and the precondition passes", async () => {
+  it("drizzle 0134 refuses, applying nothing; the dry run writes nothing; --apply clears the selection and 0134 then applies", async () => {
     const name = `mig_0073_${crypto.randomUUID().replaceAll("-", "")}`;
     const admin = new SQL(process.env.DATABASE_URL!);
     await admin.unsafe(`CREATE DATABASE "${name}"`);
@@ -341,11 +435,21 @@ describeRequiresPostgres("0073 — on PostgreSQL", () => {
         }
         return names;
       };
+      const applied = () =>
+        pg.unsafe(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
+      const [atThrough] = await applied();
+      const refused = await migratePostgres(url, DROP).catch((e: unknown) => e);
+      expect(refusal(refused)).toContain(REFUSAL);
+      expect(await applied()).toEqual([atThrough]);
+
       const dry = run({ DATABASE_URL: url }, [], ENV, 1);
       for (const secret of SECRETS) expect(dry.join("\n")).not.toContain(secret);
       expect(await left()).toEqual(LEFT_BEFORE);
       run({ DATABASE_URL: url }, ["--apply"], ENV, 0);
       expect(await left()).toEqual([]);
+      await migratePostgres(url, DROP);
+      expect(await applied()).toEqual([{ n: atThrough.n + 1 }]);
+      expect(await pg.unsafe(DROPPED_COLUMNS)).toEqual([]);
       expect(
         await pg.unsafe("SELECT id, enabled, cron_expression FROM package_schedules ORDER BY id"),
       ).toEqual([

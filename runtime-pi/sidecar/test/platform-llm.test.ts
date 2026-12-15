@@ -35,7 +35,7 @@ function capturingFetch(): { fetchFn: typeof fetch; captured: Captured[] } {
 
 function deps(llm: LlmProxyConfig, fetchFn: typeof fetch): AppDeps {
   return {
-    config: { platformApiUrl: PLATFORM, runToken: RUN_TOKEN, proxyUrl: "", llm },
+    config: { platformApiUrl: PLATFORM, runToken: RUN_TOKEN, llm },
     cookieJar: new Map(),
     fetchFn,
     isReady: () => true,

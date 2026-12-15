@@ -8,9 +8,9 @@ import { notFound } from "../lib/errors.ts";
 import { isUuid, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 
 /**
- * The operations of an org-level "default pointer" (`org-models`, `org-proxies`): a nullable
- * `text` column on `organizations` naming a SYSTEM entry id, a custom row UUID, or `null` (the
- * resolver then falls to the system cascade).
+ * The operations of the org-level default model pointer (`organizations.default_model_id`): a
+ * nullable `text` column naming a SYSTEM entry id, a custom row UUID, or `null` (the resolver then
+ * falls to the system cascade).
  */
 interface DefaultPointer {
   getDefaultId(orgId: string, executor?: DbOrTx): Promise<string | null>;
@@ -31,19 +31,9 @@ interface DefaultPointer {
   ): Promise<void>;
 }
 
-/** Org `organizations` columns usable as a default pointer (nullable `text`). */
-type OrgPointerField = "defaultModelId" | "defaultProxyId";
-
-/** The column holding an agent's own pick of the same domain, at either level of its settings. */
-const PLACEMENT_FIELD = {
-  defaultModelId: "modelId",
-  defaultProxyId: "proxyId",
-} as const satisfies Record<OrgPointerField, "modelId" | "proxyId">;
-
 interface CreateDefaultPointerOptions {
   /** Domain table whose rows the pointer can name (a `uuid` `id` column). */
   table: PgTable & { id: PgColumn };
-  pointerField: OrgPointerField;
   /** `id` names a SYSTEM entry (no DB row). */
   isSystem: (id: string) => boolean;
   /** With `rowId`, the org-owned row; without, the org-wide scope. */
@@ -53,8 +43,8 @@ interface CreateDefaultPointerOptions {
 }
 
 export function createDefaultPointer(opts: CreateDefaultPointerOptions): DefaultPointer {
-  const { table, pointerField, isSystem, scopeWhere, entityName } = opts;
-  const pointerColumn: PgColumn = organizations[pointerField];
+  const { table, isSystem, scopeWhere, entityName } = opts;
+  const pointerColumn = organizations.defaultModelId;
 
   async function getDefaultId(orgId: string, executor: DbOrTx = db): Promise<string | null> {
     const [row] = await executor
@@ -72,8 +62,10 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
       .where(and(scopeWhere(orgId), ne(table.id, newRowId)))
       .limit(1);
     if (existing.length === 0) {
-      const set: Record<string, unknown> = { [pointerField]: newRowId, updatedAt: new Date() };
-      await tx.update(organizations).set(set).where(eq(organizations.id, orgId));
+      await tx
+        .update(organizations)
+        .set({ defaultModelId: newRowId, updatedAt: new Date() })
+        .where(eq(organizations.id, orgId));
     }
   }
 
@@ -90,8 +82,10 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
         : [];
       if (!row) throw notFound(`${entityName} '${id}' not found`);
     }
-    const set: Record<string, unknown> = { [pointerField]: id, updatedAt: new Date() };
-    await executor.update(organizations).set(set).where(eq(organizations.id, orgId));
+    await executor
+      .update(organizations)
+      .set({ defaultModelId: id, updatedAt: new Date() })
+      .where(eq(organizations.id, orgId));
   }
 
   async function setDefaultIfUnset(tx: Tx, orgId: string, id: string): Promise<boolean> {
@@ -101,8 +95,10 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
       .where(eq(organizations.id, orgId))
       .limit(1);
     if (org?.value) return false; // a default already exists — leave it.
-    const set: Record<string, unknown> = { [pointerField]: id, updatedAt: new Date() };
-    await tx.update(organizations).set(set).where(eq(organizations.id, orgId));
+    await tx
+      .update(organizations)
+      .set({ defaultModelId: id, updatedAt: new Date() })
+      .where(eq(organizations.id, orgId));
     return true;
   }
 
@@ -113,29 +109,22 @@ export function createDefaultPointer(opts: CreateDefaultPointerOptions): Default
   ): Promise<void> {
     if (deletedIds.length === 0) return;
     const ids = [...deletedIds];
-    const set: Record<string, unknown> = { [pointerField]: null, updatedAt: new Date() };
     await executor.transaction(async (tx) => {
       await tx
         .update(organizations)
-        .set(set)
+        .set({ defaultModelId: null, updatedAt: new Date() })
         .where(and(eq(organizations.id, orgId), inArray(pointerColumn, ids)));
       // Free text (system ids, `none`): no FK clears the agent settings, at either level.
-      const placementField = PLACEMENT_FIELD[pointerField];
       await tx
         .update(orgPackageSettings)
-        .set({ [placementField]: null, updatedAt: new Date() })
-        .where(
-          and(
-            eq(orgPackageSettings.orgId, orgId),
-            inArray(orgPackageSettings[placementField], ids),
-          ),
-        );
+        .set({ modelId: null, updatedAt: new Date() })
+        .where(and(eq(orgPackageSettings.orgId, orgId), inArray(orgPackageSettings.modelId, ids)));
       await tx
         .update(spacePackages)
-        .set({ [placementField]: null, updatedAt: new Date() })
+        .set({ modelId: null, updatedAt: new Date() })
         .where(
           and(
-            inArray(spacePackages[placementField], ids),
+            inArray(spacePackages.modelId, ids),
             inArray(
               spacePackages.spaceId,
               tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),

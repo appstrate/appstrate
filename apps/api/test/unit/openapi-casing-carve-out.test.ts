@@ -39,10 +39,6 @@ const API_KEYS = {
   reason: "4n headless-platform DTO (API keys)",
   within: ["#/components/schemas/ApiKeyInfo/", "#/paths/~1api~1api-keys"],
 };
-const PROXIES = {
-  reason: "4n headless-platform DTO (proxies)",
-  within: ["#/components/schemas/OrgProxy/", "#/paths/~1api~1proxies"],
-};
 const LIBRARY_SPACES = "get/responses/200/content/application~1json";
 const SPACES_END_USERS = {
   reason: "4n headless-platform DTO (spaces, end-users)",
@@ -104,7 +100,6 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   startingAfter: PAGINATION,
 
   keyPrefix: API_KEYS,
-  urlPrefix: PROXIES,
   externalId: SPACES_END_USERS,
   isDefault: SPACES_END_USERS,
   allowedRedirectDomains: SPACES_END_USERS,
@@ -137,9 +132,8 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
 
   durationMs: "4i canonical run events (runner finalize body)",
 
-  modelId: "5c org model/proxy/credential ids",
-  proxyId: "5c org model/proxy/credential ids",
-  credentialId: "5c org model/proxy/credential ids",
+  modelId: "5c org model/credential ids",
+  credentialId: "5c org model/credential ids",
 
   clientId: OAUTH_CLIENTS,
   clientSecret: OAUTH_CLIENTS,

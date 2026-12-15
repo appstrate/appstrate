@@ -27,7 +27,7 @@ interface BaseSidecarEnvParams {
   /**
    * Env the sidecar starts from — topology-owned. Docker/firecracker pass
    * `pickOperatorSidecarEnv()` (curated operator knobs only); process
-   * passes `cleanProcessEnv()` (full inherited host env).
+   * passes `cleanProcessEnv()` (the inherited host env, proxy variables removed).
    */
   baseEnv: Record<string, string>;
   /** Sidecar listen port, as the env string (`"8080"` in-container/in-guest, dynamic on the host). */
@@ -99,6 +99,7 @@ export function applySpecToSidecarEnv(
   // container's own `SIDECAR_AUTH_TOKEN`; the sidecar compares the two.
   // Absent on a connect-run, which never serves the agent surface.
   if (spec.sidecarAuthToken) target.SIDECAR_AUTH_TOKEN = spec.sidecarAuthToken;
+  // The instance's upstream route (`SidecarLaunchSpec.proxyUrl`), the sidecar's only source of it.
   if (spec.proxyUrl) target.PROXY_URL = spec.proxyUrl;
   if (spec.modelContextWindow != null) {
     target.MODEL_CONTEXT_WINDOW = String(spec.modelContextWindow);

@@ -565,35 +565,6 @@ describe("OpenAPI response validation", () => {
     });
   });
 
-  // ── Proxies list (auth + org-scoped) ───────────────────────
-
-  describe("GET /api/proxies -> 200", () => {
-    it("response body conforms to OpenAPI schema", async () => {
-      const schema = getResponseSchema("/api/proxies", "GET", "200");
-      expect(schema).not.toBeNull();
-
-      const res = await app.request("/api/proxies", {
-        headers: authHeaders(ctx),
-      });
-      expect(res.status).toBe(200);
-
-      const body = await res.json();
-      const result = validateResponse(body, schema);
-
-      if (!result.valid) {
-        console.error("GET /api/proxies 200 validation errors:", result.errors);
-      }
-      if (result.extraFields.length > 0) {
-        console.warn("GET /api/proxies 200 extra fields not in spec:", result.extraFields);
-      }
-
-      expect(result.valid).toBe(true);
-      expect(result.extraFields).toEqual([]);
-      expect(body).toHaveProperty("data");
-      expect((body as any).data).toBeArray();
-    });
-  });
-
   // ── API Keys (auth + space-scoped) ───────────────────────────
 
   describe("GET /api/api-keys -> 200", () => {

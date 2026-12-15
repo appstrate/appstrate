@@ -58,7 +58,6 @@ export const openApiInfo = {
       name: "Integrations",
       description: "Connect, list and disconnect the third-party services an agent can use",
     },
-    { name: "Proxies", description: "Org-level HTTP proxy configuration" },
     { name: "Meta", description: "API documentation and specification" },
     { name: "Spaces", description: "Space management for headless API" },
     {
