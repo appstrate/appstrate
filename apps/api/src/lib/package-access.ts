@@ -55,9 +55,9 @@ import {
 import { placedSpaceIds } from "../services/package-placement.ts";
 
 /**
- * The read guard of the three agent routes `agents:run` also opens: the list,
- * the detail, and the resolved model the launch form reads (RBAC spec §3.4).
- * Every other agent surface keeps its `agents:read` / `agents:write` guard.
+ * The read guard of the agent routes `agents:run` also opens in the request's space: the list
+ * and the resolved model the launch form reads (RBAC spec §3.4). The detail opens at sight level
+ * through its content read (`requirePackageContentRead`).
  */
 export const requireAgentRead = requireAnyPermission(packageSightPermissions("agent"));
 
@@ -128,11 +128,13 @@ export interface ForeignOrgStanding {
 export async function packageAccessSpaces(
   c: Context<AppEnv>,
   foreign?: ForeignOrgStanding,
+  /** `callerReachableSpaces`' `enters`. */
+  enters?: string,
 ): Promise<PackageAccessSpace[]> {
   const orgId = foreign?.orgId ?? c.get("orgId");
   // Memoized per request by `callerReachableSpaces`.
   if (c.get("principalKind") !== "end_user") {
-    return callerReachableSpaces(c, orgId, foreign?.orgRole ?? callerOrgRole(c, orgId));
+    return callerReachableSpaces(c, orgId, foreign?.orgRole ?? callerOrgRole(c, orgId), enters);
   }
   // An end-user acts in its own space only (RBAC spec §7.2), with the request's set there.
   const spaceId = c.get("credentialSpaceId");
@@ -291,6 +293,8 @@ export async function agentExecutionBlock(
  */
 export type PackageReach = PackageAccessRow & { sightSpaceIds: string[]; readSpaceIds: string[] };
 
+type ReachOptions = { source?: ForeignOrgStanding; teamSpacesOnly?: boolean; enters?: string };
+
 /** Catalog reachability: the caller may know this id exists, never guess a private one. */
 export async function assertCatalogPackageAccess(
   c: Context<AppEnv>,
@@ -305,12 +309,12 @@ export async function assertCatalogPackageAccess(
  *
  * `source` names ANOTHER organization with the caller's role in it (a fork may cross
  * organizations), never defaulted, for the reason {@link packageAccessSpaces} gives.
- * `teamSpacesOnly` judges from the caller's team spaces alone.
+ * `teamSpacesOnly` judges from the caller's team spaces alone; `enters` as {@link callerReachableSpaces} takes it.
  */
 export async function assertPackageContentRead(
   c: Context<AppEnv>,
   packageId: string,
-  options: { source?: ForeignOrgStanding; teamSpacesOnly?: boolean } = {},
+  options: ReachOptions = {},
 ): Promise<PackageReach> {
   return assertPackageReachable(c, packageId, packageAccessSpaces, "read", options);
 }
@@ -323,12 +327,14 @@ export async function assertPackageContentRead(
 export async function assertListedPackageContentRead(
   c: Context<AppEnv>,
   listed: { id: string; type: PackageType; source: string; spaceIds: readonly string[] },
+  enters?: string,
 ): Promise<void> {
-  const readable = spaceIdsWithReach(listed.type, await packageAccessSpaces(c), "read");
+  const accessible = await packageAccessSpaces(c, undefined, enters);
+  const readable = spaceIdsWithReach(listed.type, accessible, "read");
   const grants = isSystemPackageRow(listed)
     ? readable.length > 0
     : placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));
-  if (!grants) await assertPackageContentRead(c, listed.id);
+  if (!grants) await assertPackageContentRead(c, listed.id, { enters });
 }
 
 /** {@link assertCatalogPackageAccess} over {@link placementAccessSpaces}: the activation door, which may place. */
@@ -343,17 +349,18 @@ export async function assertPackageReachableForPlacement(
 async function assertPackageReachable(
   c: Context<AppEnv>,
   packageId: string,
-  reach: (c: Context<AppEnv>, source?: ForeignOrgStanding) => Promise<PackageAccessSpace[]>,
+  reach: (
+    c: Context<AppEnv>,
+    source?: ForeignOrgStanding,
+    enters?: string,
+  ) => Promise<PackageAccessSpace[]>,
   level: PackageReachLevel,
-  {
-    source,
-    teamSpacesOnly = false,
-  }: { source?: ForeignOrgStanding; teamSpacesOnly?: boolean } = {},
+  { source, teamSpacesOnly = false, enters }: ReachOptions = {},
 ): Promise<PackageReach> {
   const sourceOrgId = source?.orgId ?? c.get("orgId");
   const [pkg, accessible, placedIn] = await Promise.all([
     loadPackageRow(packageId, sourceOrgId),
-    reach(c, source),
+    reach(c, source, enters),
     placedSpaceIds(sourceOrgId, packageId),
   ]);
   const spaces = teamSpacesOnly
@@ -426,12 +433,8 @@ async function loadPackageRow(packageId: string, orgId: string) {
 
 /**
  * A package's home and its reach, resolved across EVERY space the caller
- * reaches rather than the one in `X-Space-Id` — `GET …/home`.
- *
- * That is the question the per-type detail cannot answer: it reads from the
- * current space alone, so a package homed in the caller's personal space and
- * placed nowhere else is a 404 from every team space. A client holding only an id
- * — the CLI, pointed at a working folder — asks here which space to address.
+ * reaches rather than the one in `X-Space-Id` — `GET …/home`. A client holding
+ * only an id — the CLI, pointed at a working folder — asks here where the package lives.
  *
  * `null` exactly when {@link assertCatalogPackageAccess} would refuse, from the
  * same predicate. `home_*` is {@link homeWireForCaller}, so a home the caller

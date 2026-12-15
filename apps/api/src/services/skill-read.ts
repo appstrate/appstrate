@@ -99,9 +99,10 @@ async function resolveSkillReadAccess(
   const packageId = typeof target === "string" ? target : target.id;
   const served = claimedHere(c, space, packageId);
   if (!served) {
+    // A `skill://` URI enters the space it names (`enterableSpaces`).
     await (typeof target === "string"
-      ? assertPackageContentRead(c, target)
-      : assertListedPackageContentRead(c, target));
+      ? assertPackageContentRead(c, target, { enters: space.spaceId })
+      : assertListedPackageContentRead(c, target, space.spaceId));
   } else if (
     typeof target === "string" &&
     !(await isPackageReadableInSpace(space.spaceId, target))

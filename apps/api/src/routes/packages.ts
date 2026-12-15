@@ -6,6 +6,7 @@ import {
   makePermissionGuard,
   PACKAGE_WRITE_PERMISSIONS,
   packagePermission,
+  packageSightPermissions,
   reportPermissionDenial,
 } from "@appstrate/core/permissions";
 import type { Context } from "hono";
@@ -41,7 +42,6 @@ import {
 import { clientCaller } from "./integrations.ts";
 import { getAllPackageIds } from "../services/package-catalog.ts";
 import { isSystemPackage } from "../services/system-packages.ts";
-import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
 import { assertVersionNotLower, getVersionForDownload } from "../services/package-versions.ts";
 import { downloadVersionZip } from "../services/package-storage.ts";
 import { listPackageIndex } from "../services/package-index.ts";
@@ -98,11 +98,9 @@ import {
 } from "../services/audit.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
-  assertPackageContentRead,
   assertDraftSelectorAllowed,
   assertPackageCopyAllowed,
   assertPackageDependenciesAccessible,
-  assertForkSourceAccess,
   authorizeBundlePackages,
   assertExistingPackageActivationAccess,
   assertPackageMutationAccess,
@@ -114,17 +112,24 @@ import {
   callerPlacementAuthority,
   heldPlacementAuthority,
   homeWireForCaller,
-  isPackageReadableInSpace,
   packageAccessSpaces,
   placementAccessSpaces,
   packageDetailSpaces,
   holdsHomeAuthority,
   placementLandsOn,
-  requireAgentRead,
   resolvePackageHome,
 } from "../lib/package-access.ts";
-import { requirePackageInOrg } from "../middleware/guards.ts";
-import { requireAnyPermission, requirePermission } from "../middleware/require-permission.ts";
+import {
+  requireForkSourceRead,
+  requirePackageContentRead,
+  requirePackageInOrg,
+} from "../middleware/guards.ts";
+import {
+  requireAnyCeiling,
+  requireAnyPermission,
+  requireCeiling,
+  requirePermission,
+} from "../middleware/require-permission.ts";
 import { logger } from "../lib/logger.ts";
 import { asRecord } from "@appstrate/core/safe-json";
 import { forkPackage } from "../services/package-fork.ts";
@@ -568,11 +573,8 @@ const ROUTE_CONFIGS: { [T in PackageType]: PackageRouteConfig<T> } = {
     storageFileName: "prompt.md",
     requireContent: true,
     getHandler: agentDetailHandler,
-    // Mutating endpoints echo the full Agent detail (same serializer as the
-    // GET). `requireAccess: false` — the caller just wrote this agent in their
-    // org, so the space activation gate must not 404 a successful write.
-    detailDto: (c, itemId) =>
-      buildAgentDetailDto(c, { itemId, requireAccess: false, version: "draft" }),
+    // Mutating endpoints echo the full Agent detail (same serializer as the GET).
+    detailDto: (c, itemId) => buildAgentDetailDto(c, { itemId, version: "draft" }),
   },
   // Integrations are authored via a JSON-body manifest editor (parity with
   // agents/skills). The stored `manifest.json` content mirrors the DB
@@ -783,8 +785,7 @@ async function loadOrgItemOr404(rcfg: PackageRouteConfig, orgId: string, itemId:
 /**
  * Build the canonical package detail DTO for skills / integrations
  * — the exact object the `GET` detail endpoint serializes (`OrgPackageItemDetail`).
- * Org-scoped (no space activation gate): the GET handler applies that gate before
- * calling this, while mutating endpoints (create / update / fork) reuse this
+ * Org-scoped: the GET route's content read admits the caller before this runs, while mutating endpoints (create / update / fork) reuse this
  * directly to echo what the caller just wrote. Returns `null` when
  * the package is not found in the org.
  *
@@ -914,18 +915,13 @@ function makeGetHandler(rcfg: PackageRouteConfig) {
     const spaceId = c.get("spaceId");
     const itemId = getItemId(c);
 
-    // Space-level visibility: placed here, homed here, or a system package.
-    if (!(await isPackageReadableInSpace(spaceId, itemId))) {
-      throw notFound(`${rcfg.cfg.labelSingular} '${itemId}' not found`);
-    }
-
     const detail = await buildPackageDetailDto(c, rcfg, itemId, orgId, {
       version: c.req.query("version"),
     });
     if (!detail) {
       throw notFound(`${rcfg.cfg.labelSingular} '${itemId}' not found`);
     }
-    // `availability`: the library's projection for this space, never a second computation.
+    // `availability`: the library's projection for the request's space (`null` where not placed).
     const availability = await packageAvailabilityIn(
       c,
       itemId,
@@ -1120,16 +1116,10 @@ function makeDeleteHandler(rcfg: PackageRouteConfig) {
   };
 }
 
-/** The gate of the version doors: the read first, so a hidden id answers as an absent one. */
-async function assertVersionsReadable(c: Context<AppEnv>, rcfg: PackageRouteConfig, id: string) {
-  await assertPackageContentRead(c, id);
-  await loadOrgItemOr404(rcfg, c.get("orgId"), id);
-}
-
 function makeListVersionsHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
     const itemId = getItemId(c);
-    await assertVersionsReadable(c, rcfg, itemId);
+    await loadOrgItemOr404(rcfg, c.get("orgId"), itemId);
     const versions = await listPackageVersions(itemId);
     return c.json(listResponse(versions));
   };
@@ -1171,7 +1161,7 @@ function makeVersionDetailHandler(rcfg: PackageRouteConfig) {
     const itemId = getItemId(c);
     const versionSpec = c.req.param("version")!;
 
-    await assertVersionsReadable(c, rcfg, itemId);
+    await loadOrgItemOr404(rcfg, c.get("orgId"), itemId);
 
     const detail = await getVersionDetail(itemId, versionSpec);
     if (!detail) {
@@ -1187,7 +1177,7 @@ function makeVersionInfoHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
     const orgId = c.get("orgId");
     const itemId = getItemId(c);
-    await assertVersionsReadable(c, rcfg, itemId);
+    await loadOrgItemOr404(rcfg, c.get("orgId"), itemId);
     const info = await getVersionInfo(itemId, orgId);
     return c.json(info);
   };
@@ -1423,51 +1413,10 @@ function parseFileQuery<T extends z.ZodType>(c: Context<AppEnv>, schema: T): z.i
   return parsed.data;
 }
 
-/**
- * Resolve the package a file-explorer request targets AND authorize the read —
- * 404 when the package is not reachable, 403 when it is but the caller may not
- * read it.
- *
- * Two gates that answer different questions, both required:
- *
- * - `isPackageReadableInSpace` is VISIBILITY: "is this a system package,
- *   placed in THIS space, or homed here?" (it also excludes ephemeral
- *   shadows). It says nothing about what the caller is ALLOWED to do — a
- *   credential with `scopes: []` passes it. It is not an authorization.
- * - `requirePackageReadPermission` is AUTHORIZATION: the resolved row's
- *   `<type>:read` scope. Both file-explorer routes are registered on the
- *   router ROOT, so the RBAC resource is not knowable from the path — only
- *   from the row — which is why the guard runs here and not as route-level
- *   middleware.
- *
- * {@link findFileExplorerPackage} settles visibility and the org boundary
- * (`isPackageReadableInSpace` does not filter `orgId`) in one call.
- *
- * Authorizing HERE rather than at each call site is what makes the ordering
- * safe. Both handlers call this before they touch a validator, so no
- * response — 200, 304 or 404 — is reachable without the permission check. A
- * guard placed after the ETag short-circuit would still leave `/files/content`
- * an oracle: replaying an `If-None-Match` would answer 304 and tell an
- * unauthorized caller that this exact file exists with this exact content.
- *
- * 404-before-403 is forced, not a policy choice: the RBAC resource comes from
- * the row, so visibility has to be settled first. Same order as
- * `/{version}/download`.
- */
+/** The file-explorer row of the package the route's content read admitted (`rootContentRead`). */
 async function loadFileExplorerPackage(c: Context<AppEnv>): Promise<FileExplorerPackage> {
-  const id = getItemId(c);
-  const pkg = (await isPackageReadableInSpace(c.get("spaceId"), id))
-    ? await findFileExplorerPackage(c.get("orgId"), id)
-    : null;
-  if (!pkg) {
-    throw notFound("Package not found");
-  }
-
-  // The index lists every file and inlines text content; `/files/content`
-  // serves any byte of the artifact. Both are at least as sensitive as the
-  // detail route, so both need the same `<type>:read`.
-  await requirePackageReadPermission(c, pkg.type);
-
+  const pkg = await findFileExplorerPackage(c.get("orgId"), c.get("contentRead").id);
+  if (!pkg) throw notFound("Package not found");
   return pkg;
 }
 
@@ -1484,24 +1433,20 @@ async function loadFileExplorerPackage(c: Context<AppEnv>): Promise<FileExplorer
  * of the package in the space, and the cached 200 keeps being handed out
  * until it expires.
  * `Vary` cannot rescue that — revocation changes no request header. Forcing the
- * round-trip re-enters `loadFileExplorerPackage`, so `isPackageReadableInSpace`
- * and `requirePackageReadPermission` run on every hit.
+ * round-trip re-enters the route's content read on every hit.
  *
  * The revalidation this costs is nearly free: `resolvePackageFileValidator`
  * answers a version's 304 from one DB read, with no storage GET and no unzip.
  * That is the entire reason it is split out from `readPackageSnapshot`.
  *
- * `Vary` is NOT optional here. The response body depends on `X-Org-Id` /
- * `X-Space-Id` (via `isPackageReadableInSpace`) while the URL does not mention
- * either. Without it, switching spaces in the SPA re-issues an identical
- * URL and the browser answers from cache — showing space B an artifact
- * that is only placed in space A.
+ * `Vary: X-Org-Id` is NOT optional: the organization decides which package the URL's id names.
+ * The request's space decides nothing here (the content read is the same from every space).
  */
 function fileCacheHeaders(etag: string, yanked: boolean): Record<string, string> {
   const headers: Record<string, string> = {
     ETag: etag,
     "Cache-Control": "private, no-cache",
-    Vary: "X-Org-Id, X-Space-Id",
+    Vary: "X-Org-Id",
   };
   if (yanked) headers["X-Yanked"] = "true";
   return headers;
@@ -1638,57 +1583,22 @@ function toDraftFileOperations(
 }
 
 // ═══════════════════════════════════════════════
-// Read permission
+// Content read
 // ═══════════════════════════════════════════════
 
-type ReadGuard = (c: Context<AppEnv>, next: () => Promise<void>) => Promise<unknown>;
-
-/**
- * `type` → the `*:read` guard for that type's RBAC resource.
- *
- * The per-type routes get their resource straight from the route path
- * (`skills` → `skills:read`), but a route registered on the router ROOT
- * (`/:scope/:name/...`, e.g. `/{version}/download` or `/files`) does not name a
- * type in its path — the resource is only knowable from the resolved package
- * row. This map is what lets such a route reach the same guard, so downloading
- * a skill's ZIP is gated on `skills:read` exactly like
- * `GET /skills/@scope/name`.
- *
- * Built from `ROUTE_CONFIGS` rather than hand-written so a new package type
- * cannot land with a per-type guard and no root-route guard.
- */
-const READ_GUARD_BY_TYPE = new Map<PackageType, ReadGuard>(
-  Object.entries(ROUTE_CONFIGS).flatMap(([type, rcfg]) =>
-    rcfg
-      ? [
-          [
-            type as PackageType,
-            requirePermission(rcfg.path as import("../lib/permissions.ts").Resource, "read"),
-          ] as const,
-        ]
-      : [],
-  ),
+const PACKAGE_READ_PERMISSIONS = (Object.keys(ROUTE_CONFIGS) as PackageType[]).map((type) =>
+  packagePermission(type, "read"),
 );
 
 /**
- * Enforce the resolved package's `*:read` permission from INSIDE a handler.
- *
- * Route-level middleware cannot do this job on the router-root routes: the
- * resource depends on the row, and the row is only read once the handler runs.
- * Reusing the guard (rather than an inline `permissions.has()`) keeps the
- * denial audit hook, the 403 shape, and the fail-closed semantics identical to
- * every other RBAC call site.
- *
- * An unmapped type fails CLOSED — a package type with no route config has no
- * read scope to satisfy, so nobody may read its bytes.
+ * The content doors registered on the router ROOT (`/files`, `/files/content`, `/{version}/download`),
+ * whose path names no type: any package read in the credential's ceiling, then the content read
+ * of the row's own type.
  */
-async function requirePackageReadPermission(c: Context<AppEnv>, type: string): Promise<void> {
-  const guard = READ_GUARD_BY_TYPE.get(type as PackageType);
-  if (!guard) {
-    throw forbidden(`Insufficient permissions: no read scope is defined for type '${type}'`);
-  }
-  await guard(c, async () => {});
-}
+const rootContentRead = [
+  requireAnyCeiling(PACKAGE_READ_PERMISSIONS),
+  requirePackageContentRead(),
+] as const;
 
 /** Reject non-authors before parsing uploads or fetching a GitHub archive. */
 const requireAnyPackageWrite = requireAnyPermission(PACKAGE_WRITE_PERMISSIONS);
@@ -1748,17 +1658,18 @@ export function createPackagesRouter() {
     // Permission resource matches the route path (e.g. "skills", "agents", "integrations")
     const resource = path as import("../lib/permissions.ts").Resource;
     const readGuard = requirePermission(resource, "read");
+    // The content doors: the credential's ceiling, then the content read of the package wherever
+    // it is placed (`requirePackageContentRead`), never the request's space.
+    const contentRead = [
+      requireCeiling(resource, "read"),
+      requirePackageContentRead(rcfg.cfg.type),
+    ] as const;
     // Creation only. Every route that mutates an EXISTING package is guarded by
     // `requirePackageInOrg()` alone: authority is the package's home space, and
     // a second guard against the current space would re-impose the conjunction
     // the home rule replaced (RBAC spec §6.9).
     const writeGuard = requirePermission(resource, "write");
 
-    // `readGuard` on every GET: the visibility check inside the handlers
-    // (`isPackageReadableInSpace`) answers "is this package reachable from
-    // this space", never "may this caller read it". Without the guard a
-    // credential scoped without `<type>:read` still gets the manifest and, on
-    // the detail route, the full `content` (SKILL.md / prompt.md).
     router.get(`/${path}`, readGuard, makeListHandler(rcfg));
     // Past `<type>:write` the handler judges every package the submitted
     // manifest declares as a dependency, one by one
@@ -1767,13 +1678,13 @@ export function createPackagesRouter() {
     // Version routes — must be registered before generic get to avoid conflict
     router.get(
       `/${path}/${SCOPED_PACKAGE_ROUTE}/versions`,
-      readGuard,
+      ...contentRead,
       makeListVersionsHandler(rcfg),
     );
     // Version info + create version + restore — BEFORE :version param to avoid matching
     router.get(
       `/${path}/${SCOPED_PACKAGE_ROUTE}/versions/info`,
-      readGuard,
+      ...contentRead,
       makeVersionInfoHandler(rcfg),
     );
     router.post(
@@ -1793,16 +1704,17 @@ export function createPackagesRouter() {
     );
     router.get(
       `/${path}/${SCOPED_PACKAGE_ROUTE}/versions/:version`,
-      readGuard,
+      ...contentRead,
       makeVersionDetailHandler(rcfg),
     );
     // Scoped IDs (@scope/name) — must be registered before unscoped to match first
+    // The detail opens at SIGHT level: `agents:run` opens an agent's, in the summary projection
+    // the launch form reads its `input` from (§3.4). This route only: the listing above, the
+    // versions and the file explorer stay on `<type>:read`.
     router.get(
       `/${path}/${SCOPED_PACKAGE_ROUTE}`,
-      // `agents:run` opens the agent DETAIL too, in the summary projection the
-      // launch form reads its `input` from (§3.4). This route only: the
-      // listing above, the versions and the file explorer stay on `agents:read`.
-      rcfg.cfg.type === "agent" ? requireAgentRead : readGuard,
+      requireAnyCeiling(packageSightPermissions(rcfg.cfg.type)),
+      requirePackageContentRead(rcfg.cfg.type, "sight"),
       rcfg.getHandler ?? makeGetHandler(rcfg),
     );
     router.patch(
@@ -2052,87 +1964,93 @@ export function createPackagesRouter() {
   // The mounted disjunction says the caller may write SOME
   // package type; the source row decides which one (`packagePermission(
   // source.type, "write")`) and whether the org lets it be copied out at all.
-  router.post(`/${SCOPED_PACKAGE_ROUTE}/fork`, requireAnyPackageWrite, async (c) => {
-    const packageId = getItemId(c);
-    const orgId = c.get("orgId");
-    const orgSlug = c.get("orgSlug");
-    const user = c.get("user");
+  router.post(
+    `/${SCOPED_PACKAGE_ROUTE}/fork`,
+    requireAnyCeiling(PACKAGE_READ_PERMISSIONS),
+    requireAnyPackageWrite,
+    requireForkSourceRead(),
+    async (c) => {
+      const packageId = getItemId(c);
+      const orgId = c.get("orgId");
+      const orgSlug = c.get("orgSlug");
+      const user = c.get("user");
 
-    // A missing/empty body is fine (auto-name), but a present-and-invalid
-    // `name` must surface as a 400 — `allowEmpty` maps an empty body to `{}`
-    // while still 400ing on malformed JSON or a bad-shape `name`.
-    const parsed = await readJsonBody(c, forkSchema, { allowEmpty: true });
-    const customName = parsed.name;
-    const source = await assertForkSourceAccess(c, packageId);
-    await makePermissionGuard(packagePermission(source.type, "write"))(c, async () => {});
+      // A missing/empty body is fine (auto-name), but a present-and-invalid
+      // `name` must surface as a 400 — `allowEmpty` maps an empty body to `{}`
+      // while still 400ing on malformed JSON or a bad-shape `name`.
+      const parsed = await readJsonBody(c, forkSchema, { allowEmpty: true });
+      const customName = parsed.name;
+      const source = c.get("contentRead");
+      await makePermissionGuard(packagePermission(source.type, "write"))(c, async () => {});
 
-    const result = await forkPackage(
-      orgId,
-      orgSlug,
-      packageId,
-      // The fork is a NEW package in the space the caller forked from; the
-      // source's home says nothing about who may edit the copy.
-      c.get("spaceId"),
-      user.id,
-      customName,
-    );
-
-    if ("code" in result) {
-      switch (result.code) {
-        case "ALREADY_OWNED":
-          throw invalidRequest("You already own this package");
-        case "NOT_FOUND":
-          throw notFound("Package not found");
-        case "NAME_COLLISION":
-          throw conflict(
-            "name_collision",
-            "A package with this name already exists in your organization",
-          );
-        case "UNKNOWN_TYPE":
-          throw invalidRequest(`Unsupported package type: ${result.type}`);
-        case "NO_PUBLISHED_VERSION":
-          throw invalidRequest("Source package has no published version");
-      }
-    }
-
-    // The fork is homed in the current space, so its placement is this space's
-    // by construction and the activation is an upsert that cannot conflict.
-    // WARN, not debug: a fork the caller cannot find afterwards is a bug report.
-    const spaceId = c.get("spaceId");
-    if (spaceId) {
-      await activatePackage({ orgId, spaceId }, result.packageId).catch((e: unknown) =>
-        logger.warn("auto-activation skipped", {
-          packageId: result.packageId,
-          spaceId,
-          err: getErrorMessage(e),
-        }),
-      );
-    }
-
-    await recordAuditFromContext(c, {
-      action: "package.forked",
-      resourceType: "package",
-      resourceId: result.packageId,
-      after: { type: result.type, forkedFrom: packageId },
-    });
-
-    // Return the forked package resource bare — same DTO/serializer as the new
-    // package's GET detail, selected by its type. The fork
-    // provenance is resource state: `forked_from` is part of the detail DTO.
-    const forkedRcfg = ROUTE_CONFIGS[result.type as PackageType];
-    const detail = forkedRcfg
-      ? await loadPackageDetailDto(c, forkedRcfg, result.packageId, orgId)
-      : null;
-    if (!detail) {
-      logger.error("Forked package could not be re-read", {
-        packageId: result.packageId,
-        type: result.type,
+      const result = await forkPackage(
         orgId,
+        orgSlug,
+        packageId,
+        // The fork is a NEW package in the space the caller forked from; the
+        // source's home says nothing about who may edit the copy.
+        c.get("spaceId"),
+        user.id,
+        customName,
+      );
+
+      if ("code" in result) {
+        switch (result.code) {
+          case "ALREADY_OWNED":
+            throw invalidRequest("You already own this package");
+          case "NOT_FOUND":
+            throw notFound("Package not found");
+          case "NAME_COLLISION":
+            throw conflict(
+              "name_collision",
+              "A package with this name already exists in your organization",
+            );
+          case "UNKNOWN_TYPE":
+            throw invalidRequest(`Unsupported package type: ${result.type}`);
+          case "NO_PUBLISHED_VERSION":
+            throw invalidRequest("Source package has no published version");
+        }
+      }
+
+      // The fork is homed in the current space, so its placement is this space's
+      // by construction and the activation is an upsert that cannot conflict.
+      // WARN, not debug: a fork the caller cannot find afterwards is a bug report.
+      const spaceId = c.get("spaceId");
+      if (spaceId) {
+        await activatePackage({ orgId, spaceId }, result.packageId).catch((e: unknown) =>
+          logger.warn("auto-activation skipped", {
+            packageId: result.packageId,
+            spaceId,
+            err: getErrorMessage(e),
+          }),
+        );
+      }
+
+      await recordAuditFromContext(c, {
+        action: "package.forked",
+        resourceType: "package",
+        resourceId: result.packageId,
+        after: { type: result.type, forkedFrom: packageId },
       });
-      throw internalError();
-    }
-    return sendPackageDetail(c, detail, 201);
-  });
+
+      // Return the forked package resource bare — same DTO/serializer as the new
+      // package's GET detail, selected by its type. The fork
+      // provenance is resource state: `forked_from` is part of the detail DTO.
+      const forkedRcfg = ROUTE_CONFIGS[result.type as PackageType];
+      const detail = forkedRcfg
+        ? await loadPackageDetailDto(c, forkedRcfg, result.packageId, orgId)
+        : null;
+      if (!detail) {
+        logger.error("Forked package could not be re-read", {
+          packageId: result.packageId,
+          type: result.type,
+          orgId,
+        });
+        throw internalError();
+      }
+      return sendPackageDetail(c, detail, 201);
+    },
+  );
 
   // --- Sharing: a package's AUDIENCE (RBAC spec §6.10) ---
   //
@@ -2727,10 +2645,8 @@ export function createPackagesRouter() {
   // never be captured as a version spec.
 
   // GET /api/packages/:scope/:name/files — flat index of the artifact's files
-  router.get(`/${SCOPED_PACKAGE_ROUTE}/files`, rateLimit(50), async (c) => {
+  router.get(`/${SCOPED_PACKAGE_ROUTE}/files`, rateLimit(50), ...rootContentRead, async (c) => {
     const { version: requested } = parseFileQuery(c, fileIndexQuerySchema);
-    // Visibility + `<type>:read` are both settled inside this call, BEFORE any
-    // validator is resolved — nothing below can answer an unauthorized caller.
     const pkg = await loadFileExplorerPackage(c);
     // WHICH definition, and whether an explicit `draft` is this caller's to
     // ask for. Above the ETag short-circuit for the same reason the permission
@@ -2765,144 +2681,120 @@ export function createPackagesRouter() {
   // GET /api/packages/:scope/:name/files/content — raw bytes of ONE file.
   // Serves preview AND download: a small text file that fell past the index's
   // inline budget stays previewable through here.
-  router.get(`/${SCOPED_PACKAGE_ROUTE}/files/content`, rateLimit(50), async (c) => {
-    const { version: requested, path } = parseFileQuery(c, fileContentQuerySchema);
-    // Must stay ABOVE the validator: the 304 short-circuit below answers
-    // without reading the artifact, so a permission check placed after it
-    // would turn `If-None-Match` into a file-existence oracle. The definition
-    // selector rides in the same window, for the same reason.
-    const pkg = await loadFileExplorerPackage(c);
-    const version = await resolveFileExplorerVersion(c, pkg, requested);
-    const inm = c.req.header("if-none-match");
+  router.get(
+    `/${SCOPED_PACKAGE_ROUTE}/files/content`,
+    rateLimit(50),
+    ...rootContentRead,
+    async (c) => {
+      const { version: requested, path } = parseFileQuery(c, fileContentQuerySchema);
+      // The definition selector stays ABOVE the validator: the 304 short-circuit below answers
+      // without reading the artifact, so a refusal placed after it would turn `If-None-Match`
+      // into an oracle.
+      const pkg = await loadFileExplorerPackage(c);
+      const version = await resolveFileExplorerVersion(c, pkg, requested);
+      const inm = c.req.header("if-none-match");
 
-    // Same short-circuit as the index, but the tag folds in the PATH: a
-    // matching tag proves the client previously got a 200 for THIS file, which
-    // is what makes answering before the read sound. `*` is refused here — it
-    // says nothing about which path, so it cannot establish that the file
-    // exists.
-    const validator = await resolvePackageFileValidator(pkg, version);
-    if (validator.snapshotId !== null) {
-      const etag = fileEtag(validator.snapshotId, path);
-      if (ifNoneMatchSatisfied(inm, etag, { allowWildcard: false })) {
-        return new Response(null, {
-          status: 304,
-          headers: fileCacheHeaders(etag, validator.yanked),
-        });
+      // Same short-circuit as the index, but the tag folds in the PATH: a
+      // matching tag proves the client previously got a 200 for THIS file, which
+      // is what makes answering before the read sound. `*` is refused here — it
+      // says nothing about which path, so it cannot establish that the file
+      // exists.
+      const validator = await resolvePackageFileValidator(pkg, version);
+      if (validator.snapshotId !== null) {
+        const etag = fileEtag(validator.snapshotId, path);
+        if (ifNoneMatchSatisfied(inm, etag, { allowWildcard: false })) {
+          return new Response(null, {
+            status: 304,
+            headers: fileCacheHeaders(etag, validator.yanked),
+          });
+        }
       }
-    }
 
-    const snapshot = await readPackageSnapshot(pkg, validator);
+      const snapshot = await readPackageSnapshot(pkg, validator);
 
-    const bytes = snapshotFile(snapshot, path);
-    if (!bytes) {
-      throw notFound("File not found");
-    }
+      const bytes = snapshotFile(snapshot, path);
+      if (!bytes) {
+        throw notFound("File not found");
+      }
 
-    const etag = fileEtag(snapshot.snapshotId, path);
-    const headers = fileCacheHeaders(etag, validator.yanked);
-    // Existence is established, so `*` is now a legitimate match.
-    if (ifNoneMatchSatisfied(inm, etag)) {
-      return new Response(null, { status: 304, headers });
-    }
+      const etag = fileEtag(snapshot.snapshotId, path);
+      const headers = fileCacheHeaders(etag, validator.yanked);
+      // Existence is established, so `*` is now a legitimate match.
+      if (ifNoneMatchSatisfied(inm, etag)) {
+        return new Response(null, { status: 304, headers });
+      }
 
-    // Always octet-stream + nosniff + attachment: package bytes are
-    // author-controlled, so no response from here may be something a browser
-    // decides to execute or render in this origin. `Referrer-Policy` +
-    // `Cross-Origin-Resource-Policy` mirror what `routes/files.ts` applies
-    // to comparable authenticated tenant bytes.
-    return new Response(new Uint8Array(bytes), {
-      status: 200,
-      headers: {
-        ...headers,
-        "Content-Type": "application/octet-stream",
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "no-referrer",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "Content-Disposition": attachmentDisposition(path.slice(path.lastIndexOf("/") + 1)),
-        "Content-Length": String(bytes.byteLength),
-      },
-    });
-  });
+      // Always octet-stream + nosniff + attachment: package bytes are
+      // author-controlled, so no response from here may be something a browser
+      // decides to execute or render in this origin. `Referrer-Policy` +
+      // `Cross-Origin-Resource-Policy` mirror what `routes/files.ts` applies
+      // to comparable authenticated tenant bytes.
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          ...headers,
+          "Content-Type": "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+          "Cross-Origin-Resource-Policy": "same-origin",
+          "Content-Disposition": attachmentDisposition(path.slice(path.lastIndexOf("/") + 1)),
+          "Content-Length": String(bytes.byteLength),
+        },
+      });
+    },
+  );
 
   // GET /api/packages/:scope/:name/:version/download — download a package ZIP:
   // a published version, or the DRAFT when `:version` is `draft`.
-  router.get(`/${SCOPED_PACKAGE_ROUTE}/:version/download`, rateLimit(50), async (c) => {
-    const packageId = getItemId(c);
-    const orgId = c.get("orgId");
-    const spaceId = c.get("spaceId");
-    const versionSpec = c.req.param("version")!;
+  router.get(
+    `/${SCOPED_PACKAGE_ROUTE}/:version/download`,
+    rateLimit(50),
+    ...rootContentRead,
+    async (c) => {
+      const packageId = getItemId(c);
+      const orgId = c.get("orgId");
+      const versionSpec = c.req.param("version")!;
+      const pkg = await loadFileExplorerPackage(c);
 
-    // Visibility first — "system package, placed in THIS space, or homed
-    // here", the same gate the rest of the package read surface applies.
-    // Without it this route served the artifact bytes of packages that are
-    // merely owned by the org and placed nowhere the caller can reach.
-    if (!(await isPackageReadableInSpace(spaceId, packageId))) {
-      throw notFound("Package not found");
-    }
+      // Before the copy restriction: see `downloadDraftArchive`.
+      if (versionSpec === VERSION_SELECTOR_DRAFT) {
+        return downloadDraftArchive(c, pkg);
+      }
 
-    // Verify org ownership (or system package). Ephemeral shadows are hidden.
-    // The draft columns ride along for the `draft` branch below, which reads
-    // them through the file explorer's own snapshot reader.
-    const [pkg] = await db
-      .select({
-        id: packages.id,
-        type: packages.type,
-        source: packages.source,
-        homeSpaceId: packages.homeSpaceId,
-        orgId: packages.orgId,
-        draftManifest: packages.draftManifest,
-        draftContent: packages.draftContent,
-      })
-      .from(packages)
-      .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
-      .limit(1);
-    if (!pkg) {
-      throw notFound("Package not found");
-    }
+      // …and, when the organization restricts copying (plan decision 12), the
+      // source's `<type>:share`. This is the route the archive leaves through,
+      // so reading it and taking it away are two different permissions there.
+      // Skills and system packages are exempt inside the helper: the CLI's
+      // `code sync` is this route's other consumer and its copies are local by
+      // design, and a shipped system package has no owning space to protect.
+      await assertPackageCopyAllowed(c, c.get("contentRead"), {
+        orgId,
+        accessible: await packageAccessSpaces(c),
+      });
 
-    // The ZIP carries the manifest and every authored file, so it is at least
-    // as sensitive as the detail route — it needs the same `<type>:read`.
-    await requirePackageReadPermission(c, pkg.type);
+      const ver = await getVersionForDownload(packageId, versionSpec);
+      if (!ver) {
+        throw notFound("Version not found");
+      }
 
-    // Before the copy restriction: see `downloadDraftArchive`.
-    if (versionSpec === VERSION_SELECTOR_DRAFT) {
-      return downloadDraftArchive(c, pkg);
-    }
+      let data: Buffer | null;
+      try {
+        data = await downloadVersionZip(packageId, ver.version, ver.integrity);
+      } catch {
+        throw internalError();
+      }
+      if (!data) throw versionArtifactUnavailable(packageId, ver.version);
 
-    // …and, when the organization restricts copying (plan decision 12), the
-    // source's `<type>:share`. This is the route the archive leaves through,
-    // so reading it and taking it away are two different permissions there.
-    // Skills and system packages are exempt inside the helper: the CLI's
-    // `code sync` is this route's other consumer and its copies are local by
-    // design, and a shipped system package has no owning space to protect.
-    await assertPackageCopyAllowed(
-      c,
-      { ...pkg, type: pkg.type as PackageType },
-      { orgId, accessible: await packageAccessSpaces(c) },
-    );
-
-    const ver = await getVersionForDownload(packageId, versionSpec);
-    if (!ver) {
-      throw notFound("Version not found");
-    }
-
-    let data: Buffer | null;
-    try {
-      data = await downloadVersionZip(packageId, ver.version, ver.integrity);
-    } catch {
-      throw internalError();
-    }
-    if (!data) throw versionArtifactUnavailable(packageId, ver.version);
-
-    const downloadHeaders = buildDownloadHeaders({
-      integrity: ver.integrity,
-      yanked: ver.yanked,
-      scope: c.req.param("scope")!,
-      name: c.req.param("name")!,
-      version: ver.version,
-    });
-    return new Response(new Uint8Array(data), { status: 200, headers: downloadHeaders });
-  });
+      const downloadHeaders = buildDownloadHeaders({
+        integrity: ver.integrity,
+        yanked: ver.yanked,
+        scope: c.req.param("scope")!,
+        name: c.req.param("name")!,
+        version: ver.version,
+      });
+      return new Response(new Uint8Array(data), { status: 200, headers: downloadHeaders });
+    },
+  );
 
   return router;
 }

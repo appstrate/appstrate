@@ -1071,7 +1071,7 @@ async function integrationDetail(
     packageAvailabilityIn(c, packageId, scope.spaceId, `integrations:${permission}`),
     readIntegrationIdentity(scope.orgId, packageId),
   ]);
-  if (!identity) throw notFound(`Integration '${packageId}' not found`);
+  if (!identity || !availability) throw notFound(`Integration '${packageId}' not found`);
   return {
     ...withRunToolDescriptions(status),
     ...identity,

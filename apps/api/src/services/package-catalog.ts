@@ -193,17 +193,9 @@ export async function getPackage(
 }
 
 /**
- * Load an agent for a READ, not for a run: the agent's HOME grants it too, so
- * an author keeps sight of an agent placed only in spaces they cannot reach
- * (RBAC spec §6.9). Returns null when the agent is not found or not readable
- * here — 404 semantics, no info leak.
- *
- * The RUN-side gate is `requireAgent()` (`middleware/guards.ts`), which asks
- * `isPackageActiveHere` and then tells "placed but switched off" from "not placed
- * here" so the two refusals can be acted on differently. It does not live here
- * because that distinction needs the reachability read as well, and folding
- * both into one loader is what made every launch door answer the same opaque
- * code.
+ * Load a package PLACED in `spaceId` ({@link isPackageReadableInSpace}: system, homed there,
+ * reached, or a row of the space), or `null`: the loader of the placement doors
+ * (`requireAgent()`). A content door reads through `assertPackageContentRead` instead.
  */
 export async function getPackageForRead(
   id: string,

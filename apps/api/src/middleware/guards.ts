@@ -6,13 +6,18 @@ import { getPackage, getPackageForRead } from "../services/package-catalog.ts";
 import { isInlineShadowPackageId } from "../services/inline-run.ts";
 import {
   agentExecutionBlock,
+  assertCatalogPackageAccess,
+  assertForkSourceAccess,
+  assertPackageContentRead,
   assertPackageMutationAccess,
   isInlineShadowRunReadable,
+  type PackageReach,
 } from "../lib/package-access.ts";
+import type { PackageType } from "@appstrate/core/validation";
 import { ACTIVE_IN_SPACES_HINT } from "@appstrate/core/mcp-spaces";
 import { canReadRuns, reportPermissionDenial } from "@appstrate/core/permissions";
 import { callerPermissions } from "../lib/permissions.ts";
-import { ApiError, forbidden, invalidRequest } from "../lib/errors.ts";
+import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts";
 import { unnameableSpace } from "../lib/reachable-spaces.ts";
 import { otherSpacesHolding, type LaunchSpace } from "../lib/launch-spaces.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
@@ -39,6 +44,43 @@ export function isAgentLookup(handler: unknown): boolean {
 /** True when `handler` is a middleware produced by {@link requireActiveAgent}. */
 export function isActiveAgentGate(handler: unknown): boolean {
   return hasHandlerMarker(handler, ACTIVE_AGENT_GATE);
+}
+
+/** Stamped on the content-read gates, so a conformance test reads the content doors off the route table. */
+const PACKAGE_CONTENT_READ = Symbol.for("appstrate.packageContentRead");
+
+/** True when `handler` is {@link requirePackageContentRead} or {@link requireForkSourceRead}. */
+export function isPackageContentRead(handler: unknown): boolean {
+  return hasHandlerMarker(handler, PACKAGE_CONTENT_READ);
+}
+
+function contentReadGate(read: (c: Context<AppEnv>, packageId: string) => Promise<PackageReach>) {
+  return markHandler(async (c: Context<AppEnv>, next: Next) => {
+    c.set("contentRead", await read(c, `${c.req.param("scope")}/${c.req.param("name")}`));
+    return next();
+  }, PACKAGE_CONTENT_READ);
+}
+
+/**
+ * Middleware: the content read of `:scope/:name` ({@link assertPackageContentRead}), its reach
+ * set as `contentRead`. `type`: a package of another type is 404. `"sight"`: the type detail,
+ * which `agents:run` opens on an agent in its summary projection (`readSpaceIds` empty).
+ */
+export function requirePackageContentRead(type?: PackageType, level: "read" | "sight" = "read") {
+  return contentReadGate(async (c, packageId) => {
+    const reach = await (level === "sight"
+      ? assertCatalogPackageAccess(c, packageId)
+      : assertPackageContentRead(c, packageId));
+    if (type !== undefined && reach.type !== type) {
+      throw notFound(`Package '${packageId}' not found`);
+    }
+    return reach;
+  });
+}
+
+/** Middleware: a fork's source, the content read across organizations ({@link assertForkSourceAccess}). */
+export function requireForkSourceRead() {
+  return contentReadGate(assertForkSourceAccess);
 }
 
 /**

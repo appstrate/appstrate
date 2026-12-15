@@ -209,7 +209,9 @@ export function createOrgIntegrationsRouter() {
    * only (where an organization pin or default is in force), with the spaces it sees there.
    */
   const configurableIntegration = async (c: Context<AppEnv>) => {
-    const integration = await loadConfigurable(c, packageIdOf(c), { teamSpacesOnly: true });
+    const teamSpaces = { teamSpacesOnly: true };
+    const reach = await assertPackageContentRead(c, packageIdOf(c), teamSpaces);
+    const integration = await loadConfigurable(c, reach, teamSpaces);
     if (integration.type !== "integration") {
       throw notFound(`Integration '${integration.id}' not found`);
     }

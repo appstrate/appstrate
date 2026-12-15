@@ -35,7 +35,6 @@ import {
   type PlacedPackage,
   type PlacementVia,
 } from "./package-activation.ts";
-import { notFound } from "../lib/errors.ts";
 import { listRuntimeBoundSystemIntegrationIds } from "./system-packages.ts";
 import { sharerView } from "./package-shares.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -419,8 +418,8 @@ function placementState(
 
 /**
  * What the library says about ONE package in ONE space, for every package type — a projection of
- * {@link getPackageLibrary}, never a second computation. A package the library does not place
- * there for this caller is a 404, like the detail route's own placement check.
+ * {@link getPackageLibrary}, never a second computation. `null` when the library does not place
+ * it there for this caller.
  */
 export async function packageAvailabilityIn(
   c: Context<AppEnv>,
@@ -431,9 +430,7 @@ export async function packageAvailabilityIn(
   const library = await readPackageLibrary(c, spaceId, { packageId, grant });
   const entry = Object.values(library.packages).flat()[0];
   const placement = entry?.placements.find((p) => p.space_id === spaceId);
-  if (!entry || !placement) {
-    throw notFound(`Package '${packageId}' not found in this organization`);
-  }
+  if (!entry || !placement) return null;
   const { space_id: _space, ...here } = placement;
   return {
     ...here,

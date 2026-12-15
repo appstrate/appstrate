@@ -3,11 +3,7 @@
 import type { Context } from "hono";
 import type { AgentManifest, AppEnv } from "../types/index.ts";
 import type { AgentDetail } from "@appstrate/shared-types";
-import {
-  getPackage,
-  getPackageForRead,
-  resolveDeclaredSkills,
-} from "../services/package-catalog.ts";
+import { getPackage, resolveDeclaredSkills } from "../services/package-catalog.ts";
 import {
   resolveAgentRunVersion,
   VERSION_SELECTOR_DRAFT,
@@ -31,13 +27,13 @@ import { notFound } from "../lib/errors.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { readAgentAppearance } from "@appstrate/core/validation";
 import {
-  agentReadIsSummary,
   draftNotWritable,
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
   packageAccessSpaces,
   packageDetailSpaces,
+  type PackageReach,
 } from "../lib/package-access.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
 import { packageAvailabilityIn } from "../services/package-library.ts";
@@ -128,32 +124,28 @@ async function buildDependencyGroups(
  * fork / restore) can echo the full resource instead of an id-only stub,
  * reusing the single GET serializer.
  *
- * `requireAccess` defaults to `true` (the GET semantics: the agent must be
- * ACTIVE in the current space). Mutation responses pass `false` — the caller
- * just wrote the agent within their org, so org-scope is the right gate and the
- * activation gate must not 404 a successful write that nothing switched on.
+ * `reach`: the GET's content read (`requirePackageContentRead`, sight level). A mutation echo
+ * passes none: its caller just wrote the agent, so it reads the full content.
  *
- * Returns `null` when the agent is not found (or not accessible under
- * `requireAccess`), so the GET wrapper can map it to a 404 and mutation
- * callers to a 500 (a just-written agent must be re-readable).
+ * Returns `null` when the agent is not found, so the GET wrapper can map it to a 404 and
+ * mutation callers to a 500 (a just-written agent must be re-readable).
  */
 export async function buildAgentDetailDto(
   c: Context<AppEnv>,
-  opts: { itemId?: string; requireAccess?: boolean; version?: string } = {},
+  opts: { itemId?: string; reach?: PackageReach; version?: string } = {},
 ): Promise<PackageDetail | null> {
   const scope = getSpaceScope(c);
   const { orgId, spaceId } = scope;
   const itemId = opts.itemId ?? getItemId(c);
-  const requireAccess = opts.requireAccess !== false;
-  // `agents:run` without `agents:read`: the caller is handed what the launch
-  // form needs and nothing an author would call the agent's content — the same
+  // Sight without `agents:read` in any placed space (`agents:run`): the caller is handed what the
+  // launch form needs and nothing an author would call the agent's content — the same
   // fields a system agent already withholds, plus the composition and the
   // authoring metadata (RBAC spec §3.4). The agent's integrations are not
   // content: a launcher connects them, so they stay.
-  const summaryOnly = agentReadIsSummary(c);
+  const summaryOnly = opts.reach !== undefined && opts.reach.readSpaceIds.length === 0;
 
   const [agent, rawItem, versionCount, latestVersionDate, accessible] = await Promise.all([
-    requireAccess ? getPackageForRead(itemId, orgId, spaceId) : getPackage(itemId, orgId),
+    getPackage(itemId, orgId),
     getOrgItem(orgId, itemId, CONFIG_BY_TYPE.agent),
     getVersionCount(itemId),
     getLatestVersionCreatedAt(itemId),
@@ -340,23 +332,19 @@ export async function buildAgentDetailDto(
 }
 
 /**
- * `GET` agent detail: the DTO plus `availability`, the library's projection for
- * the current space (`packageAvailabilityIn`). A summary read omits it: the
- * library lists a package to the callers holding `agents:read`, which a
- * launcher does not.
+ * `GET` agent detail, behind its content read: the DTO plus `availability`, the library's
+ * projection for the request's space (`packageAvailabilityIn`), `null` where the package is not
+ * placed. A summary read omits it: the library lists a package to the callers holding
+ * `agents:read`, which a launcher does not.
  */
 export async function agentDetailHandler(c: Context<AppEnv>) {
   const itemId = getItemId(c);
-  const detail = await buildAgentDetailDto(c, { version: c.req.query("version") });
+  const reach = c.get("contentRead");
+  const detail = await buildAgentDetailDto(c, { reach, version: c.req.query("version") });
   if (!detail) {
     throw notFound(`Agent '${itemId}' not found`);
   }
-  // After the detail: an agent this space cannot read answers the detail's own 404.
-  const availability = agentReadIsSummary(c)
-    ? undefined
-    : await packageAvailabilityIn(c, itemId, c.get("spaceId"), "agents:read");
-  return sendPackageDetail(
-    c,
-    availability ? { ...detail, body: { ...detail.body, availability } } : detail,
-  );
+  if (reach.readSpaceIds.length === 0) return sendPackageDetail(c, detail);
+  const availability = await packageAvailabilityIn(c, itemId, c.get("spaceId"), "agents:read");
+  return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability } });
 }

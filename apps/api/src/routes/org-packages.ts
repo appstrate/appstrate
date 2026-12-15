@@ -20,7 +20,8 @@ import {
 } from "../middleware/require-permission.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { packagePermission } from "@appstrate/core/permissions";
-import { assertPackageContentRead, packageAccessSpaces } from "../lib/package-access.ts";
+import { packageAccessSpaces, type PackageReach } from "../lib/package-access.ts";
+import { requirePackageContentRead } from "../middleware/guards.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
@@ -138,27 +139,21 @@ async function wire(
 }
 
 /**
- * The package, when it has settings and the caller reads its content ({@link assertPackageContentRead}):
- * an agent's `agents:run` opens its launch form, not its settings. 404 otherwise: a skill has no
- * settings, and an unreadable package is not confirmed to exist. `visibleSpaces`: the spaces where
- * the caller holds the type's read, the only ones an answer may name, each with whether the caller
- * configures the type there (`canReset`). `teamSpacesOnly` judges both from the caller's team
- * spaces alone.
+ * The package its content read admitted (`reach`, {@link assertPackageContentRead}), when it has
+ * settings: an agent's `agents:run` opens its launch form, not its settings. 404 otherwise: a skill
+ * has none. `visibleSpaces`: the spaces where the caller holds the type's read, the only ones an
+ * answer may name, each with whether the caller configures the type there (`canReset`), from the
+ * caller's team spaces alone with `teamSpacesOnly` (the read judged so too).
  */
 export async function loadConfigurable(
   c: Context<AppEnv>,
-  packageId: string,
+  reach: PackageReach,
   { teamSpacesOnly = false } = {},
 ) {
-  const [pkg, accessible] = await Promise.all([
-    assertPackageContentRead(c, packageId, { teamSpacesOnly }),
-    packageAccessSpaces(c),
-  ]);
-  const { type } = pkg;
-  if (type !== "agent" && type !== "integration")
-    throw notFound(`Package '${packageId}' not found`);
+  const { id, type } = reach;
+  if (type !== "agent" && type !== "integration") throw notFound(`Package '${id}' not found`);
   const read = packagePermission(type, "read");
-  const visibleSpaces = accessible
+  const visibleSpaces = (await packageAccessSpaces(c))
     .filter(
       (space) => space.permissions.has(read) && (!teamSpacesOnly || space.ownerUserId === null),
     )
@@ -167,7 +162,7 @@ export async function loadConfigurable(
       name,
       canReset: permissions.has(SPACE_CONFIGURE[type]),
     }));
-  return { id: packageId, type, visibleSpaces };
+  return { id, type, visibleSpaces };
 }
 
 /**
@@ -204,15 +199,15 @@ const mergeFields = (stored: Record<string, unknown>, sent: Record<string, unkno
 
 export function createOrgPackagesRouter() {
   const router = new Hono<AppEnv>();
-  const packageIdOf = (c: Context<AppEnv>) => `${c.req.param("scope")!}/${c.req.param("name")!}`;
 
   // Decided per type in `loadConfigurable`; a delegated credential's ceiling caps it first.
   router.get(
     `/${SCOPED_PACKAGE_ROUTE}/settings`,
     requireAnyCeiling(["agents:read", "integrations:read"]),
+    requirePackageContentRead(),
     async (c) => {
       const { orgId } = getOrgScope(c);
-      const pkg = await loadConfigurable(c, packageIdOf(c));
+      const pkg = await loadConfigurable(c, c.get("contentRead"));
       return c.json(await wire(orgId, pkg, await readOrgPackageSettings(orgId, pkg.id)));
     },
   );
@@ -222,9 +217,10 @@ export function createOrgPackagesRouter() {
     // Before any read: a caller who configures no type learns nothing about the package.
     requireAnyPermission(["org-agents:configure", "org-integrations:configure"]),
     requireOrgWideCredential(),
+    requirePackageContentRead(),
     async (c) => {
       const { orgId } = getOrgScope(c);
-      const pkg = await loadConfigurable(c, packageIdOf(c));
+      const pkg = await loadConfigurable(c, c.get("contentRead"));
       const [resource, action] = CONFIGURE[pkg.type];
       assertPermission(c, resource, action);
       const body = await readJsonBody(c, orgPackageSettingsPatchSchema);
@@ -282,9 +278,10 @@ export function createOrgPackagesRouter() {
   router.post(
     `/${SCOPED_PACKAGE_ROUTE}/settings/reset`,
     requireAnyCeiling(["agents:configure", "integrations:configure"]),
+    requirePackageContentRead(),
     async (c) => {
       const { orgId } = getOrgScope(c);
-      const pkg = await loadConfigurable(c, packageIdOf(c));
+      const pkg = await loadConfigurable(c, c.get("contentRead"));
       const body = await readJsonBody(c, orgPackageSettingsResetSchema);
       const reset = RESETS[body.setting];
       if (reset.type !== pkg.type) {
