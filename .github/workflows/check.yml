@@ -135,6 +135,29 @@ jobs:
         env:
           TEST_TIER: "0"
 
+      # What the code changes in the API since the newest `v*` tag, against that tag's committed
+      # baseline: `bun run check` compares only with this branch's baseline, which every PR
+      # regenerates. Report only: the list goes to the job summary, the verdict never fails the
+      # job; a release declares each error as a **BREAKING** line of its CHANGELOG. The tags
+      # come from the checkout above (`fetch-tags`), and `git show <tag>:<file>` reads the
+      # tag's own commit, so no history is needed.
+      - name: OpenAPI changes since the last release (report only)
+        run: |
+          bun run --silent release:breaking | tee "$RUNNER_TEMP/release-breaking.txt"
+          {
+            echo "### OpenAPI changes since the last release"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/release-breaking.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BETTER_AUTH_SECRET: ci-dummy-secret
+          CONNECTION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          UPLOAD_SIGNING_SECRET: ci-dummy-upload-signing-secret
+          RUN_TOKEN_SECRET: ci-dummy-run-token-secret
+          CONNECT_SESSION_SECRET: ci-dummy-connect-session-secret
+
       - name: Save check caches
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.4.0

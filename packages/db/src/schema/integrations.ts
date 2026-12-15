@@ -312,11 +312,6 @@ export const integrationOauthClients = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    /**
-     * The former tier (NULL: the organization; else the one space served), used by no application
-     * code. Script `0070` turns it into reach and sets it NULL; the next release drops it.
-     */
-    spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
     /** Every team space of the org, current and future; otherwise the chosen ones only. */
     allTeamSpaces: boolean("all_team_spaces").notNull(),
     integrationId: text("integration_package_id")

@@ -351,7 +351,7 @@ export function parseGitTags(exitCode: number, stdout: string, stderr: string): 
  * tag that is not valid semver would sort anywhere — drop those first rather
  * than let one become the floor.
  */
-function newestTag(tags: string[]): string | null {
+export function newestTag(tags: string[]): string | null {
   for (const tag of tags) {
     if (isValidVersion(normalizeVersion(tag))) return tag;
   }

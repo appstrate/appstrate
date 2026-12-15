@@ -68,3 +68,37 @@ export async function compareWithOasdiff(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * Where the committed baseline and the generated spec differ: each differing path, component and
+ * other top-level member, by JSON pointer. Empty when they are equal.
+ */
+export function baselineDrift(
+  committed: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): string[] {
+  const pointers: string[] = [];
+  const escape = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
+  const compareMembers = (prefix: string, a: unknown, b: unknown) => {
+    const left = (a ?? {}) as Record<string, unknown>;
+    const right = (b ?? {}) as Record<string, unknown>;
+    for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+      if (!Bun.deepEquals(left[key], right[key], true)) pointers.push(`${prefix}/${escape(key)}`);
+    }
+  };
+  for (const key of new Set([...Object.keys(committed), ...Object.keys(generated)])) {
+    if (Bun.deepEquals(committed[key], generated[key], true)) continue;
+    if (key === "paths") {
+      compareMembers("/paths", committed.paths, generated.paths);
+    } else if (key === "components") {
+      const left = (committed.components ?? {}) as Record<string, unknown>;
+      const right = (generated.components ?? {}) as Record<string, unknown>;
+      for (const section of new Set([...Object.keys(left), ...Object.keys(right)])) {
+        compareMembers(`/components/${escape(section)}`, left[section], right[section]);
+      }
+    } else {
+      pointers.push(`/${escape(key)}`);
+    }
+  }
+  return pointers;
+}

@@ -961,7 +961,7 @@ The Drizzle snapshot includes the OAuth assignment column and matches the schema
 
 **Schema + rows — personal spaces take the offer only (`0117`, script `0059`, #2428):** drizzle `0117` re-states the `notifications_type_valid` CHECK without `package_shared`, `NOT VALID`. Script `0059` kept an enabled integration of a personal space by an `available` offer, withdrew every other non-home, non-offered organization row there (schedules disabled `package_removed`, audit `package.unshared` with reason `personal_space`), deleted the `package_shared` notifications and validated the CHECK; it is below the upgrade floor `v1.0.0-beta.74` and deleted, its code at that tag.
 
-**Schema + rows — offer reach (`0128`, scripts `0069` + `0070`, #2569):** `org_package_offers.mode` is dropped (`0128`); the row's presence is the offer (`0131`); script `0069` prepares the rows before `0128`, which refuses to apply while it has work left, and script `0070` settles the team axis after it, behind its `PENDING_DATA_SCRIPTS` entry: `scripts/migration/README.md`, sections 0069 and 0070.
+**Schema + rows — offer reach (`0128`, scripts `0069` + `0070`, #2569):** `org_package_offers.mode` is dropped (`0128`); the row's presence is the offer (`0131`); script `0069` prepares the rows before `0128`, which refuses to apply while it has work left, and script `0070` settled the team axis after it, behind beta.75's `PENDING_DATA_SCRIPTS` entry; drizzle `0134` drops `integration_oauth_clients.space_id`, refusing while a client still holds a former space tier: `scripts/migration/README.md`, sections 0069 and 0070 (both scripts at tag `v1.0.0-beta.75`).
 
 ---
 

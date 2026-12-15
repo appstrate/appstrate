@@ -1081,7 +1081,7 @@ function buildAuth(options: CreateAuthOptions) {
       // Better Auth freshness gate for sensitive endpoints (unlink-account,
       // delete-user): sessions older than this must re-authenticate first.
       // The SPA catches SESSION_NOT_FRESH and walks the user through a
-      // re-login (see apps/web/src/pages/preferences/security.tsx), so
+      // re-login (see apps/web/src/pages/account/security.tsx), so
       // keeping the gate costs one extra re-login for sessions older than
       // 24h and keeps stolen-cookie damage bounded — a cookie older than a
       // day can't unlink providers without a fresh step-up sign-in.

@@ -10,7 +10,7 @@
  */
 
 import { beforeAll, describe, it, expect } from "bun:test";
-import { compareWithOasdiff } from "../lib/oasdiff.ts";
+import { baselineDrift, compareWithOasdiff } from "../lib/oasdiff.ts";
 
 type Op = Record<string, unknown>;
 
@@ -127,5 +127,46 @@ describe("compareWithOasdiff", () => {
       ),
     );
     expect(result.breaking).toBe(false);
+  });
+});
+
+describe("baselineDrift", () => {
+  const base = spec(respondsWith({ type: "object", example: { a: 1 } }), {
+    Thing: { type: "object" },
+  });
+
+  it("is empty for equal documents, whatever their key order", () => {
+    const reordered = {
+      components: base.components,
+      paths: base.paths,
+      info: base.info,
+      openapi: base.openapi,
+    };
+    expect(baselineDrift(base, reordered)).toEqual([]);
+  });
+
+  it("names an added path, which oasdiff rates INFO", () => {
+    const generated = {
+      ...base,
+      paths: { ...(base.paths as object), "/api/new": { get: { responses: OK } } },
+    };
+    expect(baselineDrift(base, generated)).toEqual(["/paths/~1api~1new"]);
+  });
+
+  it("names a path whose `example` alone changed, which oasdiff does not report", () => {
+    const generated = spec(respondsWith({ type: "object", example: { a: 2 } }), {
+      Thing: { type: "object" },
+    });
+    expect(baselineDrift(base, generated)).toEqual(["/paths/~1api~1things~1{id}"]);
+  });
+
+  it("names a changed component and another top-level member", () => {
+    const generated = {
+      ...spec(respondsWith({ type: "object", example: { a: 1 } }), {
+        Thing: { type: "object", description: "changed" },
+      }),
+      info: { title: "Fixture", version: "2.0.0" },
+    };
+    expect(baselineDrift(base, generated)).toEqual(["/info", "/components/schemas/Thing"]);
   });
 });

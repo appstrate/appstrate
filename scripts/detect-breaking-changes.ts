@@ -5,19 +5,30 @@
  * oasdiff (`scripts/lib/oasdiff.ts`). A change oasdiff rates `ERR` exits 1; every change
  * is printed.
  *
- * A deliberate break is acknowledged by regenerating the baseline in the same PR
- * (`bun run openapi:baseline`) and declaring it in the CHANGELOG.
+ * Against the committed baseline (the default, run by `bun run check`) it also exits 1 when
+ * that baseline differs in any way from the spec the code generates, a change oasdiff rates
+ * `INFO` or does not report at all (an added endpoint, an `example`) included: the baseline
+ * is then regenerated in the same PR (`bun run openapi:baseline`), so a comparison against a
+ * release tag's baseline sees everything that release changed.
+ *
+ * A deliberate break is acknowledged by regenerating the baseline in the same PR and
+ * declaring it in the CHANGELOG.
  *
  * Usage:
  *   bun scripts/detect-breaking-changes.ts                  # Compare against baseline
  *   bun scripts/detect-breaking-changes.ts --update-baseline # Save current spec as baseline
  *   bun scripts/detect-breaking-changes.ts --against <ref>  # Compare against the baseline at a git ref
  *                                                            # (e.g. the last release tag); writes nothing
+ *   bun scripts/detect-breaking-changes.ts --against-latest-release
+ *                                                            # --against the newest `v*` tag
+ *   ... --report-only                                        # Print the verdict, always exit 0
+ *                                                            # (`bun run release:breaking`, CI)
  */
 import { resolve } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { collectModuleOpenApi, stripModuleContributions } from "./lib/module-openapi.ts";
-import { compareWithOasdiff } from "./lib/oasdiff.ts";
+import { baselineDrift, compareWithOasdiff } from "./lib/oasdiff.ts";
+import { gitTags, newestTag } from "./verify-release-version.ts";
 import { format, resolveConfig } from "prettier";
 
 const BASELINE_PATH = resolve(import.meta.dir, "../apps/api/src/openapi/baseline.json");
@@ -59,8 +70,24 @@ const ownedContributions = {
 
 const updateBaseline = process.argv.includes("--update-baseline");
 
+const reportOnly = process.argv.includes("--report-only");
+
 const againstIndex = process.argv.indexOf("--against");
-const againstRef = againstIndex === -1 ? null : process.argv[againstIndex + 1];
+let againstRef = againstIndex === -1 ? null : (process.argv[againstIndex + 1] ?? null);
+if (againstIndex !== -1 && (againstRef === null || againstRef.startsWith("--"))) {
+  console.error("\n  --against needs a git ref (e.g. a release tag).\n");
+  process.exit(1);
+}
+if (process.argv.includes("--against-latest-release")) {
+  againstRef = newestTag(gitTags());
+  if (againstRef === null) {
+    console.error(
+      "\n  --against-latest-release: no `v*` tag in this checkout. Fetch the tags " +
+        "(`git fetch --tags`) and run it again.\n",
+    );
+    process.exit(1);
+  }
+}
 
 // Strip module-owned contributions (paths, schemas, tags) from the current spec —
 // the baseline tracks core API surface only, so disabling or removing a module is
@@ -110,16 +137,32 @@ if (againstRef != null) {
   baselineText = await baselineFile.text();
 }
 
+const committedBaseline = JSON.parse(baselineText);
+const drift = againstRef == null ? baselineDrift(committedBaseline, currentSpec) : [];
+
 // Also strip from the baseline in case an older baseline still contains
 // module-owned contributions — the comparison must be symmetric.
-const baseline = stripModuleContributions(JSON.parse(baselineText), ownedContributions);
+const baseline = stripModuleContributions(committedBaseline, ownedContributions);
 const { breaking, report } = await compareWithOasdiff(baseline, currentSpec);
 
 console.log(`\n  OpenAPI Breaking Change Detection${againstRef ? ` (against ${againstRef})` : ""}`);
 console.log(`  ${"=".repeat(40)}\n`);
 console.log(report);
+if (drift.length > 0) {
+  console.log(
+    `\n  The committed baseline (apps/api/src/openapi/baseline.json) differs from the generated ` +
+      `spec at ${drift.length} member(s):`,
+  );
+  for (const pointer of drift) console.log(`    ${pointer}`);
+  console.log("  Regenerate it with `bun run openapi:baseline` and commit it.");
+}
+const verdict = breaking
+  ? "FAILED — breaking changes (error) above"
+  : drift.length > 0
+    ? "FAILED — the committed baseline is stale"
+    : "PASSED";
 console.log(`\n  ${"=".repeat(40)}`);
-console.log(`  ${breaking ? "FAILED — breaking changes (error) above" : "PASSED"}`);
+console.log(`  ${reportOnly ? `REPORT ONLY — ${verdict}` : verdict}`);
 console.log(`  ${"=".repeat(40)}\n`);
 
-process.exit(breaking ? 1 : 0);
+process.exit(!reportOnly && (breaking || drift.length > 0) ? 1 : 0);
