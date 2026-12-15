@@ -52,7 +52,7 @@ The sidecar is a small server in front of everything the agent reaches.
 - **A single MCP endpoint.** Everything beyond the sandbox is an MCP tool served at `/mcp`: the `{namespace}__api_call` and MCP tools of each integration, among them the [platform tools](/features/tools#platform-tools) of `@appstrate/platform` (memory, run history, logs, notifications). The harness tools `output` and `publish_file` are registered by the runner itself. Every request must carry the run's sidecar token.
 - **Credential injection.** For an integration call the sidecar fetches the connection's credentials from the platform at request time, substitutes them into the request, checks the target against the integration's `authorized_uris`, and sends it. The response comes back without any credential. A call that would carry a credential to a host the integration did not name is refused.
 - **Model relay.** Inference goes through `/llm`. The sidecar holds, or fetches, the provider credential. API-key models are served through the platform's LLM proxy, which meters usage (see [Run cost](/features/run-cost)).
-- **Network policy.** All outbound traffic leaves through its forward proxy, through the [proxy](/features/proxies) that resolved for the run, if any.
+- **Network policy.** All outbound traffic leaves through its forward proxy, then through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy) when the operator set one. A run cannot choose another route or skip it.
 - **Integration runners.** An integration backed by a local MCP server is spawned by the sidecar in its own container on the same run network. It gets its credentials from the sidecar but can reach only the hosts of its connection's allowlist.
 
 ### SSRF protection
@@ -65,7 +65,7 @@ The text output of a tool above an inline cap, from `api_call` as well as from t
 
 ## Observability
 
-The sidecar does not keep a separate audit log. What happened is visible in the run's logs, the denormalized columns of the run (model, proxy, connections used, trigger), the live cost stream and, when the observability module is enabled, OpenTelemetry traces and metrics. See [Runs](/features/runs), [Run cost](/features/run-cost) and the [observability notes](https://github.com/appstrate/appstrate/blob/main/docs/architecture/OBSERVABILITY.md).
+The sidecar does not keep a separate audit log. What happened is visible in the run's logs, the denormalized columns of the run (model, connections used, trigger), the live cost stream and, when the observability module is enabled, OpenTelemetry traces and metrics. See [Runs](/features/runs), [Run cost](/features/run-cost) and the [observability notes](https://github.com/appstrate/appstrate/blob/main/docs/architecture/OBSERVABILITY.md).
 
 ## Going deeper
 

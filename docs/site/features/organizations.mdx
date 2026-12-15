@@ -3,7 +3,7 @@ title: Organizations
 description: Create and manage organizations, invite members, assign roles and set organization-wide options.
 ---
 
-An **organization** is the top-level tenant: the membership, billing and administration boundary. It owns the infrastructure shared by everything inside it (models and provider credentials, proxies, the package catalog, custom roles) and contains one or more [spaces](/features/spaces), where the work happens.
+An **organization** is the top-level tenant: the membership, billing and administration boundary. It owns the infrastructure shared by everything inside it (models and provider credentials, the package catalog, custom roles) and contains one or more [spaces](/features/spaces), where the work happens.
 
 Organization ids are bare UUIDs, with no prefix. Each organization also has a unique slug, which becomes the default scope of the packages it authors (`@<slug>/<name>`).
 
@@ -26,12 +26,12 @@ An operator can close organization creation on an instance, so that only platfor
 
 ## Roles
 
-| Role     | Can do                                                                                                                                           |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `owner`  | Everything, including renaming and deleting the organization and managing other owners.                                                          |
-| `admin`  | Everything except renaming and deleting the organization. Manages members, spaces, models, proxies, credentials and roles. Admin in every space. |
-| `member` | Day-to-day use. Sees the open spaces, and the spaces they were added to.                                                                         |
-| `guest`  | A restricted identity with no implicit access to any space. Sees only the spaces they were added to.                                             |
+| Role     | Can do                                                                                                                                  |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`  | Everything, including renaming and deleting the organization and managing other owners.                                                 |
+| `admin`  | Everything except renaming and deleting the organization. Manages members, spaces, models, credentials and roles. Admin in every space. |
+| `member` | Day-to-day use. Sees the open spaces, and the spaces they were added to.                                                                |
+| `guest`  | A restricted identity with no implicit access to any space. Sees only the spaces they were added to.                                    |
 
 An organization can have several owners and always keeps at least one. What each role can do in detail, and how space roles combine with it, is in [Roles and permissions](/features/roles-and-permissions).
 
@@ -118,7 +118,7 @@ Each organization is also reachable as its own [MCP server](/using-appstrate/mcp
 
 ## What belongs to the organization
 
-- **Models and provider credentials** (members can also bring personal ones, for the models the organization leaves to them), **proxies** and the **default** of each. See [LLM Models](/integrations/llm-models) and [Proxies](/features/proxies).
+- **Models and provider credentials** (members can also bring personal ones, for the models the organization leaves to them) and the **default** model. See [LLM Models](/integrations/llm-models).
 - The **package catalog**: agents, skills and integrations are owned by the organization and placed in spaces. See [Library and sharing](/features/library).
 - **Custom roles** and the OAuth clients registered at the organization level.
 - **Organization-wide integration OAuth clients**, inherited by every space.

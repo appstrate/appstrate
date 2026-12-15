@@ -10,7 +10,7 @@ Appstrate is multi-tenant by design. Every request is evaluated in a strictly sc
 ```
 Organization (UUID)
 ├── Members (owner | admin | member | guest)
-├── Custom roles, models, provider credentials, proxies, package catalog
+├── Custom roles, models, provider credentials, package catalog
 ├── Space spc_xxx (team spaces, one is the default)
 │   ├── Space members (role per person) and visibility
 │   ├── Packages placed here and which are active (agents, skills, integrations)
@@ -60,7 +60,7 @@ Credentials (OAuth tokens, API keys, custom fields) are encrypted at rest with `
 
 Three records answer "who did what":
 
-- **Run records.** Every run stores its organization, space, the key, member, end-user or schedule that launched it, and the model and proxy it used. See [Runs](/features/runs).
+- **Run records.** Every run stores its organization, space, the key, member, end-user or schedule that launched it, and the model it used. See [Runs](/features/runs).
 - **Structured logs.** Authentication decisions, permission denials and every `Appstrate-User` impersonation are emitted as JSON log lines.
 - **Audit table.** State-changing operations (organization, space, member, key, webhook, package and connection changes) are appended to an `audit_events` table with actor, resource, before and after values, IP and request id. Writes are best effort so that an audit failure never blocks a change. The table is not exposed through the API, so export it from the database or forward the logs for retention and tamper-evidence.
 
