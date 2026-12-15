@@ -811,7 +811,6 @@
   "integrations.count_one": "{{count}} intégration",
   "integrations.count_other": "{{count}} intégrations",
   "integrations.col.name": "Nom",
-  "integrations.col.version": "Version",
   "integrations.col.connections": "Connexions",
   "integrations.connectionNotRequired": "Aucune connexion requise",
   "integrations.filter.origin": "Origine",
