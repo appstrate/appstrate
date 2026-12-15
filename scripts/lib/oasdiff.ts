@@ -69,36 +69,27 @@ export async function compareWithOasdiff(
   }
 }
 
-/**
- * Where the committed baseline and the generated spec differ: each differing path, component and
- * other top-level member, by JSON pointer. Empty when they are equal.
- */
+/** How deep {@link baselineDrift} names a difference: one path, one component, else the member. */
+const DRIFT_DEPTH: Record<string, number> = { paths: 1, components: 2 };
+
+/** Where the committed baseline and the generated spec differ, by JSON pointer. */
 export function baselineDrift(
   committed: Record<string, unknown>,
   generated: Record<string, unknown>,
 ): string[] {
-  const pointers: string[] = [];
-  const escape = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
-  const compareMembers = (prefix: string, a: unknown, b: unknown) => {
+  const walk = (a: unknown, b: unknown, at: string, depth: number): string[] => {
+    if (Bun.deepEquals(a, b, true)) return [];
+    if (depth === 0) return [at];
     const left = (a ?? {}) as Record<string, unknown>;
     const right = (b ?? {}) as Record<string, unknown>;
-    for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
-      if (!Bun.deepEquals(left[key], right[key], true)) pointers.push(`${prefix}/${escape(key)}`);
-    }
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) =>
+      walk(
+        left[key],
+        right[key],
+        `${at}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+        at === "" ? (DRIFT_DEPTH[key] ?? 0) : depth - 1,
+      ),
+    );
   };
-  for (const key of new Set([...Object.keys(committed), ...Object.keys(generated)])) {
-    if (Bun.deepEquals(committed[key], generated[key], true)) continue;
-    if (key === "paths") {
-      compareMembers("/paths", committed.paths, generated.paths);
-    } else if (key === "components") {
-      const left = (committed.components ?? {}) as Record<string, unknown>;
-      const right = (generated.components ?? {}) as Record<string, unknown>;
-      for (const section of new Set([...Object.keys(left), ...Object.keys(right)])) {
-        compareMembers(`/components/${escape(section)}`, left[section], right[section]);
-      }
-    } else {
-      pointers.push(`/${escape(key)}`);
-    }
-  }
-  return pointers;
+  return walk(committed, generated, "", 1);
 }

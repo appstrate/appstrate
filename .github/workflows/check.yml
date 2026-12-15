@@ -135,12 +135,8 @@ jobs:
         env:
           TEST_TIER: "0"
 
-      # What the code changes in the API since the newest `v*` tag, against that tag's committed
-      # baseline: `bun run check` compares only with this branch's baseline, which every PR
-      # regenerates. Report only: the list goes to the job summary, the verdict never fails the
-      # job; a release declares each error as a **BREAKING** line of its CHANGELOG. The tags
-      # come from the checkout above (`fetch-tags`), and `git show <tag>:<file>` reads the
-      # tag's own commit, so no history is needed.
+      # The API changes since the newest `v*` tag (`fetch-tags` above), for the job summary: never
+      # fails the job; a release declares each error as a **BREAKING** line of its CHANGELOG.
       - name: OpenAPI changes since the last release (report only)
         run: |
           bun run --silent release:breaking | tee "$RUNNER_TEMP/release-breaking.txt"

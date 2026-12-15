@@ -12,6 +12,7 @@ import {
   orgPath,
   packageListRest,
   packageRest,
+  parseStudioSpace,
   readAddress,
   runRest,
   sheetRest,
@@ -20,7 +21,6 @@ import {
   studioPath,
   withSpaceSegment,
 } from "../addresses.ts";
-import { parseSpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 describe("address builders", () => {
   it("names the organization, and in the Studio the space", () => {
@@ -135,10 +135,10 @@ describe("readAddress", () => {
   });
 
   it("parses the space segment", () => {
-    expect(parseSpaceSegment("all")).toBe("all");
-    expect(parseSpaceSegment("spc_1")).toBe("spc_1");
-    expect(parseSpaceSegment("ALL")).toBeNull();
-    expect(parseSpaceSegment(undefined)).toBeNull();
+    expect(parseStudioSpace("all")).toBe("all");
+    expect(parseStudioSpace("spc_1")).toBe("spc_1");
+    expect(parseStudioSpace("ALL")).toBeNull();
+    expect(parseStudioSpace(undefined)).toBeNull();
   });
 });
 
@@ -163,23 +163,21 @@ describe("onboarding addresses", () => {
 });
 
 describe("slugFormOf", () => {
-  const orgs = [
-    { id: "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d", slug: "acme" },
-    { id: "0b8e6a3c-1d2f-4a5b-9c8d-7e6f5a4b3c2d", slug: "beta" },
-  ];
+  const ACME = "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d";
+  const slugIds = { acme: ACME, beta: "0b8e6a3c-1d2f-4a5b-9c8d-7e6f5a4b3c2d" };
 
   it("names an organization addressed by its id by its slug, the rest kept", () => {
-    expect(slugFormOf(`/o/${orgs[0]!.id}/settings/billing`, orgs)).toBe("/o/acme/settings/billing");
-    expect(slugFormOf(`/o/${orgs[1]!.id}/s/spc_1/agents/@a/b/runs/run_1`, orgs)).toBe(
+    expect(slugFormOf(`/o/${ACME}/settings/billing`, slugIds)).toBe("/o/acme/settings/billing");
+    expect(slugFormOf(`/o/${slugIds.beta}/s/spc_1/agents/@a/b/runs/run_1`, slugIds)).toBe(
       "/o/beta/s/spc_1/agents/@a/b/runs/run_1",
     );
-    expect(slugFormOf(`/o/${orgs[0]!.id}`, orgs)).toBe("/o/acme");
+    expect(slugFormOf(`/o/${ACME}`, slugIds)).toBe("/o/acme");
   });
 
   it("leaves a slug, an unknown id and an address outside an organization alone", () => {
-    expect(slugFormOf("/o/acme/settings/billing", orgs)).toBeNull();
-    expect(slugFormOf("/o/9a9a9a9a-1d2f-4a5b-9c8d-7e6f5a4b3c2d/settings", orgs)).toBeNull();
-    expect(slugFormOf("/account/general", orgs)).toBeNull();
-    expect(slugFormOf(`/x/${orgs[0]!.id}`, orgs)).toBeNull();
+    expect(slugFormOf("/o/acme/settings/billing", slugIds)).toBeNull();
+    expect(slugFormOf("/o/9a9a9a9a-1d2f-4a5b-9c8d-7e6f5a4b3c2d/settings", slugIds)).toBeNull();
+    expect(slugFormOf("/account/general", slugIds)).toBeNull();
+    expect(slugFormOf(`/x/${ACME}`, slugIds)).toBeNull();
   });
 });

@@ -1372,7 +1372,7 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateGet",
       "x-appstrate-space": { kind: "organization" },
-      // A browser page: it reads the session itself and answers HTML, never a 401.
+      // The /activate pages read the session themselves and answer HTML, never a 401.
       security: [],
       summary: "User-facing verification page",
       description:
@@ -1413,7 +1413,6 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateSubmit",
       "x-appstrate-space": { kind: "organization" },
-      // A browser page: it reads the session itself and answers HTML, never a 401.
       security: [],
       summary: "Normalize a submitted user_code and redirect to the consent panel",
       responses: {
@@ -1435,7 +1434,6 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateApprove",
       "x-appstrate-space": { kind: "organization" },
-      // A browser page: it reads the session itself and answers HTML, never a 401.
       security: [],
       summary: "Approve a pending device authorization",
       description:
@@ -1459,7 +1457,6 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateDeny",
       "x-appstrate-space": { kind: "organization" },
-      // A browser page: it reads the session itself and answers HTML, never a 401.
       security: [],
       summary: "Deny a pending device authorization",
       responses: {

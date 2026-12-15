@@ -94,8 +94,7 @@ export function OrgScopeGate({ unknown }: { unknown: ReactNode }) {
     if (orgId) enterOrg(queryClient, orgId);
   }, [orgId, queryClient]);
   if (orgId) return <Outlet />;
-  const known = Object.entries(slugs).map(([slug, id]) => ({ id, slug }));
-  const slugForm = slugFormOf(pathname, known);
+  const slugForm = slugFormOf(pathname, slugs);
   return slugForm ? <Navigate to={`${slugForm}${search}${hash}`} replace /> : <>{unknown}</>;
 }
 

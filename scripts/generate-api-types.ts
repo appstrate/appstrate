@@ -49,7 +49,7 @@ function sortKeys<T>(obj: Record<string, T>): Record<string, T> {
 }
 
 /**
- * Per-node type overrides applied during emit. Two nodes that openapi-typescript
+ * Per-node type overrides applied during emit. Three nodes that openapi-typescript
  * cannot type usefully are rewritten here so the SPA's typed client needs no
  * `as never` escape hatch at the call sites:
  *
@@ -64,12 +64,9 @@ function sortKeys<T>(obj: Record<string, T>): Record<string, T> {
  *     verbatim carries no real safety: the content is dynamic AFPS JSON Schema,
  *     authored at runtime and validated by AJV, never written against this TS
  *     type. Collapse it to an opaque `Record<string, unknown>`.
- *  3. An `x-extensible-enum` code list (`apps/api/src/openapi/extensible-enum.ts`)
- *     is a plain `string` to openapi-typescript. The SPA and the workspace
- *     modules ship with the server of the same commit, so the values listed
- *     today are every value they can receive: emit the closed union, which keeps
- *     a misspelled code a type error. A client built separately reads the
- *     keyword as published and accepts any string.
+ *  3. An `x-extensible-enum` code list is a plain `string` to openapi-typescript.
+ *     The SPA and the workspace modules ship with the server of the same commit:
+ *     emit the closed union of the listed values, a misspelled code a type error.
  */
 /** True when `id` is a URL whose host is exactly the JSON-Schema meta domain. */
 function isJsonSchemaMetaId(id: unknown): boolean {

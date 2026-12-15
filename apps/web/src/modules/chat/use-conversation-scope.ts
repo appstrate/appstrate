@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useState } from "react";
+import type { StudioSpace } from "../../lib/addresses";
 import {
   chatScopeOutcome,
   conversationInScope,
   type ChatScopeOutcome,
 } from "../../lib/scope-switch";
-import { type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 /**
  * The open conversation against the address's scope (`chatScopeOutcome`). The page remembers ONE
@@ -18,7 +18,7 @@ import { type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 export function useConversationScope(
   conversationId: string | undefined,
   spaceIds: readonly string[] | null | undefined,
-  space: SpaceSegment | null,
+  space: StudioSpace | null,
 ): { outcome: ChatScopeOutcome; markStarted: (id: string) => void } {
   const open = conversationId && space ? { space, key: scopeKey(space, conversationId) } : null;
   const [seenKey, setSeenKey] = useState<string | null>(null);
@@ -39,4 +39,4 @@ export function useConversationScope(
   };
 }
 
-const scopeKey = (space: SpaceSegment, conversationId: string) => `${space}/${conversationId}`;
+const scopeKey = (space: StudioSpace, conversationId: string) => `${space}/${conversationId}`;

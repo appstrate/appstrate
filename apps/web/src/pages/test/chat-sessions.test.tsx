@@ -19,13 +19,12 @@ import {
 import { FileAttachment } from "../../../../../packages/module-chat/src/ui/file-attachment.tsx";
 import { ThreadRunLine } from "../../../../../packages/module-chat/src/ui/thread-run-line.tsx";
 import { render } from "../../test/render.tsx";
-import { runRest, studioPath } from "../../lib/addresses.ts";
+import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
 import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
 import { conversationStats } from "@appstrate/module-chat/conversation-stats";
 import { mergeTurnMetadata } from "@appstrate/core/chat-turn-metadata";
 import chatFr from "../../locales/fr/chat.json";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { ALL_SPACES, parseSpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 function conversation(id: string, title: string, unread: boolean): SessionSummary {
   return {
@@ -104,7 +103,7 @@ function hostWith(granted: string[]): ChatHost {
     // The host owns the address: a run opens in the space its call named.
     runHref: (packageId, runId, spaceId) =>
       studioPath(
-        { org: "acme", space: parseSpaceSegment(spaceId) ?? ALL_SPACES },
+        { org: "acme", space: parseStudioSpace(spaceId) ?? ALL_SPACES },
         runRest(packageId, runId),
       ),
     packageHref: () => "/",

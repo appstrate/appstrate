@@ -289,7 +289,7 @@ describe("billing routes", () => {
     it("returns the payer to the organization's billing page by default, else to return_url", async () => {
       await seedBillingAccount({ orgId, stripeCustomerId: "cus_route_return" });
 
-      for (const returnUrl of [undefined, `/o/${orgId}/onboarding/plan`]) {
+      for (const returnUrl of [undefined, "/o/acme/s/all/dashboard"]) {
         resetStripeMock();
         const res = await app.request("/api/billing/checkout", {
           method: "POST",

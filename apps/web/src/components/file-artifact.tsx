@@ -40,12 +40,12 @@ import {
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
 import { useFileDownload, useFileTextCopy } from "../hooks/use-files";
 import { useOrgSlug } from "../hooks/use-scope";
+import { isSpaceId } from "../lib/addresses";
 import { mimeKind, type LocalViewableFile } from "../lib/files";
 import { fileReaderPath, fileReaderUrl, type FileContext } from "../lib/file-link";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { ExpiryBadge } from "./file-badges";
 import { FileViewer, type ViewableFile } from "./file-viewer";
-import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 export function FileArtifact({
   fileId,

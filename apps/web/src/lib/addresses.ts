@@ -2,24 +2,30 @@
 
 /**
  * The address grammar of the signed-in app: Account `/account/…`, Organization `/o/<org>/…`, Work
- * `/o/<org>/s/<all|spc_…>/…` (the Studio and the chat). The prefixes and the space segment are
- * `@appstrate/core/dashboard-addresses`', the one place a prefix is built. Pure: the API's tests
- * import it.
+ * `/o/<org>/s/<all|spc_…>/…` (the Studio and the chat). Pure: the API's tests import it.
  */
 
 import {
   orgPrefix,
-  parseSpaceSegment,
+  parseStudioSpace,
   runRest as runRestOf,
   spacePrefix,
   type OrgSettingsSection,
-  type SpaceSegment,
+  type StudioSpace,
 } from "@appstrate/core/dashboard-addresses";
 import type { PackageType } from "@appstrate/core/validation";
 
+export {
+  ALL_SPACES,
+  isSpaceId,
+  parseStudioSpace,
+  type SpaceId,
+  type StudioSpace,
+} from "@appstrate/core/dashboard-addresses";
+
 export interface StudioScope {
   org: string;
-  space: SpaceSegment;
+  space: StudioSpace;
 }
 
 export type AccountSection = "general" | "appearance" | "security" | "connections" | "devices";
@@ -31,7 +37,7 @@ export type AccountSection = "general" | "appearance" | "security" | "connection
 export type OrgMeSection = "access" | "apps" | "models";
 
 /**
- * An arm of `StudioRest`: a space's settings page, built by inference (`knip.config.ts`).
+ * An arm of `StudioRest`, built by inference (`knip.config.ts`).
  * @typeContract
  */
 export type SpaceSettingsSection =
@@ -98,7 +104,7 @@ export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): 
 /** The same Work page in another space segment, `suffix` (query and hash) appended. */
 export const withSpaceSegment = (
   address: Extract<Address, { level: "work" }>,
-  space: SpaceSegment,
+  space: StudioSpace,
   suffix = "",
 ): string => `${spacePrefix(address.org, space)}/${address.rest}${suffix}`;
 
@@ -143,7 +149,7 @@ export const chatRest = (conversationId?: string): StudioRest =>
   conversationId ? `chat/${encodeURIComponent(conversationId)}` : "chat";
 
 export type Address =
-  | { level: "work"; org: string; space: SpaceSegment; rest: string }
+  | { level: "work"; org: string; space: StudioSpace; rest: string }
   | { level: "organization"; org: string; rest: string }
   | { level: "account"; rest: string }
   | { level: "instance" };
@@ -180,26 +186,24 @@ export function readAddress(pathname: string): Address {
   if (segments[0] !== "o" || !segments[1]) return INSTANCE;
   const org = segments[1];
   if (segments[2] === "s") {
-    const space = parseSpaceSegment(segments[3]);
+    const space = parseStudioSpace(segments[3]);
     if (space) return { level: "work", org, space, rest: segments.slice(4).join("/") };
   }
   return { level: "organization", org, rest: segments.slice(2).join("/") };
 }
 
 /**
- * The address in the form the dashboard shows when its `<org>` segment is the id of one of `orgs`
- * (a link the server stored or sent names the organization by id: a rename of the slug keeps it
- * working), the segment replaced by that organization's slug; `null` when the segment is no id of
- * theirs.
+ * `pathname` with its `<org>` segment, an id of `slugIds` (slug → id), replaced by that slug;
+ * `null` when the segment is no such id.
  */
 export function slugFormOf(
   pathname: string,
-  orgs: readonly { id: string; slug: string }[],
+  slugIds: Readonly<Record<string, string>>,
 ): string | null {
   const segments = pathname.split("/");
-  if (segments[1] !== "o" || !segments[2]) return null;
-  const org = orgs.find((o) => o.id === segments[2]);
-  if (!org) return null;
-  segments[2] = org.slug;
+  const slug =
+    segments[1] === "o" ? Object.keys(slugIds).find((s) => slugIds[s] === segments[2]) : undefined;
+  if (slug === undefined) return null;
+  segments[2] = slug;
   return segments.join("/");
 }

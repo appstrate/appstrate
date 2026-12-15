@@ -5,14 +5,12 @@
  * oasdiff (`scripts/lib/oasdiff.ts`). A change oasdiff rates `ERR` exits 1; every change
  * is printed.
  *
- * Against the committed baseline (the default, run by `bun run check`) it also exits 1 when
- * that baseline differs in any way from the spec the code generates, a change oasdiff rates
- * `INFO` or does not report at all (an added endpoint, an `example`) included: the baseline
- * is then regenerated in the same PR (`bun run openapi:baseline`), so a comparison against a
- * release tag's baseline sees everything that release changed.
+ * Against the committed baseline (the default, run by `bun run check`) it also exits 1 when that
+ * baseline differs in any way from the generated spec, so a comparison against a release tag's
+ * baseline sees everything that release changed.
  *
- * A deliberate break is acknowledged by regenerating the baseline in the same PR and
- * declaring it in the CHANGELOG.
+ * A deliberate break is acknowledged by regenerating the baseline in the same PR
+ * (`bun run openapi:baseline`) and declaring it in the CHANGELOG.
  *
  * Usage:
  *   bun scripts/detect-breaking-changes.ts                  # Compare against baseline
@@ -69,7 +67,6 @@ const ownedContributions = {
 // ═══════════════════════════════════════════════════
 
 const updateBaseline = process.argv.includes("--update-baseline");
-
 const reportOnly = process.argv.includes("--report-only");
 
 const againstIndex = process.argv.indexOf("--against");

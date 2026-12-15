@@ -6,19 +6,20 @@
  */
 
 import {
+  ALL_SPACES,
   chatConversationOf,
   chatRest,
   readAddress,
   studioPath,
   withSpaceSegment,
+  type StudioSpace,
 } from "./addresses";
 import { SPACE_PARAM } from "./space-filter";
 import { acceptsScope, switchFallbackOf } from "./route-access";
 import { routeOf } from "./route-match";
-import { ALL_SPACES, type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 /** In a space: one that touched it or none yet (the list endpoint's `?spaceId=` filter). */
-export function conversationInScope(spaceIds: readonly string[], space: SpaceSegment): boolean {
+export function conversationInScope(spaceIds: readonly string[], space: StudioSpace): boolean {
   return space === ALL_SPACES || spaceIds.length === 0 || spaceIds.includes(space);
 }
 
@@ -34,7 +35,7 @@ export function chatScopeOutcome({
   seenInScope,
 }: {
   spaceIds: readonly string[] | null | undefined;
-  space: SpaceSegment;
+  space: StudioSpace;
   seenInScope: boolean;
 }): ChatScopeOutcome {
   if (spaceIds === null) return "show";
@@ -46,7 +47,7 @@ export function chatScopeOutcome({
 /** An open conversation whose spaces are unknown is not kept in another space. */
 export function spaceSwitchTarget(
   from: { pathname: string; search: string; hash: string },
-  next: SpaceSegment,
+  next: StudioSpace,
   conversationSpaces?: readonly string[],
 ): string {
   const address = readAddress(from.pathname);

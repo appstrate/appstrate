@@ -6,8 +6,7 @@
  */
 
 import { createStore } from "zustand/vanilla";
-import { readAddress } from "./addresses";
-import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
+import { ALL_SPACES, readAddress } from "./addresses";
 
 /** Slug → id of the reader's organizations (`useOrg`); a missing slug answers not-found. */
 export const orgSlugStore = createStore<{ ids: Readonly<Record<string, string>> }>()(() => ({

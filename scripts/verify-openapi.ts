@@ -46,7 +46,7 @@ import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
-import { OPERATION_VERBS, resolveRef } from "./lib/openapi-pointer.ts";
+import { resolveRef } from "./lib/openapi-pointer.ts";
 import {
   buildZodSchemaRegistry,
   EXEMPT_REQUEST_BODIES,
@@ -2053,8 +2053,7 @@ if (staleSpecOnly.length === 0 && staleCodeToSpec.length === 0) {
 // ═══════════════════════════════════════════════════
 //
 // Every documented operation that requires a credential (`security` other than
-// `[]`, the document default included) declares 401 — `buildOpenApiSpec` adds it
-// unless the operation states its own.
+// `[]`) declares 401, which `buildOpenApiSpec` adds.
 //
 // For every code-registered endpoint that IS documented, assert the spec
 // declares the error statuses the handler is STATICALLY CERTAIN to return:
@@ -2091,13 +2090,13 @@ for (const [ep, inferred] of codeRouteStatuses) {
   }
 }
 let authenticatedOperations = 0;
-for (const [path, item] of Object.entries(paths)) {
-  for (const verb of OPERATION_VERBS) {
-    const op = item[verb] as { security?: unknown[]; responses?: Record<string, unknown> };
-    if (!op || (Array.isArray(op.security) && op.security.length === 0)) continue;
+for (const [path, methods] of Object.entries(paths)) {
+  for (const [method, value] of Object.entries(methods)) {
+    const op = value as { security?: unknown[]; responses?: Record<string, unknown> };
+    if (op.security?.length === 0) continue;
     authenticatedOperations++;
     if (!op.responses || !("401" in op.responses)) {
-      errorStatusGaps.push(`${verb.toUpperCase()} ${path} → missing "401" (authenticated)`);
+      errorStatusGaps.push(`${method.toUpperCase()} ${path} → missing "401" (authenticated)`);
     }
   }
 }
@@ -2340,12 +2339,8 @@ if (errorBodies.gaps.length === 0 && errorBodies.stale.length === 0) {
 }
 
 // ═══════════════════════════════════════════════════
-// 6c. Extensible code lists
+// 6c. Extensible code lists (scripts/lib/openapi-extensible-codes.ts)
 // ═══════════════════════════════════════════════════
-//
-// A response list item's `code` (a warning or a diagnostic) is a set that grows: it lists its
-// values with `x-extensible-enum`, so adding one is not a contract break for `detect:breaking`
-// (scripts/lib/openapi-extensible-codes.ts).
 
 console.log(`\n  6c. Extensible Code Lists`);
 console.log(`  ---------------------------`);

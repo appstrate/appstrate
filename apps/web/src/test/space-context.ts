@@ -5,12 +5,11 @@ import { ReadSpaceProvider } from "../hooks/read-space.tsx";
 import { QueryClient } from "@tanstack/react-query";
 import { render } from "./render.tsx";
 import { spyOn } from "bun:test";
-import { studioPath, type StudioRest } from "../lib/addresses.ts";
+import { ALL_SPACES, studioPath, type StudioRest } from "../lib/addresses.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import type { RouteHandle } from "../hooks/use-route-handle.ts";
 import { authStore } from "../stores/auth-store.ts";
 import { readSpaceStore } from "../stores/read-space-store.ts";
-import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /** The organization every fixture belongs to (`memberSpaceClient`). */
 export const TEST_ORG = { id: "org_1", slug: "acme" } as const;

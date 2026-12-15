@@ -26,9 +26,8 @@ import { useHereSpaceId, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
 import { useOrgSlug, useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 import { requestScopeChange } from "../hooks/use-unsaved-changes";
-import { fileRest, studioPath } from "../lib/addresses";
+import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
 import type { FileContext } from "../lib/file-link";
-import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 export function FileReaderPage() {
   const { fileId = "" } = useParams();

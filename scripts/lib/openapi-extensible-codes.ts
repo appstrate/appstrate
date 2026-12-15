@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The code-list rule of `scripts/verify-openapi.ts` §6c (here so a test reaches it). A response
- * list item's `code` (`warnings[]`, `errors[]`, `integrations_unbound[]` …) names a warning or a
- * diagnostic, a set that grows: it lists its values with `x-extensible-enum`, never `enum`
- * (`apps/api/src/openapi/extensible-enum.ts`). And `x-extensible-enum` stands alone: beside an
- * `enum`, oasdiff still reads the closed list and every new value is a break.
+ * §6c of `scripts/verify-openapi.ts` (here so a test reaches it): a response list item's `code`
+ * is a set that grows, listed with `x-extensible-enum` (`apps/api/src/openapi/extensible-enum.ts`),
+ * never `enum`; and never beside an `enum`, which oasdiff would still read as the closed list.
  */
 
-import { OPERATION_VERBS, resolveRef } from "./openapi-pointer.ts";
+import { resolveRef } from "./openapi-pointer.ts";
 
 type Node = Record<string, unknown>;
 
@@ -42,34 +40,25 @@ export function checkExtensibleCodeLists(spec: unknown): string[] {
         members.forEach((m, i) => visit(m, `${at}/${key}/${i}`, listItem, seen));
       }
     }
-    if (isNode(schema.properties)) {
-      for (const [name, property] of Object.entries(schema.properties)) {
-        if (listItem && name === "code" && isNode(property) && "enum" in property) {
-          gaps.add(`${at}/code — a list item's code takes x-extensible-enum, not enum`);
-        }
-        visit(property, `${at}/${name}`, false, seen);
+    for (const [name, property] of Object.entries((schema.properties ?? {}) as Node)) {
+      if (listItem && name === "code" && isNode(property) && "enum" in property) {
+        gaps.add(`${at}/code — a list item's code takes x-extensible-enum, not enum`);
       }
+      visit(property, `${at}/${name}`, false, seen);
     }
-    if (schema.items !== undefined) visit(schema.items, `${at}[]`, true, seen);
-    if (isNode(schema.additionalProperties)) {
-      visit(schema.additionalProperties, `${at}/*`, false, seen);
-    }
+    visit(schema.items, `${at}[]`, true, seen);
+    visit(schema.additionalProperties, `${at}/*`, false, seen);
   };
 
-  const paths = isNode(root.paths) ? root.paths : {};
-  for (const [path, item] of Object.entries(paths)) {
-    if (!isNode(item)) continue;
-    for (const verb of OPERATION_VERBS) {
-      const operation = item[verb];
+  for (const [path, item] of Object.entries(root.paths as Record<string, Node>)) {
+    for (const [verb, operation] of Object.entries(item)) {
       if (!isNode(operation) || !isNode(operation.responses)) continue;
-      for (const [status, declared] of Object.entries(operation.responses)) {
+      for (const [status, declared] of Object.entries(
+        operation.responses as Record<string, Node>,
+      )) {
         const response =
-          isNode(declared) && typeof declared.$ref === "string"
-            ? resolveRef(root, declared.$ref)
-            : declared;
-        if (!isNode(response) || !isNode(response.content)) continue;
-        for (const media of Object.values(response.content)) {
-          if (!isNode(media)) continue;
+          typeof declared.$ref === "string" ? resolveRef(root, declared.$ref) : declared;
+        for (const media of Object.values((response?.content ?? {}) as Record<string, Node>)) {
           visit(media.schema, `${verb.toUpperCase()} ${path} ${status}`, false, new Set());
         }
       }

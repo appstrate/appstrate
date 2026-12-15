@@ -51,7 +51,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { files, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
-import { parseSpaceSegment, runPath } from "@appstrate/core/dashboard-addresses";
+import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice } from "./persistence.ts";
 import { UNNAMED_FILE } from "./ui/run-events.ts";
 import { logger } from "./logger.ts";
@@ -111,18 +111,17 @@ export function runNoticeText(input: {
   packageId: string | null;
   status: string;
   files: readonly NoticedFile[];
-  /**
-   * The run's space and its organization's id: the link opens the run in that space. The notice is
-   * stored, so it names the organization by id, which a rename of the slug does not break.
-   */
+  /** The run's space and its organization's id (stored text: a slug rename keeps it working). */
   runPage: { orgId: string; spaceId: string };
 }): string {
   // The notice is persisted text in the transcript: no host is at hand to build the link.
-  const space = parseSpaceSegment(input.runPage.spaceId);
-  const href =
-    input.packageId && space
-      ? runPath({ org: input.runPage.orgId, space }, input.packageId, input.runId)
-      : undefined;
+  const href = input.packageId
+    ? runPath(
+        { org: input.runPage.orgId, space: input.runPage.spaceId },
+        input.packageId,
+        input.runId,
+      )
+    : undefined;
   const lines = input.files.map(
     (file) => `- ${renderNoticeName(file.name)} (${file.size} o) — \`${fileUri(file.id)}\``,
   );

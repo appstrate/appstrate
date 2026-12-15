@@ -16,7 +16,7 @@ import { getOrderedKeys, type SchemaWrapper } from "@appstrate/core/form";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../../hooks/use-library";
 import { useStudioPath } from "../../hooks/use-scope";
 import { useSpaces } from "../../hooks/use-spaces";
-import { packageRest } from "../../lib/addresses";
+import { isSpaceId, packageRest } from "../../lib/addresses";
 import { formatDateField } from "../../lib/format-date";
 import { availabilityLabel } from "../../lib/package-availability";
 import { packageOwnerName } from "../../lib/package-owner";
@@ -27,7 +27,6 @@ import { ManifestOverview } from "../package-manifest/manifest-overview";
 import { PackageOverview } from "../package-detail/package-overview";
 import { getResourceEntries } from "../agent-editor/utils";
 import { PropertyRow } from "./property-row";
-import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 /** The input fields an input wrapper asks for, in form order (`getOrderedKeys`), by their title. */
 function inputNames(input: unknown): string[] {

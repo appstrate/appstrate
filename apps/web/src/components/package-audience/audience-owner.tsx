@@ -8,6 +8,7 @@
 
 import { Link } from "react-router";
 import { useStudioPath } from "../../hooks/use-scope";
+import { isSpaceId } from "../../lib/addresses";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -24,7 +25,6 @@ import { previousHomeSchedules } from "../../lib/package-home";
 import { useSchedules } from "../../hooks/use-schedules";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import type { HomeListed } from "./audience-reach";
-import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 const WHO_EDITS: Record<
   ReturnType<typeof homeOwnerKind>,

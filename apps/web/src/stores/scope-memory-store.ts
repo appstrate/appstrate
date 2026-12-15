@@ -20,12 +20,7 @@ import {
   jsonCodec,
   scalarCodec,
 } from "@appstrate/ui/local-storage";
-import {
-  ALL_SPACES,
-  isSpaceId,
-  parseSpaceSegment,
-  type SpaceSegment,
-} from "@appstrate/core/dashboard-addresses";
+import { ALL_SPACES, isSpaceId, parseStudioSpace, type StudioSpace } from "../lib/addresses";
 
 /** By account as well as organization: the maps outlive the session, and the next account must not inherit them. */
 export function rememberedScopeKey(userId: string, orgId: string): string {
@@ -95,7 +90,7 @@ export function rememberOrg(orgId: string | null): void {
 }
 
 /** Remembers the Studio scope an address opened; a single space is also the last space. */
-export function rememberStudioScope(userId: string, orgId: string, space: SpaceSegment): void {
+export function rememberStudioScope(userId: string, orgId: string, space: StudioSpace): void {
   const key = rememberedScopeKey(userId, orgId);
   rememberEntry(storedLastScope, "lastScope", key, space);
   if (space !== ALL_SPACES) rememberEntry(storedLastSpace, "lastSpace", key, space);
@@ -106,8 +101,8 @@ export function lastScopeOf(
   state: Pick<ScopeMemoryState, "lastScope">,
   userId: string,
   orgId: string,
-): SpaceSegment | null {
-  return parseSpaceSegment(state.lastScope[rememberedScopeKey(userId, orgId)]);
+): StudioSpace | null {
+  return parseStudioSpace(state.lastScope[rememberedScopeKey(userId, orgId)]);
 }
 
 export function lastSpaceOf(

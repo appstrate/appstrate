@@ -110,8 +110,7 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
    *
    * Strict-by-default: a response field the SPA's generated type can't see is
    * drift. Genuinely dynamic bodies (RFC 7662 introspection claims, JSONB) opt
-   * out with `additionalProperties: true` and stay open at that node. An
-   * `x-extensible-enum` is checked as the closed `enum` of its listed values.
+   * out with `additionalProperties: true` and stay open at that node.
    */
   function closeSchema(node: unknown, inComposition = false): unknown {
     if (Array.isArray(node)) return node.map((n) => closeSchema(n));
@@ -138,8 +137,7 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
       }
     }
 
-    // A client accepts any value of an `x-extensible-enum`, but this server emits only the
-    // values it lists: a new code is listed in the same change.
+    // An `x-extensible-enum` is checked closed: this server emits only the values it lists.
     const known = clone["x-extensible-enum"];
     if (Array.isArray(known)) {
       const nullable = Array.isArray(clone.type) && clone.type.includes("null");

@@ -18,8 +18,7 @@ import { usePackageFork } from "./use-package-fork";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction } from "../space-deed";
 import { useStudioPath } from "../../hooks/use-scope";
-import { packageListRest } from "../../lib/addresses";
-import { isSpaceId } from "@appstrate/core/dashboard-addresses";
+import { isSpaceId, packageListRest } from "../../lib/addresses";
 
 /**
  * What the menu reads off the detail response: the home verdicts gating each act, and the facts

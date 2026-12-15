@@ -8,10 +8,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { StudioSpace } from "../../lib/addresses";
 import { useConversationScope } from "./use-conversation-scope.ts";
-import { type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
-type Input = { id?: string; spaceIds?: readonly string[] | null; space: SpaceSegment | null };
+type Input = { id?: string; spaceIds?: readonly string[] | null; space: StudioSpace | null };
 
 /** The outcome of each render of one instance, fed `inputs` in turn (the last one repeats). */
 function outcomes(...inputs: Input[]): string[] {

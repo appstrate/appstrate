@@ -92,10 +92,9 @@ export const updateOrgSchema = z
 /**
  * An organization's slug is the scope its uploads, forks and starter agent are
  * created under (`@<slug>/…`), so a slug must be neither one
- * the platform owns (`isReservedScope`) nor another organization's. Nor may it
- * have an id's shape: a dashboard address names an organization by its slug or
- * by its id, so a slug must never read as an id. Checked on create and on
- * rename — the only two doors that write a slug.
+ * the platform owns (`isReservedScope`) nor another organization's, nor read as an
+ * id (a dashboard address names an organization by slug or id). Checked on create
+ * and on rename — the only two doors that write a slug.
  */
 function assertSlugNotReserved(slug: string): void {
   if (isReservedScope(slug) || isUuid(slug)) {

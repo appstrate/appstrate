@@ -9,13 +9,12 @@
 import { describe, expect, it } from "bun:test";
 import { Route, Routes } from "react-router";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 installSpaStorage();
 
 const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
   await import("../../test/space-context.ts");
-const { studioPath } = await import("../../lib/addresses.ts");
+const { ALL_SPACES, studioPath } = await import("../../lib/addresses.ts");
 const { libraryItem } = await import("../../test/library-item.ts");
 const { usePackageReadSpace } = await import("../use-package-read-space.ts");
 const { useCurrentSpaceId } = await import("../use-scope.ts");

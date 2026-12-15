@@ -5,11 +5,11 @@
  * imports it to pin `anyOf` to the operations' guards.
  */
 
+import { ALL_SPACES, type StudioSpace } from "./addresses";
 import { ACCOUNT_ROUTES } from "../routes/access/account";
 import { ORGANIZATION_ROUTES } from "../routes/access/organization";
 import { CHAT_ROUTES, STUDIO_ROUTES } from "../routes/access/work";
 import type { Permission, RouteAccess, StudioRouteAccess } from "../routes/access/types";
-import { ALL_SPACES, type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 export const ROUTE_ACCESS = {
   ...STUDIO_ROUTES,
@@ -29,7 +29,7 @@ function isStudioRoute(path: RoutePath): path is keyof typeof STUDIO_ROUTES {
 }
 
 /** A Studio route declares the scopes it accepts (space settings: a space only). */
-export function acceptsScope(path: RoutePath, space: SpaceSegment | null): boolean {
+export function acceptsScope(path: RoutePath, space: StudioSpace | null): boolean {
   if (!isStudioRoute(path) || space === null) return true;
   const { scopes }: StudioRouteAccess = STUDIO_ROUTES[path];
   return scopes.includes(space === ALL_SPACES ? "all" : "space");
