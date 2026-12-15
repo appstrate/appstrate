@@ -334,7 +334,7 @@
   "apiError.model_not_configured": "Aucun modèle n'est configuré pour cet agent. Choisissez-en un ou définissez le modèle par défaut de l'organisation.",
   "apiError.run_capacity_starting": "Le démarrage de l'exécution est en cours, réessayez dans quelques secondes.",
   "apiError.sandbox_backend_missing": "Cet agent a besoin d'un bac à sable (le terminal et les fichiers, ou une autre intégration locale), et cette instance n'en a pas. Un administrateur peut en activer un en définissant SANDBOX_ADAPTER dans la configuration de la plateforme.",
-  "apiError.sandbox_egress_unenforceable": "Cette instance limite le réseau du code qu'exécute un agent à ses intégrations, et une exécution distante tourne sur votre propre machine, dont la plateforme ne peut pas restreindre le réseau. Lancez plutôt l'agent sur la plateforme.",
+  "apiError.sandbox_egress_unenforceable": "Cet agent déclare une intégration qui s'exécute dans un bac à sable, et cette instance ferme le réseau du bac à sable. Une exécution distante tourne sur votre propre machine, dont la plateforme ne peut pas restreindre le réseau : lancez plutôt l'agent sur la plateforme.",
   "apiError.model_credential_missing": "La clé de ce modèle est introuvable. Choisissez à nouveau ses modèles dans Paramètres › Modèles.",
   "apiError.model_needs_reconnection": "La clé de ce modèle doit être reconnectée.",
   "apiError.model_disabled": "Le modèle par défaut doit rester accessible à l'organisation. Choisissez d'abord un autre modèle par défaut, ou redonnez l'accès à celui-ci.",

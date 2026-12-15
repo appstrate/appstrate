@@ -249,14 +249,14 @@ describe("buildRunContext generation settings", () => {
     });
   }
 
-  it("records the sandbox's network ceiling for a run with a sandbox only", async () => {
+  it("records the network ceiling for a run whose sandbox runner requests a network only", async () => {
     const modelId = await flashModel(false);
     expect((await build(modelId, {})).plan.sandboxEgress).toBeUndefined();
 
     const SANDBOX_ID = "@appstrate/sandbox";
     const restoreSystem = await installRuntimeBoundSystemPackages();
     const previous = process.env.SANDBOX_EGRESS;
-    process.env.SANDBOX_EGRESS = "integrations";
+    process.env.SANDBOX_EGRESS = "closed";
     _resetCacheForTesting();
     try {
       const [row] = await db
@@ -282,8 +282,10 @@ describe("buildRunContext generation settings", () => {
           [SANDBOX_ID]: { version: null, source: "system" },
         },
       );
-      expect(built.plan.sandboxEgress).toBe("integrations");
-      expect(built.plan.integrations?.map((spec) => spec.network)).toEqual(["closed"]);
+      expect(built.plan.sandboxEgress).toBe("closed");
+      expect(built.plan.integrations?.map((spec) => [spec.network, spec.egress])).toEqual([
+        [undefined, { authorizedUris: [], declaredUris: [], allowAllUris: false }],
+      ]);
     } finally {
       if (previous === undefined) delete process.env.SANDBOX_EGRESS;
       else process.env.SANDBOX_EGRESS = previous;

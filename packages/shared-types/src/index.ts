@@ -72,10 +72,10 @@ import type {
   ModelConfigProvidedBy,
   RunArtifactsSummary,
   RunSize,
-  SandboxEgressMode,
   ScheduleDisabledReason,
 } from "@appstrate/db/schema";
 import type { ModelCredentialOwner, ModelPayer } from "@appstrate/core/model-payer";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
 /**
  * Stripe-canonical list envelope for HTTP list responses.
@@ -249,7 +249,7 @@ export type EnrichedRun = RunWireDto & {
   /** The size the run's plan was sized to at launch, after the instance's ceiling; `null` for a run launched before it was recorded. */
   run_size: RunSize | null;
   /** The network ceiling the run's sandbox started under; `null` for a run without a sandbox, or launched before it was recorded. */
-  sandbox_egress: SandboxEgressMode | null;
+  sandbox_egress: SandboxEgress | null;
   /** Connections resolved for this run, for the "connexions utilisées" panel. Null when the agent declares no integrations. */
   connections_used: RunConnectionUsed[] | null;
   /** In declaration order; null when the run recorded none (no connection resolution ran). */

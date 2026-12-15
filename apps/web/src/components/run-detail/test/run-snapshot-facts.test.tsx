@@ -74,11 +74,11 @@ describe("RunSnapshotInspector — the run's facts", () => {
         `${agentsFr["run.infoSandboxEgress"]}</dt><dd[^>]*>${agentsFr["run.sandboxEgress.open"]}</dd>`,
       ),
     );
-    expect(open).not.toContain(agentsFr["run.sandboxEgress.integrationsHelp"]);
+    expect(open).not.toContain(agentsFr["run.sandboxEgress.closedHelp"]);
 
-    const closed = overview(published({ sandbox_egress: "integrations" }));
-    expect(closed).toContain(agentsFr["run.sandboxEgress.integrations"]);
-    expect(closed).toContain(agentsFr["run.sandboxEgress.integrationsHelp"]);
+    const closed = overview(published({ sandbox_egress: "closed" }));
+    expect(closed).toContain(agentsFr["run.sandboxEgress.closed"]);
+    expect(closed).toContain(agentsFr["run.sandboxEgress.closedHelp"]);
   });
 
   it("says nothing about the network of a run without a sandbox", () => {

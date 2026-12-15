@@ -1071,6 +1071,19 @@ export async function integrationsResolvedForRun(
   return requirements.filter((req) => !isInert(req)).map((req) => req.integrationId);
 }
 
+/** An integration whose runner starts in the run's sandbox. */
+function runsInSandbox(req: IntegrationRequirement): boolean {
+  return getIntegrationSourceKind(req.manifest) === "local";
+}
+
+/** Whether `agentManifest` declares an integration that runs in a sandbox, bound or not. */
+export async function declaresLocalIntegration(
+  agentManifest: Record<string, unknown>,
+  manifestCache?: IntegrationManifestCache,
+): Promise<boolean> {
+  return (await requirementsOf(agentManifest, manifestCache)).some(runsInSandbox);
+}
+
 /**
  * Whether a run of `agentManifest` needs a sandbox this instance does not have: it has no sandbox
  * backend, and the run carries an integration with a local source on the run cascade's
@@ -1093,7 +1106,7 @@ export async function sandboxMissingFor(
   return requirements.some(
     (req) =>
       !refused.has(req.integrationId) &&
-      getIntegrationSourceKind(req.manifest) === "local" &&
+      runsInSandbox(req) &&
       cascadeVerdict(resolution.resolved?.[req.integrationId], req.hasSelectedTools) === "carried",
   );
 }

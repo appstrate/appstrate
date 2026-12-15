@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -538,17 +539,19 @@ function humanizeInputKey(key: string): string {
   return label ? label.charAt(0).toLocaleUpperCase() + label.slice(1) : key;
 }
 
-/** The network ceiling the run's sandbox started under; the closed one says what it withholds. */
+/** The network ceiling the run's sandbox started under; what `closed` withholds, on hover. */
 function SandboxEgressValue({ mode }: { mode: NonNullable<EnrichedRun["sandbox_egress"]> }) {
   const { t } = useTranslation("agents");
   if (mode === "open") return t("run.sandboxEgress.open");
+  const help = t("run.sandboxEgress.closedHelp");
   return (
-    <span className="flex flex-col">
-      <span>{t("run.sandboxEgress.integrations")}</span>
-      <span className="text-muted-foreground text-xs">
-        {t("run.sandboxEgress.integrationsHelp")}
-      </span>
-    </span>
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} className="cursor-default" />}>
+        {t("run.sandboxEgress.closed")}
+        <span className="sr-only">{help}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{help}</TooltipContent>
+    </Tooltip>
   );
 }
 

@@ -74,6 +74,7 @@ import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
+  declaresLocalIntegration,
   toLaunchOverrides,
   type LaunchOverrides,
 } from "../services/integration-connection-resolver.ts";
@@ -82,6 +83,24 @@ import { assertSpaceInScope } from "../services/space-lookup.ts";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { LoadedPackage } from "../types/index.ts";
 import type { AppEnv } from "../types/index.ts";
+
+/** Under `SANDBOX_EGRESS=closed`, a sandbox integration run on the caller's machine is refused. */
+async function assertSandboxEgressEnforceable(
+  agentManifest: Record<string, unknown>,
+  manifestCache: IntegrationManifestCache,
+): Promise<void> {
+  if (getEnv().SANDBOX_EGRESS !== "closed") return;
+  if (!(await declaresLocalIntegration(agentManifest, manifestCache))) return;
+  throw new ApiError({
+    status: 409,
+    code: "sandbox_egress_unenforceable",
+    title: "Conflict",
+    detail:
+      "This agent declares an integration that runs in a sandbox, and this instance closes the " +
+      "sandbox's network (SANDBOX_EGRESS=closed). A remote run executes on the caller's machine, " +
+      "whose network the platform cannot restrict: run the agent on the platform instead.",
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Body schema
@@ -254,19 +273,6 @@ export function createRunsRemoteRouter() {
         throw forbidden("Caller's space scope does not include this space");
       }
       await assertSpaceInScope({ orgId, spaceId });
-      // The agent runs on the caller's machine, whose network the platform does not control: an
-      // instance that restricts sandbox egress cannot honour that ceiling for it.
-      if (getEnv().SANDBOX_EGRESS === "integrations") {
-        throw new ApiError({
-          status: 409,
-          code: "sandbox_egress_unenforceable",
-          title: "Conflict",
-          detail:
-            "This instance restricts the network of the code an agent runs to its integrations " +
-            "(SANDBOX_EGRESS=integrations). A remote run executes on the caller's machine, whose " +
-            "network the platform cannot restrict: run the agent on the platform instead.",
-        });
-      }
 
       const src = body.source;
 
@@ -388,6 +394,10 @@ export function createRunsRemoteRouter() {
           // The run executes on the caller's machine, with its own tools.
           remoteRunner: true,
         });
+        await assertSandboxEgressEnforceable(
+          agentForRun.manifest as unknown as Record<string, unknown>,
+          manifestCache,
+        );
       } else {
         // Composing: `agents:write` on top of the route's `agents:run` —
         // mirror of `canComposeInline` (@appstrate/core/permissions).
@@ -420,6 +430,10 @@ export function createRunsRemoteRouter() {
           },
         });
 
+        await assertSandboxEgressEnforceable(
+          preflight.manifest as unknown as Record<string, unknown>,
+          preflight.manifestCache,
+        );
         agentForRun = await createShadowAgent(preflight);
         attributionPath = "inline_shadow";
 

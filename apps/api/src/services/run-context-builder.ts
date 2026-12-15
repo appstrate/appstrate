@@ -191,7 +191,6 @@ export async function buildRunContext(params: {
   // run log (`warn`, `info` for an unbound one) once the run row exists. The resolver reads the version
   // from `dependencies.integrations[id]` (§4.1) and the tool/scope selection
   // from `integrations_configuration[id]` (§4.4).
-  const sandboxEgress = getEnv().SANDBOX_EGRESS;
   const integrationSpawnsPromise = resolveIntegrationSpawns({
     orgId,
     spaceId,
@@ -199,7 +198,7 @@ export async function buildRunContext(params: {
     agentManifest: agent.manifest as Record<string, unknown>,
     resolvedConnections: params.resolvedConnections ?? null,
     integrationVersions: params.resolvedIntegrationVersions,
-    sandboxEgress,
+    sandboxEgress: getEnv().SANDBOX_EGRESS,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
   // Guard against an unhandled rejection when a step below throws before
@@ -341,6 +340,7 @@ export async function buildRunContext(params: {
     specs: integrationSpawns,
     dropped: droppedIntegrations,
     unavailable: unavailableTools,
+    sandboxEgress,
   } = await integrationSpawnsPromise;
 
   const configuredRunSize = params.runSize !== undefined ? params.runSize : spaceSettings?.runSize;
@@ -363,7 +363,7 @@ export async function buildRunContext(params: {
     files,
     ...(integrationSpawns.length > 0 ? { integrations: integrationSpawns } : {}),
     ...(droppedIntegrations.length > 0 ? { droppedIntegrations } : {}),
-    ...(integrationSpawns.some((spec) => spec.sourceKind === "local") ? { sandboxEgress } : {}),
+    ...(sandboxEgress ? { sandboxEgress } : {}),
   };
 
   return {

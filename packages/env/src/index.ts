@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { createEnvGetter } from "@appstrate/core/env";
+import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import {
   findRuntimeImageTagMismatch,
   type RuntimeImageTagMismatch,
@@ -541,11 +542,8 @@ export const envSchema = z
     // modules have loaded, where an id that names no registered backend is a
     // fatal boot error listing the registered ids.
     SANDBOX_ADAPTER: z.string().optional(),
-    // Operator ceiling on the network of the code an agent runs in its sandbox.
-    // `integrations`: the sandbox reaches no Internet, only the agent's
-    // integrations reach the outside. Independent of `PROXY_URL`, which is only
-    // the route outbound traffic takes.
-    SANDBOX_EGRESS: z.enum(["open", "integrations"]).default("open"),
+    // Ceiling on the sandbox's own network; `PROXY_URL` is only the route.
+    SANDBOX_EGRESS: z.enum(SANDBOX_EGRESS_MODES).default("open"),
 
     // Runtime images (override for GHCR / custom registries). The sidecar,
     // the gateway of every sandbox, and the runner image of the `pi` runtime

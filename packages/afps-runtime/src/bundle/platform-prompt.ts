@@ -18,6 +18,7 @@ import type { ExecutionContext } from "../types/execution-context.ts";
 import { isFileField } from "@appstrate/afps-shared/file-field";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
 import type { BundleSkill } from "./bundle-resources.ts";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
 
 /**
@@ -129,13 +130,8 @@ export interface PlatformPromptOptions {
     readonly cpu: number;
     readonly semantics: "limits" | "sizing";
   };
-  /**
-   * The network ceiling the machine's code runs under. `integrations`: it reaches no Internet
-   * (HTTP, DNS and package registries refused by policy), only the run's integrations reach the
-   * outside, and the prompt says so instead of offering direct HTTP and `pip install`. Absent or
-   * `open`: outbound HTTP/HTTPS is available.
-   */
-  sandboxEgress?: "open" | "integrations";
+  /** The machine's network ceiling; absent means `open`. */
+  sandboxEgress?: SandboxEgress;
 
   /**
    * Integrations available in this run, rendered as a catalog shaped like
@@ -622,12 +618,11 @@ function renderMachineBullets(
   machine: MachineWording,
   workspaceBullet: string,
 ): void {
-  const closed = opts.sandboxEgress === "integrations";
+  const closed = opts.sandboxEgress === "closed";
   sections.push(
     closed
-      ? "- **Network access**: This machine has no Internet access. HTTP requests, DNS lookups and " +
-          "package registries are refused by the platform's policy, not by an outage: do not retry them. " +
-          "Reach external data and services only through your integration tools."
+      ? "- **Network access**: none. HTTP, DNS and package registries are refused by the platform's " +
+          "policy, not by an outage: do not retry. Reach external data and services through your integration tools."
       : "- **Network access**: Outbound HTTP/HTTPS is available. " +
           "Use `curl`, `fetch`, or any HTTP client to call public APIs and websites directly.",
   );
@@ -639,7 +634,7 @@ function renderMachineBullets(
       "- **Python**: `python3` is available with common data libraries pre-installed " +
         "(`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`). Import them directly — no `pip install` needed. " +
         (closed
-          ? "Nothing else is installed, and no other package can be installed: package registries are unreachable."
+          ? "Nothing else is installed, and nothing else can be."
           : "Nothing else is installed: for any other package, run `pip install` before the first import " +
             "(it takes a few seconds; the environment is discarded when the run ends)."),
     );
@@ -648,7 +643,9 @@ function renderMachineBullets(
         "Prefer `pdftotext` to extract the text of a PDF.",
     );
     sections.push(
-      "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. " +
+      (closed
+        ? "- **Shell tools**: `file`, `zip` and `unzip` are installed. "
+        : "- **Shell tools**: `file`, `zip`, `unzip`, `git` and `curl` are installed. ") +
         "You are not root: system packages cannot be added during the run.",
     );
   }
@@ -666,14 +663,18 @@ function renderMachineBullets(
   if (opts.workspaceTmpfsSizeMb) {
     sections.push(
       `- **Disk**: the workspace is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizeMb} MB. ` +
-        "Keep dependency installs, clones and other bulky scratch work under `/tmp`, " +
+        (closed
+          ? "Keep bulky scratch work under `/tmp`, "
+          : "Keep dependency installs, clones and other bulky scratch work under `/tmp`, ") +
         "outside this workspace cap. Write user deliverables under `./outputs/`.",
     );
   } else if (opts.workspaceTmpfsSizePercent) {
     sections.push(
       `- **Disk**: the writable root, including the workspace, is a RAM-backed tmpfs capped at ${opts.workspaceTmpfsSizePercent}% of guest RAM. ` +
         `All writes consume guest RAM shared with ${machine.guestRamSharedWith}. ` +
-        "Keep installations, clones, and verification artifacts lean; " +
+        (closed
+          ? "Keep verification artifacts lean; "
+          : "Keep installations, clones, and verification artifacts lean; ") +
         "write user deliverables under `./outputs/`.",
     );
   }
@@ -685,7 +686,7 @@ function renderMachineBullets(
           ? `The RAM-backed workspace counts toward this ${machine.limitsOf} RAM limit. `
           : "") +
         "Exceeding the memory limit can kill a process " +
-        "(often exit 137); fit installations and verification work within this budget.",
+        `(often exit 137); fit ${closed ? "" : "installations and "}verification work within this budget.`,
     );
   } else if (opts.agentResources?.semantics === "sizing") {
     sections.push(

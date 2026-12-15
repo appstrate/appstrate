@@ -5310,7 +5310,7 @@
         },
         "runs_sandbox_egress_valid": {
           "name": "runs_sandbox_egress_valid",
-          "value": "sandbox_egress IS NULL OR sandbox_egress IN ('open', 'integrations')"
+          "value": "sandbox_egress IS NULL OR sandbox_egress IN ('open', 'closed')"
         },
         "runs_remote_has_no_platform_model": {
           "name": "runs_remote_has_no_platform_model",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { buildPlatformSystemPrompt } from "../../src/services/run-launcher/prompt-builder.ts";
 import type {
   AppstrateRunPlan,
@@ -143,7 +144,7 @@ interface PromptContext {
   /** The local integration giving the run its workspace, and how its runner runs. */
   sandbox?: { serverType: string; sized: boolean };
   /** The network ceiling the plan records for the run's sandbox. */
-  sandboxEgress?: "open" | "integrations";
+  sandboxEgress?: SandboxEgress;
 }
 
 const SANDBOX = "@appstrate/sandbox";
@@ -457,13 +458,13 @@ describe("buildEnrichedPrompt — the sandbox's network", () => {
     expect(prompt).toContain("run `pip install` before the first import");
   });
 
-  it("states no Internet and no package installs when the sandbox reaches only integrations", () => {
+  it("states no network and no package installs under closed egress", () => {
     const prompt = promptWithEnv("docker", undefined, {
       sandbox: PI_SANDBOX,
-      sandboxEgress: "integrations",
+      sandboxEgress: "closed",
     });
-    expect(prompt).toContain("This machine has no Internet access");
-    expect(prompt).toContain("no other package can be installed");
+    expect(prompt).toContain("**Network access**: none.");
+    expect(prompt).toContain("Nothing else is installed, and nothing else can be.");
     expect(prompt).not.toContain("Outbound HTTP/HTTPS is available");
     expect(prompt).not.toContain("`pip install` before");
   });
