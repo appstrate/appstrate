@@ -1553,6 +1553,34 @@ describe("resolveConnections — org default", () => {
   const ENFORCE = (...ids: string[]) => ({ [INTEG]: { connectionIds: ids, enforce: true } });
   const SOFT = (...ids: string[]) => ({ [INTEG]: { connectionIds: ids, enforce: false } });
 
+  it("records the level of the pin or default that imposed each connection, and no other's", () => {
+    const [def, pinned, own] = [conn({}), conn({}), conn({})];
+    const levelOf = (input: Partial<Parameters<typeof resolveConnections>[0]>) =>
+      resolveConnections({
+        requirements: [req(oauth2Manifest())],
+        accessibleConnections: [def, pinned, own],
+        pins: [],
+        ...input,
+      }).resolved[INTEG]!.map(({ source, level }) => [source, level]);
+
+    expect(
+      levelOf({
+        spaceDefaults: {
+          [INTEG]: { connectionIds: [def.id], enforce: true, level: "organization" },
+        },
+      }),
+    ).toEqual([["org_default_enforced", "organization"]]);
+    expect(
+      levelOf({
+        spaceDefaults: { [INTEG]: { connectionIds: [def.id], enforce: false, level: "space" } },
+      }),
+    ).toEqual([["org_default", "space"]]);
+    expect(levelOf({ pins: [{ ...pin(pinned.id), level: "organization" }] })).toEqual([
+      ["admin_pin", "organization"],
+    ]);
+    expect(levelOf({ pins: [memberPin(own.id)] })).toEqual([["member_pin", undefined]]);
+  });
+
   it("ENFORCE default refuses a launch override outside it with override_outranked", () => {
     const def = conn({});
     const other = conn({});
@@ -1756,7 +1784,7 @@ describe("resolveConnections — an integration whose connection is optional", (
         remote: { url: "https://mcp.example.com/mcp", transport: "streamable-http" },
       },
       tools_policy: { read: {}, operate: { required_scopes: { oauth: ["browsers:operate"] } } },
-      ...(optional ? { _meta: { "dev.appstrate/connection": { optional: true } } } : {}),
+      ...(optional ? { _meta: { "dev.appstrate/connection": { requirement: "optional" } } } : {}),
       ...extra,
     } as unknown as IntegrationManifest;
   }
@@ -1887,7 +1915,7 @@ describe("resolveConnections — an integration whose connection is optional", (
   it("is not served when every selected tool is an api_call/api_upload: they inject a connection", () => {
     const manifest = optionalManifest(true, {
       _meta: {
-        "dev.appstrate/connection": { optional: true },
+        "dev.appstrate/connection": { requirement: "optional" },
         "dev.appstrate/api": { auths: { oauth: { upload_protocols: ["multipart"] } } },
       },
     });

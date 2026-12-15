@@ -137,10 +137,9 @@ describe("orphaned chat run reconciliation", () => {
     await publishFile(run, "report.html");
     await reconcileChatRun({ runId: run, orgId: ctx.orgId });
     const [notice] = await messages(session);
-    // The whole link, from its `](`: a wrong or empty organization slug fails here.
-    expect(ctx.org.slug).toBe("reconcileorg");
+    // The whole link, from its `](`: the stored notice names the organization by its id.
     expect(JSON.stringify(notice!.content)).toContain(
-      `](/o/reconcileorg/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
+      `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
     );
   });
 
@@ -248,7 +247,7 @@ describe("orphaned chat run reconciliation", () => {
   });
 });
 
-const PAGE = { orgSlug: "acme", spaceId: "spc_a" };
+const PAGE = { orgId: "acme", spaceId: "spc_a" };
 
 describe("run notice text", () => {
   it("links the run page when the run has a package, and lists each file URI", () => {

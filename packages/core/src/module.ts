@@ -1338,8 +1338,6 @@ export interface ModuleInitContext {
    * org no longer exists.
    */
   getOrgName: (orgId: string) => Promise<string | null>;
-  /** Query helper: an organization's slug (its dashboard addresses' `<org>`), or null when gone. */
-  getOrgSlug: (orgId: string) => Promise<string | null>;
   /**
    * Typed platform capabilities injected at init. Modules capture this
    * reference and consume services through it without importing

@@ -14,7 +14,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Bot, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Bot, Pencil, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react";
 import { DropdownMenuLinkItem, DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
 import { RenameModal } from "../rename-modal";
 import { RowName } from "../row-name";
@@ -36,7 +36,7 @@ import {
   useIntegrationPins,
   useIntegrationClients,
 } from "../../hooks/use-integrations";
-import { useRowSpaceGrants } from "../../hooks/use-permissions";
+import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import {
   clientChoiceOffered,
   clientChoiceOptions,
@@ -53,6 +53,7 @@ import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { packageRest } from "../../lib/addresses";
+import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
 import { CellEmpty } from "../table-cells";
@@ -60,14 +61,15 @@ import { RelativeTime } from "../relative-time";
 import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
-import { useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
+import { useStudioPath, useCurrentOrgId, useOrgSlug } from "../../hooks/use-scope";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for
- * an admin-pin-locked row.
+ * a row a space's own admin pin locks (the organization's is changed in « Tous les espaces »).
  */
 function usePinningAgents(connection: ConnectionRow, packageId: string) {
-  const pinned = connection.locked_by === "admin_pin";
+  const pinned =
+    connection.locked_by === "admin_pin" && connection.locked_by_level !== "organization";
   const spaceId = connection.rowSpaceId;
   const { data: pins } = useIntegrationPins(pinned ? packageId : undefined, spaceId);
   const { data: agents } = useAgentsConsumingIntegration(pinned ? packageId : undefined, spaceId);
@@ -107,16 +109,31 @@ function useLockText(
   };
 }
 
-/** What the caller may do to this row in its space: the API's verdict on it (`allowed_actions`). */
+/**
+ * What the caller may do to this row in its space: the API's verdict on it (`allowed_actions`).
+ * `orgLockHref`: the organization imposes the lock and the caller configures it there.
+ */
 function useRowGrants(connection: ConnectionRow, isAdmin: boolean) {
   const spaceId = connection.rowSpaceId;
   const actions = connection.allowed_actions ?? [];
+  const { can } = usePermissions();
+  const org = useOrgSlug();
+  const byOrganization = connection.locked_by_level === "organization";
+  const orgLockHref =
+    byOrganization && org && can("org-integrations:configure")
+      ? organizationConnectionRulesHref(org, connection.integration_package_id)
+      : null;
   return {
     spaceId,
     canRename: actions.includes("rename"),
     canShare: actions.includes("share"),
     canUnshareHere: actions.includes("unshare_here"),
-    lockKey: connectionLockHintKey(connection.locked_by, isAdmin),
+    lockKey: connectionLockHintKey(
+      connection.locked_by,
+      connection.locked_by_level,
+      byOrganization ? orgLockHref !== null : isAdmin,
+    ),
+    orgLockHref,
   };
 }
 
@@ -345,7 +362,7 @@ export function ConnectionActionsCell({
   const studio = useStudioPath();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [choosingClient, setChoosingClient] = useState(false);
-  const { canRename, lockKey, spaceId } = useRowGrants(connection, isAdmin);
+  const { canRename, lockKey, spaceId, orgLockHref } = useRowGrants(connection, isAdmin);
   // Whoever configures the integration in the row's space, where the reconnect runs, may pick
   // the client among those the server lists for this reconnect.
   const grants = useRowSpaceGrants();
@@ -466,6 +483,15 @@ export function ConnectionActionsCell({
           <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">
             {lockHint}
           </DropdownMenuLabel>
+        )}
+        {isOwn && lockHint && orgLockHref && (
+          <DropdownMenuLinkItem
+            render={<Link to={orgLockHref} />}
+            data-testid={`connection-org-lock-${connection.id}`}
+          >
+            <Settings2 />
+            {t("integration.connection.lock.openOrgRules")}
+          </DropdownMenuLinkItem>
         )}
         {(isOwn ? pinningAgents : [])
           .filter((agent) => canReach(studio(packageRest("agent", agent.id))))

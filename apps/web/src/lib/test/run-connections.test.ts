@@ -12,7 +12,12 @@ import { CONNECTION_RESOLUTION_WARNING_CODES } from "@appstrate/core/integration
 import type { EnrichedRun } from "@appstrate/shared-types";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { causeSentence } from "../launch-warnings";
-import { groupByIntegration, runConnectionRows, type ConnectionUsed } from "../run-connections";
+import {
+  connectionSourceKey,
+  groupByIntegration,
+  runConnectionRows,
+  type ConnectionUsed,
+} from "../run-connections";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -26,6 +31,7 @@ const used = (
   label,
   account_id: `${label}@acme.com`,
   source,
+  level: null,
 });
 
 describe("groupByIntegration", () => {
@@ -127,5 +133,29 @@ describe("runConnectionRows", () => {
 
   it("has no row when the run declared nothing to bind", () => {
     expect(rowsOf({ integrations_unbound: null })).toEqual([]);
+  });
+});
+
+describe("connectionSourceKey", () => {
+  it("names the organization when its pin or default bound the connection", () => {
+    const org = (source: ConnectionUsed["source"]) =>
+      connectionSourceKey({ source, level: "organization" });
+    expect(org("admin_pin")).toBe("run.connSourceOrganization.admin_pin");
+    expect(org("org_default")).toBe("run.connSourceOrganization.org_default");
+    expect(org("org_default_enforced")).toBe("run.connSourceOrganization.org_default_enforced");
+    expect(i18n.t(`agents:${org("org_default_enforced")}`)).toBe(
+      "Défaut de l'organisation (imposé)",
+    );
+  });
+
+  it("keeps the layer's own words for the space's level and for a run recorded before it", () => {
+    for (const level of ["space", null] as const) {
+      expect(connectionSourceKey({ source: "org_default_enforced", level })).toBe(
+        "run.connSource.org_default_enforced",
+      );
+    }
+    expect(connectionSourceKey({ source: "member_pin", level: null })).toBe(
+      "run.connSource.member_pin",
+    );
   });
 });

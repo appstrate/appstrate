@@ -2261,7 +2261,13 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
 
     const locked = await share("DELETE", authHeaders(ctx), id, ctx.defaultSpaceId);
     expect(locked.status).toBe(409);
-    expect(((await locked.json()) as { code: string }).code).toBe("connection_pinned");
+    expect(await locked.json()).toMatchObject({
+      code: "connection_pinned",
+      layer: "admin_pin",
+      level: "space",
+      spaceId: ctx.defaultSpaceId,
+      agent_package_id: "@myorg/agent",
+    });
     expect((await share("DELETE", authHeaders(ctx), id, spaceB)).status).toBe(204);
     expect(await sharesOf(id)).toEqual([ctx.defaultSpaceId]);
   });

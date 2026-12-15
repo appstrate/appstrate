@@ -68,3 +68,28 @@ export async function compareWithOasdiff(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** How deep {@link baselineDrift} names a difference: one path, one component, else the member. */
+const DRIFT_DEPTH: Record<string, number> = { paths: 1, components: 2 };
+
+/** Where the committed baseline and the generated spec differ, by JSON pointer. */
+export function baselineDrift(
+  committed: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): string[] {
+  const walk = (a: unknown, b: unknown, at: string, depth: number): string[] => {
+    if (Bun.deepEquals(a, b, true)) return [];
+    if (depth === 0) return [at];
+    const left = (a ?? {}) as Record<string, unknown>;
+    const right = (b ?? {}) as Record<string, unknown>;
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) =>
+      walk(
+        left[key],
+        right[key],
+        `${at}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+        at === "" ? (DRIFT_DEPTH[key] ?? 0) : depth - 1,
+      ),
+    );
+  };
+  return walk(committed, generated, "", 1);
+}

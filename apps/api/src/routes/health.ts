@@ -7,6 +7,7 @@ import { getVersionInfo } from "../lib/version.ts";
 import { realtimeReady } from "../services/realtime.ts";
 import { isAgentRuntimeReady } from "../services/orchestrator/agent-runtime-readiness.ts";
 import { ApiError } from "../lib/errors.ts";
+import { isShuttingDown, SHUTDOWN_RETRY_AFTER_SECONDS } from "../middleware/shutdown-gate.ts";
 
 const startedAt = Date.now();
 
@@ -66,6 +67,14 @@ export function bootGate(): MiddlewareHandler {
 const healthRouter = new Hono();
 
 healthRouter.get("/health", async (c) => {
+  // Shutdown has begun: the process still serves its in-flight runs, but a load balancer must stop
+  // sending it new requests, which the shutdown gate would refuse (`503 shutting_down`).
+  if (isShuttingDown()) {
+    return c.json({ status: "draining", version: getVersionInfo() }, 503, {
+      "Retry-After": String(SHUTDOWN_RETRY_AFTER_SECONDS),
+    });
+  }
+
   const checks: Record<string, { status: string; latency_ms?: number }> = {};
 
   // Database check

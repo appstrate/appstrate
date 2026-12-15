@@ -61,6 +61,19 @@ describe("DetailBarId", () => {
     expect(html.indexOf("<button")).toBeGreaterThan(html.indexOf("</a>"));
   });
 
+  it("gives way first on a short line, cut down to its icons and never past them", () => {
+    const link = renderWith(READER).match(/<a [^>]*>/)?.[0] ?? "";
+    // The highest shrink factor of the line: the id is cut before the spaces or the owner.
+    expect(link).toContain("shrink-[1000]");
+    // A grid whose id column alone shrinks: the chip keeps its icons in its box.
+    expect(link).toContain("inline-grid");
+    expect(link).toContain("grid-cols-[auto_minmax(0,max-content)_auto]");
+    expect(link).not.toContain("min-w-0");
+    const text = renderWith(["agents:read"]).match(/<code [^>]*>/)?.[0] ?? "";
+    expect(text).toContain("shrink-[1000]");
+    expect(text).toContain("truncate");
+  });
+
   it("draws the id as text, with its copy button, when the sheet would refuse the reader", () => {
     const html = renderWith(["agents:read"]);
     expect(html).not.toContain("<a ");

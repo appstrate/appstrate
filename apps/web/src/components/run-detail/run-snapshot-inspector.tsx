@@ -30,7 +30,7 @@ import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { runFileDirection } from "../../lib/files";
 import { formatDateField } from "../../lib/format-date";
-import { runConnectionRows } from "../../lib/run-connections";
+import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
 import type { ExecutionEntry } from "../log-utils";
@@ -362,7 +362,7 @@ export function RunSnapshotInspector({
                                 {[
                                   connection.label,
                                   connection.account_id,
-                                  t(`run.connSource.${connection.source}`, {
+                                  t(connectionSourceKey(connection), {
                                     defaultValue: connection.source,
                                   }),
                                 ]

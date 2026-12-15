@@ -1372,6 +1372,8 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateGet",
       "x-appstrate-space": { kind: "organization" },
+      // The /activate pages read the session themselves and answer HTML, never a 401.
+      security: [],
       summary: "User-facing verification page",
       description:
         "Server-rendered HTML page where the user types the short `user_code` shown by the CLI. When called with `?user_code=...` and a valid session, resolves to a consent panel; otherwise shows the entry form or redirects to `/auth/login` with a `returnTo` that preserves the code.",
@@ -1411,6 +1413,7 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateSubmit",
       "x-appstrate-space": { kind: "organization" },
+      security: [],
       summary: "Normalize a submitted user_code and redirect to the consent panel",
       responses: {
         "303": { description: "Redirect to `GET /activate?user_code=...`." },
@@ -1431,6 +1434,7 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateApprove",
       "x-appstrate-space": { kind: "organization" },
+      security: [],
       summary: "Approve a pending device authorization",
       description:
         "Delegates to Better Auth's `/api/auth/device/approve`. The realm/level guard registered by `oidcGuardsPlugin` enforces that the approving user's realm matches the target client's level — a cross-audience approval is rejected with 403.",
@@ -1453,6 +1457,7 @@ export const oidcPaths = {
       tags: ["Device Authorization"],
       operationId: "deviceActivateDeny",
       "x-appstrate-space": { kind: "organization" },
+      security: [],
       summary: "Deny a pending device authorization",
       responses: {
         "200": { description: "Denied — renders the refusal page." },

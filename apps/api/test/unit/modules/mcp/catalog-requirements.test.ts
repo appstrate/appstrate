@@ -229,22 +229,25 @@ describe("getCatalog — the route join", () => {
     ]) {
       expect(op(id).spaceScope).toEqual({
         kind: "request",
-        default: "personal_fallback_for_new_connection",
+        default: { personal: "fallback", when: { field: "connection_id", absent: true } },
       });
     }
     expect(op("getIntegration").spaceScope).toEqual({
       kind: "request",
-      default: "personal_fallback",
+      default: { personal: "fallback" },
     });
     expect(op("createRemoteRun").spaceScope).toMatchObject({
-      default: "personal_for_inline_source",
+      default: { personal: "first", when: { field: "source.kind", equals: "inline" } },
     });
     const derive = (properties: Record<string, unknown>) =>
       operationSpaceScope(
         "testDefault",
         "/api/new-module/items",
         undefined,
-        { kind: "request", default: "personal_fallback_for_new_connection" },
+        {
+          kind: "request",
+          default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+        },
         new Set(),
         {
           spec: {},
@@ -569,7 +572,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ),
   ...rowDecided(
     "SSE: the dashboard session cookie alone, a member of the org; each frame by the grant of its own space (`readableSpacesAcross`)",
-    [[["GET"], "/api/realtime/org"]],
+    [[["GET"], "/api/orgs/{orgId}/realtime"]],
   ),
   ...rowDecided("`resolveFileAcrossSpaces`: `files:read` in the file's own space", [
     [["GET"], "/api/files/{id}"],

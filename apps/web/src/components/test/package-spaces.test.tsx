@@ -92,4 +92,22 @@ describe("PackageSpaces", () => {
       expect(html).not.toContain("origine");
     }
   });
+
+  it("never lets a squeezed line push its tiles out of its box: only the lead's name gives way", () => {
+    // In a flex box allowed below its content (`min-w-0`), the tiles spilled over the header's
+    // next item (« …partient à l'organisation » under the stack). The box keeps its tiles and its
+    // count as its minimum; the lead is a grid whose name column alone shrinks, to an ellipsis.
+    const html = renderInSpaces(
+      <PackageSpaces item={{ homeSpaceId: "spc_b", spaceIds: ["spc_b", "spc_a", "spc_c"] }} />,
+    );
+    const root = html.match(/<span [^>]*data-testid="package-spaces"[^>]*>/)?.[0] ?? "";
+    expect(root).not.toBe("");
+    expect(root).not.toContain("min-w-0");
+    const lead = html.slice(root.length).match(/^<span class="([^"]*)"/)?.[1] ?? "";
+    expect(lead.split(" ")).toEqual(
+      expect.arrayContaining(["grid", "min-w-auto", "grid-cols-[auto_minmax(0,max-content)]"]),
+    );
+    expect(lead.split(" ")).not.toContain("min-w-0");
+    expect(lead.split(" ")).not.toContain("flex");
+  });
 });

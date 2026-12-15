@@ -34,7 +34,7 @@ const notice = (runId: string, href: string): ChatMessageContent => ({
 
 const textOf = (content: ChatMessageContent) => (content.parts[0] as { text: string }).text;
 
-const target = { orgSlug: "acme", runSpaceId: "spc_run" };
+const target = { orgId: "acme", runSpaceId: "spc_run" };
 
 describe("rewriteRunNotice (0072)", () => {
   it("opens the run in the space the link entered", () => {
@@ -133,7 +133,7 @@ describe("0072 — chat run notices rewritten", () => {
     await run(true);
     expect(lines).toContain("0072: APPLIED — committed.");
     expect(textOf(await stored(kept!.seq))).toContain(
-      `](/o/mig0072/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${live.id})`,
+      `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${live.id})`,
     );
     expect(textOf(await stored(orphan!.seq))).toContain("](/agents/@mig0072/triage/runs/run_gone)");
     const after = JSON.stringify(await stored(kept!.seq));
@@ -186,11 +186,11 @@ describe("0072 — chat run notices rewritten", () => {
     await run(true);
     expect(lines).toContain("left: 0");
     expect(lines).toContain(
-      "run notices scanned: 205, links rewritten: 205, left as is (run or organization gone): 0",
+      "run notices scanned: 205, links rewritten: 205, left as is (run gone): 0",
     );
     for (const { seq, runId } of [seqs[0]!, seqs[99]!, seqs[100]!, seqs[204]!]) {
       expect(await storedText(seq)).toContain(
-        `](/o/mig0072/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${runId})`,
+        `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${runId})`,
       );
     }
     expect(await pendingChatRunNoticeLinks()).toEqual({ scanned: 0, rewritten: 0, orphaned: 0 });
@@ -229,7 +229,7 @@ describe("0072 — chat run notices rewritten", () => {
 
     await run(true);
     expect(await storedText(seq)).toContain(
-      `](/o/mig0072/s/${entered.id}/agents/@mig0072/triage/runs/${live.id})`,
+      `](/o/${ctx.orgId}/s/${entered.id}/agents/@mig0072/triage/runs/${live.id})`,
     );
   });
 });

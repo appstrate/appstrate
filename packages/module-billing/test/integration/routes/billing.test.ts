@@ -300,7 +300,7 @@ describe("billing routes", () => {
         const session = requests.find(
           (r) => r.method === "POST" && r.path === "/v1/checkout/sessions",
         );
-        const expected = `http://localhost:3000${returnUrl ?? "/o/acme/settings/billing"}`;
+        const expected = `http://localhost:3000${returnUrl ?? `/o/${orgId}/settings/billing`}`;
         expect(session?.body?.["success_url"]).toBe(expected);
         expect(session?.body?.["cancel_url"]).toBe(expected);
       }
@@ -657,7 +657,9 @@ describe("billing routes", () => {
       const session = requests.find(
         (r) => r.method === "POST" && r.path === "/v1/billing_portal/sessions",
       );
-      expect(session?.body?.["return_url"]).toBe("http://localhost:3000/o/acme/settings/billing");
+      expect(session?.body?.["return_url"]).toBe(
+        `http://localhost:3000/o/${orgId}/settings/billing`,
+      );
     });
 
     it("returns 503 when Stripe fails", async () => {

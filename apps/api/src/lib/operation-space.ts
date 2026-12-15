@@ -7,19 +7,28 @@ import { skipAuth } from "./auth-paths.ts";
 import { INTEGRATION_CALLBACK_TEMPLATES } from "./integration-callback-url.ts";
 import { isSpaceScopedPath } from "../middleware/space-context.ts";
 
+/**
+ * Where a request-space call naming no space goes: the caller's personal space, `first` (over the
+ * space the context designates) or as a `fallback` (only when none is designated); the single
+ * reachable space always wins. `when` limits it to the bodies whose `field` (a dotted path from
+ * the body's top level) is `absent`, or `equals` a value.
+ */
+const personalDefaultSchema = z.strictObject({
+  personal: z.enum(["first", "fallback"]),
+  when: z
+    .union([
+      z.strictObject({ field: z.string().min(1), absent: z.literal(true) }),
+      z.strictObject({ field: z.string().min(1), equals: z.string() }),
+    ])
+    .optional(),
+});
+
 const scopeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("organization") }),
   z.strictObject({
     kind: z.literal("request"),
     parameter: z.string().min(1).optional(),
-    default: z
-      .enum([
-        "personal",
-        "personal_for_inline_source",
-        "personal_fallback",
-        "personal_fallback_for_new_connection",
-      ])
-      .optional(),
+    default: personalDefaultSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("aggregate"), permission: z.string().min(1).optional() }),
   z.strictObject({
@@ -80,37 +89,19 @@ const scopeSchema = z.discriminatedUnion("kind", [
 /** How a REST operation selects its space. A target's parameter is in the path unless designated otherwise. */
 export type OperationSpaceScope = z.infer<typeof scopeSchema>;
 
-type RequestSpaceDefault = NonNullable<
-  Extract<OperationSpaceScope, { kind: "request" }>["default"]
->;
+type PersonalDefault = z.infer<typeof personalDefaultSchema>;
 
 /** Whether the personal space wins over a designated space, or applies only without one. */
-export type PersonalPrecedence = "first" | "fallback";
+export type PersonalPrecedence = PersonalDefault["personal"];
 
-/**
- * Each request-space default: its precedence over the space the context designates (the single
- * reachable space always wins) and, for one that holds for some bodies only, the top-level body
- * field it reads and whether that value applies it.
- */
-export const PERSONAL_DEFAULTS = {
-  personal: { precedence: "first" },
-  // An inline source composes an agent, as on the inline-run route.
-  personal_for_inline_source: {
-    precedence: "first",
-    field: "source",
-    applies: (value: unknown) => asRecord(value).kind === "inline",
-  },
-  personal_fallback: { precedence: "fallback" },
-  // A reconnect renews an existing row, found only from a space it serves: the caller names it.
-  personal_fallback_for_new_connection: {
-    precedence: "fallback",
-    field: "connection_id",
-    applies: (value: unknown) => value === undefined,
-  },
-} as const satisfies Record<
-  RequestSpaceDefault,
-  { precedence: PersonalPrecedence; field?: string; applies?: (value: unknown) => boolean }
->;
+/** Whether `rule` applies to `body`: always without `when`, else as its field reads. */
+export function personalDefaultApplies(rule: PersonalDefault, body: unknown): boolean {
+  if (!rule.when) return true;
+  const value = rule.when.field
+    .split(".")
+    .reduce<unknown>((node, key) => asRecord(node)[key], body);
+  return "absent" in rule.when ? value === undefined : value === rule.when.equals;
+}
 
 /** Scope enforced by mounted middleware or by the terminal handler's row check. */
 export type MountedSpaceScope =
@@ -278,14 +269,12 @@ export function operationSpaceScope(
     );
   }
   validateSpaceFields(operationId, path, scope, request);
-  if (scope.kind === "request" && scope.default) {
-    const personal = PERSONAL_DEFAULTS[scope.default];
-    if (
-      "field" in personal &&
-      !documentedBodyFields(request.spec, request.operation)?.has(personal.field)
-    ) {
+  const when = scope.kind === "request" ? scope.default?.when : undefined;
+  if (when) {
+    const [top] = when.field.split(".");
+    if (!documentedBodyFields(request.spec, request.operation)?.has(top!)) {
       throw new Error(
-        `${operationId}: default ${scope.default} reads body field ${personal.field}, absent from the documented body of ${path}`,
+        `${operationId}: default reads body field ${when.field}, absent from the documented body of ${path}`,
       );
     }
   }

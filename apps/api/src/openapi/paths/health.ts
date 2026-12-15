@@ -71,13 +71,29 @@ export const healthPaths = {
           },
         },
         "503": {
-          description: "Platform unhealthy (database or critical service down)",
+          description:
+            "Not ready to take traffic. `unhealthy`: the database or a critical service is down (with `uptime_ms` and `checks`). `starting`: the process is listening but its boot has not finished. `draining`: shutdown has begun; in-flight runs still finish here, but new writes are refused (`503 shutting_down`), so a load balancer should route elsewhere. `starting` and `draining` carry `status` and `version` only, with `Retry-After`.",
+          headers: {
+            "Retry-After": {
+              description: "Seconds before asking again; sent with `starting` and `draining`.",
+              schema: { type: "integer" },
+            },
+          },
           content: {
             "application/json": {
               schema: {
                 type: "object",
+                required: ["status"],
                 properties: {
-                  status: { type: "string", enum: ["unhealthy"] },
+                  status: { type: "string", enum: ["unhealthy", "starting", "draining"] },
+                  version: {
+                    type: "object",
+                    properties: {
+                      app: { type: "string" },
+                      commit: { type: "string" },
+                    },
+                    required: ["app"],
+                  },
                   uptime_ms: { type: "number" },
                   checks: { type: "object" },
                 },

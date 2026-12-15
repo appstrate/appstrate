@@ -49,7 +49,7 @@
 
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { files, organizations, runs } from "@appstrate/db/schema";
+import { files, runs } from "@appstrate/db/schema";
 import { fileUri } from "@appstrate/core/file-uri";
 import { runPath } from "@appstrate/core/dashboard-addresses";
 import { persistNotice } from "./persistence.ts";
@@ -111,13 +111,13 @@ export function runNoticeText(input: {
   packageId: string | null;
   status: string;
   files: readonly NoticedFile[];
-  /** The run's space and its organization's slug: the link opens the run in that space. */
-  runPage: { orgSlug: string; spaceId: string };
+  /** The run's space and its organization's id (stored text: a slug rename keeps it working). */
+  runPage: { orgId: string; spaceId: string };
 }): string {
   // The notice is persisted text in the transcript: no host is at hand to build the link.
   const href = input.packageId
     ? runPath(
-        { orgSlug: input.runPage.orgSlug, space: input.runPage.spaceId },
+        { org: input.runPage.orgId, space: input.runPage.spaceId },
         input.packageId,
         input.runId,
       )
@@ -178,10 +178,8 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: runs.packageId,
       status: runs.status,
       spaceId: runs.spaceId,
-      orgSlug: organizations.slug,
     })
     .from(runs)
-    .innerJoin(organizations, eq(organizations.id, runs.orgId))
     .where(and(eq(runs.id, input.runId), eq(runs.orgId, input.orgId)))
     .limit(1);
   const chatSessionId = run?.chatSessionId;
@@ -209,7 +207,7 @@ export async function reconcileChatRun(input: { runId: string; orgId: string }):
       packageId: run.packageId,
       status: run.status,
       files: published,
-      runPage: { orgSlug: run.orgSlug, spaceId: run.spaceId },
+      runPage: { orgId: input.orgId, spaceId: run.spaceId },
     }),
   });
   if (posted) {

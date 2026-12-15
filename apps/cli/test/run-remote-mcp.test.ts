@@ -369,7 +369,7 @@ describe("run --local — unauthenticated remote MCP integrations", () => {
               },
             },
           },
-          _meta: { "dev.appstrate/connection": { optional: true } },
+          _meta: { "dev.appstrate/connection": { requirement: "optional" } },
         },
       });
       const { extensions, tools } = await wire(bundle);

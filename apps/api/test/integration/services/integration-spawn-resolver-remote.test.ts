@@ -296,7 +296,7 @@ describe("resolveIntegrationSpawns — an optional connection served without a c
       source: "local",
       draftManifest: {
         ...manifest(),
-        _meta: { "dev.appstrate/connection": { optional: true } },
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
       } as never,
     });
     await seedSpacePackage(ctx.defaultSpaceId, INTEG);

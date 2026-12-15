@@ -4,18 +4,13 @@ import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
-import { ALL_SPACES } from "../lib/addresses";
 import { spacesWhere } from "../lib/space-lists";
-import { parseSseFrames } from "@appstrate/core/sse";
-import { canReadRuns, VIEW_AS_QUERY } from "@appstrate/core/permissions";
+import { canReadRuns } from "@appstrate/core/permissions";
+import { realtimeOrgUrl } from "@appstrate/core/realtime-url";
 import { SESSIONS_QUERY_KEY as CHAT_SESSIONS_QUERY_KEY } from "@appstrate/module-chat/unread";
 import { chatSessionUpdateEventSchema } from "@appstrate/shared-types";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
-import {
-  isRetryableStreamStatus,
-  reconnectUntilRefused,
-  streamBackoff,
-} from "../lib/sse-reconnect";
+import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
@@ -36,6 +31,7 @@ import {
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
@@ -306,16 +302,9 @@ export function readsRunsInSomeSpace(spaces: Parameters<typeof spacesWhere>[0]):
   return spaces ? spacesWhere(spaces, (can) => canReadRuns(can)).length > 0 : null;
 }
 
-/** The organization stream's URL: the realtime routes take the organization and a role preview in the query. Exported for its test. */
-export function orgStreamUrl(orgId: string, channels: string, viewAs: string | null): string {
-  const query = new URLSearchParams({ orgId, channels });
-  if (viewAs) query.set(VIEW_AS_QUERY, viewAs);
-  return `/api/realtime/org?${query.toString()}`;
-}
-
 /**
- * The organization stream: one SSE subscription for every space the session reads. Uses fetch +
- * ReadableStream, NOT EventSource, to avoid Safari's uncontrolled auto-reconnect — do not convert.
+ * The organization stream: one SSE subscription for every space the session reads, followed by
+ * `followSseStream` (fetch + ReadableStream, NOT EventSource — do not convert).
  */
 function useOrgStream(channels: string | null) {
   const qc = useQueryClient();
@@ -323,7 +312,9 @@ function useOrgStream(channels: string | null) {
   // Like the org/space ids: else the stream keeps filling the cache with the other authority's rows.
   const viewAs = useViewAsHeader();
   const qcRef = useRef(qc);
-  qcRef.current = qc;
+  useEffect(() => {
+    qcRef.current = qc;
+  });
 
   useEffect(() => {
     if (!orgId || !channels) return;
@@ -331,57 +322,21 @@ function useOrgStream(channels: string | null) {
     const controller = new AbortController();
     const broad = createBroadInvalidator(() => qcRef.current);
 
-    const backoff = streamBackoff(controller.signal);
     const reconciler = trackStreamGaps(() => qcRef.current, orgId, JSON.stringify([orgId, viewAs]));
 
-    // One attempt: "refused" for an answer the server would repeat, "ended" on close; throws if transient.
-    const connectOnce = async () => {
-      const res = await fetch(orgStreamUrl(orgId, channels, viewAs), {
-        credentials: "include",
-        signal: controller.signal,
-      });
-      if (!res.ok || !res.body) {
-        // A refused persona also ends the preview the banner still claims.
-        await endPreviewIfRefused(res);
-        if (!res.ok && !isRetryableStreamStatus(res.status)) return "refused" as const;
-        throw new Error(`realtime stream unavailable (${res.status})`);
-      }
-
-      reconciler.connected(Date.now());
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      // Reset the backoff only once a frame arrives: a 200 followed by an immediate close
-      // would otherwise re-hammer the endpoint at 1 req/s forever.
-      let firstFrameSeen = false;
-
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const { frames, buffer } = parseSseFrames(decoder.decode(value, { stream: true }), buf);
-        buf = buffer;
-
-        if (!firstFrameSeen && frames.length > 0) {
-          firstFrameSeen = true;
-          backoff.reset();
+    const url = realtimeOrgUrl({ orgId, channels: channels.split(","), viewAs });
+    void followSseStream(url, controller.signal, {
+      onOpen: () => reconciler.connected(Date.now()),
+      onFrame: ({ event, data }) => {
+        if (event === "run_update" && data) {
+          handleSSEMessage(qcRef.current, broad, orgId, data);
+        } else if (event === "chat_session_update" && data) {
+          handleChatSessionUpdate(qcRef.current, data);
         }
-
-        for (const { event, data } of frames) {
-          if (event === "run_update" && data) {
-            handleSSEMessage(qcRef.current, broad, orgId, data);
-          } else if (event === "chat_session_update" && data) {
-            handleChatSessionUpdate(qcRef.current, data);
-          }
-        }
-      }
-      return "ended" as const;
-    };
-
-    void reconnectUntilRefused(connectOnce, controller.signal, () => {
-      reconciler.missed();
-      return backoff.wait();
+      },
+      // A refused persona also ends the preview the banner still claims.
+      onRejected: endPreviewIfRefused,
+      onRetry: () => reconciler.missed(),
     });
 
     return () => {

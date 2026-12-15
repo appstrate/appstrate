@@ -10,7 +10,7 @@
 
 import { z } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { proxyConnectionVerdictProperties } from "../../openapi/paths/integrations.ts";
+import { PROXY_CONNECTION_STATUSES } from "../../openapi/paths/integrations.ts";
 import {
   TOOL_DESCRIPTOR_REDUCTIONS,
   markRelayedResult,
@@ -356,7 +356,7 @@ const integrationListingSchema = z.looseObject({
       integration_package_id: z.string(),
       display_name: z.string(),
       proxy_connection: z.looseObject({
-        status: z.enum(proxyConnectionVerdictProperties.status.enum),
+        status: z.enum(PROXY_CONNECTION_STATUSES),
         imposed: z.boolean(),
       }),
       refusal: z

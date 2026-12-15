@@ -102,6 +102,31 @@ const components = {
 };
 
 /**
+ * Declare `401` on every operation that requires a credential (`security` other than `[]`, the
+ * document default included) and declares none of its own.
+ */
+function withUnauthorizedResponses<T extends Record<string, unknown>>(paths: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [path, item] of Object.entries(paths)) {
+    const pathItem = { ...(item as Record<string, unknown>) };
+    for (const [verb, value] of Object.entries(pathItem)) {
+      const operation = value as { security?: unknown[]; responses?: Record<string, unknown> };
+      if (!operation?.responses || "401" in operation.responses) continue;
+      if (operation.security?.length === 0) continue;
+      const entries = Object.entries(operation.responses);
+      const at = entries.findIndex(([status]) => status > "401");
+      entries.splice(at === -1 ? entries.length : at, 0, [
+        "401",
+        { $ref: "#/components/responses/Unauthorized" },
+      ]);
+      pathItem[verb] = { ...operation, responses: Object.fromEntries(entries) };
+    }
+    out[path] = pathItem;
+  }
+  return out as T;
+}
+
+/**
  * Build the final OpenAPI spec by merging core paths and schemas with module contributions.
  * Must be called after modules are initialized (or after static filesystem discovery
  * in build-time scripts).
@@ -114,10 +139,10 @@ export function buildOpenApiSpec(
   return {
     ...openApiInfo,
     tags: [...openApiInfo.tags, ...moduleTags],
-    paths: {
+    paths: withUnauthorizedResponses({
       ...corePaths,
       ...modulePaths,
-    },
+    }),
     components: {
       ...components,
       schemas: {

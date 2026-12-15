@@ -369,7 +369,7 @@ const UNDECLARED_OPERATIONS: Readonly<Record<string, Classification>> = {
   streamOrgRuns: {
     category: "handler-guarded",
     reason:
-      "dashboard session cookie only (every bearer and ?token= is a 401); each frame judged by its own space's readableSpacesAcross grant",
+      "dashboard session cookie only (every bearer and ?token= is a 401, a non-member a 403); each frame judged by its own space's readableSpacesAcross grant",
   },
   streamRun: {
     category: "handler-guarded",

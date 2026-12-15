@@ -1361,7 +1361,7 @@ describe("Me API (/api/me)", () => {
           },
           // The auth `seedConnectionFor` connects.
           auths: { google: { type: "api_key" } },
-          _meta: { "dev.appstrate/connection": { optional: true } },
+          _meta: { "dev.appstrate/connection": { requirement: "optional" } },
         });
         // No connection-create permission: no other list could name it.
         const { rawKey } = await seedApiKey({
@@ -1530,7 +1530,11 @@ describe("Me API (/api/me)", () => {
         data: Array<{ connections: Array<{ connection_id: string; locked_by: string | null }> }>;
       };
       expect(body.data.flatMap((g) => g.connections)).toEqual([
-        expect.objectContaining({ connection_id: pinned, locked_by: "admin_pin" }),
+        expect.objectContaining({
+          connection_id: pinned,
+          locked_by: "admin_pin",
+          locked_by_level: "space",
+        }),
       ]);
     });
 

@@ -704,7 +704,7 @@ describe("launch override — the bound set names the launch it came from", () =
         },
       },
       tools_policy: { read: {}, operate: { required_scopes: { oauth: ["browsers:operate"] } } },
-      _meta: { "dev.appstrate/connection": { optional: true } },
+      _meta: { "dev.appstrate/connection": { requirement: "optional" } },
     };
 
     beforeEach(async () => {

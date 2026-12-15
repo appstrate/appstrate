@@ -37,7 +37,7 @@ import { createRolesRouter } from "./routes/roles.ts";
 import { createOrgRolesRouter } from "./routes/org-roles.ts";
 import { createNotificationsRouter } from "./routes/notifications.ts";
 import { createPackagesRouter } from "./routes/packages.ts";
-import { createRealtimeRouter } from "./routes/realtime.ts";
+import { createOrgRealtimeRouter, createRealtimeRouter } from "./routes/realtime.ts";
 import { createEndUsersRouter } from "./routes/end-users.ts";
 import { createUploadsRouter, createUploadContentRouter } from "./routes/uploads.ts";
 import { createFilesRouter, createFilePreviewRouter } from "./routes/files.ts";
@@ -348,6 +348,8 @@ app.use("/api/orgs/:orgId/*", ...ORG_PATH_MIDDLEWARE);
 // Organization routes (no org context needed — self-managed auth)
 app.route("/api/orgs", orgsRouter);
 app.route("/api/orgs", createCrossSpaceReadsRouter());
+// The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
+app.route("/api/orgs", createOrgRealtimeRouter());
 
 // User-scoped identity routes — `/api/me/orgs` skips `requireOrgContext`
 // (it is the prerequisite to setting `X-Org-Id`); the other routes run

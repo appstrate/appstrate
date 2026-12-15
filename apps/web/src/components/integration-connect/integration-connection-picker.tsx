@@ -217,6 +217,7 @@ function LockedPicker({
     persist,
     lockedConnectionIds,
     lockedBy,
+    lockedByOrganization,
     candidates,
     gatesRun,
   } = picker;
@@ -248,8 +249,12 @@ function LockedPicker({
           <Badge variant="secondary" className="text-[0.6rem]">
             {t(
               lockedBy === "org_default"
-                ? "detail.integrationMemberPicker.lockedByEnforcedDefault"
-                : "detail.integrationMemberPicker.lockedByAdminPin",
+                ? lockedByOrganization
+                  ? "detail.integrationMemberPicker.lockedByOrgEnforcedDefault"
+                  : "detail.integrationMemberPicker.lockedByEnforcedDefault"
+                : lockedByOrganization
+                  ? "detail.integrationMemberPicker.lockedByOrgPin"
+                  : "detail.integrationMemberPicker.lockedByAdminPin",
               { count: lockedConnectionIds.length },
             )}
           </Badge>

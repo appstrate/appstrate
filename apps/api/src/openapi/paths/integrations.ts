@@ -3,6 +3,7 @@
 import { packageSourceValues } from "@appstrate/db/schema";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
 import { PROXY_STATUS_HEADER, STD_RESPONSE_HEADERS } from "../headers.ts";
+import { connectionPinnedContent } from "../responses.ts";
 import { MAX_CONNECTIONS_PER_INTEGRATION, SCOPE_TOKEN_RE } from "@appstrate/core/integration";
 import {
   MAX_APPROVED_FINGERPRINTS_PER_TOOL,
@@ -12,6 +13,7 @@ import {
 import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
+import { extensibleEnum } from "../extensible-enum.ts";
 import {
   CONNECTION_ACTIONS,
   CONNECTION_SCOPES,
@@ -86,9 +88,7 @@ export const connectionAccessOperation = {
       description:
         "`connection_pinned`: an admin pin or an org default of a space the change stops serving names the connection, or an organization pin or the organization's default names it while `all_team_spaces` turns off; `end_user_connection_not_shareable`; `connection_owner_without_access`: the owner no longer reaches a space added; `client_reach_too_narrow`: the OAuth client that minted the connection does not reach a space of `space_ids` (`space_ids` of the problem lists them); `connection_modified_concurrently`: a reconnect replaced the connection's OAuth client while the change was judged (nothing written: reload and retry)",
       headers: STD_RESPONSE_HEADERS,
-      content: {
-        "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
-      },
+      content: connectionPinnedContent,
     },
   },
 } as const;
@@ -302,13 +302,13 @@ const inheritedPinReturn =
 const inheritedDefaultReturn =
   "In a team space where the organization sets a default for this integration, the space returns to it instead: the member pins are deleted when either default is enforced, the schedules it names stay enabled, only those strictly narrowing an enforced floor the organization's soft default does not keep are disabled, and it is refused with 409 `connection_additions_conflict` when the organization's default is enforced and an admin pin in force there, of an agent active there, is open to additions.";
 
-/** The member pins a governance write or removal deletes — stated in full on `upsertIntegrationPin` only. */
+/** The member pins a governance write or removal deletes — stated in full on `upsertSpaceIntegrationPin` only. */
 export const memberPinPurgeRule =
   "A member pin never survives under a governance that admits no addition — a closed admin pin or an enforced default — where it would otherwise come back later as an addition or as a selection nobody chose again. So, in the same transaction: writing an admin pin closed, or over a closed one, deletes every member pin of its agent and integration in the space (writing an open pin where there was none, or rewriting an open one, keeps them); removing a closed pin, or an open one while the space enforces a default for the integration, deletes them too; removing an open pin otherwise deletes only those strictly narrowing its floor (only connections of it, fewer than it holds, `[]` included), which added nothing and would bind fewer connections as written; writing or removing a default that is, or was, enforced deletes every member pin of the integration in the space (a closed admin pin left none, and the enforced default closes an open one). The audit records each one (`memberPinsCleared`: `userId`, `agentPackageId`, `connectionIds`).";
 
 /** The pointer the other governance operations carry to {@link memberPinPurgeRule}. */
 const memberPinPurgeRef =
-  "It deletes the member pins it masks, by the rule stated on `upsertIntegrationPin`; the audit records each one (`memberPinsCleared`).";
+  "It deletes the member pins it masks, by the rule stated on `upsertSpaceIntegrationPin`; the audit records each one (`memberPinsCleared`).";
 
 /** What a connection delete does to the schedules of a member pin it empties. */
 export const droppedPinEffect =
@@ -325,6 +325,13 @@ export const lockedBySchema = {
   enum: ["admin_pin", "org_default", null],
   description:
     "What binds this connection for every member of the space: `admin_pin` when an admin pin names it (takes precedence), `org_default` when an org default does; null when unlocked. While locked, unsharing or deleting it is refused with 409 `connection_pinned` until an admin removes it from the pin or default.",
+} as const;
+
+export const lockedByLevelSchema = {
+  type: ["string", "null"],
+  enum: ["space", "organization", null],
+  description:
+    "Where the pin or default `locked_by` names is stored: `space`, a space's own; `organization`, the organization's, in force in every team space that sets none (removed through `/api/org-integrations`). Null when unlocked. Several naming it: a pin before a default, a space's own before the organization's.",
 } as const;
 
 // The default is keyed by (space, integration) ONLY — one set per
@@ -554,6 +561,10 @@ export const integrationConnectionSchema = {
       ...lockedBySchema,
       description: `${lockedBySchema.description} Returned by the list surfaces only, like \`owner_name\`: for the caller's own connection, a lock in any space (what its delete checks); for another's, a lock of the current space.`,
     },
+    locked_by_level: {
+      ...lockedByLevelSchema,
+      description: `${lockedByLevelSchema.description} Returned with \`locked_by\`.`,
+    },
     label: {
       type: "string",
       description:
@@ -585,7 +596,12 @@ export const integrationConnectionSchema = {
         "The connection variables (AFPS §7.12) the connection's upstream was chosen with — non-secret and displayable (e.g. an instance URL). Null when the integration declares none. Changing them is a reconnect.",
     },
     reconnected_at: connectionReconnectedAtSchema,
-    createdAt: { type: "string", format: "date-time" },
+    createdAt: {
+      type: "string",
+      format: "date-time",
+      description:
+        "When the connection was created: the same instant the account list (`GET /api/me/connections`) names `connected_at`. A reconnect keeps it (`reconnected_at`).",
+    },
     updatedAt: { type: "string", format: "date-time" },
   },
 } as const;
@@ -984,7 +1000,7 @@ const authStatusSchema = {
     required: {
       type: "boolean",
       description:
-        "The auth's `_meta[\"dev.appstrate/auth\"].required` (absent = false): whether the integration cannot serve a run without a credential on this auth. Unrelated to an agent's `integrations_configuration.<id>.required`.",
+        'Whether the integration cannot serve a run without a connection: true on every auth when its `_meta["dev.appstrate/connection"].requirement` is `required`, and on an auth carrying the per-auth form `_meta["dev.appstrate/auth"].required: true`; false otherwise. Unrelated to an agent\'s `integrations_configuration.<id>.required`.',
     },
     scopes: {
       type: "array",
@@ -1089,24 +1105,25 @@ const toolCatalogEntrySchema = {
  * (`proxyConnectionVerdict`): the integration detail's `proxy_connection`, and each
  * `not_ready` entry of `GET /api/credential-proxy/tools`.
  */
+export const PROXY_CONNECTION_STATUSES = [
+  "ready",
+  "must_choose",
+  "needs_reconnection",
+  "none",
+  "optional",
+  "not_permitted",
+  "default_unavailable",
+  "unusable",
+  "proxy_closed",
+  "not_required",
+  "not_published",
+] as const;
+
 export const proxyConnectionVerdictProperties = {
   status: {
-    type: "string",
-    enum: [
-      "ready",
-      "must_choose",
-      "needs_reconnection",
-      "none",
-      "optional",
-      "not_permitted",
-      "default_unavailable",
-      "unusable",
-      "proxy_closed",
-      "not_required",
-      "not_published",
-    ],
+    ...extensibleEnum(PROXY_CONNECTION_STATUSES),
     description:
-      "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`). `optional` — no connection in reach of an integration whose connection is optional (`_meta[\"dev.appstrate/connection\"].optional`): a call outside a run goes out without a credential, and its tools are listed and called without a connection (Streamable HTTP only: an SSE server is neither listed nor called outside a run); connecting stays available (the `not_connected` item says how). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections. `not_published` — the integration has no published version, so the proxy answers `404` to any call outside a run whatever the connections (publish one); it outranks every other status.",
+      "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`). `optional` — no connection in reach of an integration whose connection is optional (`_meta[\"dev.appstrate/connection\"].requirement` `optional`): a call outside a run goes out without a credential, and its tools are listed and called without a connection (Streamable HTTP only: an SSE server is neither listed nor called outside a run); connecting stays available (the `not_connected` item says how). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections. `not_published` — the integration has no published version, so the proxy answers `404` to any call outside a run whatever the connections (publish one); it outranks every other status.",
   },
   imposed: {
     type: "boolean",
@@ -1601,7 +1618,7 @@ export const connectionShareDeleteConflicts = {
   description:
     "Withdrawing it from a space whose admin pin or org default names the connection (`connection_pinned`), or from a team space `all_team_spaces` reaches (`space_covered_by_axis`)",
   headers: STD_RESPONSE_HEADERS,
-  content: problemJson,
+  content: connectionPinnedContent,
 } as const;
 
 export const connectionShareSpaceIdParam = {
@@ -1645,7 +1662,7 @@ const clientAccessErrors = {
     description:
       "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection it minted is named by an admin pin or an org default of a space it would stop reaching, or by an organization pin or the organization's default while `all_team_spaces` goes off.",
     headers: STD_RESPONSE_HEADERS,
-    content: problemJson,
+    content: connectionPinnedContent,
   },
 } as const;
 
@@ -1789,7 +1806,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Propose an integration manifest from a remote MCP server URL",
       description:
-        'Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a 404/405 to every POST falls back to the SSE transport\'s GET), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site\'s raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL\'s origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL\'s GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta["dev.appstrate/auth"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta["dev.appstrate/connection"]` to `{ "optional": true }` and `_meta["dev.appstrate/auth"].required` to `false` on the auth (a required auth beside the flag is refused); once such a document is found, its authorization server\'s metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request\'s `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.',
+        "Probes a remote MCP server before any integration exists and returns a manifest proposal for the editor to merge: an unauthenticated MCP connect (Streamable HTTP, `server/discover` first, the legacy `initialize` when the server gives no modern answer; a 404/405 to every POST falls back to the SSE transport's GET), then its OAuth protected-resource metadata (RFC 9728) and authorization-server metadata (RFC 8414), plus the site's raster icon. An oauth2 auth is proposed as a public client (`token_endpoint_auth_method: none`) when the authorization server accepts a client this instance provisions itself — a Client ID Metadata Document (`client_id_metadata_document_supported` with RFC 9207 `authorization_response_iss_parameter_supported`, when the instance can serve one: see `INTEGRATION_OAUTH_CIMD` in docs/ENV.md) or dynamic client registration (RFC 7591) — else as `client_secret_post` with its `issuer` and a `manual_client_required` warning (`authorization_server_blocked` instead when the advertised authorization server is on a refused address, which is never read); an oauth2 auth built from RFC 9728 metadata for a pre-registered client carries its `resource` (the RFC 8707 audience its connect requests); a server whose metadata lacks PKCE S256 in `code_challenge_methods_supported` carries `authorization_server_pkce_unsupported` (connect refuses it), and, for a public client, one without RFC 9207 `authorization_response_iss_parameter_supported` carries `authorization_server_iss_unsupported` (connect accepts it by dynamic registration; its responses are not verifiable as its own); without metadata, a server at the URL's origin offering either is guessed as oauth2, anything else as an API key sent as a Bearer token (auth `primary`, credential field `api_key`). A server answering the connect and its first `tools/list` without a Bearer challenge serves MCP openly, but may still require a token for its tool calls: its RFC 9728 metadata is still looked up (the URL's GET, then the well-known locations, path-suffixed first), bounded to 8 seconds, and a document whose `resource` identifies the URL itself (not merely its origin) yields the same detected oauth2 auth as a challenge does, required (`_meta[\"dev.appstrate/auth\"].required: true`), with an `authentication_from_metadata` warning: the server lists its tools without a credential, so its connection MAY be made optional (with none in reach, its server is then called without a credential and decides which tools need an account). The proposal never does so: only when the user asks, set `_meta[\"dev.appstrate/connection\"].requirement` from `required`, as proposed, to `optional` (refused beside an auth marked `_meta[\"dev.appstrate/auth\"].required`); once such a document is found, its authorization server's metadata unreadable, in time or at all, answers 502 as for a protected server; with no such document found, or none read in time, the proposal is an unauthenticated integration (AFPS §7.2), without `auths`, and carries an `authentication_not_detected` warning (some servers list tools anonymously and require a credential only for `tools/call`). `source.remote.url` is the request's `url` as WHATWG serializes it (lower-case host, default port, userinfo and fragment dropped), or, for a Streamable HTTP server, the endpoint the probe reached when the server redirected it within its origin (a redirect to another origin, and an SSE server, keep the `url`); RFC 9728 metadata is judged against that endpoint, not the `url`. Every auth proposed for a Streamable HTTP server has that URL alone as its `authorized_uris`, query included, unless it holds a `*`, which `authorized_uris` reads as a wildcard: such an endpoint, like an SSE server (which names the endpoint its messages go to), gets its origin (`https://host/**`). No auth lists `offline_access` among its scopes: connect requests it whenever the authorization server lists it. A 401/403 counts as an MCP server only when its `WWW-Authenticate` offers the Bearer scheme. The whole discovery is bounded to 25 seconds, the icon lookup included (best-effort: past the bound it finds none). Persists nothing. Every URL reached is egress-guarded (private and reserved addresses refused, `https` required for a host the operator has not allowlisted). Requires `integrations:write`. Rate limited to 10 requests per minute.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1828,7 +1845,7 @@ export const integrationsPaths = {
                     type: "object",
                     required: ["display_name", "name", "source"],
                     description:
-                      "A partial AFPS integration manifest: `display_name`, `name` (`@<org slug>/<slug>`), `source` (`kind: remote`), `auths` (one auth, `oauth` or `api_key`; absent for a server answering without a challenge and publishing no metadata identifying its URL), and when published `description` and `homepage` (from the identity the server gives without a credential, in `server/discover` or `initialize`), `documentation`, `privacy_policies` and `icon` (only an icon image the manifest accepts as is: the server's own icon, else its site's).",
+                      "A partial AFPS integration manifest: `display_name`, `name` (`@<org slug>/<slug>`), `source` (`kind: remote`), `auths` (one auth, `oauth` or `api_key`; absent for a server answering without a challenge and publishing no metadata identifying its URL) with `_meta` marking the connection required, and when published `description` and `homepage` (from the identity the server gives without a credential, in `server/discover` or `initialize`), `documentation`, `privacy_policies` and `icon` (only an icon image the manifest accepts as is: the server's own icon, else its site's).",
                     properties: {
                       display_name: { type: "string" },
                       name: { type: "string" },
@@ -1853,6 +1870,12 @@ export const integrationsPaths = {
                         },
                       },
                       auths: { type: "object", additionalProperties: { type: "object" } },
+                      _meta: {
+                        type: "object",
+                        description:
+                          'With `auths`: `{ "dev.appstrate/connection": { "requirement": "required" } }`, the integration needing a connection to serve a run.',
+                        additionalProperties: true,
+                      },
                     },
                   },
                   icon_source: {
@@ -1872,17 +1895,14 @@ export const integrationsPaths = {
                       type: "object",
                       required: ["code", "message"],
                       properties: {
-                        code: {
-                          type: "string",
-                          enum: [
-                            "manual_client_required",
-                            "authorization_server_blocked",
-                            "authorization_server_iss_unsupported",
-                            "authorization_server_pkce_unsupported",
-                            "authentication_not_detected",
-                            "authentication_from_metadata",
-                          ],
-                        },
+                        code: extensibleEnum([
+                          "manual_client_required",
+                          "authorization_server_blocked",
+                          "authorization_server_iss_unsupported",
+                          "authorization_server_pkce_unsupported",
+                          "authentication_not_detected",
+                          "authentication_from_metadata",
+                        ]),
                         message: { type: "string" },
                       },
                     },
@@ -1997,10 +2017,7 @@ export const integrationsPaths = {
                       type: "object",
                       required: ["code", "message"],
                       properties: {
-                        code: {
-                          type: "string",
-                          enum: ["instructions_truncated"],
-                        },
+                        code: extensibleEnum(["instructions_truncated"]),
                         message: { type: "string" },
                       },
                     },
@@ -2329,7 +2346,7 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}": {
     get: {
       operationId: "getIntegration",
-      "x-appstrate-space": { kind: "request", default: "personal_fallback" },
+      "x-appstrate-space": { kind: "request", default: { personal: "fallback" } },
       tags: ["Integrations"],
       summary: "Get integration detail + per-auth status",
       description:
@@ -2496,11 +2513,7 @@ export const integrationsPaths = {
           description:
             "`default_client_in_use`: the client is the organization default and another client reaches every space. `connection_pinned`: a connection the client minted is named by an admin pin or an org default",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
+          content: connectionPinnedContent,
         },
       },
     },
@@ -2693,7 +2706,10 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/fields": {
     post: {
       operationId: "importIntegrationConnection",
-      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
+      "x-appstrate-space": {
+        kind: "request",
+        default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+      },
       tags: ["Integrations"],
       summary: "Import a connection by submitting credentials directly (programmatic)",
       description:
@@ -2757,7 +2773,10 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/oauth2": {
     post: {
       operationId: "initiateIntegrationOAuth",
-      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
+      "x-appstrate-space": {
+        kind: "request",
+        default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+      },
       tags: ["Integrations"],
       summary: "Headless OAuth2 PKCE start — returns an authorize URL (programmatic)",
       description:
@@ -2832,7 +2851,10 @@ export const integrationsPaths = {
   "/api/integrations/{packageId}/auths/{authKey}/connect/session": {
     post: {
       operationId: "initiateIntegrationConnect",
-      "x-appstrate-space": { kind: "request", default: "personal_fallback_for_new_connection" },
+      "x-appstrate-space": {
+        kind: "request",
+        default: { personal: "fallback", when: { field: "connection_id", absent: true } },
+      },
       tags: ["Integrations"],
       summary: "Mint a hosted Connect portal session (interactive, auth-type-agnostic)",
       description:
@@ -3358,7 +3380,7 @@ export const integrationsPaths = {
   },
   "/api/integrations/{packageId}/pins": {
     get: {
-      operationId: "listIntegrationPins",
+      operationId: "listSpaceIntegrationPins",
       tags: ["Integrations"],
       summary: "List admin pins for this integration in this space",
       description:
@@ -3465,7 +3487,7 @@ export const integrationsPaths = {
   },
   "/api/integrations/{packageId}/pins/{agentPackageId}": {
     put: {
-      operationId: "upsertIntegrationPin",
+      operationId: "upsertSpaceIntegrationPin",
       tags: ["Integrations"],
       summary: "Pin a set of shared connections to an agent for all members of the space (admin)",
       description:
@@ -3513,7 +3535,7 @@ export const integrationsPaths = {
       },
     },
     delete: {
-      operationId: "deleteIntegrationPin",
+      operationId: "deleteSpaceIntegrationPin",
       tags: ["Integrations"],
       summary: "Remove an admin pin (admin)",
       description: `Removes the agent's admin pin for this integration. ${memberPinPurgeRef} ${namingLayerRemovalEffect} A schedule that relied on a deleted member pin is disabled with them. ${floorRemovalEffect} ${inheritedPinReturn}`,
@@ -3551,7 +3573,10 @@ export const integrationsPaths = {
         "member that is no longer reachable fails the run with `pinned_connection_unavailable` " +
         "rather than falling through. Answers the default IN FORCE: in a team space, the space's " +
         "own, else the organization's (`GET /api/org-integrations/{scope}/{name}/default`), `level` " +
-        "saying which; in a personal space, only its own. Returns 204 when none is in force.",
+        "saying which; in a personal space, only its own. Returns 204 when none is in force. The " +
+        "organization's own read (`getOrgIntegrationDefault`) answers 200 with `connection_ids: " +
+        "null` instead: its body lists the overriding spaces and the connections it may name, " +
+        "set or not.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

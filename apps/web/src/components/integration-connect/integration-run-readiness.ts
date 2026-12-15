@@ -23,6 +23,8 @@ interface ResolutionView {
   /** The admin pin's set (`[]` pins none), else an enforced org default's. */
   lockedConnectionIds: string[];
   lockedBy: "admin_pin" | "org_default" | null;
+  /** The lock is the organization's, inherited from « Tous les espaces » (the verdict's `level`). */
+  lockedByOrganization: boolean;
   /**
    * The locked set always binds, and the run's pick (a launch override, else the member's pin)
    * adds to it: only under an admin pin open to additions. Closed, nothing adds to a lock.
@@ -30,6 +32,8 @@ interface ResolutionView {
   additionsAllowed: boolean;
   /** The soft org default's whole stored set, incl. members candidates hide. */
   softDefaultIds: string[];
+  /** That soft default is the organization's, inherited from « Tous les espaces » (`level`). */
+  softDefaultByOrganization: boolean;
   /** Connection health, not run relevance (the server's `run_blocking`): bound, with no error. */
   resolved: boolean;
   emptyPickerPrompt: EmptyPickerPrompt;
@@ -41,15 +45,18 @@ export function describeResolution(resolution: IntegrationAgentResolution): Reso
   const orgDefault = resolution.org_default_connection_ids ?? [];
   const lock =
     adminPin !== null
-      ? { by: "admin_pin" as const, ids: adminPin }
+      ? { by: "admin_pin" as const, source: "admin_pin", ids: adminPin }
       : resolution.org_default_enforced
-        ? { by: "org_default" as const, ids: orgDefault }
+        ? { by: "org_default" as const, source: "org_default_enforced", ids: orgDefault }
         : null;
   return {
     lockedConnectionIds: lock?.ids ?? [],
     lockedBy: lock?.by ?? null,
+    // `level` names the layer of `source`: it tells the lock's only when that layer is the lock's.
+    lockedByOrganization: !!lock && source === lock.source && resolution.level === "organization",
     additionsAllowed: resolution.additional_connections_allowed,
     softDefaultIds: source === "org_default" ? orgDefault : [],
+    softDefaultByOrganization: source === "org_default" && resolution.level === "organization",
     resolved: code === null && resolution.resolved_connection_ids.length > 0,
     emptyPickerPrompt:
       code === "must_choose_connection" || resolution.warning?.code === "must_choose_connection"

@@ -23,6 +23,13 @@ export function groupByIntegration(
   return [...groups.entries()];
 }
 
+/** The `agents` key naming the layer that bound a connection, the organization's when `level` says so. */
+export function connectionSourceKey({ source, level }: Pick<ConnectionUsed, "source" | "level">) {
+  return level === "organization"
+    ? `run.connSourceOrganization.${source}`
+    : `run.connSource.${source}`;
+}
+
 export interface RunConnectionRow {
   integrationId: string;
   /** Empty when the run started without it. */

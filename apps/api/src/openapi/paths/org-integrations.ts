@@ -467,7 +467,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's admin pin of an agent for an integration",
       description:
-        `${ORG_PIN_SCOPE} \`connection_ids\` is \`null\` when the organization pins none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
+        `${ORG_PIN_SCOPE} \`connection_ids\` is \`null\` when the organization pins none. Unlike a space's read of its own setting (\`GET /api/integrations/{packageId}/default\` answers 204 when none is in force), an unset organization setting still answers 200: \`overrides\` and \`connections\` stand whether or not it is set. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding an admin pin of their own for the agent, whether or not the organization pins it, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
         "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an agent the caller does not read, as for an unknown one.",
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
@@ -494,6 +494,7 @@ export const orgIntegrationsPaths = {
         `${ORG_PIN_SCOPE} Each connection must be of the organization, of this integration, shared with every team space (\`all_team_spaces\`) and, when minted through a registered OAuth client, minted by one reaching every team space (its team axis). ` +
         "While the organization's pin or default names a connection, it cannot be deleted nor stop being shared with every team space (409 `connection_pinned`), with one exception: its owner leaving the organization or demoted below organization admin, which nothing refuses. The connection then stops serving the team spaces its owner no longer reaches (all of them on a departure) and those created later, and runs there fail with `pinned_connection_unavailable` until an administrator edits the organization's setting. " +
         `In each space where it is in force, the write has the effect of the space's own pin write there: ${memberPinPurgeRule} ` +
+        "Audited as `integration.organization_pin.upserted` (resource `integration_organization_pin`), with no space id. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, agentPackageIdParam],
       requestBody: setPinRequestBody,
@@ -524,7 +525,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Remove the organization's admin pin of an agent",
       description:
-        `In each team space where it was in force, the removal has the effect of removing the space's own admin pin there: the member pins it masked are deleted by the rule stated on \`upsertIntegrationPin\`, and ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        `In each team space where it was in force, the removal has the effect of removing the space's own admin pin there: the member pins it masked are deleted by the rule stated on \`upsertSpaceIntegrationPin\`, and ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        "Audited as `integration.organization_pin.deleted`, with no space id, when there was one. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams, agentPackageIdParam],
       responses: {
@@ -579,7 +581,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read the organization's default connection set of an integration",
       description:
-        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
+        `${ORG_DEFAULT_SCOPE} \`connection_ids\` is \`null\` when the organization sets none. Unlike a space's read of its own setting (\`GET /api/integrations/{packageId}/default\` answers 204 when none is in force), an unset organization setting still answers 200: \`overrides\` and \`connections\` stand whether or not it is set. \`overrides\` lists the team spaces the caller sees (with \`integrations:read\`) holding a default of their own, whether or not the organization sets one, by name, with \`can_reset\` when the caller configures integrations there. \`connections\` lists the connections it may name, by the rule \`upsertOrgIntegrationPin\` states. ` +
         "Readable with `integrations:read` in a team space where the integration is readable.",
       parameters: [...packageParams],
       responses: {
@@ -601,6 +603,7 @@ export const orgIntegrationsPaths = {
       description:
         `${ORG_DEFAULT_SCOPE} Each connection must be one an organization pin may name, and is held as one (\`upsertOrgIntegrationPin\`). ` +
         "In each space where it is in force, the write has the effect of the space's own default write there (`upsertSpaceIntegrationDefault`): the member pins it masks are deleted, and writing an enforced default back soft disables the schedules strictly narrowing its floor. " +
+        "Audited as `integration.organization_default.upserted` (resource `integration_organization_default`), with no space id. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       requestBody: setDefaultRequestBody,
@@ -640,6 +643,7 @@ export const orgIntegrationsPaths = {
       summary: "Remove the organization's default connection set of an integration",
       description:
         `In each team space where it was in force, the removal has the effect of removing the space's own default there (\`deleteSpaceIntegrationDefault\`): ${namingLayerRemovalEffect} ${floorRemovalEffect} ` +
+        "Audited as `integration.organization_default.deleted`, with no space id, when there was one. " +
         `${PERMISSION_NOTE} ${ORG_WIDE_NOTE}`,
       parameters: [...packageParams],
       responses: {

@@ -15,6 +15,7 @@ import {
 import { defaultPersonalSpaceRole, toSpaceRoleReference } from "../lib/space-role.ts";
 import { spaceRoleReferenceSchema } from "@appstrate/core/permissions";
 import type { OrgRole } from "@appstrate/core/permissions";
+import { isUuid } from "../lib/db-helpers.ts";
 import { listCallerOrganizations } from "../lib/principal-permissions.ts";
 import { callerReachableSpaces } from "../lib/reachable-spaces.ts";
 import { isUserPrincipal } from "../lib/principal.ts";
@@ -91,16 +92,19 @@ export const updateOrgSchema = z
 /**
  * An organization's slug is the scope its uploads, forks and starter agent are
  * created under (`@<slug>/…`), so a slug must be neither one
- * the platform owns (`isReservedScope`) nor another organization's. Checked on
- * create and on rename — the only two doors that write a slug.
+ * the platform owns (`isReservedScope`) nor another organization's, nor read as an
+ * id (a dashboard address names an organization by slug or id). Checked on create
+ * and on rename — the only two doors that write a slug.
  */
 function assertSlugNotReserved(slug: string): void {
-  if (isReservedScope(slug)) {
+  if (isReservedScope(slug) || isUuid(slug)) {
     throw new ApiError({
       status: 400,
       code: "slug_reserved",
       title: "Bad Request",
-      detail: `Slug '${slug}' is reserved by the platform`,
+      detail: isUuid(slug)
+        ? `Slug '${slug}' has the shape of an organization id, which the dashboard's addresses accept in a slug's place`
+        : `Slug '${slug}' is reserved by the platform`,
     });
   }
 }

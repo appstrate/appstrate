@@ -8,9 +8,9 @@
  * parity tests guard the shape, this file guards what the `.sql` does to rows.
  *
  * Duplicate labels and scalar snapshot values are
- * `scripts/migration/0032-connection-sets.sql`'s to rewrite
- * (`migration-script-0032-connection-sets.test.ts`); here, only that a
- * database which skipped it is refused whole.
+ * `scripts/migration/0032-connection-sets.sql`'s to rewrite (deleted, at tag
+ * `v1.0.0-beta.75`); here, only that a database which skipped it is refused
+ * whole.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";

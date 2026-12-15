@@ -7,6 +7,7 @@ import {
 } from "@appstrate/core/integration";
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
+import { connectionPinnedContent } from "../responses.ts";
 import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
@@ -33,6 +34,7 @@ import {
   integrationConnectionSchema,
   integrationPackageIdParam,
   lockedBySchema,
+  lockedByLevelSchema,
   namedSpaceSchema,
   namingLayerRemovalEffect,
   namingLayerRemovalSchema,
@@ -93,6 +95,7 @@ const meConnectionEntrySchema = {
     "reconnect_space_id",
     "reused_by_agents",
     "locked_by",
+    "locked_by_level",
     "org",
     "space",
     "origin_space",
@@ -111,7 +114,8 @@ const meConnectionEntrySchema = {
     connected_at: {
       type: "string",
       format: "date-time",
-      description: "When the connection was created.",
+      description:
+        "When the connection was created: the same instant as `createdAt` of the connection on the space surfaces (`GET /api/integrations/{packageId}/connections`), named by this surface's own convention. A reconnect keeps it (`reconnected_at`).",
     },
     reconnected_at: connectionReconnectedAtSchema,
     lastUsedAt: {
@@ -150,6 +154,7 @@ const meConnectionEntrySchema = {
         "The space of `org` to start its renewal in (`X-Space-Id` of `POST /api/integrations/{packageId}/auths/{authKey}/connect/session` with `connection_id`): one where the caller holds `integrations:connect`, the integration is placed, and the connection serves. Its own or origin space is preferred. The current connect manifest must declare the auth method. An OAuth method needs a client usable at the connection's scope or support for automatic client provisioning. `null` exactly when `allowed_actions` lacks `reconnect`.",
     },
     locked_by: lockedBySchema,
+    locked_by_level: lockedByLevelSchema,
     org: {
       type: "object",
       required: ["id", "name"],
@@ -1044,11 +1049,7 @@ export const mePaths = {
           description:
             "Connection is named by an admin pin or an org default (`connection_pinned`)",
           headers: STD_RESPONSE_HEADERS,
-          content: {
-            "application/problem+json": {
-              schema: { $ref: "#/components/schemas/ProblemDetail" },
-            },
-          },
+          content: connectionPinnedContent,
         },
       },
     },
@@ -1258,7 +1259,7 @@ export const mePaths = {
                       "connection, sorted by id, the runtime-bound ones left out: those that " +
                       "declare no authentication (AFPS §7.2), which bind none, so `connections` " +
                       "and `connectable_integrations` never name them, and those whose connection " +
-                      'is optional (`_meta["dev.appstrate/connection"].optional`) while ' +
+                      'is optional (`_meta["dev.appstrate/connection"].requirement` `optional`) while ' +
                       "`connections` names none of theirs: their server is called without a " +
                       "credential, and outside a run a tool it reserves to an account answers " +
                       "`upstream_connection_required`; such an integration is also in " +

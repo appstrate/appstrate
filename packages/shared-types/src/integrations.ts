@@ -11,6 +11,7 @@ import type {
   ConnectionResolutionErrorCode,
   ConnectionResolutionSource,
   ConnectionScopeFit,
+  GovernanceLevel,
   IntegrationManifest,
 } from "@appstrate/core/integration";
 import type { ResolutionFieldError } from "@appstrate/core/api-errors";
@@ -29,6 +30,7 @@ export type IntegrationManifestAuth = NonNullable<IntegrationManifest["auths"]>[
  * (`AgentDetail`) and frontend read one definition that cannot drift.
  */
 export type { ManifestIntegrationEntry as AgentIntegrationEntry } from "@appstrate/core/dependencies";
+export type { GovernanceLevel } from "@appstrate/core/integration";
 
 export interface IntegrationSummary {
   id: string;
@@ -110,6 +112,11 @@ export interface IntegrationConnection extends ConnectionReach {
    * Present on the *list* surfaces only, like `owner_name`.
    */
   locked_by?: "admin_pin" | "org_default" | null;
+  /**
+   * Where the pin or default of `locked_by` is stored: this space's own (`space`), or the
+   * organization's a team space inherits (`organization`); `null` when unlocked. With `locked_by`.
+   */
+  locked_by_level?: GovernanceLevel | null;
   /**
    * Display name, set at creation: the extracted identity (email/login) when
    * available, else "Connexion N". Stable for the connection's lifetime and
@@ -276,9 +283,6 @@ export interface AccessibleIntegrationConnection extends ConnectionReach {
   allowed_actions: ConnectionAction[];
 }
 
-/** Where a governance row in force (an admin pin, a default) is stored: the space's own, or the organization's. */
-export type GovernanceLevel = "space" | "organization";
-
 /**
  * A connection pin (`integration_pins`). Wire shape for the
  * `/api/integrations/:packageId/pins` surface (admin pins) and for the
@@ -406,6 +410,8 @@ export interface IntegrationCandidate extends AccessibleIntegrationConnection {
  */
 export interface IntegrationAgentResolution {
   source: ConnectionResolutionSource | null;
+  /** The level of the admin pin or default `source` names; `null` on any other source. */
+  level: GovernanceLevel | null;
   error_code: ConnectionResolutionErrorCode | null;
   warning: ResolutionFieldError | null;
   /** The set the next run binds (the whole failing set when a member fails its health check). */

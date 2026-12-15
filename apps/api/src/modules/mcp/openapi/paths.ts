@@ -172,6 +172,7 @@ const orgMetadata = {
     operationId: "mcpProtectedResourceMetadata",
     "x-appstrate-space": { kind: "organization" },
     tags: ["MCP"],
+    security: [],
     summary: "OAuth 2.0 Protected Resource Metadata (RFC 9728)",
     description:
       "Public discovery document advertising the authorization server that protects the " +

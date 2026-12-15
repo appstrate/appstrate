@@ -162,17 +162,31 @@ const resourceTypeValues = Object.keys(RESOURCE_TYPES) as [ResourceType, ...Reso
  * of `type`, and every read of that type may have moved. Emitted by the `notify_resource_change`
  * statement trigger after the write commits; the client re-reads through the API, whose RBAC
  * decides what it sees. `ids` lists the resources the statement touched, `null` when there were
- * too many to list (re-read the type, drop nothing). `delete` means the resources are gone;
+ * too many to list (re-read the type, drop nothing). `DELETE` means the resources are gone;
  * a statement on a table describing an aspect of a resource (a connection's shares) is an
- * `update` of that resource whatever its own operation. `orgId` is the organization the rows belong
- * to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.
+ * `UPDATE` of that resource whatever its own operation. `operation` is the vocabulary of
+ * `run_update` and `connection_update` (Postgres `TG_OP`). `orgId` is the organization the rows
+ * belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.
  */
-export const resourceChangeEventSchema = z.object({
-  type: z.enum(resourceTypeValues),
-  orgId: z.string(),
-  op: z.enum(["insert", "update", "delete"]),
-  ids: z.array(z.string()).nullable(),
-});
+export const resourceChangeEventSchema = z
+  .object({
+    type: z.enum(resourceTypeValues),
+    orgId: z
+      .string()
+      .describe(
+        "The organization the resources belong to: a read scoped to another organization (its `X-Org-Id`) cannot have moved.",
+      ),
+    operation: z.enum(["INSERT", "UPDATE", "DELETE"]),
+    ids: z
+      .array(z.string())
+      .nullable()
+      .describe(
+        "The resources the statement touched. `null` when there were too many to list (more than 100): re-read the type, drop nothing. A `DELETE` means they are gone.",
+      ),
+  })
+  .describe(
+    "A change HINT, not the resource's state: one committed statement wrote resources of `type`; every read of that type may have moved, and the client re-reads it through the API, whose permissions decide what it sees. A statement on a table describing an aspect of a resource (a connection's shares) is an `UPDATE` of that resource whatever its own operation. Carries the `orgId` of the organization the resources belong to, and no space or user id.",
+  );
 export type ResourceChangeEvent = z.infer<typeof resourceChangeEventSchema>;
 
 /**
@@ -181,9 +195,13 @@ export type ResourceChangeEvent = z.infer<typeof resourceChangeEventSchema>;
  * those writes caused reached the same stream before it: Postgres delivers notifications in
  * commit order.
  */
-export const requestDoneEventSchema = z.object({
-  requestId: z.string(),
-});
+export const requestDoneEventSchema = z
+  .object({
+    requestId: z.string().describe("The request's `Request-Id` response header (`req_` prefix)."),
+  })
+  .describe(
+    "The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`.",
+  );
 /** @typeContract */
 export type RequestDoneEvent = z.infer<typeof requestDoneEventSchema>;
 
@@ -200,6 +218,19 @@ export type RealtimeEvent =
   | { event: "chat_session_update"; data: ChatSessionUpdateEvent }
   | { event: "resource_change"; data: ResourceChangeEvent }
   | { event: "request_done"; data: RequestDoneEvent };
+
+/** The `data` schema of each named frame: what the OpenAPI spec publishes under `x-sse-events`. */
+export const REALTIME_EVENT_SCHEMAS = {
+  run_update: runUpdateEventSchema,
+  run_log: runLogEventSchema,
+  run_metric: runMetricEventSchema,
+  connection_update: connectionUpdateEventSchema,
+  chat_session_update: chatSessionUpdateEventSchema,
+  resource_change: resourceChangeEventSchema,
+  request_done: requestDoneEventSchema,
+} as const satisfies {
+  [E in RealtimeEvent["event"]]: z.ZodType<Extract<RealtimeEvent, { event: E }>["data"]>;
+};
 
 /**
  * Translate a `run_update` SSE frame into a `RunWireDto` patch.

@@ -6,7 +6,7 @@
  * entry on it (`CONFIG_BY_TYPE.checkManifest`), and accepts an auth the proxy injects nothing for.
  * The same gate refuses an expression the platform does not evaluate, a `default_tools` entry the
  * platform can prove the integration does not expose (`findUnexposedDefaultTools`), and an
- * optional connection the manifest cannot honour (`findInvalidOptionalConnection`).
+ * optional connection the manifest cannot honour (`findInvalidConnectionRequirement`).
  */
 
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
@@ -260,7 +260,7 @@ describe("a default_tools entry the integration provably does not expose", () =>
 describe("an optional connection the manifest cannot honour", () => {
   const optional = (m: Record<string, unknown>) => ({
     ...m,
-    _meta: { "dev.appstrate/connection": { optional: true } },
+    _meta: { "dev.appstrate/connection": { requirement: "optional" } },
   });
 
   it("create refuses it on a local source, writing nothing, and accepts it on a remote one", async () => {
@@ -268,7 +268,7 @@ describe("an optional connection the manifest cannot honour", () => {
     const local = optional(
       localIntegrationManifest({ name: ID, auths }) as unknown as Record<string, unknown>,
     );
-    await expectRefused(await create(local), "manifest._meta.dev.appstrate/connection");
+    await expectRefused(await create(local), "manifest._meta.dev.appstrate/connection.requirement");
     expect(await db.select({ id: packages.id }).from(packages)).toEqual([]);
 
     const remote = optional(

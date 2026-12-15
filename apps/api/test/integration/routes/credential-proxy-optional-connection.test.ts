@@ -99,7 +99,7 @@ const browse = (server: FakeMcpServer, optional = true): IntegrationManifest =>
         _meta: { "dev.appstrate/auth": { required: false } },
       },
     },
-    ...(optional ? { _meta: { [CONNECTION_META_KEY]: { optional: true } } } : {}),
+    ...(optional ? { _meta: { [CONNECTION_META_KEY]: { requirement: "optional" } } } : {}),
   }) as unknown as IntegrationManifest;
 
 interface Problem {

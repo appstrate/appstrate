@@ -81,13 +81,13 @@ export function changeEffects(
   const effects: CacheEffect[] = [];
   for (const frame of frames) {
     const param = RESOURCE_TYPES[frame.type].pathParam;
-    const ids = (frame.ids ?? []).filter((id) => frame.op === "delete" || !gone.has(id));
+    const ids = (frame.ids ?? []).filter((id) => frame.operation === "DELETE" || !gone.has(id));
     const refs = ids.map((id) => ({ [param]: id }));
-    if (frame.op === "delete") effects.push(...refs.map((deleted) => ({ deleted })));
+    if (frame.operation === "DELETE") effects.push(...refs.map((deleted) => ({ deleted })));
     const reads = new Set(RESOURCE_READS[frame.type]);
     // Too many to list: every read of one resource of the type may have moved — but a deleted
     // resource's own reads have nothing left to read.
-    const everyOne = frame.ids === null && frame.op === "update";
+    const everyOne = frame.ids === null && frame.operation === "UPDATE";
     effects.push({
       refresh: (queryKey) => {
         const path = keyPath(queryKey);
@@ -121,8 +121,9 @@ export function writeFrames(
   for (const type of TYPES) {
     const id = pathParams?.[RESOURCE_TYPES[type].pathParam];
     if (typeof id !== "string" || !namesOne(schemaPath, type)) continue;
-    const op = method === "DELETE" && schemaPath.endsWith(marker(type)) ? "delete" : "update";
-    frames.push({ type, orgId, op, ids: [id] });
+    const operation =
+      method === "DELETE" && schemaPath.endsWith(marker(type)) ? "DELETE" : "UPDATE";
+    frames.push({ type, orgId, operation, ids: [id] });
   }
   return frames;
 }
@@ -131,7 +132,7 @@ export function writeFrames(
 const COVERED: readonly FeedFrame[] = TYPES.map((type) => ({
   type,
   orgId: null,
-  op: "update",
+  operation: "UPDATE",
   ids: null,
 }));
 
@@ -181,7 +182,7 @@ export function createChangeFeed(
     forget(gone);
     const effects = changeEffects(frames, new Set(gone.keys()));
     for (const frame of frames) {
-      if (frame.op === "delete") for (const id of frame.ids ?? []) gone.set(id, now());
+      if (frame.operation === "DELETE") for (const id of frame.ids ?? []) gone.set(id, now());
     }
     const promise = applyCacheEffects(qc, effects, now());
     reading.add(promise);
