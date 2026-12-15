@@ -59,7 +59,8 @@ export function emptyOrgSettings(): OrgPackageSettings {
 
 type StoredOrgField = Exclude<
   keyof typeof orgPackageSettings.$inferSelect,
-  "orgId" | "packageId" | "updatedAt"
+  // `proxyId` is RETIRED: script 0073 empties it, the follow-up release drops it.
+  "orgId" | "packageId" | "updatedAt" | "proxyId"
 >;
 
 /** Each settings column of `org_package_settings` and its field; a new column fails to compile without one. */

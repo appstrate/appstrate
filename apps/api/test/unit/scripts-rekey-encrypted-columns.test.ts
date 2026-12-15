@@ -61,7 +61,7 @@ beforeAll(async () => {
     CONNECTION_ENCRYPTION_KEY_ID: "k1",
     CONNECTION_ENCRYPTION_KEYS: "{}",
   });
-  for (const name of ["conn", "client", "model", "run", "closed", "smtp", "social"]) {
+  for (const name of ["conn", "client", "model", "proxy", "run", "closed", "smtp", "social"]) {
     OLD[name] = encrypt(`secret-${name}`);
   }
   const alien = `v1:k0:${randomBytes(40).toString("base64")}`;
@@ -90,6 +90,10 @@ beforeAll(async () => {
       `INSERT INTO model_provider_credentials (org_id, label, provider_id, credentials_encrypted)
        VALUES ($1, 'BYOK', 'openai', $2)`,
       [ORG, OLD.model],
+    ],
+    [
+      `INSERT INTO org_proxies (org_id, label, url_encrypted) VALUES ($1, 'P', $2)`,
+      [ORG, OLD.proxy],
     ],
     [
       `INSERT INTO runs (id, package_id, user_id, space_id, org_id, status, started_at,
@@ -181,26 +185,22 @@ describe("rekey-encrypted-columns", () => {
   });
 
   it("is a no-op the second time", async () => {
-    const before = await column("model_provider_credentials", "credentials_encrypted", "true");
+    const before = await column("org_proxies", "url_encrypted", "true");
     expect(await rekeyRetiredKids(query, { ...KEYRING, batchSize: 2 })).toEqual({
       rekeyed: 0,
       skipped: 0,
       failed: [],
     });
-    expect(await column("model_provider_credentials", "credentials_encrypted", "true")).toBe(
-      before,
-    );
+    expect(await column("org_proxies", "url_encrypted", "true")).toBe(before);
   });
 
   it("leaves a row the platform rewrote between the read and the write", async () => {
     const stale = encryptUnder(OLD_KEY, "k1", "stale");
-    await pg.query("UPDATE model_provider_credentials SET credentials_encrypted = $1", [stale]);
+    await pg.query("UPDATE org_proxies SET url_encrypted = $1", [stale]);
     const current = encrypt("written-by-the-platform");
     const racing: Query = async (text, params) => {
       if (text.trimStart().startsWith("UPDATE")) {
-        await pg.query("UPDATE model_provider_credentials SET credentials_encrypted = $1", [
-          current,
-        ]);
+        await pg.query("UPDATE org_proxies SET url_encrypted = $1", [current]);
       }
       return query(text, params);
     };
@@ -209,9 +209,7 @@ describe("rekey-encrypted-columns", () => {
       skipped: 1,
       failed: [],
     });
-    expect(await column("model_provider_credentials", "credentials_encrypted", "true")).toBe(
-      current,
-    );
+    expect(await column("org_proxies", "url_encrypted", "true")).toBe(current);
   });
 
   it("binds the retired kids: one carrying SQL matches nothing", async () => {
@@ -224,18 +222,16 @@ describe("rekey-encrypted-columns", () => {
   });
 
   it("reports a ciphertext the retired key cannot open, and moves on", async () => {
-    await pg.query("UPDATE model_provider_credentials SET credentials_encrypted = $1", [
+    await pg.query("UPDATE org_proxies SET url_encrypted = $1", [
       `v1:k1:${randomBytes(40).toString("base64")}`,
     ]);
     const result = await rekeyRetiredKids(query, { ...KEYRING, batchSize: 10 });
     expect(result.rekeyed).toBe(0);
     expect(result.failed).toHaveLength(1);
-    expect(result.failed[0]).toStartWith("model_provider_credentials.credentials_encrypted ");
+    expect(result.failed[0]).toStartWith("org_proxies.url_encrypted ");
     const lines: string[] = [];
     expect(reportCounts(await countByKid(query), KEYRING, (l) => lines.push(l))).toBe(false);
-    expect(lines).toContain(
-      "  model_provider_credentials.credentials_encrypted  k1 (retired, SAMPLE DOES NOT OPEN): 1",
-    );
+    expect(lines).toContain("  org_proxies.url_encrypted  k1 (retired, SAMPLE DOES NOT OPEN): 1");
   });
 });
 

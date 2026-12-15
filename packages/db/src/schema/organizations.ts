@@ -52,6 +52,11 @@ export const organizations = pgTable(
     // No FK: a system id is not a DB row. Stale custom ids are cleared on delete
     // and ignored by the resolver (it falls through to the cascade).
     defaultModelId: text("default_model_id"),
+    /**
+     * RETIRED — a run takes the instance's `PROXY_URL`. Only
+     * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     */
+    defaultProxyId: text("default_proxy_id"),
     // Running total of durable file bytes stored by this org. Maintained
     // transactionally alongside `files` insert/delete so the synchronous
     // org-storage quota check (`ORG_STORAGE_QUOTA_BYTES`) needs no aggregate
@@ -231,6 +236,32 @@ export const apiKeys = pgTable(
     // Postgres indexes only the REFERENCED side of a foreign key; without
     // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_api_keys_created_by").on(table.createdBy),
+  ],
+);
+
+/**
+ * RETIRED — a run takes the instance's `PROXY_URL`. Only
+ * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+ */
+export const orgProxies = pgTable(
+  "org_proxies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    urlEncrypted: text("url_encrypted").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    source: text("source").notNull().default("custom"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_org_proxies_org_id").on(table.orgId),
+    index("idx_org_proxies_created_by").on(table.createdBy),
+    check("org_proxies_source_valid", sql`source IN ('built-in', 'custom')`),
   ],
 );
 

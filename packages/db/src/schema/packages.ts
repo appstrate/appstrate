@@ -31,6 +31,11 @@ function packageSettingsColumns() {
   return {
     modelId: text("model_id"),
     generationConfig: jsonb("generation_config").$type<ModelGenerationSettings>(),
+    /**
+     * RETIRED — a run takes the instance's `PROXY_URL`. Only
+     * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     */
+    proxyId: text("proxy_id"),
     // NULL runs the default size.
     runSize: text("run_size", { enum: RUN_SIZES }),
     // Admin lock, only meaningful for an integration package: true refuses

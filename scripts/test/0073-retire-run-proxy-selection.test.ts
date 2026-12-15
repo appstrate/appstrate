@@ -1,53 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Script `0073` on a database at drizzle `0134`, the last schema holding the proxy selection, as
- * an operator runs it before the migration that drops it: the dry run lists every selection, grant
- * and audit url without a URL or a credential and writes nothing; `--apply` clears exactly those,
- * leaves every other setting, input, schedule, scope and audit event as it was, and leaves nothing
- * of `RETIRED`; a second `--apply` matches nothing. Drizzle `0135` refuses, applying nothing, while
- * one of `GATED` is left, then drops the selection and keeps the rest; past it the script still
- * retires the grants and audit urls.
+ * Script `0073` on a database the boot migrator built to the release's head, which still holds the
+ * proxy selection (the release drops nothing; the follow-up release does): the boot refuses while
+ * anything of `RETIRED_RUN_PROXY_SELECTION` is stored, naming the script; the dry run lists every
+ * selection, grant and audit url without a URL or a credential and writes nothing; `--apply`
+ * clears exactly those, leaves every other setting, input, schedule, scope, audit event and run as
+ * it was, and lifts the refusal; a second `--apply` matches nothing. The unattended data-scripts
+ * step (`applyPendingDataScripts`) runs it to the same end.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { SQL } from "bun";
 import { PGlite } from "@electric-sql/pglite";
-import { CORE_MIGRATIONS_FOLDER } from "@appstrate/db/core-migrations";
+import { drizzle } from "drizzle-orm/pglite";
+import { applyCoreMigrations } from "@appstrate/db/core-migrations";
+import { orgProxies } from "@appstrate/db/schema";
 import { journalPGlite } from "../../apps/api/test/helpers/journal.ts";
 import { describeRequiresPostgres } from "../../apps/api/test/helpers/tier.ts";
 import {
-  GATED,
+  applyPendingDataScripts,
+  assertNoPendingDataScripts,
+  PENDING_DATA_SCRIPTS,
+  RETIRED_RUN_PROXY_SELECTION,
+  retiredProxyWhere,
+  type PendingDatabase,
+} from "../../apps/api/src/lib/boot-guards/pending-data-scripts.ts";
+import {
   readProxyUrl,
   readSystemProxies,
-  RETIRED,
-  retiredCondition,
   routeAfterUpgrade,
 } from "../migration/0073-retire-run-proxy-selection.ts";
 
-const SCRIPT = new URL("../migration/0073-retire-run-proxy-selection.ts", import.meta.url).pathname;
-const FLOOR = "0134_drop_oauth_client_space_id";
-const DROP = "0135_drop_run_proxy_selection";
-const BREAKPOINT = "--> statement-breakpoint";
-const migrationSql = async (tag: string) =>
-  (await Bun.file(`${CORE_MIGRATIONS_FOLDER}/${tag}.sql`).text()).replaceAll(BREAKPOINT, "");
-const DROP_SQL = await migrationSql(DROP);
-/** `0135`'s refusal for `FIXTURE`, counts in `GATED` order. */
-const REFUSAL =
-  "the run proxy selection is still stored (org_proxies: 3, organizations.default_proxy_id: 2, " +
-  "org_package_settings.proxy_id: 1, space_packages.proxy_id: 4, package_schedules.proxy_id_override: 2): " +
-  "run scripts/migration/0073-retire-run-proxy-selection.ts, dry run first, then --apply " +
-  "(app stopped, pg_dump taken), then migrate again";
-/** What `0135` drops, as `information_schema` lists it. */
-const DROPPED_COLUMNS = `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
+const REPO_ROOT = resolve(import.meta.dir, "../..");
+const SCRIPT_PATH = "scripts/migration/0073-retire-run-proxy-selection.ts";
+const SCRIPT = resolve(REPO_ROOT, SCRIPT_PATH);
+const ENTRY = PENDING_DATA_SCRIPTS.find((e) => e.script === SCRIPT_PATH)!;
+/** What the follow-up release drops, as `information_schema` lists it: all still there. */
+const RETIRED_SCHEMA = `SELECT table_name || '.' || column_name AS c FROM information_schema.columns
   WHERE table_schema = 'public' AND (table_name = 'org_proxies'
     OR (table_name, column_name) IN (('organizations', 'default_proxy_id'),
       ('org_package_settings', 'proxy_id'), ('space_packages', 'proxy_id'),
       ('package_schedules', 'proxy_id_override'), ('runs', 'proxy_label')))
   ORDER BY 1`;
+const RETIRED_SCHEMA_COLUMNS = [
+  "org_package_settings.proxy_id",
+  "org_proxies.created_at",
+  "org_proxies.created_by",
+  "org_proxies.enabled",
+  "org_proxies.id",
+  "org_proxies.label",
+  "org_proxies.org_id",
+  "org_proxies.source",
+  "org_proxies.updated_at",
+  "org_proxies.url_encrypted",
+  "organizations.default_proxy_id",
+  "package_schedules.proxy_id_override",
+  "runs.proxy_label",
+  "space_packages.proxy_id",
+].map((c) => ({ c }));
+/** `FIXTURE`'s rows the `0073` entry counts. */
+const PENDING = 24;
 
 const USER = "usr_0073_owner";
 const ORG_A = "e0000000-0000-4000-8000-000000000073";
@@ -110,14 +126,13 @@ const AUDIT_RETIRED: Record<string, unknown> = {
   aud_updated: { enabled: true },
   aud_plain: { label: "Plain" },
 };
-/** Run history: `0135` drops its `proxy_label`, nothing else. */
+/** Run history, `proxy_label` included: the script touches no run. */
 const RUNS = `
   INSERT INTO runs (id, package_id, user_id, space_id, org_id, status, started_at, version_label,
       model_label, proxy_label) VALUES
     ('run_0073_paris', '${AGENT}', '${USER}', '${A_TEAM}', '${ORG_A}', 'success', now(), '1.0.0', 'Model T', 'Paris'),
     ('run_0073_plain', '${OTHER}', '${USER}', '${A_HOME}', '${ORG_A}', 'failed', now(), NULL, NULL, NULL);
 `;
-const RUN_HISTORY = "SELECT id, status, version_label, model_label FROM runs ORDER BY id";
 
 const FIXTURE = `
   INSERT INTO "user" (id, name, email) VALUES ('${USER}', 'Owner', 'o-0073@test.com');
@@ -130,10 +145,6 @@ const FIXTURE = `
   INSERT INTO packages (id, org_id, type, home_space_id) VALUES
     ('${AGENT}', '${ORG_A}', 'agent', '${A_HOME}'), ('${OTHER}', '${ORG_A}', 'agent', '${A_HOME}'),
     ('${B_AGENT}', '${ORG_B}', 'agent', '${B_HOME}');
-  INSERT INTO org_proxies (id, org_id, label, url_encrypted, enabled) VALUES
-    ('${PARIS}', '${ORG_A}', 'Paris', 'http://custuser:custpass@cust.example:1', true),
-    ('${OLD}', '${ORG_A}', 'Old', 'http://custuser:custpass@cust.example:2', false),
-    ('${BERLIN}', '${ORG_B}', 'Berlin', 'http://custuser:custpass@cust.example:3', true);
   INSERT INTO org_package_settings (org_id, package_id, model_id, run_size, input_values, proxy_id) VALUES
     ('${ORG_A}', '${AGENT}', 'model-a', 'm', '{"tone": "dry"}', 'fr-res'),
     ('${ORG_A}', '${OTHER}', 'model-b', NULL, '{}', NULL);
@@ -175,10 +186,28 @@ const FIXTURE = `
         })`,
     ).join(",\n    ")};
 `;
-/** `FIXTURE` with nothing of `GATED` left: only the grants and the audit urls remain. */
-const UNGATED = GATED.map((r) =>
-  r.kind === "rows" ? `DELETE FROM ${r.table};` : `UPDATE ${r.table} SET ${r.column} = NULL;`,
-).join("\n");
+/** The custom proxies, written through the release's declaration of the retired table. */
+const CUSTOM_PROXIES = [
+  {
+    id: PARIS,
+    orgId: ORG_A,
+    label: "Paris",
+    urlEncrypted: "http://custuser:custpass@cust.example:1",
+  },
+  {
+    id: OLD,
+    orgId: ORG_A,
+    label: "Old",
+    urlEncrypted: "http://custuser:custpass@cust.example:2",
+    enabled: false,
+  },
+  {
+    id: BERLIN,
+    orgId: ORG_B,
+    label: "Berlin",
+    urlEncrypted: "http://custuser:custpass@cust.example:3",
+  },
+];
 
 const SNAPSHOT = {
   organizations: "SELECT id::text, slug, default_proxy_id FROM organizations ORDER BY id",
@@ -200,35 +229,9 @@ const SNAPSHOT = {
   device_codes: "SELECT id, scope FROM device_codes ORDER BY id",
   audit_events: `SELECT resource_id, action, resource_type, before, after FROM audit_events
     WHERE resource_id LIKE 'aud\\_%' ORDER BY resource_id`,
+  runs: "SELECT id, status, version_label, model_label, proxy_label FROM runs ORDER BY id",
 };
 type Snapshot = Record<keyof typeof SNAPSHOT, Record<string, unknown>[]>;
-/** `SNAPSHOT` on the schema `0135` leaves: every query but the dropped table and columns. */
-const KEPT = Object.fromEntries(
-  Object.entries(SNAPSHOT)
-    .filter(([key]) => key !== "org_proxies")
-    .map(([key, query]) => [
-      key,
-      query.replace(/, (?:default_proxy_id|proxy_id_override|proxy_id)(?=\s+FROM)/, ""),
-    ]),
-);
-/** `retired(before)` without the dropped table and columns. */
-function kept(before: Snapshot): Record<string, Record<string, unknown>[]> {
-  const after: Record<string, Record<string, unknown>[]> = { ...retired(before) };
-  delete after.org_proxies;
-  for (const key of Object.keys(after)) {
-    after[key] = after[key]!.map((row) => {
-      const {
-        default_proxy_id: _a,
-        proxy_id: _b,
-        proxy_id_override: _c,
-        ...rest
-      } = row as Record<string, unknown>;
-      return rest;
-    });
-  }
-  return after;
-}
-
 /** The fixture's state once the proxy selection is retired: only those fields differ. */
 function retired(before: Snapshot): Snapshot {
   const nulled = (key: string) => (row: Record<string, unknown>) => ({ ...row, [key]: null });
@@ -278,13 +281,19 @@ async function inspectDataDir<T>(dataDir: string, read: (pg: PGlite) => Promise<
     await pg.close();
   }
 }
+/** The embedded database at `dataDir`, opened per query: the script opens it in between. */
+const onDisk = (dataDir: string): PendingDatabase => ({
+  execute: (query) => inspectDataDir(dataDir, (pg) => drizzle(pg).execute(query)),
+});
 
-/** An embedded data directory at `FLOOR` holding `fixture`, closed, for the script to open. */
-async function floorDataDir(fixture: string): Promise<string> {
-  const pg = await journalPGlite({ through: FLOOR });
+/** An embedded data directory the boot migrator built to the head, holding `FIXTURE`, closed. */
+async function headDataDir(): Promise<string> {
+  const pg = await journalPGlite({ ledger: true });
   let dump: Blob;
   try {
-    await pg.exec(fixture);
+    expect(await rows(pg, RETIRED_SCHEMA)).toEqual(RETIRED_SCHEMA_COLUMNS);
+    await pg.exec(FIXTURE + RUNS);
+    await drizzle(pg).insert(orgProxies).values(CUSTOM_PROXIES);
     dump = await pg.dumpDataDir("none");
   } finally {
     await pg.close();
@@ -295,9 +304,15 @@ async function floorDataDir(fixture: string): Promise<string> {
   await disk.close();
   return dir;
 }
-/** Drizzle `0135` on the embedded `dataDir`, one transaction, as the boot applies a file. */
-const migrateToDrop = (dataDir: string) =>
-  inspectDataDir(dataDir, (pg) => pg.transaction((tx) => tx.exec(DROP_SQL)));
+
+/** The test's environment without a database, a proxy or a `.env`-loaded value of either. */
+function scriptEnv(): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) => !["DATABASE_URL", "PGLITE_DATA_DIR", "PROXY_URL", "SYSTEM_PROXIES"].includes(k),
+    ),
+  );
+}
 
 function run(
   database: { PGLITE_DATA_DIR: string } | { DATABASE_URL: string } | Record<string, never>,
@@ -305,15 +320,10 @@ function run(
   env: Partial<typeof ENV>,
   exitCode: number,
 ): string[] {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([k]) => !["DATABASE_URL", "PGLITE_DATA_DIR", "PROXY_URL", "SYSTEM_PROXIES"].includes(k),
-    ),
-  );
   // A `cwd` holding no `.env`, so Bun loads none into the script.
   const proc = Bun.spawnSync(["bun", SCRIPT, ...args], {
     cwd: tempDir("cwd-0073-"),
-    env: { ...inherited, ...env, ...database },
+    env: { ...scriptEnv(), ...env, ...database },
   });
   const lines = proc.stdout.toString().trimEnd().split("\n");
   expect({ exitCode: proc.exitCode, lines }).toMatchObject({ exitCode });
@@ -326,25 +336,29 @@ const snapshot = (dataDir: string) =>
     for (const [key, query] of Object.entries(SNAPSHOT)) out[key] = await rows(pg, query);
     return out as Snapshot;
   });
-/** The names of `entries` with something left. */
-const leftOf = (dataDir: string, entries: typeof RETIRED) =>
-  inspectDataDir(dataDir, async (pg) => {
-    const left: string[] = [];
-    for (const r of entries) {
-      const [row] = await rows<{ left: boolean }>(pg, `SELECT ${retiredCondition(r)} AS left`);
-      if (row!.left) left.push(`${r.table}.${r.column}`);
-    }
-    return left;
-  });
-const ALL_NAMES = RETIRED.map((r) => `${r.table}.${r.column}`);
-const UNGATED_ENTRIES = RETIRED.filter((r) => !GATED.includes(r));
+const LEFT = RETIRED_RUN_PROXY_SELECTION.map(
+  (r) => `SELECT '${r.table}.${r.column}' AS name
+    WHERE EXISTS (SELECT 1 FROM ${r.table} WHERE ${retiredProxyWhere(r)})`,
+).join("\nUNION ALL ");
+/** The names of the retired items with something left. */
+const leftOf = (dataDir: string) =>
+  inspectDataDir(dataDir, async (pg) =>
+    (await rows<{ name: string }>(pg, LEFT)).map((row) => row.name),
+  );
+const ALL_NAMES = RETIRED_RUN_PROXY_SELECTION.map((r) => `${r.table}.${r.column}`);
 
 describe("0073 — retire the run proxy selection", () => {
-  it("the dry run lists every selection, grant and audit url without a URL or credential and writes nothing; --apply clears exactly those; a second --apply matches nothing", async () => {
-    const dataDir = await floorDataDir(FIXTURE);
+  it("the boot refuses until it has run; the dry run lists every selection, grant and audit url without a URL or credential and writes nothing; --apply clears exactly those and lifts the refusal; a second --apply matches nothing", async () => {
+    const dataDir = await headDataDir();
     const db = { PGLITE_DATA_DIR: dataDir };
+    const guard = () => assertNoPendingDataScripts(dataDir, [ENTRY], onDisk(dataDir));
     const before = await snapshot(dataDir);
-    expect(await leftOf(dataDir, RETIRED)).toEqual(ALL_NAMES);
+    expect(await leftOf(dataDir)).toEqual(ALL_NAMES);
+    expect(await ENTRY.pending(onDisk(dataDir))).toBe(PENDING);
+    await expect(guard()).rejects.toThrow(
+      `${SCRIPT_PATH} (after drizzle 0134): ${PENDING} pending. Run proxy selection not retired`,
+    );
+    await expect(guard()).rejects.toThrow(`PGLITE_DATA_DIR=${dataDir} bun ${SCRIPT_PATH}`);
 
     const dry = run(db, [], ENV, 1);
     const text = dry.join("\n");
@@ -382,7 +396,7 @@ describe("0073 — retire the run proxy selection", () => {
       ].map((column) => `${column}: 1 row(s) hold proxies:read|proxies:write|proxies:delete`),
       "audit_events.after: 3 proxy.created|proxy.updated event(s) record a proxy url",
       "custom proxies: 3, default pointers: 2, organization-level selections: 1, space-level selections: 4, schedule overrides: 2 (1 enabled), api keys: 1, space roles: 1",
-      "drizzle 0135 refuses while left: org_proxies.id, organizations.default_proxy_id, org_package_settings.proxy_id, space_packages.proxy_id, package_schedules.proxy_id_override",
+      `left to retire: SYSTEM_PROXIES is set; in the database: ${ALL_NAMES.join(", ")}`,
     ]) {
       expect(dry).toContain(line);
     }
@@ -413,7 +427,8 @@ describe("0073 — retire the run proxy selection", () => {
     );
     expect(applied.at(-1)).toBe("0073: APPLIED — committed.");
     expect(await snapshot(dataDir)).toEqual(retired(before));
-    expect(await leftOf(dataDir, RETIRED)).toEqual([]);
+    expect(await leftOf(dataDir)).toEqual([]);
+    expect(await guard()).toBeUndefined();
 
     const again = run(db, ["--apply"], ENV, 0);
     expect(again.filter((l) => / in \d+ row\(s\)$/.test(l))).toEqual([]);
@@ -431,57 +446,33 @@ describe("0073 — retire the run proxy selection", () => {
     expect(run(db, [], { PROXY_URL: ENV.PROXY_URL }, 0).at(-2)).toBe("nothing to retire");
   }, 60_000);
 
-  it("drizzle 0135 refuses, applying nothing, while the selection is stored; after --apply it drops it and keeps every other setting and the run history", async () => {
-    const dataDir = await floorDataDir(FIXTURE + RUNS);
+  it("the unattended data-scripts step runs it with --apply and leaves nothing pending", async () => {
+    const dataDir = await headDataDir();
     const before = await snapshot(dataDir);
-    const history = await inspectDataDir(dataDir, (pg) => rows(pg, RUN_HISTORY));
-
-    await expect(migrateToDrop(dataDir)).rejects.toThrow(REFUSAL);
-    expect(await snapshot(dataDir)).toEqual(before);
-
-    run({ PGLITE_DATA_DIR: dataDir }, ["--apply"], { PROXY_URL: ENV.PROXY_URL }, 0);
-    await migrateToDrop(dataDir);
-    await inspectDataDir(dataDir, async (pg) => {
-      expect(await rows(pg, DROPPED_COLUMNS)).toEqual([]);
-      const after: Record<string, unknown> = {};
-      for (const [key, query] of Object.entries(KEPT)) after[key] = await rows(pg, query);
-      expect(after).toEqual(kept(before));
-      expect(await rows(pg, RUN_HISTORY)).toEqual(history);
-    });
-  }, 60_000);
-
-  it("drizzle 0135 applies with only grants and audit urls left; the script then retires them on the dropped schema", async () => {
-    const dataDir = await floorDataDir(FIXTURE + UNGATED);
-    const ungated = UNGATED_ENTRIES.map((r) => `${r.table}.${r.column}`);
-    expect(await leftOf(dataDir, RETIRED)).toEqual(ungated);
-    await migrateToDrop(dataDir);
-    expect(await inspectDataDir(dataDir, (pg) => rows(pg, DROPPED_COLUMNS))).toEqual([]);
-
-    const env = { PROXY_URL: ENV.PROXY_URL };
-    const dry = run({ PGLITE_DATA_DIR: dataDir }, [], env, 1);
-    expect(dry).toContain(
-      "drizzle 0135 has dropped the proxy selection: grants and audit urls only",
+    const ran: string[] = [];
+    await applyPendingDataScripts(
+      [ENTRY],
+      onDisk(dataDir),
+      async (script) => {
+        ran.push(script);
+        // As the service runs it: `--apply`, the platform's environment, no input.
+        return Bun.spawn(["bun", resolve(REPO_ROOT, script), "--apply"], {
+          cwd: tempDir("cwd-0073-"),
+          env: { ...scriptEnv(), ...ENV, PGLITE_DATA_DIR: dataDir },
+          stdout: "ignore",
+          stderr: "ignore",
+        }).exited;
+      },
+      (work) => work(),
     );
-    expect(dry).toContain('  api key key_0073_proxy "Ops": proxies:read');
-    expect(dry.at(-2)).toBe(`left to retire: in the database: ${ungated.join(", ")}`);
-
-    const applied = run({ PGLITE_DATA_DIR: dataDir }, ["--apply"], env, 0);
-    expect(applied).toContain("  audit_events.after: url removed in 3 row(s)");
-    expect(await leftOf(dataDir, UNGATED_ENTRIES)).toEqual([]);
-    expect(run({ PGLITE_DATA_DIR: dataDir }, [], env, 0).at(-2)).toBe("nothing to retire");
+    expect(ran).toEqual([SCRIPT_PATH]);
+    expect(await assertNoPendingDataScripts(dataDir, [ENTRY], onDisk(dataDir))).toBeUndefined();
+    expect(await snapshot(dataDir)).toEqual(retired(before));
   }, 60_000);
 
   it("refuses an unknown flag and a database it was not named", () => {
     expect(run({}, ["--bogus"], {}, 2)[0]).toContain("usage:");
     expect(run({}, [], {}, 2)[0]).toContain("neither DATABASE_URL nor PGLITE_DATA_DIR is set");
-  });
-});
-
-describe("0073 — drizzle 0135's precondition", () => {
-  it("is GATED's conditions, verbatim and no other", async () => {
-    const migration = await Bun.file(`${CORE_MIGRATIONS_FOLDER}/${DROP}.sql`).text();
-    for (const r of GATED) expect(migration).toContain(`CASE WHEN ${retiredCondition(r)}\n`);
-    expect(migration.match(/CASE WHEN EXISTS/g)).toHaveLength(GATED.length);
   });
 });
 
@@ -518,21 +509,8 @@ describe("0073 — the instance environment, never echoed", () => {
   });
 });
 
-/** Replays the core journal through `through` on `pg`, one transaction per file. */
-async function replayPostgres(pg: SQL, through: string): Promise<void> {
-  const { entries } = (await Bun.file(`${CORE_MIGRATIONS_FOLDER}/meta/_journal.json`).json()) as {
-    entries: { tag: string }[];
-  };
-  const end = entries.findIndex((e) => e.tag === through);
-  if (end < 0) throw new Error(`journal has no entry tagged ${through}`);
-  for (const { tag } of entries.slice(0, end + 1)) {
-    const source = await migrationSql(tag);
-    await pg.begin((tx) => tx.unsafe(source));
-  }
-}
-
 describeRequiresPostgres("0073 — on PostgreSQL", () => {
-  it("drizzle 0135 refuses, applying nothing; the dry run writes nothing; --apply clears the selection and 0135 then applies", async () => {
+  it("on a database the boot migrator built, the dry run writes nothing and --apply clears everything retired", async () => {
     const name = `mig_0073_${crypto.randomUUID().replaceAll("-", "")}`;
     const admin = new SQL(process.env.DATABASE_URL!);
     await admin.unsafe(`CREATE DATABASE "${name}"`);
@@ -541,33 +519,31 @@ describeRequiresPostgres("0073 — on PostgreSQL", () => {
     const url = target.toString();
     const pg = new SQL(url);
     try {
-      await replayPostgres(pg, FLOOR);
-      await pg.unsafe(FIXTURE);
-      const left = async () => {
-        const names: string[] = [];
-        for (const r of RETIRED) {
-          const [row] = await pg.unsafe(`SELECT ${retiredCondition(r)} AS left`);
-          if (row.left) names.push(`${r.table}.${r.column}`);
-        }
-        return names;
-      };
-      const present = await pg.unsafe(DROPPED_COLUMNS);
-      await expect(pg.begin((tx) => tx.unsafe(DROP_SQL))).rejects.toThrow(REFUSAL);
-      expect(await pg.unsafe(DROPPED_COLUMNS)).toEqual(present);
+      await applyCoreMigrations(url);
+      expect(await pg.unsafe(RETIRED_SCHEMA)).toEqual(RETIRED_SCHEMA_COLUMNS);
+      await pg.unsafe(FIXTURE + RUNS);
+      await pg.unsafe(
+        `INSERT INTO org_proxies (id, org_id, label, url_encrypted, enabled) VALUES
+          ${CUSTOM_PROXIES.map((p) => `('${p.id}', '${p.orgId}', '${p.label}', '${p.urlEncrypted}', ${p.enabled ?? true})`).join(", ")}`,
+      );
+      const left = async () =>
+        ((await pg.unsafe(LEFT)) as { name: string }[]).map((row) => row.name);
 
       const dry = run({ DATABASE_URL: url }, [], ENV, 1);
       for (const secret of SECRETS) expect(dry.join("\n")).not.toContain(secret);
       expect(await left()).toEqual(ALL_NAMES);
       run({ DATABASE_URL: url }, ["--apply"], ENV, 0);
       expect(await left()).toEqual([]);
-      await pg.begin((tx) => tx.unsafe(DROP_SQL));
-      expect(await pg.unsafe(DROPPED_COLUMNS)).toEqual([]);
       expect(
         await pg.unsafe("SELECT id, enabled, cron_expression FROM package_schedules ORDER BY id"),
       ).toEqual([
         { id: "sch_0073_off", enabled: false, cron_expression: "0 4 * * *" },
         { id: "sch_0073_on", enabled: true, cron_expression: "0 3 * * *" },
         { id: "sch_0073_plain", enabled: true, cron_expression: "0 5 * * *" },
+      ]);
+      expect(await pg.unsafe("SELECT id, proxy_label FROM runs ORDER BY id")).toEqual([
+        { id: "run_0073_paris", proxy_label: "Paris" },
+        { id: "run_0073_plain", proxy_label: null },
       ]);
     } finally {
       await pg.close();
