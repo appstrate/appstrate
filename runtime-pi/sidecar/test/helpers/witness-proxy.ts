@@ -54,12 +54,21 @@ function closer(server: HttpServer, sockets: Set<Socket>): () => Promise<void> {
 /**
  * Every target the witness relays to is rewritten to `127.0.0.1:<route(port)>`
  * when `route` is given, so a test can name a host that only the proxy reaches.
+ * With `refuseAfter`, the witness answers 407 to every request once it has relayed that many.
  */
 export async function startWitnessProxy(
-  opts: { mode?: WitnessMode; route?: (host: string, port: number) => number } = {},
+  opts: {
+    mode?: WitnessMode;
+    route?: (host: string, port: number) => number;
+    refuseAfter?: number;
+  } = {},
 ): Promise<WitnessProxy> {
   const mode = opts.mode ?? "relay";
   const requests: WitnessRequest[] = [];
+  let relayed = 0;
+  const admits = (proxyAuthorization: string | undefined) =>
+    proxyAuthorization === WITNESS_AUTHORIZATION &&
+    (opts.refuseAfter === undefined || relayed++ < opts.refuseAfter);
   const sockets = new Set<Socket>();
   const destination = (host: string, port: number) =>
     opts.route ? { host: "127.0.0.1", port: opts.route(host, port) } : { host, port };
@@ -67,7 +76,7 @@ export async function startWitnessProxy(
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const proxyAuthorization = req.headers["proxy-authorization"];
     requests.push({ kind: "http", target: req.url ?? "", proxyAuthorization });
-    if (proxyAuthorization !== WITNESS_AUTHORIZATION) {
+    if (!admits(proxyAuthorization)) {
       res.writeHead(407, { "Proxy-Authenticate": 'Basic realm="witness"' });
       res.end("proxy authentication required");
       return;
@@ -108,7 +117,7 @@ export async function startWitnessProxy(
       client.write("NOT-HTTP garbage\r\n\r\n");
       return;
     }
-    if (proxyAuthorization !== WITNESS_AUTHORIZATION) {
+    if (!admits(proxyAuthorization)) {
       client.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
       return;
     }
@@ -144,14 +153,14 @@ export interface RecordingTarget {
   close(): Promise<void>;
 }
 
-/** An HTTP server answering `target:<path>` and counting every connection. */
-export async function startRecordingTarget(): Promise<RecordingTarget> {
+/** An HTTP server answering `target:<path>` with `status` and counting every connection. */
+export async function startRecordingTarget(status = 200): Promise<RecordingTarget> {
   const hits: string[] = [];
   const sockets = new Set<Socket>();
   let connections = 0;
   const server = createServer((req, res) => {
     hits.push(req.url ?? "");
-    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.writeHead(status, { "Content-Type": "text/plain" });
     res.end(`target:${req.url}`);
   });
   server.on("connection", (socket: Socket) => {

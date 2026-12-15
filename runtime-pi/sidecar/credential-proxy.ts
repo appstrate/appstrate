@@ -262,8 +262,11 @@ function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
  * A 407 under an upstream proxy is the proxy refusing the request, never the target's answer:
  * Bun's fetch resolves with it. Named by its address only, never its credentials.
  */
-function upstreamProxyRefusal(upstream: UpstreamProxy, host: string): ApiCallFailure {
-  const address = upstream.origin.slice("http://".length);
+function upstreamProxyRefusal(
+  upstream: UpstreamProxy,
+  host: string,
+): ApiCallFailure & { code: "upstream_unreachable" } {
+  const address = `${upstream.host}:${upstream.port}`;
   return {
     ok: false,
     code: "upstream_unreachable",
@@ -378,7 +381,9 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   };
 
   const { upstreamProxy } = deps;
-  const proxyRefusal = async (response: Response): Promise<ApiCallFailure | null> => {
+  const proxyRefusal = async (
+    response: Response,
+  ): Promise<ReturnType<typeof upstreamProxyRefusal> | null> => {
     if (!upstreamProxy || response.status !== 407) return null;
     await response.body?.cancel().catch(() => {});
     return upstreamProxyRefusal(upstreamProxy, targetHost);
@@ -525,9 +530,10 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     args.signal?.throwIfAborted();
     return failure;
   }
-  // Nothing reached the target: nothing is journaled.
+  // Journaled only when a redirect hop before the refused one reached the target.
   const refused = await proxyRefusal(upstream);
   if (refused) {
+    if (upstreamHops > 0) journalCall(refused.code, null);
     args.signal?.throwIfAborted();
     return refused;
   }
@@ -567,6 +573,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
         journalCall(String(upstream.status), answered);
         args.signal.throwIfAborted();
       }
+      const first = { status: String(upstream.status), answered };
       try {
         const r = await doUpstreamRequest(fresh, again.request);
         upstream = r.response;
@@ -579,6 +586,13 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
         const failure = failedCall(err, () => journalCall(String(upstream.status), answered));
         args.signal?.throwIfAborted();
         return failure;
+      }
+      // The proxy refused the replay: the first attempt, which reached the target, is the record.
+      const replayRefused = await proxyRefusal(upstream);
+      if (replayRefused) {
+        journalCall(first.status, first.answered);
+        args.signal?.throwIfAborted();
+        return replayRefused;
       }
     }
   }

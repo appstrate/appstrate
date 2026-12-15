@@ -7,7 +7,8 @@
  * `organizations.default_proxy_id`, `org_package_settings.proxy_id`, `space_packages.proxy_id` and
  * `package_schedules.proxy_id_override`, and refuses to apply while any of `GATED` below is left.
  * Run with the release's image (or checkout), BEFORE the migrations: the dry run on the live
- * release, `--apply` with the app stopped and a `pg_dump` taken. Why, upgrade order and rollback:
+ * release (an embedded database stopped first), `--apply` with the app stopped and a `pg_dump`
+ * taken. Why, upgrade order and rollback:
  * scripts/migration/README.md, "0073".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0073-retire-run-proxy-selection.ts [--apply]
@@ -44,11 +45,6 @@ import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-
 const RETIRED_PERMISSIONS = ["proxies:read", "proxies:write", "proxies:delete"] as const;
 const PERMISSION_LIST = RETIRED_PERMISSIONS.map((p) => `'${p}'`).join(", ");
 const PERMISSION_TOKEN = String.raw`'(^|\s)proxies:(read|write|delete)(\s|$)'`;
-/**
- * A URL's scheme, its slashes (backslashes too: the WHATWG parser reads them as slashes) and its
- * userinfo, up to the last `@` before the path; the retired proxy routes recorded `url` as given.
- * Replaced by `\1`, the userinfo goes and the result no longer matches.
- */
 interface Retired {
   table: string;
   column: string;

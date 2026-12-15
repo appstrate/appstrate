@@ -101,6 +101,13 @@ describe("unknown request-body fields are refused, not stripped", () => {
       }),
       "not_a_field",
     );
+    await expectRejectedField(
+      await send("POST", `${orgSettings}/reset`, {
+        setting: "not_a_setting",
+        space_ids: [ctx.defaultSpaceId],
+      }),
+      "setting",
+    );
     expect((await send("PATCH", orgSettings, { run_size: null })).status).toBe(200);
   });
 

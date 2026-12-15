@@ -3283,8 +3283,8 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
     if (!parsed.ok || !parsed.proxy) throw new Error("test PROXY_URL must parse");
     return parsed.proxy;
   }
-  async function target(): Promise<RecordingTarget> {
-    const t = await startRecordingTarget();
+  async function target(status?: number): Promise<RecordingTarget> {
+    const t = await startRecordingTarget(status);
     closers.push(t.close);
     return t;
   }
@@ -3292,9 +3292,21 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
     upstreamProxy: UpstreamProxy,
     t: RecordingTarget,
     scheme = "http",
-    journal: ApiCallDeps["journal"] = noJournal,
+    deps: Partial<ApiCallDeps> = {},
   ) {
     const base = `${scheme}://127.0.0.1:${t.port}`;
+    const credentials = (
+      access_token: string,
+      credentialRevision: string,
+    ): CredentialsResponse => ({
+      credentials: { access_token },
+      credentialRevision,
+      authorizedUris: [`${base}/**`],
+      allowAllUris: false,
+      credentialHeaderName: "Authorization",
+      credentialHeaderPrefix: "Bearer ",
+      credentialFieldName: "access_token",
+    });
     return executeApiCall(
       {
         integrationId: "@test/api",
@@ -3308,16 +3320,10 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
         // The real transport: what server.ts wires.
         fetchFn: undefined,
         upstreamProxy,
-        journal,
         declaredUris: [`${base}/**`],
-        fetchCredentials: mock(async (): Promise<CredentialsResponse> => ({
-          credentials: { access_token: "tok-123" },
-          authorizedUris: [`${base}/**`],
-          allowAllUris: false,
-          credentialHeaderName: "Authorization",
-          credentialHeaderPrefix: "Bearer ",
-          credentialFieldName: "access_token",
-        })),
+        fetchCredentials: mock(async () => credentials("tok-123", "rev-1")),
+        refreshCredentials: mock(async () => credentials("tok-fresh", "rev-2")),
+        ...deps,
       }),
     );
   }
@@ -3390,7 +3396,7 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
         upstreamAt(`http://intruder:wrong@127.0.0.1:${w.port}`),
         t,
         scheme,
-        journal,
+        { journal },
       );
       expect(result).toEqual({
         ok: false,
@@ -3403,4 +3409,30 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
       expect(t.connections()).toBe(0);
     },
   );
+
+  it("a 401 replay refused (407): the same failure, the first attempt journaled once", async () => {
+    const t = await target(401);
+    const w = await startWitnessProxy({ refuseAfter: 1 });
+    closers.push(w.close);
+    const journal = mock((_call: DispatchedCall) => {});
+
+    const result = await callVia(upstreamAt(w.url), t, "http", { journal });
+    expect(result).toEqual({
+      ok: false,
+      code: "upstream_unreachable",
+      error: `Upstream request failed: the egress proxy 127.0.0.1:${w.port} refused it with 407 Proxy Authentication Required (127.0.0.1)`,
+    });
+    const surfaced = JSON.stringify(result);
+    for (const secret of ["tok-123", "tok-fresh", WITNESS_PASSWORD]) {
+      expect(surfaced).not.toContain(secret);
+    }
+    expect(journal).toHaveBeenCalledTimes(1);
+    const [call] = journal.mock.calls[0]!;
+    expect([call.outcome, call.credential]).toEqual(["401", { revision: "rev-1" }]);
+    expect(w.requests.map((r) => r.proxyAuthorization)).toEqual([
+      WITNESS_AUTHORIZATION,
+      WITNESS_AUTHORIZATION,
+    ]);
+    expect(t.hits).toEqual(["/x"]);
+  });
 });
