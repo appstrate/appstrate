@@ -25,9 +25,12 @@ import {
 import {
   callerMayOffer,
   homeWireForCaller,
+  isPackageReadableInSpace,
   packageAccessSpaces,
   placementAccessSpaces,
 } from "../lib/package-access.ts";
+import { callerPermissions } from "../lib/permissions.ts";
+import { notFound } from "../lib/errors.ts";
 import {
   isActiveEverywhereByDefault,
   isActiveHere,
@@ -418,8 +421,8 @@ function placementState(
 
 /**
  * What the library says about ONE package in ONE space, for every package type — a projection of
- * {@link getPackageLibrary}, never a second computation. `null` when the library does not place
- * it there for this caller.
+ * {@link getPackageLibrary}, never a second computation. A package the library does not place
+ * there for this caller is a 404.
  */
 export async function packageAvailabilityIn(
   c: Context<AppEnv>,
@@ -430,7 +433,9 @@ export async function packageAvailabilityIn(
   const library = await readPackageLibrary(c, spaceId, { packageId, grant });
   const entry = Object.values(library.packages).flat()[0];
   const placement = entry?.placements.find((p) => p.space_id === spaceId);
-  if (!entry || !placement) return null;
+  if (!entry || !placement) {
+    throw notFound(`Package '${packageId}' not found in this organization`);
+  }
   const { space_id: _space, ...here } = placement;
   return {
     ...here,
@@ -438,4 +443,21 @@ export async function packageAvailabilityIn(
     allowed_actions: entry.allowed_actions,
     active_by_default: entry.active_by_default,
   };
+}
+
+/**
+ * A package detail's `availability` in the request's space: `null` where the package is not placed
+ * there, absent where the caller lacks `<type>:read` there (the grant the library lists to), else
+ * {@link packageAvailabilityIn}.
+ */
+export async function detailAvailability(
+  c: Context<AppEnv>,
+  packageId: string,
+  type: PackageType,
+): Promise<{ availability?: Awaited<ReturnType<typeof packageAvailabilityIn>> | null }> {
+  const spaceId = c.get("spaceId");
+  if (!(await isPackageReadableInSpace(spaceId, packageId))) return { availability: null };
+  const grant = packagePermission(type, "read");
+  if (!callerPermissions(c).has(grant)) return {};
+  return { availability: await packageAvailabilityIn(c, packageId, spaceId, grant) };
 }

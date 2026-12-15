@@ -87,8 +87,8 @@ interface SkillReadAccess {
  * it was served at (a system skill's shipped tree), or its draft pinned to the
  * `lock_version` injected; a `definition` other than the one injected is
  * refused. Any other skill: the content read ({@link assertPackageContentRead}), as
- * `GET …/files`, whatever space the URI names, at `definition` when named (the draft only for
- * whoever may write the package), else at the file explorer's default.
+ * `GET …/files`, at `definition` when named (the draft only for whoever may write the package),
+ * else at the file explorer's default. Either way the skill must be placed in the URI's space.
  */
 async function resolveSkillReadAccess(
   c: Context<AppEnv>,
@@ -98,17 +98,16 @@ async function resolveSkillReadAccess(
 ): Promise<SkillReadAccess | null> {
   const packageId = typeof target === "string" ? target : target.id;
   const served = claimedHere(c, space, packageId);
-  if (!served) {
-    // A `skill://` URI enters the space it names (`enterableSpaces`).
-    await (typeof target === "string"
-      ? assertPackageContentRead(c, target, { enters: space.spaceId })
-      : assertListedPackageContentRead(c, target, space.spaceId));
-  } else if (
-    typeof target === "string" &&
-    !(await isPackageReadableInSpace(space.spaceId, target))
-  ) {
-    return null;
-  }
+  // The URI's space serves the skill only where it is placed (a listed target was listed there).
+  const [placed] = await Promise.all([
+    typeof target !== "string" || isPackageReadableInSpace(space.spaceId, target),
+    // Then the content read, entering that space (`enterableSpaces`), unless the turn served it.
+    served ||
+      (typeof target === "string"
+        ? assertPackageContentRead(c, target, { enters: space.spaceId })
+        : assertListedPackageContentRead(c, target, space.spaceId)),
+  ]);
+  if (!placed) return null;
   const pkg =
     typeof target === "string" ? await findFileExplorerPackage(space.orgId, target) : target;
   if (pkg?.type !== "skill") return null;

@@ -32148,7 +32148,7 @@
         "operationId": "getSkill",
         "tags": ["Packages"],
         "summary": "Get skill detail",
-        "description": "Get a skill's full details including content. **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there.",
+        "description": "Get a skill's full details including content. **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there, absent when the caller lacks the type's `read` there.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -32535,7 +32535,7 @@
         "operationId": "getAgentPackage",
         "tags": ["Packages"],
         "summary": "Get agent detail",
-        "description": "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there, on a summary read too (which omits it where the agent is placed).",
+        "description": "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there; `availability` is absent, and the stored input's locked values are withheld, where the caller lacks `agents:read` in that space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -34302,7 +34302,7 @@
         "operationId": "getIntegrationPackage",
         "tags": ["Packages"],
         "summary": "Get integration package detail",
-        "description": "Get an integration package's full details including content. The space's view of the integration (its connections and auth status) is `GET /api/integrations/{packageId}`, a door of the placement in the request's space. **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there.",
+        "description": "Get an integration package's full details including content. The space's view of the integration (its connections and auth status) is `GET /api/integrations/{packageId}`, a door of the placement in the request's space. **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only. `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there, absent when the caller lacks the type's `read` there.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -46660,7 +46660,7 @@
                 "type": "null"
               }
             ],
-            "description": "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone; a summary read (`agents:run` without `agents:read`) carries only the `null`, omitting it where the agent is placed; the resource a write echoes omits it."
+            "description": "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the agent is placed but the caller lacks `agents:read` in that space; the resource a write echoes omits it."
           },
           "read_space_ids": {
             "type": "array",
@@ -47908,7 +47908,7 @@
                 "type": "null"
               }
             ],
-            "description": "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone; the resource a write echoes omits it."
+            "description": "The library's projection for the space this detail was read from (`PackageAvailability`): why the package is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone, and omitted where the package is placed but the caller lacks the type's `read` in that space; the resource a write echoes omits it."
           },
           "id": {
             "type": "string"

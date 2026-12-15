@@ -102,7 +102,7 @@ const PACKAGE_CONTENT_READ_RULE =
 
 /** The per-space part of a detail (skill / integration): what the request's space decides. */
 const PACKAGE_DETAIL_PROJECTION =
-  " `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there.";
+  " `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there, absent when the caller lacks the type's `read` there.";
 
 /**
  * The refusals of a content door whose path names no type (files, file content, download, fork): the
@@ -1736,7 +1736,7 @@ export const packagesPaths = {
       summary: "Get agent detail",
       description:
         "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only." +
-        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there, on a summary read too (which omits it where the agent is placed).",
+        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there; `availability` is absent, and the stored input's locked values are withheld, where the caller lacks `agents:read` in that space.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

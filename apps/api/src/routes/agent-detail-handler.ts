@@ -27,17 +27,17 @@ import { notFound } from "../lib/errors.ts";
 import { getSpaceScope } from "../lib/scope.ts";
 import { readAgentAppearance } from "@appstrate/core/validation";
 import {
+  agentReadIsSummary,
   draftNotWritable,
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
-  isPackageReadableInSpace,
   packageAccessSpaces,
   packageDetailSpaces,
   type PackageReach,
 } from "../lib/package-access.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
-import { packageAvailabilityIn } from "../services/package-library.ts";
+import { detailAvailability } from "../services/package-library.ts";
 
 /**
  * The agent's dependency groups, split by who is entitled to them.
@@ -144,6 +144,9 @@ export async function buildAgentDetailDto(
   // authoring metadata (RBAC spec §3.4). The agent's integrations are not
   // content: a launcher connects them, so they stay.
   const summaryOnly = opts.reach !== undefined && opts.reach.readSpaceIds.length === 0;
+  // The stored input is the request space's: its locked values (often credentials) need
+  // `agents:read` THERE, whatever the content read found elsewhere.
+  const lockedValuesHidden = summaryOnly || agentReadIsSummary(c);
 
   const [agent, rawItem, versionCount, latestVersionDate, accessible] = await Promise.all([
     getPackage(itemId, orgId),
@@ -257,7 +260,7 @@ export async function buildAgentDetailDto(
     // overridable). The three members are always present — a manifest with no
     // `input` section can still carry stored values from an earlier manifest.
     //
-    // A summary read gets the locks but not the values behind them: a locked
+    // A caller without `agents:read` in this space gets the locks but not the values behind them: a locked
     // field is one the launcher never supplies (the run refuses it with 400
     // `locked_input_field`), so its stored value — the editor's, often a
     // credential or an account id — has no place in a launch payload. The
@@ -265,17 +268,19 @@ export async function buildAgentDetailDto(
     // instead of asking for it.
     input: {
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
-      values: summaryOnly ? withoutLockedFields(storedValues, lockedFields) : storedValues,
+      values: lockedValuesHidden ? withoutLockedFields(storedValues, lockedFields) : storedValues,
       locked_fields: lockedFields,
       // The organization's values, which a field the space leaves unset inherits at launch.
       organization: {
-        values: summaryOnly
+        values: lockedValuesHidden
           ? withoutLockedFields(orgSettings.values, lockedFields)
           : orgSettings.values,
       },
       // What a launch starts from: per field the space's value, else the organization's, with the level each comes from.
       in_force: {
-        values: summaryOnly ? withoutLockedFields(inForce.values, lockedFields) : inForce.values,
+        values: lockedValuesHidden
+          ? withoutLockedFields(inForce.values, lockedFields)
+          : inForce.values,
         sources: inForce.sources,
       },
     },
@@ -333,23 +338,18 @@ export async function buildAgentDetailDto(
 }
 
 /**
- * `GET` agent detail, behind its content read: the DTO plus `availability`, the library's
- * projection for the request's space (`packageAvailabilityIn`), `null` where the package is not
- * placed. A summary read carries only that `null`: the library lists a package to the callers
- * holding `agents:read`, which a launcher does not.
+ * `GET` agent detail, behind its content read: the DTO plus `availability` in the request's space
+ * ({@link detailAvailability}).
  */
 export async function agentDetailHandler(c: Context<AppEnv>) {
   const itemId = getItemId(c);
-  const reach = c.get("contentRead");
-  const detail = await buildAgentDetailDto(c, { reach, version: c.req.query("version") });
+  const detail = await buildAgentDetailDto(c, {
+    reach: c.get("contentRead"),
+    version: c.req.query("version"),
+  });
   if (!detail) {
     throw notFound(`Agent '${itemId}' not found`);
   }
-  if (reach.readSpaceIds.length === 0) {
-    if (await isPackageReadableInSpace(c.get("spaceId"), itemId))
-      return sendPackageDetail(c, detail);
-    return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability: null } });
-  }
-  const availability = await packageAvailabilityIn(c, itemId, c.get("spaceId"), "agents:read");
-  return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability } });
+  const availability = await detailAvailability(c, itemId, "agent");
+  return sendPackageDetail(c, { ...detail, body: { ...detail.body, ...availability } });
 }

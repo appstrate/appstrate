@@ -321,8 +321,9 @@ export async function assertPackageContentRead(
 
 /**
  * {@link assertPackageContentRead} for a listing that already holds the package's type and some
- * of its placements (`spaceIds`): answered in memory when one of them grants the read, so a list
- * costs no query per entry; by the full read otherwise.
+ * of its placements (`spaceIds`): answered in memory when one of them grants the read, or when
+ * no space grants the type's read at all, so a list costs no query per entry; by the full read
+ * otherwise.
  */
 export async function assertListedPackageContentRead(
   c: Context<AppEnv>,
@@ -331,6 +332,7 @@ export async function assertListedPackageContentRead(
 ): Promise<void> {
   const accessible = await packageAccessSpaces(c, undefined, enters);
   const readable = spaceIdsWithReach(listed.type, accessible, "read");
+  if (readable.length === 0) throw notFound(`Package '${listed.id}' not found`);
   const grants = isSystemPackageRow(listed)
     ? readable.length > 0
     : placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));

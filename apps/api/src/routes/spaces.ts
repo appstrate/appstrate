@@ -367,8 +367,7 @@ async function gateSpacePackageWrite(
 
   // Reusing `requirePermission` rather than an inline `has` keeps the denial
   // audit hook, the 403 body and the fail-closed semantics identical to every
-  // other RBAC call site — the move `requirePackageReadPermission` makes in
-  // `routes/packages.ts`. An unmapped type fails CLOSED.
+  // other RBAC call site. An unmapped type fails CLOSED.
   if (!ownSpace) await makePermissionGuard(spacePackagePermission(type, op))(c, async () => {});
 }
 

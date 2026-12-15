@@ -87,7 +87,7 @@ import {
   deletePackageVersion,
 } from "../services/package-versions.ts";
 import { agentDetailHandler, buildAgentDetailDto } from "./agent-detail-handler.ts";
-import { packageAvailabilityIn } from "../services/package-library.ts";
+import { detailAvailability } from "../services/package-library.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
@@ -912,7 +912,6 @@ function loadPackageDetailDto(
 function makeGetHandler(rcfg: PackageRouteConfig) {
   return async (c: Context<AppEnv>) => {
     const orgId = c.get("orgId");
-    const spaceId = c.get("spaceId");
     const itemId = getItemId(c);
 
     const detail = await buildPackageDetailDto(c, rcfg, itemId, orgId, {
@@ -921,15 +920,8 @@ function makeGetHandler(rcfg: PackageRouteConfig) {
     if (!detail) {
       throw notFound(`${rcfg.cfg.labelSingular} '${itemId}' not found`);
     }
-    // `availability`: the library's projection for the request's space (`null` where not placed).
-    const availability = await packageAvailabilityIn(
-      c,
-      itemId,
-      spaceId,
-      packagePermission(rcfg.cfg.type, "read"),
-    );
-
-    return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability } });
+    const availability = await detailAvailability(c, itemId, rcfg.cfg.type);
+    return sendPackageDetail(c, { ...detail, body: { ...detail.body, ...availability } });
   };
 }
 

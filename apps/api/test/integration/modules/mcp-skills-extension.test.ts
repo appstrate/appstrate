@@ -224,6 +224,32 @@ describe("skills/list and resources/read", () => {
     ).toMatchObject({ uri: toneInB });
   });
 
+  it("reads a skill only at the URI of a space where it is placed", async () => {
+    const teamAtDefault = teamUri().replace(teamB.id, owner.defaultSpaceId);
+    expect((await call(ownerHeaders(), "resources/read", { uri: teamAtDefault })).error?.code).toBe(
+      -32002,
+    );
+    expect((await call(ownerHeaders(), "skills/get", { uri: teamAtDefault })).error?.code).toBe(
+      -32602,
+    );
+  });
+
+  it.skipIf(process.env.TEST_TIER !== "0")(
+    "keeps the skills/list query count constant for a caller without skills:read",
+    async () => {
+      const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
+      const measure = async () => {
+        const list = async () => expect(await listUris(headers)).toEqual([]);
+        await list();
+        return countTestSelects(list);
+      };
+      const one = await measure();
+      for (let i = 1; i < 10; i++)
+        await seedPublishedSkill(`@skillsext/test-${i}`, `test-${i}`, owner.defaultSpaceId);
+      expect(await measure()).toBe(one);
+    },
+  );
+
   it("lists and reads nothing without skills:read", async () => {
     const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
     expect(await listUris(headers)).toEqual([]);
@@ -474,6 +500,9 @@ describe("served skills of the package API (`appstrate code sync`)", () => {
     expect(body.data.map((e) => e.uri)).toContain(toneUri());
     expect(body.data.map((e) => e.uri)).not.toContain(teamUri());
     expect((await rest(ownerHeaders(), archivePath(teamUri()))).status).toBe(404);
+    // The skill read in Team B, at the URI of a space that does not place it.
+    const teamHere = teamUri().replace(teamB.id, owner.defaultSpaceId);
+    expect((await rest(ownerHeaders(), archivePath(teamHere))).status).toBe(404);
   });
 
   it("serves an archive only for the canonical SKILL.md URI of a skill in the space", async () => {

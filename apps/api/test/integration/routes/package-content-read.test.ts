@@ -337,3 +337,54 @@ describe("a package homed in a stranger's personal space", () => {
     }
   });
 });
+
+describe("a caller whose roles differ between the spaces placing the agent", () => {
+  const SECRET = "LOCKED-SECRET-2689";
+  /** Runs it in the team, views it in Y: reads its content through Y. */
+  let mixed: TestContext;
+  let other: string;
+
+  beforeEach(async () => {
+    other = (await seedSpace({ orgId: owner.orgId, name: "Y", visibility: "closed" })).id;
+    mixed = await memberContext(owner, "member");
+    await seedSpaceMember({ spaceId: team, userId: mixed.user.id, presetRole: "runner" });
+    await seedSpaceMember({ spaceId: other, userId: mixed.user.id, presetRole: "viewer" });
+    await seedSpacePackage(other, AGENT);
+    await seedSpacePackage(team, AGENT, {
+      inputSettings: { values: { api_key: SECRET, topic: "weekly" }, locked: ["api_key"] },
+    });
+  });
+
+  const detail = async (member: TestContext, spaceId: string) => {
+    const res = await app.request(`/api/packages/agents/${AGENT}`, {
+      headers: authHeaders(member, { "X-Space-Id": spaceId }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    return { text, body: JSON.parse(text) as Record<string, unknown> };
+  };
+
+  it("reads the content but not the locked values of a space where it only runs the agent", async () => {
+    const { text, body } = await detail(mixed, team);
+    expect(text).toContain(MARKER);
+    expect(text).not.toContain(SECRET);
+    expect(body.input).toMatchObject({
+      values: { topic: "weekly" },
+      locked_fields: ["api_key"],
+      in_force: { values: { topic: "weekly" } },
+    });
+    // A reader of the team sees them.
+    expect((await detail(viewer, team)).text).toContain(SECRET);
+  });
+
+  it("answers availability per space: omitted without the read there, null where not placed", async () => {
+    const inTeam = (await detail(mixed, team)).body;
+    expect(inTeam.active).toBe(true);
+    expect(inTeam).not.toHaveProperty("availability");
+    expect((await detail(mixed, other)).body.availability).toEqual(
+      expect.objectContaining({ state: "active" }),
+    );
+    const personal = (await detail(mixed, await personalOf(mixed))).body;
+    expect(personal).toMatchObject({ active: false, availability: null });
+  });
+});
