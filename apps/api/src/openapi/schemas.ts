@@ -8,10 +8,10 @@ import {
   packageTypeValues,
   RUN_SIZES,
   runOriginValues,
-  SANDBOX_EGRESS_MODES,
   scheduleDisabledReasonValues,
 } from "@appstrate/db/schema";
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
+import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
 import { extensibleEnum } from "./extensible-enum.ts";
@@ -2053,7 +2053,7 @@ export const schemas = {
         type: ["string", "null"],
         enum: [...SANDBOX_EGRESS_MODES, null],
         description:
-          "The network ceiling the run's sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, the code the agent runs in its sandbox reaches the Internet; `integrations`, it reaches none and only the agent's integrations reach the outside. `null` for a run without a sandbox (no local integration) and for a run launched before the mode was recorded.",
+          "The network ceiling the code the agent runs in its sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, it reaches the Internet; `closed`, it reaches none and only the agent's integrations reach the outside. `null` for a run with no such code (its agent does not declare `@appstrate/sandbox`) and for a run launched before the mode was recorded.",
       },
       runner_name: {
         type: ["string", "null"],

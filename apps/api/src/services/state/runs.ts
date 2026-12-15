@@ -46,8 +46,8 @@ import {
   type PricingStatus,
   type InferenceRoute,
   type RunSize,
-  type SandboxEgressMode,
 } from "@appstrate/db/schema";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import {
   activeRunStatusValues,
   terminalRunStatusValues,
@@ -715,8 +715,8 @@ interface CreateRunParams {
   modelConnectionLabel?: string | null;
   /** The size the run's plan was sized to at launch (`runs.run_size`); NULL = not recorded. */
   runSize?: RunSize | null;
-  /** The network ceiling the run's sandbox starts under (`runs.sandbox_egress`); NULL = no sandbox. */
-  sandboxEgress?: SandboxEgressMode | null;
+  /** The network ceiling the run's sandbox code starts under (`runs.sandbox_egress`). */
+  sandboxEgress?: SandboxEgress | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
   /** What launched the run in-process: `runs.origin_*`. */

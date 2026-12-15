@@ -317,6 +317,8 @@ services:
       # SANDBOX_ADAPTER: passed through with NO fallback. Unset or empty means
       # no sandbox backend, never a backend the operator did not name.
       - SANDBOX_ADAPTER=${SANDBOX_ADAPTER}
+      # Sandbox network ceiling (`open` | `closed`); the schema owns the default.
+      - SANDBOX_EGRESS
       - DOCKER_SOCKET=/var/run/docker.sock
       # PLATFORM_API_URL intentionally omitted: left unset, the platform
       # auto-detects its Docker network and builds the sidecar-facing URL

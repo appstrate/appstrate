@@ -108,6 +108,7 @@
     "./url": "./src/url.ts",
     "./run-and-wait-client": "./src/run-and-wait-client.ts",
     "./run-status": "./src/run-status.ts",
+    "./sandbox-egress": "./src/sandbox-egress.ts",
     "./log-line": "./src/log-line.ts",
     "./connect-handshake": "./src/connect-handshake.ts",
     "./mcp-presentation": "./src/mcp-presentation.ts",

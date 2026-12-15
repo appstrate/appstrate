@@ -70,10 +70,6 @@ export type RunSize = (typeof RUN_SIZES)[number];
 export const TOOL_ADMISSIONS = ["review", "auto"] as const;
 export type ToolAdmission = (typeof TOOL_ADMISSIONS)[number];
 
-/** The network ceilings a run's sandbox starts under (`SANDBOX_EGRESS`), held by `runs_sandbox_egress_valid`. */
-export const SANDBOX_EGRESS_MODES = ["open", "integrations"] as const;
-export type SandboxEgressMode = (typeof SANDBOX_EGRESS_MODES)[number];
-
 export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 

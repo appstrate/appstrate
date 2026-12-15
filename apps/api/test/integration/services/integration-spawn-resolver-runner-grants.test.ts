@@ -3,8 +3,8 @@
 /**
  * What the spawn resolver hands the sandbox of a local integration: an organization's never gets
  * the run's size nor a network, whatever its stored manifest asks (`_meta["dev.appstrate/runner"]`).
- * Those go to a system package only (`runnerGrants`), whose requested proxy network becomes the
- * closed one under `SANDBOX_EGRESS=integrations`. This suite reads the resolver's output, the spec
+ * Those go to a system package only (`runnerGrants`), whose requested network becomes a deny-all
+ * egress policy under `SANDBOX_EGRESS=closed`. This suite reads the resolver's output, the spec
  * the sandbox is started with.
  */
 
@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { integrationConnections } from "@appstrate/db/schema";
 import { encryptCredentialEnvelope } from "@appstrate/connect";
 import { declaresSizedRunner, requestsProxyNetwork } from "@appstrate/core/integration";
+import { SANDBOX_EGRESS_MODES, type SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { resolveIntegrationSpawns } from "../../helpers/spawn-resolver.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import { bindAllConnections } from "../../helpers/bound-connections.ts";
@@ -82,29 +83,32 @@ describe("resolveIntegrationSpawns — an organization's local runner", () => {
       expiresAt: null,
     });
 
-    const { specs, dropped } = await resolveIntegrationSpawns({
-      spaceId: ctx.defaultSpaceId,
-      actor: { type: "user", id: ctx.user.id },
-      agentManifest: {
-        schema_version: "0.2",
-        type: "agent",
-        name: AGENT,
-        version: "1.0.0",
-        display_name: "Agent",
-        dependencies: { integrations: { [INTEG]: "^1.0.0" } },
-        integrations_configuration: { [INTEG]: { tools: ["search"] } },
-      },
-      resolvedConnections: await bindAllConnections(INTEG),
-    });
-
     // The manifest does ask for both; the spec the sandbox gets carries neither.
     expect(declaresSizedRunner(manifest)).toBe(true);
     expect(requestsProxyNetwork(manifest)).toBe(true);
-    expect(dropped).toEqual([]);
-    expect(specs).toHaveLength(1);
-    expect(specs[0]!.sourceKind).toBe("local");
-    expect(specs[0]).not.toHaveProperty("network");
-    expect(specs[0]).not.toHaveProperty("sized");
+    for (const sandboxEgress of SANDBOX_EGRESS_MODES) {
+      const result = await resolveIntegrationSpawns({
+        spaceId: ctx.defaultSpaceId,
+        actor: { type: "user", id: ctx.user.id },
+        agentManifest: {
+          schema_version: "0.2",
+          type: "agent",
+          name: AGENT,
+          version: "1.0.0",
+          display_name: "Agent",
+          dependencies: { integrations: { [INTEG]: "^1.0.0" } },
+          integrations_configuration: { [INTEG]: { tools: ["search"] } },
+        },
+        resolvedConnections: await bindAllConnections(INTEG),
+        sandboxEgress,
+      });
+      expect(result.dropped).toEqual([]);
+      expect(result.specs).toHaveLength(1);
+      expect(result.specs[0]!.sourceKind).toBe("local");
+      expect(result.specs[0]).not.toHaveProperty("network");
+      expect(result.specs[0]).not.toHaveProperty("sized");
+      expect(result).not.toHaveProperty("sandboxEgress");
+    }
   });
 });
 
@@ -121,7 +125,7 @@ describe("resolveIntegrationSpawns — the system sandbox's runner", () => {
 
   afterEach(() => restoreSystem());
 
-  const resolveUnder = (sandboxEgress: "open" | "integrations") =>
+  const resolveUnder = (sandboxEgress: SandboxEgress) =>
     resolveIntegrationSpawns({
       spaceId: ctx.defaultSpaceId,
       actor: { type: "user", id: ctx.user.id },
@@ -140,14 +144,23 @@ describe("resolveIntegrationSpawns — the system sandbox's runner", () => {
     });
 
   it("gets the proxy network it asks for under open egress", async () => {
-    const { specs, dropped } = await resolveUnder("open");
-    expect(dropped).toEqual([]);
-    expect(specs.map((spec) => [spec.network, spec.sized])).toEqual([["proxy", true]]);
+    const result = await resolveUnder("open");
+    expect(result.dropped).toEqual([]);
+    expect(result.specs).toHaveLength(1);
+    expect(result.specs[0]).toMatchObject({ network: "proxy", sized: true });
+    expect(result.specs[0]).not.toHaveProperty("egress");
+    expect(result.sandboxEgress).toBe("open");
   });
 
-  it("gets the closed network instead under integrations-only egress, keeping its size", async () => {
-    const { specs, dropped } = await resolveUnder("integrations");
-    expect(dropped).toEqual([]);
-    expect(specs.map((spec) => [spec.network, spec.sized])).toEqual([["closed", true]]);
+  it("gets a deny-all egress policy instead under closed egress, keeping its size", async () => {
+    const result = await resolveUnder("closed");
+    expect(result.dropped).toEqual([]);
+    expect(result.specs).toHaveLength(1);
+    expect(result.specs[0]).toMatchObject({
+      sized: true,
+      egress: { authorizedUris: [], declaredUris: [], allowAllUris: false },
+    });
+    expect(result.specs[0]).not.toHaveProperty("network");
+    expect(result.sandboxEgress).toBe("closed");
   });
 });

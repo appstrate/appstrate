@@ -31,8 +31,8 @@ import {
   inferenceRouteEnum,
   scheduleDisabledReasonEnum,
   RUN_SIZES,
-  SANDBOX_EGRESS_MODES,
 } from "./enums.ts";
+import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
 import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
 import { apiKeys, organizations, modelProviderCredentials } from "./organizations.ts";
@@ -340,10 +340,7 @@ export const runs = pgTable(
      * created before the column existed).
      */
     runSize: text("run_size", { enum: RUN_SIZES }),
-    /**
-     * The network ceiling the run's sandbox started under (`SANDBOX_EGRESS` at launch). NULL = the
-     * run had no sandbox, or was created before the column existed.
-     */
+    /** `SANDBOX_EGRESS` at launch; NULL = no sandbox runner requested a network, or not recorded. */
     sandboxEgress: text("sandbox_egress", { enum: SANDBOX_EGRESS_MODES }),
     /**
      * The member whose own credential pays this run's inference: set iff

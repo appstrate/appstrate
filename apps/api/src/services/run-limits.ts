@@ -257,8 +257,7 @@ export interface RunSizeSettings {
  * process and its other runners unsized, which no size applies to.
  */
 export function runIsSized(manifests: Iterable<readonly [string, unknown]>): boolean {
-  const egress = getEnv().SANDBOX_EGRESS;
-  for (const [id, manifest] of manifests) if (runnerGrants(id, manifest, egress).sized) return true;
+  for (const [id, manifest] of manifests) if (runnerGrants(id, manifest).sized) return true;
   return false;
 }
 
