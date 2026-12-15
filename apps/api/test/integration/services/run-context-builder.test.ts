@@ -8,6 +8,9 @@
  */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { eq } from "drizzle-orm";
+import { packages } from "@appstrate/db/schema";
+import { _resetCacheForTesting } from "@appstrate/env";
 import { warningSteps } from "../../helpers/transcript.ts";
 import { recordRunStep } from "../../../src/services/state/transcript.ts";
 import {
@@ -39,6 +42,7 @@ import {
 import { signRunToken, parseSignedToken } from "../../../src/lib/run-token.ts";
 import { updateSpacePackage } from "../../../src/services/space-packages.ts";
 import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 
 // ─── ModelNotConfiguredError ────────────────────────────────
 
@@ -227,6 +231,9 @@ describe("buildRunContext generation settings", () => {
     override: ModelGenerationSettings,
     scheduleId?: string,
     stored: ModelGenerationSettings = {},
+    resolvedIntegrationVersions: Parameters<
+      typeof buildRunContext
+    >[0]["resolvedIntegrationVersions"] = {},
   ) {
     return buildRunContext({
       runId: `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
@@ -239,10 +246,53 @@ describe("buildRunContext generation settings", () => {
       modelIds: [modelId],
       generationConfig: stored,
       generationConfigOverride: override,
-      resolvedIntegrationVersions: {},
+      resolvedIntegrationVersions,
       ...(scheduleId ? { scheduleId } : {}),
     });
   }
+
+  it("records the sandbox's network ceiling for a run with a sandbox only", async () => {
+    const modelId = await flashModel(false);
+    expect((await build(modelId, {})).plan.sandboxEgress).toBeUndefined();
+
+    const SANDBOX_ID = "@appstrate/sandbox";
+    const restoreSystem = await installRuntimeBoundSystemPackages();
+    const previous = process.env.SANDBOX_EGRESS;
+    process.env.SANDBOX_EGRESS = "integrations";
+    _resetCacheForTesting();
+    try {
+      const [row] = await db
+        .select({ manifest: packages.draftManifest })
+        .from(packages)
+        .where(eq(packages.id, agentId));
+      await db
+        .update(packages)
+        .set({
+          draftManifest: {
+            ...(row!.manifest as Record<string, unknown>),
+            dependencies: { integrations: { [SANDBOX_ID]: "^1.0.0" } },
+            integrations_configuration: { [SANDBOX_ID]: { required: true, tools: ["bash"] } },
+          },
+        })
+        .where(eq(packages.id, agentId));
+      const built = await build(
+        modelId,
+        {},
+        undefined,
+        {},
+        {
+          [SANDBOX_ID]: { version: null, source: "system" },
+        },
+      );
+      expect(built.plan.sandboxEgress).toBe("integrations");
+      expect(built.plan.integrations?.map((spec) => spec.network)).toEqual(["closed"]);
+    } finally {
+      if (previous === undefined) delete process.env.SANDBOX_EGRESS;
+      else process.env.SANDBOX_EGRESS = previous;
+      _resetCacheForTesting();
+      restoreSystem();
+    }
+  });
 
   it("sends an aliased run the backing's nearest level, and records the requested one", async () => {
     const built = await build(await flashModel(true), { reasoning_level: "medium" });

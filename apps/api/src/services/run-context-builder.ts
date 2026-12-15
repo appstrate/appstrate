@@ -39,6 +39,7 @@ import type {
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
 import { sandboxBackendResources } from "./orchestrator/sandbox-backends.ts";
+import { getEnv } from "@appstrate/env";
 import {
   reconcileModelGenerationSettings,
   resolveModelGenerationSettings,
@@ -192,6 +193,7 @@ export async function buildRunContext(params: {
   // `warning` step (`warn`, `info` for an unbound one) once the run row exists. The resolver reads the version
   // from `dependencies.integrations[id]` (§4.1) and the tool/scope selection
   // from `integrations_configuration[id]` (§4.4).
+  const sandboxEgress = getEnv().SANDBOX_EGRESS;
   const integrationSpawnsPromise = resolveIntegrationSpawns({
     orgId,
     spaceId,
@@ -206,6 +208,7 @@ export async function buildRunContext(params: {
         }
       : {}),
     integrationVersions: params.resolvedIntegrationVersions,
+    sandboxEgress,
     ...(params.manifestCache ? { manifestCache: params.manifestCache } : {}),
   });
   // Guard against an unhandled rejection when a step below throws before
@@ -372,6 +375,7 @@ export async function buildRunContext(params: {
     ...(params.servedWithoutConnection?.length
       ? { servedWithoutConnection: params.servedWithoutConnection }
       : {}),
+    ...(integrationSpawns.some((spec) => spec.sourceKind === "local") ? { sandboxEgress } : {}),
   };
 
   return {

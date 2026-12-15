@@ -142,6 +142,8 @@ interface PromptContext {
   spawnedIntegrations?: string[];
   /** The local integration giving the run its workspace, and how its runner runs. */
   sandbox?: { serverType: string; sized: boolean };
+  /** The network ceiling the plan records for the run's sandbox. */
+  sandboxEgress?: "open" | "integrations";
 }
 
 const SANDBOX = "@appstrate/sandbox";
@@ -202,6 +204,7 @@ function splitLegacy(ctx: PromptContext): {
     resources: ctx.resources ?? defaultTestAgentResources(),
     files: ctx.files,
     ...(ctx.droppedIntegrations ? { droppedIntegrations: ctx.droppedIntegrations } : {}),
+    ...(ctx.sandboxEgress ? { sandboxEgress: ctx.sandboxEgress } : {}),
     ...(ctx.spawnedIntegrations || sandboxSpec
       ? {
           integrations: [
@@ -449,6 +452,28 @@ describe("buildEnrichedPrompt — the sandbox's compute allocation", () => {
       promptWithEnv(adapter, undefined, { sandbox: PI_SANDBOX, resources: resources(3072, 5) }),
     );
     expect(prompt).not.toContain("**Compute**");
+  });
+});
+
+describe("buildEnrichedPrompt — the sandbox's network", () => {
+  it("offers direct HTTP and package installs under open egress", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: PI_SANDBOX,
+      sandboxEgress: "open",
+    });
+    expect(prompt).toContain("Outbound HTTP/HTTPS is available");
+    expect(prompt).toContain("run `pip install` before the first import");
+  });
+
+  it("states no Internet and no package installs when the sandbox reaches only integrations", () => {
+    const prompt = promptWithEnv("docker", undefined, {
+      sandbox: PI_SANDBOX,
+      sandboxEgress: "integrations",
+    });
+    expect(prompt).toContain("This machine has no Internet access");
+    expect(prompt).toContain("no other package can be installed");
+    expect(prompt).not.toContain("Outbound HTTP/HTTPS is available");
+    expect(prompt).not.toContain("`pip install` before");
   });
 });
 

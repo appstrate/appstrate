@@ -339,17 +339,34 @@ describe("runIsSized", () => {
   });
 
   it("grants a system package's runner both the run size and the proxy network it asks for", () => {
-    expect(runnerGrants(SYSTEM_ID, runner({ sized: true, network: "proxy" }))).toEqual({
+    expect(runnerGrants(SYSTEM_ID, runner({ sized: true, network: "proxy" }), "open")).toEqual({
       sized: true,
-      proxyNetwork: true,
+      network: "proxy",
     });
   });
 
+  it("grants a system package's runner the closed network under integrations-only egress", () => {
+    expect(
+      runnerGrants(SYSTEM_ID, runner({ sized: true, network: "proxy" }), "integrations"),
+    ).toEqual({ sized: true, network: "closed" });
+  });
+
+  it("grants no network to a system runner that asks for none, whatever the egress", () => {
+    for (const egress of ["open", "integrations"] as const) {
+      expect(runnerGrants(SYSTEM_ID, runner({ sized: true }), egress)).toEqual({
+        sized: true,
+        network: undefined,
+      });
+    }
+  });
+
   it("grants an organization package's runner neither, whatever its stored manifest asks", () => {
-    expect(runnerGrants("@acme/box", runner({ sized: true, network: "proxy" }))).toEqual({
-      sized: false,
-      proxyNetwork: false,
-    });
+    for (const egress of ["open", "integrations"] as const) {
+      expect(runnerGrants("@acme/box", runner({ sized: true, network: "proxy" }), egress)).toEqual({
+        sized: false,
+        network: undefined,
+      });
+    }
   });
 
   it("is not sized by an organization package whose stored manifest declares a sized runner", () => {
