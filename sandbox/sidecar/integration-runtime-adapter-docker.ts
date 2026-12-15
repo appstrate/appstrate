@@ -32,7 +32,6 @@ import type { IntegrationSpawnSpec } from "./integrations-boot.ts";
 import {
   startTransparentEgressPlane,
   type TransparentEgressPlane,
-  type TransparentEgressPlaneOptions,
 } from "./integration-transparent-listener.ts";
 import {
   createRunnerPeers,
@@ -765,12 +764,7 @@ async function engineCpuCount(): Promise<number> {
   return count;
 }
 
-export function createDockerIntegrationRuntimeAdapter({
-  transparentPlane = {},
-}: {
-  /** Transparent plane ports and splicer stubs; tests cannot bind 53/443/80. */
-  transparentPlane?: Pick<TransparentEgressPlaneOptions, "ports" | "splicer">;
-} = {}): IntegrationRuntimeAdapter {
+function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
   const containerIds: string[] = [];
   /** Per-spawn host temp directories holding decoded fileMounts bytes. */
   const hostTempDirsByContainer: Map<string, string[]> = new Map();
@@ -809,7 +803,6 @@ export function createDockerIntegrationRuntimeAdapter({
       transparentEgress = await startTransparentEgressPlane({
         ipv4: () => sidecarIpOn(network),
         policyForPeer: policyForRunnerPeer(peers.runnerOf, transparentPolicies),
-        ...transparentPlane,
       });
       logger.info("docker integration adapter ready", { runId, runNetwork });
       return {
@@ -918,8 +911,6 @@ export function createDockerIntegrationRuntimeAdapter({
       // DNS — only external lookups are forwarded. MITM-delivery runners are
       // deliberately excluded: splicing their traffic would silently bypass
       // credential injection; their contract stays proxy-env + CA trust.
-      // A forward-proxy runner (`network`) is plain-CONNECT too: the splicers
-      // refuse it (its policy allows nothing), and its proxy resolves names.
       const dnsFlags: string[] =
         egress && egress.caCertHostPath === null && transparentEgress
           ? ["--dns", transparentEgress.ipv4]

@@ -735,13 +735,9 @@ export interface IntegrationSpawnSpec {
    * sidecar (private ranges, link-local and metadata addresses refused, the platform API not
    * exempt), chained to `SidecarLaunchSpec.proxyUrl` when set. From the manifest's
    * `_meta["dev.appstrate/runner"].network` (`requestsProxyNetwork`), which only a system package
-   * may carry. `"closed"`: such a runner on an instance whose policy withholds Internet access
-   * (`SANDBOX_EGRESS=integrations`); its forward proxy refuses every destination with an explicit
-   * policy refusal (403, `X-Appstrate-Refusal: egress_policy`), and an external name resolves only
-   * to the sidecar's own address (its non-recursive responder) or not at all. Absent: the runner's
-   * egress is whatever `egress` / `httpDeliveryAuths` give it.
+   * may carry. Absent: the runner's egress is whatever `egress` / `httpDeliveryAuths` give it.
    */
-  network?: "proxy" | "closed";
+  network?: "proxy";
   /**
    * The runner is the run's machine (`declaresSizedRunner`): it gets
    * `SidecarLaunchSpec.runnerResources`, and when it also mounts the workspace, the workspace is
@@ -850,7 +846,7 @@ export const integrationSpawnSpecSchema = z.object({
     })
     .optional(),
   workspaceMount: z.object({ mount: z.string(), access: z.enum(["ro", "rw"]) }).optional(),
-  network: z.enum(["proxy", "closed"]).optional(),
+  network: z.literal("proxy").optional(),
   sized: z.literal(true).optional(),
 }) satisfies z.ZodType<IntegrationSpawnSpec>;
 

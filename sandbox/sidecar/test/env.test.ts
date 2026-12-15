@@ -207,18 +207,6 @@ describe("integration launch declarations", () => {
     }
   });
 
-  it("accepts the open and the closed runner network, and nothing else", () => {
-    const local = {
-      ...spec,
-      sourceKind: "local" as const,
-      manifest: { ...spec.manifest, server: { type: "node" } },
-    };
-    for (const network of ["proxy", "closed"] as const) {
-      expect(parse([{ ...local, network }])).toEqual([{ ...local, network }]);
-    }
-    expect(() => parse([{ ...local, network: "open" }])).toThrow();
-  });
-
   it("fails a mixed list even for a malformed nested field and reports no input values", () => {
     try {
       parse([spec, { ...spec, connection: { id: 1, label: "private label", accountId: null } }]);

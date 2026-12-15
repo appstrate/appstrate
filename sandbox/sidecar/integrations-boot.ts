@@ -664,20 +664,20 @@ async function startLocalIntegration(params: {
       localUrl: listener.proxyUrl(),
       runnerProxyUrl: egressCtx.proxyUrl,
     });
-  } else if (spec.network) {
+  } else if (spec.network === "proxy") {
     // A runner the platform lets out (`network: "proxy"`, system packages only) gets a forward
     // proxy of its own: any public destination, chained to the run's upstream proxy when there is
     // one, every internal address refused (private and link-local ranges, metadata, this
     // sidecar's listeners, the platform API too), names resolved and pinned against rebinding.
-    // `"closed"` (the instance withholds Internet access) keeps the listener so proxy-aware
-    // clients get a policy refusal for every destination, not a connection error. Either way it
-    // admits this runner and nobody else, and its port is never published. Its transparent-plane
-    // policy (`policy`, from an absent `spec.egress`) allows nothing.
-    const closed = spec.network === "closed";
+    // It admits this runner and nobody else, and its port is never published.
     const forward = createForwardProxy({
-      integrationId: spec.integrationId,
-      closed,
-      ...(params.upstreamProxyUrl && !closed ? { proxyUrl: params.upstreamProxyUrl } : {}),
+      ...(params.upstreamProxyUrl ? { proxyUrl: params.upstreamProxyUrl } : {}),
+      // Destinations logged too: the inventory of what the sandbox reaches.
+      onEvent: (event) =>
+        (event.reason ? logger.warn : logger.info).call(logger, "forward proxy event", {
+          integrationId: spec.integrationId,
+          ...event,
+        }),
       listenPort: 0,
       listenHost: adapterCtx.listenerBindHost,
       ...(bundleFetchOpts.resolveHostFn ? { resolveHostFn: bundleFetchOpts.resolveHostFn } : {}),
@@ -694,7 +694,6 @@ async function startLocalIntegration(params: {
     egressCtx = { proxyUrl: adapterCtx.proxyUrlFor(port), caCertHostPath: null, policy };
     logger.info(`${logLabel} forward proxy ready`, {
       integrationId: spec.integrationId,
-      network: spec.network,
       runnerProxyUrl: egressCtx.proxyUrl,
     });
   }

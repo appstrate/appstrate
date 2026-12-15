@@ -73,9 +73,11 @@ export async function startSandboxContainers(options: {
   workspaceBytes?: number;
   /** Integrations booted after the sandbox (served the same archive); the sandbox stays first. */
   extraSpecs?: IntegrationSpawnSpec[];
-  /** The sandbox's network grant; absent = `"proxy"`. */
-  network?: "proxy" | "closed";
-  /** Extra sidecar environment (e.g. `PROXY_URL`). */
+  /** What the platform grants the sandbox's network; absent = `{ network: "proxy" }`. */
+  egressGrant?: Pick<IntegrationSpawnSpec, "network" | "egress">;
+  /** The sidecar's egress network subnet (`docker network create --subnet`); absent = the engine's pick. */
+  egressSubnet?: string;
+  /** Extra sidecar environment. */
   sidecarEnv?: Record<string, string>;
 }): Promise<SandboxContainers> {
   const archive = await Bun.file(ARCHIVE).bytes();
@@ -126,7 +128,7 @@ export async function startSandboxContainers(options: {
     spawnEnv: {},
     toolAllowlist: SANDBOX_TOOLS,
     workspaceMount: { mount: "/workspace", access: "rw" },
-    network: options.network ?? "proxy",
+    ...(options.egressGrant ?? { network: "proxy" }),
     sized: true,
   };
   const env: Record<string, string> = {
@@ -149,7 +151,14 @@ export async function startSandboxContainers(options: {
 
   try {
     ok(["network", "create", "--internal", "--label", label, names.runNetwork]);
-    ok(["network", "create", "--label", label, names.egressNetwork]);
+    ok([
+      "network",
+      "create",
+      "--label",
+      label,
+      ...(options.egressSubnet ? ["--subnet", options.egressSubnet] : []),
+      names.egressNetwork,
+    ]);
     ok([
       "volume",
       "create",
