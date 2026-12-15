@@ -598,7 +598,7 @@ describe("/api/integrations/:packageId admin surface", () => {
         code: "connection_pinned",
         layer: "admin_pin",
         level: "space",
-        space_id: ctx.defaultSpaceId,
+        spaceId: ctx.defaultSpaceId,
         agent_package_id: AGENT,
       });
       expect(refused.detail).toContain(`an admin pin of space '${ctx.defaultSpaceId}'`);

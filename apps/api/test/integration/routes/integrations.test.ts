@@ -2265,7 +2265,7 @@ describe("PATCH/PUT/DELETE /api/integrations/:packageId/connections/:connectionI
       code: "connection_pinned",
       layer: "admin_pin",
       level: "space",
-      space_id: ctx.defaultSpaceId,
+      spaceId: ctx.defaultSpaceId,
       agent_package_id: "@myorg/agent",
     });
     expect((await share("DELETE", authHeaders(ctx), id, spaceB)).status).toBe(204);
