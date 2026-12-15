@@ -20,7 +20,7 @@ import {
 } from "../middleware/require-permission.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { packagePermission } from "@appstrate/core/permissions";
-import { packageAccessSpaces, resolvePackageHome } from "../lib/package-access.ts";
+import { assertPackageContentRead, packageAccessSpaces } from "../lib/package-access.ts";
 import { getPackage } from "../services/package-catalog.ts";
 import { storedInputValues } from "../services/input-resolution.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
@@ -138,41 +138,36 @@ async function wire(
 }
 
 /**
- * The package, when it has settings and the caller holds the type's read in a space where it is
- * readable by `GET …/home`'s rule (`resolvePackageHome`): an agent's `agents:run` opens its
- * launch form, not its settings, and configuring the type adds nothing to that sight. A package
- * homed in another member's personal space is seen where it is placed, never in its home (RBAC
- * spec §3.6). 404 otherwise: a skill has no settings, and an unreadable package is not confirmed
- * to exist. `visibleSpaces`: the spaces where the caller holds that read, the only ones an answer
- * may name, each with whether the caller configures the type there (`canReset`). `teamSpacesOnly`
- * judges both from the caller's team spaces alone.
+ * The package, when it has settings and the caller reads its content ({@link assertPackageContentRead}):
+ * an agent's `agents:run` opens its launch form, not its settings. 404 otherwise: a skill has no
+ * settings, and an unreadable package is not confirmed to exist. `visibleSpaces`: the spaces where
+ * the caller holds the type's read, the only ones an answer may name, each with whether the caller
+ * configures the type there (`canReset`). `teamSpacesOnly` judges both from the caller's team
+ * spaces alone.
  */
 export async function loadConfigurable(
   c: Context<AppEnv>,
   packageId: string,
   { teamSpacesOnly = false } = {},
 ) {
-  const [home, accessible] = await Promise.all([
-    resolvePackageHome(c, packageId),
+  const [pkg, accessible] = await Promise.all([
+    assertPackageContentRead(c, packageId, { teamSpacesOnly }),
     packageAccessSpaces(c),
   ]);
-  if (home?.type === "agent" || home?.type === "integration") {
-    const { type } = home;
-    const read = packagePermission(type, "read");
-    const visibleSpaces = accessible
-      .filter(
-        (space) => space.permissions.has(read) && (!teamSpacesOnly || space.ownerUserId === null),
-      )
-      .map(({ id, name, permissions }) => ({
-        id,
-        name,
-        canReset: permissions.has(SPACE_CONFIGURE[type]),
-      }));
-    if (visibleSpaces.some((space) => home.read_space_ids.includes(space.id))) {
-      return { id: packageId, type, visibleSpaces };
-    }
-  }
-  throw notFound(`Package '${packageId}' not found`);
+  const { type } = pkg;
+  if (type !== "agent" && type !== "integration")
+    throw notFound(`Package '${packageId}' not found`);
+  const read = packagePermission(type, "read");
+  const visibleSpaces = accessible
+    .filter(
+      (space) => space.permissions.has(read) && (!teamSpacesOnly || space.ownerUserId === null),
+    )
+    .map(({ id, name, permissions }) => ({
+      id,
+      name,
+      canReset: permissions.has(SPACE_CONFIGURE[type]),
+    }));
+  return { id: packageId, type, visibleSpaces };
 }
 
 /**

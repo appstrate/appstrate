@@ -2,20 +2,15 @@
 
 // Which package, and which definition of it, a file-explorer read serves —
 // one answer for the files routes, the detail page and MCP `skill://` reads.
-// Authorization (`<type>:read`) stays with each caller.
+// Authorization (the content read) stays with each caller.
 
 import type { Context } from "hono";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages } from "@appstrate/db/schema";
 import type { AppEnv } from "../types/index.ts";
-import type { SpaceScope } from "../lib/scope.ts";
 import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts";
-import {
-  assertDraftSelectorAllowed,
-  defaultDefinitionSelector,
-  isPackageReadableInSpace,
-} from "../lib/package-access.ts";
+import { assertDraftSelectorAllowed, defaultDefinitionSelector } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import type { PackageFileSource } from "./package-files.ts";
 
@@ -25,12 +20,11 @@ import type { PackageFileSource } from "./package-files.ts";
  */
 export type FileExplorerPackage = PackageFileSource & { source: string };
 
-/** Visibility only: `null` when not reachable from this space or not in the org. */
+/** The row of an org-or-system package, `null` when absent; the caller has decided access. */
 export async function findFileExplorerPackage(
-  scope: SpaceScope,
+  orgId: string,
   packageId: string,
 ): Promise<FileExplorerPackage | null> {
-  if (!(await isPackageReadableInSpace(scope.spaceId, packageId))) return null;
   const [pkg] = await db
     .select({
       id: packages.id,
@@ -41,7 +35,7 @@ export async function findFileExplorerPackage(
       draftContent: packages.draftContent,
     })
     .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId), notEphemeralFilter()))
+    .where(and(eq(packages.id, packageId), orgOrSystemFilter(orgId), notEphemeralFilter()))
     .limit(1);
   return pkg ?? null;
 }

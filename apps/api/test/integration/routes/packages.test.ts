@@ -2638,7 +2638,7 @@ describe("Packages API", () => {
 
       expect(res.status).toBe(404);
       const body = (await res.json()) as { detail: string };
-      // The answer of an id the caller may not read (`assertCatalogPackageRead`), word for word.
+      // The answer of an id the caller may not read (`assertPackageContentRead`), word for word.
       expect(body.detail).toBe("Package '@pkgorg/no-such-agent' not found");
     });
 

@@ -98,7 +98,7 @@ import {
 } from "../services/audit.ts";
 import { reachAccessFromBody, reachAccessWire } from "../services/space-reach.ts";
 import {
-  assertCatalogPackageRead,
+  assertPackageContentRead,
   assertDraftSelectorAllowed,
   assertPackageCopyAllowed,
   assertPackageDependenciesAccessible,
@@ -1122,7 +1122,7 @@ function makeDeleteHandler(rcfg: PackageRouteConfig) {
 
 /** The gate of the version doors: the read first, so a hidden id answers as an absent one. */
 async function assertVersionsReadable(c: Context<AppEnv>, rcfg: PackageRouteConfig, id: string) {
-  await assertCatalogPackageRead(c, id);
+  await assertPackageContentRead(c, id);
   await loadOrgItemOr404(rcfg, c.get("orgId"), id);
 }
 
@@ -1455,10 +1455,10 @@ function parseFileQuery<T extends z.ZodType>(c: Context<AppEnv>, schema: T): z.i
  * `/{version}/download`.
  */
 async function loadFileExplorerPackage(c: Context<AppEnv>): Promise<FileExplorerPackage> {
-  const pkg = await findFileExplorerPackage(
-    { orgId: c.get("orgId"), spaceId: c.get("spaceId") },
-    getItemId(c),
-  );
+  const id = getItemId(c);
+  const pkg = (await isPackageReadableInSpace(c.get("spaceId"), id))
+    ? await findFileExplorerPackage(c.get("orgId"), id)
+    : null;
   if (!pkg) {
     throw notFound("Package not found");
   }

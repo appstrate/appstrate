@@ -285,32 +285,57 @@ export async function agentExecutionBlock(
   return null;
 }
 
+/**
+ * Where the caller reaches a package: the spaces of their reach where it is placed and they
+ * hold its sight (`sightSpaceIds`) or its `<type>:read` (`readSpaceIds`), with its row.
+ */
+export type PackageReach = PackageAccessRow & { sightSpaceIds: string[]; readSpaceIds: string[] };
+
 /** Catalog reachability: the caller may know this id exists, never guess a private one. */
-export async function assertCatalogPackageAccess(c: Context<AppEnv>, packageId: string) {
+export async function assertCatalogPackageAccess(
+  c: Context<AppEnv>,
+  packageId: string,
+): Promise<PackageReach> {
   return assertPackageReachable(c, packageId, packageAccessSpaces, "sight");
 }
 
 /**
- * {@link assertCatalogPackageAccess} for a door handing over content (versions, a fork):
- * `<type>:read` where the package is placed, which the request's space need not be.
+ * THE content read: the caller holds `<type>:read` in a space where the package is placed, over
+ * their reach ({@link packageAccessSpaces}). The request's space plays no part. 404 otherwise.
  *
- * `source` names ANOTHER organization, and carries the caller's role in it: a
- * fork may cross organizations, and the reachability it asks about is
- * reachability THERE. The role travels with the id rather than being defaulted,
- * for the reason {@link packageAccessSpaces} gives — resolving a foreign org
- * under `c.get("orgRole")` hands the caller their current standing over
- * somebody else's spaces, silently and open.
+ * `source` names ANOTHER organization with the caller's role in it (a fork may cross
+ * organizations), never defaulted, for the reason {@link packageAccessSpaces} gives.
+ * `teamSpacesOnly` judges from the caller's team spaces alone.
  */
-export async function assertCatalogPackageRead(
+export async function assertPackageContentRead(
   c: Context<AppEnv>,
   packageId: string,
-  source?: ForeignOrgStanding,
-) {
-  return assertPackageReachable(c, packageId, packageAccessSpaces, "read", source);
+  options: { source?: ForeignOrgStanding; teamSpacesOnly?: boolean } = {},
+): Promise<PackageReach> {
+  return assertPackageReachable(c, packageId, packageAccessSpaces, "read", options);
+}
+
+/**
+ * {@link assertPackageContentRead} for a listing that already holds the package's type and some
+ * of its placements (`spaceIds`): answered in memory when one of them grants the read, so a list
+ * costs no query per entry; by the full read otherwise.
+ */
+export async function assertListedPackageContentRead(
+  c: Context<AppEnv>,
+  listed: { id: string; type: PackageType; source: string; spaceIds: readonly string[] },
+): Promise<void> {
+  const readable = spaceIdsWithReach(listed.type, await packageAccessSpaces(c), "read");
+  const grants = isSystemPackageRow(listed)
+    ? readable.length > 0
+    : placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));
+  if (!grants) await assertPackageContentRead(c, listed.id);
 }
 
 /** {@link assertCatalogPackageAccess} over {@link placementAccessSpaces}: the activation door, which may place. */
-export async function assertPackageReachableForPlacement(c: Context<AppEnv>, packageId: string) {
+export async function assertPackageReachableForPlacement(
+  c: Context<AppEnv>,
+  packageId: string,
+): Promise<PackageReach> {
   return assertPackageReachable(c, packageId, placementAccessSpaces, "sight");
 }
 
@@ -320,16 +345,49 @@ async function assertPackageReachable(
   packageId: string,
   reach: (c: Context<AppEnv>, source?: ForeignOrgStanding) => Promise<PackageAccessSpace[]>,
   level: PackageReachLevel,
-  source?: ForeignOrgStanding,
-) {
+  {
+    source,
+    teamSpacesOnly = false,
+  }: { source?: ForeignOrgStanding; teamSpacesOnly?: boolean } = {},
+): Promise<PackageReach> {
   const sourceOrgId = source?.orgId ?? c.get("orgId");
   const [pkg, accessible, placedIn] = await Promise.all([
     loadPackageRow(packageId, sourceOrgId),
     reach(c, source),
     placedSpaceIds(sourceOrgId, packageId),
   ]);
-  assertPackageIsReachable(packageId, pkg, placedIn, accessible, level);
-  return pkg;
+  const spaces = teamSpacesOnly
+    ? accessible.filter((space) => space.ownerUserId === null)
+    : accessible;
+  return { ...pkg, ...assertPackageIsReachable(packageId, pkg, placedIn, spaces, level) };
+}
+
+/**
+ * The placed spaces where the caller reaches the package at each level; 404 when none at `level`.
+ *
+ * PLACEMENT is the whole rule ({@link placementGrantsRead}), with no exception beside it. A
+ * package of the organization is always homed in one of its spaces
+ * (`packages_org_package_has_home`), so reaching it means reaching that space or one the package
+ * is placed in; an owner or admin gets there because they reach every team space, not through an
+ * authority of their own. That keeps a draft switched off in a member's PERSONAL space out of an
+ * admin's reach, the one thing §3.6 refuses. A system package is placed wherever the level is held.
+ */
+function assertPackageIsReachable(
+  packageId: string,
+  pkg: PackageAccessRow,
+  placedIn: readonly string[],
+  accessible: readonly PackageAccessSpace[],
+  level: PackageReachLevel,
+): Pick<PackageReach, "sightSpaceIds" | "readSpaceIds"> {
+  const placedAt = (at: PackageReachLevel) =>
+    spaceIdsWithReach(pkg.type, accessible, at).filter(
+      (id) => isSystemPackageRow(pkg) || placementGrantsRead(pkg, placedIn, new Set([id])),
+    );
+  const reached = { sightSpaceIds: placedAt("sight"), readSpaceIds: placedAt("read") };
+  if (!(level === "read" ? reached.readSpaceIds : reached.sightSpaceIds).length) {
+    throw notFound(`Package '${packageId}' not found`);
+  }
+  return reached;
 }
 
 type PackageAccessRow = Awaited<ReturnType<typeof loadPackageRow>>;
@@ -364,32 +422,6 @@ async function loadPackageRow(packageId: string, orgId: string) {
   const pkg = await findPackageRow(packageId, orgId);
   if (!pkg) throw notFound(`Package '${packageId}' not found`);
   return pkg;
-}
-
-/**
- * 404 unless the caller reaches this id at `level` ({@link placementGrantsRead}).
- *
- * PLACEMENT is the whole rule, with no exception beside it. A package of the
- * organization is always homed in one of its spaces
- * (`packages_org_package_has_home`), so reaching it means reaching that space
- * or one the package is placed in; an owner or admin gets there because they
- * reach every team space, not through an authority of their own. That is what
- * keeps a draft sitting switched off in a member's PERSONAL space out of an
- * admin's reach, which is the one thing §3.6 refuses.
- */
-function assertPackageIsReachable(
-  packageId: string,
-  pkg: PackageAccessRow,
-  placedIn: readonly string[],
-  accessible: Awaited<ReturnType<typeof packageAccessSpaces>>,
-  level: PackageReachLevel,
-): void {
-  const readable = new Set(spaceIdsWithReach(pkg.type, accessible, level));
-  if (
-    !(isSystemPackageRow(pkg) ? readable.size > 0 : placementGrantsRead(pkg, placedIn, readable))
-  ) {
-    throw notFound(`Package '${packageId}' not found`);
-  }
 }
 
 /**
@@ -1050,7 +1082,7 @@ export async function assertForkSourceAccess(c: Context<AppEnv>, packageId: stri
   if (!pkg.orgId || pkg.orgId === c.get("orgId")) {
     const orgId = c.get("orgId");
     const accessible = await packageAccessSpaces(c);
-    const source = await assertCatalogPackageRead(c, packageId);
+    const source = await assertPackageContentRead(c, packageId);
     await assertPackageCopyAllowed(c, source, { orgId, accessible });
     return source;
   }
@@ -1062,7 +1094,7 @@ export async function assertForkSourceAccess(c: Context<AppEnv>, packageId: stri
   if (!membership) throw notFound(`Package '${packageId}' not found`);
   const standing = { orgId: pkg.orgId, orgRole: membership.role };
   const accessible = await packageAccessSpaces(c, standing);
-  const source = await assertCatalogPackageRead(c, packageId, standing);
+  const source = await assertPackageContentRead(c, packageId, { source: standing });
   await assertPackageCopyAllowed(c, source, { orgId: pkg.orgId, accessible });
   return source;
 }

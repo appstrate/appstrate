@@ -39,7 +39,7 @@ import {
   upsertOrgIntegrationDefault,
 } from "../services/org-integration-defaults-service.ts";
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
-import { assertCatalogPackageRead } from "../lib/package-access.ts";
+import { assertPackageContentRead } from "../lib/package-access.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -200,7 +200,7 @@ export function createOrgIntegrationsRouter() {
   /** 404 an agent the caller does not read, as an unknown id, before any read or write. */
   const readableAgent = async (c: Context<AppEnv>) => {
     const agentPackageId = c.req.param("agentPackageId")!;
-    const agent = await assertCatalogPackageRead(c, agentPackageId);
+    const agent = await assertPackageContentRead(c, agentPackageId);
     if (agent.type !== "agent") throw notFound(`Package '${agentPackageId}' not found`);
     return agentPackageId;
   };

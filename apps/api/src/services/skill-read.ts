@@ -3,7 +3,6 @@
 // `skill://` reads: the file explorer's readers, with their own access rule.
 
 import type { Context } from "hono";
-import { packagePermission } from "@appstrate/core/permissions";
 import {
   CHAT_LOOPBACK_AUTH_METHOD,
   INJECTED_SKILLS_AUTH_EXTRA,
@@ -28,11 +27,15 @@ import {
   type PackageFileSnapshot,
 } from "./package-files.ts";
 import { withPackageDraftLock } from "./package-locks.ts";
+import {
+  assertListedPackageContentRead,
+  assertPackageContentRead,
+  isPackageReadableInSpace,
+} from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 
 import type { ServedSkillPlacement } from "./space-packages.ts";
 
-const SKILLS_READ = packagePermission("skill", "read");
 const CHAT_TURN = "chat:write";
 
 /**
@@ -78,14 +81,14 @@ interface SkillReadAccess {
 }
 
 /**
- * Which definition this caller may read, `null` when refused. A skill the turn
+ * Which definition this caller may read, `null` (or a 404) when refused. A skill the turn
  * injected in this space answers from the claim alone, without `skills:*` — the chat already
  * put its SKILL.md in context — and never falls through: the published version
  * it was served at (a system skill's shipped tree), or its draft pinned to the
  * `lock_version` injected; a `definition` other than the one injected is
- * refused. Any other skill: `skills:read`, as `GET …/files`, at `definition`
- * when named (the draft only for whoever may write the package), else at the
- * file explorer's default.
+ * refused. Any other skill: the content read ({@link assertPackageContentRead}), as
+ * `GET …/files`, whatever space the URI names, at `definition` when named (the draft only for
+ * whoever may write the package), else at the file explorer's default.
  */
 async function resolveSkillReadAccess(
   c: Context<AppEnv>,
@@ -95,8 +98,18 @@ async function resolveSkillReadAccess(
 ): Promise<SkillReadAccess | null> {
   const packageId = typeof target === "string" ? target : target.id;
   const served = claimedHere(c, space, packageId);
-  if (!served && !space.permissions.has(SKILLS_READ)) return null;
-  const pkg = typeof target === "string" ? await findFileExplorerPackage(space, target) : target;
+  if (!served) {
+    await (typeof target === "string"
+      ? assertPackageContentRead(c, target)
+      : assertListedPackageContentRead(c, target));
+  } else if (
+    typeof target === "string" &&
+    !(await isPackageReadableInSpace(space.spaceId, target))
+  ) {
+    return null;
+  }
+  const pkg =
+    typeof target === "string" ? await findFileExplorerPackage(space.orgId, target) : target;
   if (pkg?.type !== "skill") return null;
   if (served) {
     if (pkg.source === "system") return definition === "draft" ? null : { pkg, spec: undefined };
@@ -165,8 +178,7 @@ export interface SkillRead {
 export type SkillDefinitionSelector = "published" | "draft";
 
 /**
- * The access rule applied, without reading the files: `null` when refused, the
- * caller answers it as REST does (403, else 404). `definition` names the
+ * The access rule applied, without reading the files: `null` or a 404 when refused. `definition` names the
  * definition to read (see `resolveSkillReadAccess`). `readSnapshot` of a draft
  * pinned by the turn throws 409 `injected_draft_changed` once that draft moved;
  * a draft's files come with the `lock_version` they were read at.
