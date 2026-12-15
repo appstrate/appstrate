@@ -66,15 +66,15 @@ import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
-import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { packageRest } from "../lib/addresses";
+import { useStudioPath, useCurrentSpaceId, useOrgSlug } from "../hooks/use-scope";
 import {
   CONFIGURATION_TAB,
   integrationConfigurationHref,
+  organizationConnectionRulesHref,
   SECTION_PARAM,
   type IntegrationConfigurationSection,
 } from "../lib/settings-section-href";
-import { ALL_SPACES, isSpaceId } from "@appstrate/core/dashboard-addresses";
+import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 const INTEGRATION_TABS = ["overview", "connections", CONFIGURATION_TAB] as const;
 
@@ -337,6 +337,7 @@ export function IntegrationDetailPage() {
   const canReach = useCanReach();
   // The wizard creates in one space: the page's under « Tous les espaces ».
   const studio = useStudioPath();
+  const orgSlug = useOrgSlug();
   const wizardAddress = studio(
     "integrations/new/mcp",
     isSpaceId(workingSpaceId) ? workingSpaceId : undefined,
@@ -493,8 +494,7 @@ export function IntegrationDetailPage() {
           />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
-            exceptions are set in Configuration › Règles de connexion, the space's or, for a
-            default the organization imposes, the organization's in « Tous les espaces ». */}
+            exceptions are set in Configuration › Règles de connexion. */}
         {!spanning && active && detail.auths.length > 0 && !defaultInForce.isLoading && (
           <DefaultConnectionLine
             detail={detail}
@@ -503,11 +503,8 @@ export function IntegrationDetailPage() {
               canConfigure ? integrationConfigurationHref(location.pathname, "access") : undefined
             }
             organizationEditHref={
-              can("org-integrations:configure")
-                ? integrationConfigurationHref(
-                    studio(packageRest("integration", packageId), ALL_SPACES),
-                    "access",
-                  )
+              can("org-integrations:configure") && orgSlug
+                ? organizationConnectionRulesHref(orgSlug, packageId)
                 : undefined
             }
           />

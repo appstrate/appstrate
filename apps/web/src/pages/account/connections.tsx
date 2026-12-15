@@ -29,8 +29,7 @@ import { reconnectWithScopesAction } from "../../components/integration-connect/
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useLastOrgStudioPath } from "../../hooks/use-can-reach";
 import { useOrg } from "../../hooks/use-org";
-import { packageRest, studioPath } from "../../lib/addresses";
-import { integrationConfigurationHref } from "../../lib/settings-section-href";
+import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
 import { useSpacesByOrg, type SpaceListing } from "../../hooks/use-spaces";
 import { connectionRowConfigures } from "../../lib/space-lists";
@@ -38,7 +37,6 @@ import { connectionsByOrg } from "../../lib/connection-rows";
 import { useHostedConnectPopup } from "../../components/integration-connect/use-hosted-connect-popup";
 import { ConnectionScopeBadge } from "../../components/integration-connect/connection-scope-badge";
 import { ConnectionShareEditor } from "../../components/integration-connect/connection-share-editor";
-import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 // ─────────────────────────────────────────────
 // Connection row (integration connection)
@@ -73,10 +71,7 @@ function ConnectionRow({
   const byOrganization = conn.locked_by_level === "organization";
   const orgLockPath =
     byOrganization && org?.permissions.includes("org-integrations:configure")
-      ? integrationConfigurationHref(
-          studioPath({ org: org.slug, space: ALL_SPACES }, packageRest("integration", packageId)),
-          "access",
-        )
+      ? organizationConnectionRulesHref(org.slug, packageId)
       : null;
   const configures = byOrganization ? orgLockPath !== null : connectionRowConfigures(conn, spaces);
   const lockKey = connectionLockHintKey(conn.locked_by, conn.locked_by_level, configures);

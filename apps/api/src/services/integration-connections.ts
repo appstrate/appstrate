@@ -2420,17 +2420,12 @@ export async function listUsableIntegrationsForActor(
   });
 }
 
-type ConnectionLockLayer = NonNullable<IntegrationConnectionSummary["locked_by"]>;
-
-/**
- * A pin or default naming a connection: its layer, its level, the space storing it (space level),
- * and a pin's agent.
- */
-export interface ConnectionLock {
-  layer: ConnectionLockLayer;
+/** A pin or default naming a connection: its layer, its level, the space storing it, a pin's agent. */
+interface ConnectionLock {
+  layer: NonNullable<IntegrationConnectionSummary["locked_by"]>;
   level: GovernanceLevel;
-  spaceId?: string;
-  agentPackageId?: string;
+  spaceId?: string | null;
+  agentPackageId?: string | null;
 }
 
 /** Which lock {@link connectionLocks} keeps for an id: a pin over a default, a space's over the organization's. */
@@ -2442,7 +2437,6 @@ function lockRank(lock: ConnectionLock): number {
  * Which of `ids` an admin pin or a default names, in `inSpaceId` when given (the admin pin and
  * default in force there, the organization's included), else anywhere: each binds whole, so
  * neither may lose a member. A member pin never locks — its owner's next run reports the loss.
- * Several naming one id: the pin wins over the default, a space's own over the organization's.
  */
 export async function connectionLocks(
   executor: DbOrTx,
@@ -2451,75 +2445,53 @@ export async function connectionLocks(
 ): Promise<Map<string, ConnectionLock>> {
   const locks = new Map<string, ConnectionLock>();
   if (ids.length === 0) return locks;
-  const idList = [...ids];
+  const naming = (
+    table:
+      | typeof integrationPins
+      | typeof orgIntegrationPins
+      | typeof spaceIntegrationDefaults
+      | typeof orgIntegrationDefaults,
+    inForce: SQL | undefined,
+  ) =>
+    executor
+      .select({
+        connectionIds: table.connectionIds,
+        spaceId: "spaceId" in table ? table.spaceId : sql<null>`NULL`,
+        agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL`,
+      })
+      .from(table)
+      .where(and(inForce, arrayOverlaps(table.connectionIds, [...ids])));
   const here = (inSpace: (spaceId: string) => SQL) =>
     inSpaceId === undefined ? undefined : inSpace(inSpaceId);
   const [pins, orgPins, defaults, orgDefaults] = await Promise.all([
-    executor
-      .select({
-        connectionIds: integrationPins.connectionIds,
-        spaceId: integrationPins.spaceId,
-        agentPackageId: integrationPins.packageId,
-      })
-      .from(integrationPins)
-      .where(
-        and(
-          isNull(integrationPins.userId),
-          here((id) => eq(integrationPins.spaceId, id)),
-          arrayOverlaps(integrationPins.connectionIds, idList),
-        ),
+    naming(
+      integrationPins,
+      and(
+        isNull(integrationPins.userId),
+        here((id) => eq(integrationPins.spaceId, id)),
       ),
-    executor
-      .select({
-        connectionIds: orgIntegrationPins.connectionIds,
-        agentPackageId: orgIntegrationPins.packageId,
-      })
-      .from(orgIntegrationPins)
-      .where(and(here(orgPinInForceIn), arrayOverlaps(orgIntegrationPins.connectionIds, idList))),
-    executor
-      .select({
-        connectionIds: spaceIntegrationDefaults.connectionIds,
-        spaceId: spaceIntegrationDefaults.spaceId,
-      })
-      .from(spaceIntegrationDefaults)
-      .where(
-        and(
-          here((id) => eq(spaceIntegrationDefaults.spaceId, id)),
-          arrayOverlaps(spaceIntegrationDefaults.connectionIds, idList),
-        ),
-      ),
-    executor
-      .select({ connectionIds: orgIntegrationDefaults.connectionIds })
-      .from(orgIntegrationDefaults)
-      .where(
-        and(here(orgDefaultInForceIn), arrayOverlaps(orgIntegrationDefaults.connectionIds, idList)),
-      ),
+    ),
+    naming(orgIntegrationPins, here(orgPinInForceIn)),
+    naming(
+      spaceIntegrationDefaults,
+      here((id) => eq(spaceIntegrationDefaults.spaceId, id)),
+    ),
+    naming(orgIntegrationDefaults, here(orgDefaultInForceIn)),
   ]);
   const wanted = new Set(ids);
-  type Named = [connectionIds: string[], lock: ConnectionLock];
-  const named: Named[] = [
-    ...pins.map(({ connectionIds, spaceId, agentPackageId }): Named => [
-      connectionIds,
-      { layer: "admin_pin", level: "space", spaceId, agentPackageId },
-    ]),
-    ...orgPins.map(({ connectionIds, agentPackageId }): Named => [
-      connectionIds,
-      { layer: "admin_pin", level: "organization", agentPackageId },
-    ]),
-    ...defaults.map(({ connectionIds, spaceId }): Named => [
-      connectionIds,
-      { layer: "org_default", level: "space", spaceId },
-    ]),
-    ...orgDefaults.map(({ connectionIds }): Named => [
-      connectionIds,
-      { layer: "org_default", level: "organization" },
-    ]),
-  ];
-  for (const [connectionIds, lock] of named) {
-    for (const id of connectionIds) {
-      if (!wanted.has(id)) continue;
-      const held = locks.get(id);
-      if (!held || lockRank(lock) < lockRank(held)) locks.set(id, lock);
+  const named = [
+    [pins, "admin_pin", "space"],
+    [orgPins, "admin_pin", "organization"],
+    [defaults, "org_default", "space"],
+    [orgDefaults, "org_default", "organization"],
+  ] as const;
+  for (const [rows, layer, level] of named) {
+    for (const { connectionIds, spaceId, agentPackageId } of rows) {
+      const lock = { layer, level, spaceId, agentPackageId };
+      for (const id of connectionIds) {
+        const held = locks.get(id);
+        if (wanted.has(id) && (!held || lockRank(lock) < lockRank(held))) locks.set(id, lock);
+      }
     }
   }
   return locks;
@@ -2542,20 +2514,21 @@ export async function assertConnectionsUnpinned(
  * organization's, the space it binds in when one is judged) and `agent_package_id` (a pin's).
  */
 function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
+  const org = lock.level === "organization";
   const where =
     lock.layer === "admin_pin"
-      ? lock.level === "organization"
-        ? `an organization admin pin names it${lock.agentPackageId ? ` for agent '${lock.agentPackageId}'` : ""}. Remove it from that pin first, at the organization level.`
-        : `an admin pin of space '${lock.spaceId}' names it${lock.agentPackageId ? ` for agent '${lock.agentPackageId}'` : ""}. Remove it from that pin first.`
-      : lock.level === "organization"
-        ? "an organization default names it. Remove it from that default first, at the organization level."
-        : `the default of space '${lock.spaceId}' names it. Remove it from that default first.`;
-  return conflict("connection_pinned", `${refused} while ${where}`, {
-    layer: lock.layer,
-    level: lock.level,
-    ...(lock.spaceId ? { spaceId: lock.spaceId } : {}),
-    ...(lock.agentPackageId ? { agent_package_id: lock.agentPackageId } : {}),
-  });
+      ? `${org ? "an organization admin pin" : `an admin pin of space '${lock.spaceId}'`} names it for agent '${lock.agentPackageId}'. Remove it from that pin first`
+      : `${org ? "an organization default" : `the default of space '${lock.spaceId}'`} names it. Remove it from that default first`;
+  return conflict(
+    "connection_pinned",
+    `${refused} while ${where}${org ? ", at the organization level" : ""}.`,
+    {
+      layer: lock.layer,
+      level: lock.level,
+      ...(lock.spaceId ? { spaceId: lock.spaceId } : {}),
+      ...(lock.agentPackageId ? { agent_package_id: lock.agentPackageId } : {}),
+    },
+  );
 }
 
 /** Delete one own row `principal` reaches ({@link forgetDeletedConnection}); `null` when none. */
@@ -2765,63 +2738,45 @@ export async function assertUnpinnedWhereLeaving(
   refused: (spaceId: string) => string,
 ): Promise<void> {
   if (leaving.length === 0) return;
+  const pinned = (
+    layer: ConnectionLock["layer"],
+    level: GovernanceLevel,
+    row: { spaceId: string; agentPackageId?: string | null },
+  ) => connectionPinned(refused(row.spaceId), { layer, level, ...row });
+  /** The first space of `leaving` where an organization row of `table` names the leaving connection. */
+  const orgLevelLeaving = async (
+    table: typeof orgIntegrationPins | typeof orgIntegrationDefaults,
+  ) => {
+    const [row] = await tx
+      .select({
+        spaceId: sql<string>`lv.space_id`,
+        agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL`,
+      })
+      .from(table)
+      .innerJoin(sql`${leavingRows(leaving)}`, sql`${table.connectionIds} @> ARRAY[lv.id]`)
+      .where(teamSpaceOf(table.orgId, sql`lv.space_id`))
+      .orderBy(sql`lv.space_id`)
+      .limit(1);
+    return row;
+  };
   const [pin] = await tx
     .select({ spaceId: integrationPins.spaceId, agentPackageId: integrationPins.packageId })
     .from(integrationPins)
     .where(and(isNull(integrationPins.userId), namesLeavingConnection(leaving, integrationPins)))
     .orderBy(asc(integrationPins.spaceId))
     .limit(1);
-  if (pin) {
-    throw connectionPinned(refused(pin.spaceId), { layer: "admin_pin", level: "space", ...pin });
-  }
-  // The first space of `leaving` where an organization row names the leaving connection.
-  const [orgPin] = await tx
-    .select({ spaceId: sql<string>`lv.space_id`, agentPackageId: orgIntegrationPins.packageId })
-    .from(orgIntegrationPins)
-    .innerJoin(
-      sql`${leavingRows(leaving)}`,
-      sql`${orgIntegrationPins.connectionIds} @> ARRAY[lv.id]`,
-    )
-    .where(teamSpaceOf(orgIntegrationPins.orgId, sql`lv.space_id`))
-    .orderBy(sql`lv.space_id`)
-    .limit(1);
-  if (orgPin) {
-    throw connectionPinned(refused(orgPin.spaceId), {
-      layer: "admin_pin",
-      level: "organization",
-      ...orgPin,
-    });
-  }
+  if (pin) throw pinned("admin_pin", "space", pin);
+  const orgPin = await orgLevelLeaving(orgIntegrationPins);
+  if (orgPin) throw pinned("admin_pin", "organization", orgPin);
   const [spaceDefault] = await tx
     .select({ spaceId: spaceIntegrationDefaults.spaceId })
     .from(spaceIntegrationDefaults)
     .where(namesLeavingConnection(leaving, spaceIntegrationDefaults))
     .orderBy(asc(spaceIntegrationDefaults.spaceId))
     .limit(1);
-  if (spaceDefault) {
-    throw connectionPinned(refused(spaceDefault.spaceId), {
-      layer: "org_default",
-      level: "space",
-      spaceId: spaceDefault.spaceId,
-    });
-  }
-  const [orgDefault] = await tx
-    .select({ spaceId: sql<string>`lv.space_id` })
-    .from(orgIntegrationDefaults)
-    .innerJoin(
-      sql`${leavingRows(leaving)}`,
-      sql`${orgIntegrationDefaults.connectionIds} @> ARRAY[lv.id]`,
-    )
-    .where(teamSpaceOf(orgIntegrationDefaults.orgId, sql`lv.space_id`))
-    .orderBy(sql`lv.space_id`)
-    .limit(1);
-  if (orgDefault) {
-    throw connectionPinned(refused(orgDefault.spaceId), {
-      layer: "org_default",
-      level: "organization",
-      spaceId: orgDefault.spaceId,
-    });
-  }
+  if (spaceDefault) throw pinned("org_default", "space", spaceDefault);
+  const orgDefault = await orgLevelLeaving(orgIntegrationDefaults);
+  if (orgDefault) throw pinned("org_default", "organization", orgDefault);
 }
 
 /**
@@ -2840,9 +2795,7 @@ async function orgLevelNaming(
   ] as const;
   for (const [table, layer] of levels) {
     const [naming] = await executor
-      .select({
-        agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL`,
-      })
+      .select({ agentPackageId: "packageId" in table ? table.packageId : sql<null>`NULL` })
       .from(table)
       .where(
         and(
@@ -2854,13 +2807,7 @@ async function orgLevelNaming(
         ),
       )
       .limit(1);
-    if (naming) {
-      return {
-        layer,
-        level: "organization",
-        ...(naming.agentPackageId ? { agentPackageId: naming.agentPackageId } : {}),
-      };
-    }
+    if (naming) return { layer, level: "organization", ...naming };
   }
   return null;
 }

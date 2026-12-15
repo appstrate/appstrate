@@ -30,6 +30,7 @@ const LINK_ID = "connection-org-lock-conn_1";
 
 const CONNECTION = {
   id: "conn_1",
+  integration_package_id: PACKAGE,
   label: "ada@example.test",
   scope: "org",
   rowSpaceId: "spc_a",

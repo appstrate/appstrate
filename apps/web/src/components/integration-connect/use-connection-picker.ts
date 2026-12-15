@@ -214,7 +214,6 @@ export function useConnectionPicker(
       }) ?? []);
   const shownAddedIds = notImposed(shownIds);
   const pickedNone = explicitIds?.length === 0;
-  // The level of the soft default the shown set comes from, when it does.
   const fromDefault: GovernanceLevel | null =
     explicitIds === null && softDefaultIds.length > 0
       ? softDefaultByOrganization

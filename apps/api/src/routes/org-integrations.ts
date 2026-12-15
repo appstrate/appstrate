@@ -221,11 +221,11 @@ export function createOrgIntegrationsRouter() {
    * One organization level (an agent's pin, the default): its read, and its write, delete and
    * reset answering that read and the schedules they disabled. A reset removes each named space's
    * own row as that space's delete door does, decided per space on its `integrations:configure`,
-   * and audits it as that door does (`audit.space`); the organization's row has its own names
-   * (`audit.organization`).
+   * and audits it as that door does (`audit.space`); the organization's row has its own name.
    */
   const orgLevel = <T extends { integration: Integration }, S extends AuditPayload, Own>(level: {
-    audit: Record<"organization" | "space", { action: string; resourceType: string }>;
+    /** The audited name of each row: action `integration.<name>.*`, resource `integration_<name>`. */
+    audit: Record<"organization" | "space", string>;
     /** Whether its write can disable a schedule, and so answers `schedules_disabled_count`. */
     writeDisablesSchedules: boolean;
     target: (c: Context<AppEnv>) => Promise<T>;
@@ -256,9 +256,9 @@ export function createOrgIntegrationsRouter() {
       before: AuditPayload | null,
       after: AuditPayload,
     ) => ({
-      resourceType: level.audit[row].resourceType,
+      resourceType: `integration_${level.audit[row]}`,
       resourceId: level.resourceId(c, target),
-      action: `${level.audit[row].action}.${verb}`,
+      action: `integration.${level.audit[row]}.${verb}`,
       before,
       after,
     });
@@ -282,19 +282,9 @@ export function createOrgIntegrationsRouter() {
         const target = await level.target(c);
         const removed = await level.remove(getOrgScope(c).orgId, target);
         const { previous, disabledScheduleIds } = removed;
+        const after = governanceEffectAudit(null, removed);
         return answer(c, target, disabledScheduleIds, [
-          ...(previous
-            ? [
-                audit(
-                  c,
-                  target,
-                  "organization",
-                  "deleted",
-                  previous,
-                  governanceEffectAudit(null, removed),
-                ),
-              ]
-            : []),
+          ...(previous ? [audit(c, target, "organization", "deleted", previous, after)] : []),
         ]);
       },
       reset: async (c: Context<AppEnv>) => {
@@ -327,13 +317,7 @@ export function createOrgIntegrationsRouter() {
   };
 
   const pin = orgLevel({
-    audit: {
-      organization: {
-        action: "integration.organization_pin",
-        resourceType: "integration_organization_pin",
-      },
-      space: { action: "integration.pin", resourceType: "integration_pin" },
-    },
+    audit: { organization: "organization_pin", space: "pin" },
     writeDisablesSchedules: false,
     target: async (c) => {
       const [integration, agentPackageId] = await Promise.all([
@@ -360,13 +344,7 @@ export function createOrgIntegrationsRouter() {
     ownAudit: (previous) => previous,
   });
   const orgDefault = orgLevel({
-    audit: {
-      organization: {
-        action: "integration.organization_default",
-        resourceType: "integration_organization_default",
-      },
-      space: { action: "integration.org_default", resourceType: "integration_org_default" },
-    },
+    audit: { organization: "organization_default", space: "org_default" },
     writeDisablesSchedules: true,
     target: async (c) => ({ integration: await configurableIntegration(c) }),
     resourceId: (c) => packageIdOf(c),

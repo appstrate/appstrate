@@ -89,7 +89,7 @@ const scopeSchema = z.discriminatedUnion("kind", [
 /** How a REST operation selects its space. A target's parameter is in the path unless designated otherwise. */
 export type OperationSpaceScope = z.infer<typeof scopeSchema>;
 
-export type PersonalDefault = z.infer<typeof personalDefaultSchema>;
+type PersonalDefault = z.infer<typeof personalDefaultSchema>;
 
 /** Whether the personal space wins over a designated space, or applies only without one. */
 export type PersonalPrecedence = PersonalDefault["personal"];

@@ -292,6 +292,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "roles.presetDesc.", // hooks/use-roles.ts — spaceRoleDescription()
   "run.artifacts.code.", // components/run-artifacts.ts — artifactFailureCodeKey()
   "run.connSource.", // lib/run-connections.ts — connectionSourceKey()
+  "run.connSourceOrganization.", // lib/run-connections.ts — connectionSourceKey()
   "run.status.", // packages/module-chat/src/ui/run-events.ts — runStatusLineKey()
   "run.triggerType.", // components/run-trigger.tsx + run-detail/run-snapshot-inspector.tsx
   "schedule.disabledReason.", // components/schedule-status-badge.tsx, pages/schedule-detail.tsx

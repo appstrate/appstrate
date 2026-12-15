@@ -293,7 +293,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       adminPin: adminPin && {
         ids: adminPin.connectionIds,
         allowsAdditions: adminPin.allowAdditionalConnections,
-        ...(adminPin.level ? { level: adminPin.level } : {}),
+        level: adminPin.level,
       },
       spaceDefault: input.spaceDefaults?.[req.integrationId] ?? null,
       launchOverride: launchOverrideFor(input.launchOverrides, req.integrationId),
@@ -397,7 +397,7 @@ interface BoundMember extends Provenance {
 }
 
 function membersOf(rows: ConnectionRow[], { source, level }: Provenance): BoundMember[] {
-  return rows.map((row) => ({ row, source, ...(level ? { level } : {}) }));
+  return rows.map((row) => ({ row, source, level }));
 }
 
 /** Binds `members` whole, in their order: the first unhealthy one fails the set. */
@@ -444,7 +444,7 @@ const MEMBER_PIN_LAYER: ExplicitLayerRef = {
 function defaultLayer(enforce: boolean, level: GovernanceLevel | undefined): ExplicitLayerRef {
   return {
     source: enforce ? "org_default_enforced" : "org_default",
-    ...(level ? { level } : {}),
+    level,
     code: "pinned_connection_unavailable",
     noun: "Default connection",
   };
@@ -488,11 +488,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
     ? { ids: args.launchOverride.ids, ...launchOverrideLayer(args.launchOverride.source) }
     : null;
   const floor: ExplicitLayer<readonly string[]> | null = args.adminPin
-    ? {
-        ids: args.adminPin.ids,
-        ...ADMIN_PIN_LAYER,
-        ...(args.adminPin.level ? { level: args.adminPin.level } : {}),
-      }
+    ? { ids: args.adminPin.ids, ...ADMIN_PIN_LAYER, level: args.adminPin.level }
     : enforcedIds
       ? { ids: enforcedIds, ...defaultLayer(true, args.spaceDefault?.level) }
       : null;

@@ -28,11 +28,8 @@ type DefaultConnectionDetail = Pick<IntegrationDetailWire, "auths" | "proxy_conn
 
 /**
  * One line under the Connexions table, for every reader: the account a call naming none uses in
- * this space (`proxy_connection`), or why there is none. When the line speaks of the default in
- * force (an imposed account, a default that cannot bind) it names the level that stores it
- * (`defaultLevel`, the `level` of `GET /api/integrations/{packageId}/default`), and its link leads
- * where that level is set: the space's Configuration › Règles de connexion (`editHref`), or the
- * organization's in « Tous les espaces » (`organizationEditHref`); without one, no link.
+ * this space (`proxy_connection`), or why there is none. Speaking of the organization's default
+ * (an imposed account, a default that cannot bind), it says so and links where that is set.
  */
 export function DefaultConnectionLine({
   detail,
@@ -54,22 +51,22 @@ export function DefaultConnectionLine({
     .flatMap((auth) => auth.connections)
     .find((c) => c.id === verdict.connection_id);
   const status = detail.active ? verdict.status : "inactive";
-  const imposedAccount = status === "ready" && !!selected && verdict.imposed;
+  const account = status === "ready" && selected ? connectionOptionLabel(selected) : null;
   const byOrganization =
-    defaultLevel === "organization" && (imposedAccount || status === "default_unavailable");
-  const text =
-    status === "ready" && selected
-      ? t(
-          !verdict.imposed
-            ? "integration.defaultConnection.direct.account"
-            : byOrganization
-              ? "integration.defaultConnection.direct.organizationImposedAccount"
-              : "integration.defaultConnection.direct.imposedAccount",
-          { account: connectionOptionLabel(selected) },
-        )
-      : byOrganization
-        ? t("integration.defaultConnection.direct.organizationDefaultUnavailable")
-        : t(directCallLabels[status]);
+    defaultLevel === "organization" &&
+    ((account !== null && verdict.imposed) || status === "default_unavailable");
+  const text = t(
+    account === null
+      ? byOrganization
+        ? "integration.defaultConnection.direct.organizationDefaultUnavailable"
+        : directCallLabels[status]
+      : !verdict.imposed
+        ? "integration.defaultConnection.direct.account"
+        : byOrganization
+          ? "integration.defaultConnection.direct.organizationImposedAccount"
+          : "integration.defaultConnection.direct.imposedAccount",
+    { account },
+  );
   const href = byOrganization ? organizationEditHref : editHref;
   return (
     <p

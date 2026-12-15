@@ -3,6 +3,9 @@
 // Section URLs of a rail: the section in the query, the tab in the hash. Nothing else follows
 // from the page left, so a modal open there does not.
 
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
+import { packageRest, studioPath } from "./addresses";
+
 export const SECTION_PARAM = "section";
 
 export const CONFIGURATION_TAB = "configuration";
@@ -55,6 +58,14 @@ export function integrationConfigurationHref(
   extra?: Extra,
 ) {
   return sectionHref(pathname, CONFIGURATION_TAB, SECTION_PARAM, section, extra);
+}
+
+/** An integration's connection rules at the organization's level, in « Tous les espaces » of `org`. */
+export function organizationConnectionRulesHref(org: string, packageId: string) {
+  return integrationConfigurationHref(
+    studioPath({ org, space: ALL_SPACES }, packageRest("integration", packageId)),
+    "access",
+  );
 }
 
 /** The definition sections are one editor; a `file` remounts it like a section. */
