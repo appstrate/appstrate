@@ -8626,6 +8626,11 @@ export interface components {
              * @enum {string|null}
              */
             run_size: "s" | "m" | "l" | "xl" | null;
+            /**
+             * @description The network ceiling the run's sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, the code the agent runs in its sandbox reaches the Internet; `integrations`, it reaches none and only the agent's integrations reach the outside. `null` for a run without a sandbox (no local integration) and for a run launched before the mode was recorded.
+             * @enum {string|null}
+             */
+            sandbox_egress: "open" | "integrations" | null;
             /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
             runner_name: string | null;
             /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
@@ -11198,6 +11203,7 @@ export interface operations {
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
                      *       "run_size": null,
+                     *       "sandbox_egress": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -28639,6 +28645,7 @@ export interface operations {
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
                      *       "run_size": null,
+                     *       "sandbox_egress": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -32450,6 +32457,7 @@ export interface operations {
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
                      *       "run_size": null,
+                     *       "sandbox_egress": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
@@ -32804,7 +32812,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description `idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). */
+            /** @description `idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the instance restricts the network of the code an agent runs to its integrations (`SANDBOX_EGRESS=integrations`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created. */
             409: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -32927,6 +32935,7 @@ export interface operations {
                      *       "schedule_name": "Weekday morning sort",
                      *       "model_connection_label": null,
                      *       "run_size": null,
+                     *       "sandbox_egress": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,
@@ -33041,6 +33050,7 @@ export interface operations {
                      *       "schedule_name": null,
                      *       "model_connection_label": null,
                      *       "run_size": null,
+                     *       "sandbox_egress": null,
                      *       "connections_used": null,
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": false,

@@ -258,6 +258,19 @@ export function createRunsRemoteRouter() {
         throw forbidden("Caller's space scope does not include this space");
       }
       await assertSpaceInScope({ orgId, spaceId });
+      // The agent runs on the caller's machine, whose network the platform does not control: an
+      // instance that restricts sandbox egress cannot honour that ceiling for it.
+      if (getEnv().SANDBOX_EGRESS === "integrations") {
+        throw new ApiError({
+          status: 409,
+          code: "sandbox_egress_unenforceable",
+          title: "Conflict",
+          detail:
+            "This instance restricts the network of the code an agent runs to its integrations " +
+            "(SANDBOX_EGRESS=integrations). A remote run executes on the caller's machine, whose " +
+            "network the platform cannot restrict: run the agent on the platform instead.",
+        });
+      }
 
       const src = body.source;
 
