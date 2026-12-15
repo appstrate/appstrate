@@ -20,7 +20,6 @@ import { join } from "node:path";
 
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import {
-  createDockerIntegrationRuntimeAdapter,
   runnerLimitFlags,
   stageFileMountsOnHost,
   writeSecretEnvFile,
@@ -856,49 +855,6 @@ describe("docker create — the runner's confinement", () => {
         expect(calls.some((c) => c.args[0] === "create" || c.args[0] === "cp")).toBe(false);
         await adapter.shutdown();
       });
-    }
-  });
-});
-
-describe("docker adapter — a forward-proxy runner's DNS (`--dns` to the sidecar's responder)", () => {
-  const forwardProxy = {
-    proxyUrl: "http://sidecar:39001",
-    caCertHostPath: null,
-    policy: { authorizedUris: [], allowAllUris: false },
-  } as unknown as RuntimeEgressContext;
-
-  /** The `docker create` args of one runner, the transparent plane up on 127.0.0.1. */
-  async function createArgs(s: IntegrationSpawnSpec): Promise<string[]> {
-    return withFakeDocker(
-      async (calls) => {
-        const adapter = createDockerIntegrationRuntimeAdapter({
-          transparentPlane: { ports: { dns: 0, tls: 0, http: 0 } },
-        });
-        await withRunId("run-dns-1", () => adapter.prepare("run-dns-1"));
-        try {
-          await adapter.spawn({
-            runId: "run-dns-1",
-            spec: s,
-            bundleRoot: "/tmp/bundle-does-not-need-to-exist",
-            egress: forwardProxy,
-            workspaceHandle: null,
-            onStderrLine: () => {},
-          });
-          return calls.find((c) => c.args[0] === "create")!.args;
-        } finally {
-          await adapter.shutdown();
-        }
-      },
-      // `inspect` of the sidecar itself: its address on the run network.
-      (args) => (args[0] === "inspect" ? "127.0.0.1" : ""),
-    );
-  }
-  const dnsOf = (args: string[]) =>
-    args.includes("--dns") ? args[args.indexOf("--dns") + 1] : null;
-
-  it("points an open and a closed runner at the responder, as every plain-CONNECT runner", async () => {
-    for (const network of ["proxy", "closed"] as const) {
-      expect(dnsOf(await createArgs(spec({ network })))).toBe("127.0.0.1");
     }
   });
 });

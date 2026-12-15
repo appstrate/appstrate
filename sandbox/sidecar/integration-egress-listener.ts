@@ -41,12 +41,15 @@ import {
   type PeerCheck,
 } from "./helpers.ts";
 import {
+  connectRefusal,
   destroyBothWhenIdle,
   forwardHttpRequest,
   netConnectWithTimeout,
   parseConnectTarget,
+  proxyStatus,
   tieSockets,
   withoutHopByHop,
+  type ProxyRefusal,
 } from "./connect-tunnel.ts";
 import { extractSni, type MitmListenerHandle } from "./integration-mitm-listener.ts";
 
@@ -116,6 +119,14 @@ function httpTarget(raw: string): HttpTarget | null | undefined {
   };
 }
 
+/** Why `vet` refused a target, and the RFC 9209 error type the refusal carries. */
+const REFUSAL_ERROR = {
+  ssrf: "destination_ip_prohibited",
+  "not-authorized": "http_request_denied",
+  "dns-resolution-failed": "dns_error",
+} as const satisfies Record<string, ProxyRefusal>;
+type VetRefusal = keyof typeof REFUSAL_ERROR;
+
 export interface EgressListenerEvent {
   kind: "tunnel-opened" | "tunnel-refused" | "tunnel-error";
   /** `host:port` of the CONNECT / `http://` target or of the refused SNI (never a path / query). */
@@ -172,7 +183,7 @@ export function createIntegrationEgressListener(
   const vet = async (
     targetHost: string,
     port: number,
-  ): Promise<{ address: string } | { refused: string }> => {
+  ): Promise<{ address: string } | { refused: VetRefusal }> => {
     const lowerHost = targetHost.toLowerCase();
     const ssrfFloor = ssrfFloorFor(egressPolicy, lowerHost, port, isBlockedHostFn);
     if (ssrfFloor(lowerHost)) return { refused: "ssrf" };
@@ -195,15 +206,19 @@ export function createIntegrationEgressListener(
   };
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
-    const reply = (status: number) => {
+    const reply = (status: number, error?: ProxyRefusal) => {
       req.resume();
-      res.writeHead(status, { connection: "close", "content-length": "0" });
+      res.writeHead(status, {
+        connection: "close",
+        "content-length": "0",
+        ...(error ? { "proxy-status": proxyStatus(error) } : {}),
+      });
       res.end();
       return false;
     };
     if (!(await admitted(req.socket))) {
       refused("<unknown>", "peer-not-allowed", peerAddress(req.socket));
-      return reply(403);
+      return reply(403, "http_request_denied");
     }
     const target = httpTarget(req.url ?? "");
     if (target === undefined) return reply(405);
@@ -212,7 +227,7 @@ export function createIntegrationEgressListener(
     if (req.socket.destroyed) return false; // client gave up during resolution
     if ("refused" in vetted) {
       refused(target.authority, vetted.refused);
-      return reply(403);
+      return reply(403, REFUSAL_ERROR[vetted.refused]);
     }
     emit({ kind: "tunnel-opened", target: target.authority });
     const headers = { ...withoutHopByHop(req.headers), host: target.hostHeader };
@@ -238,9 +253,13 @@ export function createIntegrationEgressListener(
       clientSocket.write(`HTTP/1.1 ${status}\r\n\r\n`);
       clientSocket.destroy();
     };
+    const refuse = (error: ProxyRefusal) => {
+      clientSocket.write(connectRefusal(error));
+      clientSocket.destroy();
+    };
     if (!(await admitted(clientSocket))) {
       refused("<unknown>", "peer-not-allowed", peerAddress(clientSocket));
-      return reply("403 Forbidden");
+      return refuse("http_request_denied");
     }
     const target = req.url ?? "";
     const parsed = parseConnectTarget(target);
@@ -250,7 +269,7 @@ export function createIntegrationEgressListener(
     if (clientSocket.destroyed) return; // client gave up during resolution
     if ("refused" in vetted) {
       refused(target, vetted.refused);
-      return reply("403 Forbidden");
+      return refuse(REFUSAL_ERROR[vetted.refused]);
     }
 
     const upstream = netConnectWithTimeout(port, vetted.address, () => {
