@@ -859,7 +859,6 @@
   "integration.defaultConnection.edit": "Modifier",
   "integration.defaultConnection.editOrganization": "Modifier dans « Tous les espaces »",
   "integrations.activate.hint": "Activez cette intégration depuis l’en-tête de la page pour configurer ses connexions et ses accès.",
-  "integration.notInSpace.hint": "Elle n'appartient pas à cet espace et n'y est pas partagée, ou elle n'existe plus. Changez d'espace, ou demandez à un administrateur de la partager ici.",
   "integration.notInSpace.back": "Voir les intégrations de cet espace",
   "integration.notInSpace.backAcross": "Voir les intégrations de vos espaces",
   "integration.tabs.connections": "Connexions",

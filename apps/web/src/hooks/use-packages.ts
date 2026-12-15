@@ -14,7 +14,7 @@ import { APPROVED_TOOLS_HEADER, warnApprovedTools } from "../lib/export-approved
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
-import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
+import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { usePackageActSpaceOf } from "./use-library";
@@ -45,7 +45,8 @@ import { useOrgPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the mutations reach them by name. The version reads are typed.
 
-// Each read gates ITSELF on its route's permission: a custom role may omit it, and the server would refuse.
+// A list gates ITSELF on its route's permission in the space it reads: a custom role may omit it.
+// A content read (detail, versions) is the server's to answer, from whichever space (RBAC §6.8).
 function useCanReadPackages(type: PackageType): boolean {
   const { can } = usePermissions();
   return can(packagePermission(type, "read"));
@@ -122,7 +123,7 @@ async function fetchPackageDetail(
   type: PackageType,
   packageId: string,
   version?: string,
-  /** The space to read FROM when not the current one (a package is readable only where placed); the middleware leaves a caller-set header alone. */
+  /** The space to read FROM when not the current one: its per-space fields (`active`, `availability`) answer for it; the middleware leaves a caller-set header alone. */
   spaceId?: string,
 ): Promise<Versioned<AgentDetail | OrgPackageItemDetail>> {
   const path = splitPackageRef(packageId);
@@ -241,11 +242,10 @@ function usePackageDetail<T extends PackageType>(
 ) {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const canSee = useCanSeePackage(type);
 
   return useQuery({
     ...packageDetailQueryOptions(type, { orgId, spaceId }, id!, opts?.version),
-    enabled: canSee && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
+    enabled: !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
   });
 }
 
@@ -408,7 +408,6 @@ export function useVersionDetail(
   version: string | undefined,
 ) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/{version}`,
@@ -420,7 +419,7 @@ export function useVersionDetail(
     },
     {
       select: (data): VersionDetailResponse => data,
-      enabled: canRead && scope.enabled && !!packageId && !!version,
+      enabled: scope.enabled && !!packageId && !!version,
       // Another version of the same package keeps the page drawn while it loads.
       placeholderData: keepPreviousWithin(
         packageId && version ? packageId : undefined,
@@ -435,7 +434,7 @@ export function usePackageVersions(
   packageId: string | undefined,
   spaceId?: string,
 ) {
-  const scope = useSpaceReadScope(packagePermission(type, "read"), spaceId);
+  const scope = useOrgScope(spaceId);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions`,
@@ -546,7 +545,6 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
 
 export function useVersionInfo(type: PackageType, packageId: string | undefined) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/info`,
@@ -556,7 +554,7 @@ export function useVersionInfo(type: PackageType, packageId: string | undefined)
         latest_published_version: data.latest_published_version ?? null,
         active_version: data.active_version ?? null,
       }),
-      enabled: canRead && scope.enabled && !!packageId,
+      enabled: scope.enabled && !!packageId,
     },
   );
 }

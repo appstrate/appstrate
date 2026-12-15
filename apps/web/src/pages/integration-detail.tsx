@@ -40,6 +40,8 @@ import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-sk
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
 import { isOwnedSource } from "../components/package-detail/owned-source";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
+import { UnplacedPackagePage } from "../components/package-detail/unplaced-package-page";
+import { DefinitionCard } from "../components/package-detail/definition-card";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { ConfigAuthBlock } from "../components/integration-detail/config-auth-block";
 import { AccessRulesSection } from "../components/integration-detail/access-rules-section";
@@ -361,15 +363,34 @@ export function IntegrationDetailPage() {
   // follows in place (badges, read-only alert, actions menu).
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="integration" />;
   if (error || !detail) {
-    // Not placed in this space, or gone: one answer for both, and what the
-    // member can do about either. In « Tous les espaces » the list names every space.
+    // This space's view refused: its content may still read from another of the reader's spaces.
+    if (pkgLoading) return <PackageDetailSkeleton type="integration" />;
+    if (pkg?.availability === null)
+      return (
+        <UnplacedPackagePage
+          bar={{
+            id: packageId,
+            displayName: pkg.name,
+            source: pkg.source,
+            type: "integration",
+            icon: pkg.icon,
+            homeOwner,
+            homeSpaceId: pkg.home_space_id,
+            spaceIds: pkg.space_ids,
+          }}
+          definition={<DefinitionCard packageId={packageId} description={pkg.description} />}
+        />
+      );
+    // Gone, or read in none of the reader's spaces: one answer for both, and what the member can
+    // do about either. In « Tous les espaces » the list names every space.
     return (
       <UnreadableDetail
         kind="integration"
         id={packageId}
         error={error}
         pending={<PackageDetailSkeleton type="integration" />}
-        hint={t("integration.notInSpace.hint")}
+        // Its content unread too: no space of the reader's holds it for them.
+        hint={pkg ? undefined : t("error.resourceUnavailableHintAcross", { ns: "common" })}
       >
         {canBrowseIntegrations && (
           <Button variant="outline" render={<Link to={studio("integrations")} />}>

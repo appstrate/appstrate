@@ -64,7 +64,13 @@ export function AgentOverviewTab({
 }
 
 /** What the agent is, read-only: its description and what it uses. */
-function AgentDefinitionCard({ packageId, detail }: { packageId: string; detail: AgentDetail }) {
+export function AgentDefinitionCard({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: AgentDetail;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const packagePath = usePackagePagePath();
   const skills = detail.dependencies.skills ?? [];

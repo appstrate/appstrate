@@ -12,7 +12,7 @@ import { cataloguePlacement, detailSpace } from "../../lib/catalogue-placement";
 /**
  * Under each space an agent runs in, the integrations it declares that are still off there
  * (« Il lui manque … »); `undefined` for any other package, or an agent declaring none. The
- * manifest is read from a space that holds the agent.
+ * manifest is read where the reader stands, else from a space that holds the agent.
  */
 export function useAgentMissingIn(
   packageId: string,
