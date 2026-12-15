@@ -1625,6 +1625,7 @@ export {
   chatSessionUpdateEventSchema,
   resourceChangeEventSchema,
   requestDoneEventSchema,
+  REALTIME_EVENT_SCHEMAS,
   RESOURCE_TYPES,
   runUpdateToRunPatch,
 } from "./realtime-events.ts";

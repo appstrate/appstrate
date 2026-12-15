@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization stream, `GET /api/realtime/org` (#2656): the `run_update` and
+ * The organization stream, `GET /api/orgs/{orgId}/realtime` (#2656): the `run_update` and
  * `chat_session_update` frames of every space of one org the caller reads.
  *
  *   1. frame access — each frame judged by the grant of its own space, never a union.
  *   2. parity — the runs delivered are the runs `GET /api/orgs/{orgId}/runs` lists.
  *   3. auth and channels — session cookie only, `view_as` as on the space streams.
- *   4. authorization changes — the `authz_change` / `membership_change` triggers end the stream.
+ *   4. authorization changes — the `authz_change` / `membership_change` / `credential_revoked`
+ *      triggers end the stream.
  *
  * Frames are fired with `pg_notify`. Negative cases close with a sentinel frame the caller does
  * read: frames reach a stream in NOTIFY order, so what precedes the sentinel and did not arrive
@@ -42,6 +43,7 @@ import { listenClient } from "@appstrate/db/client";
 import {
   organizations,
   organizationMembers,
+  session,
   spaceMembers,
   spaceRoles,
   spaces,
@@ -62,7 +64,9 @@ async function orgStream(
   query = "",
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return await app.request(`/api/realtime/org?orgId=${caller.orgId}${query}`, {
+  // Queries are written `&name=value`, as appended to the org parameter the stream used to take.
+  const q = query.replace(/^&/, "");
+  return await app.request(`/api/orgs/${caller.orgId}/realtime${q ? `?${q}` : ""}`, {
     headers: { Cookie: caller.cookie, Accept: "text/event-stream", ...headers },
   });
 }
@@ -84,7 +88,7 @@ async function readFrames(res: Response, until: (frame: Frame) => boolean): Prom
 const runIds = (frames: Frame[]) =>
   frames.filter((f) => f.event === "run_update").map((f) => f.data.id);
 
-describe("GET /api/realtime/org", () => {
+describe("GET /api/orgs/{orgId}/realtime", () => {
   let ctx: TestContext;
   let member: TestContext;
   let agentId: string;
@@ -317,16 +321,21 @@ describe("GET /api/realtime/org", () => {
       });
       const [name, value] = internalDispatchHeader();
       const stranger = await createTestUser();
-      const bare = (query: string, headers: Record<string, string> = {}) =>
-        app.request(`/api/realtime/org${query}`, { headers });
+      const bare = (path: string, headers: Record<string, string> = {}) =>
+        app.request(path, { headers });
+      const here = `/api/orgs/${ctx.orgId}/realtime`;
       const refusals: Array<[string, () => Response | Promise<Response>, number, string?]> = [
-        ["?token=", () => bare(`?orgId=${ctx.orgId}&token=${key}`), 401],
+        ["?token=", () => bare(`${here}?token=${key}`), 401],
         ["?token= + cookie", () => orgStream(ctx, `&token=${key}`), 401],
         ["bearer + cookie", () => orgStream(ctx, "", { Authorization: `Bearer ${key}` }), 401],
         ["MCP internal dispatch", () => orgStream(ctx, "", { [name]: value }), 401],
-        ["no session", () => bare(`?orgId=${ctx.orgId}`), 401],
-        ["non-member", () => orgStream({ ...ctx, cookie: stranger.cookie }), 401],
-        ["no orgId", () => bare("", { Cookie: ctx.cookie }), 401],
+        ["no session", () => bare(here), 401],
+        ["non-member", () => orgStream({ ...ctx, cookie: stranger.cookie }), 403],
+        [
+          "unknown organization",
+          () => bare("/api/orgs/org-unknown/realtime", { Cookie: ctx.cookie }),
+          403,
+        ],
         [
           "X-View-As",
           () => orgStream(ctx, "", { "X-View-As": "org_role=member" }),
@@ -450,6 +459,12 @@ describe("GET /api/realtime/org", () => {
         expect(await ends(res)).toBe(true);
       });
     }
+
+    it("ends when the session it was opened with signs out", async () => {
+      const res = await settledStream(member);
+      await db.delete(session).where(eq(session.userId, member.user.id));
+      expect(await ends(res)).toBe(true);
+    });
 
     it("stays open across another user's membership change and a change moving no grant", async () => {
       const other = await createTestUser();

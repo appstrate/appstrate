@@ -75,6 +75,10 @@ export const RESOURCE_READS_NONE: Record<ResourceType, readonly string[]> = {
     "/api/models",
     // The org's settings: `block_user_connections` is a switch, not a connection.
     "/api/org-packages/{scope}/{name}/settings",
+    // Realtime streams (`connection_update` frames, `x-sse-events`): live events, never cached.
+    "/api/realtime/runs",
+    "/api/realtime/runs/{id}",
+    "/api/realtime/agents/{packageId}/runs",
   ],
   notification: [],
 };

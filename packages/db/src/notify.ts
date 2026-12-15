@@ -90,7 +90,7 @@ interface ResourceAudience {
  *   on the resource. `ignoredOnUpdate` lists the columns whose change alone is not a change of
  *   the resource (bookkeeping): an UPDATE leaving every other column as it was emits nothing.
  * - `aspect`: the table describes an aspect of the resource whose id is `idColumn`; any of its
- *   operations is an `update` of that resource.
+ *   operations is an `UPDATE` of that resource.
  *
  * Every registered table carries `org_id`. Without `audience` a frame would reach every member of
  * that org (the capability stays, no registered table uses it: a frame names a resource, and one
@@ -227,6 +227,51 @@ function authzTriggerArgs(entry: AuthzTable): string {
   ]);
 }
 
+/**
+ * The credentials a realtime stream can be opened with, by table (`credential_revoked`: the streams
+ * opened with the ids announced end). A DELETE revokes; so does an UPDATE setting `revokedColumn`
+ * on a row where it was NULL. `kind` is the credential kind the API names (`StreamCredential`).
+ */
+const CREDENTIAL_TABLES = {
+  // Better Auth deletes the row on sign-out and on every session revocation.
+  session: { kind: "session", revokedColumn: null },
+  api_keys: { kind: "api_key", revokedColumn: "revoked_at" },
+} as const satisfies Record<string, { kind: string; revokedColumn: string | null }>;
+
+/** The DELETE statement triggers `createNotifyTriggers` installs for {@link CREDENTIAL_TABLES}. */
+export function credentialRevokedTriggers(): NotifyTrigger[] {
+  return Object.keys(CREDENTIAL_TABLES).flatMap((table) =>
+    statementTriggers("credential_revoked", table, ["delete"]),
+  );
+}
+
+/**
+ * The revocation UPDATE triggers, row-level: `AFTER UPDATE OF <column> … WHEN (OLD.<column> IS NULL
+ * AND NEW.<column> IS NOT NULL)`. `validateApiKey` updates `api_keys.last_used_at` on every
+ * API-key request, and a statement trigger would run for each of them; with a column list and a
+ * WHEN clause such an UPDATE never enters PL/pgSQL. Postgres refuses transition tables on a
+ * trigger with a column list, hence row level.
+ */
+export function credentialRevocationRowTriggers(): ReadonlyArray<{
+  table: string;
+  name: string;
+  kind: string;
+  column: string;
+}> {
+  return Object.entries(CREDENTIAL_TABLES).flatMap(([table, entry]) =>
+    entry.revokedColumn
+      ? [
+          {
+            table,
+            name: `${table}_credential_revoked_revoke`,
+            kind: entry.kind,
+            column: sqlName(entry.revokedColumn),
+          },
+        ]
+      : [],
+  );
+}
+
 /** The statement triggers `createNotifyTriggers` installs for {@link RESOURCE_TABLES}. */
 export function resourceChangeTriggers(): NotifyTrigger[] {
   return Object.keys(RESOURCE_TABLES).flatMap((table) =>
@@ -266,7 +311,8 @@ function resourceTriggerArgs(entry: ResourceTable): string {
 /**
  * Install the NOTIFY trigger functions and triggers: runs, run_logs, integration_connections
  * (`connection_update`), the change-feed tables of {@link RESOURCE_TABLES}, `org_members`
- * (`membership_change`) and the grant tables of {@link AUTHZ_TABLES} (`authz_change`).
+ * (`membership_change`), the grant tables of {@link AUTHZ_TABLES} (`authz_change`) and the
+ * credential tables of {@link CREDENTIAL_TABLES} (`credential_revoked`).
  * Safe to call multiple times (uses CREATE OR REPLACE).
  */
 export async function createNotifyTriggers(db: Db): Promise<void> {
@@ -553,7 +599,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
   // resolves to nobody is dropped). Payload budget:
   // pg_notify raises above 8 000 BYTES — inside the writer's statement. `ids`
   // turns into NULL ("re-read the type") past 100 ids or 6 000 bytes; the
-  // rest is a type, an op, an org id and at most one user id.
+  // rest is a type, an operation, an org id and at most one user id.
   // ────────────────────────────────────────────────────────────────────
   await db.execute(drizzleSql`
     CREATE OR REPLACE FUNCTION notify_resource_change()
@@ -569,7 +615,8 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
       _via_table text := NULLIF(TG_ARGV[7], '');
       _via_key text := NULLIF(TG_ARGV[8], '');
       _aud_expr text;
-      _op text := CASE WHEN TG_ARGV[2] = 'aspect' THEN 'update' ELSE lower(TG_OP) END;
+      -- TG_OP, the vocabulary of every other change channel (run_update, connection_update).
+      _operation text := CASE WHEN TG_ARGV[2] = 'aspect' THEN 'UPDATE' ELSE TG_OP END;
       _source text;
       _frame record;
       _ids json;
@@ -609,7 +656,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         END IF;
         PERFORM pg_notify('resource_change', json_build_object(
           'type', _type,
-          'op', _op,
+          'operation', _operation,
           'org_id', _frame.org_id,
           'ids', _ids,
           'user_ids', CASE WHEN _frame.user_id IS NULL THEN NULL
@@ -713,6 +760,65 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
     $$ LANGUAGE plpgsql
   `);
 
+  // ────────────────────────────────────────────────────────────────────
+  // credential_revoked — a session or an API key stopped authenticating, so the realtime streams
+  // opened with it end (services/realtime.ts). A DELETE is announced by a statement trigger (one
+  // payload per 100 ids, far below pg_notify's 8 kB), a revocation UPDATE by a row trigger, one
+  // payload per row ({@link credentialRevocationRowTriggers}). TG_ARGV[0]: the credential kind.
+  // ────────────────────────────────────────────────────────────────────
+  await db.execute(drizzleSql`
+    CREATE OR REPLACE FUNCTION notify_credential_revoked()
+    RETURNS TRIGGER AS $$
+    DECLARE
+      _frame record;
+    BEGIN
+      FOR _frame IN
+        SELECT array_agg(id) AS ids FROM (
+          SELECT t.id::text AS id, (row_number() OVER () - 1) / 100 AS chunk FROM old_rows t
+        ) c GROUP BY chunk
+      LOOP
+        PERFORM pg_notify('credential_revoked', json_build_object(
+          'kind', TG_ARGV[0],
+          'ids', to_json(_frame.ids)
+        )::text);
+      END LOOP;
+      RETURN NULL;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+
+  await db.execute(drizzleSql`
+    CREATE OR REPLACE FUNCTION notify_credential_revoked_row()
+    RETURNS TRIGGER AS $$
+    BEGIN
+      PERFORM pg_notify('credential_revoked', json_build_object(
+        'kind', TG_ARGV[0],
+        'ids', json_build_array(NEW.id::text)
+      )::text);
+      RETURN NULL;
+    END;
+    $$ LANGUAGE plpgsql
+  `);
+
+  await installStatementTriggers(
+    db,
+    "notify_credential_revoked",
+    credentialRevokedTriggers(),
+    (table) => sqlLiterals([CREDENTIAL_TABLES[table as keyof typeof CREDENTIAL_TABLES].kind]),
+  );
+  for (const { table, name, kind, column } of credentialRevocationRowTriggers()) {
+    await db.execute(
+      drizzleSql.raw(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = '${sqlName(table)}'::regclass AND tgname = '${name}') THEN
+        DROP TRIGGER ${name} ON ${table};
+      END IF;
+      CREATE TRIGGER ${name}
+        AFTER UPDATE OF ${column} ON ${table}
+        FOR EACH ROW WHEN (OLD.${column} IS NULL AND NEW.${column} IS NOT NULL)
+        EXECUTE FUNCTION notify_credential_revoked_row(${sqlLiterals([kind])});
+    END $$;`),
+    );
+  }
   await installStatementTriggers(db, "notify_resource_change", resourceChangeTriggers(), (table) =>
     resourceTriggerArgs(RESOURCE_TABLES[table as keyof typeof RESOURCE_TABLES]),
   );

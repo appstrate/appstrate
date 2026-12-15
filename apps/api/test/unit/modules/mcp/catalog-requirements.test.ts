@@ -572,7 +572,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
   ),
   ...rowDecided(
     "SSE: the dashboard session cookie alone, a member of the org; each frame by the grant of its own space (`readableSpacesAcross`)",
-    [[["GET"], "/api/realtime/org"]],
+    [[["GET"], "/api/orgs/{orgId}/realtime"]],
   ),
   ...rowDecided("`resolveFileAcrossSpaces`: `files:read` in the file's own space", [
     [["GET"], "/api/files/{id}"],

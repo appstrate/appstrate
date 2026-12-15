@@ -90,6 +90,8 @@ interface ValidatedApiKey {
   spaceId: string;
   scopes: string[];
   creatorRole: OrgRole;
+  /** `null`: the key never expires. */
+  expiresAt: Date | null;
 }
 
 /**
@@ -160,6 +162,7 @@ export async function validateApiKey(rawKey: string): Promise<ValidatedApiKey | 
     spaceId: row.spaceId,
     scopes: row.scopes,
     creatorRole: row.creatorRole,
+    expiresAt: row.expiresAt,
   };
 }
 

@@ -117,11 +117,8 @@ describe("orgStreamUrl", () => {
       orgStreamUrl(ORG, "run_update,chat_session_update", null),
       "https://a.test",
     );
-    expect(url.pathname).toBe("/api/realtime/org");
-    expect([...url.searchParams]).toEqual([
-      ["orgId", ORG],
-      ["channels", "run_update,chat_session_update"],
-    ]);
+    expect(url.pathname).toBe(`/api/orgs/${ORG}/realtime`);
+    expect([...url.searchParams]).toEqual([["channels", "run_update,chat_session_update"]]);
     const preview = new URL(orgStreamUrl(ORG, "run_update", "role:viewer"), "https://a.test");
     expect(preview.searchParams.get("view_as")).toBe("role:viewer");
   });

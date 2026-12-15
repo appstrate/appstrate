@@ -3,6 +3,8 @@
 import { sql } from "drizzle-orm";
 import {
   authzChangeTriggers,
+  credentialRevocationRowTriggers,
+  credentialRevokedTriggers,
   MEMBERSHIP_TRIGGERS,
   resourceChangeTriggers,
 } from "@appstrate/db/notify";
@@ -23,6 +25,8 @@ export async function dropNotifyTriggers(): Promise<void> {
     ...MEMBERSHIP_TRIGGERS,
     ...resourceChangeTriggers(),
     ...authzChangeTriggers(),
+    ...credentialRevokedTriggers(),
+    ...credentialRevocationRowTriggers(),
   ]) {
     await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${name} ON ${table}`));
   }

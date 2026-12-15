@@ -73,7 +73,7 @@ import { createRolesRouter } from "../../src/routes/roles.ts";
 import { createOrgRolesRouter } from "../../src/routes/org-roles.ts";
 import { createNotificationsRouter } from "../../src/routes/notifications.ts";
 import { createPackagesRouter } from "../../src/routes/packages.ts";
-import { createRealtimeRouter } from "../../src/routes/realtime.ts";
+import { createOrgRealtimeRouter, createRealtimeRouter } from "../../src/routes/realtime.ts";
 import { createEndUsersRouter } from "../../src/routes/end-users.ts";
 import { createUploadsRouter, createUploadContentRouter } from "../../src/routes/uploads.ts";
 import { createFilesRouter, createFilePreviewRouter } from "../../src/routes/files.ts";
@@ -288,6 +288,8 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
 
   app.route("/api/orgs", orgsRouter);
   app.route("/api/orgs", createCrossSpaceReadsRouter());
+  // The organization stream, `/api/orgs/{orgId}/realtime`: pipeline-exempt like `/api/realtime/*`.
+  app.route("/api/orgs", createOrgRealtimeRouter());
   app.route("/api/me", meRouter);
   app.route("/api/library", createLibraryRouter());
   app.route("/api/org-roles", createOrgRolesRouter());

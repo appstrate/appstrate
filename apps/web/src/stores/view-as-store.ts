@@ -73,7 +73,7 @@ export function useViewAs(): ViewAsPersona | null {
   return useStore(viewAsStore, (s) => s.persona);
 }
 
-/** Reactive {@link viewAsHeaderFor}: an `EventSource` reads its URL once, so its effects depend on this. */
+/** Reactive {@link viewAsHeaderFor}: a stream carries it in its URL, read once at connect, so its effects depend on this. */
 export function useViewAsHeader(): string | null {
   return useViewAsHeaderFor(useCurrentOrgId());
 }

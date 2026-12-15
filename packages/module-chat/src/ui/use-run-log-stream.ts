@@ -8,8 +8,8 @@
  *  1. `GET /api/runs/:id/logs` — the persisted history, so a panel that mounts
  *     late (reopened conversation, or a `run_and_wait` whose run already
  *     finished) still shows everything.
- *  2. `GET /api/realtime/runs/:id?verbose=true` (EventSource) — the live tail
- *     while the run is in flight. Closed as soon as the run goes terminal.
+ *  2. `GET /api/realtime/runs/:id?verbose=true` (`followSseStream`) — the live
+ *     tail while the run is in flight. Closed as soon as the run goes terminal.
  *  3. `GET /api/files?runId=…&purpose=agent_output` — the AUTHORITATIVE list of
  *     what the run produced, read once the run is terminal. The log history is
  *     read in 1000-row pages up to a page cap, and the end-of-run publication frames
@@ -22,12 +22,13 @@
  *
  * Auth mirrors `OAuthConnectCard`: relative URLs, `credentials: "include"`
  * (cookie session), and the host's forwarded `X-Org-Id` / `X-Space-Id`
- * for the SSE query params (EventSource cannot send headers).
+ * for the SSE query params (the stream URL is shared with the dashboard's builder).
  */
 
 import { useEffect, useState } from "react";
 import { runProducedFilesPath } from "@appstrate/core/run-and-wait-client";
 import { canReadRuns } from "@appstrate/core/permissions";
+import { followSseStream } from "@appstrate/ui/sse-reconnect";
 import { useChatTransport } from "./runtime-context.ts";
 import {
   requestInSpace,
@@ -98,7 +99,7 @@ interface RunLogStream {
    *    `/api/files` read have both settled. This is the path for a run that
    *    was in flight (or of unknown status) when the line mounted.
    *  - the one-shot run read, when no live tail is opened at all (missing
-   *    `X-Org-Id` / `X-Space-Id`, no `EventSource`, or an `initialStatus`
+   *    `X-Org-Id` / `X-Space-Id`, or an `initialStatus`
    *    already terminal — `shouldOpenLiveTail`) and the run comes back
    *    terminal — nothing else will ever report on this run. A line that
    *    mounts on an already-finished run takes THIS path: no stream, no
@@ -197,7 +198,7 @@ export function useRunLogStream(
     // Decided up front (not after the fetches) because the one-shot run read
     // below needs to know whether anything else will ever report on this run.
     // NOTE this says the tail is OPENABLE, not that it ever opened — see the
-    // `es.onerror` fallback for the case where the connection never lands.
+    // `onRefused` fallback for the case where the connection never lands.
     // A terminal `initialStatus` opts out: nothing more will be emitted, and
     // the one-shot read below then owns the completion signal.
     const sseUrl = buildRunSseUrl({
@@ -208,7 +209,7 @@ export function useRunLogStream(
     });
     const willTail = shouldOpenLiveTail({
       initialStatus,
-      hasSseContext: !!sseUrl && typeof EventSource !== "undefined",
+      hasSseContext: !!sseUrl,
     });
 
     const apply = (incoming: RunLogLine[]) => {
@@ -278,8 +279,8 @@ export function useRunLogStream(
         if (typeof run.duration === "number")
           setDuration((prev) => prev ?? run.duration ?? undefined);
         if (run.error) setError((prev) => prev ?? run.error ?? undefined);
-        // No live tail will ever open (missing org/space context, no
-        // EventSource, or the line mounted on an already-terminal status):
+        // No live tail will ever open (missing org/space context, or the
+        // line mounted on an already-terminal status):
         // this read is the last word on a terminal run, so it also owns the
         // completion signal. With a tail, the `run_update` snapshot below owns
         // it instead — it lands after a strictly larger read.
@@ -305,32 +306,27 @@ export function useRunLogStream(
       }
     })();
 
-    // 2. Live tail. Skipped when org/space context or EventSource is
-    //    unavailable, and when the line mounted on an already-terminal status
-    //    (`shouldOpenLiveTail`): the snapshot frame such a stream would answer
-    //    with only re-runs the final sweep the one-shot read already covers.
+    // 2. Live tail. Skipped when org/space context is unavailable, and when
+    //    the line mounted on an already-terminal status (`shouldOpenLiveTail`):
+    //    the snapshot frame such a stream would answer with only re-runs the
+    //    final sweep the one-shot read already covers.
     if (!sseUrl || !willTail) {
       return () => {
         cancelled = true;
       };
     }
 
-    const es = new EventSource(sseUrl, { withCredentials: true });
+    const tail = new AbortController();
 
-    es.addEventListener("run_log", (e) => {
-      const line = parseRunLogFrame((e as MessageEvent).data);
-      if (line) apply([line]);
-    });
-
-    // `sendInitialRunSnapshot` emits a `run_update` on EVERY connect, and
-    // `es.close()` below only lands two awaits later, so a reconnect (or a
-    // fan-out UPDATE on an already-terminal run) can otherwise start a second
-    // sweep: two full log walks plus two `/api/files` reads. Both merges
-    // dedup, so correctness held — the duplicated work did not.
+    // `sendInitialRunSnapshot` emits a `run_update` on EVERY connect, and the
+    // tail is aborted only after two awaits, so a reconnect (or a fan-out
+    // UPDATE on an already-terminal run) can otherwise start a second sweep:
+    // two full log walks plus two `/api/files` reads. Both merges dedup, so
+    // correctness held — the duplicated work did not.
     let swept = false;
 
-    es.addEventListener("run_update", (e) => {
-      const update = parseRunUpdateFrame((e as MessageEvent).data);
+    const onRunUpdate = (data: string) => {
+      const update = parseRunUpdateFrame(data);
       if (!update || cancelled) return;
       setStatus(update.status as RunStatus);
       if (update.packageId) setPackageId(update.packageId);
@@ -354,7 +350,7 @@ export function useRunLogStream(
             logSweep = await readRunLogPages(fetchLogPage, apply);
             if (!cancelled) producedFileRead = await readProducedFiles();
           } finally {
-            es.close();
+            tail.abort();
             if (
               !cancelled &&
               shouldRaiseSweepDone({ status: update.status, producedFileRead, logSweep })
@@ -364,16 +360,24 @@ export function useRunLogStream(
           }
         })();
       }
-    });
+    };
 
-    // The tail was OPENABLE, not necessarily OPEN.
-    let tailFallbackRead = false;
-    es.onerror = () => {
-      // EventSource auto-reconnects on transient errors (readyState CONNECTING)
-      // — nothing to do for those, and if the run is already terminal we closed
-      // it above. CLOSED means it gave up for good: a 401 from
-      // `validateSSEAuth`, a proxy that refuses `text/event-stream`, a wrong
-      // content type. No `run_update` will ever arrive on this stream, and the
+    void followSseStream(sseUrl, tail.signal, {
+      // The lines written while the tail was down: the history read again (mergeLogs dedups).
+      onOpen: (reconnected) => {
+        if (reconnected && !cancelled) void readRunLogPages(fetchLogPage, apply);
+      },
+      onFrame: ({ event, data }) => {
+        if (event === "run_log") {
+          const line = parseRunLogFrame(data);
+          if (line) apply([line]);
+        } else if (event === "run_update") {
+          onRunUpdate(data);
+        }
+      },
+      // The tail was OPENABLE, not necessarily OPEN. A refusal the server would
+      // repeat (a 401, a 403, a proxy answering something other than an event
+      // stream) ends it for good: no `run_update` will ever arrive, and the
       // one-shot run read declined to own the completion signal precisely
       // because `willTail` was true — so without this the line keeps an empty
       // `producedFiles` FOREVER, and a run whose publication frames fell
@@ -382,14 +386,14 @@ export function useRunLogStream(
       // Deliberately does NOT raise `sweepDone`: the chips are real evidence,
       // "the set is complete" is not — the run may still be in flight, and a
       // mid-stream count of 1 is not the final count.
-      if (cancelled || tailFallbackRead || es.readyState !== EventSource.CLOSED) return;
-      tailFallbackRead = true;
-      void readProducedFiles();
-    };
+      onRefused: () => {
+        if (!cancelled) void readProducedFiles();
+      },
+    });
 
     return () => {
       cancelled = true;
-      es.close();
+      tail.abort();
     };
     // initialStatus is read once at subscribe time; runId is the real identity.
     // `transport` is a dependency, not a convenience: the host rebuilds it when

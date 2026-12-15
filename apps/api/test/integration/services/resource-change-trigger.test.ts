@@ -33,7 +33,7 @@ import { dropNotifyTriggers } from "../../helpers/notify-triggers.ts";
 
 interface Frame {
   type: string;
-  op: string;
+  operation: string;
   org_id: string;
   ids: string[] | null;
   user_ids: string[] | null;
@@ -55,7 +55,11 @@ describe("notify_resource_change trigger", () => {
   beforeAll(async () => {
     await createNotifyTriggers(db);
     await listenClient.listen("resource_change", (raw) => {
-      frames.push(JSON.parse(raw) as Frame);
+      try {
+        frames.push(JSON.parse(raw) as Frame);
+      } catch {
+        // not a trigger payload: see the membership_change listener below
+      }
     });
   });
 
@@ -130,9 +134,27 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "insert", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
-      { type: "connection", op: "delete", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "INSERT",
+        org_id: ctx.orgId,
+        ids: [id!],
+        user_ids: [ctx.user.id],
+      },
+      {
+        type: "connection",
+        operation: "UPDATE",
+        org_id: ctx.orgId,
+        ids: [id!],
+        user_ids: [ctx.user.id],
+      },
+      {
+        type: "connection",
+        operation: "DELETE",
+        org_id: ctx.orgId,
+        ids: [id!],
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
@@ -163,7 +185,13 @@ describe("notify_resource_change trigger", () => {
       .where(eq(integrationConnections.id, id!));
     await settle();
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id!], user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "UPDATE",
+        org_id: ctx.orgId,
+        ids: [id!],
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
@@ -181,7 +209,13 @@ describe("notify_resource_change trigger", () => {
       .where(inArray(integrationConnections.id, [a!, b!]));
     await settle();
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [a!], user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "UPDATE",
+        org_id: ctx.orgId,
+        ids: [a!],
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
@@ -205,8 +239,20 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
-      { type: "connection", op: "update", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "UPDATE",
+        org_id: ctx.orgId,
+        ids: [id],
+        user_ids: [ctx.user.id],
+      },
+      {
+        type: "connection",
+        operation: "UPDATE",
+        org_id: ctx.orgId,
+        ids: [id],
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
@@ -241,7 +287,7 @@ describe("notify_resource_change trigger", () => {
     expect(frames.filter((f) => f.org_id === owner.orgId)).toEqual([
       {
         type: "connection",
-        op: "update",
+        operation: "UPDATE",
         org_id: owner.orgId,
         ids: [row!.id],
         user_ids: [owner.user.id],
@@ -265,14 +311,26 @@ describe("notify_resource_change trigger", () => {
     await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
     await settle();
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "delete", org_id: ctx.orgId, ids: [id], user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "DELETE",
+        org_id: ctx.orgId,
+        ids: [id],
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
   it("announces a membership gained, lost, re-roled and moved", async () => {
     const memberships: Array<{ user_id: string; org_id: string; op: string }> = [];
+    // The listener outlives this file (the listen client has no unlisten): a throw on a later
+    // file's malformed payload would be an uncaught error failing whichever test is running.
     await listenClient.listen("membership_change", (raw) => {
-      memberships.push(JSON.parse(raw));
+      try {
+        memberships.push(JSON.parse(raw));
+      } catch {
+        // not a trigger payload
+      }
     });
     const joiner = await createTestUser();
     const second = await createTestContext({ orgSlug: "rcorg-membership" });
@@ -318,7 +376,7 @@ describe("notify_resource_change trigger", () => {
 
     const inserted = ofOrg();
     expect(inserted).toHaveLength(1);
-    expect(inserted[0]!.op).toBe("insert");
+    expect(inserted[0]!.operation).toBe("INSERT");
     expect([...inserted[0]!.ids!].sort()).toEqual([...ids].sort());
   });
 
@@ -327,7 +385,13 @@ describe("notify_resource_change trigger", () => {
     await settle();
 
     expect(ofOrg()).toEqual([
-      { type: "connection", op: "insert", org_id: ctx.orgId, ids: null, user_ids: [ctx.user.id] },
+      {
+        type: "connection",
+        operation: "INSERT",
+        org_id: ctx.orgId,
+        ids: null,
+        user_ids: [ctx.user.id],
+      },
     ]);
   });
 
@@ -353,14 +417,14 @@ describe("notify_resource_change trigger", () => {
       [
         {
           type: "notification",
-          op: "insert",
+          operation: "INSERT",
           org_id: ctx.orgId,
           ids: [idOf(ctx.user.id)],
           user_ids: [ctx.user.id],
         },
         {
           type: "notification",
-          op: "insert",
+          operation: "INSERT",
           org_id: ctx.orgId,
           ids: [idOf(other.user.id)],
           user_ids: [other.user.id],

@@ -167,6 +167,8 @@ const NOT_SURFACED = new Set([
   "custom",
   "starting",
   "shutting_down",
+  // A realtime stream's refusal: the dashboard's streams reconnect after `Retry-After`, silently.
+  "too_many_streams",
   // RFC 8628 device-flow / token-endpoint answers, read by the CLI. (`access_denied` is one too,
   // but also a provider's answer to a declined consent that a social sign-in page shows: it is in
   // `SOCIAL_AUTH_ERROR_CODES`, with a sentence.)

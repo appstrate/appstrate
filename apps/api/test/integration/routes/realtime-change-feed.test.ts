@@ -116,7 +116,7 @@ describe("realtime change feed", () => {
 
     const frame = (overrides: Record<string, unknown>) => ({
       type: "connection",
-      op: "update",
+      operation: "UPDATE",
       org_id: ctx.orgId,
       ids: ["c1"],
       user_ids: null,
@@ -134,7 +134,7 @@ describe("realtime change feed", () => {
       expect(member.mock.calls.map(([evt]) => evt)).toEqual([
         {
           event: "resource_change",
-          data: { type: "connection", orgId: ctx.orgId, op: "update", ids: ["c1"] },
+          data: { type: "connection", orgId: ctx.orgId, operation: "UPDATE", ids: ["c1"] },
         },
       ]);
       expect(stranger).not.toHaveBeenCalled();
@@ -148,7 +148,7 @@ describe("realtime change feed", () => {
 
       await pgNotify(
         "resource_change",
-        frame({ type: "notification", op: "insert", ids: ["n1"], user_ids: [ctx.user.id] }),
+        frame({ type: "notification", operation: "INSERT", ids: ["n1"], user_ids: [ctx.user.id] }),
       );
       await waitFor(() => addressee.mock.calls.length > 0);
       await wait();
@@ -188,7 +188,10 @@ describe("realtime change feed", () => {
 
       const events = await collectSSEEvents(res.body!, 1, { ignoreEvents: ["ping"] });
       expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
-        ["resource_change", { type: "connection", orgId: ctx.orgId, op: "update", ids: ["own"] }],
+        [
+          "resource_change",
+          { type: "connection", orgId: ctx.orgId, operation: "UPDATE", ids: ["own"] },
+        ],
       ]);
     });
   });
@@ -262,7 +265,7 @@ describe("realtime change feed", () => {
       expect(owner.mock.calls.map(([evt]) => evt)).toEqual([
         {
           event: "resource_change",
-          data: { type: "connection", orgId: ctx.orgId, op: "insert", ids: [id] },
+          data: { type: "connection", orgId: ctx.orgId, operation: "INSERT", ids: [id] },
         },
       ]);
       expect(asMember).not.toHaveBeenCalled();
@@ -328,8 +331,14 @@ describe("realtime change feed", () => {
 
       const events = await collectSSEEvents(stream.body!, 3, { ignoreEvents: ["ping"] });
       expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
-        ["resource_change", { type: "notification", orgId: org.id, op: "insert", ids: [row!.id] }],
-        ["resource_change", { type: "notification", orgId: org.id, op: "update", ids: [row!.id] }],
+        [
+          "resource_change",
+          { type: "notification", orgId: org.id, operation: "INSERT", ids: [row!.id] },
+        ],
+        [
+          "resource_change",
+          { type: "notification", orgId: org.id, operation: "UPDATE", ids: [row!.id] },
+        ],
         ["request_done", { requestId }],
       ]);
     });
@@ -351,7 +360,7 @@ describe("realtime change feed", () => {
       const notify = (orgId: string) =>
         pgNotify("resource_change", {
           type: "connection",
-          op: "update",
+          operation: "UPDATE",
           org_id: orgId,
           ids: ["c"],
           user_ids: null,
@@ -376,7 +385,7 @@ describe("realtime change feed", () => {
       const frame = (orgId: string) =>
         pgNotify("resource_change", {
           type: "notification",
-          op: "insert",
+          operation: "INSERT",
           org_id: orgId,
           ids: ["n"],
           user_ids: [userId],
@@ -419,7 +428,10 @@ describe("realtime change feed", () => {
 
       const events = await collectSSEEvents(stream.body!, 2, { ignoreEvents: ["ping"] });
       expect(events.map((e) => [e.event, JSON.parse(e.data)])).toEqual([
-        ["resource_change", { type: "notification", orgId: ctx.orgId, op: "update", ids: [id] }],
+        [
+          "resource_change",
+          { type: "notification", orgId: ctx.orgId, operation: "UPDATE", ids: [id] },
+        ],
         ["request_done", { requestId }],
       ]);
     });
