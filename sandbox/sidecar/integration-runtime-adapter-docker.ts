@@ -32,6 +32,7 @@ import type { IntegrationSpawnSpec } from "./integrations-boot.ts";
 import {
   startTransparentEgressPlane,
   type TransparentEgressPlane,
+  type TransparentEgressPlaneOptions,
 } from "./integration-transparent-listener.ts";
 import {
   createRunnerPeers,
@@ -764,7 +765,12 @@ async function engineCpuCount(): Promise<number> {
   return count;
 }
 
-function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
+export function createDockerIntegrationRuntimeAdapter({
+  transparentPlane = {},
+}: {
+  /** Transparent plane ports and splicer stubs; tests cannot bind 53/443/80. */
+  transparentPlane?: Pick<TransparentEgressPlaneOptions, "ports" | "splicer">;
+} = {}): IntegrationRuntimeAdapter {
   const containerIds: string[] = [];
   /** Per-spawn host temp directories holding decoded fileMounts bytes. */
   const hostTempDirsByContainer: Map<string, string[]> = new Map();
@@ -803,6 +809,7 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       transparentEgress = await startTransparentEgressPlane({
         ipv4: () => sidecarIpOn(network),
         policyForPeer: policyForRunnerPeer(peers.runnerOf, transparentPolicies),
+        ...transparentPlane,
       });
       logger.info("docker integration adapter ready", { runId, runNetwork });
       return {
@@ -911,10 +918,24 @@ function createDockerIntegrationRuntimeAdapter(): IntegrationRuntimeAdapter {
       // DNS — only external lookups are forwarded. MITM-delivery runners are
       // deliberately excluded: splicing their traffic would silently bypass
       // credential injection; their contract stays proxy-env + CA trust.
+      // A forward-proxy runner (`network`) has a null CA path too: the
+      // splicers refuse it (its policy allows nothing) and its proxy resolves
+      // names sidecar-side, so an open runner loses nothing. A closed runner
+      // always gets it, whatever its listener: it is what keeps Docker's
+      // embedded DNS (≥ 27, even on an `internal` network) from forwarding
+      // its lookups out, so without it the runner is refused.
+      const closed = spec.network === "closed";
       const dnsFlags: string[] =
-        egress && egress.caCertHostPath === null && transparentEgress
+        transparentEgress && (closed || (egress && egress.caCertHostPath === null))
           ? ["--dns", transparentEgress.ipv4]
           : [];
+      if (closed && dnsFlags.length === 0) {
+        throw new Error(
+          `${spec.integrationId}: refusing to spawn — this run has no Internet access, and the ` +
+            "sidecar's DNS responder is not up to keep the runner's lookups inside the run " +
+            "(see the earlier 'transparent egress unavailable' warning)",
+        );
+      }
 
       // Deliver integration credentials off-argv via a 0600 env-file. `docker
       // create` reads the file synchronously and bakes the values into the

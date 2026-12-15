@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { connect as netConnect, createServer as netCreateServer } from "node:net";
 import type { Server as NetServer } from "node:net";
-import { createForwardProxy, type ForwardProxyResult } from "../forward-proxy.ts";
+import { createForwardProxy, REFUSAL_HEADER, type ForwardProxyResult } from "../forward-proxy.ts";
 import { logger } from "../logger.ts";
 import { halfCloseClient, startLateReplyServer } from "./helpers/half-close.ts";
 
@@ -105,6 +105,7 @@ function makeProxy(
   overrides?: Partial<Parameters<typeof createForwardProxy>[0]>,
 ): ForwardProxyResult {
   const result = createForwardProxy({
+    integrationId: "@appstrate/sandbox",
     listenPort: 0,
     listenHost: "127.0.0.1",
     // Allow 127.0.0.1 by default for testing (otherwise echo server is blocked)
@@ -346,6 +347,7 @@ describe("peer gate", () => {
         target: `http://127.0.0.1:${echo.port}/x`,
         reason: "peer-not-allowed",
         peer: "127.0.0.1",
+        integrationId: "@appstrate/sandbox",
       });
     } finally {
       warn.mockRestore();
@@ -365,6 +367,7 @@ describe("peer gate", () => {
         target: `127.0.0.1:${echo.port}`,
         reason: "peer-not-allowed",
         peer: "127.0.0.1",
+        integrationId: "@appstrate/sandbox",
       });
     } finally {
       warn.mockRestore();
@@ -624,5 +627,154 @@ describe("lifecycle", () => {
     // Remove from cleanup list since we closed manually
     const idx = servers.indexOf(proxy);
     if (idx !== -1) servers.splice(idx, 1);
+  });
+});
+
+// --- Closed: the platform withheld Internet access ---
+
+/** A raw CONNECT: the whole answer, read until the proxy closes the socket. */
+function rawConnect(proxyPort: number, target: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = netConnect(proxyPort, "127.0.0.1", () => {
+      socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
+    });
+    let data = "";
+    socket.on("data", (chunk) => (data += chunk.toString()));
+    socket.on("end", () => {
+      socket.end();
+      resolve(data);
+    });
+    socket.on("error", reject);
+    setTimeout(() => {
+      socket.destroy();
+      reject(new Error("CONNECT timeout"));
+    }, 5000);
+  });
+}
+
+describe("closed forward proxy", () => {
+  /** A closed proxy beside witnesses that must see nothing: a target, an upstream, the resolver. */
+  async function closedProxy(isPeerAllowed: () => Promise<boolean> = async () => true) {
+    const echo = await startEchoServer();
+    let targetConnections = 0;
+    echo.server.on("connection", () => targetConnections++);
+    const upstream = await startFakeUpstream();
+    const resolved: string[] = [];
+    const proxy = makeProxy({
+      closed: true,
+      proxyUrl: `http://127.0.0.1:${upstream.port}`,
+      resolveHostFn: async (host: string) => {
+        resolved.push(host);
+        return ["93.184.215.14"];
+      },
+      isPeerAllowed,
+    });
+    await proxy.ready;
+    const untouched = () => {
+      expect(targetConnections).toBe(0);
+      expect(upstream.receivedHttpHosts).toEqual([]);
+      expect(upstream.receivedConnectTargets).toEqual([]);
+      expect(resolved).toEqual([]);
+    };
+    return { echo, port: proxy.address().port, untouched };
+  }
+
+  it("refuses every plain-HTTP request by policy, dialling and resolving nothing", async () => {
+    const { echo, port, untouched } = await closedProxy();
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      for (const url of [
+        `http://127.0.0.1:${echo.port}/x?token=secret`,
+        "http://example.test/path?q=1",
+      ]) {
+        const res = await httpViaProxy(port, url);
+        expect(res.status).toBe(403);
+        expect(res.headers[REFUSAL_HEADER.toLowerCase()]).toBe("egress_policy");
+        expect(res.body).toContain("no Internet access");
+      }
+      untouched();
+      // host:port only: never the path, never the query.
+      expect(warn).toHaveBeenCalledWith("forward proxy event", {
+        kind: "request-refused",
+        target: "example.test:80",
+        reason: "egress-policy",
+        integrationId: "@appstrate/sandbox",
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("secret");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("refuses every CONNECT by policy with the refusal header and a body", async () => {
+    const { echo, port, untouched } = await closedProxy();
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      for (const target of [`127.0.0.1:${echo.port}`, "example.test:443"]) {
+        const answer = await rawConnect(port, target);
+        expect(answer.startsWith("HTTP/1.1 403 Forbidden\r\n")).toBe(true);
+        expect(answer).toContain(`${REFUSAL_HEADER}: egress_policy\r\n`);
+        expect(answer.split("\r\n\r\n")[1]).toContain("no Internet access");
+      }
+      untouched();
+      expect(warn).toHaveBeenCalledWith("forward proxy event", {
+        kind: "tunnel-refused",
+        target: "example.test:443",
+        reason: "egress-policy",
+        integrationId: "@appstrate/sandbox",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("still refuses another runner as a peer, not by policy", async () => {
+    const { port, untouched } = await closedProxy(async () => false);
+    const warn = spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      const res = await httpViaProxy(port, "http://example.test/");
+      expect(res.status).toBe(403);
+      expect(res.headers[REFUSAL_HEADER.toLowerCase()]).toBeUndefined();
+      const tunnel = await connectViaProxy(port, "example.test:443");
+      expect(tunnel.statusCode).toBe(403);
+      untouched();
+      const reasons = warn.mock.calls.map(([, fields]) => (fields as { reason: string }).reason);
+      expect(reasons).toEqual(["peer-not-allowed", "peer-not-allowed"]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+// --- Open: what a sandbox reaches is logged, host:port only ---
+
+describe("open forward proxy inventory", () => {
+  it("logs each forwarded request and opened tunnel by host:port", async () => {
+    const echo = await startEchoServer();
+    const proxy = makeProxy();
+    await proxy.ready;
+    const { port } = proxy.address();
+    const info = spyOn(logger, "info").mockImplementation(() => {});
+    try {
+      expect(
+        (await httpViaProxy(port, `http://127.0.0.1:${echo.port}/p?token=secret`)).status,
+      ).toBe(200);
+      expect((await connectViaProxy(port, `127.0.0.1:${echo.port}`)).statusCode).toBe(200);
+      const events = info.mock.calls.filter(([message]) => message === "forward proxy event");
+      expect(events.map(([, fields]) => fields)).toEqual([
+        {
+          kind: "request-forwarded",
+          target: `127.0.0.1:${echo.port}`,
+          integrationId: "@appstrate/sandbox",
+        },
+        {
+          kind: "tunnel-opened",
+          target: `127.0.0.1:${echo.port}`,
+          integrationId: "@appstrate/sandbox",
+        },
+      ]);
+    } finally {
+      info.mockRestore();
+    }
   });
 });
