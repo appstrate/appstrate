@@ -81,13 +81,13 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
   // Where no space opens it, the notice names none.
   const readSpaceId = useCurrentSpaceId();
   const noSpace = readSpaceId === null ? t("detail.roleLimit.noSpace") : undefined;
-  // The model verdict alone: it holds whatever else blocks the run first. Read here, beside the
-  // detail, so the alert does not wait for the loading gate. In « Tous les espaces » the run's
-  // space is chosen at launch: no one space's pin is read.
-  // Not read once the agent is known not placed here, where no model is pinned for it.
-  const modelBlocker = useAgentModelBlocker(detail?.availability === null ? undefined : packageId, {
-    spanning,
-  });
+  // The model verdict alone: it holds whatever else blocks the run first. In « Tous les espaces »
+  // the run's space is chosen at launch: no one space's pin is read. Read once the detail says the
+  // agent is placed here: elsewhere the space pins no model for it, and the read would be a 404.
+  const modelBlocker = useAgentModelBlocker(
+    detail && detail.availability !== null ? packageId : undefined,
+    { spanning },
+  );
 
   const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
