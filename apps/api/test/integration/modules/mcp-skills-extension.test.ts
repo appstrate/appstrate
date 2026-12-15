@@ -211,7 +211,11 @@ describe("skills/list and resources/read", () => {
       [owner.defaultSpaceId]: ["mcp:read"],
       [teamB.id]: ["mcp:read", "skills:read"],
     });
-    expect((await listUris(readsB)).sort()).toEqual([toneInB, teamUri()].sort());
+    // Its `skills:read` in B, where the skill is placed, reads it whatever space the URI names
+    // (#2689): the first space listing it is the home, and that URI reads.
+    expect((await listUris(readsB)).sort()).toEqual([toneUri(), teamUri()].sort());
+    const readFromHome = await call(readsB, "resources/read", { uri: toneUri() });
+    expect((readFromHome.result?.contents as Array<{ uri: string }>)[0]!.uri).toBe(toneUri());
     // The URI of a space whose copy is not listed still reads it there.
     const read = await call(ownerHeaders(), "resources/read", { uri: toneInB });
     expect((read.result?.contents as Array<{ uri: string }>)[0]!.uri).toBe(toneInB);
@@ -875,5 +879,22 @@ describe("search across spaces", () => {
     const outside = await search(bound, { kinds: ["agent"], space_id: third.id });
     expect(outside.isError).toBe(true);
     expect(outside.data.code).toBe("unknown_space");
+
+    // A `skill://` read enters the space its URI names when the set holds it: each space of the
+    // set serves its skill, whichever one the call entered.
+    for (const uri of [toneUri(), teamUri()]) {
+      const read = await call(bound, "resources/read", { uri });
+      expect((read.result?.contents as Array<{ uri: string }> | undefined)?.[0]?.uri).toBe(uri);
+    }
+    // A URI naming a space outside the set widens nothing: neither the skill placed there alone,
+    // nor one of the set's skills placed there too, which the owner reads in that space.
+    await seedSpacePackage(third.id, TEAM);
+    for (const uri of [
+      `skill://${third.id}/skillsext/third/third/SKILL.md`,
+      teamUri().replace(teamB.id, third.id),
+    ]) {
+      expect((await call(bound, "resources/read", { uri })).error?.code).toBe(-32002);
+      expect((await call(ownerHeaders(), "resources/read", { uri })).error).toBeUndefined();
+    }
   });
 });

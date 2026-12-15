@@ -616,13 +616,28 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     "`<type>:share` in the package's home, plus `callerMayOffer` (an owner or admin session) for an axis; a system package takes `callerMayOffer` alone",
     [[["PUT"], "/api/packages/{scope}/{name}/access"]],
   ),
-  ...rowDecided("`loadFileExplorerPackage`: placement and `<type>:read`; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/files"],
-    [["GET"], "/api/packages/{scope}/{name}/files/content"],
-  ]),
-  ...rowDecided("placement, `<type>:read` and the org's copy restriction; a draft asks its home", [
-    [["GET"], "/api/packages/{scope}/{name}/{version}/download"],
-  ]),
+  ...rowDecided(
+    "`assertPackageContentRead`: `<type>:read` in a space where the package is placed; a draft asks its home",
+    [
+      [["GET"], "/api/packages/{scope}/{name}/files"],
+      [["GET"], "/api/packages/{scope}/{name}/files/content"],
+    ],
+  ),
+  ...rowDecided(
+    "`assertPackageContentRead` and the org's copy restriction; a draft asks its home",
+    [[["GET"], "/api/packages/{scope}/{name}/{version}/download"]],
+  ),
+  ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
+    rowDecided(
+      "`requirePackageContentRead`: the type's read in a space where the package is placed (an agent's detail at sight level)",
+      [
+        [["GET"], `/api/packages/${segment}/{scope}/{name}`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/info`],
+        [["GET"], `/api/packages/${segment}/{scope}/{name}/versions/{version}`],
+      ],
+    ),
+  ),
   ...Object.values(PACKAGE_TYPE_ROUTE_SEGMENT).flatMap((segment) =>
     rowDecided("`requirePackageInOrg()`: the type's write/delete permission in its home", [
       [["PATCH", "DELETE"], `/api/packages/${segment}/{scope}/{name}`],
@@ -705,10 +720,10 @@ describe("every /api/ operation has a readable requirement", () => {
   });
 
   it("allowlists a method, not the path: a guarded method there is still judged", () => {
-    // `PUT`/`DELETE` on a package are row-decided; `GET` on the same path is not.
-    expect(op("getAgentPackage").requirement.requirements).toEqual(["agents:read|agents:run"]);
-    expect(covers(NO_MOUNTED_GUARD, op("getAgentPackage"))).toBe(false);
-    expect(covers(NO_MOUNTED_GUARD, op("updateAgent"))).toBe(true);
+    // `POST` on a space's packages is row-decided; `GET` on the same path is not.
+    expect(op("listSpacePackages").requirement.targetSpaceRequirements).toEqual(["spaces:read"]);
+    expect(covers(NO_MOUNTED_GUARD, op("listSpacePackages"))).toBe(false);
+    expect(covers(NO_MOUNTED_GUARD, op("activatePackage"))).toBe(true);
   });
 });
 

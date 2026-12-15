@@ -344,11 +344,10 @@ describe("Packages API", () => {
       });
 
       expect(res.status).toBe(404);
-      // Agents answer this route through their own `agentDetailHandler`, which
-      // spells the word itself — pinned here so it cannot drift away from the
-      // wording the generic handlers derive from `labelSingular`.
+      // The content read answers before any handler, with the text of a package it may not
+      // read: an absent id and an unreadable one are worded alike.
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Agent '@pkgorg/does-not-exist' not found");
+      expect(body.detail).toBe("Package '@pkgorg/does-not-exist' not found");
     });
 
     it("returns 404 for package from another org", async () => {
@@ -469,14 +468,12 @@ describe("Packages API", () => {
       });
 
       expect(res.status).toBe(404);
-      // The detail names ONE skill, not the plural route label. The singular is
-      // declared per route config (`labelSingular`) rather than sliced off the
-      // plural, so this pins the text a reader of the error actually sees.
+      // The content read's refusal, worded as for an agent.
       const body = (await res.json()) as { detail: string };
-      expect(body.detail).toBe("Skill '@pkgorg/nope' not found");
+      expect(body.detail).toBe("Package '@pkgorg/nope' not found");
     });
 
-    it("returns 404 from custom space when skill is not installed", async () => {
+    it("serves a skill from a custom space where it is not placed, projected there", async () => {
       await seedPackage({
         id: "@pkgorg/hidden-skill",
         orgId: ctx.orgId,
@@ -486,7 +483,7 @@ describe("Packages API", () => {
           name: "@pkgorg/hidden-skill",
           version: "0.1.0",
           type: "skill",
-          description: "Hidden from custom space",
+          description: "Not placed in the custom space",
         },
         draftContent: "# Hidden",
       });
@@ -497,11 +494,13 @@ describe("Packages API", () => {
         createdBy: ctx.user.id,
       });
 
+      // Homed in the default space, where the caller reads skills.
       const res = await app.request("/api/packages/skills/@pkgorg/hidden-skill", {
         headers: { ...authHeaders(ctx), "X-Space-Id": customApp.id },
       });
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: "@pkgorg/hidden-skill", availability: null });
     });
 
     it("returns 200 from custom space when skill is installed", async () => {

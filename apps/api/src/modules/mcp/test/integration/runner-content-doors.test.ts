@@ -3,8 +3,9 @@
 /**
  * A `runner` launches a team's agents and reads none of their content. Their personal space, where
  * they hold a role that reads agents, opens none of it either: a real MCP instance token
- * re-entering through `invoke_operation` there is answered 404 on the detail and on a version,
- * and an operator's token is served both.
+ * re-entering through `invoke_operation` there is answered the detail's SUMMARY (the runner holds
+ * `agents:run` where the agent is placed, RBAC spec §3.4) and 404 on a version, and an operator's
+ * token is served both in full.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -60,10 +61,14 @@ describe("a team agent's content from a member's personal space, through an MCP 
     return [await invoke("getAgentPackage"), await invoke("getAgentVersionDetail", "1.0.0")];
   }
 
-  it("is a 404 for a runner of the team and served to an operator", async () => {
-    for (const answer of await readAtHome(await memberContext(owner, "member", "runner"))) {
-      expect(answer.status, JSON.stringify(answer.body)).toBe(404);
-    }
+  it("is the summary and a 404 for a runner of the team, and served to an operator", async () => {
+    const [detail, version] = await readAtHome(await memberContext(owner, "member", "runner"));
+    expect(detail!.status, JSON.stringify(detail!.body)).toBe(200);
+    expect(detail!.body).not.toHaveProperty("prompt");
+    expect(detail!.body).not.toHaveProperty("manifest");
+    expect(JSON.stringify(detail!.body)).not.toContain(PROMPT);
+    expect(version!.status, JSON.stringify(version!.body)).toBe(404);
+    expect(JSON.stringify(version!.body)).not.toContain(PROMPT);
     for (const answer of await readAtHome(await memberContext(owner, "member", "operator"))) {
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
       expect(JSON.stringify(answer.body)).toContain(PROMPT);
