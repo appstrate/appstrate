@@ -55,7 +55,7 @@ function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
 
 async function makeApp(overrides?: Partial<AppDeps>, token = "tok-abc") {
   const appDeps = makeDeps(overrides);
-  const runtimeDeps = buildSidecarRuntimeDeps(appDeps, null);
+  const runtimeDeps = buildSidecarRuntimeDeps(appDeps);
   const host = await buildApiCallHost(
     [
       {
