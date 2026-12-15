@@ -101,11 +101,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(bounds).not.toBeNull();
       const x = bounds!.x + bounds!.width / 2;
       const y = bounds!.y + bounds!.height / 2;
+      // The handle sits in its column's head.
+      const name = await handle.locator("..").boundingBox();
       await page.mouse.move(x, y);
       await page.mouse.down();
-      // Wide enough to make the table scroll at 700px, narrow enough for the held name to
-      // fit the scroller: a sticky cell wider than its scrollport slides with the scroll.
-      await page.mouse.move(x + 150, y, { steps: 5 });
+      // A name of 440px: wide enough to make the table scroll at 700px, narrow enough for the
+      // held name to fit the scroller (a sticky cell wider than its scrollport slides with the
+      // scroll). Set as a width, not a step, so it does not hang on the other columns'.
+      await page.mouse.move(x + 440 - name!.width, y, { steps: 5 });
       await page.mouse.up();
       await page.setViewportSize({ width: 700, height: 900 });
       const scroller = table.locator("..");
