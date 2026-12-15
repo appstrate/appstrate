@@ -12,7 +12,11 @@ export const CONFIGURATION_TAB = "configuration";
 
 export type ConfigurationSection = "model" | "size" | "inputs" | "connections" | "schedules";
 
-export type IntegrationConfigurationSection = "authentication" | "access" | "tools";
+/** Every integration shows these; `tools` joins them when the server lists tools to review. */
+export const INTEGRATION_CONFIGURATION_SECTIONS = ["authentication", "access"] as const;
+
+export type IntegrationConfigurationSection =
+  (typeof INTEGRATION_CONFIGURATION_SECTIONS)[number] | "tools";
 
 /** Edited by one editor. */
 export const AGENT_DEFINITION_SECTIONS = ["general", "schema", "skills", "integrations"] as const;

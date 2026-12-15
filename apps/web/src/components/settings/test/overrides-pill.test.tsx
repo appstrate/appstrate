@@ -263,11 +263,12 @@ describe("the organization's value under a space's own", () => {
 
 describe("an integration's governance pill (its default, an agent's pin)", () => {
   type Pill = Parameters<typeof OverridesPill<string>>[0];
+  const OWN = { ...VENTES, value: "conn_gpt" };
   function pillProps(value: string | null): Pill {
     let props: Pill | undefined;
     function Probe(): null {
       const tree = IntegrationOverridesPill<string>({
-        overrides: [VENTES],
+        overrides: [OWN],
         value,
         none: "Aucune",
         describe: (own, missing) => `${own} (${missing})`,
@@ -283,14 +284,16 @@ describe("an integration's governance pill (its default, an agent's pin)", () =>
   }
 
   it("names the organization's value, or what a space following none gets", () => {
-    expect(pillProps("m_claude").organization.label).toBe("m_claude (Connexion indisponible)");
+    expect(pillProps("conn_claude").organization.label).toBe(
+      "conn_claude (Connexion indisponible)",
+    );
     expect(pillProps(null).organization.label).toBe("Aucune");
   });
 
   it("names a space's own connection the organization's cannot, and states a consequence by its key", () => {
     const pill = pillProps(null);
-    expect(pill.format("m_gpt")).toBe("m_gpt (Connexion de l’espace)");
-    expect(pill.consequence?.(null, "m_gpt")).toBe("Rétablir");
-    expect(pillProps("m_claude").consequence?.("m_claude", "m_gpt")).toBeNull();
+    expect(pill.format("conn_gpt")).toBe("conn_gpt (Connexion de l’espace)");
+    expect(pill.consequence?.(null, "conn_gpt")).toBe("Rétablir");
+    expect(pillProps("conn_claude").consequence?.("conn_claude", "conn_gpt")).toBeNull();
   });
 });

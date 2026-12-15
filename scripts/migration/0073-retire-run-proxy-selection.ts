@@ -30,7 +30,8 @@
  * (`runs.proxy_label` is history, `0135` drops it) and writes no `PROXY_URL`.
  *
  * Exit: 0 nothing to retire; 1 something `--apply` would change is left (dry run), a
- * `SYSTEM_PROXIES` key or an unusable `PROXY_URL` (dry run), or a failure; 2 usage, or neither
+ * `SYSTEM_PROXIES` key (dry run), or a failure (an unusable `PROXY_URL` is one: the audit names it,
+ * then the database client's import refuses it); 2 usage, or neither
  * `DATABASE_URL` nor `PGLITE_DATA_DIR` set (`lib/database-target.ts`). `--apply` exits 0 once
  * nothing of `RETIRED` is left, `0135`'s precondition included; the environment stays the
  * operator's to change.
@@ -219,7 +220,6 @@ function auditEnvironment(out: (line: string) => void): {
           : proxyUrl.state
     }`,
   );
-  if (proxyUrl.state === "unusable") remains.push("PROXY_URL is unusable");
   const systemProxies = new Map<string, string | null>();
   if (system.state === "unparseable") {
     out("  SYSTEM_PROXIES: set but not a JSON array — its entries cannot be listed");

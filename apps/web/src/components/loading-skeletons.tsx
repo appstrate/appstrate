@@ -42,7 +42,11 @@ import { onboardingSteps } from "../lib/onboarding-entry";
 import { useBreadcrumb } from "../stores/breadcrumb-store";
 import type { BreadcrumbEntry } from "../stores/breadcrumb-store";
 import { useRouteHandle } from "../hooks/use-route-handle";
-import { CONFIGURATION_TAB } from "../lib/settings-section-href";
+import {
+  CONFIGURATION_TAB,
+  INTEGRATION_CONFIGURATION_SECTIONS,
+} from "../lib/settings-section-href";
+import { AgentDetailSplit } from "./agent-detail/agent-detail-split";
 import { agentConfigurationSections } from "../lib/agent-configuration-sections";
 import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_PLACEHOLDER, settingsTabsAt } from "../lib/settings-surface";
@@ -283,6 +287,29 @@ export function RailPanelBlocks({ rows, children }: { rows: number; children?: R
   );
 }
 
+/**
+ * A run's Résultats tab before its sections are known (`RunResultsView`'s own frame): the rail's
+ * rows, then the open section's text. The page's skeleton and the view draw this one.
+ */
+export function RunResultsSkeleton() {
+  return (
+    <AgentDetailSplit
+      data-run-results-split
+      railClassName="p-3"
+      rail={
+        <div className="flex flex-col gap-0.5">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      }
+    >
+      <section className="min-w-0 p-6">
+        <TextSkeleton lines={4} />
+      </section>
+    </AgentDetailSplit>
+  );
+}
+
 /** An agent's memory: its toolbar, the one-line hint under it, then the table's own card. */
 function MemoryTabBlocks() {
   return (
@@ -357,7 +384,7 @@ const PACKAGE_HEADER_CONTROLS: Record<PackageType, number> = { agent: 2, integra
 /** The Configuration rail's rows: its heading, then the sections every package of the type shows. */
 const CONFIGURATION_RAIL_ROWS: Record<"agent" | "integration", number> = {
   agent: 1 + agentConfigurationSections({ integrations: false, inputs: false }).length,
-  integration: 1 + 2, // Authentification, Accès
+  integration: 1 + INTEGRATION_CONFIGURATION_SECTIONS.length,
 };
 
 /**
@@ -436,8 +463,9 @@ export function RunDetailSkeleton({ agentName }: { agentName?: string }) {
         tab === "journal" ? (
           <JournalTabBlocks />
         ) : tab === "results" ? (
-          // As many as `RunResultsView`'s own loading rail.
-          <RailPanelBlocks rows={2} />
+          <div className="bg-card overflow-hidden rounded-lg border">
+            <RunResultsSkeleton />
+          </div>
         ) : (
           <RunOverviewSkeleton />
         )

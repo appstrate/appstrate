@@ -51,7 +51,7 @@ describe("scheduleCreatePayload", () => {
     });
   });
 
-  it("sends the picked actor, version, model and picks, and no route choice", () => {
+  it("sends the picked actor, version, model and picks", () => {
     expect(
       create({
         overrides: { connection_overrides: PICKS, model_id_override: "m1" },
@@ -160,7 +160,7 @@ describe("scheduleUpdatePayload", () => {
 });
 
 describe("scheduleExecutionPayload", () => {
-  it("sends every override, null when cleared, and no route choice", () => {
+  it("sends every override, null when cleared", () => {
     expect(scheduleExecutionPayload({})).toEqual({
       model_id_override: null,
       generation_config_override: null,

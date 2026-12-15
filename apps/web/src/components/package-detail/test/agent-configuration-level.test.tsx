@@ -80,6 +80,8 @@ function renderSection(
       modelId?: string | null;
       generation?: Generation;
       run_size?: "s" | "m" | "l" | null;
+      /** The organization's size as the space's size read carries it, apart from the organization's own settings. */
+      organizationRunSize?: "s" | "m" | "l" | null;
     };
     /** The agent's input in the space: its `city` field, or none. */
     input?: {
@@ -156,7 +158,7 @@ function renderSection(
       in_force: { value: space.run_size ?? organization.run_size ?? "s", source: "space" },
       default_size: "s",
       applied: true,
-      organization: { run_size: organization.run_size ?? null },
+      organization: { run_size: space.organizationRunSize ?? organization.run_size ?? null },
       sizes: [
         { size: "s", memory_mb: 1024, cpu: 1, allowed: true, held_size: "s" },
         { size: "m", memory_mb: 2048, cpu: 2, allowed: true, held_size: "m" },
@@ -231,7 +233,11 @@ describe("the inherit option", () => {
     [
       "in « Tous les espaces », names the default alone",
       "size",
-      { spanning: true, permissions: ORG_CONFIGURES, space: { run_size: "m" } },
+      {
+        spanning: true,
+        permissions: ORG_CONFIGURES,
+        space: { run_size: "m", organizationRunSize: "m" },
+      },
       "Hériter (S · ",
     ],
     [

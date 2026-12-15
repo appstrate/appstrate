@@ -300,7 +300,7 @@ describe("launchFromOptions", () => {
 });
 
 describe("the launch body", () => {
-  it("carries every option a launch sets, and no route choice: the instance owns it", () => {
+  it("carries every option a launch sets", () => {
     const { body } = runAgentRequest(
       "@acme/reporter",
       launchFromOptions({

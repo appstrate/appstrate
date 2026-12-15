@@ -316,7 +316,7 @@ describe("a chat turn's loopback bearer on the MCP endpoints", () => {
       })}`,
       "X-Org-Id": owner.orgId,
     });
-    const space = { name: "Egress" };
+    const space = { name: "Ventes" };
     const statusOf = async (
       permissions: readonly string[],
       operationId: string,
