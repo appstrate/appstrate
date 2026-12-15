@@ -264,6 +264,26 @@ describe("describeResolution — soft default set", () => {
       expect(view.softDefaultIds).toEqual([]);
     }
   });
+
+  it("says whose the soft default is from the verdict's level", () => {
+    const soft = (level: IntegrationAgentResolution["level"]) =>
+      describeResolution(
+        resolution({ source: "org_default", level, org_default_connection_ids: ["a"] }),
+      ).softDefaultByOrganization;
+    expect(soft("organization")).toBe(true);
+    expect(soft("space")).toBe(false);
+    expect(soft(null)).toBe(false);
+    // The level of another layer says nothing of the soft default's.
+    expect(
+      describeResolution(
+        resolution({
+          source: "admin_pin",
+          level: "organization",
+          admin_pinned_connection_ids: ["a"],
+        }),
+      ).softDefaultByOrganization,
+    ).toBe(false);
+  });
 });
 
 describe("describeResolution — empty picker prompt", () => {

@@ -32,6 +32,8 @@ interface ResolutionView {
   additionsAllowed: boolean;
   /** The soft org default's whole stored set, incl. members candidates hide. */
   softDefaultIds: string[];
+  /** That soft default is the organization's, inherited from « Tous les espaces » (`level`). */
+  softDefaultByOrganization: boolean;
   /** Connection health, not run relevance (the server's `run_blocking`): bound, with no error. */
   resolved: boolean;
   emptyPickerPrompt: EmptyPickerPrompt;
@@ -54,6 +56,7 @@ export function describeResolution(resolution: IntegrationAgentResolution): Reso
     lockedByOrganization: !!lock && source === lock.source && resolution.level === "organization",
     additionsAllowed: resolution.additional_connections_allowed,
     softDefaultIds: source === "org_default" ? orgDefault : [],
+    softDefaultByOrganization: source === "org_default" && resolution.level === "organization",
     resolved: code === null && resolution.resolved_connection_ids.length > 0,
     emptyPickerPrompt:
       code === "must_choose_connection" || resolution.warning?.code === "must_choose_connection"

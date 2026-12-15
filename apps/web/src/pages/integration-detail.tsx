@@ -56,14 +56,18 @@ import { usePermissions } from "../hooks/use-permissions";
 import { manifestServerRead, toolSnapshot } from "../lib/integration-tool-snapshot";
 import { resolveIntegrationConfigurationSection } from "../lib/integration-settings-sections";
 import { usePackageDetail } from "../hooks/use-packages";
-import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
+import {
+  useIntegrationDetail,
+  useIntegrationDetailsIn,
+  useSpaceIntegrationDefault,
+} from "../hooks/use-integrations";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { isSpaceId } from "../lib/addresses";
+import { ALL_SPACES, isSpaceId, packageRest } from "../lib/addresses";
 import {
   CONFIGURATION_TAB,
   integrationConfigurationHref,
@@ -347,6 +351,9 @@ export function IntegrationDetailPage() {
     onConfigure: openAuthentication,
     enabled: addsConnections,
   });
+  // The level storing the default in force in the working space: the line under the Connexions
+  // table names it, and leads where it is set (« Tous les espaces » for the organization's).
+  const defaultInForce = useSpaceIntegrationDefault(!spanning && packageId ? packageId : undefined);
 
   // Only the integration detail gates the page; the package detail brings `source` and
   // follows in place (badges, read-only alert, actions menu).
@@ -485,12 +492,22 @@ export function IntegrationDetailPage() {
           />
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
-            exceptions are set in Configuration › Règles de connexion. */}
-        {!spanning && active && detail.auths.length > 0 && (
+            exceptions are set in Configuration › Règles de connexion, the space's or, for a
+            default the organization imposes, the organization's in « Tous les espaces ». */}
+        {!spanning && active && detail.auths.length > 0 && !defaultInForce.isLoading && (
           <DefaultConnectionLine
             detail={detail}
+            defaultLevel={defaultInForce.data?.level ?? null}
             editHref={
               canConfigure ? integrationConfigurationHref(location.pathname, "access") : undefined
+            }
+            organizationEditHref={
+              can("org-integrations:configure")
+                ? integrationConfigurationHref(
+                    studio(packageRest("integration", packageId), ALL_SPACES),
+                    "access",
+                  )
+                : undefined
             }
           />
         )}

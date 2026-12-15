@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import type { GovernanceLevel } from "@appstrate/shared-types";
 import {
   invalidateIntegrationQueries,
   useIntegrationReadinessEntry,
@@ -77,7 +78,7 @@ export type ConnectionPicker = NonNullable<ReturnType<typeof useConnectionPicker
 
 /** One thing wrong with a set, said on its own line (with its way out, in the modal). */
 export type PickerProblem =
-  | { kind: "unavailable"; count: number; fromDefault: boolean }
+  | { kind: "unavailable"; count: number; fromDefault: GovernanceLevel | null }
   | { kind: "imposedUnavailable"; count: number }
   | { kind: "tooLarge" }
   | { kind: "dead"; conn: IntegrationCandidate }
@@ -164,6 +165,7 @@ export function useConnectionPicker(
     lockedByOrganization,
     additionsAllowed,
     softDefaultIds,
+    softDefaultByOrganization,
     emptyPickerPrompt,
   } = describeResolution(resolution);
   // Open to additions, the locked set always binds and the pick only adds to it: it is kept out
@@ -212,7 +214,13 @@ export function useConnectionPicker(
       }) ?? []);
   const shownAddedIds = notImposed(shownIds);
   const pickedNone = explicitIds?.length === 0;
-  const fromDefault = explicitIds === null && softDefaultIds.length > 0;
+  // The level of the soft default the shown set comes from, when it does.
+  const fromDefault: GovernanceLevel | null =
+    explicitIds === null && softDefaultIds.length > 0
+      ? softDefaultByOrganization
+        ? "organization"
+        : "space"
+      : null;
   // A shown member that is no candidate blocks the run: an imposed one is the admin's to fix.
   const unavailableIds = unavailableConnectionIds(shownAddedIds, candidateIds);
   const imposedUnavailableIds = unavailableConnectionIds(imposedIds, candidateIds);

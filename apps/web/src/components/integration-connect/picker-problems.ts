@@ -14,9 +14,11 @@ export function problemText(
   switch (problem.kind) {
     case "unavailable":
       return t(
-        problem.fromDefault
-          ? "detail.integrationMemberPicker.defaultUnavailableWarning"
-          : "detail.integrationMemberPicker.unavailableWarning",
+        problem.fromDefault === "organization"
+          ? "detail.integrationMemberPicker.organizationDefaultUnavailableWarning"
+          : problem.fromDefault === "space"
+            ? "detail.integrationMemberPicker.defaultUnavailableWarning"
+            : "detail.integrationMemberPicker.unavailableWarning",
         { count: problem.count },
       );
     case "imposedUnavailable":

@@ -41,6 +41,14 @@ function SpacesBadge({ names, text }: { names: readonly string[]; text: string }
 const STACKED_TILES = 2;
 
 /**
+ * The lead space's box never gets narrower than its tiles: a grid whose name column alone shrinks,
+ * to nothing, so the name is cut with an ellipsis. A flex box with `min-w-0` (`SpaceName`'s own)
+ * may be squeezed below its tiles, which then spill out of it and are painted over what follows
+ * on the line (each tile is its own stacking context, `TileStack`).
+ */
+const LEAD_LAYOUT = "grid min-w-auto grid-flow-col grid-cols-[auto_minmax(0,max-content)]";
+
+/**
  * The spaces a package is active in (`spaceIds`), in a list spanning spaces or a detail header:
  * its home's tile with the others' stacked behind, its home's name, then the others as a count.
  * Switched off at home, its first active space leads instead. A system package has no home: its
@@ -67,11 +75,17 @@ export function PackageSpaces({ item }: { item: PackageSpacesOf }) {
   });
   if (system && spaceIds.length === 0) return null;
   return (
-    <span className="text-muted-foreground flex min-w-0 items-center gap-2">
+    // No `min-w-0`: the box keeps its automatic minimum, the lead's tiles and the count, so a
+    // line squeezing it cuts the lead's name and never pushes a tile or the count out of it.
+    <span className="text-muted-foreground flex items-center gap-2" data-testid="package-spaces">
       {leadSpace ? (
-        <SpaceName space={leadSpace} stacked={stacked} />
+        <SpaceName space={leadSpace} stacked={stacked} className={LEAD_LAYOUT} />
       ) : home || system ? null : (
-        <span className="truncate">{t("packageSpaces.hiddenHome")}</span>
+        // The same grid, without tiles: the label gives way to nothing, and adds nothing to the
+        // box's minimum (a `truncate` flex item would count its whole text there).
+        <span className="grid grid-cols-[minmax(0,max-content)]">
+          <span className="truncate">{t("packageSpaces.hiddenHome")}</span>
+        </span>
       )}
       <SpacesBadge names={names} text={text} />
     </span>

@@ -25,10 +25,14 @@ export function PackageOriginMeta({
           {t("list.badgeBuiltIn", { ns: "agents" })}
         </span>
       )}
+      {/* Once the line's id is cut down to its icons, the owner gives way with the spaces' names:
+          cut with an ellipsis, in full in its title, never run under a neighbour. */}
       {homeOwner && (
-        <span className="hidden shrink-0 items-center gap-1.5 md:inline-flex">
+        <span className="hidden grid-cols-[auto_minmax(0,max-content)] items-center gap-1.5 md:inline-grid">
           <span aria-hidden>·</span>
-          {homeOwner}
+          <span className="truncate" title={homeOwner}>
+            {homeOwner}
+          </span>
         </span>
       )}
     </>

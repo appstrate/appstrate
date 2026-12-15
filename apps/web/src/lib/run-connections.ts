@@ -23,6 +23,24 @@ export function groupByIntegration(
   return [...groups.entries()];
 }
 
+/** A layer the organization's pin or default bound, in the organization's words (`level`). */
+const ORGANIZATION_SOURCE_KEYS: Partial<Record<ConnectionUsed["source"], string>> = {
+  admin_pin: "run.connSourceOrganization.admin_pin",
+  org_default_enforced: "run.connSourceOrganization.org_default_enforced",
+  org_default: "run.connSourceOrganization.org_default",
+};
+
+/**
+ * The `agents` key naming the layer that bound a connection: the organization's pin or default
+ * when its `level` says so, else the layer's own (the space's, on a run recorded before `level`).
+ */
+export function connectionSourceKey(connection: Pick<ConnectionUsed, "source" | "level">): string {
+  return (
+    (connection.level === "organization" && ORGANIZATION_SOURCE_KEYS[connection.source]) ||
+    `run.connSource.${connection.source}`
+  );
+}
+
 export interface RunConnectionRow {
   integrationId: string;
   /** Empty when the run started without it. */

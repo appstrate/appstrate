@@ -427,6 +427,20 @@ describe("IntegrationConnectionPicker — the verdict's precise cause", () => {
     expect(html).toContain(t("defaultUnavailableWarning", { count: 1 }));
   });
 
+  it("a soft default the organization sets says it is the organization's", () => {
+    const html = renderPicker(
+      resolution({
+        source: "org_default",
+        level: "organization",
+        error_code: "pinned_connection_unavailable",
+        org_default_connection_ids: [GONE],
+      }),
+      true,
+    );
+    expect(html).toContain(t("organizationDefaultUnavailableWarning", { count: 1 }));
+    expect(html).not.toContain(t("defaultUnavailableWarning", { count: 1 }));
+  });
+
   it("a member pin over a broken soft default speaks for the pin alone", () => {
     const html = renderPicker(
       resolution({
