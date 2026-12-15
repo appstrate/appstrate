@@ -497,7 +497,6 @@ describe("executeAgentInBackground — server-side finalize synthesis", () => {
       getOrgOwnerEmails: async () => [],
       getOrgMembers: async () => [],
       getOrgName: async () => null,
-      getOrgSlug: async () => null,
       services: {} as never,
     });
     try {

@@ -3,7 +3,7 @@
   "info": {
     "title": "Appstrate API",
     "version": "1.0.0",
-    "description": "API for Appstrate — an open-source platform for running autonomous AI agents in sandboxed Docker containers. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429). A mutating request (`POST`, `PUT`, `PATCH`, `DELETE`) made with a dashboard session and answered below 400 carries `Appstrate-Echo: request_done` when the platform announced it on the change feed of the caller (`GET /api/realtime/changes`) as a `request_done` frame naming its `Request-Id`, delivered after every change frame its writes caused; a response without the header announces nothing, so a client waits for that frame only when the header is present. The header is produced by a request-level middleware, so it is documented here rather than on each operation.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
+    "description": "API for Appstrate — an open-source platform for running autonomous AI agents in sandboxed Docker containers. Manage agents, runs, schedules, providers, API keys, and more.\n\n## Common Response Headers\n\nAll API responses include a `Request-Id` header (`req_` prefix) for tracing. All authenticated responses additionally include an `Appstrate-Version` header with the resolved API version (format: `YYYY-MM-DD`). Rate-limited endpoints return `RateLimit` and `RateLimit-Policy` headers on every response (not just 429). A mutating request (`POST`, `PUT`, `PATCH`, `DELETE`) made with a dashboard session and answered below 400 carries `Appstrate-Echo: request_done` when the platform announced it on the change feed of the caller (`GET /api/realtime/changes`) as a `request_done` frame naming its `Request-Id`, delivered after every change frame its writes caused; a response without the header announces nothing, so a client waits for that frame only when the header is present. The header is produced by a request-level middleware, so it is documented here rather than on each operation.\n\n## Viewing as a role\n\nAn organization owner or administrator can preview the API as a lesser role by sending the `X-View-As` header (grammar, refusal codes and examples: the `X-View-As` parameter, declared on the operations a client derives its permission gates from). **Every authenticated operation that resolves an organization honours it**, not only the ones that declare it: the persona is applied where permissions are resolved, so every subsequent guard, listing and write answers as the previewed role would. It is documented on those few operations rather than on all of them for the same reason `Idempotency-Key` is documented here.\n\nTwo exceptions, both by design. Personal operations that resolve no organization — `/api/profile*`, `/api/me/connections*`, `/api/welcome/*` — accept the header and ignore it: they answer about the person, not about a role in an organization, so there is nothing for a persona to narrow. And the Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the persona as the `view_as` QUERY parameter rather than the header, because `EventSource` cannot send headers; the value, the validation and the refusals are identical.\n\nThe persona only ever REMOVES: it is intersected with what the caller really holds, it carries no per-principal grants, and it is refused — never silently ignored — when the credential cannot carry it or the caller is not eligible. The authenticated identity is unchanged; audit rows keep the real actor and record the persona under `after.viewAs`. Responses produced under a validated persona carry `X-View-As-Active: 1`.\n\n## Extensible code lists\n\nA warning, diagnostic or verdict code that the platform may add to (a `warnings[].code`, a run's `integrations_unbound[].code`, an integration's `proxy_connection.status`, …) lists the values it knows today under `x-extensible-enum` instead of `enum`. A new value may appear in any release: accept any string, and handle one you do not know without failing (show the item's `message` when it carries one). Removing a listed value is a breaking change.\n\n## Idempotency\n\n`Idempotency-Key` is honoured **only** on the operations that declare it as a parameter. Sending it anywhere else is refused, not ignored: any other request with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`, …) that carries the header is rejected before it reaches the handler with `400` `application/problem+json`, `code: \"idempotency_not_supported\"`. Safe methods (`GET`, `HEAD`, `OPTIONS`) ignore the header — replaying them is already free of effect (RFC 9110 §9.2.1), so there is no guarantee to correct.\n\nThis response is produced by a request-level middleware rather than by any operation, so it is documented here instead of on each of the ~130 operations that can emit it. A client that never sends `Idempotency-Key` outside the operations declaring it will never see it. Do not stamp the header onto every outbound request: on this API that turns a working call into a `400`.\n\nOn the operations that do honour it, a request that executed — a 2xx — is stored for 24h scoped to the organization, the space and the authenticated caller (the member or end-user, the API key or OAuth client, the auth method), so another caller sending the same key gets a new request, never a replay: a repeat by the same caller with the same key and the same method, URL and body re-serves it with `Idempotent-Replayed: true`, under current permissions and without the bearer connect links the `warnings` of a launch carried; the same key with a different method, URL or body is `422` `idempotency_conflict`; a concurrent in-flight duplicate is `409` `idempotency_in_progress`. A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again.\n\n**Not covered:** `/api/auth/*` (Better Auth) terminates the request chain before this middleware runs. Those endpoints — sign-up/sign-in/sign-out, the device flow, `cli/token`, `cli/revoke`, `organization/*` — neither honour nor refuse the header; they ignore it.",
     "contact": {
       "name": "Appstrate",
       "url": "https://appstrate.dev",
@@ -790,6 +790,7 @@
           "kind": "organization"
         },
         "tags": ["Auth"],
+        "security": [],
         "summary": "Get current session",
         "description": "Returns the current session and user info.",
         "responses": {
@@ -9089,6 +9090,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -9161,6 +9165,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -9233,6 +9240,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -9376,7 +9386,7 @@
                         "properties": {
                           "code": {
                             "type": "string",
-                            "enum": [
+                            "x-extensible-enum": [
                               "manual_client_required",
                               "authorization_server_blocked",
                               "authorization_server_iss_unsupported",
@@ -9416,6 +9426,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -9556,7 +9569,7 @@
                         "properties": {
                           "code": {
                             "type": "string",
-                            "enum": ["instructions_truncated"]
+                            "x-extensible-enum": ["instructions_truncated"]
                           },
                           "message": {
                             "type": "string"
@@ -9586,6 +9599,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "No write authority on the package, `credential-proxy:call-own` missing for a draft declaring auths, `credential_proxy_closed` — the draft declares auths and the space's `credential_proxy_open` is `false`, whatever the caller's role —, or the proxy refused the call (`unauthorized_target`: the server URL is outside the auth's `authorized_uris`; `blocked_target`: egress guard). For a draft declaring no auths, `blocked_target` (`Proxy-Status` error `destination_ip_prohibited`) is the egress guard refusing its server URL or a redirect hop, `https` required for a host the operator has not allowlisted.",
@@ -9806,6 +9822,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`integrations:read` or `credential-proxy:call-own` missing, `credential_proxy_closed` — the space's `credential_proxy_open` is `false`, whatever the caller's role —, or the proxy refused the call (`unauthorized_target`, `blocked_target`).",
@@ -10078,6 +10097,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -10161,6 +10183,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
@@ -10257,6 +10282,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
             "headers": {
@@ -10343,6 +10371,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
@@ -10433,6 +10464,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
@@ -10528,6 +10562,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
@@ -11082,7 +11119,7 @@
                       "properties": {
                         "status": {
                           "type": "string",
-                          "enum": [
+                          "x-extensible-enum": [
                             "ready",
                             "must_choose",
                             "needs_reconnection",
@@ -11111,6 +11148,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -11331,6 +11371,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -11528,6 +11571,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -11580,6 +11626,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -11681,6 +11730,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError",
             "description": "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a space chosen that is the integration's home (`space_ids[i]` coded `home_space`) or a personal space (`personal_space`); an access reaching no space for a platform integration (`access`, `reaches_no_space`); an auto-provisioned client."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
@@ -11786,6 +11838,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -12008,6 +12063,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -12242,6 +12300,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -12559,6 +12620,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Invalid body or credentials. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden",
             "description": "Insufficient permissions. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403)."
@@ -12769,6 +12833,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "description": "Insufficient permissions; `oauth_client_choice_forbidden` for a `client_ref` from a caller who does not manage the OAuth clients of the target; or the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).",
             "content": {
@@ -12917,6 +12984,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "description": "Insufficient permissions, or `oauth_client_choice_forbidden`: `client_ref` sent by a caller who does not manage the OAuth clients of the target.",
             "content": {
@@ -12976,6 +13046,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "The auth's OAuth client cannot be used (its secret cannot be decrypted) or its authorization server's client could not be provisioned (HTML error page); the operator-facing detail stays on the server log. An authorization server that does not advertise PKCE S256 (`authorization_server_pkce_unsupported`) is named on the page.",
@@ -13129,6 +13202,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -13417,6 +13493,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError",
             "description": "Invalid body, CSRF token, credentials or variables. Credentials the auth's `credentials.schema` refuses are `validation_failed`, with one `errors[]` entry per `credentials.<field>`: `required` for a value left empty, `invalid_credential` otherwise, the validator's own wording in its `message`. oauth2: any other 400 refusal of the flow is `connection_not_ready`, with a generic detail. A login the service refused is `login_rejected` on `credentials`; on an oauth2 auth, that is a token endpoint answering `invalid_grant`. A malformed OAuth request, unsupported grant type or invalid scope is a configuration refusal (`connection_not_ready`); a transient provider failure asks for a retry. A `login_rejected` says what was refused in the extension member `login_refusal`: `grant` for an oauth2 token request, `integration` for an integration's login tool (a connect-run), whose own untranslated text, if any, is `integration_diagnostic`; it is absent when the service refused the submitted credentials. A credential value the declarative login request cannot carry where it is placed, a `null` included, is `login_input_unencodable` on `credentials.<field>`, and a submitted base URL it may not reach `login_url_refused`, with one `errors[]` entry per `credentials.<field>` the address comes from. None echoes a credential value nor the service's answer. oauth2 declaring `connect.login` and an `issuer`: a `token_endpoint` the issuer's metadata contradicts is `invalid_request`, before anything is sent. The page session survives and the form can be submitted again, unless an oauth2 `connect.login` token request was sent (a `login_rejected` from the token endpoint, a refusal after it)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "oauth2: the authorization server's client could not be provisioned or is refused (`connection_not_ready`); the detail is generic, the operator-facing reason stays on the server log. An authorization server that does not advertise PKCE S256 keeps its own code, `authorization_server_pkce_unsupported`. oauth2 declaring `connect.login`: the auth's OAuth client cannot be used: one whose secret cannot be decrypted is `forbidden` (403).",
@@ -13805,6 +13884,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
@@ -14075,6 +14157,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Refused: a missing or malformed label (`validation_failed`)."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden",
             "description": "The caller neither owns the connection nor holds `integrations:configure` in this space, or holds it but renames an org-scoped connection (a governor renames only a space-scoped connection of this space). Also a delegated credential renaming a connection not scoped to its bound space."
@@ -14139,6 +14224,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError",
             "description": "`validation_failed`: `space_ids` beside `all_team_spaces: true`, a repeated space, or a personal space (`space_ids[i]` coded `personal_space`); `invalid_share_target`: a connection confined to its own space cannot serve another."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
@@ -14228,6 +14316,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
@@ -14330,6 +14421,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "A malformed `spaceId` (`invalid_request`), or a personal-space target, a target that is not (or no longer) a space of the connection's org, or one the connection cannot serve — another space than its own for a space-scoped connection (`invalid_share_target`)."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden",
             "description": "The caller is not the owner of the connection; a credential bound to another space than the target; `integrations:connect` missing in the target space; or user connections to the integration are blocked there at a level the caller does not lift: the target space's block without `integrations:configure` there, the organization's without `org-integrations:configure` on a user credential unconfined to spaces (`connection_blocked_by_admin`, whose `detail` names the level)."
@@ -14416,6 +14510,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError",
             "description": "A malformed `spaceId` (`invalid_request`)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
@@ -14972,7 +15069,7 @@
                       "properties": {
                         "status": {
                           "type": "string",
-                          "enum": [
+                          "x-extensible-enum": [
                             "ready",
                             "must_choose",
                             "needs_reconnection",
@@ -15004,6 +15101,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -15111,6 +15211,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
@@ -15184,6 +15287,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -15278,6 +15384,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Refused: more than 20 ids, or a repeated id (compared case-insensitively), or `allow_additional_connections: true` with `connection_ids: []` (an error on `allow_additional_connections`)."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -15364,6 +15473,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -15482,6 +15594,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -15609,6 +15724,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Refused: an empty set, more than 20 ids, or a repeated id (compared case-insensitively)."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -15685,6 +15803,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -15911,6 +16032,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -16142,6 +16266,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -16233,6 +16360,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -16326,6 +16456,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -16440,6 +16573,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -16506,6 +16642,9 @@
                 "$ref": "#/components/headers/AppstrateVersion"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -16662,6 +16801,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -16741,6 +16883,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
@@ -16833,6 +16978,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
             "headers": {
@@ -16915,6 +17063,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
@@ -17001,6 +17152,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
@@ -17092,6 +17246,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
@@ -17254,6 +17411,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -17431,6 +17591,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Refused: more than 20 ids, or a repeated id (compared case-insensitively), or `allow_additional_connections: true` with `connection_ids: []`."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -17597,6 +17760,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -17775,6 +17941,9 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -17921,6 +18090,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -18093,6 +18265,9 @@
             "$ref": "#/components/responses/ValidationError",
             "description": "Refused: an empty set, more than 20 ids, or a repeated id (compared case-insensitively)."
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
@@ -18249,6 +18424,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -18416,6 +18594,9 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -23137,7 +23318,7 @@
                   "slug": {
                     "type": "string",
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-                    "description": "Kebab-case. The scope the organization's uploads, forks and starter agent are created under (`@<slug>/<name>`). The platform's own scopes, `appstrate` (system packages) and `inline` (inline runs' shadow packages), are refused with `400 slug_reserved`; a slug another organization holds with `400 slug_taken`."
+                    "description": "Kebab-case. The scope the organization's uploads, forks and starter agent are created under (`@<slug>/<name>`). The platform's own scopes, `appstrate` (system packages) and `inline` (inline runs' shadow packages), are refused with `400 slug_reserved`, and so is a slug with the shape of an organization id (a UUID: a dashboard address names an organization by its slug or by its id); a slug another organization holds with `400 slug_taken`."
                   }
                 },
                 "additionalProperties": false
@@ -23356,7 +23537,7 @@
                   "slug": {
                     "type": "string",
                     "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-                    "description": "Kebab-case. The scope the organization's uploads, forks and starter agent are created under (`@<slug>/<name>`). The platform's own scopes, `appstrate` (system packages) and `inline` (inline runs' shadow packages), are refused with `400 slug_reserved`; a slug another organization holds with `400 slug_taken`."
+                    "description": "Kebab-case. The scope the organization's uploads, forks and starter agent are created under (`@<slug>/<name>`). The platform's own scopes, `appstrate` (system packages) and `inline` (inline runs' shadow packages), are refused with `400 slug_reserved`, and so is a slug with the shape of an organization id (a UUID: a dashboard address names an organization by its slug or by its id); a slug another organization holds with `400 slug_taken`."
                   },
                   "icon": {
                     "type": ["string", "null"],
@@ -34010,7 +34191,7 @@
         "operationId": "movePackageHome",
         "tags": ["Packages"],
         "summary": "Move a package to another home space",
-        "description": "Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`, it is a personal space, or an offer of the organization reaches it. Where an offer reaches the old home, its row becomes an offer row (`enabled`, settings and schedules kept) whatever the flag says, and `GET /api/packages/{scope}/{name}/shares` does not list it; a personal old home no offer reaches loses the package. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. A row the old home keeps of its own now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. An integration's OAuth clients reach its home, so they follow it, and their governor moves with it: moving an integration also requires `integrations:configure`, clients or not, in BOTH the current home and the destination (`403` otherwise). The new home leaves their chosen spaces, and each client its axis did not bring there enters it; with `keep_in_previous_home` and a team space left, that space becomes a chosen space of each client that does not reach it through `all_team_spaces`; otherwise each client whose axis does not cover the old home stops serving it as a narrowing of its access does (the space's default-client choice of it goes, the schedules there naming a connection it minted are disabled, and an admin pin or org default there naming one refuses the move with `409 connection_pinned`). Each client whose access or reach changed is audited `integration.oauth_client.access_changed` (reason `package_home_moved`) under the new home, with its `space_entered` / `space_left`; a personal old home is named there by its owner, never by id. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`.",
+        "description": "Change the package's home space — the space whose `<type>:write` authorizes editing, publishing and renaming it. Deletion requires `<type>:delete` in the home. To move it, the caller must hold the type's `write` in BOTH the current home and the destination space, which must be one the caller can reach; an unreachable destination answers 404 rather than confirming it exists. The destination can never be a PERSONAL space (`409 home_move_into_personal_space`): a personal space homes only what is created or forked in it. Organization administrators cannot enter another member's personal space (RBAC §3.6). `POST /api/packages/{scope}/{name}/fork` is the private copy. `home_space_id` is required and cannot be null: every package of the organization is homed in one of its spaces, and one that belongs to no team is homed in the organization's default space. Every other space keeps its `space_packages` row, which goes on placing the package there; the old home keeps the package through its own row unless `keep_in_previous_home` is `false`, it is a personal space, or an offer of the organization reaches it. Where an offer reaches the old home, its row becomes an offer row (`enabled`, settings and schedules kept) whatever the flag says, and `GET /api/packages/{scope}/{name}/shares` does not list it; a personal old home no offer reaches loses the package. The destination is ACTIVATED through the activation door itself — a package lives where it is written, exactly as creating one activates it at home — which writes the same `package.activated` audit entry a click on the switch would. A destination that had deliberately switched the package OFF keeps that decision: the move transfers authority over a package, not a verdict about what a space runs. A row the old home keeps of its own now places the package outside its home, so `GET /api/packages/{scope}/{name}/shares` lists it (with a null sharer when nobody had placed it there), and revoking it removes the package from that space like any other revocation. An integration's OAuth clients reach its home, so they follow it, and their governor moves with it: moving an integration also requires `integrations:configure`, clients or not, in BOTH the current home and the destination (`403` otherwise). The new home leaves their chosen spaces, and each client its axis did not bring there enters it; with `keep_in_previous_home` and a team space left, that space becomes a chosen space of each client that does not reach it through `all_team_spaces`; otherwise each client whose axis does not cover the old home stops serving it as a narrowing of its access does (the space's default-client choice of it goes, the schedules there naming a connection it minted are disabled, and an admin pin or org default there naming one refuses the move with `409 connection_pinned`). Each client whose access or reach changed is audited `integration.oauth_client.access_changed` (reason `package_home_moved`) under the new home, with its `space_entered` / `space_left`; a personal old home is named there by its owner, never by id. The draft itself is edited through `PATCH /api/packages/{type}/{scope}/{name}`, under its `If-Match`. **Changing owner, access and activations together.** No single call writes them; each step below is its own transaction, sent in this order (the dashboard's « Accès » dialog does exactly this): (1) when the owner changes, `PUT /api/packages/{scope}/{name}/home`, then re-read the package (its library entry, `GET /api/library`): the move switches the package on in its new home and keeps or withdraws the previous one (`keep_in_previous_home`), so what is left to write is planned on that new state; (2) `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands; (3) one space at a time, each switch that still differs and that step 2 did not settle: `POST /api/spaces/{id}/packages` to switch the package on, `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off, or, for a caller without the type's `share` in the home, `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` to withdraw it from a space. A refused step leaves every step answered before it in force: nothing is rolled back, and the steps after it are not sent. Re-read the package and plan the remaining steps on what it now holds, then send them in the same order. Replaying a step whose effect already stands is harmless (the same access writes nothing, a switch-on of an active package answers `200`, a switch-off of a placement already off `204`), except a withdrawal from, or a switch-off in, a space the package no longer holds, which answers `404`. A `409 package_has_no_version` at step 2 or 3 is resolved by publishing a version, then resuming.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -34318,7 +34499,7 @@
         "operationId": "setPackageAccess",
         "tags": ["Packages"],
         "summary": "Set a package's complete access",
-        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Two parts: `all_team_spaces`, the offer to the organization (every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With `all_team_spaces` `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; no published version `409 package_has_no_version`; a personal space or the home in `space_ids` is `400 validation_failed` on `space_ids[i]`, coded `personal_space` or `home_space`, and a space unknown to the organization or that the caller cannot see is a 404), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning the axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing the axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps the axis as it stands needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true.",
+        "description": "Replace the package's whole access in one transaction (RFC 9110 PUT: every field is required, the body is the complete state). Two parts: `all_team_spaces`, the offer to the organization (every team space, present and future), and `space_ids`, the team spaces chosen one by one (unique, in any order, never the home; the answer lists them by id). The team axis and the chosen spaces never stand together: `space_ids` must be empty while `all_team_spaces` is true (`400 validation_failed` on `space_ids` otherwise). An offer places and activates the package in every space it reaches that holds no `space_packages` row of its own; a space's own row always wins, so a space keeps the package off with an `enabled = false` row. With `all_team_spaces` `false` there is no offer. The explicit placements outside the home (rows not placed by the offer) become exactly `space_ids`: a space added is placed as `POST …/shares` places it (ON where the caller may activate there or where the `all_team_spaces` this body turns off ran the package without a row, OFF otherwise; no published version `409 package_has_no_version`; a personal space or the home in `space_ids` is `400 validation_failed` on `space_ids[i]`, coded `personal_space` or `home_space`, and a space unknown to the organization or that the caller cannot see is a 404), a space removed loses its row (settings with it, its armed schedules disabled with `package_removed`). Turning `all_team_spaces` on makes every explicit placement outside the home an offer row (`placed_by_offer`), its `enabled`, settings and schedules kept, including those in spaces the caller cannot see. Turning the axis off retracts what stood on the offer: the package leaves every space the offer no longer reaches and that holds no placement of its own (rows the offer placed deleted, armed schedules disabled with `package_removed`), while a space listed in `space_ids` keeps it, and a package active by the deployment's default stays where it is, rows and schedules untouched. Every call on a package homed in a space requires the type's `share` permission in that home, checked before the body is read (`403` otherwise, whatever the body); a system package has no home, so every call on it requires the offer rule below. Changing the axis ALSO requires an owner or admin user credential of the organization whose scope ceiling leaves the type's `share`, never a credential confined to spaces; a body that keeps the axis as it stands needs no more than the home's `share`. A package already active by the deployment's default (`active_by_default`) takes no wider offer: `400` when the body would reach a space its offer does not reach; narrowing or removing an existing offer is accepted. Idempotent: a body identical to the current access writes and audits nothing. While the team axis stays off, a placement in a team space the caller cannot see is outside what the body can say: it is kept. `space_ids` of the answer lists only the spaces the caller sees. Answers `200` with the access now in force (`all_team_spaces`, `space_ids`) and `warnings[]` (`ActivationWarnings`): for an AGENT, one item per integration it declares whose own offer does not reach every space the agent's offer reaches and that is not active by default (`code: integration_not_offered`), and, for each space added where the row lands ON, the caller may activate and the package did not run before the call (no `all_team_spaces` this body turns off reached it), one item per integration it declares that is not active there (`code: integration_not_active`), as `POST …/shares` answers; `[]` for any other type. Audited as `package.access_changed` in the home space (`before` and `after`: `allTeamSpaces`, `spaceIds`, spaces the caller cannot see included; `after.leftSpaceIds` and `after.enteredSpaceIds`; `after.disabledScheduleIds` when schedules were disabled), plus one `package.space_entered` / `package.space_left` in each space the package began or stopped reaching. A single space is added or withdrawn by `POST …/shares` and `DELETE …/shares/{spaceId}`, both `409 space_covered_by_axis` while `all_team_spaces` is true. **Changing owner, access and activations together.** No single call writes them; each step below is its own transaction, sent in this order (the dashboard's « Accès » dialog does exactly this): (1) when the owner changes, `PUT /api/packages/{scope}/{name}/home`, then re-read the package (its library entry, `GET /api/library`): the move switches the package on in its new home and keeps or withdraws the previous one (`keep_in_previous_home`), so what is left to write is planned on that new state; (2) `PUT /api/packages/{scope}/{name}/access` with the complete access, `X-Space-Id` naming the home as it now stands; (3) one space at a time, each switch that still differs and that step 2 did not settle: `POST /api/spaces/{id}/packages` to switch the package on, `DELETE /api/spaces/{id}/packages/{scope}/{name}` to switch it off, or, for a caller without the type's `share` in the home, `DELETE /api/packages/{scope}/{name}/shares/{spaceId}` to withdraw it from a space. A refused step leaves every step answered before it in force: nothing is rolled back, and the steps after it are not sent. Re-read the package and plan the remaining steps on what it now holds, then send them in the same order. Replaying a step whose effect already stands is harmless (the same access writes nothing, a switch-on of an active package answers `200`, a switch-off of a placement already off `204`), except a withdrawal from, or a switch-off in, a space the package no longer holds, which answers `404`. A `409 package_has_no_version` at step 2 or 3 is resolved by publishing a version, then resuming.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -39927,7 +40108,7 @@
                             "properties": {
                               "status": {
                                 "type": "string",
-                                "enum": [
+                                "x-extensible-enum": [
                                   "ready",
                                   "must_choose",
                                   "needs_reconnection",
@@ -45934,7 +46115,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "enum": [
+                "x-extensible-enum": [
                   "not_connected",
                   "needs_reconnection",
                   "pinned_connection_unavailable",
@@ -46031,7 +46212,7 @@
         ]
       },
       "ConnectionPinnedProblem": {
-        "description": "`connection_pinned`: an admin pin or a default (enforced or soft) names the connection, so the refused change would take a member from a set it binds whole. Remove the connection from that pin or default first: `layer` and `level` say which one, `space_id` and `agent_package_id` where.",
+        "description": "`connection_pinned`: an admin pin or a default (enforced or soft) names the connection, so the refused change would take a member from a set it binds whole. Remove the connection from that pin or default first: `layer` and `level` say which one, `spaceId` and `agent_package_id` where.",
         "allOf": [
           {
             "$ref": "#/components/schemas/ProblemDetail"
@@ -46054,7 +46235,7 @@
                 "enum": ["space", "organization"],
                 "description": "`space`: the space's own pin or default (`/api/integrations/{packageId}/pins`, `…/default`); `organization`: the organization's, inherited by every team space that sets none (`/api/org-integrations/{scope}/{name}/pins/{agentPackageId}`, `…/default`)."
               },
-              "space_id": {
+              "spaceId": {
                 "type": "string",
                 "description": "At the `space` level, the space storing the pin or default; at the `organization` level, the team space where the refused change meets it. Absent when the check spans every space and the organization's names the connection."
               },
@@ -46098,7 +46279,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "enum": [
+                "x-extensible-enum": [
                   "not_connected",
                   "must_choose_connection",
                   "auth_key_mismatch",
@@ -46149,7 +46330,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "enum": ["integration_not_active", "integration_not_offered"]
+                "x-extensible-enum": ["integration_not_active", "integration_not_offered"]
               },
               "required": {
                 "type": "boolean",
@@ -47833,7 +48014,7 @@
                   },
                   "reason": {
                     "type": "string",
-                    "enum": ["runtime_version_too_old"],
+                    "x-extensible-enum": ["runtime_version_too_old"],
                     "description": "Known provider reason carried by the terminal refusal."
                   },
                   "retryable": {
@@ -48116,7 +48297,7 @@
                 },
                 "code": {
                   "type": "string",
-                  "enum": [
+                  "x-extensible-enum": [
                     "not_connected",
                     "must_choose_connection",
                     "auth_key_mismatch",
@@ -49366,7 +49547,7 @@
           },
           "error_code": {
             "type": ["string", "null"],
-            "enum": [
+            "x-extensible-enum": [
               "not_connected",
               "needs_reconnection",
               "pinned_connection_unavailable",
@@ -49380,8 +49561,7 @@
               "auth_key_serves_no_selected_tool",
               "auth_key_on_unauthenticated_integration",
               "required_integration_unbound",
-              "integration_not_active",
-              null
+              "integration_not_active"
             ],
             "description": "Why a run would be refused on this integration — the same code the run-kickoff 409 carries. `null` when the set binds (`[]` included), for a non-required integration switched off in the space, and when there is no verdict."
           },
@@ -49586,7 +49766,7 @@
                   "properties": {
                     "code": {
                       "type": "string",
-                      "enum": [
+                      "x-extensible-enum": [
                         "not_connected",
                         "needs_reconnection",
                         "pinned_connection_unavailable",

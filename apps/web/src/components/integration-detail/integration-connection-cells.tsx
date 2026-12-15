@@ -52,7 +52,7 @@ import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { useReachSpaceTargets } from "../../hooks/use-reach-space-targets";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { ALL_SPACES, packageRest } from "../../lib/addresses";
+import { packageRest } from "../../lib/addresses";
 import { integrationConfigurationHref } from "../../lib/settings-section-href";
 import { NO_ACCESS } from "../../lib/reach-axes";
 import { TableRowActions } from "../table-row-actions";
@@ -62,6 +62,7 @@ import { ScopeSummaryText } from "../integration-connect/scope-summary-text";
 import { formatDateField } from "../../lib/format-date";
 import type { IntegrationManifestView } from "../../hooks/use-integrations";
 import { useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * The agents an admin pin of the row's space binds this connection to; the queries only run for

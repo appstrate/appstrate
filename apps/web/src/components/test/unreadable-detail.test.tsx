@@ -12,6 +12,7 @@
 import { describe, expect, it } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { installFakeStorage } from "../../test/fake-storage.ts";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },
@@ -19,7 +20,7 @@ installFakeStorage({
 });
 
 const { $api, ApiError } = await import("../../api/client.ts");
-const { ALL_SPACES, studioPath } = await import("../../lib/addresses.ts");
+const { studioPath } = await import("../../lib/addresses.ts");
 const { UnreadableDetail } = await import("../unreadable-detail.tsx");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");

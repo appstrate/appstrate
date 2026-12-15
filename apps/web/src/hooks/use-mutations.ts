@@ -14,7 +14,7 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
+import { runRest } from "../lib/addresses";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -39,6 +39,7 @@ import {
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { isSpaceId, type SpaceId } from "@appstrate/core/dashboard-addresses";
 
 // Run-cache keys (["paginated-runs"], ["run"]) are PINNED legacy keys: use-global-run-sync.ts
 // patches them from SSE. Package/agent keys stay legacy too (see use-packages.ts).

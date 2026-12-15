@@ -17,7 +17,6 @@ import { AppWindow, Plus } from "lucide-react";
 import { useSpaces, useSweepPersonalSpace } from "../../hooks/use-spaces";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useStudioPath } from "../../hooks/use-scope";
-import { isSpaceId } from "../../lib/addresses";
 import { isSpaceEnterable } from "../../lib/space-lists";
 import { spaceLabel } from "../../lib/space-label";
 import { EmptyState, EmptyStateAction } from "../../components/page-states";
@@ -29,6 +28,7 @@ import { useSpaceColumns } from "./space-columns";
 import { NEW_SPACE_PARAM, SpaceCreateModal } from "../../components/space-create-modal";
 import { SpaceConvertModal } from "./space-convert-modal";
 import { useUrlModal } from "../../hooks/use-url-modal";
+import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 export function OrgSettingsSpacesPage() {
   const { t } = useTranslation(["settings", "common"]);

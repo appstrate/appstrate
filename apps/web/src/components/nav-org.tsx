@@ -2,7 +2,7 @@
 
 import { Link, useLocation } from "react-router";
 import { useStore } from "zustand";
-import { ALL_SPACES, readAddress, type StudioRest } from "../lib/addresses";
+import { readAddress, type StudioRest } from "../lib/addresses";
 import { isUnder, type SettingsScope } from "../lib/route-access";
 import { SETTINGS_RAIL_PLACEHOLDER } from "../lib/settings-surface";
 import { activeSettingsItem } from "../pages/settings/navigation";
@@ -37,6 +37,7 @@ import {
   SidebarMenuSkeleton,
 } from "@appstrate/ui/components/sidebar";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /** A run in flight: queued or running, inline runs included. */
 const IN_FLIGHT = ["pending", "running"] as const;

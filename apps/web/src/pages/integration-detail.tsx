@@ -67,13 +67,14 @@ import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { ALL_SPACES, isSpaceId, packageRest } from "../lib/addresses";
+import { packageRest } from "../lib/addresses";
 import {
   CONFIGURATION_TAB,
   integrationConfigurationHref,
   SECTION_PARAM,
   type IntegrationConfigurationSection,
 } from "../lib/settings-section-href";
+import { ALL_SPACES, isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 const INTEGRATION_TABS = ["overview", "connections", CONFIGURATION_TAB] as const;
 

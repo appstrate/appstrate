@@ -101,10 +101,11 @@ export function formatDate(iso: string, locale: string): string {
 
 /**
  * An organization's billing page, absolute: an email client has no origin to resolve a
- * root-relative href against, nor has Stripe for the checkout and portal return URLs.
+ * root-relative href against, nor has Stripe for the checkout and portal return URLs. It names the
+ * organization by id: the link outlives a rename of the slug, and the dashboard shows the slug.
  */
-export function billingSettingsUrl(appUrl: string, orgSlug: string): string {
-  return `${appUrl}${orgSettingsPath(orgSlug, "billing")}`;
+export function billingSettingsUrl(appUrl: string, orgId: string): string {
+  return `${appUrl}${orgSettingsPath(orgId, "billing")}`;
 }
 
 /**

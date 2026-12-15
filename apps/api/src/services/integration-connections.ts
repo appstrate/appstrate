@@ -2538,7 +2538,7 @@ export async function assertConnectionsUnpinned(
 
 /**
  * 409 `connection_pinned`: `refused`, and where to remove the connection from first, also as the
- * extension members `layer`, `level`, `space_id` (the space storing it, or for the
+ * extension members `layer`, `level`, `spaceId` (the space storing it, or for the
  * organization's, the space it binds in when one is judged) and `agent_package_id` (a pin's).
  */
 function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
@@ -2553,7 +2553,7 @@ function connectionPinned(refused: string, lock: ConnectionLock): ApiError {
   return conflict("connection_pinned", `${refused} while ${where}`, {
     layer: lock.layer,
     level: lock.level,
-    ...(lock.spaceId ? { space_id: lock.spaceId } : {}),
+    ...(lock.spaceId ? { spaceId: lock.spaceId } : {}),
     ...(lock.agentPackageId ? { agent_package_id: lock.agentPackageId } : {}),
   });
 }

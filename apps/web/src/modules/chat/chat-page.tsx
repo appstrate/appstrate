@@ -32,7 +32,7 @@ import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
-import { ALL_SPACES, runRest } from "../../lib/addresses";
+import { runRest } from "../../lib/addresses";
 import type { PackageType } from "@appstrate/core/validation";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
@@ -66,6 +66,7 @@ import { useModelConfigs } from "../../hooks/use-model-configs";
 import { useModelProviderCredentials } from "../../hooks/use-model-provider-credentials";
 import { pickerCredentials } from "../../lib/model-picker";
 import { refreshPackageLists } from "../../hooks/use-mutations";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 export function ChatModulePage() {
   // The composer's preferences are per user: bind them before the composer paints.

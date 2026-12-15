@@ -922,7 +922,6 @@ describe("billing sweep — quota warning email", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => ["billing@test.com"],
-      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });
@@ -942,8 +941,10 @@ describe("billing sweep — quota warning email", () => {
 
     expect(sentEmails).toHaveLength(1);
     expect(sentEmails[0]!.to).toBe("billing@test.com");
-    // The call to action opens the organization's billing page, named by its slug.
-    expect(sentEmails[0]!.html).toContain('href="http://localhost:3000/o/acme/settings/billing"');
+    // The call to action opens the organization's billing page, named by its id.
+    expect(sentEmails[0]!.html).toContain(
+      `href="http://localhost:3000/o/${warnOrg}/settings/billing"`,
+    );
   });
 
   it("does not fire when already above the threshold", async () => {

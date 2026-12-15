@@ -45,6 +45,16 @@ test("every former address answers the bare not-found screen, at that address", 
   }
 });
 
+test("an organization named by its id opens under its slug", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const at = addressesOf(browserCtx.org);
+  await page.goto(`/o/${browserCtx.org.orgId}/settings/members`);
+  await expect(page).toHaveURL(atPath(at.settings("members")));
+  await expect(notFoundTitle(page)).toHaveCount(0);
+});
+
 test("an unknown organization answers the bare not-found screen", async ({
   authedPage: page,
   browserCtx,

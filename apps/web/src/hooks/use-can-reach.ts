@@ -18,7 +18,7 @@ import {
 } from "./use-scope";
 import { routeVerdict, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
-import { ALL_SPACES, readAddress, studioPath, type StudioRest } from "../lib/addresses";
+import { readAddress, studioPath, type StudioRest } from "../lib/addresses";
 import { lastOpenedOrg } from "../lib/onboarding-entry";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
 import { homeOf, type Home } from "../lib/home-route";
@@ -29,6 +29,7 @@ import {
   spacesWhere,
   spanningRouteVerdict,
 } from "../lib/space-lists";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /** The working space's permissions, except a route spanning spaces (`spanningRouteVerdict`). */
 export function useRouteVerdict() {

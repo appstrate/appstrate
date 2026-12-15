@@ -168,9 +168,12 @@ rest)` (`apps/web/src/lib/addresses.ts`), or `useStudioPath()` for the page's ow
 
 ### 5.2 Identifiers
 
-- **Organization: its slug.** Unique, already public (it is the scope of packages, `@tractr/…`).
-  The slug can be edited (`updateOrgSchema`): a rename breaks saved addresses, with no redirect
-  (`docs/NO_TRANSITIONAL_CODE.md`).
+- **Organization: its slug, or its id.** The slug is unique and already public (it is the scope of
+  packages, `@tractr/…`); the dashboard shows it. The segment also accepts the organization's id,
+  which the web replaces by the slug form (`slugFormOf`, `OrgScopeGate`), so a slug can never have
+  an id's shape (`400 slug_reserved`). A link the server stores or sends (a chat run notice, a
+  billing email, a Stripe return URL) names the id: a rename of the slug (`updateOrgSchema`) breaks
+  an address saved by hand with the old slug, never such a link.
 - **Space: its raw id** (`spc_` + UUID). Stable across a rename, no migration. Long and unreadable:
   the accepted price. Rejected: a space slug (a column, a per-organization uniqueness, a data
   script for existing rows, and the same breakage on rename).

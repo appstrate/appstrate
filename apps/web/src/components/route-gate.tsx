@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useLayoutEffect, type ReactNode } from "react";
-import { Link, Outlet, useLocation } from "react-router";
+import { Link, Navigate, Outlet, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,8 @@ import { useStudioScopeVerdict } from "../hooks/use-current-space";
 import { cacheHoldsOtherOrg, cacheOrgStore, enterOrg } from "../lib/cache-org";
 import { acceptsScope, type RoutePath } from "../lib/route-access";
 import { routeOf } from "../lib/route-match";
+import { slugFormOf } from "../lib/addresses";
+import { orgSlugStore } from "../lib/request-scope";
 import { EmptyState } from "./page-states";
 
 /**
@@ -78,17 +80,23 @@ export function NotFoundPage() {
 }
 
 /**
- * `/o/:org`: an organization the reader does not belong to is `unknown`, never a redirect. The
- * layout effect drops another organization's cached answers before paint, however the address
+ * `/o/:org`: an organization the reader does not belong to is `unknown`, never a redirect. One of
+ * theirs named by its id (a stored or sent link) is replaced by the same address under its slug.
+ * The layout effect drops another organization's cached answers before paint, however the address
  * changed; the shells stay mounted, only their pages wait (`OrgPagesOutlet`).
  */
 export function OrgScopeGate({ unknown }: { unknown: ReactNode }) {
   const orgId = useCurrentOrgId();
   const queryClient = useQueryClient();
+  const { pathname, search, hash } = useLocation();
+  const slugs = useStore(orgSlugStore, (s) => s.ids);
   useLayoutEffect(() => {
     if (orgId) enterOrg(queryClient, orgId);
   }, [orgId, queryClient]);
-  return orgId ? <Outlet /> : <>{unknown}</>;
+  if (orgId) return <Outlet />;
+  const known = Object.entries(slugs).map(([slug, id]) => ({ id, slug }));
+  const slugForm = slugFormOf(pathname, known);
+  return slugForm ? <Navigate to={`${slugForm}${search}${hash}`} replace /> : <>{unknown}</>;
 }
 
 /** A shell's page outlet, empty while the cache still holds another organization's answers. */

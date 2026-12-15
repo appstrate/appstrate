@@ -76,7 +76,14 @@ const MCP_TOOL_RESULT = {
 /** Realtime SSE frames: camelCase like every frame of `@appstrate/shared-types/realtime-events`. */
 const REALTIME_FRAMES = {
   reason: "realtime SSE frame data (`realtime-events.ts`: camelCase on every channel)",
-  within: ["#/paths/~1api~1realtime~1changes/get/responses/200/content/text~1event-stream/"],
+  within: [
+    "#/paths/~1api~1realtime~1changes/get/responses/200/content/text~1event-stream/",
+    // The run and organization streams publish their frames as `x-sse-events` (carve-out 4h).
+    "#/paths/~1api~1realtime~1runs/get/responses/200/content/text~1event-stream/",
+    "#/paths/~1api~1realtime~1runs~1{id}/get/responses/200/content/text~1event-stream/",
+    "#/paths/~1api~1realtime~1agents~1{packageId}~1runs/get/responses/200/content/text~1event-stream/",
+    "#/paths/~1api~1orgs~1{orgId}~1realtime/get/responses/200/content/text~1event-stream/",
+  ],
 };
 
 export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
@@ -99,6 +106,16 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   contextSnapshot: UNIVERSAL,
 
   requestId: REALTIME_FRAMES,
+  sessionId: REALTIME_FRAMES,
+  startedAt: REALTIME_FRAMES,
+  completedAt: REALTIME_FRAMES,
+  modelError: REALTIME_FRAMES,
+  tokenUsage: REALTIME_FRAMES,
+  costSoFar: REALTIME_FRAMES,
+  costPricingStatus: REALTIME_FRAMES,
+  integrationPackageId: REALTIME_FRAMES,
+  authKey: REALTIME_FRAMES,
+  needsReconnection: REALTIME_FRAMES,
 
   hasMore: PAGINATION,
   startingAfter: PAGINATION,

@@ -16,7 +16,11 @@ import {
   type RoutePath,
 } from "../route-access.ts";
 import { routeOf } from "../route-match.ts";
-import { ORG_SETTINGS_SECTIONS, orgSettingsPath } from "@appstrate/core/dashboard-addresses";
+import {
+  ORG_SETTINGS_SECTIONS,
+  orgSettingsPath,
+  runPath,
+} from "@appstrate/core/dashboard-addresses";
 import { ACCOUNT_ROUTES } from "../../routes/access/account.ts";
 import { ORGANIZATION_ROUTES } from "../../routes/access/organization.ts";
 import { CHAT_ROUTES, STUDIO_ROUTES } from "../../routes/access/work.ts";
@@ -204,13 +208,22 @@ describe("routeOf", () => {
   });
 });
 
-describe("the organization settings pages the server links to", () => {
+describe("the pages the server links to", () => {
   // The server writes these addresses where no browser builds them (`@appstrate/core/dashboard-addresses`).
   it("are each a declared route, and each address lands on it", () => {
     for (const section of ORG_SETTINGS_SECTIONS) {
       const pattern = `/o/:org/settings/${section}`;
       expect(Object.keys(ROUTE_ACCESS)).toContain(pattern);
       expect(routeOf(orgSettingsPath("acme", section))).toBe(pattern as RoutePath);
+    }
+  });
+  it("include a run's page, in one space or under every space, which is a declared route", () => {
+    const pattern = "/o/:org/s/:space/agents/:scope/:name/runs/:runId";
+    expect(Object.keys(ROUTE_ACCESS)).toContain(pattern);
+    for (const space of ["all", "spc_1"] as const) {
+      expect(routeOf(runPath({ org: "acme", space }, "@acme/triage", "run_1"))).toBe(
+        pattern as RoutePath,
+      );
     }
   });
 });

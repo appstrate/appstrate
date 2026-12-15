@@ -411,10 +411,11 @@ describe("billing email templates", () => {
 });
 
 describe("billing CTA links", () => {
-  const url = billingSettingsUrl("https://app.example.com", "acme");
+  const orgId = "00000000-0000-4000-a000-000000000001";
+  const url = billingSettingsUrl("https://app.example.com", orgId);
 
-  it("points at the organization's billing page, absolutely", () => {
-    expect(url).toBe("https://app.example.com/o/acme/settings/billing");
+  it("points at the organization's billing page by its id, absolutely", () => {
+    expect(url).toBe(`https://app.example.com/o/${orgId}/settings/billing`);
   });
 
   it("renders quota-warning and payment-failed with a clickable absolute CTA", () => {
@@ -439,7 +440,7 @@ describe("billing CTA links", () => {
     for (const result of rendered) {
       expect(result.html).toContain(`href="${url}"`);
       // A mail client has no origin to resolve a root-relative href against:
-      // `href="/o/acme/settings/billing"` is a dead link in every inbox.
+      // `href="/o/<org>/settings/billing"` is a dead link in every inbox.
       expect(result.html).not.toContain('href="/');
     }
   });

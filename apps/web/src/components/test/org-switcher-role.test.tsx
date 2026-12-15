@@ -7,8 +7,9 @@
 
 import { describe, expect, it } from "bun:test";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
-import { ALL_SPACES, studioPath } from "../../lib/addresses.ts";
+import { studioPath } from "../../lib/addresses.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 installFakeStorage({
   __APP_CONFIG__: { features: {}, trustedOrigins: [] },

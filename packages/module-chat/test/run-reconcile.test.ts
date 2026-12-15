@@ -137,11 +137,13 @@ describe("orphaned chat run reconciliation", () => {
     await publishFile(run, "report.html");
     await reconcileChatRun({ runId: run, orgId: ctx.orgId });
     const [notice] = await messages(session);
-    // The whole link, from its `](`: a wrong or empty organization slug fails here.
-    expect(ctx.org.slug).toBe("reconcileorg");
-    expect(JSON.stringify(notice!.content)).toContain(
-      `](/o/reconcileorg/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
+    // The whole link, from its `](`: the stored notice names the organization by its id (a rename
+    // of the slug keeps it working), never by its slug.
+    const text = JSON.stringify(notice!.content);
+    expect(text).toContain(
+      `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/${packageId}/runs/${run})`,
     );
+    expect(text).not.toContain(`/o/${ctx.org.slug}/`);
   });
 
   it("detaches the relationship when its conversation is deleted", async () => {
@@ -248,7 +250,8 @@ describe("orphaned chat run reconciliation", () => {
   });
 });
 
-const PAGE = { orgSlug: "acme", spaceId: "spc_a" };
+const ORG_ID = "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d";
+const PAGE = { orgId: ORG_ID, spaceId: "spc_a" };
 
 describe("run notice text", () => {
   it("links the run page when the run has a package, and lists each file URI", () => {
@@ -259,7 +262,7 @@ describe("run notice text", () => {
       files: [{ id: "file_report001", name: "report.html", size: 22_846 }],
       runPage: PAGE,
     });
-    expect(text).toContain("(/o/acme/s/spc_a/agents/@acme/writer/runs/run_abc)");
+    expect(text).toContain(`(/o/${ORG_ID}/s/spc_a/agents/@acme/writer/runs/run_abc)`);
     expect(text).toContain("appfile://file_report001");
     expect(text).toContain("22846");
   });

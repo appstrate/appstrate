@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { ALL_SPACES, isSpaceId, readAddress, withSpaceSegment } from "./addresses";
+import { readAddress, withSpaceSegment } from "./addresses";
 import { acceptsScope } from "./route-access";
 import { routeOf } from "./route-match";
+import { ALL_SPACES, isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 /**
  * The space a row listed in several spaces (a package index) opens in: the current one when it is

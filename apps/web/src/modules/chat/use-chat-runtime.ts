@@ -7,10 +7,10 @@ import { useTranslation } from "react-i18next";
 import { buildScopingHeaders, scopingHeadersOf } from "../../lib/scoping-headers";
 import { useViewAsHeader } from "../../stores/view-as-store";
 import { useStudioSpace, useCurrentOrgId } from "../../hooks/use-scope";
-import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
 import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * The address's scoping headers + the UI language (server defaults to fr without it). Built from

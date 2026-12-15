@@ -6,7 +6,6 @@ import { useCallback, useMemo } from "react";
 import { useLocation } from "react-router";
 import { useStore } from "zustand";
 import {
-  ALL_SPACES,
   chatRest,
   isSheetAddress,
   orgPath,
@@ -19,7 +18,6 @@ import {
   type SheetTab,
   type StudioRest,
   type StudioScope,
-  type StudioSpace,
 } from "../lib/addresses";
 import { orgSlugStore } from "../lib/request-scope";
 import { rememberedStudioScope } from "../lib/space-lists";
@@ -27,6 +25,7 @@ import { useReadSpace } from "./read-space-context";
 import { useSpaces } from "./use-spaces";
 import { authStore } from "../stores/auth-store";
 import { lastScopeOf, scopeMemoryStore } from "../stores/scope-memory-store";
+import { ALL_SPACES, type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 export function useAddress(): Address {
   const { pathname } = useLocation();
@@ -44,7 +43,7 @@ export function useCurrentOrgId(): string | null {
   return useStore(orgSlugStore, (s) => (slug ? (s.ids[slug] ?? null) : null));
 }
 
-export function useStudioSpace(): StudioSpace | null {
+export function useStudioSpace(): SpaceSegment | null {
   const address = useAddress();
   return address.level === "work" ? address.space : null;
 }
@@ -84,7 +83,7 @@ function outsideOrganization(): never {
 }
 
 /** Throws outside an organization (the Account shell asks `useLastOrgStudioPath`). */
-export function useStudioPath(): (rest?: StudioRest, space?: StudioSpace) => string {
+export function useStudioPath(): (rest?: StudioRest, space?: SpaceSegment) => string {
   const scope = useStudioScope();
   const org = scope?.org ?? null;
   const current = scope?.space ?? null;
@@ -133,7 +132,7 @@ export function usePackageAddress(): (type: string, packageId: string) => string
   );
 }
 
-export function useChatPath(): (conversationId?: string, space?: StudioSpace) => string {
+export function useChatPath(): (conversationId?: string, space?: SpaceSegment) => string {
   const studio = useStudioPath();
   return useCallback((id, space) => studio(chatRest(id), space), [studio]);
 }

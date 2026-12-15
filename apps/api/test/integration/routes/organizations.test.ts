@@ -283,6 +283,21 @@ describe("Organizations API", () => {
       });
     }
 
+    it("refuses a slug with an organization id's shape with 400 slug_reserved", async () => {
+      const testUser = await createTestUser();
+      const slug = "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d";
+
+      const res = await app.request("/api/orgs", {
+        method: "POST",
+        headers: { Cookie: testUser.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Lookalike", slug }),
+      });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as any).code).toBe("slug_reserved");
+      await assertDbMissing(organizations, eq(organizations.slug, slug));
+    });
+
     it("refuses a reserved slug derived from the name, not only an explicit one", async () => {
       const testUser = await createTestUser();
 

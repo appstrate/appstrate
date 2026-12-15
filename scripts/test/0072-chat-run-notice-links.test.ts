@@ -34,7 +34,8 @@ const notice = (runId: string, href: string): ChatMessageContent => ({
 
 const textOf = (content: ChatMessageContent) => (content.parts[0] as { text: string }).text;
 
-const target = { orgSlug: "acme", runSpaceId: "spc_run" };
+const ORG_ID = "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d";
+const target = { orgId: ORG_ID, runSpaceId: "spc_run" };
 
 describe("rewriteRunNotice (0072)", () => {
   it("opens the run in the space the link entered", () => {
@@ -44,26 +45,33 @@ describe("rewriteRunNotice (0072)", () => {
       enterSpace: "spc_link",
     });
     expect(textOf(rewriteRunNotice(content, "run_1", target))).toBe(
-      `📦 Le run [\`run_1\`](/o/acme/s/spc_link/agents/@acme/triage/runs/run_1) s'est terminé (success) ${TAIL}`,
+      `📦 Le run [\`run_1\`](/o/${ORG_ID}/s/spc_link/agents/@acme/triage/runs/run_1) s'est terminé (success) ${TAIL}`,
     );
   });
 
   it("opens the run in its own space when the link entered none", () => {
     const content = notice("run_1", "/agents/@acme/triage/runs/run_1");
     expect(textOf(rewriteRunNotice(content, "run_1", target))).toContain(
-      "](/o/acme/s/spc_run/agents/@acme/triage/runs/run_1)",
+      `](/o/${ORG_ID}/s/spc_run/agents/@acme/triage/runs/run_1)`,
     );
   });
 
   it("keeps a package id's scope and name as two literal segments", () => {
     const content = notice("run_1", "/agents/@my-scope/my-agent/runs/run_1?enterSpace=spc_a");
     expect(textOf(rewriteRunNotice(content, "run_1", target))).toContain(
-      "](/o/acme/s/spc_a/agents/@my-scope/my-agent/runs/run_1)",
+      `](/o/${ORG_ID}/s/spc_a/agents/@my-scope/my-agent/runs/run_1)`,
+    );
+  });
+
+  it("leaves a link whose space would be no space segment as it is", () => {
+    const content = notice("run_1", "/agents/@acme/triage/runs/run_1");
+    expect(rewriteRunNotice(content, "run_1", { orgId: ORG_ID, runSpaceId: "bogus" })).toBe(
+      content,
     );
   });
 
   it("leaves an address already rewritten as it is", () => {
-    const content = notice("run_1", "/o/acme/s/spc_a/agents/@acme/triage/runs/run_1");
+    const content = notice("run_1", `/o/${ORG_ID}/s/spc_a/agents/@acme/triage/runs/run_1`);
     expect(readLegacyRunNoticeLink(content, "run_1")).toBeNull();
     expect(rewriteRunNotice(content, "run_1", target)).toBe(content);
   });
@@ -133,7 +141,7 @@ describe("0072 — chat run notices rewritten", () => {
     await run(true);
     expect(lines).toContain("0072: APPLIED — committed.");
     expect(textOf(await stored(kept!.seq))).toContain(
-      `](/o/mig0072/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${live.id})`,
+      `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${live.id})`,
     );
     expect(textOf(await stored(orphan!.seq))).toContain("](/agents/@mig0072/triage/runs/run_gone)");
     const after = JSON.stringify(await stored(kept!.seq));
@@ -186,11 +194,11 @@ describe("0072 — chat run notices rewritten", () => {
     await run(true);
     expect(lines).toContain("left: 0");
     expect(lines).toContain(
-      "run notices scanned: 205, links rewritten: 205, left as is (run or organization gone): 0",
+      "run notices scanned: 205, links rewritten: 205, left as is (run gone): 0",
     );
     for (const { seq, runId } of [seqs[0]!, seqs[99]!, seqs[100]!, seqs[204]!]) {
       expect(await storedText(seq)).toContain(
-        `](/o/mig0072/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${runId})`,
+        `](/o/${ctx.orgId}/s/${ctx.defaultSpaceId}/agents/@mig0072/triage/runs/${runId})`,
       );
     }
     expect(await pendingChatRunNoticeLinks()).toEqual({ scanned: 0, rewritten: 0, orphaned: 0 });
@@ -229,7 +237,7 @@ describe("0072 — chat run notices rewritten", () => {
 
     await run(true);
     expect(await storedText(seq)).toContain(
-      `](/o/mig0072/s/${entered.id}/agents/@mig0072/triage/runs/${live.id})`,
+      `](/o/${ctx.orgId}/s/${entered.id}/agents/@mig0072/triage/runs/${live.id})`,
     );
   });
 });

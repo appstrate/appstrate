@@ -12,7 +12,7 @@ import {
   CONNECTION_RESOLUTION_WARNING_CODES,
 } from "@appstrate/core/integration";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { ALL_SPACES, studioPath } from "../addresses.ts";
+import { studioPath } from "../addresses.ts";
 import {
   connectActionHelps,
   connectActionHref,
@@ -23,6 +23,7 @@ import {
   warnedIntegrationIds,
   type LaunchWarning,
 } from "../launch-warnings.ts";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 await i18nReady;
 afterAll(async () => {

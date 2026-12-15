@@ -15,7 +15,7 @@ import { CardGrid } from "../components/card-grid";
 import { PackageCard, PackageCardSkeleton } from "../components/package-card";
 import { ListViewTabs } from "../components/list-view-tabs";
 import { packageCardItem } from "../lib/package-card-item";
-import { isSpaceId, packageRest, type SpaceId } from "../lib/addresses";
+import { packageRest } from "../lib/addresses";
 import { useListView } from "../stores/list-view-store";
 import { DataTable } from "../components/data-table";
 import { ListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
@@ -49,6 +49,7 @@ import { useSpaceLink } from "../hooks/use-current-space";
 import { IntegrationSourceLabel } from "../components/integration-source-label";
 import { useIntegrationListColumns } from "./integration-list-columns";
 import { useStudioPath } from "../hooks/use-scope";
+import { isSpaceId, type SpaceId } from "@appstrate/core/dashboard-addresses";
 
 export function IntegrationsPage() {
   const { t } = useTranslation(["settings", "common"]);

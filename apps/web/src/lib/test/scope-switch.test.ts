@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import type { StudioSpace } from "../addresses.ts";
 import { chatScopeOutcome, conversationInScope, spaceSwitchTarget } from "../scope-switch.ts";
+import { type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 const at = (pathname: string, search = "", hash = "") => ({ pathname, search, hash });
 
@@ -95,7 +95,7 @@ describe("conversationInScope", () => {
 describe("chatScopeOutcome", () => {
   const outcome = (
     spaceIds: readonly string[] | null | undefined,
-    space: StudioSpace,
+    space: SpaceSegment,
     seenInScope: boolean,
   ) => chatScopeOutcome({ spaceIds, space, seenInScope });
 

@@ -13,6 +13,7 @@ import {
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
+import { extensibleEnum } from "./extensible-enum.ts";
 import {
   RUN_AND_WAIT_RESUME_INSTRUCTION,
   RUN_RESULT_INLINE_MAX_BYTES,
@@ -643,7 +644,7 @@ export const schemas = {
       {
         type: "object",
         properties: {
-          code: { type: "string", enum: [...MISSING_INTEGRATION_CONNECTION_CODES] },
+          code: extensibleEnum(MISSING_INTEGRATION_CONNECTION_CODES),
         },
       },
     ],
@@ -709,7 +710,7 @@ export const schemas = {
   },
   ConnectionPinnedProblem: {
     description:
-      "`connection_pinned`: an admin pin or a default (enforced or soft) names the connection, so the refused change would take a member from a set it binds whole. Remove the connection from that pin or default first: `layer` and `level` say which one, `space_id` and `agent_package_id` where.",
+      "`connection_pinned`: an admin pin or a default (enforced or soft) names the connection, so the refused change would take a member from a set it binds whole. Remove the connection from that pin or default first: `layer` and `level` say which one, `spaceId` and `agent_package_id` where.",
     allOf: [
       { $ref: "#/components/schemas/ProblemDetail" },
       {
@@ -729,7 +730,7 @@ export const schemas = {
             description:
               "`space`: the space's own pin or default (`/api/integrations/{packageId}/pins`, `…/default`); `organization`: the organization's, inherited by every team space that sets none (`/api/org-integrations/{scope}/{name}/pins/{agentPackageId}`, `…/default`).",
           },
-          space_id: {
+          spaceId: {
             type: "string",
             description:
               "At the `space` level, the space storing the pin or default; at the `organization` level, the team space where the refused change meets it. Absent when the check spans every space and the organization's names the connection.",
@@ -765,7 +766,7 @@ export const schemas = {
       {
         type: "object",
         properties: {
-          code: { type: "string", enum: [...CONNECTION_RESOLUTION_WARNING_CODES] },
+          code: extensibleEnum(CONNECTION_RESOLUTION_WARNING_CODES),
         },
       },
     ],
@@ -794,7 +795,7 @@ export const schemas = {
         type: "object",
         required: ["required"],
         properties: {
-          code: { type: "string", enum: ["integration_not_active", "integration_not_offered"] },
+          code: extensibleEnum(["integration_not_active", "integration_not_offered"]),
           required: {
             type: "boolean",
             description: "Whether the agent declares the integration `required`.",
@@ -1924,11 +1925,9 @@ export const schemas = {
             required: ["category", "retryable", "status", "message"],
             properties: {
               category: { type: "string", enum: [...MODEL_ERROR_CATEGORIES] },
-              reason: {
-                type: "string",
-                enum: [...MODEL_ERROR_REASONS],
+              reason: extensibleEnum(MODEL_ERROR_REASONS, {
                 description: "Known provider reason carried by the terminal refusal.",
-              },
+              }),
               retryable: { type: "boolean" },
               status: { type: ["integer", "null"], minimum: 100, maximum: 599 },
               message: { type: ["string", "null"] },
@@ -2159,11 +2158,9 @@ export const schemas = {
           required: ["integration_package_id", "code", "source"],
           properties: {
             integration_package_id: { type: "string" },
-            code: {
-              type: "string",
-              enum: [...CONNECTION_RESOLUTION_WARNING_CODES],
+            code: extensibleEnum(CONNECTION_RESOLUTION_WARNING_CODES, {
               description: "The launch warning's code (see ConnectionResolutionWarning).",
-            },
+            }),
             source: {
               type: ["string", "null"],
               enum: [...CONNECTION_RESOLUTION_SOURCES, null],
@@ -2914,8 +2911,7 @@ export const schemas = {
           "Where the admin pin or default `source` names is stored: `space` (this space's own) or `organization` (the organization's, inherited by a team space that sets none). `null` on any other `source`.",
       },
       error_code: {
-        type: ["string", "null"],
-        enum: [...CONNECTION_RESOLUTION_ERROR_CODES, null],
+        ...extensibleEnum(CONNECTION_RESOLUTION_ERROR_CODES, { nullable: true }),
         description:
           "Why a run would be refused on this integration — the same code the run-kickoff 409 carries. `null` when the set binds (`[]` included), for a non-required integration switched off in the space, and when there is no verdict.",
       },
@@ -3046,10 +3042,7 @@ export const schemas = {
             {
               type: "object",
               properties: {
-                code: {
-                  type: "string",
-                  enum: [...READINESS_ERROR_CODES],
-                },
+                code: extensibleEnum(READINESS_ERROR_CODES),
               },
             },
           ],

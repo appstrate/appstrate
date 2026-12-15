@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ViewAsOrgRole } from "@appstrate/core/permissions";
-import { chatRest, isSpaceId, studioPath } from "./addresses";
+import { chatRest, studioPath } from "./addresses";
 import { catalogRoleValue, type RoleObject } from "../hooks/use-roles";
+import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 /** What a role's row asks the preview dialog to start from. */
 export type ViewAsPreset = { kind: "org"; role: ViewAsOrgRole } | { kind: "space"; key: string };

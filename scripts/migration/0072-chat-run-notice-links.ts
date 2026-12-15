@@ -8,9 +8,9 @@
  *     bun scripts/migration/0072-chat-run-notice-links.ts [--apply]
  *
  * `/agents/<package>/runs/<run>[?enterSpace=<space>]` becomes `runPath` (the session's
- * organization's slug; the link's `enterSpace`, else the run's own space). Only that exact link of
- * that exact notice is rewritten, never text a model wrote; a notice whose run or organization is
- * gone is left as is and counted. Display only, not a boot guard. Shape of `0067`: dry run by
+ * organization's id, which a rename of its slug does not break, as `runNoticeText` writes it; the
+ * link's `enterSpace`, else the run's own space). Only that exact link of that exact notice is
+ * rewritten, never text a model wrote; a notice whose run is gone is left as is and counted. Display only, not a boot guard. Shape of `0067`: dry run by
  * default, `--apply` commits per page of 100 rows, resumable, exits 1 when rows remain. Rows:
  * UNMEASURED. Detail: `README.md`.
  */
@@ -18,15 +18,9 @@
 import { parseArgs } from "node:util";
 import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "@appstrate/db/client";
-import {
-  chatMessages,
-  chatSessions,
-  organizations,
-  runs,
-  type ChatMessageContent,
-} from "@appstrate/db/schema";
+import { chatMessages, chatSessions, runs, type ChatMessageContent } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { runPath } from "@appstrate/core/dashboard-addresses";
+import { parseSpaceSegment, runPath } from "@appstrate/core/dashboard-addresses";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 
 /** `runNoticeMessageId`'s prefix (`packages/module-chat/src/run-reconcile.ts`). */
@@ -65,21 +59,21 @@ export function readLegacyRunNoticeLink(
   return { packageId: match[2]!, enterSpace: match[4] ?? null };
 }
 
-/** The notice with its retired link replaced by `runPath`; the same object when it holds none. */
+/**
+ * The notice with its retired link replaced by `runPath`; the same object when it holds none, or
+ * when the space it would open is not a space id.
+ */
 export function rewriteRunNotice(
   content: ChatMessageContent,
   runId: string,
-  target: { orgSlug: string; runSpaceId: string },
+  target: { orgId: string; runSpaceId: string },
 ): ChatMessageContent {
   const link = readLegacyRunNoticeLink(content, runId);
-  if (!link) return content;
+  const space = parseSpaceSegment(link?.enterSpace ?? target.runSpaceId);
+  if (!link || !space) return content;
   const text = noticeText(content)!;
   const opening = LEGACY_OPENING.exec(text)![0];
-  const href = runPath(
-    { orgSlug: target.orgSlug, space: link.enterSpace ?? target.runSpaceId },
-    link.packageId,
-    runId,
-  );
+  const href = runPath({ org: target.orgId, space }, link.packageId, runId);
   const rewritten = `📦 Le run [\`${runId}\`](${href}) s'est terminé (${text.slice(opening.length)}`;
   const [part] = content.parts as Record<string, unknown>[];
   return { ...content, parts: [{ ...part, text: rewritten }] };
@@ -110,12 +104,11 @@ async function scanPage(
       seq: chatMessages.seq,
       messageId: chatMessages.messageId,
       content: chatMessages.content,
-      orgSlug: organizations.slug,
+      orgId: chatSessions.orgId,
       runSpaceId: runs.spaceId,
     })
     .from(chatMessages)
     .innerJoin(chatSessions, eq(chatSessions.id, chatMessages.sessionId))
-    .leftJoin(organizations, eq(organizations.id, chatSessions.orgId))
     .leftJoin(
       runs,
       and(
@@ -131,14 +124,18 @@ async function scanPage(
     counts.scanned++;
     const runId = row.messageId.slice(NOTICE_ID_PREFIX.length);
     if (!readLegacyRunNoticeLink(row.content, runId)) continue;
-    if (row.orgSlug === null || row.runSpaceId === null) {
+    if (row.runSpaceId === null) {
       counts.orphaned++;
       continue;
     }
     const content = rewriteRunNotice(row.content, runId, {
-      orgSlug: row.orgSlug,
+      orgId: row.orgId,
       runSpaceId: row.runSpaceId,
     });
+    if (content === row.content) {
+      counts.orphaned++;
+      continue;
+    }
     counts.rewritten++;
     if (write) await write(row.seq, content);
   }
@@ -159,7 +156,7 @@ export async function pendingChatRunNoticeLinks(): Promise<Counts> {
 
 const describe = (c: Counts) =>
   `run notices scanned: ${c.scanned}, links rewritten: ${c.rewritten}, ` +
-  `left as is (run or organization gone): ${c.orphaned}`;
+  `left as is (run gone): ${c.orphaned}`;
 
 export async function runChatRunNoticeLinks(options: {
   apply: boolean;

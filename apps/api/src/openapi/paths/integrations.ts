@@ -13,6 +13,7 @@ import {
 import { INTEGRATION_CALLBACK_TEMPLATES } from "../../lib/integration-callback-url.ts";
 import { CONNECTION_LABEL_MAX } from "../../lib/connection-label.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
+import { extensibleEnum } from "../extensible-enum.ts";
 import {
   CONNECTION_ACTIONS,
   CONNECTION_SCOPES,
@@ -1104,22 +1105,23 @@ const toolCatalogEntrySchema = {
  * (`proxyConnectionVerdict`): the integration detail's `proxy_connection`, and each
  * `not_ready` entry of `GET /api/credential-proxy/tools`.
  */
+export const PROXY_CONNECTION_STATUSES = [
+  "ready",
+  "must_choose",
+  "needs_reconnection",
+  "none",
+  "optional",
+  "not_permitted",
+  "default_unavailable",
+  "unusable",
+  "proxy_closed",
+  "not_required",
+  "not_published",
+] as const;
+
 export const proxyConnectionVerdictProperties = {
   status: {
-    type: "string",
-    enum: [
-      "ready",
-      "must_choose",
-      "needs_reconnection",
-      "none",
-      "optional",
-      "not_permitted",
-      "default_unavailable",
-      "unusable",
-      "proxy_closed",
-      "not_required",
-      "not_published",
-    ],
+    ...extensibleEnum(PROXY_CONNECTION_STATUSES),
     description:
       "`not_required` — the integration declares no auths (AFPS §7.2): it binds no connection, the proxy has nothing to inject, the server sync reaches its server directly, and outside a run its tools are listed and called without a connection (`/api/credential-proxy/tools`, `/tools/call`). `ready` — one connection is bound and passes its health checks. `must_choose` — several connections apply, or only connections other members shared (`must_choose_connection`): a call names one. `needs_reconnection` — the bound connection must be reconnected. `none` — no connection in reach (`not_connected`). `optional` — no connection in reach of an integration whose connection is optional (`_meta[\"dev.appstrate/connection\"].requirement` `optional`): a call outside a run goes out without a credential, and its tools are listed and called without a connection (Streamable HTTP only: an SSE server is neither listed nor called outside a run); connecting stays available (the `not_connected` item says how). `not_permitted` — the caller holds neither `credential-proxy:call` nor `credential-proxy:call-own`, which the proxy route requires, or an enforced org default governs the integration and the caller holds only `credential-proxy:call-own` (`call_permission_required`). `default_unavailable` — the org default cannot bind: a member is gone or on another auth (`pinned_connection_unavailable`), the set is empty (`required_integration_unbound`) or past the cap (`connection_set_too_large`). `unusable` — the bound connection cannot serve the call (`insufficient_scopes`, `auth_serves_no_selected_tool`, or another selection refusal). `proxy_closed` — the space closes the credential proxy outside a run (`credential_proxy_open: false`): whatever the caller's role and connections, a call outside a run answers `403 credential_proxy_closed`, and only a run reaches the integration's connections. `not_published` — the integration has no published version, so the proxy answers `404` to any call outside a run whatever the connections (publish one); it outranks every other status.",
   },
@@ -1893,17 +1895,14 @@ export const integrationsPaths = {
                       type: "object",
                       required: ["code", "message"],
                       properties: {
-                        code: {
-                          type: "string",
-                          enum: [
-                            "manual_client_required",
-                            "authorization_server_blocked",
-                            "authorization_server_iss_unsupported",
-                            "authorization_server_pkce_unsupported",
-                            "authentication_not_detected",
-                            "authentication_from_metadata",
-                          ],
-                        },
+                        code: extensibleEnum([
+                          "manual_client_required",
+                          "authorization_server_blocked",
+                          "authorization_server_iss_unsupported",
+                          "authorization_server_pkce_unsupported",
+                          "authentication_not_detected",
+                          "authentication_from_metadata",
+                        ]),
                         message: { type: "string" },
                       },
                     },
@@ -2018,10 +2017,7 @@ export const integrationsPaths = {
                       type: "object",
                       required: ["code", "message"],
                       properties: {
-                        code: {
-                          type: "string",
-                          enum: ["instructions_truncated"],
-                        },
+                        code: extensibleEnum(["instructions_truncated"]),
                         message: { type: "string" },
                       },
                     },

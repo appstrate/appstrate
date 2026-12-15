@@ -4,7 +4,6 @@ import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
 import {
   accountPath,
-  isSpaceId,
   notificationRest,
   packageRest,
   runRest,
@@ -15,6 +14,7 @@ import { integrationConfigurationHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
+import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 /** One notification as returned by `GET /api/notifications`. */
 export type NotificationItem =

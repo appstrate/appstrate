@@ -4,7 +4,6 @@ import { useEffect, useRef } from "react";
 import { useQueryClient, type InvalidateOptions, type QueryClient } from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
 import { useSpaces } from "./use-spaces";
-import { ALL_SPACES } from "../lib/addresses";
 import { spacesWhere } from "../lib/space-lists";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { realtimeOrgUrl } from "@appstrate/core/realtime-url";
@@ -32,6 +31,7 @@ import {
   runUpdateToRunPatch,
 } from "@appstrate/shared-types";
 import { useChatPath, useCurrentOrgId } from "./use-scope";
+import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;

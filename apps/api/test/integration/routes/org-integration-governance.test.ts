@@ -626,7 +626,7 @@ describe.each(LEVELS)("the organization's $level", (level) => {
         app.request(`/api/me/connections/${conn}`, { method: "DELETE", headers: authHeaders(ctx) });
       const refused = await expectProblem(await del(), 409, { code: "connection_pinned" });
       expect(refused).toMatchObject(level.pinned);
-      expect(refused).not.toHaveProperty("space_id");
+      expect(refused).not.toHaveProperty("spaceId");
       expect(refused.detail).toContain(
         level.layer === "admin_pin" ? "an organization admin pin" : "an organization default",
       );

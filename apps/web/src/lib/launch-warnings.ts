@@ -7,9 +7,10 @@ import type {
 import i18n from "../i18n";
 import type { components } from "../api/schema";
 import { integrationIdOfField } from "./connection-choice";
-import { isSpaceId, packageRest, type StudioRest, type StudioSpace } from "./addresses";
+import { packageRest, type StudioRest } from "./addresses";
 import { agentConnectionsTabVisible } from "./agent-configuration-sections";
 import { agentConfigurationHref } from "./settings-section-href";
+import { isSpaceId, type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 /** One `warnings[]` item: an integration the run starts without, and why. */
 export type LaunchWarning = components["schemas"]["ConnectionResolutionWarning"];
@@ -33,7 +34,7 @@ export function connectActionHref(input: {
   agentPackageId: string;
   launchSpaceId: string | null;
   workingSpaceId: string | null;
-  studio: (rest: StudioRest, space?: StudioSpace) => string;
+  studio: (rest: StudioRest, space?: SpaceSegment) => string;
   canReach: (path: string) => boolean;
   grants: (spaceId: string | undefined, permission: string) => boolean;
 }): string | null {

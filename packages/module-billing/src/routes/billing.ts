@@ -58,8 +58,6 @@ type BillingEnv = {
   Variables: {
     orgId: string;
     orgRole: OrgRole;
-    /** The org's slug, the `<org>` segment of its dashboard addresses. */
-    orgSlug: string;
     user: { id: string; email: string; name: string };
     permissions: ReadonlySet<string>;
   };
@@ -288,7 +286,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
       try {
         const returnUrl = body.return_url
           ? `${appUrl}${body.return_url}`
-          : billingSettingsUrl(appUrl, c.get("orgSlug"));
+          : billingSettingsUrl(appUrl, orgId);
         const url = await createCheckoutSession(orgId, body.plan_id, returnUrl);
         // The session URL is a bearer link to a payment page: it stays out of the trail.
         await auditBilling(c, "billing.checkout_created", { planId: body.plan_id });
@@ -335,7 +333,7 @@ export function createBillingRoutes(appUrl: string): Hono<BillingEnv> {
       const orgId = c.get("orgId");
 
       try {
-        const url = await createPortalSession(orgId, billingSettingsUrl(appUrl, c.get("orgSlug")));
+        const url = await createPortalSession(orgId, billingSettingsUrl(appUrl, orgId));
         return c.json({ url });
       } catch (err) {
         logger.error("Stripe portal session creation failed", {

@@ -6,8 +6,8 @@
  */
 
 import { chatActsIn } from "@appstrate/core/chat-contract";
-import { ALL_SPACES, type StudioSpace } from "./addresses";
 import { grantsRoute, ROUTE_ACCESS, type RoutePath } from "./route-access";
+import { ALL_SPACES, type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 /** Only `member` access enters: scoping to a listed `access: "none"` space 403s every request. */
 export function isSpaceEnterable(space: { access: string }): boolean {
@@ -34,7 +34,7 @@ export type StudioScopeVerdict = "accepted" | "pending" | "refused";
 
 /** The scope gate's verdict, and the only scope the Work shell remembers. */
 export function studioScopeVerdict(
-  space: StudioSpace | null,
+  space: SpaceSegment | null,
   spaces: readonly { id: string; access: string }[] | undefined,
   failed: boolean,
 ): StudioScopeVerdict {
@@ -46,10 +46,10 @@ export function studioScopeVerdict(
 
 /** The remembered scope unless the gate refuses it, then « Tous les espaces »; an unjudged space stays. */
 export function rememberedStudioScope(
-  last: StudioSpace | null,
+  last: SpaceSegment | null,
   spaces: readonly { id: string; access: string }[] | undefined,
   failed: boolean,
-): StudioSpace {
+): SpaceSegment {
   return last !== null && studioScopeVerdict(last, spaces, failed) !== "refused"
     ? last
     : ALL_SPACES;

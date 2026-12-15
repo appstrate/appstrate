@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { linkedSpacePath, rowSpace } from "../lib/across-spaces";
-import { chatConversationOf, type StudioSpace } from "../lib/addresses";
+import { chatConversationOf } from "../lib/addresses";
 import { spaceSwitchTarget } from "../lib/scope-switch";
 import { studioScopeVerdict, workReturnAddress, type StudioScopeVerdict } from "../lib/space-lists";
 import { conversationSpacesOf } from "../lib/conversation-spaces";
@@ -18,6 +18,7 @@ import {
 } from "../stores/scope-memory-store";
 import { useAddress, useCurrentOrgId, useCurrentSpaceId, useStudioSpace } from "./use-scope";
 import { useOwnPersonalSpaceId, useSpaces } from "./use-spaces";
+import { type SpaceSegment } from "@appstrate/core/dashboard-addresses";
 
 /** The one offered first under « Tous les espaces »; never where a page acts. */
 function useLastSpaceId(): string | null {
@@ -63,7 +64,7 @@ export function useSpaceSwitcher() {
   const orgId = useCurrentOrgId();
 
   const goToScope = useCallback(
-    (space: StudioSpace) => {
+    (space: SpaceSegment) => {
       const conversation = chatConversationOf(address);
       const touched =
         conversation !== null && orgId
@@ -78,7 +79,7 @@ export function useSpaceSwitcher() {
 }
 
 export function useStudioScopeVerdict(): {
-  space: StudioSpace | null;
+  space: SpaceSegment | null;
   verdict: StudioScopeVerdict;
 } {
   const space = useStudioSpace();

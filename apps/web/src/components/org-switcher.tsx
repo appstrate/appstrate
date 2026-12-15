@@ -32,7 +32,7 @@ import {
 import { useViewer } from "../hooks/use-viewer";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useContextNames } from "../hooks/use-context-names";
-import { ALL_SPACES, isSpaceId, orgPath, studioPath } from "../lib/addresses";
+import { orgPath, studioPath } from "../lib/addresses";
 import { useOrgPath, useCurrentSpaceId } from "../hooks/use-scope";
 import { allSpacesOffered, isSpaceEnterable } from "../lib/space-lists";
 import { Command, CommandInput } from "@appstrate/ui/components/command";
@@ -44,6 +44,7 @@ import { IdentityTile } from "@appstrate/ui/components/identity-tile";
 import { PendingButton } from "./app-ui/pending-button";
 import { NEW_SPACE_PARAM } from "./space-create-modal";
 import { SpaceName } from "./space-name";
+import { ALL_SPACES, isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 function ColumnHeader({ label }: { label: string }) {
   return (

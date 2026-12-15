@@ -384,7 +384,7 @@ describe("errorMessage", () => {
         "error.connectionPinnedSpacePin",
       ],
       [
-        { layer: "org_default", level: "space", space_id: "spc_a" },
+        { layer: "org_default", level: "space", spaceId: "spc_a" },
         "error.connectionPinnedSpaceDefault",
       ],
       [{ layer: "admin_pin", level: "organization" }, "error.connectionPinnedOrgPin"],

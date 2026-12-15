@@ -27,6 +27,8 @@
  * 6. Response schema presence — every 2xx JSON response (except 204) must declare a schema
  * 6b. Error response bodies — every 4xx/5xx/`default` response declares application/problem+json
  *    → ProblemDetail, or the media type its NON_PROBLEM_ERROR_BODIES exemption names
+ * 6c. Extensible code lists — a response list item's `code` takes `x-extensible-enum`, never
+ *    `enum`, and `x-extensible-enum` never sits beside `enum`
  * 7. Shared-type ↔ OpenAPI response required-field comparison — for each registered
  *    (spec-schema ↔ @appstrate/shared-types interface) pair, asserts the two agree on which
  *    fields are guaranteed, in BOTH directions: every type-required field is required in the
@@ -44,7 +46,7 @@ import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
 import type { OpenApiSchemaEntry } from "@appstrate/core/module";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
-import { resolveRef } from "./lib/openapi-pointer.ts";
+import { OPERATION_VERBS, resolveRef } from "./lib/openapi-pointer.ts";
 import {
   buildZodSchemaRegistry,
   EXEMPT_REQUEST_BODIES,
@@ -70,6 +72,7 @@ import {
   checkErrorResponseBodies,
   type ErrorBodyExemptions,
 } from "./lib/openapi-error-responses.ts";
+import { checkExtensibleCodeLists } from "./lib/openapi-extensible-codes.ts";
 import { collectModuleOpenApi, discoverWorkspaceModuleDirs } from "./lib/module-openapi.ts";
 import { getTypeShape, type TypeShape } from "./lib/ts-interface-required-keys.ts";
 
@@ -2049,6 +2052,10 @@ if (staleSpecOnly.length === 0 && staleCodeToSpec.length === 0) {
 // 5c. Documented error statuses
 // ═══════════════════════════════════════════════════
 //
+// Every documented operation that requires a credential (`security` other than
+// `[]`, the document default included) declares 401 — `buildOpenApiSpec` adds it
+// unless the operation states its own.
+//
 // For every code-registered endpoint that IS documented, assert the spec
 // declares the error statuses the handler is STATICALLY CERTAIN to return:
 //   - a `requirePermission*` guard → 403
@@ -2083,11 +2090,23 @@ for (const [ep, inferred] of codeRouteStatuses) {
     errorStatusGaps.push(`${ep} → missing "${status}"`);
   }
 }
+let authenticatedOperations = 0;
+for (const [path, item] of Object.entries(paths)) {
+  for (const verb of OPERATION_VERBS) {
+    const op = item[verb] as { security?: unknown[]; responses?: Record<string, unknown> };
+    if (!op || (Array.isArray(op.security) && op.security.length === 0)) continue;
+    authenticatedOperations++;
+    if (!op.responses || !("401" in op.responses)) {
+      errorStatusGaps.push(`${verb.toUpperCase()} ${path} → missing "401" (authenticated)`);
+    }
+  }
+}
 errorStatusGaps.sort();
 
 console.log(`  Endpoints with inferred error statuses: ${codeRouteStatuses.size}`);
+console.log(`  Authenticated operations: ${authenticatedOperations}`);
 if (errorStatusGaps.length === 0) {
-  console.log(`  OK — every guaranteed 400/403/429 is documented in the spec.`);
+  console.log(`  OK — every guaranteed 400/401/403/429 is documented in the spec.`);
 } else {
   exitCode = 1;
   console.log(
@@ -2095,7 +2114,9 @@ if (errorStatusGaps.length === 0) {
   );
   for (const g of errorStatusGaps) console.log(`    - ${g}`);
   console.log(
-    `\n  A \`requirePermission*\` guard always 403s, and \`parseBody(\` always 400s, on the ` +
+    `\n  An operation that requires a credential answers 401 without one: declare it, or ` +
+      `\`security: []\` when anonymous callers are served. ` +
+      `A \`requirePermission*\` guard always 403s, and \`parseBody(\` always 400s, on the ` +
       `failing path. Add the response to the endpoint in apps/api/src/openapi/paths/, or ` +
       `(if genuinely unreachable) waive it in ERROR_STATUS_ALLOWLIST in this file with a reason.`,
   );
@@ -2316,6 +2337,29 @@ if (errorBodies.gaps.length === 0 && errorBodies.stale.length === 0) {
     );
     for (const key of errorBodies.stale) console.log(`    - ${key}`);
   }
+}
+
+// ═══════════════════════════════════════════════════
+// 6c. Extensible code lists
+// ═══════════════════════════════════════════════════
+//
+// A response list item's `code` (a warning or a diagnostic) is a set that grows: it lists its
+// values with `x-extensible-enum`, so adding one is not a contract break for `detect:breaking`
+// (scripts/lib/openapi-extensible-codes.ts).
+
+console.log(`\n  6c. Extensible Code Lists`);
+console.log(`  ---------------------------`);
+
+const codeListGaps = checkExtensibleCodeLists(openApiSpec);
+if (codeListGaps.length === 0) {
+  console.log(`  OK — every list item's code is an x-extensible-enum.`);
+} else {
+  exitCode = 1;
+  console.log(`\n  Closed code lists (${codeListGaps.length}):`);
+  for (const gap of codeListGaps) console.log(`    - ${gap}`);
+  console.log(
+    `\n  Declare the values with \`extensibleEnum()\` (apps/api/src/openapi/extensible-enum.ts).`,
+  );
 }
 
 // ═══════════════════════════════════════════════════

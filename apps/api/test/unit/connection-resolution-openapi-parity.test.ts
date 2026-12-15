@@ -3,11 +3,11 @@
 /**
  * PARITY: the published connection-resolution components vs the core code tuples they are built
  * from — a launch `warnings[]` item, a `409 missing_integration_connection` item, and the
- * run-admission 409 that carries either problem.
+ * run-admission 409 that carries either problem. The codes are `x-extensible-enum` lists, which
+ * the response validator checks as closed (`helpers/openapi-validator.ts`).
  */
 
 import { describe, expect, it } from "bun:test";
-import Ajv from "ajv";
 import {
   CONNECTION_RESOLUTION_ERROR_CODES,
   CONNECTION_RESOLUTION_WARNING_CODES,
@@ -18,9 +18,9 @@ import { buildOpenApiSpec } from "../../src/openapi/index.ts";
 import { createOpenApiValidator } from "../helpers/openapi-validator.ts";
 
 const spec = buildOpenApiSpec();
-const { dereference } = createOpenApiValidator(spec);
-const ajv = new Ajv({ strict: false, validateFormats: false });
-const compile = (schema: unknown) => ajv.compile(dereference(schema) as object);
+const { dereference, validateResponse } = createOpenApiValidator(spec);
+const compile = (schema: unknown) => (body: unknown) =>
+  validateResponse(body, dereference(schema)).valid;
 const component = (name: string) => compile({ $ref: `#/components/schemas/${name}` });
 
 const item = (code: string) => ({ field: "integrations.@acme/gmail", code, message: "m" });
