@@ -681,19 +681,13 @@ describe("ProcessOrchestrator", () => {
       k.toLowerCase(),
     ]);
 
-    let saved: Record<string, string | undefined>;
+    // Handed to the orchestrator as its host env, never written to `process.env`: Bun's fetch
+    // freezes the proxy variables it finds there at first use, so setting them here rerouted
+    // every later test file's local HTTP calls through `host-proxy.test`.
     beforeEach(async () => {
       await resetDataDir();
-      saved = Object.fromEntries(Object.keys(HOST_PROXY_ENV).map((k) => [k, process.env[k]]));
-      Object.assign(process.env, HOST_PROXY_ENV);
-      orchestrator = new ProcessOrchestrator();
+      orchestrator = new ProcessOrchestrator({ ...process.env, ...HOST_PROXY_ENV });
       await orchestrator.initialize();
-    });
-    afterEach(() => {
-      for (const [k, v] of Object.entries(saved)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
     });
 
     /** Spawns `start` with an idle stand-in for the entrypoint, returning the env it was given. */

@@ -277,14 +277,17 @@ const HOST_PROXY_ENV_KEYS = new Set(
   ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
 );
 
+/** The host environment a spawn derives its env from: `process.env` outside tests. */
+type HostEnv = Record<string, string | undefined>;
+
 /**
- * `process.env` (undefined values dropped) minus {@link HOST_PROXY_ENV_KEYS} and `PROXY_URL`.
+ * The host env (undefined values dropped) minus {@link HOST_PROXY_ENV_KEYS} and `PROXY_URL`.
  * Used ONLY for the trusted sidecar spawn — the sidecar is the credential-isolating proxy, not
  * untrusted agent code. The untrusted agent workload uses {@link systemBaselineEnv}.
  */
-function cleanProcessEnv(): Record<string, string> {
+function cleanProcessEnv(source: HostEnv): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(source)) {
     if (v === undefined || k === "PROXY_URL" || HOST_PROXY_ENV_KEYS.has(k)) continue;
     env[k] = v;
   }
@@ -292,14 +295,14 @@ function cleanProcessEnv(): Record<string, string> {
 }
 
 /**
- * Build a NON-SECRET system env baseline from `process.env`. Only names on the
+ * Build a NON-SECRET system env baseline from the host env. Only names on the
  * allowlist (or carrying a safe prefix) survive; platform secrets are dropped.
  * The workload's real configuration arrives via `spec.env`, exactly like the
  * Docker orchestrator.
  */
-function systemBaselineEnv(): Record<string, string> {
+function systemBaselineEnv(source: HostEnv): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(source)) {
     if (v === undefined) continue;
     if (SYSTEM_ENV_ALLOWLIST.has(k) || SYSTEM_ENV_PREFIXES.some((p) => k.startsWith(p))) {
       env[k] = v;
@@ -319,6 +322,15 @@ export class ProcessOrchestrator implements RunOrchestrator {
   private processes = new Map<string, ProcessHandle>();
   private sidecarPorts = new Map<string, SidecarPorts>();
   private pendingSpecs = new Map<string, PendingSpec>();
+
+  /**
+   * `hostEnv` lets a test hand the orchestrator a fake host env (host proxy variables included)
+   * without writing it to `process.env`: Bun's `fetch` reads its proxy configuration from
+   * `process.env` at first use and keeps it for the process, so a test that set `HTTP_PROXY`
+   * there rerouted every later test file's local HTTP calls. The default is the live
+   * `process.env` object itself, read at each spawn as before.
+   */
+  constructor(private readonly hostEnv: HostEnv = process.env) {}
 
   async initialize(): Promise<void> {
     await mkdir(dataDir, { recursive: true });
@@ -533,7 +545,7 @@ export class ProcessOrchestrator implements RunOrchestrator {
     // No `runId`: RUN_ID only names Docker runner resources, and this topology spawns none.
     const env = buildBaseSidecarEnv({
       spec,
-      baseEnv: cleanProcessEnv(),
+      baseEnv: cleanProcessEnv(this.hostEnv),
       port: String(ports.sidecar),
       forwardProxyPort: String(ports.forwardProxy),
       platformApiUrl,
@@ -603,7 +615,7 @@ export class ProcessOrchestrator implements RunOrchestrator {
     // never inherits platform secrets (`CONNECTION_ENCRYPTION_KEY`,
     // `BETTER_AUTH_SECRET`, `DATABASE_URL`, …) the way a full `process.env`
     // spread would. This matches the Docker path, which passes only spec.env.
-    const env: Record<string, string> = { ...systemBaselineEnv(), ...spec.env };
+    const env: Record<string, string> = { ...systemBaselineEnv(this.hostEnv), ...spec.env };
     env.WORKSPACE_DIR = resolve(workDir);
     // Set after `spec.env`, like the workspace: the orchestrator owns both paths.
     env.TMPDIR = tmpDirFor(spec.runId, "agent");
