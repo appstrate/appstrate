@@ -73,6 +73,10 @@ export async function startSandboxContainers(options: {
   workspaceBytes?: number;
   /** Integrations booted after the sandbox (served the same archive); the sandbox stays first. */
   extraSpecs?: IntegrationSpawnSpec[];
+  /** The sandbox's network grant; absent = `"proxy"`. */
+  network?: "proxy" | "closed";
+  /** Extra sidecar environment (e.g. `PROXY_URL`). */
+  sidecarEnv?: Record<string, string>;
 }): Promise<SandboxContainers> {
   const archive = await Bun.file(ARCHIVE).bytes();
   const platform = Bun.serve({
@@ -122,7 +126,7 @@ export async function startSandboxContainers(options: {
     spawnEnv: {},
     toolAllowlist: SANDBOX_TOOLS,
     workspaceMount: { mount: "/workspace", access: "rw" },
-    network: "proxy",
+    network: options.network ?? "proxy",
     sized: true,
   };
   const env: Record<string, string> = {
@@ -140,6 +144,7 @@ export async function startSandboxContainers(options: {
     ...(options.maxLifetimeSeconds !== undefined
       ? { SIDECAR_MAX_LIFETIME_SECONDS: String(options.maxLifetimeSeconds) }
       : {}),
+    ...options.sidecarEnv,
   };
 
   try {
