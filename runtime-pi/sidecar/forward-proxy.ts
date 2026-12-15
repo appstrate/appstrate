@@ -34,13 +34,8 @@ const UPSTREAM_CONNECT_REPLY_TIMEOUT_MS = 30_000;
 
 interface ForwardProxyDeps {
   config: SidecarConfig;
-  /**
-   * The instance's `PROXY_URL`, parsed at start. When set, every target but the
-   * platform endpoint goes through it, and a failure there is the request's
-   * failure: nothing falls back to a direct connection.
-   */
+  /** The instance's `PROXY_URL`: every target but the platform endpoint, no direct fallback. */
   upstreamProxy: UpstreamProxy | null;
-  /** Tests shorten it; default {@link UPSTREAM_CONNECT_REPLY_TIMEOUT_MS}. */
   upstreamReplyTimeoutMs?: number;
   listenPort?: number; // default 8081 — tests use 0 (ephemeral)
   listenHost?: string; // default "0.0.0.0" — tests use "127.0.0.1"
@@ -161,28 +156,36 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
 
     const cleaned = withoutHopByHop(req.headers);
 
-    const forward = (options: RequestOptions) =>
-      forwardHttpRequest(req, res, options, (err) =>
-        logger.error("Forward proxy HTTP error", {
-          target: redactUrlForLog(targetUrl),
-          error: err.message,
-        }),
+    const forward = (options: RequestOptions, refuseProxyAuth = false) =>
+      forwardHttpRequest(
+        req,
+        res,
+        options,
+        (err) =>
+          logger.error("Forward proxy HTTP error", {
+            target: redactUrlForLog(targetUrl),
+            error: err.message,
+          }),
+        { refuseProxyAuth },
       );
 
     if (upstream) {
       // Chained: the upstream proxy resolves the target remotely — no local
       // DNS to pin. Connect to the proxy itself.
-      forward({
-        hostname: upstream.host,
-        port: upstream.port,
-        path: targetUrl,
-        method: req.method,
-        headers: {
-          ...cleaned,
-          host: parsed.host,
-          ...(upstream.authorization ? { "Proxy-Authorization": upstream.authorization } : {}),
+      forward(
+        {
+          hostname: upstream.host,
+          port: upstream.port,
+          path: targetUrl,
+          method: req.method,
+          headers: {
+            ...cleaned,
+            host: parsed.host,
+            ...(upstream.authorization ? { "Proxy-Authorization": upstream.authorization } : {}),
+          },
         },
-      });
+        true,
+      );
       return;
     }
 
@@ -276,10 +279,12 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
           relaySockets(clientSocket, proxySocket);
         } else {
           logger.warn("Upstream CONNECT rejected", { target, status });
-          // An error status is relayed (407: the proxy refused our credentials);
-          // anything else (no status line, 1xx-3xx) is the proxy failing: 502.
-          const relayed = status >= 400 && status <= 599 ? status : 502;
-          clientSocket.write(`HTTP/1.1 ${relayed} Upstream Rejected\r\n\r\n`);
+          // Another error status is relayed. A 407 asks the sidecar, not the agent, for
+          // credentials (RFC 9110 §15.5.8), and no status line or a 1xx-3xx is the proxy
+          // failing: both are 502.
+          const relayed = status >= 400 && status <= 599 && status !== 407 ? status : 502;
+          const reason = relayed === 502 ? "Bad Gateway" : "Upstream Rejected";
+          clientSocket.write(`HTTP/1.1 ${relayed} ${reason}\r\n\r\n`);
           clientSocket.destroy();
           proxySocket.destroy();
         }

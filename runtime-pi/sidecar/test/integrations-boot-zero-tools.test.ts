@@ -38,6 +38,7 @@ const apiCallDeps: ApiCallToolDeps = {
     config: { runToken: "run-token", platformApiUrl: "http://platform.local" },
     cookieJar: new Map(),
     fetchFn: unreachableFetch,
+    upstreamProxy: null,
     reportedAuthFailures: new Set(),
   },
   tokenBudget: new TokenBudget(),

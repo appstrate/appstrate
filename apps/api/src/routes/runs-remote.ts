@@ -111,8 +111,7 @@ export const CreateRemoteRunBodySchema = z
     // its own model + credentials, so `runs.model_label` / `runs.model_source`
     // stay NULL and inference routed through `/api/llm-proxy` is resolved from
     // each call's own body. Both variants are `.strict()` (like the envelope),
-    // so a client that still sends it gets an explicit 400 instead of the
-    // silent drop the field used to get.
+    // so a client that sends it gets an explicit 400, never a silent drop.
     source: z.discriminatedUnion("kind", [
       z
         .object({

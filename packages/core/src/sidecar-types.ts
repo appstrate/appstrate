@@ -120,9 +120,8 @@ export interface SidecarLaunchSpec {
    */
   sidecarAuthToken?: string;
   /**
-   * The instance's upstream egress proxy (`PROXY_URL`), set by the platform from its own
-   * environment and handed to the sidecar as `PROXY_URL` (a remote runner daemon gets it here).
-   * Absent: no upstream proxy. No organization, agent, schedule or run chooses it.
+   * The instance's upstream egress proxy (`PROXY_URL`), handed to the sidecar as `PROXY_URL`.
+   * Absent: no upstream proxy.
    */
   proxyUrl?: string;
   llm?: LlmProxyConfig;

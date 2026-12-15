@@ -48,7 +48,7 @@ import {
   isGatewayProvider,
 } from "./model-providers/credential-chain.ts";
 import { clearResolvedModelCache } from "./resolved-model-cache.ts";
-import { defaultModel } from "./org-default-pointer.ts";
+import { defaultModel } from "./org-models.ts";
 import { activeHereSql, placementRowJoin } from "./package-activation.ts";
 import { modelInForceSql, orgSettingsJoin } from "./package-settings.ts";
 

@@ -976,13 +976,27 @@ describe("PROXY_URL upstream (witness proxy)", () => {
     expect(t.connections()).toBe(0);
   });
 
-  it("credentials refused (407): relayed on both paths, nothing direct", async () => {
+  it("credentials refused (407): 502 to the agent on both paths, 407 logged, nothing direct", async () => {
+    const lines: string[] = [];
     const t = await target();
     const w = await witness();
     const port = await sidecarVia(`http://intruder:wrong@127.0.0.1:${w.port}`);
-
-    expect((await httpViaProxy(port, `http://127.0.0.1:${t.port}/x`)).status).toBe(407);
-    expect((await connectViaProxy(port, `127.0.0.1:${t.port}`)).statusCode).toBe(407);
+    const previousLogLevel = process.env.LOG_LEVEL;
+    process.env.LOG_LEVEL = "warn";
+    _setLogSinkForTesting((_level, line) => lines.push(line));
+    try {
+      const http = await httpViaProxy(port, `http://127.0.0.1:${t.port}/x`);
+      expect(http.status).toBe(502);
+      expect(http.headers["proxy-authenticate"]).toBeUndefined();
+      const tunnel = await connectViaProxy(port, `127.0.0.1:${t.port}`);
+      expect(tunnel.statusLine).toBe("HTTP/1.1 502 Bad Gateway");
+    } finally {
+      _setLogSinkForTesting(null);
+      if (previousLogLevel === undefined) delete process.env.LOG_LEVEL;
+      else process.env.LOG_LEVEL = previousLogLevel;
+    }
+    expect(lines.some((line) => line.includes("upstream proxy answered 407"))).toBe(true);
+    expect(lines.some((line) => line.includes('"status":407'))).toBe(true);
     expect(w.requests.map((r) => r.kind)).toEqual(["http", "connect"]);
     expect(t.connections()).toBe(0);
   });

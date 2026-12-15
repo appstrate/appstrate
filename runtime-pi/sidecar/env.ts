@@ -67,15 +67,6 @@ export function parseSidecarEnv(source: NodeJS.ProcessEnv = process.env): Sideca
   // Never quote the value: it can carry the proxy's credentials.
   const upstreamProxy = parseUpstreamProxyUrl(source.PROXY_URL);
   if (!upstreamProxy.ok) issues.push(`PROXY_URL: ${upstreamProxy.reason}`);
-  // Bun's fetch sends a host its startup `NO_PROXY` lists direct, whatever proxy a
-  // call names: the api_call transport would silently skip the instance proxy.
-  for (const name of ["NO_PROXY", "no_proxy"]) {
-    if (upstreamProxy.ok && upstreamProxy.proxy && source[name]?.trim()) {
-      issues.push(
-        `${name}: must be unset while PROXY_URL is set (its hosts would bypass the proxy)`,
-      );
-    }
-  }
 
   if (issues.length > 0) throw new SidecarEnvError(issues);
 

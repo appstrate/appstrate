@@ -49,6 +49,7 @@ function makeDeps(overrides: Partial<ApiCallDeps> = {}): ApiCallDeps {
       credentialHeaderPrefix: "Bearer ",
       credentialFieldName: "access_token",
     })),
+    upstreamProxy: null,
     reportedAuthFailures: new Set<string>(),
     journal: noJournal,
     // Deterministic public answer so the SSRF DNS-rebind layer never
@@ -3287,7 +3288,12 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
     closers.push(t.close);
     return t;
   }
-  function callVia(upstreamProxy: UpstreamProxy, t: RecordingTarget, scheme = "http") {
+  function callVia(
+    upstreamProxy: UpstreamProxy,
+    t: RecordingTarget,
+    scheme = "http",
+    journal: ApiCallDeps["journal"] = noJournal,
+  ) {
     const base = `${scheme}://127.0.0.1:${t.port}`;
     return executeApiCall(
       {
@@ -3302,6 +3308,7 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
         // The real transport: what server.ts wires.
         fetchFn: undefined,
         upstreamProxy,
+        journal,
         declaredUris: [`${base}/**`],
         fetchCredentials: mock(async (): Promise<CredentialsResponse> => ({
           credentials: { access_token: "tok-123" },
@@ -3371,15 +3378,29 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
     expect(surfaced).not.toContain(WITNESS_AUTHORIZATION.slice("Basic ".length));
   });
 
-  it("credentials refused: the 407 is the call's answer, nothing direct", async () => {
-    const t = await target();
-    const w = await startWitnessProxy();
-    closers.push(w.close);
+  it.each([["http"], ["https"]])(
+    "credentials refused (407, %s target): a transport failure naming the proxy, nothing journaled or direct",
+    async (scheme) => {
+      const t = await target();
+      const w = await startWitnessProxy();
+      closers.push(w.close);
+      const journal = mock(() => {});
 
-    const result = await callVia(upstreamAt(`http://intruder:wrong@127.0.0.1:${w.port}`), t);
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.response.status).toBe(407);
-    expect(w.requests).toHaveLength(1);
-    expect(t.connections()).toBe(0);
-  });
+      const result = await callVia(
+        upstreamAt(`http://intruder:wrong@127.0.0.1:${w.port}`),
+        t,
+        scheme,
+        journal,
+      );
+      expect(result).toEqual({
+        ok: false,
+        code: "upstream_unreachable",
+        error: `Upstream request failed: the egress proxy 127.0.0.1:${w.port} refused it with 407 Proxy Authentication Required (127.0.0.1)`,
+      });
+      expect(JSON.stringify(result)).not.toContain("wrong");
+      expect(journal).not.toHaveBeenCalled();
+      expect(w.requests).toHaveLength(1);
+      expect(t.connections()).toBe(0);
+    },
+  );
 });

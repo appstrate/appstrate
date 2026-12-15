@@ -39,6 +39,7 @@ const apiCallDeps: ApiCallToolDeps = {
     },
     cookieJar: new Map(),
     fetchFn: unreachableFetch,
+    upstreamProxy: null,
     reportedAuthFailures: new Set(),
   },
   tokenBudget: new TokenBudget(),

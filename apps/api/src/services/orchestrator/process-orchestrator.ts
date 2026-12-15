@@ -268,27 +268,26 @@ const SYSTEM_ENV_ALLOWLIST = new Set([
 const SYSTEM_ENV_PREFIXES = ["LC_", "BUN_", "XDG_"];
 
 /**
- * Proxy variables the sidecar must not inherit from the host. Bun's `fetch` applies a startup
- * `HTTP(S)_PROXY` / `ALL_PROXY` even over an explicit `proxy` option and sends a `NO_PROXY` host
- * direct, so either would route `api_call` around the instance's route; `PROXY_URL` reaches the
- * sidecar from the launch spec alone (`applySpecToSidecarEnv`).
+ * Host proxy variables kept from the sidecar, which takes its egress route from the run spec alone
+ * (`applySpecToSidecarEnv`), as under Docker/Firecracker whose sidecar env is an allowlist. A host
+ * `HTTP(S)_PROXY` would carry `api_call` whenever `PROXY_URL` is unset (`proxy: false` does not
+ * disable it), and a host `NO_PROXY` sends its hosts direct even past `PROXY_URL`.
  */
-const HOST_PROXY_ENV_KEYS = new Set(
-  ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
-);
+const HOST_PROXY_ENV_KEYS = new Set([
+  "PROXY_URL",
+  ...["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [k, k.toLowerCase()]),
+]);
 
-/** The host environment a spawn derives its env from: `process.env` outside tests. */
 type HostEnv = Record<string, string | undefined>;
 
 /**
- * The host env (undefined values dropped) minus {@link HOST_PROXY_ENV_KEYS} and `PROXY_URL`.
- * Used ONLY for the trusted sidecar spawn — the sidecar is the credential-isolating proxy, not
- * untrusted agent code. The untrusted agent workload uses {@link systemBaselineEnv}.
+ * The host env minus {@link HOST_PROXY_ENV_KEYS}, for the trusted sidecar spawn ONLY. The
+ * untrusted agent workload uses {@link systemBaselineEnv}.
  */
 function cleanProcessEnv(source: HostEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(source)) {
-    if (v === undefined || k === "PROXY_URL" || HOST_PROXY_ENV_KEYS.has(k)) continue;
+    if (v === undefined || HOST_PROXY_ENV_KEYS.has(k)) continue;
     env[k] = v;
   }
   return env;
@@ -323,13 +322,7 @@ export class ProcessOrchestrator implements RunOrchestrator {
   private sidecarPorts = new Map<string, SidecarPorts>();
   private pendingSpecs = new Map<string, PendingSpec>();
 
-  /**
-   * `hostEnv` lets a test hand the orchestrator a fake host env (host proxy variables included)
-   * without writing it to `process.env`: Bun's `fetch` reads its proxy configuration from
-   * `process.env` at first use and keeps it for the process, so a test that set `HTTP_PROXY`
-   * there rerouted every later test file's local HTTP calls. The default is the live
-   * `process.env` object itself, read at each spawn as before.
-   */
+  /** The host env spawns derive from; `process.env` by default, read at each spawn. */
   constructor(private readonly hostEnv: HostEnv = process.env) {}
 
   async initialize(): Promise<void> {

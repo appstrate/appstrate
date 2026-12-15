@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The instance's upstream egress proxy (`PROXY_URL`): one rule, applied by the
- * platform's env schema at boot and by the sidecar at its own start, so a value
- * one side accepts the other never refuses.
- *
- * Only `http://[user:pass@]host[:port]` is supported: the sidecar speaks plain
- * TCP to the proxy (absolute-form requests and `CONNECT`), so an `https:` or
- * `socks*:` proxy would be spoken to in the wrong protocol. A refusal reason
- * never quotes the value: it can carry the proxy's credentials.
+ * The instance's upstream egress proxy (`PROXY_URL`): one rule for the platform's env schema and
+ * the sidecar. Only `http://[user:pass@]host[:port]`: the sidecar speaks plain TCP to the proxy
+ * (absolute-form and `CONNECT`). A refusal reason never quotes the value: it can carry credentials.
  */
 
 export interface UpstreamProxy {
@@ -35,7 +30,6 @@ export function parseUpstreamProxyUrl(raw: string | undefined): UpstreamProxyPar
       "must use the http:// scheme (https://, socks and other schemes are not supported)",
     );
   }
-  if (url.hostname === "") return refuse("has no host");
   if (url.port === "0") return refuse("port must be between 1 and 65535");
   if (url.pathname !== "/") return refuse("must not carry a path");
   if (url.search !== "") return refuse("must not carry a query");

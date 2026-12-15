@@ -664,10 +664,10 @@ describe("ProcessOrchestrator", () => {
     }, 10_000);
   });
 
-  // The host's own proxy variables never reach a workload: Bun's fetch honours
-  // them over an explicit `proxy` (and sends NO_PROXY hosts direct), so an
-  // inherited one would reroute the sidecar's upstream. Its route is the spec's
-  // `proxyUrl` (the instance's PROXY_URL); the agent's is the sidecar.
+  // The host's own proxy variables never reach a workload: an inherited
+  // HTTP(S)_PROXY would carry the sidecar's upstream when the spec sets no
+  // `proxyUrl`, and NO_PROXY would send its hosts direct past it. The sidecar's
+  // route is the spec's `proxyUrl` (the instance's PROXY_URL); the agent's is the sidecar.
   describe("proxy environment", () => {
     const HOST_PROXY_ENV = {
       HTTP_PROXY: "http://host-proxy.test:1",

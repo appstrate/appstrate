@@ -108,6 +108,7 @@ async function buildTestApp(opts: {
     config: opts.deps.config,
     cookieJar: opts.deps.cookieJar,
     fetchFn: opts.deps.fetchFn ?? fetch,
+    upstreamProxy: null,
     reportedAuthFailures: new Set<string>(),
   };
   // The credential-proxy core (token-budget / blob spillover) is exercised

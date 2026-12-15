@@ -146,8 +146,8 @@ export interface ApiCallBaseDeps {
   config: SidecarConfig;
   /** Run-wide sticky-cookie store, read and written through `cookieScope`. */
   cookieJar: CookieJar;
-  /** The instance's `PROXY_URL`, parsed at start: every upstream request goes through it. Absent = none. */
-  upstreamProxy?: UpstreamProxy | null;
+  /** The instance's `PROXY_URL`, parsed at start: every upstream request goes through it. */
+  upstreamProxy: UpstreamProxy | null;
   /** Transport override (tests); disables the address pin of `api_call` upstreams. */
   fetchFn?: typeof fetch;
   /**
@@ -248,15 +248,27 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 }
 
 /**
- * Bun's `proxy` option for an `api_call`: the instance proxy, or explicitly none.
- * Bun lets a startup `NO_PROXY` bypass even this option, so `parseSidecarEnv`
- * refuses one alongside `PROXY_URL`.
+ * Bun's `proxy` option for an `api_call`: the instance proxy, or `false`, which goes direct only
+ * because no launcher hands the sidecar a host proxy variable (Bun would use it).
  */
 function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
   if (!upstream) return false;
   return upstream.authorization
     ? { url: upstream.origin, headers: { "Proxy-Authorization": upstream.authorization } }
     : upstream.origin;
+}
+
+/**
+ * A 407 under an upstream proxy is the proxy refusing the request, never the target's answer:
+ * Bun's fetch resolves with it. Named by its address only, never its credentials.
+ */
+function upstreamProxyRefusal(upstream: UpstreamProxy, host: string): ApiCallFailure {
+  const address = upstream.origin.slice("http://".length);
+  return {
+    ok: false,
+    code: "upstream_unreachable",
+    error: `Upstream request failed: the egress proxy ${address} refused it with 407 Proxy Authentication Required (${host})`,
+  };
 }
 
 /**
@@ -269,7 +281,7 @@ function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
 export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Promise<ApiCallResult> {
   const { config, cookieJar, fetchFn, fetchCredentials, refreshCredentials, reportedAuthFailures } =
     deps;
-  const proxy = bunFetchProxy(deps.upstreamProxy ?? null);
+  const proxy = bunFetchProxy(deps.upstreamProxy);
   const { integrationId, targetUrl, method, body, substituteBody } = args;
   const scope = credentialScope(integrationId, args.connectionId);
 
@@ -363,6 +375,13 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     if (dispatched) journalCall(failure.code, null);
     else undispatched?.();
     return failure;
+  };
+
+  const { upstreamProxy } = deps;
+  const proxyRefusal = async (response: Response): Promise<ApiCallFailure | null> => {
+    if (!upstreamProxy || response.status !== 407) return null;
+    await response.body?.cancel().catch(() => {});
+    return upstreamProxyRefusal(upstreamProxy, targetHost);
   };
 
   // 4b. This call's view of the run-wide jar (docs/architecture/SIDECAR.md), keyed by the
@@ -505,6 +524,12 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     const failure = failedCall(err);
     args.signal?.throwIfAborted();
     return failure;
+  }
+  // Nothing reached the target: nothing is journaled.
+  const refused = await proxyRefusal(upstream);
+  if (refused) {
+    args.signal?.throwIfAborted();
+    return refused;
   }
 
   // 5b. Retry on 401 — force a refresh and re-issue the call. The platform

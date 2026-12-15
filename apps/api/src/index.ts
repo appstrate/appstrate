@@ -484,9 +484,8 @@ void bootServing()
   .catch(logBootFailureAndExit);
 
 /**
- * Any boot failure, in either phase: one structured line, then exit 1. The cause chain is in
- * `error` because `.stack` never walks it, and a refused migration arrives as drizzle's
- * `Failed query` wrapper whose `cause` holds the Postgres message.
+ * Any boot failure, in either phase: one structured line, then exit 1. `error` carries the cause
+ * chain, which `.stack` omits (a refused migration's Postgres message is drizzle's `cause`).
  */
 function logBootFailureAndExit(err: unknown): never {
   logger.error("Boot failed — exiting", {

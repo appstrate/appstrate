@@ -85,18 +85,6 @@ describe("parseSidecarEnv", () => {
     expect(message).not.toContain("alice");
   });
 
-  it("refuses a NO_PROXY alongside PROXY_URL, and only then", () => {
-    const withProxy = { ...VALID, PROXY_URL: "http://proxy:3128" };
-    expect(issuesOf({ ...withProxy, NO_PROXY: "api.example.com" })).toEqual([
-      "NO_PROXY: must be unset while PROXY_URL is set (its hosts would bypass the proxy)",
-    ]);
-    expect(issuesOf({ ...withProxy, no_proxy: "localhost" })).toEqual([
-      "no_proxy: must be unset while PROXY_URL is set (its hosts would bypass the proxy)",
-    ]);
-    expect(parseSidecarEnv({ ...withProxy, NO_PROXY: " " }).upstreamProxy).not.toBeNull();
-    expect(parseSidecarEnv({ ...VALID, NO_PROXY: "localhost" }).upstreamProxy).toBeNull();
-  });
-
   it("fails on every missing required var at once — no localhost / empty-token default", () => {
     expect(issuesOf({})).toEqual([
       "PLATFORM_API_URL: required",

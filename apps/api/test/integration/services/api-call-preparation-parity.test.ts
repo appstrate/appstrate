@@ -163,6 +163,7 @@ describe("api_call — one prepared request on the three paths", () => {
       {
         config: { runToken: "rt", platformApiUrl: "http://platform" },
         cookieJar: new Map(),
+        upstreamProxy: null,
         fetchFn: fetchImpl,
         declaredUris: ALLOWLIST,
         fetchCredentials: async () => ({
