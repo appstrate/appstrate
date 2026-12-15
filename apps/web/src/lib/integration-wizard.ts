@@ -4,11 +4,7 @@
 // its step is read from the package.
 
 import { bumpVersion, compareVersionsDesc, isValidVersion } from "@appstrate/core/semver";
-import {
-  appstrateAuthRequired,
-  AUTH_META_KEY,
-  CONNECTION_META_KEY,
-} from "@appstrate/core/integration";
+import { CONNECTION_META_KEY } from "@appstrate/core/integration";
 import { getSource, setAllowUndeclaredTools } from "../components/integration-editor/utils";
 import type { paths } from "../api/schema";
 import { fileTextOperation, packageUpdateBody } from "./package-file-drafts";
@@ -173,35 +169,14 @@ export function reviewedManifest(
   );
 }
 
-/** Checked, the connection is optional and no auth is required (core refuses both together). */
+/** Checked, the proposal's connection requirement becomes `optional`. */
 export function withConnectionChoice(
   manifest: Record<string, unknown>,
   signInWhenNeeded: boolean,
 ): Record<string, unknown> {
   if (!signInWhenNeeded) return manifest;
-  const { _meta, auths } = manifest as { _meta?: object; auths?: Record<string, unknown> };
-  return {
-    ...manifest,
-    _meta: { ..._meta, [CONNECTION_META_KEY]: { optional: true } },
-    ...(auths
-      ? {
-          auths: Object.fromEntries(
-            Object.entries(auths).map(([key, auth]) => [
-              key,
-              appstrateAuthRequired(auth) ? notRequired(auth) : auth,
-            ]),
-          ),
-        }
-      : {}),
-  };
-}
-
-function notRequired(auth: unknown): Record<string, unknown> {
-  const { _meta, ...fields } = auth as { _meta: Record<string, object> };
-  return {
-    ...fields,
-    _meta: { ..._meta, [AUTH_META_KEY]: { ..._meta[AUTH_META_KEY], required: false } },
-  };
+  const { _meta } = manifest as { _meta?: object };
+  return { ...manifest, _meta: { ..._meta, [CONNECTION_META_KEY]: { requirement: "optional" } } };
 }
 
 export type WizardAuthKind = "oauthAuto" | "oauthAdmin" | "apiKey" | "other";

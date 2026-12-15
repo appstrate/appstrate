@@ -1128,7 +1128,7 @@ export const credentialProxyPaths = {
         '`error="insufficient_scope"`, is a `502 upstream_authentication_required` (it declares ' +
         "no authentication) that flags " +
         "nothing. An integration whose connection is optional " +
-        '(`_meta["dev.appstrate/connection"].optional`) is called the same way, every tool ' +
+        '(`_meta["dev.appstrate/connection"].requirement` `optional`) is called the same way, every tool ' +
         "included, when the caller has nothing in reach (`proxy_connection.status` " +
         "`optional`); any other selection outcome answers as it does for any integration. Its " +
         "server's 401, or 403 `insufficient_scope`, is then a `502 upstream_connection_required` " +

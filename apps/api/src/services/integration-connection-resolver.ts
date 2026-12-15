@@ -68,6 +68,7 @@ import {
   type ConnectionResolutionSource,
   type ConnectionResolutionWarning,
   type ConnectionResolutionWarningCode,
+  type GovernanceLevel,
   type ResolvedConnection,
   type ResolvedConnectionMap,
   type RunIntegrationUnbound,
@@ -117,7 +118,7 @@ export interface IntegrationRequirement {
   agentTools: readonly string[] | "*";
   /** The agent's explicit oauth scopes — the only scope signal of an apiCall integration. */
   agentScopes: readonly string[];
-  /** An auth is marked `_meta["dev.appstrate/auth"].required`: active even with no selection. */
+  /** Its connection requirement is `required` (`manifestHasRequiredAuth`): active unselected. */
   hasMandatoryAuth?: boolean;
   /** The agent's `integrations_configuration[id].required` — not {@link hasMandatoryAuth}. */
   required: boolean;
@@ -149,11 +150,14 @@ export function proxyRequirement(
   };
 }
 
-/** A pin as the cascade reads it: an admin pin in force (`userId` null) or a member's. */
+/** A pin as the cascade reads it: an admin pin in force (`userId` null, with its level) or a member's. */
 type ResolverPin = Pick<
   PinRow,
   "integrationId" | "userId" | "connectionIds" | "allowAdditionalConnections"
->;
+> & { level?: GovernanceLevel };
+
+/** A default in force as the cascade reads it, with the level it is stored at. */
+type ResolverDefault = DefaultState & { level?: GovernanceLevel };
 
 interface ResolveConnectionsInput {
   requirements: IntegrationRequirement[];
@@ -163,7 +167,7 @@ interface ResolveConnectionsInput {
   pins: ResolverPin[];
   launchOverrides?: LaunchOverrides | null;
   /** Per integration; `enforce` makes it the floor (absent an admin pin), else the soft default. */
-  spaceDefaults?: Record<string, DefaultState> | null;
+  spaceDefaults?: Record<string, ResolverDefault> | null;
   actorUserId?: string | null;
   actorEndUserId?: string | null;
   /** Also resolve INERT integrations (never spawned): the agent-page picker still manages them. */
@@ -289,6 +293,7 @@ export function resolveConnections(input: ResolveConnectionsInput): ConnectionRe
       adminPin: adminPin && {
         ids: adminPin.connectionIds,
         allowsAdditions: adminPin.allowAdditionalConnections,
+        ...(adminPin.level ? { level: adminPin.level } : {}),
       },
       spaceDefault: input.spaceDefaults?.[req.integrationId] ?? null,
       launchOverride: launchOverrideFor(input.launchOverrides, req.integrationId),
@@ -329,8 +334,8 @@ interface ResolveOneArgs {
   manifest: IntegrationManifest;
   agentTools: readonly string[] | "*";
   agentScopes: readonly string[];
-  adminPin: { ids: readonly string[]; allowsAdditions: boolean } | null;
-  spaceDefault: DefaultState | null;
+  adminPin: { ids: readonly string[]; allowsAdditions: boolean; level?: GovernanceLevel } | null;
+  spaceDefault: ResolverDefault | null;
   launchOverride: { ids: readonly string[]; source: LaunchOverrides["source"] } | null;
   memberPinIds: readonly string[] | null;
   /** This integration's rows that survived the auth filters. */
@@ -383,14 +388,16 @@ function offAuthReason(auth: AuthFilter, authKey: string): string {
     : `is on auth '${authKey}', not the auth '${auth.requiredAuthKey}' this agent requires`;
 }
 
-/** A row of a bound set and the layer that named it — the source its snapshot entry carries. */
-interface BoundMember {
+/** The layer that named a row: the source and level its snapshot entry carries. */
+type Provenance = Pick<ResolvedConnection, "source" | "level">;
+
+/** A row of a bound set and the layer that named it. */
+interface BoundMember extends Provenance {
   row: ConnectionRow;
-  source: ResolvedConnection["source"];
 }
 
-function membersOf(rows: ConnectionRow[], source: ResolvedConnection["source"]): BoundMember[] {
-  return rows.map((row) => ({ row, source }));
+function membersOf(rows: ConnectionRow[], { source, level }: Provenance): BoundMember[] {
+  return rows.map((row) => ({ row, source, ...(level ? { level } : {}) }));
 }
 
 /** Binds `members` whole, in their order: the first unhealthy one fails the set. */
@@ -398,14 +405,14 @@ function bindSet(args: ResolveOneArgs, members: readonly BoundMember[]): Resolve
   const boundConnectionIds = members.map((m) => m.row.id);
   const value: ResolvedConnection[] = [];
   const labels: string[] = [];
-  for (const { row, source } of members) {
+  for (const { row, source, level } of members) {
     const health = checkHealth(args, row, source);
     if (health.kind === "error") {
       return { kind: "error", error: { ...health.error, boundConnectionIds } };
     }
     const label = dedupeLabel(health.value.label, labels, { maxLength: CONNECTION_LABEL_MAX });
     labels.push(label);
-    value.push({ ...health.value, label });
+    value.push({ ...health.value, ...(level ? { level } : {}), label });
   }
   return { kind: "resolved", value };
 }
@@ -414,6 +421,8 @@ type ExplicitSource = Exclude<ConnectionResolutionSource, "fallback_auto">;
 
 interface ExplicitLayerRef {
   source: ExplicitSource;
+  /** A governance layer's level (admin pin, default), when known. */
+  level?: GovernanceLevel;
   code: "pinned_connection_unavailable" | "override_connection_unavailable";
   noun: string;
 }
@@ -432,9 +441,10 @@ const MEMBER_PIN_LAYER: ExplicitLayerRef = {
   noun: "Your pinned connection",
 };
 
-function defaultLayer(enforce: boolean): ExplicitLayerRef {
+function defaultLayer(enforce: boolean, level: GovernanceLevel | undefined): ExplicitLayerRef {
   return {
     source: enforce ? "org_default_enforced" : "org_default",
+    ...(level ? { level } : {}),
     code: "pinned_connection_unavailable",
     noun: "Default connection",
   };
@@ -478,9 +488,13 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
     ? { ids: args.launchOverride.ids, ...launchOverrideLayer(args.launchOverride.source) }
     : null;
   const floor: ExplicitLayer<readonly string[]> | null = args.adminPin
-    ? { ids: args.adminPin.ids, ...ADMIN_PIN_LAYER }
+    ? {
+        ids: args.adminPin.ids,
+        ...ADMIN_PIN_LAYER,
+        ...(args.adminPin.level ? { level: args.adminPin.level } : {}),
+      }
     : enforcedIds
-      ? { ids: enforcedIds, ...defaultLayer(true) }
+      ? { ids: enforcedIds, ...defaultLayer(true, args.spaceDefault?.level) }
       : null;
   if (floor) {
     const open =
@@ -494,14 +508,17 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
   const explicit: ExplicitLayer[] = [
     ...(override ? [override] : []),
     { ids: args.memberPinIds, ...MEMBER_PIN_LAYER },
-    { ids: args.spaceDefault?.connectionIds ?? null, ...defaultLayer(false) },
+    {
+      ids: args.spaceDefault?.connectionIds ?? null,
+      ...defaultLayer(false, args.spaceDefault?.level),
+    },
   ];
   for (const layer of explicit) {
     if (layer.ids === null) continue;
     if (layer.ids.length === 0) return emptySet(args, layer);
     const owned = ownedConns(args, layer.ids);
     if ("missingId" in owned) return unavailableIn(args, layer, owned);
-    return bindSet(args, membersOf(owned.rows, layer.source));
+    return bindSet(args, membersOf(owned.rows, layer));
   }
 
   // Fallback.
@@ -509,7 +526,7 @@ function resolveOne(args: ResolveOneArgs): ResolveOneResult {
   // Health never switches the pick: a dead own row is still bound and answers needs_reconnection.
   const own = serving.filter((c) => isOwnedByActor(args, c));
   if (own.length === 1 && !args.noFallback) {
-    return bindSet(args, membersOf(own, "fallback_auto"));
+    return bindSet(args, membersOf(own, { source: "fallback_auto" }));
   }
   if (own.length > 0) {
     return errorOf(args, {
@@ -604,10 +621,7 @@ function resolveGoverned(
   if ("missingId" in floorRows) return unavailableIn(args, floor, floorRows);
   const added = ownedConns(args, additions);
   if ("missingId" in added) return unavailableIn(args, adding, added);
-  return bindSet(args, [
-    ...membersOf(floorRows.rows, floor.source),
-    ...membersOf(added.rows, adding.source),
-  ]);
+  return bindSet(args, [...membersOf(floorRows.rows, floor), ...membersOf(added.rows, adding)]);
 }
 
 /** A layer's `[]` — or an empty floor with no addition: the absence was chosen, no connect target. */

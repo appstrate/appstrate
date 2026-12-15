@@ -60,7 +60,10 @@ describe("manifestServerRead", () => {
     },
     auths: { oauth: { type: "oauth2" } },
   } as unknown as Parameters<typeof manifestServerRead>[0];
-  const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+  const optional = {
+    ...remote,
+    _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+  };
   const noAccount = { auths: [{ connections: [] }] };
 
   it("reads an optional connection's server with no account, a required one's only with one", () => {

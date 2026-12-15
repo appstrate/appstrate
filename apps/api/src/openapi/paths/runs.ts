@@ -648,7 +648,7 @@ const canonicalRunsPaths = {
   "/api/runs/inline": {
     post: {
       operationId: "runInline",
-      "x-appstrate-space": { kind: "request", default: "personal" },
+      "x-appstrate-space": { kind: "request", default: { personal: "first" } },
       tags: ["Runs"],
       summary: "Execute an inline agent (no persisted package)",
       description:
@@ -900,7 +900,7 @@ const canonicalRunsPaths = {
   "/api/runs/inline/validate": {
     post: {
       operationId: "validateInlineRun",
-      "x-appstrate-space": { kind: "request", default: "personal" },
+      "x-appstrate-space": { kind: "request", default: { personal: "first" } },
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
@@ -1327,7 +1327,7 @@ const canonicalRunsPaths = {
       "x-appstrate-space": {
         kind: "request",
         parameter: "spaceId",
-        default: "personal_for_inline_source",
+        default: { personal: "first", when: { field: "source.kind", equals: "inline" } },
       },
       tags: ["Runs"],
       summary: "Create a remote-backed run (caller executes the agent)",

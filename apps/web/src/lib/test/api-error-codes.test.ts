@@ -372,6 +372,29 @@ describe("errorMessage", () => {
     expect(errorMessage(dependency)).toBe(agentsFr["error.dependencyOverridesRefused"]);
   });
 
+  it("says which pin or default holds a connection, from the 409's extension members", async () => {
+    await i18n.changeLanguage("fr");
+    const pinned = (members: Record<string, unknown>) =>
+      problem({ code: "connection_pinned", status: 409, detail: "pinned", ...members });
+    const cases = [
+      [
+        { layer: "admin_pin", level: "space", agent_package_id: "@acme/a" },
+        "error.connectionPinnedSpacePin",
+      ],
+      [
+        { layer: "org_default", level: "space", space_id: "spc_a" },
+        "error.connectionPinnedSpaceDefault",
+      ],
+      [{ layer: "admin_pin", level: "organization" }, "error.connectionPinnedOrgPin"],
+      [{ layer: "org_default", level: "organization" }, "error.connectionPinnedOrgDefault"],
+      // A body without the members keeps the generic sentence.
+      [{}, "error.connectionPinned"],
+    ] as const;
+    for (const [members, key] of cases) {
+      expect(errorMessage(await pinned(members))).toBe(agentsFr[key]);
+    }
+  });
+
   it("words a 'no connection' override on a required integration as the pin's refusal", async () => {
     await i18n.changeLanguage("fr");
     const err = await problem({

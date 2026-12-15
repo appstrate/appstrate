@@ -91,6 +91,7 @@ function candidate(id: string, label: string): Candidate {
 function resolution(overrides: Partial<Resolution>): Resolution {
   return {
     source: "member_pin",
+    level: null,
     error_code: null,
     warning: null,
     resolved_connection_ids: [],
@@ -842,6 +843,32 @@ describe("IntegrationConnectionPicker — 'no connection'", () => {
     expect(html).not.toContain(t("none"));
     expect(html).toContain(">web<");
     expect(html).toContain(`member-pick-clear-${INTEGRATION}`);
+  });
+
+  it("says a lock the organization imposes is the organization's", () => {
+    const pinned = renderPicker(
+      resolution({
+        source: "admin_pin",
+        level: "organization",
+        admin_pinned_connection_ids: [WEB],
+        resolved_connection_ids: [WEB],
+      }),
+      false,
+    );
+    expect(pinned).toContain(t("lockedByOrgPin", { count: 1 }));
+    expect(pinned).not.toContain(t("lockedByAdminPin", { count: 1 }));
+    const imposed = renderPicker(
+      resolution({
+        source: "org_default_enforced",
+        level: "organization",
+        org_default_connection_ids: [WEB],
+        org_default_enforced: true,
+        resolved_connection_ids: [WEB],
+      }),
+      false,
+    );
+    expect(imposed).toContain(t("lockedByOrgEnforcedDefault"));
+    expect(imposed).not.toContain(t("lockedByEnforcedDefault"));
   });
 
   it("an enforced org default offers nothing to pick: the cell is read-only", () => {

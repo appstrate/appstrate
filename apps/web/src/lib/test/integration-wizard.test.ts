@@ -26,7 +26,7 @@ import {
   wizardScopeChoices,
 } from "../integration-wizard.ts";
 import { findInvalidScopeTokens, integrationManifestSchema } from "@appstrate/core/integration";
-import { findInvalidOptionalConnection } from "@appstrate/core/integration";
+import { findInvalidConnectionRequirement } from "@appstrate/core/integration";
 import { manifestConnectionOptional } from "../integration-server-sync.ts";
 
 const oauth = {
@@ -89,10 +89,10 @@ describe("integrationCreationManifest", () => {
   });
 });
 
-const requiredOauth = { ...oauth, _meta: { "dev.appstrate/auth": { required: true } } };
-/** What discovery proposes for a server listing its tools anonymously: a required auth, as challenged. */
+const required = { "dev.appstrate/connection": { requirement: "required" } };
+/** What discovery proposes for a server listing its tools anonymously: a required connection, as challenged. */
 const anonymousDiscovery = {
-  manifest: { ...proposal, auths: { oauth: requiredOauth } },
+  manifest: { ...proposal, auths: { oauth }, _meta: required },
   warnings: [{ code: "authentication_from_metadata", message: "x" }],
 } as unknown as DiscoveryResult;
 
@@ -113,25 +113,23 @@ describe("an optional connection (sign in when needed)", () => {
     expect(manifest).toEqual(
       integrationCreationManifest(defaults, anonymousDiscovery.manifest, review.edits),
     );
-    expect(manifest).not.toHaveProperty("_meta");
-    expect(manifest.auths).toEqual({ oauth: requiredOauth });
+    expect(manifest._meta).toEqual(required);
+    expect(manifest.auths).toEqual({ oauth });
   });
 
-  it("checked, declares the optional connection and requires no auth", () => {
+  it("checked, declares the connection optional and leaves the auths as discovered", () => {
     const manifest = reviewedManifest(defaults, {
       ...wizardReview(anonymousDiscovery),
       signInWhenNeeded: true,
     });
     expect(wizardCreateBody(manifest, "guided")).toEqual({ manifest, publish: false });
-    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
-    expect(manifest.auths).toEqual({
-      oauth: { ...oauth, _meta: { "dev.appstrate/auth": { required: false } } },
-    });
-    expect(findInvalidOptionalConnection(manifest)).toEqual([]);
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "optional" } });
+    expect(manifest.auths).toEqual({ oauth });
+    expect(findInvalidConnectionRequirement(manifest)).toEqual([]);
     expect(manifestConnectionOptional(manifest)).toBe(true);
   });
 
-  it("checked, keeps the other _meta keys and an auth not marked required", () => {
+  it("checked, keeps the other _meta keys and the auths", () => {
     const other = { ...oauth, _meta: { "dev.appstrate/oauth": { scope_separator: " " } } };
     const manifest = withConnectionChoice(
       { ...proposal, _meta: { "dev.appstrate/ui": { color: "blue" } }, auths: { other } },
@@ -139,7 +137,7 @@ describe("an optional connection (sign in when needed)", () => {
     );
     expect(manifest._meta).toEqual({
       "dev.appstrate/ui": { color: "blue" },
-      "dev.appstrate/connection": { optional: true },
+      "dev.appstrate/connection": { requirement: "optional" },
     });
     expect((manifest.auths as Record<string, unknown>).other).toBe(other);
   });
@@ -153,7 +151,7 @@ describe("an optional connection (sign in when needed)", () => {
 /** What discovery proposes for a server advertising three scopes: all of them required. */
 const browsers = ["browsers:read", "browsers:operate", "browsers:manage"];
 const scopedOauth = {
-  ...requiredOauth,
+  ...oauth,
   delivery: {
     http: { in: "header", name: "Authorization", value: "Bearer {$credential.access_token}" },
   },
@@ -162,7 +160,7 @@ const scopedOauth = {
 };
 const scopedDiscovery = {
   ...anonymousDiscovery,
-  manifest: { ...proposal, auths: { oauth: scopedOauth } },
+  manifest: { ...anonymousDiscovery.manifest, auths: { oauth: scopedOauth } },
 } as unknown as DiscoveryResult;
 
 const schemaIssues = (manifest: unknown) =>
@@ -239,15 +237,11 @@ describe("the permissions requested (required_scopes)", () => {
       signInWhenNeeded: true,
       requiredScopes: { oauth: ["browsers:read"] },
     });
-    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { optional: true } });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "optional" } });
     expect(manifest.auths).toEqual({
-      oauth: {
-        ...scopedOauth,
-        required_scopes: ["browsers:read"],
-        _meta: { "dev.appstrate/auth": { required: false } },
-      },
+      oauth: { ...scopedOauth, required_scopes: ["browsers:read"] },
     });
-    expect(findInvalidOptionalConnection(manifest)).toEqual([]);
+    expect(findInvalidConnectionRequirement(manifest)).toEqual([]);
     expect(schemaIssues(manifest)).toEqual([]);
   });
 });
@@ -295,7 +289,10 @@ describe("integrationWizardStep — optional connection", () => {
       source: { kind: "remote", remote: { url: "https://mcp.example.test/mcp" } },
       auths: { oauth: { type: "oauth2" } },
     };
-    const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+    const optional = {
+      ...remote,
+      _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+    };
     expect(offersWithoutAccount("not_published", optional)).toBe(true);
     expect(offersWithoutAccount("not_published", remote)).toBe(false);
     expect(offersWithoutAccount("none", optional)).toBe(false);

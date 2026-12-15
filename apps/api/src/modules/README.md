@@ -537,15 +537,16 @@ For other routes, put `x-appstrate-space` on each OpenAPI operation alongside `o
 | `{ kind: "resource", source: "body", parameter: "spaceId", level_parameter: "level", space_level: "space" }`                      | A discriminated body chooses an organization-level or space-level resource.                                                                                                |
 | `{ kind: "resource", source: "query", parameter: "spaceId", all_parameter: "all", organization_permission: "org-webhooks:read" }` | A list supports a space filter, an all-spaces flag and an organization-level default with the given grant.                                                                 |
 
-A request-space operation can declare `default: "personal"` for personal creation or inline work:
-an MCP call naming no space then goes to the caller's personal space, even where the conversation
-designates another. A run accepting both registry and inline sources uses
-`default: "personal_for_inline_source"` to apply that default only when `body.source.kind` is
-`"inline"`. `default: "personal_fallback"` goes to the personal space only when nothing designates
-a space (a single reachable space, the conversation's origin), for an act that belongs where the
-user works. A connection door that also reconnects uses
-`default: "personal_fallback_for_new_connection"` to apply that fallback only when the body
-carries no `connection_id`. Registration requires the body field a conditional default reads.
+A request-space operation can declare where an MCP call naming no space goes, as data:
+`default: { personal: "first" }` for personal creation or inline work sends it to the caller's
+personal space, even where the conversation designates another; `default: { personal: "fallback" }`
+sends it there only when nothing designates a space (a single reachable space, the conversation's
+origin), for an act that belongs where the user works. `when` limits either to some bodies:
+`{ field: "connection_id", absent: true }` (a connection door that also reconnects: only a new
+connection), or `{ field: "source.kind", equals: "inline" }` (a run accepting both registry and
+inline sources: only an inline one). `field` is a dotted path from the body's top level;
+registration requires its first segment among the documented body fields. The MCP server reads
+the same declaration (`describe` publishes it as `space_rule`).
 If the REST body requires the same space as the request header, name its field with `parameter`.
 MCP uses that field when supplied and fills it when the destination is already known.
 

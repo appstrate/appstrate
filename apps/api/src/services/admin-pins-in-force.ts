@@ -190,11 +190,12 @@ export async function pinsBindingActor(
           ),
   ]);
   return [
-    ...adminPins.map(({ integrationId, connectionIds, allowAdditionalConnections }) => ({
+    ...adminPins.map(({ integrationId, connectionIds, allowAdditionalConnections, level }) => ({
       integrationId,
       userId: null as string | null,
       connectionIds,
       allowAdditionalConnections,
+      level,
     })),
     ...memberPins,
   ];

@@ -85,7 +85,7 @@ describe("full persona invariants", () => {
       "Its connection stays required unless the user asks otherwise: only then, and only with an `authentication_from_metadata` warning",
     );
     expect(FULL).toContain(
-      'set `_meta["dev.appstrate/connection"]` to `{ "optional": true }` and its auth\'s `_meta["dev.appstrate/auth"].required` to `false`',
+      'set `_meta["dev.appstrate/connection"].requirement` to `"optional"`, so that',
     );
   });
 

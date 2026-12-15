@@ -158,8 +158,14 @@ export function useConnectionPicker(
     member_pinned_connection_ids: memberPinnedConnectionIds,
     can_add_connection: canAddConnection,
   } = resolution;
-  const { lockedConnectionIds, lockedBy, additionsAllowed, softDefaultIds, emptyPickerPrompt } =
-    describeResolution(resolution);
+  const {
+    lockedConnectionIds,
+    lockedBy,
+    lockedByOrganization,
+    additionsAllowed,
+    softDefaultIds,
+    emptyPickerPrompt,
+  } = describeResolution(resolution);
   // Open to additions, the locked set always binds and the pick only adds to it: it is kept out
   // of the pick, of the ticks and of every write. Closed (or no lock), nothing is imposed here.
   const imposedIds = additionsAllowed ? lockedConnectionIds : [];
@@ -378,6 +384,7 @@ export function useConnectionPicker(
     canAddConnection,
     lockedConnectionIds,
     lockedBy,
+    lockedByOrganization,
     closedLock,
     additionsAllowed,
     imposedIds,

@@ -26,6 +26,7 @@ const used = (
   label,
   account_id: `${label}@acme.com`,
   source,
+  level: null,
 });
 
 describe("groupByIntegration", () => {

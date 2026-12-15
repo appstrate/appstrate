@@ -3,7 +3,7 @@
 import { defaultMcpSpaceId } from "@appstrate/core/mcp-spaces";
 import { parseSkillUri } from "@appstrate/core/skill-address";
 import { asRecord } from "@appstrate/core/safe-json";
-import { PERSONAL_DEFAULTS, type PersonalPrecedence } from "../../lib/operation-space.ts";
+import { personalDefaultApplies, type PersonalPrecedence } from "../../lib/operation-space.ts";
 import { getCatalog, type CatalogOperation } from "./catalog.ts";
 import type { McpToolName, McpSurface } from "./tools.ts";
 import type { OrgWideSpaces } from "./spaces.ts";
@@ -85,18 +85,20 @@ function personalPrecedence(
   rule: Extract<CatalogOperation["spaceScope"], { kind: "request" }>,
   body: unknown,
 ): PersonalPrecedence | undefined {
-  if (rule.default === undefined) return undefined;
-  const personal = PERSONAL_DEFAULTS[rule.default];
-  return !("field" in personal) || personal.applies(asRecord(body)[personal.field])
-    ? personal.precedence
+  return rule.default && personalDefaultApplies(rule.default, body)
+    ? rule.default.personal
     : undefined;
 }
 
 /** An inline remote run composes an agent from the request, as on the inline-run route. */
 export function isInlineRunSource(rule: CatalogOperation["spaceScope"] | undefined, body: unknown) {
+  const when = rule?.kind === "request" ? rule.default?.when : undefined;
   return (
     rule?.kind === "request" &&
-    rule.default === "personal_for_inline_source" &&
+    when !== undefined &&
+    "equals" in when &&
+    when.field === "source.kind" &&
+    when.equals === "inline" &&
     personalPrecedence(rule, body) !== undefined
   );
 }

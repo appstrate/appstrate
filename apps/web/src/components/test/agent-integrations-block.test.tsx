@@ -86,6 +86,7 @@ function warning(code: Warning["code"], over: Partial<Warning> = {}): Warning {
 function unbound(over: Partial<Resolution> = {}): Resolution {
   return {
     source: null,
+    level: null,
     error_code: null,
     warning: warning("not_connected"),
     resolved_connection_ids: [],

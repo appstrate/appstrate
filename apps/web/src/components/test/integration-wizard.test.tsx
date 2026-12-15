@@ -584,7 +584,10 @@ describe("the connect step, when the role refuses", () => {
       source: { kind: "remote", remote: { url: "https://mcp.acme.test/mcp" } },
       auths: { oauth: { type: "oauth2" } },
     };
-    const optional = { ...remote, _meta: { "dev.appstrate/connection": { optional: true } } };
+    const optional = {
+      ...remote,
+      _meta: { "dev.appstrate/connection": { requirement: "optional" } },
+    };
     const html = connect("not_published", OPERATOR_HERE, optional);
     expect(html).toContain(agentsFr["integrationWizard.connect.withoutAccount"]);
     expect(html).toContain(agentsFr["integrationWizard.connect.descriptionOptional"]);

@@ -43,6 +43,7 @@ const fieldError = (code: Code): MissingIntegrationFieldError => ({
 function resolution(overrides: Partial<Resolution>): Resolution {
   return {
     source: null,
+    level: null,
     error_code: null,
     warning: null,
     resolved_connection_ids: [],

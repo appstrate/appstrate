@@ -1547,7 +1547,7 @@ describe("mcp integration tools", () => {
               },
             },
           },
-          _meta: { "dev.appstrate/connection": { optional: true } },
+          _meta: { "dev.appstrate/connection": { requirement: "optional" } },
         } as unknown as IntegrationManifest);
         const envelope = await mcp(await instanceCaller(owner), "tools/call", {
           name: "call_integration_tool",
