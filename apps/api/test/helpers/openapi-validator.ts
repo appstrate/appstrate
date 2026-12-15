@@ -137,6 +137,13 @@ export function createOpenApiValidator(spec: unknown): OpenApiValidator {
       }
     }
 
+    // An `x-extensible-enum` is checked closed: this server emits only the values it lists.
+    const known = clone["x-extensible-enum"];
+    if (Array.isArray(known)) {
+      const nullable = Array.isArray(clone.type) && clone.type.includes("null");
+      clone.enum = nullable ? [...known, null] : known;
+    }
+
     const composed = "allOf" in clone || "oneOf" in clone || "anyOf" in clone;
     if (
       !inComposition &&

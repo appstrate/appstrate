@@ -164,7 +164,6 @@ function fakeInitCtx(): ModuleInitContext {
     getOrgOwnerEmails: async () => [],
     getOrgMembers: async () => [],
     getOrgName: async () => null,
-    getOrgSlug: async () => null,
     services: {} as ModuleInitContext["services"],
   };
 }

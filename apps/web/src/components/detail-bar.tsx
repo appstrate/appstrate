@@ -16,6 +16,7 @@ import { Link, useLocation } from "react-router";
 import { BookOpen, ChevronRight } from "lucide-react";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { cn } from "@appstrate/ui/cn";
 import { useBreadcrumb } from "@/stores/breadcrumb-store";
 import { DeedSkeleton, SkeletonLine } from "@/components/skeleton-line";
 import type { BreadcrumbEntry } from "@/stores/breadcrumb-store";
@@ -76,6 +77,12 @@ export function DetailBarLine({
   );
 }
 
+/**
+ * The id gives way first when the line runs short: its shrink factor dwarfs every other item's, so
+ * it is cut with an ellipsis down to its icons before the spaces' names or the meta give anything.
+ */
+const ID_GIVES_WAY_FIRST = "shrink-[1000]";
+
 /** A package's id, a link to its sheet where it opens for the reader, and its copy button (never inside the link). */
 export function DetailBarId({ id }: { id: string }) {
   const { t } = useTranslation("common");
@@ -88,14 +95,18 @@ export function DetailBarId({ id }: { id: string }) {
           to={to}
           aria-label={t("detail.viewInCatalogueOf", { id })}
           title={t("detail.viewInCatalogue")}
-          className="bg-muted text-foreground hover:bg-accent focus-visible:ring-ring desktop-pointer:h-6 inline-flex h-11 min-w-0 items-center gap-1 rounded-full border px-2 transition-colors focus-visible:ring-2 focus-visible:outline-none [&_svg]:size-3 [&_svg]:shrink-0"
+          // A grid whose id column alone shrinks, to nothing: the chip keeps its icons in its box.
+          className={cn(
+            "bg-muted text-foreground hover:bg-accent focus-visible:ring-ring desktop-pointer:h-6 inline-grid h-11 grid-cols-[auto_minmax(0,max-content)_auto] items-center gap-1 rounded-full border px-2 transition-colors focus-visible:ring-2 focus-visible:outline-none [&_svg]:size-3",
+            ID_GIVES_WAY_FIRST,
+          )}
         >
           <BookOpen aria-hidden />
           <code className="min-w-0 truncate font-mono">{id}</code>
           <ChevronRight aria-hidden className="text-muted-foreground" />
         </Link>
       ) : (
-        <code className="truncate font-mono">{id}</code>
+        <code className={cn("min-w-0 truncate font-mono", ID_GIVES_WAY_FIRST)}>{id}</code>
       )}
       <CopyButton value={id} className="desktop-pointer:size-5 shrink-0 [&_svg]:size-3" />
     </>

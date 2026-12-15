@@ -23,7 +23,6 @@ describe("sendBillingEmail", () => {
       getRecipients: async () => recipients,
       // `getOrgName` is required at this module's @appstrate/core floor; `null` is its
       // documented "org no longer exists" answer — emails then carry no label.
-      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
   });
@@ -82,7 +81,6 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
-      getOrgSlug: async () => "acme",
       getOrgName: async () => "Acme Corp",
     });
 
@@ -106,7 +104,6 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
-      getOrgSlug: async () => "acme",
       getOrgName: async () => {
         throw new Error("platform DB unavailable");
       },
@@ -148,7 +145,6 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
-      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
 
@@ -174,7 +170,6 @@ describe("sendBillingEmail", () => {
         sentEmails.push({ to, subject, html });
       },
       getRecipients: async () => recipients,
-      getOrgSlug: async () => "acme",
       getOrgName: async () => null,
     });
 
@@ -203,7 +198,6 @@ describe("sendBillingEmail", () => {
           throw new Error("SMTP down");
         },
         getRecipients: async () => ["a@example.com"],
-        getOrgSlug: async () => "acme",
         getOrgName: async () => null,
       });
 
@@ -240,25 +234,22 @@ describe("sendBillingEmail", () => {
 
 describe("sendBillingEmailToBillingPage", () => {
   const sentEmails: Array<{ to: string; html: string }> = [];
-  let slug: string | null;
 
   // The billing page's address is absolute, built from the platform URL as at boot.
   beforeAll(() => setAppUrl("http://localhost:3000"));
 
   beforeEach(() => {
     sentEmails.length = 0;
-    slug = "acme";
     initBillingEmail({
       sendMail: async (to, _subject, html) => {
         sentEmails.push({ to, html });
       },
       getRecipients: async () => ["billing@example.com"],
-      getOrgSlug: async () => slug,
       getOrgName: async () => null,
     });
   });
 
-  it("hands the org's billing page to the email's call to action", async () => {
+  it("hands the org's billing page, by its id, to the email's call to action", async () => {
     sendBillingEmailToBillingPage("org-123", "card-expiring", (updateUrl) => ({
       cardLast4: "4242",
       expiryMonth: "03/27",
@@ -269,21 +260,8 @@ describe("sendBillingEmailToBillingPage", () => {
     await new Promise((r) => setTimeout(r, 50));
 
     expect(sentEmails).toHaveLength(1);
-    expect(sentEmails[0]!.html).toContain('href="http://localhost:3000/o/acme/settings/billing"');
-  });
-
-  it("sends nothing for an org with no billing page", async () => {
-    slug = null;
-    let built = false;
-
-    sendBillingEmailToBillingPage("org-123", "subscription-expired", (resubscribeUrl) => {
-      built = true;
-      return { resubscribeUrl, locale: "fr" };
-    });
-
-    await new Promise((r) => setTimeout(r, 50));
-
-    expect(built).toBe(false);
-    expect(sentEmails).toHaveLength(0);
+    expect(sentEmails[0]!.html).toContain(
+      'href="http://localhost:3000/o/org-123/settings/billing"',
+    );
   });
 });

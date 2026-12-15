@@ -59,6 +59,7 @@ function candidate(): IntegrationAgentResolution["candidates"][number] {
 function resolution(over: Partial<IntegrationAgentResolution>): IntegrationAgentResolution {
   return {
     source: "fallback_auto",
+    level: null,
     error_code: null,
     warning: null,
     resolved_connection_ids: ["conn_1"],
@@ -109,6 +110,28 @@ describe("describeResolution — lock (stored configuration, not the verdict)", 
       }),
     );
     expect(view.lockedConnectionIds).toEqual(["a"]);
+  });
+
+  it("says whose the lock is from the verdict's level, when the verdict names the lock's layer", () => {
+    const orgPin = (over: Partial<IntegrationAgentResolution>) =>
+      describeResolution(
+        resolution({ admin_pinned_connection_ids: ["a"], source: "admin_pin", ...over }),
+      ).lockedByOrganization;
+    expect(orgPin({ level: "organization" })).toBe(true);
+    expect(orgPin({ level: "space" })).toBe(false);
+    // A verdict naming another layer says nothing of the lock's.
+    expect(orgPin({ source: null, error_code: "auth_key_mismatch", level: null })).toBe(false);
+    const orgDefault = describeResolution(
+      resolution({
+        source: "org_default_enforced",
+        level: "organization",
+        org_default_connection_ids: ["d"],
+        org_default_enforced: true,
+      }),
+    );
+    expect(orgDefault.lockedBy).toBe("org_default");
+    expect(orgDefault.lockedByOrganization).toBe(true);
+    expect(describeResolution(resolution({})).lockedByOrganization).toBe(false);
   });
 
   it("an admin pin to none locks too — to nothing, over an enforced default", () => {
@@ -240,6 +263,26 @@ describe("describeResolution — soft default set", () => {
       const view = describeResolution(resolution({ source, org_default_connection_ids: ["a"] }));
       expect(view.softDefaultIds).toEqual([]);
     }
+  });
+
+  it("says whose the soft default is from the verdict's level", () => {
+    const soft = (level: IntegrationAgentResolution["level"]) =>
+      describeResolution(
+        resolution({ source: "org_default", level, org_default_connection_ids: ["a"] }),
+      ).softDefaultByOrganization;
+    expect(soft("organization")).toBe(true);
+    expect(soft("space")).toBe(false);
+    expect(soft(null)).toBe(false);
+    // The level of another layer says nothing of the soft default's.
+    expect(
+      describeResolution(
+        resolution({
+          source: "admin_pin",
+          level: "organization",
+          admin_pinned_connection_ids: ["a"],
+        }),
+      ).softDefaultByOrganization,
+    ).toBe(false);
   });
 });
 

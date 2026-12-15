@@ -17,6 +17,7 @@ import {
   runRest,
   sheetRest,
   isSheetAddress,
+  slugFormOf,
   studioPath,
   withSpaceSegment,
 } from "../addresses.ts";
@@ -158,5 +159,25 @@ describe("onboarding addresses", () => {
     expect(readAddress("/onboarding/create")).toEqual({ level: "instance" });
     expect(readAddress("/onboarding/waiting")).toEqual({ level: "instance" });
     expect(readAddress("/welcome")).toEqual({ level: "instance" });
+  });
+});
+
+describe("slugFormOf", () => {
+  const ACME = "6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d";
+  const slugIds = { acme: ACME, beta: "0b8e6a3c-1d2f-4a5b-9c8d-7e6f5a4b3c2d" };
+
+  it("names an organization addressed by its id by its slug, the rest kept", () => {
+    expect(slugFormOf(`/o/${ACME}/settings/billing`, slugIds)).toBe("/o/acme/settings/billing");
+    expect(slugFormOf(`/o/${slugIds.beta}/s/spc_1/agents/@a/b/runs/run_1`, slugIds)).toBe(
+      "/o/beta/s/spc_1/agents/@a/b/runs/run_1",
+    );
+    expect(slugFormOf(`/o/${ACME}`, slugIds)).toBe("/o/acme");
+  });
+
+  it("leaves a slug, an unknown id and an address outside an organization alone", () => {
+    expect(slugFormOf("/o/acme/settings/billing", slugIds)).toBeNull();
+    expect(slugFormOf("/o/9a9a9a9a-1d2f-4a5b-9c8d-7e6f5a4b3c2d/settings", slugIds)).toBeNull();
+    expect(slugFormOf("/account/general", slugIds)).toBeNull();
+    expect(slugFormOf(`/x/${ACME}`, slugIds)).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ import {
   findUnboundedInjectedCredentials,
   findUnevaluableExpressions,
   findConnectionlessVariables,
-  findInvalidOptionalConnection,
+  findInvalidConnectionRequirement,
   findUnexposedDefaultTools,
   findRuntimeBinding,
 } from "@appstrate/core/integration";
@@ -87,7 +87,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findCleartextInjectedCredentials(manifest, isAllowedInternalIdpHost),
       ...findUnevaluableExpressions(manifest),
       ...findConnectionlessVariables(manifest),
-      ...findInvalidOptionalConnection(manifest),
+      ...findInvalidConnectionRequirement(manifest),
       ...findUnexposedDefaultTools(manifest),
       ...findRuntimeBinding(manifest),
     ],

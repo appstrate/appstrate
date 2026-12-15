@@ -152,12 +152,10 @@ describe("POST /api/integrations/discover", () => {
                 value: "{$credential.access_token}",
               },
             },
-            _meta: {
-              "dev.appstrate/oauth": { scope_separator: " " },
-              "dev.appstrate/auth": { required: true },
-            },
+            _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
           },
         },
+        _meta: { "dev.appstrate/connection": { requirement: "required" } },
       },
       // A site's icon is read over https only.
       icon_source: null,

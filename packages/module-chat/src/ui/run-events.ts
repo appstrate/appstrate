@@ -53,7 +53,7 @@ export function isTerminalStatus(status: string | null | undefined): status is R
  * `!willTail && terminal`), so the evidence rule (`shouldRaiseSweepDone`) is
  * the same either way.
  *
- * `hasSseContext` is "an SSE URL could be built AND `EventSource` exists".
+ * `hasSseContext` is "an SSE URL could be built" (the org and space are known).
  */
 export function shouldOpenLiveTail(args: {
   initialStatus: string | null | undefined;

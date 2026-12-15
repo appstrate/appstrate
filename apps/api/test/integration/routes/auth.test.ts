@@ -99,7 +99,7 @@ describe("Authentication", () => {
   // A session older than 24h must re-authenticate ("sudo mode" step-up): BA
   // returns 403 SESSION_NOT_FRESH, which the SPA catches to walk the user
   // through a fresh re-login before retrying the action (see
-  // apps/web/src/pages/preferences/security.tsx). These tests pin that
+  // apps/web/src/pages/account/security.tsx). These tests pin that
   // contract — the 403 + `SESSION_NOT_FRESH` code the frontend relies on —
   // and confirm a fresh session still unlinks while BA's last-account guard
   // stays intact.

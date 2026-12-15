@@ -54,6 +54,7 @@ interface ConnectionDTO {
   owner_id: string;
   owner_name?: string | null;
   locked_by?: "admin_pin" | "org_default" | null;
+  locked_by_level?: "space" | "organization" | null;
   identity_claims: Record<string, unknown> | null;
   requested_scopes?: string[];
   scope: "org" | "space";
@@ -248,10 +249,12 @@ describe("GET /api/integrations/:packageId/connections — own ∪ shared into t
       connectionIds: [pinned, defaulted],
     });
 
-    const lockOf = new Map((await listAs(authHeaders(ctx))).map((c) => [c.id, c.locked_by]));
-    expect(lockOf.get(pinned)).toBe("admin_pin");
-    expect(lockOf.get(defaulted)).toBe("org_default");
-    expect(lockOf.get(free)).toBeNull();
+    const lockOf = new Map(
+      (await listAs(authHeaders(ctx))).map((c) => [c.id, [c.locked_by, c.locked_by_level]]),
+    );
+    expect(lockOf.get(pinned)).toEqual(["admin_pin", "space"]);
+    expect(lockOf.get(defaulted)).toEqual(["org_default", "space"]);
+    expect(lockOf.get(free)).toEqual([null, null]);
   });
 
   it("redacts identity_claims on rows the caller does not own, keeps them on their own", async () => {

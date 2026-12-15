@@ -79,14 +79,17 @@ export async function getSpaceDefault(
 
 /**
  * Resolver-facing map for one space: integrationId → the default in force {connectionIds,
- * enforce}. Loaded alongside pins in `resolveConnectionsForRun`.
+ * enforce, level}. Loaded alongside pins in `resolveConnectionsForRun`.
  */
 export async function listSpaceDefaultsForResolver(
   spaceId: string,
-): Promise<Record<string, DefaultState>> {
+): Promise<Record<string, DefaultState & Pick<DefaultInForce, "level">>> {
   const rows = await defaultsInForce(db, spaceId);
   return Object.fromEntries(
-    rows.map((r) => [r.integrationId, { connectionIds: r.connectionIds, enforce: r.enforce }]),
+    rows.map((r) => [
+      r.integrationId,
+      { connectionIds: r.connectionIds, enforce: r.enforce, level: r.level },
+    ]),
   );
 }
 

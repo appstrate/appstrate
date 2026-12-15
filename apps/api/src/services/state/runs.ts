@@ -355,6 +355,7 @@ function projectConnectionsUsed(
       label: v.label,
       account_id: v.accountId,
       source: v.source,
+      level: v.level ?? null,
     })),
   );
   return used.length > 0 ? used : null;

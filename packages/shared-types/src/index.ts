@@ -19,6 +19,7 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type {
   ConnectionResolutionSource,
   ConnectionResolutionWarningCode,
+  GovernanceLevel,
 } from "@appstrate/core/integration";
 
 export {
@@ -224,6 +225,8 @@ export interface RunConnectionUsed {
   account_id: string;
   /** The cascade layer that bound the connection. */
   source: ConnectionResolutionSource;
+  /** The level of the pin or default behind `source`; null on another layer and on older runs. */
+  level: GovernanceLevel | null;
 }
 
 /** A declared integration the run started bound to no connection, and why. */
@@ -600,6 +603,8 @@ export interface MeConnectionEntry {
   reconnect_space_id: string | null;
   /** What binds it for the whole space; while set, unshare and delete answer 409. */
   locked_by: "admin_pin" | "org_default" | null;
+  /** Where that pin or default is stored (`space` | `organization`); `null` when unlocked. */
+  locked_by_level: GovernanceLevel | null;
   /** Distinct agents declaring this integration, run where it serves: owner's spaces and shares. */
   reused_by_agents: number;
   org: { id: string; name: string };
@@ -1620,6 +1625,7 @@ export {
   chatSessionUpdateEventSchema,
   resourceChangeEventSchema,
   requestDoneEventSchema,
+  REALTIME_EVENT_SCHEMAS,
   RESOURCE_TYPES,
   runUpdateToRunPatch,
 } from "./realtime-events.ts";

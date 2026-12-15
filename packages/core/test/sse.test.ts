@@ -50,6 +50,19 @@ describe("parseSseFrames", () => {
     expect(frames).toEqual([{ event: "", data: "x" }]);
   });
 
+  it("reads the retry field as milliseconds, on a frame with or without data", () => {
+    const { frames } = parseSseFrames("event: ping\ndata:\nid: s:1\nretry: 2500\n\n", "");
+    expect(frames).toEqual([{ event: "ping", data: "", retry: 2500 }]);
+  });
+
+  it("ignores a retry field that is not ASCII digits alone", () => {
+    const { frames } = parseSseFrames("retry: 2.5\ndata: a\n\nretry: -1\ndata: b\n\n", "");
+    expect(frames).toEqual([
+      { event: "", data: "a" },
+      { event: "", data: "b" },
+    ]);
+  });
+
   it("handles a frame split at the separator boundary", () => {
     const first = parseSseFrames("data: x\n", "");
     expect(first.frames).toEqual([]);

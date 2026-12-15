@@ -46,4 +46,7 @@ Headless API for embedding agents. Patterns mirror Stripe.
 - **Live spec**: `GET /api/openapi.json` (public). **Docs**: `GET /api/docs` (Swagger UI, public).
 - **Validation**: `bun run verify:openapi` — coverage, structural, lint, Zod↔spec bodies, Code ⊆ Spec static analysis. The rule it enforces is "OpenAPI is the source of truth": every code-registered endpoint must be documented and vice versa. (There is no ADR directory in this repo — `scripts/verify-openapi.ts` is the authority.)
 
+- **Extensible code lists**: a response value set meant to grow — a warning or diagnostic code, a verdict status — is declared with `extensibleEnum()` (`src/openapi/extensible-enum.ts`, `x-extensible-enum`), never `enum`, so `detect:breaking` reads a new value as an addition; a request enum, a discriminator or a lifecycle state (run `status`) stays a closed `enum`. `verify:openapi` §6c refuses a closed `enum` on a response list item's `code`. The SPA's generated types still render the listed values as a closed union (`scripts/generate-api-types.ts`), and the test response validator checks them as closed.
+- **`401` is added centrally**: `buildOpenApiSpec` declares `401` (`#/components/responses/Unauthorized`) on every operation whose `security` is not `[]` and that declares none itself; `verify:openapi` §5c fails an authenticated operation without one. An operation open to anonymous callers declares `security: []`.
+
 When working on routes, consult the corresponding file in `src/openapi/paths/`.

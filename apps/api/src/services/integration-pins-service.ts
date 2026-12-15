@@ -894,6 +894,7 @@ async function resolveAgentIntegrationPick(args: {
   if (manifest && isUnauthenticatedIntegration(manifest)) {
     return {
       source: null,
+      level: null,
       error_code: err?.code ?? null,
       warning,
       resolved_connection_ids: [],
@@ -957,8 +958,15 @@ async function resolveAgentIntegrationPick(args: {
   // `[]` (bound to none, or switched off here) has no member to name a source.
   const resolved = resolution.resolved[integrationId] ?? null;
 
+  const source = resolved?.[0]?.source ?? err?.source ?? null;
   return {
-    source: resolved?.[0]?.source ?? err?.source ?? null,
+    source,
+    level:
+      source === "admin_pin"
+        ? (adminPin?.level ?? null)
+        : source === "org_default" || source === "org_default_enforced"
+          ? (spaceDefault?.level ?? null)
+          : null,
     error_code: err?.code ?? null,
     warning,
     // A set that failed its health check is still the set the layer binds.

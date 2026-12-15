@@ -7,7 +7,6 @@ import { CreditCard } from "lucide-react";
 import { AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useOrgPath } from "../../hooks/use-scope";
 import type { components } from "../../api/client";
 import {
   useBilling,
@@ -65,7 +64,6 @@ export function OrgSettingsBillingPage() {
 }
 
 function BillingOverview() {
-  const orgPath = useOrgPath();
   const { t } = useTranslation(["settings", "common"]);
   // The route opens on `billing:read` under the `billing` feature
   // (`lib/route-access.ts`), both only `@appstrate/module-billing` contributes, so
@@ -141,7 +139,8 @@ function BillingOverview() {
         return;
       case "checkout":
         checkoutMutation.mutate(
-          { body: { plan_id: planId, return_url: orgPath("settings/billing") } },
+          // No `return_url`: the server's default is this page, by organization id.
+          { body: { plan_id: planId } },
           {
             onSuccess: ({ url }) => {
               window.location.href = url;

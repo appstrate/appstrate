@@ -24,12 +24,7 @@ import {
 import { parseBearerChallenge, type BearerChallenge } from "@appstrate/core/www-authenticate";
 import { isIconImage } from "@appstrate/core/appearance";
 import { getErrorMessage } from "@appstrate/core/errors";
-import {
-  AUTH_META_KEY,
-  CONNECTION_META_KEY,
-  OAUTH_META_KEY,
-  scopeTokenSchema,
-} from "@appstrate/core/integration";
+import { CONNECTION_META_KEY, OAUTH_META_KEY, scopeTokenSchema } from "@appstrate/core/integration";
 import { toSlug } from "@appstrate/core/naming";
 import { parseSseFrames } from "@appstrate/core/sse";
 import { ApiError, badGateway, invalidRequest } from "../lib/errors.ts";
@@ -148,7 +143,12 @@ export async function discoverRemoteIntegration(
     display_name: detectedName || identity.display_name || hostDisplayName(url),
     name: `@${input.orgSlug}/${toSlug(hostDisplayName(url))}`,
     source: { kind: "remote", remote: { url: endpoint, transport: server.transport } },
-    ...(auth ? { auths: { [auth.key]: auth.auth } } : {}),
+    ...(auth
+      ? {
+          auths: { [auth.key]: auth.auth },
+          _meta: { [CONNECTION_META_KEY]: { requirement: "required" } },
+        }
+      : {}),
   };
   if (identity.description) {
     manifest.description = identity.description;
@@ -185,7 +185,7 @@ const AUTHENTICATION_NOT_DETECTED = {
 /** An open server's auth comes from its metadata alone: its connection MAY be made optional. */
 const AUTHENTICATION_FROM_METADATA = {
   code: "authentication_from_metadata",
-  message: `The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728), and the proposal requires a connection. Only if the user asks to call the server without a connection when none is in reach (the server then decides which tools need an account), set _meta["${CONNECTION_META_KEY}"] to { "optional": true } and _meta["${AUTH_META_KEY}"].required to false on the auth.`,
+  message: `The MCP handshake and the tool listing answered without a credential; the authentication comes from the server's OAuth protected-resource metadata (RFC 9728), and the proposal requires a connection. Only if the user asks to call the server without a connection when none is in reach (the server then decides which tools need an account), set _meta["${CONNECTION_META_KEY}"].requirement to "optional".`,
 };
 
 /**
@@ -642,10 +642,7 @@ function oauth2Auth(
       : {}),
     authorized_uris: [uriBound],
     delivery: bearerDelivery("{$credential.access_token}"),
-    _meta: {
-      [OAUTH_META_KEY]: { scope_separator: " " },
-      [AUTH_META_KEY]: { required: true },
-    },
+    _meta: { [OAUTH_META_KEY]: { scope_separator: " " } },
   };
 }
 
@@ -666,7 +663,6 @@ function apiKeyAuth(uriBound: string): Record<string, unknown> {
       },
     },
     delivery: bearerDelivery("{$credential.api_key}"),
-    _meta: { [AUTH_META_KEY]: { required: true } },
   };
 }
 

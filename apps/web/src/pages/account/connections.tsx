@@ -4,8 +4,8 @@ import { Card } from "@appstrate/ui/components/card";
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { Boxes, Unplug, Pencil, RefreshCw, Trash2 } from "lucide-react";
-import { DropdownMenuLabel } from "@appstrate/ui/components/dropdown-menu";
+import { Boxes, Unplug, Pencil, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import { DropdownMenuLabel, DropdownMenuLinkItem } from "@appstrate/ui/components/dropdown-menu";
 import { cn } from "@appstrate/ui/cn";
 import { SkeletonLine } from "../../components/skeleton-line";
 import { SourceGroupCardSkeleton } from "../../components/loading-skeletons";
@@ -28,6 +28,8 @@ import { ConnectionDeleteConfirm } from "../../components/integration-connect/co
 import { reconnectWithScopesAction } from "../../components/integration-connect/reconnect-with-scopes";
 import type { MeConnectionEntry, MeConnectionSourceGroup } from "@appstrate/shared-types";
 import { useLastOrgStudioPath } from "../../hooks/use-can-reach";
+import { useOrg } from "../../hooks/use-org";
+import { organizationConnectionRulesHref } from "../../lib/settings-section-href";
 import { connectionLockHintKey } from "../../components/integration-connect/connection-ownership";
 import { useSpacesByOrg, type SpaceListing } from "../../hooks/use-spaces";
 import { connectionRowConfigures } from "../../lib/space-lists";
@@ -63,8 +65,16 @@ function ConnectionRow({
   const { t } = useTranslation(["settings", "common", "agents"]);
   const [renameOpen, setRenameOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const configures = connectionRowConfigures(conn, spaces);
-  const lockKey = connectionLockHintKey(conn.locked_by, configures);
+  const { orgs } = useOrg();
+  const org = orgs.find((o) => o.id === conn.org.id);
+  // A lock the organization imposes is changed in its « Tous les espaces », by whoever configures it there.
+  const byOrganization = conn.locked_by_level === "organization";
+  const orgLockPath =
+    byOrganization && org?.permissions.includes("org-integrations:configure")
+      ? organizationConnectionRulesHref(org.slug, packageId)
+      : null;
+  const configures = byOrganization ? orgLockPath !== null : connectionRowConfigures(conn, spaces);
+  const lockKey = connectionLockHintKey(conn.locked_by, conn.locked_by_level, configures);
   const lockHint = lockKey ? t(lockKey) : null;
   const canRename = conn.allowed_actions.includes("rename");
   const { openPopup, isPending: reconnecting } = useHostedConnectPopup();
@@ -230,6 +240,15 @@ function ConnectionRow({
           <DropdownMenuLabel className="text-muted-foreground max-w-64 text-xs font-normal">
             {lockHint}
           </DropdownMenuLabel>
+        )}
+        {lockHint && orgLockPath && (
+          <DropdownMenuLinkItem
+            render={<Link to={orgLockPath} />}
+            data-testid={`connection-org-lock-${conn.connection_id}`}
+          >
+            <Settings2 />
+            {t("integration.connection.lock.openOrgRules")}
+          </DropdownMenuLinkItem>
         )}
       </TableRowActions>
       <RenameModal

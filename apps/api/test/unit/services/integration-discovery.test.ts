@@ -217,12 +217,10 @@ describe("discoverRemoteIntegration", () => {
               value: "{$credential.access_token}",
             },
           },
-          _meta: {
-            "dev.appstrate/oauth": { scope_separator: " " },
-            "dev.appstrate/auth": { required: true },
-          },
+          _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
         },
       },
+      _meta: { "dev.appstrate/connection": { requirement: "required" } },
     });
     expect(proposal.provenance).toEqual({
       "/display_name": "detected",
@@ -626,9 +624,9 @@ describe("discoverRemoteIntegration", () => {
             value: "{$credential.api_key}",
           },
         },
-        _meta: { "dev.appstrate/auth": { required: true } },
       },
     });
+    expect(manifest._meta).toEqual({ "dev.appstrate/connection": { requirement: "required" } });
     expect(provenance["/auths/primary"]).toBe("guessed");
   });
 
@@ -1160,14 +1158,13 @@ describe("discoverRemoteIntegration", () => {
               value: "{$credential.access_token}",
             },
           },
-          _meta: {
-            "dev.appstrate/oauth": { scope_separator: " " },
-            "dev.appstrate/auth": { required: true },
-          },
+          _meta: { "dev.appstrate/oauth": { scope_separator: " " } },
         },
       });
       // An optional connection is opted into, never proposed.
-      expect(proposal.manifest._meta).toBeUndefined();
+      expect(proposal.manifest._meta).toEqual({
+        "dev.appstrate/connection": { requirement: "required" },
+      });
       expect(isConnectionOptional(proposal.manifest as IntegrationManifest)).toBe(false);
       expect(proposal.provenance["/auths/oauth"]).toBe("detected");
       expect(proposal.provenance["/source/remote/transport"]).toBe("detected");
@@ -1175,22 +1172,12 @@ describe("discoverRemoteIntegration", () => {
       expect(proposal.warnings.map((w) => w.code)).toEqual(["authentication_from_metadata"]);
       const [optIn] = proposal.warnings;
       expect(optIn!.message).toContain(
-        `set _meta["dev.appstrate/connection"] to { "optional": true } and _meta["dev.appstrate/auth"].required to false on the auth`,
+        `set _meta["dev.appstrate/connection"].requirement to "optional"`,
       );
-      // Opting in as the warning says yields a manifest the write rule accepts.
-      const auth = (proposal.manifest.auths as Record<string, Record<string, unknown>>).oauth!;
+      // Opting in as the warning says, one value at one place, yields a manifest the write rule accepts.
       const optedIn = {
         ...proposal.manifest,
-        auths: {
-          oauth: {
-            ...auth,
-            _meta: {
-              ...(auth._meta as Record<string, unknown>),
-              "dev.appstrate/auth": { required: false },
-            },
-          },
-        },
-        _meta: { "dev.appstrate/connection": { optional: true } },
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
       };
       expect(isConnectionOptional(optedIn as unknown as IntegrationManifest)).toBe(true);
       // The path-suffixed location is read first, and suffices.

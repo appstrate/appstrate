@@ -56,7 +56,7 @@ describe("shouldOpenLiveTail", () => {
     expect(shouldOpenLiveTail({ initialStatus: "cancelled", hasSseContext: true })).toBe(false);
   });
 
-  it("never opens without org/space context or EventSource", () => {
+  it("never opens without org/space context", () => {
     expect(shouldOpenLiveTail({ initialStatus: "running", hasSseContext: false })).toBe(false);
     expect(shouldOpenLiveTail({ initialStatus: undefined, hasSseContext: false })).toBe(false);
   });
@@ -617,7 +617,7 @@ describe("shouldRaiseSweepDone", () => {
   });
 
   it("does not require a log sweep the settle path never attempted", () => {
-    // The no-tail path (no org/app context, or no EventSource) reads
+    // The no-tail path (no org/space context, or a terminal status) reads
     // `/api/files` and nothing else; the authoritative read IS the evidence
     // there, and demanding a sweep that was never fired would leave that path
     // permanently unsettled.

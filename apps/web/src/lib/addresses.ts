@@ -5,24 +5,23 @@
  * `/o/<org>/s/<all|spc_…>/…` (the Studio and the chat). Pure: the API's tests import it.
  */
 
-import { runRest as runRestOf, type OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
+import {
+  orgPrefix,
+  parseStudioSpace,
+  runRest as runRestOf,
+  spacePrefix,
+  type OrgSettingsSection,
+  type StudioSpace,
+} from "@appstrate/core/dashboard-addresses";
 import type { PackageType } from "@appstrate/core/validation";
 
-/** « Tous les espaces »: the reserved value of the space segment. */
-export const ALL_SPACES = "all";
-
-export type SpaceId = `spc_${string}`;
-
-export type StudioSpace = typeof ALL_SPACES | SpaceId;
-
-export function isSpaceId(value: string | null | undefined): value is SpaceId {
-  return typeof value === "string" && value.startsWith("spc_") && value.length > 4;
-}
-
-export function parseStudioSpace(raw: string | null | undefined): StudioSpace | null {
-  if (raw === ALL_SPACES) return ALL_SPACES;
-  return isSpaceId(raw) ? raw : null;
-}
+export {
+  ALL_SPACES,
+  isSpaceId,
+  parseStudioSpace,
+  type SpaceId,
+  type StudioSpace,
+} from "@appstrate/core/dashboard-addresses";
 
 export interface StudioScope {
   org: string;
@@ -87,9 +86,9 @@ export type StudioRest =
 export const accountPath = (section?: AccountSection): string =>
   section ? `/account/${section}` : "/account";
 
-export const orgHomePath = (org: string): string => `/o/${org}`;
+export const orgHomePath = (org: string): string => orgPrefix(org);
 
-export const orgPath = (org: string, rest: OrgRest): string => `/o/${org}/${rest}`;
+export const orgPath = (org: string, rest: OrgRest): string => `${orgPrefix(org)}/${rest}`;
 
 /** The steps configuring the organization just created: they name it. */
 export const ONBOARDING_STEPS = ["plan", "model", "members", "done"] as const;
@@ -97,17 +96,17 @@ export const ONBOARDING_STEPS = ["plan", "model", "members", "done"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export const onboardingPath = (org: string, step: OnboardingStep): string =>
-  `/o/${org}/onboarding/${step}`;
+  `${orgPrefix(org)}/onboarding/${step}`;
 
 export const studioPath = (scope: StudioScope, rest: StudioRest = "dashboard"): string =>
-  `/o/${scope.org}/s/${scope.space}/${rest}`;
+  `${spacePrefix(scope.org, scope.space)}/${rest}`;
 
 /** The same Work page in another space segment, `suffix` (query and hash) appended. */
 export const withSpaceSegment = (
   address: Extract<Address, { level: "work" }>,
   space: StudioSpace,
   suffix = "",
-): string => `/o/${address.org}/s/${space}/${address.rest}${suffix}`;
+): string => `${spacePrefix(address.org, space)}/${address.rest}${suffix}`;
 
 const PACKAGE_SEGMENT = { agent: "agents", skill: "skills", integration: "integrations" } as const;
 
@@ -191,4 +190,20 @@ export function readAddress(pathname: string): Address {
     if (space) return { level: "work", org, space, rest: segments.slice(4).join("/") };
   }
   return { level: "organization", org, rest: segments.slice(2).join("/") };
+}
+
+/**
+ * `pathname` with its `<org>` segment, an id of `slugIds` (slug → id), replaced by that slug;
+ * `null` when the segment is no such id.
+ */
+export function slugFormOf(
+  pathname: string,
+  slugIds: Readonly<Record<string, string>>,
+): string | null {
+  const segments = pathname.split("/");
+  const slug =
+    segments[1] === "o" ? Object.keys(slugIds).find((s) => slugIds[s] === segments[2]) : undefined;
+  if (slug === undefined) return null;
+  segments[2] = slug;
+  return segments.join("/");
 }

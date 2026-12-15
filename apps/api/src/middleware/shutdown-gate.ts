@@ -38,6 +38,11 @@ export function endShutdownDrain(): void {
   phase = "closing";
 }
 
+/** Has shutdown begun? `/health` then answers `503 draining`, so a load balancer stops routing here. */
+export function isShuttingDown(): boolean {
+  return phase !== "serving";
+}
+
 /** Test-only: reopen the gate. */
 export function _resetShutdownGateForTesting(): void {
   phase = "serving";
@@ -46,7 +51,7 @@ export function _resetShutdownGateForTesting(): void {
 // Every mutating method is gated, not just POST — a PUT/PATCH/DELETE arriving
 // mid-shutdown would otherwise slip past and leave a half-applied write behind.
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const SHUTDOWN_RETRY_AFTER_SECONDS = 5;
+export const SHUTDOWN_RETRY_AFTER_SECONDS = 5;
 
 export function shutdownGate(): MiddlewareHandler {
   return async (c, next) => {
@@ -65,6 +70,9 @@ export function shutdownGate(): MiddlewareHandler {
       // Short on purpose: behind a load balancer the retry lands on a live
       // replica (or this one's successor) within seconds, not after the drain.
       retryAfter: SHUTDOWN_RETRY_AFTER_SECONDS,
+      // A kept-alive connection would carry the retry back to this process; a new one is routed
+      // by the load balancer, which `/health` (`draining`) already steers away from here.
+      headers: { Connection: "close" },
     });
   };
 }

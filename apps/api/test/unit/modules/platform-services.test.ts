@@ -56,10 +56,9 @@ describe("ModuleInitContext.services — platform service wiring", () => {
     expect(typeof services.audit.record).toBe("function");
   });
 
-  it("wires the org query helpers (getOrgOwnerEmails + getOrgMembers + getOrgName + getOrgSlug)", () => {
+  it("wires the org query helpers (getOrgOwnerEmails + getOrgMembers + getOrgName)", () => {
     expect(typeof ctx.getOrgOwnerEmails).toBe("function");
     expect(typeof ctx.getOrgMembers).toBe("function");
     expect(typeof ctx.getOrgName).toBe("function");
-    expect(typeof ctx.getOrgSlug).toBe("function");
   });
 });

@@ -970,7 +970,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
           },
         },
         tools_policy: { search: {} },
-        _meta: { "dev.appstrate/connection": { optional: true } },
+        _meta: { "dev.appstrate/connection": { requirement: "optional" } },
       };
       await seedPackage({
         id: INTEG,

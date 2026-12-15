@@ -1,11 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The dashboard addresses a server writes where no browser builds them (a payment page's return
- * URL, an email's link, a link persisted in a chat transcript), root-relative. The web app's
- * grammar (`apps/web/src/lib/addresses.ts`) imports them, so both sides name the same pages.
- * `<org>` is the organization's slug; `<space>` a space id or `all`.
+ * The dashboard's address prefixes and space segment, and the addresses a server writes where no
+ * browser builds them (a payment page's return URL, an email's link, a link persisted in a chat
+ * transcript), root-relative. The web app's grammar (`apps/web/src/lib/addresses.ts`) builds on
+ * them, so both sides name the same pages. `<org>` is the organization's slug or its id (the
+ * dashboard opens either and shows the slug; a stored link names the id, which a rename keeps
+ * working); `<space>` a space id or `all`.
  */
+
+/** « Tous les espaces »: the reserved value of the space segment. */
+export const ALL_SPACES = "all";
+
+export type SpaceId = `spc_${string}`;
+
+export type StudioSpace = typeof ALL_SPACES | SpaceId;
+
+export function isSpaceId(value: string | null | undefined): value is SpaceId {
+  return typeof value === "string" && value.startsWith("spc_") && value.length > 4;
+}
+
+export function parseStudioSpace(raw: string | null | undefined): StudioSpace | null {
+  if (raw === ALL_SPACES) return ALL_SPACES;
+  return isSpaceId(raw) ? raw : null;
+}
+
+export const orgPrefix = (org: string): string => `/o/${org}`;
+
+export const spacePrefix = (org: string, space: string): string => `${orgPrefix(org)}/s/${space}`;
 
 /** The pages of an organization's settings, under `/o/<org>/settings/`. */
 export const ORG_SETTINGS_SECTIONS = [
@@ -21,8 +43,8 @@ export const ORG_SETTINGS_SECTIONS = [
 
 export type OrgSettingsSection = (typeof ORG_SETTINGS_SECTIONS)[number];
 
-export function orgSettingsPath(orgSlug: string, section: OrgSettingsSection): string {
-  return `/o/${orgSlug}/settings/${section}`;
+export function orgSettingsPath(org: string, section: OrgSettingsSection): string {
+  return `${orgPrefix(org)}/settings/${section}`;
 }
 
 /**
@@ -38,9 +60,9 @@ export function runRest<P extends string>(
 
 /** A run's page in the Studio: `/o/<org>/s/<space>/agents/<package>/runs/<run>`. */
 export function runPath(
-  scope: { orgSlug: string; space: string },
+  scope: { org: string; space: string },
   packageId: string,
   runId: string,
 ): string {
-  return `/o/${scope.orgSlug}/s/${scope.space}/${runRest(packageId, runId)}`;
+  return `${spacePrefix(scope.org, scope.space)}/${runRest(packageId, runId)}`;
 }

@@ -26,7 +26,7 @@ const refreshes = (effects: CacheEffect[], key: QueryKey) =>
 describe("changeEffects", () => {
   it("re-reads the declared reads, the reads naming the id, and the pinned schedule keys", () => {
     const effects = changeEffects(
-      [{ type: "connection", orgId: "o1", op: "update", ids: ["c1"] }],
+      [{ type: "connection", orgId: "o1", operation: "UPDATE", ids: ["c1"] }],
       new Set(),
     );
     expect(refreshes(effects, LIST)).toBe(true);
@@ -39,12 +39,12 @@ describe("changeEffects", () => {
 
   it("marks a deleted id gone, and does not re-read it for a cascade's update", () => {
     const deleted = changeEffects(
-      [{ type: "connection", orgId: "o1", op: "delete", ids: ["c1"] }],
+      [{ type: "connection", orgId: "o1", operation: "DELETE", ids: ["c1"] }],
       new Set(),
     );
     expect(deleted).toContainEqual({ deleted: { connectionId: "c1" } });
     const cascade = changeEffects(
-      [{ type: "connection", orgId: "o1", op: "update", ids: ["c1"] }],
+      [{ type: "connection", orgId: "o1", operation: "UPDATE", ids: ["c1"] }],
       new Set(["c1"]),
     );
     expect(refreshes(cascade, AUDIENCE("c1"))).toBe(false);
@@ -53,7 +53,7 @@ describe("changeEffects", () => {
 
   it("re-reads only the declared reads when the ids were too many to list", () => {
     const effects = changeEffects(
-      [{ type: "notification", orgId: "o1", op: "insert", ids: null }],
+      [{ type: "notification", orgId: "o1", operation: "INSERT", ids: null }],
       new Set(),
     );
     expect(refreshes(effects, ["get", "/api/notifications/unread-count", {}])).toBe(true);
@@ -64,7 +64,7 @@ describe("changeEffects", () => {
     const one: QueryKey = ["get", "/api/notifications/{id}", { params: { path: { id: "n1" } } }];
     const schedule: QueryKey = ["get", "/api/schedules/{id}", { params: { path: { id: "n1" } } }];
     const updated = changeEffects(
-      [{ type: "notification", orgId: "o1", op: "update", ids: null }],
+      [{ type: "notification", orgId: "o1", operation: "UPDATE", ids: null }],
       new Set(),
     );
     expect(refreshes(updated, one)).toBe(true);
@@ -72,7 +72,7 @@ describe("changeEffects", () => {
     expect(refreshes(updated, schedule)).toBe(false);
     // Deleted: a gone resource's own read has nothing left to read.
     const deleted = changeEffects(
-      [{ type: "notification", orgId: "o1", op: "delete", ids: null }],
+      [{ type: "notification", orgId: "o1", operation: "DELETE", ids: null }],
       new Set(),
     );
     expect(refreshes(deleted, one)).toBe(false);
@@ -85,7 +85,7 @@ describe("changeEffects", () => {
       { params: { header: { "X-Org-Id": orgId } } },
     ];
     const effects = changeEffects(
-      [{ type: "notification", orgId: "o1", op: "insert", ids: ["n1"] }],
+      [{ type: "notification", orgId: "o1", operation: "INSERT", ids: ["n1"] }],
       new Set(),
     );
     expect(refreshes(effects, scoped("o1"))).toBe(true);
@@ -96,7 +96,7 @@ describe("changeEffects", () => {
   it("never re-reads a query that is itself a write", () => {
     const discover: QueryKey = ["post", "/api/integrations", {}];
     const covered = changeEffects(
-      [{ type: "connection", orgId: null, op: "update", ids: null }],
+      [{ type: "connection", orgId: null, operation: "UPDATE", ids: null }],
       new Set(),
     );
     expect(refreshes(covered, discover)).toBe(false);
@@ -107,7 +107,7 @@ describe("writeFrames", () => {
   it("stands for the resource the path names, deleted when the path ends on it", () => {
     expect(
       writeFrames("DELETE", "/api/me/connections/{connectionId}", { connectionId: "c1" }, "o1"),
-    ).toEqual([{ type: "connection", orgId: "o1", op: "delete", ids: ["c1"] }]);
+    ).toEqual([{ type: "connection", orgId: "o1", operation: "DELETE", ids: ["c1"] }]);
     expect(
       writeFrames(
         "DELETE",
@@ -115,9 +115,9 @@ describe("writeFrames", () => {
         { packageId: "@s/crm", connectionId: "c1", spaceId: "spc_1" },
         null,
       ),
-    ).toEqual([{ type: "connection", orgId: null, op: "update", ids: ["c1"] }]);
+    ).toEqual([{ type: "connection", orgId: null, operation: "UPDATE", ids: ["c1"] }]);
     expect(writeFrames("PUT", "/api/notifications/{id}/read", { id: "n1" }, "o1")).toEqual([
-      { type: "notification", orgId: "o1", op: "update", ids: ["n1"] },
+      { type: "notification", orgId: "o1", operation: "UPDATE", ids: ["n1"] },
     ]);
   });
 
@@ -150,8 +150,8 @@ function heldList(qc: QueryClient, queryKey: QueryKey) {
   return { reads, unsubscribe, releaseAll: () => reads.release.splice(0).forEach((r) => r()) };
 }
 
-const frame = (ids: string[], op = "update") =>
-  JSON.stringify({ type: "connection", orgId: "o1", op, ids });
+const frame = (ids: string[], operation = "UPDATE") =>
+  JSON.stringify({ type: "connection", orgId: "o1", operation, ids });
 const done = (requestId: string) => JSON.stringify({ requestId });
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
@@ -276,7 +276,7 @@ describe("createChangeFeed", () => {
     feed.connected(false);
     // A connection someone else owns: the feed sends the writer nothing, its path names it.
     const write = feed.awaitEcho("req_admin", [
-      { type: "connection", orgId: "o1", op: "update", ids: ["c9"] },
+      { type: "connection", orgId: "o1", operation: "UPDATE", ids: ["c9"] },
     ]);
     feed.receive("request_done", done("req_admin"));
     await tick(BATCH_MS + 5);
@@ -292,7 +292,7 @@ describe("createChangeFeed", () => {
     const feed = createChangeFeed(qc);
     feed.connected(false);
     const write = feed.awaitEcho(null, [
-      { type: "connection", orgId: "o1", op: "update", ids: ["c9"] },
+      { type: "connection", orgId: "o1", operation: "UPDATE", ids: ["c9"] },
     ]);
     await tick();
     expect(audience.reads.count).toBe(1);
@@ -336,7 +336,7 @@ describe("createChangeFeed", () => {
     const unsubscribe = observer.subscribe(() => {});
     const feed = createChangeFeed(qc);
     feed.connected(false);
-    feed.receive("resource_change", frame(["c1"], "delete"));
+    feed.receive("resource_change", frame(["c1"], "DELETE"));
     feed.receive("request_done", JSON.stringify({ requestId: "req_4" }));
     await tick(BATCH_MS + 5); // the re-read is held: nothing answered
     expect(qc.getQueryData(key)).toEqual({ auths: [{ connections: [{ id: "c2" }] }] });

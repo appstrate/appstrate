@@ -1051,7 +1051,7 @@ describe("connection-readiness — an integration whose connection is optional",
       },
     },
     tools_policy: { read: {}, operate: { required_scopes: { oauth: ["browsers:operate"] } } },
-    _meta: { "dev.appstrate/connection": { optional: true } },
+    _meta: { "dev.appstrate/connection": { requirement: "optional" } },
   };
   let ctx: TestContext;
 

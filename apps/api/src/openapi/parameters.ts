@@ -229,7 +229,7 @@ export const parameters = {
       "`404 view_as_not_found`: a " +
       "listing that answered with real permissions while the client believed it was previewing " +
       "would be the failure this feature exists to prevent.\n\n" +
-      "The Server-Sent-Events routes (`/api/realtime/*`) take the same value as the `view_as` " +
+      "The Server-Sent-Events routes (`/api/realtime/*`, `/api/orgs/{orgId}/realtime`) take the same value as the `view_as` " +
       "QUERY parameter instead: `EventSource` cannot send headers.\n\n" +
       "Every response produced under a validated persona carries `X-View-As-Active: 1`.",
     schema: { type: "string", example: "org_role=member; space=spc_…; role=preset:viewer" },

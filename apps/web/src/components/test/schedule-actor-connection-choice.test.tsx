@@ -292,6 +292,7 @@ function entry(
     connection_required: true,
     resolution: {
       source: null,
+      level: null,
       error_code: null,
       warning: null,
       resolved_connection_ids: [],

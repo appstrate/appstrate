@@ -97,7 +97,14 @@ describe("Enriched run projection", () => {
       lastEventSequence: 12,
       resolvedConnections: {
         "@acme/gmail": [
-          { connectionId: "conn_1", label: "Work", accountId: "a@b.c", source: "admin_pin" },
+          // An organization pin bound it; the second entry is a snapshot written before `level`.
+          {
+            connectionId: "conn_1",
+            label: "Work",
+            accountId: "a@b.c",
+            source: "admin_pin",
+            level: "organization",
+          },
           { connectionId: "conn_2", label: "Perso", accountId: "p@b.c", source: "admin_pin" },
         ],
       },
@@ -148,12 +155,14 @@ describe("Enriched run projection", () => {
         label: "Work",
         account_id: "a@b.c",
         source: "admin_pin",
+        level: "organization",
       },
       {
         integration_package_id: "@acme/gmail",
         label: "Perso",
         account_id: "p@b.c",
         source: "admin_pin",
+        level: null,
       },
     ]);
   }

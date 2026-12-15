@@ -56,20 +56,25 @@ import { usePermissions } from "../hooks/use-permissions";
 import { manifestServerRead, toolSnapshot } from "../lib/integration-tool-snapshot";
 import { resolveIntegrationConfigurationSection } from "../lib/integration-settings-sections";
 import { usePackageDetail } from "../hooks/use-packages";
-import { useIntegrationDetail, useIntegrationDetailsIn } from "../hooks/use-integrations";
+import {
+  useIntegrationDetail,
+  useIntegrationDetailsIn,
+  useSpaceIntegrationDefault,
+} from "../hooks/use-integrations";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { usePackageOwnerOf } from "../hooks/use-spaces";
-import { useStudioPath, useCurrentSpaceId } from "../hooks/use-scope";
-import { isSpaceId } from "../lib/addresses";
+import { useStudioPath, useCurrentSpaceId, useOrgSlug } from "../hooks/use-scope";
 import {
   CONFIGURATION_TAB,
   integrationConfigurationHref,
+  organizationConnectionRulesHref,
   SECTION_PARAM,
   type IntegrationConfigurationSection,
 } from "../lib/settings-section-href";
+import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 const INTEGRATION_TABS = ["overview", "connections", CONFIGURATION_TAB] as const;
 
@@ -332,6 +337,7 @@ export function IntegrationDetailPage() {
   const canReach = useCanReach();
   // The wizard creates in one space: the page's under « Tous les espaces ».
   const studio = useStudioPath();
+  const orgSlug = useOrgSlug();
   const wizardAddress = studio(
     "integrations/new/mcp",
     isSpaceId(workingSpaceId) ? workingSpaceId : undefined,
@@ -347,6 +353,9 @@ export function IntegrationDetailPage() {
     onConfigure: openAuthentication,
     enabled: addsConnections,
   });
+  // The level storing the default in force in the working space: the line under the Connexions
+  // table names it, and leads where it is set (« Tous les espaces » for the organization's).
+  const defaultInForce = useSpaceIntegrationDefault(!spanning && packageId ? packageId : undefined);
 
   // Only the integration detail gates the page; the package detail brings `source` and
   // follows in place (badges, read-only alert, actions menu).
@@ -486,11 +495,17 @@ export function IntegrationDetailPage() {
         )}
         {/* With one space selected, the account a call naming none uses there; its default and
             exceptions are set in Configuration › Règles de connexion. */}
-        {!spanning && active && detail.auths.length > 0 && (
+        {!spanning && active && detail.auths.length > 0 && !defaultInForce.isLoading && (
           <DefaultConnectionLine
             detail={detail}
+            defaultLevel={defaultInForce.data?.level ?? null}
             editHref={
               canConfigure ? integrationConfigurationHref(location.pathname, "access") : undefined
+            }
+            organizationEditHref={
+              can("org-integrations:configure") && orgSlug
+                ? organizationConnectionRulesHref(orgSlug, packageId)
+                : undefined
             }
           />
         )}

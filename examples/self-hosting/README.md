@@ -308,7 +308,7 @@ between the migrations and the start; their release notes say so.
 
 ### Upgrading across a release with data scripts
 
-The upgrade floor is `v1.0.0-beta.74` with its data scripts run: older databases
+The upgrade floor is `v1.0.0-beta.75` with its data scripts run: older databases
 go through that release first. Read the `Operators` section of the release in
 `CHANGELOG.md` (for the release in progress, `[Unreleased]`) and
 `scripts/migration/README.md` before pulling the image: they give each script's
@@ -340,8 +340,8 @@ migration it guards: the `migrate` service stops with the script's name and
 leaves the database untouched, so run the script and migrate again. Tier 0
 (embedded database) has no `migrate` service: the platform migrates when it
 starts. With the platform stopped, run the scripts the notes place before the
-migrations (from `v1.0.0-beta.74`: `0069`), start the platform once so it
-migrates, stop it, run the scripts placed after them (`0070`), then start it.
+migrations, start the platform once so it migrates, stop it, run the scripts
+placed after them, then start it.
 Run each as `PGLITE_DATA_DIR=./data/pglite bun scripts/migration/<script>.ts`,
 then with `--apply` (use the `PGLITE_DATA_DIR` of your `.env` if it sets one).
 
