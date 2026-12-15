@@ -145,8 +145,29 @@ for (const appearance of [
     await menuItem(page, "Télécharger", { exact: true }).click();
     expect((await download).suggestedFilename()).toBe("capture.png");
 
+    const gridReads = imageReads;
     await table.click();
-    await expect(page.getByRole("table", { name: "Documents", exact: true })).toBeVisible();
+    const documents = page.getByRole("table", { name: "Documents", exact: true });
+    await expect(documents).toBeVisible();
+    // The row draws the image as a thumbnail from the grid's copy: changing view reads nothing again.
+    await expect
+      .poll(() =>
+        documents
+          .getByRole("row")
+          .filter({ hasText: "capture.png" })
+          .locator("img")
+          .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0),
+      )
+      .toBe(true);
+    await expect(
+      documents.getByRole("row").filter({ hasText: "Fichier privé" }).locator("img"),
+    ).toHaveCount(0);
+    expect(imageReads).toBe(gridReads);
+    expect(privateReads).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: testInfo.outputPath("files-table.png"), fullPage: true });
     await page.reload();
     await expect(table).toHaveAttribute("aria-pressed", "true");
     await cards.click();

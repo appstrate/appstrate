@@ -7,9 +7,10 @@ import { mimeKind } from "../lib/files";
 import type { DataColumn } from "./data-table";
 import { DocumentRowActions } from "./document-row-actions";
 import { ExpiryBadge } from "./file-badges";
+import { FILE_ROW_MEDIA, FileRowMedia } from "./file-tile";
 import { rowActionsColumn } from "./row-actions-column";
-import { CellDate, CellText } from "./table-cells";
-import { useSpaceColumn } from "./space-column";
+import { SpaceNameOf } from "./space-name";
+import { CellDate, CellIdentity, CellPlaceholder } from "./table-cells";
 
 export function useDocumentColumns({
   pendingKeepId,
@@ -28,40 +29,25 @@ export function useDocumentColumns({
   spanning?: boolean;
 }): DataColumn<FileDto>[] {
   const { t } = useTranslation(["files", "common"]);
-  const spaceColumn = useSpaceColumn<FileDto>(spanning);
 
   return [
     {
       id: "name",
       header: t("column.name"),
-      width: 132,
+      width: 188,
       elastic: true,
+      placeholder: <CellPlaceholder icon={FILE_ROW_MEDIA} twoLines />,
       cell: (doc) => (
-        <span className="relative z-10 truncate font-medium" title={doc.name}>
-          {doc.name}
-        </span>
-      ),
-    },
-    ...spaceColumn,
-    {
-      id: "purpose",
-      header: t("column.purpose"),
-      width: 104,
-      cell: (doc) => <CellText>{t(`purpose.${doc.purpose}`)}</CellText>,
-    },
-    {
-      id: "type",
-      header: t("column.type"),
-      width: 92,
-      cell: (doc) => <CellText title={doc.mime}>{t(`type.${mimeKind(doc.mime)}`)}</CellText>,
-    },
-    {
-      id: "size",
-      header: t("column.size"),
-      width: 72,
-      align: "end",
-      cell: (doc) => (
-        <span className="text-muted-foreground text-xs tabular-nums">{formatBytes(doc.size)}</span>
+        <CellIdentity
+          media={<FileRowMedia file={doc} />}
+          name={doc.name}
+          detail={[
+            t(`type.${mimeKind(doc.mime)}`),
+            formatBytes(doc.size),
+            t(`purpose.${doc.purpose}`),
+          ]}
+          detailNodes={spanning ? [<SpaceNameOf key="space" spaceId={doc.spaceId} />] : undefined}
+        />
       ),
     },
     {

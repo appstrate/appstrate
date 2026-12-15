@@ -9,8 +9,6 @@
   "tableLabel": "Documents",
   "column.name": "Nom",
   "column.purpose": "Finalité",
-  "column.type": "Type",
-  "column.size": "Taille",
   "column.created": "Création",
   "column.retention": "Conservation",
   "type.pdf": "PDF",
