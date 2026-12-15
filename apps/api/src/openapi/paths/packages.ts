@@ -1736,7 +1736,7 @@ export const packagesPaths = {
       summary: "Get agent detail",
       description:
         "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only." +
-        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and a full read's `availability` is `null` (a summary read omits `availability`).",
+        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and `availability` is `null` there, on a summary read too (which omits it where the agent is placed).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

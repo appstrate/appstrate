@@ -1600,7 +1600,7 @@ export const schemas = {
       availability: {
         oneOf: [{ $ref: "#/components/schemas/PackageAvailability" }, { type: "null" }],
         description:
-          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone; a summary read (`agents:run` without `agents:read`) omits it, as does the resource a write echoes.",
+          "The library's projection for the space this detail was read from (`PackageAvailability`): why the agent is placed here, whether the space runs it, and whether this caller may offer it to the organization; null when the package is not placed in the space the detail was read from. Emitted by `GET` alone; a summary read (`agents:run` without `agents:read`) carries only the `null`, omitting it where the agent is placed; the resource a write echoes omits it.",
       },
       read_space_ids: readablePackageSpaceIds,
       space_ids: {

@@ -31,6 +31,7 @@ import {
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
+  isPackageReadableInSpace,
   packageAccessSpaces,
   packageDetailSpaces,
   type PackageReach,
@@ -334,8 +335,8 @@ export async function buildAgentDetailDto(
 /**
  * `GET` agent detail, behind its content read: the DTO plus `availability`, the library's
  * projection for the request's space (`packageAvailabilityIn`), `null` where the package is not
- * placed. A summary read omits it: the library lists a package to the callers holding
- * `agents:read`, which a launcher does not.
+ * placed. A summary read carries only that `null`: the library lists a package to the callers
+ * holding `agents:read`, which a launcher does not.
  */
 export async function agentDetailHandler(c: Context<AppEnv>) {
   const itemId = getItemId(c);
@@ -344,7 +345,11 @@ export async function agentDetailHandler(c: Context<AppEnv>) {
   if (!detail) {
     throw notFound(`Agent '${itemId}' not found`);
   }
-  if (reach.readSpaceIds.length === 0) return sendPackageDetail(c, detail);
+  if (reach.readSpaceIds.length === 0) {
+    if (await isPackageReadableInSpace(c.get("spaceId"), itemId))
+      return sendPackageDetail(c, detail);
+    return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability: null } });
+  }
   const availability = await packageAvailabilityIn(c, itemId, c.get("spaceId"), "agents:read");
   return sendPackageDetail(c, { ...detail, body: { ...detail.body, availability } });
 }

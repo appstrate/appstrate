@@ -856,8 +856,8 @@ export interface AgentDetail {
    * answer there would only ever be `true`.
    */
   active: boolean;
-  /** `GET` only; a summary read and a write's echo omit it. */
-  availability?: PackageAvailability;
+  /** `GET` only, `null` where the agent is not placed in the space read from; a summary read omits it where placed, a write's echo always. */
+  availability?: PackageAvailability | null;
   /**
    * The spaces the caller reaches where the agent is active, as its row of the
    * org agent index names them: its home first when it is one of them, then in
@@ -968,8 +968,8 @@ export interface OrgPackageItemDetail extends Omit<OrgPackageItem, "used_by_agen
    */
   definition: "draft" | "published";
   read_space_ids: string[];
-  /** `GET` only; a write's echo omits it. */
-  availability?: PackageAvailability;
+  /** `GET` only, `null` where the package is not placed in the space read from; a write's echo omits it. */
+  availability?: PackageAvailability | null;
   /**
    * Present but nullable — the `draft_content` column is nullable, and a
    * published projection reads the archive entry this type is authored around.
