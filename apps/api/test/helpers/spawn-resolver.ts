@@ -2,7 +2,8 @@
 
 /**
  * `resolveIntegrationSpawns` for tests that do not exercise version pinning: each integration the
- * agent declares is frozen on its draft unless the test supplies its own `integrationVersions`.
+ * agent declares is frozen on its draft unless the test supplies its own `integrationVersions`, and
+ * the sandbox network is `open` unless it supplies its own `sandboxEgress`.
  * (The real resolver requires the run's frozen map, as every launch path provides one.)
  */
 
@@ -15,9 +16,10 @@ import type { ResolvedIntegrationVersionMap } from "../../src/services/integrati
 type SpawnInput = Parameters<typeof resolveSpawns>[0];
 
 export async function resolveIntegrationSpawns(
-  input: Omit<SpawnInput, "integrationVersions" | "orgId"> & {
+  input: Omit<SpawnInput, "integrationVersions" | "orgId" | "sandboxEgress"> & {
     integrationVersions?: ResolvedIntegrationVersionMap;
     orgId?: string;
+    sandboxEgress?: SpawnInput["sandboxEgress"];
   },
 ): ReturnType<typeof resolveSpawns> {
   const orgId =
@@ -35,5 +37,6 @@ export async function resolveIntegrationSpawns(
     ...input,
     orgId,
     integrationVersions: input.integrationVersions ?? draftFrozen,
+    sandboxEgress: input.sandboxEgress ?? "open",
   });
 }

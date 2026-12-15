@@ -111,7 +111,8 @@ export function buildPlatformSystemPrompt(
  *   - the workspace's disk cap: `WORKSPACE_TMPFS_SIZE_MB` when the backend applies it, or the
  *     share of guest RAM its writable root takes when the backend sizes it by percent;
  *   - the compute allocation the sandbox is started with (`sandboxResources`) and how the backend
- *     applies it, when the run is sized; nothing otherwise.
+ *     applies it, when the run is sized; nothing otherwise;
+ *   - the network ceiling the sandbox starts under (`plan.sandboxEgress`).
  *
  * A backend that declares none of it states none of it: a fact it does not apply is not told.
  */
@@ -133,6 +134,7 @@ function sandboxMachine(plan: AppstrateRunPlan) {
     ...(sized && capabilities
       ? { agentResources: { ...plan.resources.effective, semantics: capabilities.semantics } }
       : {}),
+    ...(plan.sandboxEgress ? { sandboxEgress: plan.sandboxEgress } : {}),
   };
 }
 

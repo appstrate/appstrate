@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -203,6 +204,11 @@ export function RunSnapshotInspector({
                   </Fact>
                 )}
                 {run.proxy_label && <Fact label={t("run.infoProxy")}>{run.proxy_label}</Fact>}
+                {run.sandbox_egress && (
+                  <Fact label={t("run.infoSandboxEgress")}>
+                    <SandboxEgressValue mode={run.sandbox_egress} />
+                  </Fact>
+                )}
                 <Fact label={t("run.infoRunId")}>
                   <span className="font-mono break-all">{run.id}</span>
                 </Fact>
@@ -531,6 +537,22 @@ function humanizeInputKey(key: string): string {
     .replace(/[_-]+/g, " ")
     .trim();
   return label ? label.charAt(0).toLocaleUpperCase() + label.slice(1) : key;
+}
+
+/** The network ceiling the run's sandbox started under; what `closed` withholds, on hover. */
+function SandboxEgressValue({ mode }: { mode: NonNullable<EnrichedRun["sandbox_egress"]> }) {
+  const { t } = useTranslation("agents");
+  if (mode === "open") return t("run.sandboxEgress.open");
+  const help = t("run.sandboxEgress.closedHelp");
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} className="cursor-default" />}>
+        {t("run.sandboxEgress.closed")}
+        <span className="sr-only">{help}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{help}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /**

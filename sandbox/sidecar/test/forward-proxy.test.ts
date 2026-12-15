@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, afterEach } from "bun:test";
 import { createServer } from "node:http";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { connect as netConnect, createServer as netCreateServer } from "node:net";
 import type { Server as NetServer } from "node:net";
-import { createForwardProxy, type ForwardProxyResult } from "../forward-proxy.ts";
-import { logger } from "../logger.ts";
+import {
+  createForwardProxy,
+  type ForwardProxyEvent,
+  type ForwardProxyResult,
+} from "../forward-proxy.ts";
 import { halfCloseClient, startLateReplyServer } from "./helpers/half-close.ts";
 
 // Track servers for cleanup
@@ -155,11 +158,11 @@ async function httpViaProxy(
   });
 }
 
-/** Send a CONNECT request through the forward proxy. Returns the raw status line. */
+/** Send a CONNECT request through the forward proxy. Returns the raw status line and head. */
 function connectViaProxy(
   proxyPort: number,
   target: string,
-): Promise<{ statusCode: number; statusLine: string }> {
+): Promise<{ statusCode: number; statusLine: string; head: string }> {
   return new Promise((resolve, reject) => {
     const socket = netConnect(proxyPort, "127.0.0.1", () => {
       socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
@@ -172,7 +175,7 @@ function connectViaProxy(
         const statusLine = data.split("\r\n")[0]!;
         const statusCode = parseInt(statusLine.split(" ")[1] ?? "0");
         socket.destroy();
-        resolve({ statusCode, statusLine });
+        resolve({ statusCode, statusLine, head: data.split("\r\n\r\n")[0]! });
       }
     });
     socket.on("error", reject);
@@ -222,6 +225,7 @@ describe("HTTP forwarding", () => {
     const res = await httpViaProxy(port, "http://127.0.0.1:9999/blocked");
     expect(res.status).toBe(403);
     expect(res.body).toContain("Blocked");
+    expect(res.headers["proxy-status"]).toBe("appstrate-sidecar; error=destination_ip_prohibited");
   });
 
   it("blocks 169.254.x.x with real isBlockedHost", async () => {
@@ -322,53 +326,57 @@ describe("peer gate", () => {
     let upstreamConnections = 0;
     echo.server.on("connection", () => upstreamConnections++);
     const peers: string[] = [];
+    const events: ForwardProxyEvent[] = [];
     const proxy = makeProxy({
       isPeerAllowed: async ({ address }) => {
         peers.push(address);
         return false;
       },
+      onEvent: (event) => events.push(event),
     });
     await proxy.ready;
-    return { echo, port: proxy.address().port, peers, upstream: () => upstreamConnections };
+    return {
+      echo,
+      port: proxy.address().port,
+      peers,
+      events,
+      upstream: () => upstreamConnections,
+    };
   }
 
   it("refuses a plain HTTP request from a runner peer before any upstream work", async () => {
-    const { echo, port, peers, upstream } = await refusingProxy();
-    const warn = spyOn(logger, "warn").mockImplementation(() => {});
-    try {
-      const res = await httpViaProxy(port, `http://127.0.0.1:${echo.port}/x?token=secret`);
-      expect(res.status).toBe(403);
-      expect(peers).toEqual(["127.0.0.1"]);
-      expect(upstream()).toBe(0);
-      // The query never reaches the log: it may carry a secret.
-      expect(warn).toHaveBeenCalledWith("forward proxy event", {
+    const { echo, port, peers, events, upstream } = await refusingProxy();
+    const res = await httpViaProxy(port, `http://127.0.0.1:${echo.port}/x?token=secret`);
+    expect(res.status).toBe(403);
+    expect(res.headers["proxy-status"]).toBe("appstrate-sidecar; error=http_request_denied");
+    expect(peers).toEqual(["127.0.0.1"]);
+    expect(upstream()).toBe(0);
+    // The query never reaches the log: it may carry a secret.
+    expect(events).toEqual([
+      {
         kind: "request-refused",
         target: `http://127.0.0.1:${echo.port}/x`,
         reason: "peer-not-allowed",
         peer: "127.0.0.1",
-      });
-    } finally {
-      warn.mockRestore();
-    }
+      },
+    ]);
   });
 
   it("refuses a CONNECT from a runner peer before any upstream work", async () => {
-    const { echo, port, peers, upstream } = await refusingProxy();
-    const warn = spyOn(logger, "warn").mockImplementation(() => {});
-    try {
-      const res = await connectViaProxy(port, `127.0.0.1:${echo.port}`);
-      expect(res.statusCode).toBe(403);
-      expect(peers).toEqual(["127.0.0.1"]);
-      expect(upstream()).toBe(0);
-      expect(warn).toHaveBeenCalledWith("forward proxy event", {
+    const { echo, port, peers, events, upstream } = await refusingProxy();
+    const res = await connectViaProxy(port, `127.0.0.1:${echo.port}`);
+    expect(res.statusCode).toBe(403);
+    expect(res.head).toContain("\r\nProxy-Status: appstrate-sidecar; error=http_request_denied");
+    expect(peers).toEqual(["127.0.0.1"]);
+    expect(upstream()).toBe(0);
+    expect(events).toEqual([
+      {
         kind: "tunnel-refused",
         target: `127.0.0.1:${echo.port}`,
         reason: "peer-not-allowed",
         peer: "127.0.0.1",
-      });
-    } finally {
-      warn.mockRestore();
-    }
+      },
+    ]);
   });
 });
 
@@ -447,6 +455,7 @@ describe("DNS rebind guard", () => {
 
     const res = await connectViaProxy(port, "rebind.example:443");
     expect(res.statusCode).toBe(403);
+    expect(res.head).toContain("Proxy-Status: appstrate-sidecar; error=destination_ip_prohibited");
   });
 
   it("CONNECT: refuses (fails closed) when DNS resolution fails", async () => {
@@ -461,6 +470,7 @@ describe("DNS rebind guard", () => {
 
     const res = await connectViaProxy(port, "nxdomain.example:443");
     expect(res.statusCode).toBe(403);
+    expect(res.head).toContain("Proxy-Status: appstrate-sidecar; error=dns_error");
   });
 
   it("CONNECT: tunnels to the PINNED resolved IP for an allowed DNS name", async () => {
@@ -486,6 +496,7 @@ describe("DNS rebind guard", () => {
 
     const res = await httpViaProxy(port, "http://rebind.example/latest/meta-data/");
     expect(res.status).toBe(403);
+    expect(res.headers["proxy-status"]).toBe("appstrate-sidecar; error=destination_ip_prohibited");
   });
 
   it("HTTP: forwards to the PINNED resolved IP, preserving the original Host header", async () => {
@@ -624,5 +635,56 @@ describe("lifecycle", () => {
     // Remove from cleanup list since we closed manually
     const idx = servers.indexOf(proxy);
     if (idx !== -1) servers.splice(idx, 1);
+  });
+});
+
+// --- What the sandbox reaches: each destination dialled, host:port only ---
+
+describe("destination inventory", () => {
+  it("reports each request and tunnel it dials, by host:port, never a path or a query", async () => {
+    const echo = await startEchoServer();
+    const events: ForwardProxyEvent[] = [];
+    const proxy = makeProxy({ onEvent: (event) => events.push(event) });
+    await proxy.ready;
+    const { port } = proxy.address();
+
+    const res = await httpViaProxy(port, `http://127.0.0.1:${echo.port}/p?token=secret`);
+    expect(res.status).toBe(200);
+    expect((await connectViaProxy(port, `127.0.0.1:${echo.port}`)).statusCode).toBe(200);
+    expect(events).toEqual([
+      { kind: "request-forwarded", target: `127.0.0.1:${echo.port}` },
+      { kind: "tunnel-opened", target: `127.0.0.1:${echo.port}` },
+    ]);
+  });
+
+  it("reports the port its scheme defaults to, chained or direct", async () => {
+    const upstream = await startFakeUpstream();
+    const events: ForwardProxyEvent[] = [];
+    const proxy = makeProxy({
+      proxyUrl: `http://127.0.0.1:${upstream.port}`,
+      onEvent: (event) => events.push(event),
+    });
+    await proxy.ready;
+    const { port } = proxy.address();
+
+    await httpViaProxy(port, "https://example.test/x");
+    await httpViaProxy(port, "http://example.test/y");
+    await connectViaProxy(port, "[2001:db8::1]:8443");
+    expect(events).toEqual([
+      { kind: "request-forwarded", target: "example.test:443" },
+      { kind: "request-forwarded", target: "example.test:80" },
+      { kind: "tunnel-opened", target: "[2001:db8::1]:8443" },
+    ]);
+  });
+
+  it("reports nothing it refused to dial", async () => {
+    const events: ForwardProxyEvent[] = [];
+    const proxy = makeProxy({ isBlockedHostFn: undefined, onEvent: (e) => events.push(e) });
+    await proxy.ready;
+    const { port } = proxy.address();
+
+    expect((await httpViaProxy(port, "http://10.0.0.1/")).status).toBe(403);
+    expect((await connectViaProxy(port, "10.0.0.1:443")).statusCode).toBe(403);
+    expect(events).toEqual([]);
   });
 });

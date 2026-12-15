@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
 import {
   handleInnerRequest,
   type MitmCredentialSource,
@@ -395,5 +396,53 @@ describe("MITM listener — no value reaches a response or an event", () => {
     expect(events).toEqual([
       { kind: "internal-error", url: "https://api.example/v1/x", error: "TypeError" },
     ]);
+  });
+});
+
+describe("MITM listener — a refusal it answers itself carries RFC 9209 Proxy-Status", () => {
+  const answer = (
+    fetchFn: typeof fetch,
+    egressPolicy = allowAll,
+    authorizedUris = ["https://api.example/**"],
+  ) =>
+    handleInnerRequest(
+      new Request("https://127.0.0.1/v1/things"),
+      "api.example",
+      source(authorizedUris),
+      fetchFn,
+      1024,
+      () => {},
+      egressPolicy,
+      null,
+    );
+  const throwing = (err: Error) =>
+    (async () => {
+      throw err;
+    }) as unknown as typeof fetch;
+  const okFetch = (async () => new Response("ok", { status: 403 })) as unknown as typeof fetch;
+
+  it("marks each policy refusal, and leaves an upstream's own 403 and failure unmarked", async () => {
+    const cases: Array<[Response, number, string | null]> = [
+      [await answer(okFetch, { allowsUrl: () => false }), 403, "http_request_denied"],
+      [await answer(okFetch, allowAll, ["https://**"]), 403, "http_request_denied"],
+      [
+        await answer(throwing(new SsrfBlockedError("api.example", "blocked-resolved"))),
+        403,
+        "destination_ip_prohibited",
+      ],
+      [
+        await answer(throwing(new SsrfBlockedError("api.example", "resolution-failed"))),
+        502,
+        "dns_error",
+      ],
+      [await answer(throwing(new Error("ECONNREFUSED"))), 502, null],
+      [await answer(okFetch), 403, null],
+    ];
+    for (const [res, status, error] of cases) {
+      expect(res.status).toBe(status);
+      expect(res.headers.get("proxy-status")).toBe(
+        error === null ? null : `appstrate-sidecar; error=${error}`,
+      );
+    }
   });
 });

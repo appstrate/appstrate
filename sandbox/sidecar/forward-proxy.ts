@@ -17,15 +17,26 @@ import {
   type PeerCheck,
 } from "./helpers.ts";
 import {
+  connectRefusal,
   forwardHttpRequest,
   parseConnectTarget,
+  proxyStatus,
   netConnectWithTimeout,
   relaySockets,
   tieSockets,
   withoutHopByHop,
+  type ProxyRefusal,
 } from "./connect-tunnel.ts";
 import { logger } from "./logger.ts";
 import { redactUrlForLog } from "./redact.ts";
+
+export interface ForwardProxyEvent {
+  kind: "request-forwarded" | "tunnel-opened" | "request-refused" | "tunnel-refused";
+  /** `host:port` dialled, or the refused target (never a query). */
+  target: string;
+  reason?: "peer-not-allowed";
+  peer?: string;
+}
 
 /**
  * One runner's forward proxy (a spec declaring `network: "proxy"`): its own listener, admitting
@@ -33,6 +44,8 @@ import { redactUrlForLog } from "./redact.ts";
  * through the run's upstream proxy when one is set.
  */
 interface ForwardProxyDeps {
+  /** Each destination dialled (directly or through the upstream proxy) and each refused peer. */
+  onEvent?: (event: ForwardProxyEvent) => void;
   /** The run's upstream egress proxy; absent = direct egress. */
   proxyUrl?: string;
   /** `0` picks an ephemeral port. */
@@ -47,6 +60,11 @@ interface ForwardProxyDeps {
   resolveHostFn?: HostResolver;
   /** Admits the owning runner only: no other runner borrows its egress. */
   isPeerAllowed: PeerCheck;
+}
+
+/** `host:port`, an IPv6 literal bracketed. */
+function hostPort(host: string, port: number): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 export interface ForwardProxyResult {
@@ -91,6 +109,7 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
   const MAX_CONNECT_HEADER_SIZE = 16_384; // 16 KB — CONNECT response headers should be tiny
 
   const upstream = parseUpstreamProxy(deps.proxyUrl);
+  const emit = deps.onEvent ?? (() => {});
 
   /** Always-on SSRF blocklist (private ranges, link-local, metadata, the platform, …). */
   function isAllowedTarget(hostname: string): boolean {
@@ -103,16 +122,30 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
    * the literal `isAllowedTarget` check but must NOT reach the boundary.
    * Returns the address to connect to — the PINNED resolved IP for DNS names
    * (so the actual connect can't re-resolve to a different answer), the
-   * literal itself for IPs, or `null` when the target must be refused (any
-   * blocked record, or resolution failure — fail closed).
+   * literal itself for IPs, or why the target is refused (any blocked record,
+   * or resolution failure — fail closed).
    */
-  async function pinDirectTarget(hostname: string): Promise<string | null> {
+  async function pinDirectTarget(
+    hostname: string,
+  ): Promise<{ address: string } | { refused: ProxyRefusal }> {
     const check = await resolveAndCheckHost(hostname.toLowerCase(), {
       resolve: resolveHostFn,
       isBlockedHostFn,
     });
-    return check.blocked ? null : check.pinnedAddress;
+    if (!check.blocked) return { address: check.pinnedAddress };
+    return {
+      refused: check.reason === "resolution-failed" ? "dns_error" : "destination_ip_prohibited",
+    };
   }
+
+  const refuseRequest = (res: ServerResponse, error: ProxyRefusal, body: string) => {
+    res.writeHead(403, { "Proxy-Status": proxyStatus(error) });
+    res.end(body);
+  };
+  const refuseTunnel = (clientSocket: Socket, error: ProxyRefusal) => {
+    clientSocket.write(connectRefusal(error));
+    clientSocket.destroy();
+  };
 
   // One bad request must never become an unhandled rejection: Bun would exit.
   const crashed = (destroy: () => void) => (err: unknown) => {
@@ -141,14 +174,15 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
     }
 
     // SSRF protection — block requests to internal/private networks.
-    const targetPort = parseInt(parsed.port) || 80;
+    const targetPort = parseInt(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
     if (!isAllowedTarget(parsed.hostname)) {
-      res.writeHead(403);
-      res.end("Blocked: internal network");
+      refuseRequest(res, "destination_ip_prohibited", "Blocked: internal network");
       return;
     }
 
     const cleaned = withoutHopByHop(req.headers);
+    const dialled = () =>
+      emit({ kind: "request-forwarded", target: hostPort(parsed.hostname, targetPort) });
 
     const forward = (options: RequestOptions) =>
       forwardHttpRequest(req, res, options, (err) =>
@@ -161,6 +195,7 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
     if (upstream) {
       // Chained: the upstream proxy resolves the target remotely — no local
       // DNS to pin. Connect to the proxy itself.
+      dialled();
       forward({
         hostname: upstream.host,
         port: upstream.port,
@@ -180,13 +215,13 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
     // keeps the original name; only the TCP target is pinned.
     void pinDirectTarget(parsed.hostname)
       .then((pinned) => {
-        if (pinned === null) {
-          res.writeHead(403);
-          res.end("Blocked: internal network");
+        if ("refused" in pinned) {
+          refuseRequest(res, pinned.refused, "Blocked: internal network");
           return;
         }
+        dialled();
         forward({
-          hostname: pinned,
+          hostname: pinned.address,
           port: targetPort,
           path: parsed.pathname + parsed.search,
           method: req.method,
@@ -210,13 +245,14 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
 
     // SSRF protection — block CONNECT tunnels to internal/private networks.
     if (!isAllowedTarget(host)) {
-      clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-      clientSocket.destroy();
+      refuseTunnel(clientSocket, "destination_ip_prohibited");
       return;
     }
+    const dialled = () => emit({ kind: "tunnel-opened", target: hostPort(host, port) });
 
     if (upstream) {
       // Chain through authenticated upstream proxy
+      dialled();
       const proxySocket = netConnectWithTimeout(upstream.port, upstream.host, () => {
         let connectReq = `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n`;
         if (upstream.auth) connectReq += `Proxy-Authorization: ${upstream.auth}\r\n`;
@@ -287,13 +323,13 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
       void pinDirectTarget(host)
         .then((pinned) => {
           if (clientSocket.destroyed) return; // client gave up during resolution
-          if (pinned === null) {
-            clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-            clientSocket.destroy();
+          if ("refused" in pinned) {
+            refuseTunnel(clientSocket, pinned.refused);
             return;
           }
+          dialled();
           let established = false;
-          const targetSocket = netConnectWithTimeout(port, pinned, () => {
+          const targetSocket = netConnectWithTimeout(port, pinned.address, () => {
             established = true;
             clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
             if (head.length) targetSocket.write(head);
@@ -315,24 +351,17 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
     }
   }
 
-  // Peer gate on BOTH paths, before any upstream work. A refusal is logged
-  // with the same `peer-not-allowed` reason the integration listeners emit, so
-  // a peer reaching for another runner's proxy shows up in the sidecar log.
+  // Peer gate on BOTH paths, before any upstream work, refused with the same
+  // `peer-not-allowed` reason the integration listeners emit.
   const refusePeer = (kind: "request-refused" | "tunnel-refused", target: string, socket: Socket) =>
-    logger.warn("forward proxy event", {
-      kind,
-      target,
-      reason: "peer-not-allowed",
-      peer: peerAddress(socket),
-    });
+    emit({ kind, target, reason: "peer-not-allowed", peer: peerAddress(socket) });
   const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
     peerAdmitted(req.socket, deps.isPeerAllowed)
       .then((ok) => {
         if (ok) return handleRequest(req, res);
         // The absolute target may carry a secret in its query: origin + path only.
         refusePeer("request-refused", redactUrlForLog(req.url ?? ""), req.socket);
-        res.writeHead(403);
-        res.end("Blocked: peer not allowed");
+        refuseRequest(res, "http_request_denied", "Blocked: peer not allowed");
       })
       .catch(crashed(() => res.destroy()));
   });
@@ -341,8 +370,7 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
       .then((ok) => {
         if (ok) return handleConnect(req, clientSocket, head);
         refusePeer("tunnel-refused", req.url ?? "", clientSocket);
-        clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
-        clientSocket.destroy();
+        refuseTunnel(clientSocket, "http_request_denied");
       })
       .catch(crashed(() => clientSocket.destroy()));
   });

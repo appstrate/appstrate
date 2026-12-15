@@ -43,6 +43,7 @@ import {
   type InferenceRoute,
   type RunSize,
 } from "@appstrate/db/schema";
+import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import {
   activeRunStatusValues,
   terminalRunStatusValues,
@@ -212,6 +213,7 @@ const enrichedRunColumns = {
   modelCredentialId: runs.modelCredentialId,
   modelConnectionLabel: runs.modelConnectionLabel,
   runSize: runs.runSize,
+  sandboxEgress: runs.sandboxEgress,
   connectionOverrides: runs.connectionOverrides,
   dependencyOverrides: runs.dependencyOverrides,
   resolvedConnections: runs.resolvedConnections,
@@ -424,6 +426,7 @@ function mapEnrichedRun(r: EnrichedRunRow, canReadAgentInput: boolean): Enriched
     schedule_name: r.scheduleName ?? null,
     model_connection_label: r.run.modelConnectionLabel ?? null,
     run_size: r.run.runSize ?? null,
+    sandbox_egress: r.run.sandboxEgress ?? null,
     connections_used: projectConnectionsUsed(snapshot),
     integrations_unbound: projectIntegrationsUnbound(r.run.integrationsUnbound, r.run.id),
     package_ephemeral: r.packageEphemeral ?? false,
@@ -701,6 +704,8 @@ interface CreateRunParams {
   modelConnectionLabel?: string | null;
   /** The size the run's plan was sized to at launch (`runs.run_size`); NULL = not recorded. */
   runSize?: RunSize | null;
+  /** The network ceiling the run's sandbox code starts under (`runs.sandbox_egress`). */
+  sandboxEgress?: SandboxEgress | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
 }
@@ -830,6 +835,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       modelCredentialId: params.modelCredentialId ?? null,
       modelConnectionLabel: params.modelConnectionLabel ?? null,
       runSize: params.runSize ?? null,
+      sandboxEgress: params.sandboxEgress ?? null,
       payerUserId: params.payerUserId ?? null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }

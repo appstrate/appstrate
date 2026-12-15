@@ -672,6 +672,12 @@ async function startLocalIntegration(params: {
     // It admits this runner and nobody else, and its port is never published.
     const forward = createForwardProxy({
       ...(params.upstreamProxyUrl ? { proxyUrl: params.upstreamProxyUrl } : {}),
+      // Destinations logged too: the inventory of what the sandbox reaches.
+      onEvent: (event) =>
+        (event.reason ? logger.warn : logger.info).call(logger, "forward proxy event", {
+          integrationId: spec.integrationId,
+          ...event,
+        }),
       listenPort: 0,
       listenHost: adapterCtx.listenerBindHost,
       ...(bundleFetchOpts.resolveHostFn ? { resolveHostFn: bundleFetchOpts.resolveHostFn } : {}),

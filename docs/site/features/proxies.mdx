@@ -14,7 +14,7 @@ Typical reasons:
 
 ## How it is applied
 
-When a proxy resolves for the run, the platform sends the run's `api_call` requests through it, and hands its URL to the run's sidecar when the run has a sandbox, which tunnels the HTTP and HTTPS requests of its local integrations through it with `CONNECT` (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). A remote MCP server is reached directly. Without a proxy every call connects directly. In both cases the SSRF protections (private ranges, DNS rebinding, redirects) still apply, and credentials are still injected by the platform or the sidecar and never exposed to the agent.
+When a proxy resolves for the run, the platform sends the run's `api_call` requests through it, and hands its URL to the run's sidecar when the run has a sandbox, which tunnels the HTTP and HTTPS requests of its local integrations through it with `CONNECT` (see [Sandbox and Sidecar](/features/sandbox-and-sidecar)). A remote MCP server is reached directly. Without a proxy every call connects directly. A proxy is only the route: under `SANDBOX_EGRESS=closed` the sandbox sends nothing through it ([network policy](/features/sandbox-and-sidecar#network-policy)). In both cases the SSRF protections (private ranges, DNS rebinding, redirects) still apply, and credentials are still injected by the platform or the sidecar and never exposed to the agent.
 
 ## Managing proxies
 

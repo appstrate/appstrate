@@ -33,6 +33,49 @@ describe("renderPlatformPrompt", () => {
     expect(out).toContain("run `pip install` before the first import");
   });
 
+  it("offers direct HTTP and `pip install` when the sandbox's network is open", () => {
+    for (const sandboxEgress of [undefined, "open"] as const) {
+      const out = renderPlatformPrompt({
+        template: "TEMPLATE",
+        context: ctx(),
+        runsInAgentImage: true,
+        ...(sandboxEgress ? { sandboxEgress } : {}),
+      });
+      expect(out).toContain("Outbound HTTP/HTTPS is available");
+      expect(out).toContain("run `pip install` before the first import");
+      expect(out).not.toContain("Network access**: none");
+    }
+  });
+
+  it("closes the network, package installs and network tools under closed egress", () => {
+    for (const sandbox of [undefined, { readTool: "read", skills: [] as const }]) {
+      const out = renderPlatformPrompt({
+        template: "TEMPLATE",
+        context: ctx(),
+        runsInAgentImage: true,
+        sandboxEgress: "closed",
+        workspaceTmpfsSizeMb: 512,
+        ...(sandbox ? { sandbox } : {}),
+      });
+      expect(out).toContain("**Network access**: none.");
+      expect(out).toContain("refused by the platform's policy, not by an outage");
+      expect(out).toContain("through your integration tools");
+      expect(out).toContain("`openpyxl`, `pandas`, `requests`, `pypdf`, `PyPDF2`, `yaml`, `bs4`");
+      expect(out).toContain("Nothing else is installed, and nothing else can be.");
+      expect(out).toContain("Keep bulky scratch work under `/tmp`");
+      for (const offer of [
+        "Outbound HTTP/HTTPS is available",
+        "`pip install` before the first import",
+        "`curl`",
+        "`git`",
+        "dependency installs",
+        "clones",
+      ]) {
+        expect(out).not.toContain(offer);
+      }
+    }
+  });
+
   it("advertises the baked shell tools in the pi runner image", () => {
     const out = renderPlatformPrompt({
       template: "TEMPLATE",
