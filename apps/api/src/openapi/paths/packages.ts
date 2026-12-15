@@ -83,10 +83,51 @@ const PACKAGE_DETAIL_DEFINITION_RESPONSES = {
   "403": {
     $ref: "#/components/responses/Forbidden",
     description:
-      "Insufficient permissions — including `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package.",
+      "The credential's scopes lack the package type's `read`, or `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package.",
   },
-  "404": { $ref: "#/components/responses/NotFound" },
+  "404": {
+    $ref: "#/components/responses/NotFound",
+    description:
+      "No package with this id that the caller reads in a space where it is placed (an unknown id answers the same), or a version spec that resolves to nothing.",
+  },
   "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
+} as const;
+
+/**
+ * The read rule of every door handing over a package's content (RBAC spec §6.8):
+ * one sentence for the detail, versions, files, download and fork-source doors.
+ */
+const PACKAGE_CONTENT_READ_RULE =
+  " **Read where the package is placed** (RBAC spec §6.8): the caller must hold the package type's `read` in a space where the package is placed (its home, a space it is shared with or reaches, any space for a system package), whichever space `X-Space-Id` names; the request's space never authorizes the read. A credential pinned to one space, or bound to a set of spaces, reads from the space it entered only.";
+
+/** The per-space part of a detail (skill / integration): what the request's space decides. */
+const PACKAGE_DETAIL_PROJECTION =
+  " `availability` describes the space `X-Space-Id` names, `null` when the package is not placed there.";
+
+/**
+ * The refusals of a content door whose path names no type (files, file content, download, fork): the
+ * declared guard asks for SOME package read, and a ceiling lacking the row's own type answers 404,
+ * since naming the type would confirm the package.
+ */
+const ROOT_CONTENT_READ_RESPONSES = {
+  "404": {
+    $ref: "#/components/responses/NotFound",
+    description:
+      "No package with this id that the caller reads in a space where it is placed, including when the credential's scopes lack this package's type `read`; an unknown id answers the same.",
+  },
+} as const;
+
+/** The refusals of a content door: 404 for an unreadable package, 403 for a credential's scopes only. */
+const PACKAGE_CONTENT_READ_RESPONSES = {
+  "403": {
+    $ref: "#/components/responses/Forbidden",
+    description: "The credential's scopes lack the package type's `read`.",
+  },
+  "404": {
+    $ref: "#/components/responses/NotFound",
+    description:
+      "No package with this id that the caller reads in a space where it is placed; an unknown id answers the same.",
+  },
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -716,7 +757,8 @@ export const packagesPaths = {
         "directories are not synthesized. Text files up to 1 MiB carry their full content in `inline` " +
         "while the response's cumulative inline budget lasts; `inline` is never a truncated prefix, so an " +
         "entry without it must be fetched from `GET /api/packages/{scope}/{name}/files/content`. " +
-        "Read-only. Rate-limited to 50 requests/minute.",
+        "Read-only. Rate-limited to 50 requests/minute." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -750,12 +792,12 @@ export const packagesPaths = {
             },
             "Cache-Control": {
               description:
-                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or the package being deactivated in the space. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read.",
+                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Always `private`: the response is tenant-scoped. Never a fresh window and never `immutable`: this index is RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn. `no-cache` still permits the `304` round-trip, which a version pin answers from a single database read.",
               schema: { type: "string" },
             },
             Vary: {
               description:
-                "Always `X-Org-Id, X-Space-Id` — access depends on both, so a cache must not reuse this body across organizations or spaces.",
+                "Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse this body across organizations. The request's space decides neither access nor the body; every reuse revalidates (`no-cache`), which re-runs the read.",
               schema: { type: "string" },
             },
             "X-Yanked": {
@@ -781,7 +823,7 @@ export const packagesPaths = {
               schema: { type: "string" },
             },
             Vary: {
-              description: "Always `X-Org-Id, X-Space-Id`, as on the `200`.",
+              description: "Always `X-Org-Id`, as on the `200`.",
               schema: { type: "string" },
             },
             "X-Yanked": {
@@ -795,9 +837,9 @@ export const packagesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — the package's `<type>:read` scope, or `draft_not_writable` when `?version=draft` is asked by a caller who cannot WRITE the package.",
+            "The credential's scopes hold no package type's `read`, or `draft_not_writable` when `?version=draft` is asked by a caller who cannot WRITE the package.",
         },
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": ROOT_CONTENT_READ_RESPONSES["404"],
         "422": { $ref: "#/components/responses/PackageArchiveUnreadable" },
         "429": { $ref: "#/components/responses/RateLimited" },
         "500": {
@@ -822,7 +864,8 @@ export const packagesPaths = {
         "download. Always served as `application/octet-stream` with `nosniff` and `attachment`: package " +
         "bytes are author-controlled and must never be rendered or executed in the platform origin. " +
         "`path` must match an entry returned by `GET /api/packages/{scope}/{name}/files` exactly; " +
-        "anything else is a `404`. Read-only. Rate-limited to 50 requests/minute.",
+        "anything else is a `404`. Read-only. Rate-limited to 50 requests/minute." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -863,12 +906,12 @@ export const packagesPaths = {
             },
             "Cache-Control": {
               description:
-                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or the package being deactivated in the space.",
+                "Always `private, no-cache`, for every selector — draft, exact version pin, dist-tag, semver range, yanked. Never a fresh window and never `immutable`: these bytes are RBAC-gated, and a copy the browser may serve without contacting the server would outlive a revoked `<type>:read`, an org removal, or a placement withdrawn.",
               schema: { type: "string" },
             },
             Vary: {
               description:
-                "Always `X-Org-Id, X-Space-Id` — access depends on both, so a cache must not reuse these bytes across organizations or spaces.",
+                "Always `X-Org-Id`: the organization decides which package the id names, so a cache must not reuse these bytes across organizations. The request's space decides neither access nor the bytes; every reuse revalidates (`no-cache`), which re-runs the read.",
               schema: { type: "string" },
             },
             "X-Yanked": {
@@ -911,7 +954,7 @@ export const packagesPaths = {
               schema: { type: "string" },
             },
             Vary: {
-              description: "Always `X-Org-Id, X-Space-Id`, as on the `200`.",
+              description: "Always `X-Org-Id`, as on the `200`.",
               schema: { type: "string" },
             },
             "X-Yanked": {
@@ -925,9 +968,9 @@ export const packagesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — the package's `<type>:read` scope, or `draft_not_writable` when `?version=draft` is asked by a caller who cannot WRITE the package.",
+            "The credential's scopes hold no package type's `read`, or `draft_not_writable` when `?version=draft` is asked by a caller who cannot WRITE the package.",
         },
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": ROOT_CONTENT_READ_RESPONSES["404"],
         "422": { $ref: "#/components/responses/PackageArchiveUnreadable" },
         "429": { $ref: "#/components/responses/RateLimited" },
         "500": {
@@ -948,7 +991,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Download a package ZIP — a published version, or the draft",
       description:
-        "Download a specific version of a package as a ZIP file. Supports exact version, dist-tag, or semver range resolution. The literal `draft` downloads the author's working copy instead — the same tree `GET /api/packages/{scope}/{name}/files?version=draft` lists (the stored draft archive overlaid with the authoritative `manifest.json` and primary content from the database), zipped. Naming the draft is an author's act: it is reserved to callers who may WRITE the package (`403 draft_not_writable` otherwise, a system package included), on top of the visibility and `<type>:read` checks every download applies. `restrict_package_copy` does not apply to the draft: an author fetching their own working copy is editing it, as the file routes already let them, not copying it out. A draft archive has no integrity hash, so it carries no `X-Integrity`; it carries a strong `ETag` instead and answers `If-None-Match` with `304`. Rate-limited to 50 requests/minute.",
+        "Download a specific version of a package as a ZIP file. Supports exact version, dist-tag, or semver range resolution. The literal `draft` downloads the author's working copy instead — the same tree `GET /api/packages/{scope}/{name}/files?version=draft` lists (the stored draft archive overlaid with the authoritative `manifest.json` and primary content from the database), zipped. Naming the draft is an author's act: it is reserved to callers who may WRITE the package (`403 draft_not_writable` otherwise, a system package included), on top of the read every download applies. `restrict_package_copy` does not apply to the draft: an author fetching their own working copy is editing it, as the file routes already let them, not copying it out. A draft archive has no integrity hash, so it carries no `X-Integrity`; it carries a strong `ETag` instead and answers `If-None-Match` with `304`. Rate-limited to 50 requests/minute." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1004,7 +1048,7 @@ export const packagesPaths = {
               schema: { type: "string" },
             },
             Vary: {
-              description: "Draft only. Always `X-Org-Id, X-Space-Id`.",
+              description: "Draft only. Always `X-Org-Id`.",
               schema: { type: "string" },
             },
           },
@@ -1027,7 +1071,7 @@ export const packagesPaths = {
               schema: { type: "string" },
             },
             Vary: {
-              description: "Always `X-Org-Id, X-Space-Id`, as on the `200`.",
+              description: "Always `X-Org-Id`, as on the `200`.",
               schema: { type: "string" },
             },
           },
@@ -1036,9 +1080,9 @@ export const packagesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — the package type's `read`; `draft_not_writable` when `draft` is asked by a caller who cannot WRITE the package; or `package_copy_restricted` under `restrict_package_copy`, which narrows this route to callers holding the package type's `share` in its HOME space. That is what the setting means — the ZIP is a COPY leaving the platform, so reading the package and taking it away are two different permissions here, exactly as on `fork` and on the agent `bundle` route. Skills and system packages are exempt from that setting, and so is the draft, an author's own working copy.",
+            "The credential's scopes hold no package type's `read`; `draft_not_writable` when `draft` is asked by a caller who cannot WRITE the package; or `package_copy_restricted` under `restrict_package_copy`, which narrows this route to callers holding the package type's `share` in its HOME space. That is what the setting means — the ZIP is a COPY leaving the platform, so reading the package and taking it away are two different permissions here, exactly as on `fork` and on the agent `bundle` route. Skills and system packages are exempt from that setting, and so is the draft, an author's own working copy.",
         },
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": ROOT_CONTENT_READ_RESPONSES["404"],
         // The draft is read through the file explorer's reader, which unzips
         // the stored draft archive under the package decompression ceiling.
         "422": { $ref: "#/components/responses/PackageArchiveUnreadable" },
@@ -1232,7 +1276,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get version info for a skill (latest published + draft)",
       description:
-        "Returns the latest published version and the current draft version from the manifest.",
+        "Returns the latest published version and the current draft version from the manifest." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1257,8 +1302,7 @@ export const packagesPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
   },
@@ -1267,7 +1311,7 @@ export const packagesPaths = {
       operationId: "listSkillVersions",
       tags: ["Packages"],
       summary: "List skill versions",
-      description: "List all published versions for a skill.",
+      description: "List all published versions for a skill." + PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1285,8 +1329,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
     post: {
@@ -1402,7 +1445,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get skill version detail",
       description:
-        "Resolve a version query and return versioned skill data including content extracted from ZIP.",
+        "Resolve a version query and return versioned skill data including content extracted from ZIP." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1427,8 +1471,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
       },
     },
@@ -1462,7 +1505,10 @@ export const packagesPaths = {
       operationId: "getSkill",
       tags: ["Packages"],
       summary: "Get skill detail",
-      description: "Get a skill's full details including content.",
+      description:
+        "Get a skill's full details including content." +
+        PACKAGE_CONTENT_READ_RULE +
+        PACKAGE_DETAIL_PROJECTION,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1689,7 +1735,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get agent detail",
       description:
-        "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`).",
+        "Returns agent detail including `input`, `output`, and the `dependencies` group (skills, integrations). Two tiers of read, each held in a space where the agent is placed: `agents:read` returns the whole resource, while `agents:run` alone returns a summary — `input` (schema, stored values, locked fields), `output`, `effective_timeout_seconds`, `home_space_id`, `home_writable`, `running_runs`, `last_run` and `dependencies.integrations` — omitting `manifest`, `prompt`, `updatedAt`, the `ETag`, `version_count`, `has_unarchived_changes`, `forked_from` and the skills the agent is built from (`dependencies.skills`). Both tiers answer whichever space `X-Space-Id` names: the request's space never authorizes the read (RBAC spec §6.8), and a credential pinned to one space, or bound to a set of spaces, reads from the space it entered only." +
+        " `active`, `last_run`, `running_runs`, the stored input values and `availability` describe the space `X-Space-Id` names; `active` is `false` when the agent is not placed there, and a full read's `availability` is `null` (a summary read omits `availability`).",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1718,9 +1765,13 @@ export const packagesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — including `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package.",
+            "The credential's scopes hold neither `agents:read` nor `agents:run`, or `draft_not_writable` when `version=draft` is named by a caller who cannot WRITE the package.",
         },
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": {
+          $ref: "#/components/responses/NotFound",
+          description:
+            "No agent with this id that the caller holds `agents:read` or `agents:run` for in a space where it is placed (an unknown id answers the same), or a version spec that resolves to nothing.",
+        },
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
       },
     },
@@ -1816,7 +1867,9 @@ export const packagesPaths = {
       operationId: "getAgentVersionInfo",
       tags: ["Packages"],
       summary: "Get agent version info (latest published + draft)",
-      description: "Returns the latest published version and current draft version for an agent.",
+      description:
+        "Returns the latest published version and current draft version for an agent." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1840,8 +1893,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
   },
@@ -1850,7 +1902,7 @@ export const packagesPaths = {
       operationId: "listAgentVersions",
       tags: ["Packages"],
       summary: "List agent versions",
-      description: "Returns all published versions for an agent.",
+      description: "Returns all published versions for an agent." + PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1868,8 +1920,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
     post: {
@@ -1975,7 +2026,9 @@ export const packagesPaths = {
       operationId: "getAgentVersionDetail",
       tags: ["Packages"],
       summary: "Get agent version detail",
-      description: "Returns the detail of a specific agent version including manifest and content.",
+      description:
+        "Returns the detail of a specific agent version including manifest and content." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1994,8 +2047,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
       },
     },
@@ -2039,7 +2091,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Locate a package: its type, its home and the spaces you read it from",
       description:
-        "Resolve a package by id alone, across EVERY space the caller reaches — not only the one in `X-Space-Id`, which is what every other package read answers from. A package homed in the caller's personal space and placed nowhere else is invisible from each team space's detail route; this is where a client that holds only the id (a CLI pointed at a working folder, for instance) learns the package's `type`, whether it may author it (`home_writable`, `home_deletable`, `home_shareable`), and which space to send its next request from (`read_space_ids`). `home_space_id` follows the same projection as on every package shape: `null` when the home is not a space the caller reaches, even when a placement elsewhere makes the package readable. Answers 404 exactly when the package is not reachable: no space where the caller holds the type's sight permission (agents:read or agents:run for an agent) and the placement (home or row) grants it — a system package is readable wherever that read is held. Read-only.",
+        "Resolve a package by id alone, across EVERY space the caller reaches. This is where a client that holds only the id (a CLI pointed at a working folder, for instance) learns the package's `type`, whether it may author it (`home_writable`, `home_deletable`, `home_shareable`), and the spaces where it is placed and seen (`read_space_ids`): a content door (detail, versions, files, download) answers from any request space, while a door acting on a placement (an agent's model, its runs, activation) and a credential pinned to one space need one of them. `home_space_id` follows the same projection as on every package shape: `null` when the home is not a space the caller reaches, even when a placement elsewhere makes the package readable. Answers 404 exactly when the package is not reachable: no space where the caller holds the type's sight permission (agents:read or agents:run for an agent) and the placement (home or row) grants it — a system package is readable wherever that read is held. Read-only.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2343,7 +2395,7 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Fork a package to your organization",
       description:
-        "Create a copy of a package the org does not already own (e.g. a read-only system package) under the current organization's scope. Org-owned packages are editable in place regardless of their scope name, so forking is only needed for packages the org does not own. Reading a source in another organization requires a session caller with live membership and package read access in that source organization; space-pinned credentials cannot cross organizations. Published versions alone do not grant visibility. The caller also needs the source package type's write permission in the destination space. The fork is based on the latest published version of the source package — the version manifest, content, and ZIP are copied. A local published version is automatically created. Returns 400 if the source has no published version.",
+        "Create a copy of a package the org does not already own (e.g. a read-only system package) under the current organization's scope. Org-owned packages are editable in place regardless of their scope name, so forking is only needed for packages the org does not own. The source is read under the content rule (RBAC spec §6.8): the source package type's `read` in a space where it is placed, whichever space `X-Space-Id` names, which only chooses the destination. Reading a source in another organization requires a session caller with live membership and package read access in that source organization; space-pinned credentials cannot cross organizations. Published versions alone do not grant visibility. The caller also needs the source package type's write permission in the destination space. The fork is based on the latest published version of the source package — the version manifest, content, and ZIP are copied. A local published version is automatically created. Returns 400 if the source has no published version.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2404,9 +2456,9 @@ export const packagesPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — the source package type's read in its organization and its write in the destination space, or `package_copy_restricted` when the SOURCE organization sets `restrict_package_copy`, which narrows forking to callers holding the source package type's `share` in its HOME space. That is what the setting means — a fork is a COPY leaving the space that owns it, exactly as on `download` and on the agent `bundle` route. The setting read is the SOURCE organization's, since it is the source's content being protected. Skills and system packages are exempt.",
+            "The credential's scopes hold no package type's `read`, the caller lacks the source type's `write` in the destination space, or `package_copy_restricted` when the SOURCE organization sets `restrict_package_copy`, which narrows forking to callers holding the source package type's `share` in its HOME space. That is what the setting means — a fork is a COPY leaving the space that owns it, exactly as on `download` and on the agent `bundle` route. The setting read is the SOURCE organization's, since it is the source's content being protected. Skills and system packages are exempt.",
         },
-        "404": { $ref: "#/components/responses/NotFound" },
+        "404": ROOT_CONTENT_READ_RESPONSES["404"],
         "409": {
           description:
             "A package with the fork's name already exists in the organization (`code: name_collision`).",
@@ -2532,7 +2584,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get version info for an integration package (latest published + draft)",
       description:
-        "Returns the latest published version and the current draft version from the manifest.",
+        "Returns the latest published version and the current draft version from the manifest." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2557,8 +2610,7 @@ export const packagesPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
   },
@@ -2567,7 +2619,8 @@ export const packagesPaths = {
       operationId: "listIntegrationPackageVersions",
       tags: ["Packages"],
       summary: "List integration package versions",
-      description: "List all published versions for an integration package.",
+      description:
+        "List all published versions for an integration package." + PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2585,8 +2638,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
       },
     },
     post: {
@@ -2693,7 +2745,8 @@ export const packagesPaths = {
       tags: ["Packages"],
       summary: "Get integration package version detail",
       description:
-        "Resolve a version query and return versioned integration package data including content extracted from ZIP.",
+        "Resolve a version query and return versioned integration package data including content extracted from ZIP." +
+        PACKAGE_CONTENT_READ_RULE,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2718,8 +2771,7 @@ export const packagesPaths = {
           },
         },
         "401": { $ref: "#/components/responses/Unauthorized" },
-        "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
+        ...PACKAGE_CONTENT_READ_RESPONSES,
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
       },
     },
@@ -2753,7 +2805,10 @@ export const packagesPaths = {
       operationId: "getIntegrationPackage",
       tags: ["Packages"],
       summary: "Get integration package detail",
-      description: "Get an integration package's full details including content.",
+      description:
+        "Get an integration package's full details including content. The space's view of the integration (its connections and auth status) is `GET /api/integrations/{packageId}`, a door of the placement in the request's space." +
+        PACKAGE_CONTENT_READ_RULE +
+        PACKAGE_DETAIL_PROJECTION,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

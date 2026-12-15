@@ -106,7 +106,7 @@ const ORG_PACKAGE_SETTINGS = {
 } as const;
 
 const notConfigurable =
-  "404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.";
+  "404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is placed (the content read, RBAC spec §6.8): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.";
 
 export const orgPackagesPaths = {
   "/api/org-packages/{scope}/{name}/settings": {
