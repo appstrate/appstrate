@@ -2892,6 +2892,7 @@
                   "schedule_name": null,
                   "model_connection_label": null,
                   "run_size": null,
+                  "sandbox_egress": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -3394,6 +3395,7 @@
                   "schedule_name": null,
                   "model_connection_label": null,
                   "run_size": null,
+                  "sandbox_egress": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": true,
@@ -4301,6 +4303,7 @@
                   "schedule_name": "Weekday morning sort",
                   "model_connection_label": null,
                   "run_size": null,
+                  "sandbox_egress": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -4467,6 +4470,7 @@
                   "schedule_name": "Weekday morning sort",
                   "model_connection_label": null,
                   "run_size": null,
+                  "sandbox_egress": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -4715,6 +4719,7 @@
                   "schedule_name": null,
                   "model_connection_label": null,
                   "run_size": null,
+                  "sandbox_egress": null,
                   "connections_used": null,
                   "integrations_unbound": null,
                   "package_ephemeral": false,
@@ -5024,7 +5029,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above).",
+            "description": "`idempotency_in_progress`, `org_deleting` or `missing_integration_connection` as on the other launch routes (with `active_in_spaces` on an `integration_not_active` item) — a `must_choose_connection` item is cleared by naming one of its `candidate_connections` in `connection_overrides`; a `remote_binds_one_connection` item names an integration the cascade binds several connections to (see above). `sandbox_egress_unenforceable` when the instance restricts the network of the code an agent runs to its integrations (`SANDBOX_EGRESS=integrations`): a remote run executes on the caller's machine, whose network the platform cannot restrict, so it is refused before anything is created.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -44776,6 +44781,7 @@
           "schedule_name",
           "model_connection_label",
           "run_size",
+          "sandbox_egress",
           "connections_used",
           "integrations_unbound",
           "package_ephemeral",
@@ -45017,6 +45023,11 @@
             "type": ["string", "null"],
             "enum": ["s", "m", "l", "xl", null],
             "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded."
+          },
+          "sandbox_egress": {
+            "type": ["string", "null"],
+            "enum": ["open", "integrations", null],
+            "description": "The network ceiling the run's sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, the code the agent runs in its sandbox reaches the Internet; `integrations`, it reaches none and only the agent's integrations reach the outside. `null` for a run without a sandbox (no local integration) and for a run launched before the mode was recorded."
           },
           "runner_name": {
             "type": ["string", "null"],

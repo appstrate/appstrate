@@ -348,6 +348,7 @@ describe("Runs API", () => {
         model_source?: string | null;
         model_connection_label?: string | null;
         run_size?: string | null;
+        sandbox_egress?: string | null;
       };
       // The trigger response is the bare Run DTO (same shape as GET /runs/:id).
       // The legacy `runId` alias was removed with the strict rule (#657).
@@ -361,6 +362,8 @@ describe("Runs API", () => {
       expect(body.model_connection_label).toBe("Echo Default GPT credential");
       // The size the plan was sized to (nothing stored at either level: the default size).
       expect(body.run_size).toBe("m");
+      // An agent with no local integration runs without a sandbox: no network ceiling recorded.
+      expect(body.sandbox_egress).toBeNull();
 
       // The echo must match the persisted run-row snapshot — same source of truth.
       const [row] = await db.select().from(runs).where(eq(runs.id, body.id!));
@@ -369,6 +372,7 @@ describe("Runs API", () => {
       // The label is stamped with the pinned connection, not read live.
       expect(row!.modelConnectionLabel).toBe("Echo Default GPT credential");
       expect(row!.runSize).toBe("m");
+      expect(row!.sandboxEgress).toBeNull();
       expect(row!.modelCredentialId).not.toBeNull();
 
       // A rename afterwards does not rewrite the connection the run was served by.

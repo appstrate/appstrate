@@ -8,6 +8,7 @@ import {
   packageTypeValues,
   RUN_SIZES,
   runOriginValues,
+  SANDBOX_EGRESS_MODES,
   scheduleDisabledReasonValues,
 } from "@appstrate/db/schema";
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
@@ -1818,6 +1819,7 @@ export const schemas = {
       "schedule_name",
       "model_connection_label",
       "run_size",
+      "sandbox_egress",
       "connections_used",
       "integrations_unbound",
       "package_ephemeral",
@@ -2007,6 +2009,12 @@ export const schemas = {
         ...NULLABLE_RUN_SIZE,
         description:
           "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.",
+      },
+      sandbox_egress: {
+        type: ["string", "null"],
+        enum: [...SANDBOX_EGRESS_MODES, null],
+        description:
+          "The network ceiling the run's sandbox started under (the instance's `SANDBOX_EGRESS` at launch): `open`, the code the agent runs in its sandbox reaches the Internet; `integrations`, it reaches none and only the agent's integrations reach the outside. `null` for a run without a sandbox (no local integration) and for a run launched before the mode was recorded.",
       },
       runner_name: {
         type: ["string", "null"],

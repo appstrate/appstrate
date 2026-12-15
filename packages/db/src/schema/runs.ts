@@ -31,6 +31,7 @@ import {
   inferenceRouteEnum,
   scheduleDisabledReasonEnum,
   RUN_SIZES,
+  SANDBOX_EGRESS_MODES,
 } from "./enums.ts";
 import { user } from "./auth.ts";
 import { spaces, endUsers } from "./spaces.ts";
@@ -337,6 +338,11 @@ export const runs = pgTable(
      */
     runSize: text("run_size", { enum: RUN_SIZES }),
     /**
+     * The network ceiling the run's sandbox started under (`SANDBOX_EGRESS` at launch). NULL = the
+     * run had no sandbox, or was created before the column existed.
+     */
+    sandboxEgress: text("sandbox_egress", { enum: SANDBOX_EGRESS_MODES }),
+    /**
      * The member whose own credential pays this run's inference: set iff
      * `model_source = 'user'`, stamped at launch, the one fact every later
      * door compares against. No FK: it outlives the member and the credential.
@@ -464,6 +470,10 @@ export const runs = pgTable(
     check(
       "runs_run_size_valid",
       sql`run_size IS NULL OR run_size IN (${sql.raw(RUN_SIZES.map((v) => `'${v}'`).join(", "))})`,
+    ),
+    check(
+      "runs_sandbox_egress_valid",
+      sql`sandbox_egress IS NULL OR sandbox_egress IN (${sql.raw(SANDBOX_EGRESS_MODES.map((v) => `'${v}'`).join(", "))})`,
     ),
     // A remote runner brings its own model and credentials.
     check(

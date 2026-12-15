@@ -62,6 +62,10 @@ export type PackageType = (typeof packageTypeValues)[number];
 export const RUN_SIZES = ["s", "m", "l", "xl"] as const;
 export type RunSize = (typeof RUN_SIZES)[number];
 
+/** The network ceilings a run's sandbox starts under (`SANDBOX_EGRESS`), held by `runs_sandbox_egress_valid`. */
+export const SANDBOX_EGRESS_MODES = ["open", "integrations"] as const;
+export type SandboxEgressMode = (typeof SANDBOX_EGRESS_MODES)[number];
+
 export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 
