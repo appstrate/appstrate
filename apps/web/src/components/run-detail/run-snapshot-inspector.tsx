@@ -203,6 +203,11 @@ export function RunSnapshotInspector({
                   </Fact>
                 )}
                 {run.proxy_label && <Fact label={t("run.infoProxy")}>{run.proxy_label}</Fact>}
+                {run.sandbox_egress && (
+                  <Fact label={t("run.infoSandboxEgress")}>
+                    <SandboxEgressValue mode={run.sandbox_egress} />
+                  </Fact>
+                )}
                 <Fact label={t("run.infoRunId")}>
                   <span className="font-mono break-all">{run.id}</span>
                 </Fact>
@@ -531,6 +536,20 @@ function humanizeInputKey(key: string): string {
     .replace(/[_-]+/g, " ")
     .trim();
   return label ? label.charAt(0).toLocaleUpperCase() + label.slice(1) : key;
+}
+
+/** The network ceiling the run's sandbox started under; the closed one says what it withholds. */
+function SandboxEgressValue({ mode }: { mode: NonNullable<EnrichedRun["sandbox_egress"]> }) {
+  const { t } = useTranslation("agents");
+  if (mode === "open") return t("run.sandboxEgress.open");
+  return (
+    <span className="flex flex-col">
+      <span>{t("run.sandboxEgress.integrations")}</span>
+      <span className="text-muted-foreground text-xs">
+        {t("run.sandboxEgress.integrationsHelp")}
+      </span>
+    </span>
+  );
 }
 
 /**
