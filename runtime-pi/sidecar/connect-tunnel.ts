@@ -7,7 +7,7 @@
  * per-connection plain egress listener ({@link createIntegrationEgressListener})
  * terminate `CONNECT host:port` and relay absolute-form `http://`
  * requests. This module is the ONE implementation of the mechanical parts they
- * share; the SSRF policy and any upstream-proxy chaining stay in each caller.
+ * share; the SSRF policy and the choice of an upstream proxy stay in each caller.
  */
 
 import { request as httpRequest } from "node:http";

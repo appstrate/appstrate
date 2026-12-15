@@ -114,9 +114,8 @@ export function resolveModelMetadata(
 // --- Default pointer (org-level) ---
 
 /**
- * The org's default model pointer (`organizations.default_model_id`): a flat id naming a system
- * model or an `org_models.id` (UUID), or `null` when no explicit default is set (the resolver then
- * falls to the system-flagged model). Single read path for the pointer so list/resolve agree.
+ * The org's default model pointer (`organizations.default_model_id`): a system model id, an
+ * `org_models.id`, or `null` (the resolver then falls to the system-flagged model).
  */
 export const defaultModel = {
   async getDefaultId(orgId: string, executor: DbOrTx = db): Promise<string | null> {
@@ -189,7 +188,6 @@ export const defaultModel = {
         .update(organizations)
         .set({ defaultModelId: null, updatedAt: new Date() })
         .where(and(eq(organizations.id, orgId), inArray(organizations.defaultModelId, ids)));
-      // Free text: no FK clears the agent settings, at either level.
       await tx
         .update(orgPackageSettings)
         .set({ modelId: null, updatedAt: new Date() })
@@ -988,9 +986,8 @@ export async function seedOrgModelsForConfig(
 export async function setDefaultModel(orgId: string, modelDbId: string | null): Promise<void> {
   // The pointer feeds every run, chat and schedule: an enabled custom model of an
   // `organization` configuration must be served by a live organization connection. The check
-  // lives in this service — NOT in `defaultModel.setDefault`, which knows no configuration.
-  // System ids, unknown rows and non-UUIDs carry no configuration, so the pointer helper
-  // below still owns the 404.
+  // lives in this service, not in `defaultModel.setDefault`, which knows no configuration:
+  // system ids, unknown rows and non-UUIDs carry none, so the pointer helper owns their 404.
   const row =
     modelDbId === null || isSystemModel(modelDbId)
       ? null

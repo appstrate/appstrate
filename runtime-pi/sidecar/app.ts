@@ -97,6 +97,8 @@ export const SIDECAR_IDLE_TIMEOUT_SECONDS = 255;
 export interface AppDeps {
   config: SidecarConfig;
   cookieJar: CookieJar;
+  /** The instance's `PROXY_URL`; absent or null: no upstream proxy. */
+  upstreamProxy?: UpstreamProxy | null;
   /** Tests only. Absent: api_call uses its pinned transport, `/llm/*` global fetch. */
   fetchFn?: typeof fetch;
   isReady?: () => boolean; // default: () => true — controls /health
@@ -571,10 +573,7 @@ const RUN_BLOB_STORE_MAX_BYTES = 128 * 1024 * 1024;
  * construction (no I/O beyond reading env vars + one info log). Called
  * once in `server.ts`.
  */
-export function buildSidecarRuntimeDeps(
-  deps: AppDeps,
-  upstreamProxy: UpstreamProxy | null,
-): SidecarRuntimeDeps {
+export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
   const blobStore = new BlobStore(deps.runId ?? "unknown", {
     maxTotalBytes: RUN_BLOB_STORE_MAX_BYTES,
   });
@@ -609,7 +608,7 @@ export function buildSidecarRuntimeDeps(
   const proxyDeps: ApiCallBaseDeps = {
     config: deps.config,
     cookieJar: deps.cookieJar,
-    upstreamProxy,
+    upstreamProxy: deps.upstreamProxy ?? null,
     ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
     reportedAuthFailures: new Set<string>(),
   };

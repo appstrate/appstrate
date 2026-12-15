@@ -44,6 +44,7 @@ import { initSystemModelProviderKeys } from "../services/model-registry.ts";
 import { initSystemIntegrations } from "../services/integration-client-registry.ts";
 import { registerModelProviders } from "../services/model-providers/registry.ts";
 import { initRunLimits } from "../services/run-limits.ts";
+import { parseUpstreamProxyUrl, upstreamProxyAddress } from "@appstrate/afps-shared/upstream-proxy";
 import { initProxyLimits } from "../services/proxy-limits.ts";
 import { initSystemPackages, syncSystemPackagesToDb } from "../services/system-packages.ts";
 import { listOrphanRunIds } from "../services/state/runs.ts";
@@ -251,6 +252,12 @@ export async function bootCritical(): Promise<void> {
   // Parse + validate proxy limits (LLM_PROXY_LIMITS, CREDENTIAL_PROXY_LIMITS).
   // Same fail-fast contract as initRunLimits — strict Zod, unknown keys reject.
   await bootStep("critical", "init-proxy-limits", () => initProxyLimits());
+
+  // The env schema already refused an invalid PROXY_URL; only the address is logged.
+  const egress = parseUpstreamProxyUrl(env.PROXY_URL);
+  logger.info("Run egress route", {
+    route: egress.ok && egress.proxy ? upstreamProxyAddress(egress.proxy) : "direct",
+  });
 
   // Load system provider keys + models from SYSTEM_PROVIDER_KEYS env var
   await bootStep("critical", "init-system-model-provider-keys", () =>

@@ -19,7 +19,6 @@ export interface UpstreamProxy {
 
 type UpstreamProxyParse = { ok: true; proxy: UpstreamProxy | null } | { ok: false; reason: string };
 
-/** Absent, empty or whitespace-only → no proxy (`proxy: null`). */
 export function parseUpstreamProxyUrl(raw: string | undefined): UpstreamProxyParse {
   const value = raw?.trim() ?? "";
   if (value === "") return { ok: true, proxy: null };
@@ -60,6 +59,11 @@ export function parseUpstreamProxyUrl(raw: string | undefined): UpstreamProxyPar
       authorization,
     },
   };
+}
+
+/** `host:port` with IPv6 bracketed. */
+export function upstreamProxyAddress(proxy: UpstreamProxy): string {
+  return `${proxy.host.includes(":") ? `[${proxy.host}]` : proxy.host}:${proxy.port}`;
 }
 
 function refuse(reason: string): UpstreamProxyParse {

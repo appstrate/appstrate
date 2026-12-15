@@ -17,10 +17,10 @@ afterEach(() => {
 
 /** The deps exactly as `server.ts` builds them: no `fetchFn`. */
 const productionDeps = () =>
-  buildSidecarRuntimeDeps(
-    { config: { platformApiUrl: "http://platform:3000", runToken: "tok" }, cookieJar: new Map() },
-    null,
-  );
+  buildSidecarRuntimeDeps({
+    config: { platformApiUrl: "http://platform:3000", runToken: "tok" },
+    cookieJar: new Map(),
+  });
 
 describe("sidecar runtime deps — api_call transport", () => {
   it("production wiring passes no transport override", () => {

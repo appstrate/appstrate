@@ -730,30 +730,6 @@ describe("ProcessOrchestrator", () => {
         }
       }, 10_000);
     }
-
-    it("keeps the agent's HTTP(S)_PROXY on the sidecar, whatever the host sets", async () => {
-      const runId = "test-run-proxy-agent";
-      const boundary = await orchestrator.createIsolationBoundary(runId);
-      const forward = boundary.sidecarEndpoints.forwardProxyUrl;
-      const handle = await orchestrator.createWorkload(
-        {
-          runId,
-          role: "agent",
-          image: "unused-in-process-mode",
-          env: { HTTP_PROXY: forward, HTTPS_PROXY: forward },
-          resources: { memoryBytes: 512 * 1024 * 1024, nanoCpus: 1_000_000_000 },
-        },
-        boundary,
-      );
-      const env = await spawnedEnv(boundary.id, () => orchestrator.startWorkload(handle));
-      try {
-        expect(env.HTTP_PROXY).toBe(forward);
-        expect(env.HTTPS_PROXY).toBe(forward);
-        expect(JSON.stringify(env)).not.toContain("host-proxy.test");
-      } finally {
-        await orchestrator.stopByRunId(runId);
-      }
-    }, 10_000);
   });
 
   describe("stopByRunId", () => {

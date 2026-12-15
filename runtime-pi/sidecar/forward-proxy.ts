@@ -29,7 +29,6 @@ import { logger } from "./logger.ts";
 import { redactUrlForLog } from "./redact.ts";
 import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 
-/** How long an upstream proxy may take to answer a CONNECT once its socket is open. */
 const UPSTREAM_CONNECT_REPLY_TIMEOUT_MS = 30_000;
 
 interface ForwardProxyDeps {
@@ -68,10 +67,8 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
 
   const MAX_CONNECT_HEADER_SIZE = 16_384; // 16 KB — CONNECT response headers should be tiny
 
-  // Platform traffic bypasses the upstream proxy: it is internal and HMAC-scoped
-  // to one run, and egress proxies (Decodo, Bright Data, …) typically refuse
-  // RFC1918 / docker-bridge hosts with a 403, which would fail the agent's very
-  // first sink POST (`emitRuntimeReady`).
+  // Platform traffic skips the upstream: egress proxies typically refuse RFC1918 / docker-bridge
+  // hosts, which would fail the agent's first sink POST (`emitRuntimeReady`).
   function upstreamFor(targetHost: string, targetPort: number): UpstreamProxy | null {
     return isPlatformEndpoint(targetHost, targetPort) ? null : deps.upstreamProxy;
   }
@@ -270,7 +267,7 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
 
         const headerStr = combined.subarray(0, headerEnd).toString();
         const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(headerStr)?.[1] ?? 0);
-        if (status === 200) {
+        if (status >= 200 && status < 300) {
           established = true;
           clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           const remaining = combined.subarray(headerEnd + 4);
@@ -279,9 +276,8 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
           relaySockets(clientSocket, proxySocket);
         } else {
           logger.warn("Upstream CONNECT rejected", { target, status });
-          // Another error status is relayed. A 407 asks the sidecar, not the agent, for
-          // credentials (RFC 9110 §15.5.8), and no status line or a 1xx-3xx is the proxy
-          // failing: both are 502.
+          // A 407 asks the sidecar, not the agent, for credentials; no status line or a 1xx-3xx
+          // is the proxy failing: both are 502. Another error status is relayed.
           const relayed = status >= 400 && status <= 599 && status !== 407 ? status : 502;
           const reason = relayed === 502 ? "Bad Gateway" : "Upstream Rejected";
           clientSocket.write(`HTTP/1.1 ${relayed} ${reason}\r\n\r\n`);

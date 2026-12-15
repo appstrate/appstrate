@@ -6,26 +6,19 @@ import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node
 import { connect as netConnect, createServer as netCreateServer } from "node:net";
 import type { Server as NetServer } from "node:net";
 import { createForwardProxy, type ForwardProxyResult } from "../forward-proxy.ts";
-import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import { logger, _setLogSinkForTesting } from "../logger.ts";
 import { halfCloseClient, startLateReplyServer } from "./helpers/half-close.ts";
 import {
   closedPort,
   startRecordingTarget,
   startWitnessProxy,
+  upstreamAt,
   WITNESS_AUTHORIZATION,
   WITNESS_PASSWORD,
   type RecordingTarget,
   type WitnessMode,
   type WitnessProxy,
 } from "./helpers/witness-proxy.ts";
-
-/** The upstream `PROXY_URL` names, parsed by the production parser. */
-function upstreamAt(url: string): UpstreamProxy {
-  const parsed = parseUpstreamProxyUrl(url);
-  if (!parsed.ok || !parsed.proxy) throw new Error("test PROXY_URL must parse");
-  return parsed.proxy;
-}
 
 // Track servers for cleanup
 const servers: (HttpServer | ForwardProxyResult)[] = [];
@@ -953,6 +946,16 @@ describe("PROXY_URL upstream (witness proxy)", () => {
       { kind: "connect", target: `127.0.0.1:${t.port}`, proxyAuthorization: WITNESS_AUTHORIZATION },
     ]);
     expect(t.connections()).toBe(1);
+  });
+
+  it("CONNECT answered with a 2xx other than 200 starts the tunnel", async () => {
+    const t = await target();
+    const w = await witness("no-content");
+    const port = await sidecarVia(w.url);
+
+    const res = await getThroughTunnel(port, `127.0.0.1:${t.port}`, "/tunnel");
+    expect(res.statusLine).toBe("HTTP/1.1 200 Connection Established");
+    expect(res.body).toContain("target:/tunnel");
   });
 
   it("the platform endpoint skips the upstream, on both paths", async () => {

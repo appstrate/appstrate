@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { parseUpstreamProxyUrl } from "../src/upstream-proxy.ts";
+import { parseUpstreamProxyUrl, upstreamProxyAddress } from "../src/upstream-proxy.ts";
 
 const basic = (userPass: string) => `Basic ${Buffer.from(userPass, "utf8").toString("base64")}`;
 
@@ -100,5 +100,17 @@ describe("parseUpstreamProxyUrl — refused, never quoting the value", () => {
     expect(parsed.reason).toContain(reason);
     expect(parsed.reason).not.toContain(SECRET);
     expect(parsed.reason).not.toContain("proxy.internal");
+  });
+});
+
+describe("upstreamProxyAddress", () => {
+  it.each([
+    ["http://u:p@proxy.internal", "proxy.internal:80"],
+    ["http://[::1]:3128", "[::1]:3128"],
+    ["http://127.0.0.1:8080", "127.0.0.1:8080"],
+  ])("%s -> %s, no credentials", (raw, address) => {
+    const parsed = parseUpstreamProxyUrl(raw);
+    if (!parsed.ok || !parsed.proxy) throw new Error("must parse");
+    expect(upstreamProxyAddress(parsed.proxy)).toBe(address);
   });
 });

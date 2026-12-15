@@ -11,16 +11,26 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node
 import { connect as netConnect } from "node:net";
 import type { Socket } from "node:net";
 
+import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+
 const WITNESS_USER = "proxy-user";
 export const WITNESS_PASSWORD = "Wh1sper-P@ss";
 export const WITNESS_AUTHORIZATION = `Basic ${btoa(`${WITNESS_USER}:${WITNESS_PASSWORD}`)}`;
 
+/** The upstream `PROXY_URL` names, parsed by the production parser. */
+export function upstreamAt(url: string): UpstreamProxy {
+  const parsed = parseUpstreamProxyUrl(url);
+  if (!parsed.ok || !parsed.proxy) throw new Error("test PROXY_URL must parse");
+  return parsed.proxy;
+}
+
 /**
  * - `relay`: a real proxy (HTTP absolute-form + CONNECT), after checking the credentials (407 otherwise).
+ * - `no-content`: as `relay`, but a CONNECT is answered 204, a 2xx that starts the tunnel too.
  * - `garbage`: answers a CONNECT with bytes that are no HTTP status line.
  * - `silent`: accepts the socket and never answers.
  */
-export type WitnessMode = "relay" | "garbage" | "silent";
+export type WitnessMode = "relay" | "no-content" | "garbage" | "silent";
 
 interface WitnessRequest {
   kind: "http" | "connect";
@@ -51,17 +61,9 @@ function closer(server: HttpServer, sockets: Set<Socket>): () => Promise<void> {
     });
 }
 
-/**
- * Every target the witness relays to is rewritten to `127.0.0.1:<route(port)>`
- * when `route` is given, so a test can name a host that only the proxy reaches.
- * With `refuseAfter`, the witness answers 407 to every request once it has relayed that many.
- */
+/** With `refuseAfter`, the witness answers 407 to every request once it has relayed that many. */
 export async function startWitnessProxy(
-  opts: {
-    mode?: WitnessMode;
-    route?: (host: string, port: number) => number;
-    refuseAfter?: number;
-  } = {},
+  opts: { mode?: WitnessMode; refuseAfter?: number } = {},
 ): Promise<WitnessProxy> {
   const mode = opts.mode ?? "relay";
   const requests: WitnessRequest[] = [];
@@ -70,8 +72,6 @@ export async function startWitnessProxy(
     proxyAuthorization === WITNESS_AUTHORIZATION &&
     (opts.refuseAfter === undefined || relayed++ < opts.refuseAfter);
   const sockets = new Set<Socket>();
-  const destination = (host: string, port: number) =>
-    opts.route ? { host: "127.0.0.1", port: opts.route(host, port) } : { host, port };
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const proxyAuthorization = req.headers["proxy-authorization"];
@@ -82,13 +82,12 @@ export async function startWitnessProxy(
       return;
     }
     const url = new URL(req.url ?? "");
-    const to = destination(url.hostname, Number(url.port) || 80);
     const headers = { ...req.headers };
     delete headers["proxy-authorization"];
     const upstream = httpRequest(
       {
-        host: to.host,
-        port: to.port,
+        host: url.hostname,
+        port: Number(url.port) || 80,
         path: url.pathname + url.search,
         method: req.method,
         headers,
@@ -125,9 +124,12 @@ export async function startWitnessProxy(
       (req.url ?? "").replace(/:\d+$/, ""),
       Number(/:(\d+)$/.exec(req.url ?? "")?.[1]),
     ];
-    const to = destination(host, port);
-    const upstream = netConnect(to.port, to.host, () => {
-      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    const upstream = netConnect(port, host, () => {
+      client.write(
+        mode === "no-content"
+          ? "HTTP/1.1 204 No Content\r\n\r\n"
+          : "HTTP/1.1 200 Connection Established\r\n\r\n",
+      );
       if (head.length) upstream.write(head);
       upstream.pipe(client);
       client.pipe(upstream);

@@ -212,10 +212,12 @@ const oauthTokenCache = new OAuthTokenCache({
 // (in-process `api_call` MCP server); its blob store also goes to the HTTP
 // `/mcp` surface (`createApp`), so resource_link spillover from api_call
 // resolves via the outer server's resources/read.
-const runtimeDeps = buildSidecarRuntimeDeps(
-  { config, cookieJar, ...(env.runId && { runId: env.runId }) },
-  env.upstreamProxy,
-);
+const runtimeDeps = buildSidecarRuntimeDeps({
+  config,
+  cookieJar,
+  upstreamProxy: env.upstreamProxy,
+  ...(env.runId && { runId: env.runId }),
+});
 
 // The run's call journal: drained by `POST /calls/flush` before the agent finalizes, and on
 // SIGTERM (`docs/architecture/SIDECAR.md`, Call journal).

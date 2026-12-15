@@ -72,10 +72,7 @@ let systemModels: Map<string, ModelDefinition> | null = null;
 
 // --- Parsing ---
 
-/**
- * A system entry's id. System ids resolve before the organization's own rows,
- * whose ids are UUIDs, so a UUID-shaped system id would shadow one.
- */
+/** System ids resolve before an organization's UUID ids, so a UUID-shaped one would shadow. */
 const systemIdSchema = z
   .string()
   .refine(
@@ -163,10 +160,8 @@ export function initSystemModelProviderKeys(rawOverride?: unknown[]): void {
   const keyMap = new Map<string, SystemModelProviderCredentialDefinition>();
   const mdlMap = new Map<string, ModelDefinition>();
 
-  // Production reads the parsed env; tests inject a raw array directly (the env
-  // is cached at first access, so an override seam is cleaner than mutating
-  // process.env after boot) — mirrors initSystemIntegrations. An invalid entry
-  // is skipped with a logged error and never blocks the rest.
+  // Tests inject a raw array: the env is cached at first access. An invalid entry is skipped
+  // with a logged error and never blocks the rest.
   for (const entry of rawOverride ?? (getEnv().SYSTEM_PROVIDER_KEYS as unknown[])) {
     const parsed = rawModelProviderCredentialSchema.safeParse(entry);
     if (!parsed.success) {
@@ -229,7 +224,6 @@ export function initSystemModelProviderKeys(rawOverride?: unknown[]): void {
     const apiShape = provider.apiShape;
     const baseUrl = validCredential.baseUrlOverride ?? provider.defaultBaseUrl;
 
-    // Parse models under this model provider key.
     if (Array.isArray(validCredential.models)) {
       for (const m of validCredential.models) {
         const mResult = rawModelSchema.safeParse(m);

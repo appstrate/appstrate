@@ -55,7 +55,7 @@ import {
 } from "@appstrate/afps-runtime/resolvers";
 import { buildInjectedCredentialHeader } from "@appstrate/connect/proxy-primitives";
 import { getErrorMessage } from "@appstrate/core/errors";
-import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+import { upstreamProxyAddress, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { logger } from "./logger.ts";
 import { filterSensitiveHeaders } from "./redact.ts";
@@ -146,7 +146,7 @@ export interface ApiCallBaseDeps {
   config: SidecarConfig;
   /** Run-wide sticky-cookie store, read and written through `cookieScope`. */
   cookieJar: CookieJar;
-  /** The instance's `PROXY_URL`, parsed at start: every upstream request goes through it. */
+  /** The instance's `PROXY_URL`: every upstream request goes through it. */
   upstreamProxy: UpstreamProxy | null;
   /** Transport override (tests); disables the address pin of `api_call` upstreams. */
   fetchFn?: typeof fetch;
@@ -248,8 +248,8 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 }
 
 /**
- * Bun's `proxy` option for an `api_call`: the instance proxy, or `false`, which goes direct only
- * because no launcher hands the sidecar a host proxy variable (Bun would use it).
+ * Bun's `proxy` option for an `api_call`: the instance proxy, or `false`. On Bun 1.4.2 `false`
+ * is not direct when `HTTP(S)_PROXY` is set in the sidecar's env; none is, no launcher passes one.
  */
 function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
   if (!upstream) return false;
@@ -258,15 +258,12 @@ function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
     : upstream.origin;
 }
 
-/**
- * A 407 under an upstream proxy is the proxy refusing the request, never the target's answer:
- * Bun's fetch resolves with it. Named by its address only, never its credentials.
- */
+/** A 407 under an upstream proxy is the proxy's refusal, which Bun's fetch resolves with. */
 function upstreamProxyRefusal(
   upstream: UpstreamProxy,
   host: string,
 ): ApiCallFailure & { code: "upstream_unreachable" } {
-  const address = `${upstream.host}:${upstream.port}`;
+  const address = upstreamProxyAddress(upstream);
   return {
     ok: false,
     code: "upstream_unreachable",
@@ -374,7 +371,12 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   // `undispatched` runs when the failed request sent nothing: a replay's refusal then leaves the
   // first attempt, which did reach the upstream, as the call's record.
   const failedCall = (err: unknown, undispatched?: () => void): ApiCallFailure => {
-    const { failure, dispatched } = wrapRequestError(err, integrationId, targetHost);
+    const { failure, dispatched } = wrapRequestError(
+      err,
+      integrationId,
+      targetHost,
+      deps.upstreamProxy,
+    );
     if (dispatched) journalCall(failure.code, null);
     else undispatched?.();
     return failure;
@@ -650,7 +652,10 @@ function wrapRequestError(
   err: unknown,
   integrationId: string,
   host: string,
+  upstream: UpstreamProxy | null,
 ): { failure: ApiCallFailure & { code: ApiCallFailureCode }; dispatched: boolean } {
+  // Name the proxy the call went through, as a 407 does: the failure may be the proxy's.
+  const via = upstream ? ` through the egress proxy ${upstreamProxyAddress(upstream)}` : "";
   const failure = classifyApiCallFailure(err);
   const dispatched = mayHaveReachedUpstream(failure);
   let error: string;
@@ -668,10 +673,10 @@ function wrapRequestError(
       error = credentialUnusableMessage(integrationId, failure.message);
       break;
     case "upstream_timeout":
-      error = `Upstream timeout: ${host} did not answer in time`;
+      error = `Upstream timeout: ${host} did not answer in time${via}`;
       break;
     case "upstream_unreachable":
-      error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""} (${host})`;
+      error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""}${via} (${host})`;
       break;
   }
   return { failure: { ok: false, code: failure.code, error }, dispatched };

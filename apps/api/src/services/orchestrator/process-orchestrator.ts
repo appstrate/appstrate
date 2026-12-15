@@ -268,10 +268,9 @@ const SYSTEM_ENV_ALLOWLIST = new Set([
 const SYSTEM_ENV_PREFIXES = ["LC_", "BUN_", "XDG_"];
 
 /**
- * Host proxy variables kept from the sidecar, which takes its egress route from the run spec alone
- * (`applySpecToSidecarEnv`), as under Docker/Firecracker whose sidecar env is an allowlist. A host
- * `HTTP(S)_PROXY` would carry `api_call` whenever `PROXY_URL` is unset (`proxy: false` does not
- * disable it), and a host `NO_PROXY` sends its hosts direct even past `PROXY_URL`.
+ * Host proxy variables withheld from the sidecar: its egress route is the run spec's alone
+ * (`applySpecToSidecarEnv`). `HTTP(S)_PROXY` would carry `api_call` when `PROXY_URL` is unset,
+ * and `NO_PROXY` sends its hosts direct past it.
  */
 const HOST_PROXY_ENV_KEYS = new Set([
   "PROXY_URL",
@@ -280,10 +279,7 @@ const HOST_PROXY_ENV_KEYS = new Set([
 
 type HostEnv = Record<string, string | undefined>;
 
-/**
- * The host env minus {@link HOST_PROXY_ENV_KEYS}, for the trusted sidecar spawn ONLY. The
- * untrusted agent workload uses {@link systemBaselineEnv}.
- */
+/** The host env minus {@link HOST_PROXY_ENV_KEYS}: the trusted sidecar spawn ONLY. */
 function cleanProcessEnv(source: HostEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(source)) {
@@ -322,7 +318,7 @@ export class ProcessOrchestrator implements RunOrchestrator {
   private sidecarPorts = new Map<string, SidecarPorts>();
   private pendingSpecs = new Map<string, PendingSpec>();
 
-  /** The host env spawns derive from; `process.env` by default, read at each spawn. */
+  /** The host env the sidecar's base env and the agent's baseline derive from. */
   constructor(private readonly hostEnv: HostEnv = process.env) {}
 
   async initialize(): Promise<void> {

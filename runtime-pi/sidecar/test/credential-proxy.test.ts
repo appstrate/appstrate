@@ -16,11 +16,12 @@ import type { CredentialsResponse } from "../helpers.ts";
 import type { DispatchedCall } from "../call-reporter.ts";
 import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
 import { noJournal } from "./helpers/call-journal.ts";
-import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import {
   closedPort,
   startRecordingTarget,
   startWitnessProxy,
+  upstreamAt,
   WITNESS_AUTHORIZATION,
   WITNESS_PASSWORD,
   type RecordingTarget,
@@ -3278,11 +3279,6 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
     await Promise.all(closers.splice(0).map((close) => close()));
   });
 
-  function upstreamAt(url: string): UpstreamProxy {
-    const parsed = parseUpstreamProxyUrl(url);
-    if (!parsed.ok || !parsed.proxy) throw new Error("test PROXY_URL must parse");
-    return parsed.proxy;
-  }
   async function target(status?: number): Promise<RecordingTarget> {
     const t = await startRecordingTarget(status);
     closers.push(t.close);
@@ -3409,6 +3405,23 @@ describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", (
       expect(t.connections()).toBe(0);
     },
   );
+
+  it.each([
+    ["an IPv4 proxy", "127.0.0.1:{port}"],
+    ["an IPv6 proxy", "[::1]:{port}"],
+  ])("%s down: the failure names the proxy, not only the target", async (_label, authority) => {
+    const t = await target();
+    const port = await closedPort();
+    const result = await callVia(upstreamAt(`http://${authority.replace("{port}", `${port}`)}`), t);
+    expect(result).toMatchObject({
+      ok: false,
+      code: "upstream_unreachable",
+      error: expect.stringContaining(
+        `through the egress proxy ${authority.replace("{port}", `${port}`)} (127.0.0.1)`,
+      ),
+    });
+    expect(t.connections()).toBe(0);
+  });
 
   it("a 401 replay refused (407): the same failure, the first attempt journaled once", async () => {
     const t = await target(401);
