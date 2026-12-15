@@ -8,7 +8,7 @@ import { REALTIME_EVENT_SCHEMAS } from "@appstrate/shared-types";
 export type SseEventName = keyof typeof REALTIME_EVENT_SCHEMAS;
 
 /** The component holding an event's `data` schema: `run_update` → `RealtimeRunUpdateEvent`. */
-export function sseEventComponentName(event: SseEventName): string {
+function sseEventComponentName(event: SseEventName): string {
   return `Realtime${event.replace(/(^|_)(\w)/g, (_, _sep, c: string) => c.toUpperCase())}Event`;
 }
 
