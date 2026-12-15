@@ -30,7 +30,10 @@ export type AccountSection = "general" | "appearance" | "security" | "connection
  */
 export type OrgMeSection = "access" | "apps" | "models";
 
-/** An arm of `StudioRest`: a space's settings page. */
+/**
+ * An arm of `StudioRest`: a space's settings page, built by inference (`knip.config.ts`).
+ * @typeContract
+ */
 export type SpaceSettingsSection =
   | "general"
   | "members"
