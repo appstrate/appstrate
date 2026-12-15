@@ -737,8 +737,9 @@ export interface IntegrationSpawnSpec {
    * `_meta["dev.appstrate/runner"].network` (`requestsProxyNetwork`), which only a system package
    * may carry. `"closed"`: such a runner on an instance whose policy withholds Internet access
    * (`SANDBOX_EGRESS=integrations`); its forward proxy refuses every destination with an explicit
-   * policy refusal (403, `X-Appstrate-Refusal: egress_policy`) and its DNS resolves no external
-   * name. Absent: the runner's egress is whatever `egress` / `httpDeliveryAuths` give it.
+   * policy refusal (403, `X-Appstrate-Refusal: egress_policy`), and an external name resolves only
+   * to the sidecar's own address (its non-recursive responder) or not at all. Absent: the runner's
+   * egress is whatever `egress` / `httpDeliveryAuths` give it.
    */
   network?: "proxy" | "closed";
   /**
