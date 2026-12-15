@@ -18,6 +18,8 @@ import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { usePackageActSpaceOf } from "./use-library";
+import { useSpaces } from "./use-spaces";
+import { spacesWhere } from "../lib/space-lists";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
@@ -46,7 +48,6 @@ import { useOrgPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 // patcher and the mutations reach them by name. The version reads are typed.
 
 // A list gates ITSELF on its route's permission in the space it reads: a custom role may omit it.
-// A content read (detail, versions) is the server's to answer, from whichever space (RBAC §6.8).
 function useCanReadPackages(type: PackageType): boolean {
   const { can } = usePermissions();
   return can(packagePermission(type, "read"));
@@ -55,6 +56,16 @@ function useCanReadPackages(type: PackageType): boolean {
 function useCanSeePackage(type: PackageType): boolean {
   const { can } = usePermissions();
   return packageSightPermissions(type).some(can);
+}
+
+/**
+ * A content read (detail, versions) answers from any space where the package is placed (RBAC §6.8),
+ * so it needs one of `permissions` in SOME space the reader holds a role in. A necessary condition
+ * only: whether the package is placed there is the server's to answer.
+ */
+function useHoldsInSomeSpace(permissions: readonly string[]): boolean {
+  const { data: spaces } = useSpaces();
+  return spacesWhere(spaces, (can) => permissions.some(can)).length > 0;
 }
 
 // --- Packages — one factory over the package types ---
@@ -242,10 +253,11 @@ function usePackageDetail<T extends PackageType>(
 ) {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
+  const seesSomewhere = useHoldsInSomeSpace(packageSightPermissions(type));
 
   return useQuery({
     ...packageDetailQueryOptions(type, { orgId, spaceId }, id!, opts?.version),
-    enabled: !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
+    enabled: seesSomewhere && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
   });
 }
 
@@ -408,6 +420,7 @@ export function useVersionDetail(
   version: string | undefined,
 ) {
   const scope = useOrgScope();
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/{version}`,
@@ -419,7 +432,7 @@ export function useVersionDetail(
     },
     {
       select: (data): VersionDetailResponse => data,
-      enabled: scope.enabled && !!packageId && !!version,
+      enabled: readsSomewhere && scope.enabled && !!packageId && !!version,
       // Another version of the same package keeps the page drawn while it loads.
       placeholderData: keepPreviousWithin(
         packageId && version ? packageId : undefined,
@@ -435,13 +448,14 @@ export function usePackageVersions(
   spaceId?: string,
 ) {
   const scope = useOrgScope(spaceId);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions`,
     { params: { header: scope.header, path: splitPackageRef(packageId ?? "") } },
     {
       select: (e): VersionListItem[] => e.data,
-      enabled: scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }
@@ -545,6 +559,7 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
 
 export function useVersionInfo(type: PackageType, packageId: string | undefined) {
   const scope = useOrgScope();
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/info`,
@@ -554,7 +569,7 @@ export function useVersionInfo(type: PackageType, packageId: string | undefined)
         latest_published_version: data.latest_published_version ?? null,
         active_version: data.active_version ?? null,
       }),
-      enabled: scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }

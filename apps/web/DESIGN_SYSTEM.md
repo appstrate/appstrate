@@ -389,8 +389,8 @@ only the open tab's panel.
    tool review in « Tous les espaces » is the organization's own policy, not a space's decisions.
 
 3. **The band** between the header and the tabs, for a **present state that
-   blocks and asks for an act** only: a model missing, an agent switched off
-   here (`AgentInactiveAlert`), a schedule the platform disabled. An `Alert`
+   blocks and asks for an act** only: a model missing, a package switched off
+   or not placed here (`PackageOffHereAlert`), a schedule the platform disabled. An `Alert`
    (`packages/ui`) — see § 8 « Notice »; its button goes in `action`. What _happened_ (a run's failure, an integration that lost its
    connection mid-run, files not saved) is never a band: it opens the run's
    overview as a `HealthCard` (`components/run-detail/run-warnings.tsx`).
