@@ -40,7 +40,7 @@ curl -X POST https://your-instance/api/agents/@acme/support-triage/run \
 
 The call is fire-and-forget: it answers `201` with the created run resource (the same shape as `GET /api/runs/{id}`, with `status` usually `pending` or already `running`) and execution continues in the background. The route is rate-limited to 20 requests per minute and honours `Idempotency-Key`.
 
-The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: every run leaves through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
+The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field (Preview): a run's agent traffic and `api_call` calls go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
 | Field                  | Meaning                                                                                                                                                                        |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

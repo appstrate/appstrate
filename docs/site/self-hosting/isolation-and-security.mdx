@@ -52,10 +52,12 @@ A run that is refused logs `Target refused (SSRF)` with the host in the sidecar 
 
 An instance has one outbound route for its runs: `PROXY_URL`, set by the operator. Unset, empty or blank means none. No organization, agent, schedule or run chooses another proxy or skips it.
 
-- **Format.** `http://[user:pass@]host[:port]` only, credentials percent-encoded. An `https://` or `socks5://` URL, a path, a query or a fragment fails boot with an error that names the reason, never the value. The sidecar checks the same rule when it starts, and also refuses a `PROXY_URL` set beside a non-empty `NO_PROXY`.
-- **What goes through it.** The agent's own HTTP and HTTPS traffic (anything honouring its `HTTP_PROXY`, `curl` in Bash included) and the integrations' `api_call` and `api_upload` calls. TLS to the target runs inside the tunnel, and the egress rules above still apply.
-- **What does not.** The egress of local MCP servers, remote MCP servers, model calls, and everything the platform sends itself: OAuth flows, webhooks, model tests, credential-proxy calls outside a run. The sidecar reaches the platform (`PLATFORM_API_URL`) directly. `PROXY_URL` is not a firewall for the whole instance.
-- **Failure.** A proxy that refuses, times out or answers an error fails the request it carried, with an explicit error (`502`, or the proxy's own status such as `407`). Nothing is retried directly.
+- **Format.** `http://[user:pass@]host[:port]` only, credentials percent-encoded. An `https://` or `socks5://` URL, a path, a query or a fragment fails boot with an error that names the reason, never the value. The sidecar checks the same rule when it starts.
+- **Cleartext hop.** The sidecar speaks plain HTTP to the proxy, so its credentials cross as `Proxy-Authorization: Basic` in clear. Keep the proxy on a network you trust. TLS to the target still runs inside the tunnel.
+- **What goes through it.** The agent's own HTTP and HTTPS traffic (anything honouring its `HTTP_PROXY`, `curl` in Bash included) and the integrations' `api_call` and `api_upload` calls. There is no bypass list: only the agent's traffic to the platform endpoint (`PLATFORM_API_URL`) skips it, and an `api_call` to a host listed in `EGRESS_ALLOW_INTERNAL_HOSTS` goes through the proxy too. The egress rules above still apply.
+- **Name resolution.** On the agent's traffic the proxy resolves the target names, not the sidecar, which still refuses a blocked IP literal or a name such as `localhost`. A name that resolves to an internal address is stopped only if the proxy refuses it: the proxy is the barrier for names on that path.
+- **What does not.** The egress of local MCP servers, remote MCP servers and the sidecar's model calls. `PROXY_URL` is not a firewall for the whole instance, and it does not govern the platform process (OAuth flows, webhooks, model tests, credential-proxy calls outside a run): the platform's own `fetch` calls follow the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables of its own environment, if you set them.
+- **Failure.** A proxy that refuses, times out or answers an error fails the request it carried. Nothing is retried directly. A `407` from the proxy reaches the agent as `502`, and an `api_call` as a transport failure (`status: 0`, `upstream_unreachable`) naming the proxy's host and port (Preview). Another error status refusing an HTTPS tunnel is relayed.
 
 The paths it covers, with the code and tests behind each, are listed in [SIDECAR.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/SIDECAR.md#upstream-egress-proxy-proxy_url).
 
@@ -106,7 +108,7 @@ Agents can publish HTML. It is untrusted, so the dashboard renders it only insid
 
 ## When Docker is not available
 
-With `RUN_ADAPTER=process` (the code default), the sidecar and the agent are host subprocesses. Credentials still stay in the sidecar process, but you lose network isolation, filesystem isolation and host protection: the agent can reach anything the host can. A `source.kind: "local"` integration is refused outright, with no override, because a same-user child process could read the sidecar's environment: run local integrations with `RUN_ADAPTER=docker` or `RUN_ADAPTER=firecracker`. Use this mode for solo development or a trusted evaluation only.
+With `RUN_ADAPTER=process` (the code default), the sidecar and the agent are host subprocesses. Credentials still stay in the sidecar process, but you lose network isolation, filesystem isolation and host protection: the agent can reach anything the host can. The sidecar does not inherit the host's `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NO_PROXY`: set a proxy the runs must use as `PROXY_URL` (Preview). A `source.kind: "local"` integration is refused outright, with no override, because a same-user child process could read the sidecar's environment: run local integrations with `RUN_ADAPTER=docker` or `RUN_ADAPTER=firecracker`. Use this mode for solo development or a trusted evaluation only.
 
 ## Air-gapped deployments
 

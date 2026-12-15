@@ -324,7 +324,7 @@ A **platform run** executes on the instance, in its sandbox, as if you had click
 | Where the agent runs | The instance's sandbox                                                                                          | Your host                                                                                         |
 | Model                | The instance's. Only `--model <preset id>` is accepted                                                          | Your own provider key (`env`), or the instance's models through the LLM proxy (`preset`)          |
 | Integrations         | The platform's connections                                                                                      | `--integrations remote` (default, through the credential proxy), `local` (a creds file) or `none` |
-| Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when the operator set one | Your host's network                                                                               |
+| Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when one is set (Preview) | Your host's network                                                                               |
 | Reporting            | Native. `--report`, `--report-fallback` and `--sink-ttl` are refused                                            | `--report auto` by default: on when the run has credentials for an instance                       |
 | Exit code            | `0` on success, `1` for `failed`, `timeout` or `cancelled`                                                      | The CLI does not turn the final status into an exit code. Read `status` in the `--output` file    |
 
