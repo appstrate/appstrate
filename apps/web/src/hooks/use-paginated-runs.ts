@@ -11,6 +11,7 @@ import type { RunSpaceScope } from "../lib/space-filter";
 import { keysetPaging } from "@appstrate/ui/keyset-paging";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
 import type { RunStatus } from "@appstrate/core/run-status";
+import { periodStartDate, type RunPeriod } from "../lib/run-period";
 
 export type RunKindFilter = "all" | "package" | "inline";
 
@@ -23,8 +24,10 @@ interface UseRunsOptions {
   status?: RunStatus[];
   /** Free text matched against the agent, the error and the run number. */
   search?: string;
-  /** The caller's unread runs only (the runs page). */
+  /** The caller's unread runs only. */
   unread?: boolean;
+  /** The runs started within this period; ignored for a schedule's list. */
+  period?: RunPeriod;
   /** Every space the reader reaches (`GET /api/orgs/{orgId}/runs`); ignored for a schedule's list. */
   spanning?: boolean;
   /**
@@ -59,6 +62,7 @@ export function useRuns({
   status,
   search,
   unread,
+  period,
   spanning,
   spaces,
   enabled = true,
@@ -95,6 +99,7 @@ export function useRuns({
     acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
     search,
     limit,
+    period,
   );
 
   return useInfiniteQuery({
@@ -109,6 +114,7 @@ export function useRuns({
           status: statusQuery,
           search,
           unread,
+          period,
           acrossOrgId: scope.acrossOrgId,
           spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
@@ -177,6 +183,7 @@ export async function fetchRunPage(
     status,
     search,
     unread,
+    period,
     acrossOrgId,
     spaceId,
     spaces,
@@ -206,6 +213,9 @@ export async function fetchRunPage(
     status,
     q,
     unread: unread || undefined,
+    // Counted back from each page's request: a later page's bound moves by the seconds between
+    // them, as « the last 7 days » does.
+    start_date: period ? periodStartDate(period, Date.now()) : undefined,
   };
   if (acrossOrgId) {
     const { data } = await client.GET("/api/orgs/{orgId}/runs", {

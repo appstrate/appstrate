@@ -21,7 +21,13 @@ import { useScheduleCreation } from "./use-schedule-creation";
 export function AgentRunsTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   // The overview's counters open this tab already filtered.
-  const list = usePanelListParams({ status: "agentRunStatus", q: "agentRunSearch" });
+  const list = usePanelListParams({
+    status: "agentRunStatus",
+    user: "agentRunUser",
+    period: "agentRunPeriod",
+    read: "agentRunRead",
+    q: "agentRunSearch",
+  });
 
   return (
     <ScopedRunList

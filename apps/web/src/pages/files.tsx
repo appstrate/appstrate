@@ -3,7 +3,7 @@
 /**
  * Files gallery. Paginated (keyset "load more") list of every file
  * visible to the caller in the current space, or in every space it reaches
- * in « Tous les espaces », with a purpose filter. Visibility is the API's
+ * in « Tous les espaces », with a purpose and a producing-agent filter. Visibility is the API's
  * (container-inherited ACL): members see the space's files, end-users see only
  * their own.
  */
@@ -18,11 +18,12 @@ import { PageHeader } from "../components/page-header";
 import { ListViewTabs } from "../components/list-view-tabs";
 import { useListView } from "../stores/list-view-store";
 import { DocumentListPanel } from "../components/document-list-panel";
-import { KeysetListFooter, ListToolbar } from "../components/list-toolbar";
+import { KeysetListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
 import { useListParams } from "../lib/list-params";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useAgentFilter } from "../hooks/use-agent-filter";
 
 const PURPOSES = ["agent_output", "user_upload"] as const;
 
@@ -34,24 +35,43 @@ export function FilesPage() {
 }
 
 function FilesCollection({ spanning }: { spanning: boolean }) {
-  const list = useListParams(["purpose"]);
+  const list = useListParams(["purpose", "agent"]);
   const purposes = list.values("purpose", PURPOSES);
   const effectivePurpose = purposes.length === 1 ? purposes[0] : undefined;
   const { t } = useTranslation(["files", "common"]);
+  const agentFilter = useAgentFilter(list, spanning);
   const runSpaces = useAdmittingSpaces("runs");
   const [view, setView] = useListView("documents");
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.files"));
   const { storage, limitBytes: limit, usageLabel } = useOrgStorage();
   const query = useDebouncedValue(list.search);
 
-  const filesQuery = useFilesPaged({ search: query, purpose: effectivePurpose, spanning });
+  const filesQuery = useFilesPaged({
+    search: query,
+    purpose: effectivePurpose,
+    packageId: agentFilter.agent,
+    spanning,
+  });
   const { data, isLoading, error, hasNextPage } = filesQuery;
   const files = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
 
   // A row's run opens in the row's space: judged by that space's grants.
   const showRunLink = (doc: FileDto) => runSpaces.some((space) => space.id === doc.spaceId);
 
-  const filtering = purposes.length > 0 || query.trim() !== "";
+  const filters: FilterSpec[] = [
+    {
+      id: "purpose",
+      label: t("column.purpose"),
+      values: purposes,
+      onChange: list.setValues("purpose"),
+      options: [
+        { value: "agent_output", label: t("filter.agent_output") },
+        { value: "user_upload", label: t("filter.user_upload") },
+      ],
+    },
+    ...(agentFilter.filter ? [agentFilter.filter] : []),
+  ];
+  const filtering = purposes.length > 0 || !!agentFilter.agent || query.trim() !== "";
   const countLabel = hasNextPage
     ? t("page.countLoaded", { count: files.length })
     : t("page.count", { count: files.length });
@@ -91,18 +111,7 @@ function FilesCollection({ spanning }: { spanning: boolean }) {
               onChange: list.setSearch,
               placeholder: searchPlaceholder,
             }}
-            filters={[
-              {
-                id: "purpose",
-                label: t("column.purpose"),
-                values: purposes,
-                onChange: list.setValues("purpose"),
-                options: [
-                  { value: "agent_output", label: t("filter.agent_output") },
-                  { value: "user_upload", label: t("filter.user_upload") },
-                ],
-              },
-            ]}
+            filters={filters}
             onReset={list.reset}
             columns={view === "table" ? columns : undefined}
             actions={<ListViewTabs view={view} onChange={setView} />}

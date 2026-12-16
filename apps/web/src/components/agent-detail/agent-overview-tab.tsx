@@ -154,7 +154,12 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
 
   const destination = (hash: string, key?: string, value?: string) => {
     const search = new URLSearchParams(location.search);
-    if (hash === "#runs") search.delete("agentRunStatus");
+    // A counter opens the tab on what it counted: no narrowing left over from a previous visit.
+    if (hash === "#runs") {
+      for (const name of ["agentRunStatus", "agentRunUser", "agentRunPeriod", "agentRunRead"]) {
+        search.delete(name);
+      }
+    }
     if (hash === "#memory") search.delete("agentMemory");
     if (key && value) search.set(key, value);
     return { pathname: location.pathname, search: searchOf(search), hash };

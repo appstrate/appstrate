@@ -14,6 +14,8 @@ import { PageActionsMenu } from "../components/page-actions-menu";
 import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
 import { usePermissions } from "../hooks/use-permissions";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
+import { useRunFacets } from "../hooks/use-run-facets";
+import { useAgentFilter } from "../hooks/use-agent-filter";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
@@ -24,10 +26,9 @@ import { showsTeamEmpty } from "../lib/space-filter";
  * checkboxes is this file's job, so a tick means a tick on every menu.
  */
 const KINDS = ["package", "inline"] as const;
-const SCOPES = ["me"] as const;
 
 /** The query parameters this screen filters on, and nothing else. */
-const FILTER_PARAMS = ["user", "kind", "status", "q", "space"] as const;
+const FILTER_PARAMS = ["user", "agent", "kind", "status", "period", "read", "q", "space"] as const;
 
 /** `?status=failed,timeout` — the wire shape the endpoint takes. */
 export function RunsPage() {
@@ -60,24 +61,16 @@ export function RunsPage() {
     ? shownSpaces.some((space) => space.permissions.includes("runs:read-all"))
     : can("runs:read-all");
 
-  const scopes = list.values("user", SCOPES);
   const kinds = list.values("kind", KINDS);
   const { statuses, filter: statusFilter } = useRunStatusFilter(list);
+  const facets = useRunFacets(list, { canSeeEveryRun });
+  const agentFilter = useAgentFilter(list, spanning);
   const search = list.search;
 
   const filters: FilterSpec[] = [
     ...(spaceFilter.filter ? [spaceFilter.filter] : []),
-    ...(canSeeEveryRun
-      ? [
-          {
-            id: "user",
-            label: t("runs.filterScope"),
-            values: scopes,
-            options: [{ value: "me", label: t("runs.filterMine") }],
-            onChange: list.setValues("user"),
-          },
-        ]
-      : []),
+    ...(facets.filters.scope ? [facets.filters.scope] : []),
+    ...(agentFilter.filter ? [agentFilter.filter] : []),
     {
       id: "kind",
       label: t("runs.filterKind"),
@@ -89,6 +82,8 @@ export function RunsPage() {
       onChange: list.setValues("kind"),
     },
     statusFilter,
+    facets.filters.period,
+    facets.filters.read,
   ];
 
   // The endpoint takes ONE kind, so "both ticked" is "no kind parameter" (same
@@ -99,7 +94,6 @@ export function RunsPage() {
     readerFiltered: filtered,
     hiddenCount,
   });
-  const user = canSeeEveryRun && scopes.includes("me") ? "me" : undefined;
 
   return (
     <div>
@@ -123,9 +117,12 @@ export function RunsPage() {
       />
 
       <RunList
-        user={user}
+        user={facets.user}
+        agent={agentFilter.agent}
         kind={kind}
         status={statuses}
+        period={facets.period}
+        unread={facets.unread}
         spanning={spanning}
         spaces={spaceFilter.runs}
         search={search}

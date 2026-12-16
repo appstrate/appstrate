@@ -98,12 +98,13 @@ export const paginatedRunsKeys = {
     spaceIds: string | undefined,
     search: string | null | undefined,
     limit: number,
+    period?: string,
   ) =>
     [
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, spaceKind, spaceIds, search, limit },
+      { endpoint, user, kind, status, unread, spaceKind, spaceIds, search, limit, period },
     ] as const,
 };
 

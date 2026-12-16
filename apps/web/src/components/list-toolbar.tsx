@@ -12,7 +12,9 @@
  *
  * - **The row opens ITSELF when something is filtered.** A list you did not filter yourself (a
  *   link someone sent you) has to say why it is short; the badge says "3", the row says which.
- * - **A tick adds, an untick removes, and nothing else happens** (`lib/toggle-value.ts`).
+ * - **A tick adds, an untick removes, and nothing else happens** (`lib/toggle-value.ts`), except
+ *   on a `single` dimension (an endpoint that takes one value: one agent, one period), where a
+ *   tick replaces the previous one and the box is round, as a radio's.
  * - **The reset is the CALLER's.** These filters live in the URL, and several `setSearchParams`
  *   in one tick each compute from the same committed location: the last wins, so a loop here
  *   would clear one filter and leave the rest.
@@ -26,7 +28,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Filter, PlusCircle, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
-import { toggleValue } from "../lib/toggle-value";
+import { pickValue, toggleValue } from "../lib/toggle-value";
 import { filterRowOpen, readerFiltered } from "../lib/list-filters";
 import { TOOLBAR_UTILITY } from "../lib/toolbar-button";
 import { Badge } from "@appstrate/ui/components/badge";
@@ -87,6 +89,8 @@ export interface FilterSpec {
    * be undone, and the values it holds (or none) never count as a filter the reader set.
    */
   defaultValues?: readonly string[];
+  /** One value at most: a tick replaces the previous one (the endpoint takes a single value). */
+  single?: boolean;
 }
 
 /** Beyond this many, the button counts instead of naming. */
@@ -150,11 +154,16 @@ function FacetedFilter({ filter }: { filter: FilterSpec }) {
                 return (
                   <CommandItem
                     key={option.value}
-                    onSelect={() => filter.onChange(toggleValue(filter.values, option.value))}
+                    onSelect={() =>
+                      filter.onChange(
+                        (filter.single ? pickValue : toggleValue)(filter.values, option.value),
+                      )
+                    }
                   >
                     <div
                       className={cn(
-                        "flex size-4 items-center justify-center rounded-[4px] border",
+                        "flex size-4 items-center justify-center border",
+                        filter.single ? "rounded-full" : "rounded-[4px]",
                         isSelected
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-input [&_svg]:invisible",

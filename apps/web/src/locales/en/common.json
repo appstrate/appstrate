@@ -454,6 +454,7 @@
   "toolbar.reset": "Reset",
   "toolbar.clearFilters": "Clear this filter",
   "toolbar.noResults": "No results found.",
+  "toolbar.filterAgent": "Agent",
   "validation.required": "This field is required",
   "validation.schema.required": "This field is required.",
   "validation.schema.type": "The value does not have the expected type.",

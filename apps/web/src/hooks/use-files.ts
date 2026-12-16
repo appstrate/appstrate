@@ -29,6 +29,8 @@ export interface FileListFilters {
   search?: string;
   purpose?: "user_upload" | "agent_output";
   runId?: string;
+  /** The files the runs of this agent (`@scope/name`) produced. */
+  packageId?: string;
   contextChatSessionId?: string;
   limit?: number;
   enabled?: boolean;
@@ -70,7 +72,7 @@ export function useFiles(filters: FileListFilters = {}) {
 
 /** The gallery's (or one run's) files, keyset-paged; `spanning`, every space's the reader reaches. The `[method, path]` prefix lets write invalidations reach it; the extra segment keeps it apart from `useFiles`. */
 export function useFilesPaged(
-  filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "limit"> & {
+  filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "packageId" | "limit"> & {
     spanning?: boolean;
   } = {},
 ) {
@@ -81,6 +83,7 @@ export function useFilesPaged(
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
+    packageId: filters.packageId,
     q: filters.search || undefined,
     limit: filters.limit ?? 25,
   };
@@ -94,7 +97,7 @@ export function useFilesPaged(
       fetchFilePage(scope.acrossOrgId, { ...query, startingAfter: pageParam }, header, signal),
     ...keysetPaging,
     enabled: scope.enabled,
-    // The previous result stays on screen while a new search or purpose loads.
+    // The previous result stays on screen while a new search, purpose or agent loads.
     meta: { filesScope },
     placeholderData: (previous, previousQuery) =>
       previousQuery?.meta?.filesScope === filesScope ? previous : undefined,
