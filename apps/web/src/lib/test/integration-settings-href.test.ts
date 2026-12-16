@@ -45,12 +45,13 @@ describe("leavesEditor on an integration's Définition", () => {
 
   it("lets the definition editor move between its own sections", () => {
     expect(leaves(identity, definitionHref("auth-methods"))).toBe(false);
-    expect(leaves(identity, definitionHref("tools"))).toBe(false);
+    expect(leaves(identity, definitionHref("source"))).toBe(false);
   });
 
   it("stops a switch to a section another view renders", () => {
     expect(leaves(identity, definitionHref("functioning"))).toBe(true);
     expect(leaves(identity, `${SHEET}#files`)).toBe(true);
+    expect(leaves(identity, `${SHEET}#tools`)).toBe(true);
   });
 
   it("lets the raw manifest open over Identité", () => {

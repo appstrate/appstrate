@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Spawn resolver — the space's tool policy reaches the sidecar: the blocked tools through
- * `blockedTools`, and through `approvedToolFingerprints` the fingerprints approved for every
- * exposed tool holding an approval (declared or not, closed or open catalog) and for each
- * undeclared tool the agent names on a closed remote catalog (`[]` when none is approved).
+ * Spawn resolver — the tool policy reaches the sidecar: the tools the space and the organization
+ * block through `blockedTools`, and through `approvedToolFingerprints` the fingerprints the
+ * organization approved for every exposed tool holding an approval (declared or not, closed or open
+ * catalog) and for each undeclared tool the agent names on a closed remote catalog (`[]` when none
+ * is approved).
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -48,7 +49,7 @@ const manifest = (open: boolean) =>
 const agentSelecting = (id: string, range: string, tools: string[] | "*") =>
   agentSelectingTools(id, tools, { name: "@orga/agent", range }) as never;
 
-describe("resolveIntegrationSpawns — space tool policy", () => {
+describe("resolveIntegrationSpawns — tool policy", () => {
   let ctx: TestContext;
 
   async function seed(open = false) {
@@ -74,7 +75,7 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
   }
 
   const approve = (toolName: string) =>
-    insertToolApprovals(policyTarget(ctx, INTEG), [{ toolName, fingerprint: FINGERPRINT }]);
+    insertToolApprovals(orgPolicyTarget(ctx, INTEG), [{ toolName, fingerprint: FINGERPRINT }]);
 
   beforeEach(async () => {
     await truncateAll();
@@ -171,7 +172,7 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
     await seed();
     const total = MAX_APPROVED_FINGERPRINTS_PER_TOOL + 3;
     await insertToolApprovals(
-      policyTarget(ctx, INTEG),
+      orgPolicyTarget(ctx, INTEG),
       fillerApprovals("write", total, { datedFrom: new Date(Date.UTC(2026, 0, 1)) }),
     );
     const sent = (await spawn(["write"])).approvedToolFingerprints!.write!;
@@ -179,36 +180,24 @@ describe("resolveIntegrationSpawns — space tool policy", () => {
     expect(sent[0]).toBe(fillerFingerprint(total - 1));
   });
 
-  it("carries only the organization's fingerprints of a tool the organization approved", async () => {
+  it("carries the organization's fingerprints, newest first", async () => {
     await seed();
-    const [orgA, orgB, spaceB] = ["a", "b", "c"].map((c) => c.repeat(64)) as [
-      string,
-      string,
-      string,
-    ];
+    const [first, second] = ["a", "b"].map((c) => c.repeat(64)) as [string, string];
     await insertToolApprovals(orgPolicyTarget(ctx, INTEG), [
-      { toolName: "write", fingerprint: orgA },
+      { toolName: "write", fingerprint: first },
     ]);
-    await insertToolApprovals(policyTarget(ctx, INTEG), [
-      { toolName: "write", fingerprint: spaceB },
-      { toolName: "other", fingerprint: spaceB },
-    ]);
-    // The space's approval of a tool the organization did not approve still counts.
-    expect((await spawn(["write", "other"])).approvedToolFingerprints).toEqual({
-      write: [orgA],
-      other: [spaceB],
-    });
+    expect((await spawn(["write"])).approvedToolFingerprints).toEqual({ write: [first] });
     await insertToolApprovals(orgPolicyTarget(ctx, INTEG), [
-      { toolName: "write", fingerprint: orgB, approvedAt: new Date(Date.now() + 1000) },
+      { toolName: "write", fingerprint: second, approvedAt: new Date(Date.now() + 1000) },
     ]);
-    expect((await spawn(["write"])).approvedToolFingerprints).toEqual({ write: [orgB, orgA] });
+    expect((await spawn(["write"])).approvedToolFingerprints).toEqual({ write: [second, first] });
   });
 
   it("withholds the pinned tools past the bound a spec carries rather than leave them unchecked", async () => {
     await seed(true);
     const names = Array.from({ length: OBSERVED_TOOLS_MAX_COUNT + 2 }, (_, i) => `t${i}`);
     await insertToolApprovals(
-      policyTarget(ctx, INTEG),
+      orgPolicyTarget(ctx, INTEG),
       names.map((toolName) => ({ toolName, fingerprint: FINGERPRINT })),
     );
     const spec = await spawn("*");

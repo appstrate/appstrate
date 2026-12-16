@@ -324,21 +324,12 @@ describe("the review", () => {
   });
 });
 
-/** The choice's radio, which Radix draws as a `button`. */
-const radio = (html: string, mode: "review" | "trust") =>
-  new RegExp(`<button[^>]*id="integration-wizard-mode-${mode}"[^>]*>`).exec(html)?.[0] ?? "";
-const checked = (html: string, mode: "review" | "trust") =>
-  radio(html, mode).includes('aria-checked="true"');
-
 describe("the tools step", () => {
   const choice = (
-    trustAll: boolean,
     over: { otherDraftChanges?: boolean; pending?: boolean; draftMoved?: boolean } = {},
   ) =>
     render(
       <ToolsChoice
-        trustAll={trustAll}
-        onTrustAllChange={noop}
         proposal={null}
         includeDocs
         onIncludeDocsChange={noop}
@@ -352,31 +343,22 @@ describe("the tools step", () => {
         draftMoved={over.draftMoved ?? false}
       />,
     );
-  it("offers the review in each space, by default, and trusting the whole server", () => {
-    const html = choice(false);
-    expect(html).toContain(agentsFr["integrationWizard.tools.mode.review.label"]);
-    expect(html).toContain(agentsFr["integrationWizard.tools.mode.trust.label"]);
-    expect(checked(html, "review")).toBe(true);
-    expect(checked(html, "trust")).toBe(false);
-    expect(checked(choice(true), "trust")).toBe(true);
-  });
-
   it("declares no tool to pick and names the version it publishes", () => {
-    const html = choice(false);
+    const html = choice();
     expect(html).not.toContain("integration-wizard-tool-");
     expect(html).toContain("Publier la version 1.1.0");
   });
 
   it("warns that the draft's other unpublished changes ship with it", () => {
-    expect(choice(false)).not.toContain("integration-wizard-draft-changes");
-    const html = choice(false, { otherDraftChanges: true });
+    expect(choice()).not.toContain("integration-wizard-draft-changes");
+    const html = choice({ otherDraftChanges: true });
     expect(html).toContain("integration-wizard-draft-changes");
     expect(html).toContain('href="/o/acme/s/spc_a/integrations/@org/acme"');
   });
 
   it("says the draft moved after a publish refused with 412, and offers the full submit again", () => {
-    expect(choice(false)).not.toContain("integration-wizard-draft-moved");
-    const html = choice(false, { draftMoved: true });
+    expect(choice()).not.toContain("integration-wizard-draft-moved");
+    const html = choice({ draftMoved: true });
     expect(html).toContain("integration-wizard-draft-moved");
     expect(html).toContain("Publier la version 1.1.0");
   });
@@ -384,8 +366,6 @@ describe("the tools step", () => {
   it("offers the server's instructions as INTEGRATION.md, with the truncation warning", () => {
     const html = render(
       <ToolsChoice
-        trustAll={false}
-        onTrustAllChange={noop}
         proposal={{
           instructions: "# Acme\nCall search first.",
           warnings: [{ code: "instructions_truncated", message: "cut" }],
@@ -404,13 +384,7 @@ describe("the tools step", () => {
     expect(html).toContain(agentsFr["integrationWizard.tools.docs"]);
     expect(html).toContain(agentsFr["integrationWizard.tools.docsPreview"]);
     expect(html).toContain(agentsFr["integrationEditor.discover.warning.instructions_truncated"]);
-    expect(choice(false)).not.toContain(agentsFr["integrationWizard.tools.docs"]);
-  });
-
-  it("freezes the choice while saving", () => {
-    // The fieldset disables every control it holds.
-    expect(choice(false)).not.toMatch(/<fieldset[^>]*disabled/);
-    expect(choice(false, { pending: true })).toMatch(/<fieldset[^>]*disabled/);
+    expect(choice()).not.toContain(agentsFr["integrationWizard.tools.docs"]);
   });
 });
 
@@ -443,11 +417,6 @@ describe("the tools step, resumed", () => {
     const clean = step(draft, false);
     expect(clean).toContain("integration-wizard-publish");
     expect(clean).not.toContain("integration-wizard-draft-changes");
-  });
-
-  it("starts on the choice an earlier save wrote", () => {
-    const html = step({ ...draft, allow_undeclared_tools: true }, false);
-    expect(checked(html, "trust")).toBe(true);
   });
 
   it("asks a caller who cannot write the home for nothing", () => {

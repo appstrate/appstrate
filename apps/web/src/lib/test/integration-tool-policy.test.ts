@@ -8,10 +8,8 @@ import {
   isToolWithoutPermission,
   isUsableToolStatus,
   latestApprovals,
-  reviewAfter,
   reviewItems,
   reviewKey,
-  toolHints,
   type ToolPolicy,
 } from "../integration-tool-policy";
 
@@ -29,7 +27,6 @@ const policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> = {
       definition: { description: "Search" },
       approved_by: null,
       approved_at: "2026-11-01T00:00:00.000Z",
-      level: "space",
     },
   ],
   blocks: [
@@ -41,56 +38,28 @@ const policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> = {
     },
   ],
 };
-const catalog = [
-  { name: "declared", status: "available" as const },
-  { name: "search", status: "pending" as const },
-  { name: "export", status: "blocked" as const },
-];
-
 describe("reviewItems", () => {
   it("lists pending tools' definitions no approval covers, with the one they replace", () => {
-    const items = reviewItems(catalog, policy);
+    const items = reviewItems(["search"], policy);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
       name: "search",
       fingerprint: "fp-new",
-      description: "Search pages",
-      approved: { fingerprint: "fp-old", definition: { description: "Search" } },
-    });
-  });
-
-  it("keeps a tool whose definition was too large, and skips non-pending tools", () => {
-    const items = reviewItems([{ name: "export", status: "pending" }], policy);
-    expect(items).toEqual([
-      {
-        name: "export",
-        fingerprint: "fp-e",
-        definition: null,
-        description: null,
-        hints: { readOnly: false, destructive: false },
-        approved: null,
+      definition: { description: "Search pages" },
+      approved: {
+        fingerprint: "fp-old",
+        definition: { description: "Search" },
+        approved_by: null,
+        approved_at: "2026-11-01T00:00:00.000Z",
       },
-    ]);
+    });
   });
-});
 
-describe("toolHints", () => {
-  it("reads only literal true hints from the server's annotations", () => {
-    expect(toolHints({ annotations: { readOnlyHint: true, destructiveHint: false } })).toEqual({
-      readOnly: true,
-      destructive: false,
-    });
-    expect(toolHints({ annotations: { destructiveHint: true } })).toEqual({
-      readOnly: false,
-      destructive: true,
-    });
-    for (const definition of [null, {}, { annotations: null }, { annotations: "x" }]) {
-      expect(toolHints(definition)).toEqual({ readOnly: false, destructive: false });
-    }
-    expect(toolHints({ annotations: { readOnlyHint: "true", destructiveHint: 1 } })).toEqual({
-      readOnly: false,
-      destructive: false,
-    });
+  it("keeps a tool whose definition was too large, and one no listing carries", () => {
+    expect(reviewItems(["export", "gone"], policy)).toEqual([
+      { name: "export", fingerprint: "fp-e", definition: null, approved: null },
+      { name: "gone", fingerprint: null, definition: null, approved: null },
+    ]);
   });
 });
 
@@ -101,7 +70,6 @@ describe("latestApprovals / newest approval", () => {
     definition: { description },
     approved_by: null,
     approved_at,
-    level: "space" as const,
   });
 
   it("keeps the newest approval of a tool, whatever the order", () => {
@@ -110,11 +78,16 @@ describe("latestApprovals / newest approval", () => {
       approval("fp-a", "2026-11-01T00:00:00.000Z", "A"),
     ];
     expect(latestApprovals(approvals).get("search")?.fingerprint).toBe("fp-b");
-    const items = reviewItems([{ name: "search", status: "pending" }], {
+    const items = reviewItems(["search"], {
       listed: [{ name: "search", fingerprint: "fp-c", definition: {} }],
       approvals,
     });
-    expect(items[0]?.approved).toEqual({ fingerprint: "fp-b", definition: { description: "B" } });
+    expect(items[0]?.approved).toEqual({
+      fingerprint: "fp-b",
+      definition: { description: "B" },
+      approved_by: null,
+      approved_at: "2026-11-05T00:00:00.000Z",
+    });
   });
 });
 
@@ -188,20 +161,10 @@ describe("isUsableToolStatus", () => {
   });
 });
 
-describe("the review queue", () => {
-  const item = (name: string, fingerprint: string | null) =>
-    ({ name, fingerprint }) as Parameters<typeof reviewAfter>[0][number];
-  const queue = [item("search", "a"), item("search", "b"), item("export", null)];
-
+describe("reviewKey", () => {
   it("tells apart two definitions of one tool", () => {
-    expect(reviewKey(queue[0]!)).not.toBe(reviewKey(queue[1]!));
-    expect(reviewKey(queue[2]!)).toBe(reviewKey(item("export", null)));
-  });
-
-  it("moves on to the next review, the one before at the end, none once the queue is done", () => {
-    expect(reviewAfter(queue, reviewKey(queue[0]!))).toBe(reviewKey(queue[1]!));
-    expect(reviewAfter(queue, reviewKey(queue[2]!))).toBe(reviewKey(queue[1]!));
-    expect(reviewAfter([queue[2]!], reviewKey(queue[2]!))).toBeNull();
-    expect(reviewAfter(queue, "gone")).toBeNull();
+    const key = (name: string, fingerprint: string | null) => reviewKey({ name, fingerprint });
+    expect(key("search", "a")).not.toBe(key("search", "b"));
+    expect(key("export", null)).toBe(key("export", null));
   });
 });

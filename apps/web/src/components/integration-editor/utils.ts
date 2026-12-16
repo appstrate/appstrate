@@ -397,19 +397,3 @@ export function setToolsPolicy(manifest: Rec, list: ToolPolicyState[]): Rec {
   next.tools_policy = tp;
   return next;
 }
-
-/** AFPS §7.8 top-level `allow_undeclared_tools`; `false` when absent or malformed. */
-export function getAllowUndeclaredTools(manifest: Rec): boolean {
-  return manifest.allow_undeclared_tools === true;
-}
-
-/** Omits the field when `false` (the AFPS default). */
-export function setAllowUndeclaredTools(manifest: Rec, value: boolean): Rec {
-  const next = { ...manifest };
-  if (value) {
-    next.allow_undeclared_tools = true;
-  } else {
-    delete next.allow_undeclared_tools;
-  }
-  return next;
-}

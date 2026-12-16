@@ -21,12 +21,7 @@ export const AGENT_DEFINITION_SECTIONS = ["general", "schema", "skills", "integr
 export type AgentDefinitionSection = (typeof AGENT_DEFINITION_SECTIONS)[number];
 
 /** `functioning` is the read of a reader who may not edit it. */
-export const INTEGRATION_DEFINITION_SECTIONS = [
-  "identity",
-  "source",
-  "auth-methods",
-  "tools",
-] as const;
+export const INTEGRATION_DEFINITION_SECTIONS = ["identity", "source", "auth-methods"] as const;
 
 export type IntegrationDefinitionRailSection =
   (typeof INTEGRATION_DEFINITION_SECTIONS)[number] | "functioning";

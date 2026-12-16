@@ -254,7 +254,6 @@ describe("t() keys", () => {
  * alone. Kept alphabetical.
  */
 const DYNAMIC_KEY_PREFIXES = [
-  "agents:integrationWizard.tools.mode.", // components/integration-wizard/tools-step.tsx — t(`…mode.${option.value}.label`)
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal

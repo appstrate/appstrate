@@ -520,46 +520,29 @@ describe("toolsPublishVersion — never lower", () => {
 describe("toolsPublishBody", () => {
   const draft = { name: "@org/acme", version: "1.0.0", tools_policy: { kept: {} } };
 
-  it("declares nothing by default: no tool, no default selection, no wildcard", () => {
-    const { manifest } = toolsPublishBody(draft, { trustAll: false, version: "1.0.0" });
+  it("declares nothing: no tool, no default selection, no wildcard", () => {
+    const { manifest } = toolsPublishBody(draft, { version: "1.0.0" });
     expect(manifest).toEqual(draft);
     expect(manifest).not.toHaveProperty("allow_undeclared_tools");
     expect(manifest).not.toHaveProperty("default_tools");
   });
 
-  it("trusting every tool sets the wildcard and the version, and nothing else", () => {
-    const { manifest } = toolsPublishBody(draft, { trustAll: true, version: "1.1.0" });
-    expect(manifest).toEqual({ ...draft, version: "1.1.0", allow_undeclared_tools: true });
-  });
-
-  it("takes back a wildcard an earlier save wrote", () => {
-    const { manifest } = toolsPublishBody(
-      { ...draft, allow_undeclared_tools: true },
-      { trustAll: false, version: "1.0.0" },
-    );
-    expect(manifest).not.toHaveProperty("allow_undeclared_tools");
-  });
-
   it("writes no file unless the server's instructions are kept", () => {
-    expect(toolsPublishBody(draft, { trustAll: true, version: "1.1.0" })).not.toHaveProperty(
-      "operations",
-    );
+    expect(toolsPublishBody(draft, { version: "1.1.0" })).not.toHaveProperty("operations");
     const body = toolsPublishBody(draft, {
-      trustAll: false,
       version: "1.0.0",
       instructions: "# Acme",
     });
     expect(body.operations).toEqual([{ op: "write", path: "INTEGRATION.md", text: "# Acme" }]);
-    expect(
-      toolsPublishBody(draft, { trustAll: false, version: "1.0.0", removeDocs: true }).operations,
-    ).toEqual([{ op: "delete", path: "INTEGRATION.md" }]);
+    expect(toolsPublishBody(draft, { version: "1.0.0", removeDocs: true }).operations).toEqual([
+      { op: "delete", path: "INTEGRATION.md" },
+    ]);
   });
 
   it("fills only the identity the draft left empty, and never tools", () => {
     const { manifest } = toolsPublishBody(
       { ...draft, display_name: "Mine", description: "" },
       {
-        trustAll: false,
         version: "1.0.0",
         proposed: { display_name: "Server", description: "From server", tools_policy: { x: {} } },
       },

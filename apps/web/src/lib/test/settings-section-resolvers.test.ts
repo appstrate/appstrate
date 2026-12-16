@@ -111,6 +111,10 @@ describe("the section an integration's Définition opens", () => {
     expect(resolveIntegrationDefinitionSection("source", { hasDefinition: false })).toBe(
       "functioning",
     );
-    expect(resolveIntegrationDefinitionSection("tools", { hasDefinition: false })).toBe("tools");
+    // The tools are the sheet's « Outils » tab, not a section of the Définition.
+    expect(resolveIntegrationDefinitionSection("tools", { hasDefinition: true })).toBe("identity");
+    expect(resolveIntegrationDefinitionSection("tools", { hasDefinition: false })).toBe(
+      "functioning",
+    );
   });
 });

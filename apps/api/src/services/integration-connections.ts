@@ -95,7 +95,6 @@ import {
   ownRowInSpace,
   ownUsableInSpace,
   sharedInto,
-  usableByAnyUserInSpace,
   usableByItsOwnerIn,
   usableInSpace,
   type ConnectionCaller,
@@ -786,26 +785,6 @@ export async function listReachableConnections(
       context.principal && meConnectionAuthorityFilter(context.principal),
     ),
   );
-}
-
-/**
- * Of `userIds`, those whose usable connections in `spaceId` include `connectionId`: everyone when
- * it is shared into the space, else its owner when the space lets the owner bind it. One query.
- */
-export async function usersReachingConnection(
-  spaceId: string,
-  connectionId: string,
-  userIds: readonly string[],
-): Promise<string[]> {
-  if (userIds.length === 0) return [];
-  const [row] = await db
-    .select({ userId: integrationConnections.userId, shared: sql<boolean>`${sharedInto(spaceId)}` })
-    .from(integrationConnections)
-    .where(
-      and(eq(integrationConnections.id, connectionId), usableByAnyUserInSpace(spaceId, userIds)),
-    );
-  if (!row) return [];
-  return row.shared ? [...userIds] : userIds.filter((id) => id === row.userId);
 }
 
 function loadSelectableRows(where: SQL | undefined) {

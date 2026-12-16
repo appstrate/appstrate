@@ -165,9 +165,9 @@ describe("the integration overview", () => {
     expect(html).not.toContain("@acme/unrelated");
   });
 
-  it("opens the tools at their section's address, carrying nothing else", () => {
+  it("opens the tools on the sheet's « Outils » tab, carrying nothing else", () => {
     const html = renderOverview([]);
-    expect(html).toContain('href="/o/acme/packages/@acme/gmail?section=tools#definition"');
+    expect(html).toContain('href="/o/acme/packages/@acme/gmail#tools"');
   });
 
   it("draws the tools stat with no link for a reader the sheet does not open for", () => {

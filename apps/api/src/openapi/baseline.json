@@ -2634,12 +2634,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Appstrate-Space-Approved-Tools": {
-                "description": "An RFC 9651 Structured Field List of Inner Lists of two strings, `(\"<integrationId>\" \"<tool>\")`, e.g. `(\"@acme/notion\" \"export_all\"), (\"@acme/crm\" \"créer\")` (non-ASCII text is a Display String, `%\"cr%c3%a9er\"`). Present only when the exported agent selects tools that run in the current space because the space approved their definition (undeclared tools of a closed catalog the organization has not approved: an organization approval holds in any space of the organization). The archive does not carry that approval: whoever imports it elsewhere must review those tools there.",
-                "schema": {
-                  "type": "string"
-                }
               }
             },
             "content": {
@@ -8983,7 +8977,7 @@
         "operationId": "getIntegrationToolPolicy",
         "tags": ["Integrations"],
         "summary": "Read what the space decided about the integration's tools",
-        "description": "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` (pinned definitions, several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
+        "description": "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (pinned definitions, several fingerprints per tool may coexist; only the organization approves, `POST /api/org-integrations/{scope}/{name}/tool-policy/approvals`) and its `tool_admission` rule, and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. A space only restricts: it blocks, it never approves. Requires `integrations:read`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9018,8 +9012,13 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["listed", "approvals", "blocks"],
+                  "required": ["tool_admission", "listed", "approvals", "blocks", "tools"],
                   "properties": {
+                    "tool_admission": {
+                      "type": "string",
+                      "enum": ["review", "auto"],
+                      "description": "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval."
+                    },
                     "listed": {
                       "type": "array",
                       "items": {
@@ -9049,8 +9048,7 @@
                           "fingerprint",
                           "definition",
                           "approved_by",
-                          "approved_at",
-                          "level"
+                          "approved_at"
                         ],
                         "properties": {
                           "tool_name": {
@@ -9065,16 +9063,12 @@
                             "description": "The definition reviewed when it was approved."
                           },
                           "approved_by": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
                           },
                           "approved_at": {
                             "type": "string",
                             "format": "date-time"
-                          },
-                          "level": {
-                            "type": "string",
-                            "enum": ["space", "organization"],
-                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
                           }
                         },
                         "additionalProperties": false
@@ -9099,10 +9093,108 @@
                           "level": {
                             "type": "string",
                             "enum": ["space", "organization"],
-                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
                           }
                         },
                         "additionalProperties": false
+                      }
+                    },
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "status",
+                          "organization_status",
+                          "origin",
+                          "modified",
+                          "approval",
+                          "block"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                          },
+                          "policy": {
+                            "type": "object",
+                            "properties": {
+                              "required_scopes": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "approval": {
+                            "type": ["object", "null"],
+                            "description": "The tool's newest approval, at any definition; `null`: none.",
+                            "required": ["approved_by", "approved_at"],
+                            "properties": {
+                              "approved_by": {
+                                "type": ["string", "null"],
+                                "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
+                              },
+                              "approved_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "block": {
+                            "type": ["object", "null"],
+                            "description": "A `blocked` tool only: the block that decides it (`block_level`); else `null`.",
+                            "required": ["blocked_by", "blocked_at", "level"],
+                            "properties": {
+                              "blocked_by": {
+                                "type": ["string", "null"]
+                              },
+                              "blocked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": ["space", "organization"],
+                                "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
                       }
                     }
                   }
@@ -9118,299 +9210,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/api/integrations/{packageId}/tool-policy/approvals": {
-      "post": {
-        "operationId": "approveIntegrationTools",
-        "tags": ["Integrations"],
-        "summary": "Approve (pin) the current definition of tools in the space",
-        "description": "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most 32 definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "name": "packageId",
-            "in": "path",
-            "required": true,
-            "description": "Integration package id (e.g. `@official/gmail`).",
-            "schema": {
-              "type": "string",
-              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["tools"],
-                "properties": {
-                  "tools": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 100,
-                    "items": {
-                      "type": "object",
-                      "required": ["name", "fingerprint"],
-                      "properties": {
-                        "name": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 128
-                        },
-                        "fingerprint": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{64}$",
-                          "description": "A SHA-256 tool definition fingerprint, as the tool policy lists it."
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Approved",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved. `tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          }
-        }
-      }
-    },
-    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}": {
-      "delete": {
-        "operationId": "revokeIntegrationToolApproval",
-        "tags": ["Integrations"],
-        "summary": "Withdraw every approval of a tool in the space",
-        "description": "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "name": "packageId",
-            "in": "path",
-            "required": true,
-            "description": "Integration package id (e.g. `@official/gmail`).",
-            "schema": {
-              "type": "string",
-              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
-            }
-          },
-          {
-            "name": "toolName",
-            "in": "path",
-            "required": true,
-            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No approval of the tool remains",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          }
-        }
-      }
-    },
-    "/api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}": {
-      "delete": {
-        "operationId": "revokeIntegrationToolDefinitionApproval",
-        "tags": ["Integrations"],
-        "summary": "Withdraw the approval of one definition of a tool in the space",
-        "description": "Removes the one approved fingerprint of the tool set for this space; its other approved definitions and any organization approval stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` with the fingerprint, when a definition was removed. Requires `integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "name": "packageId",
-            "in": "path",
-            "required": true,
-            "description": "Integration package id (e.g. `@official/gmail`).",
-            "schema": {
-              "type": "string",
-              "pattern": "^@[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*$"
-            }
-          },
-          {
-            "name": "toolName",
-            "in": "path",
-            "required": true,
-            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          },
-          {
-            "name": "fingerprint",
-            "in": "path",
-            "required": true,
-            "description": "The approved definition's fingerprint: 64 lowercase hexadecimal characters.",
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Definition no longer approved",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `integrations:configure` is missing.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -9989,7 +9788,7 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name", "status", "origin", "modified"],
+                        "required": ["name", "status", "organization_status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
@@ -10000,26 +9799,26 @@
                           "status": {
                             "type": "string",
                             "enum": ["available", "missing", "pending", "blocked"],
-                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
                           },
                           "block_level": {
                             "type": "string",
                             "enum": ["space", "organization"],
                             "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
                           },
-                          "approval_level": {
-                            "type": "string",
-                            "enum": ["space", "organization"],
-                            "description": "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own."
-                          },
                           "origin": {
                             "type": "string",
                             "enum": ["declared", "approved", "listed"],
-                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it."
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
                           },
                           "modified": {
                             "type": "boolean",
-                            "description": "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
                           },
                           "policy": {
                             "type": "object",
@@ -13939,7 +13738,7 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name", "status", "origin", "modified"],
+                        "required": ["name", "status", "organization_status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
@@ -13950,26 +13749,26 @@
                           "status": {
                             "type": "string",
                             "enum": ["available", "missing", "pending", "blocked"],
-                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
                           },
                           "block_level": {
                             "type": "string",
                             "enum": ["space", "organization"],
                             "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
                           },
-                          "approval_level": {
-                            "type": "string",
-                            "enum": ["space", "organization"],
-                            "description": "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own."
-                          },
                           "origin": {
                             "type": "string",
                             "enum": ["declared", "approved", "listed"],
-                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it."
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
                           },
                           "modified": {
                             "type": "boolean",
-                            "description": "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
                           },
                           "policy": {
                             "type": "object",
@@ -15694,7 +15493,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Read what the organization decided about the integration's tools",
-        "description": "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), and the organization's own `approvals` and `blocks` (`level: organization`), which hold in every space. Requires `org-integrations:configure`, which is never granted to an API key.",
+        "description": "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (the only ones: a space never approves) and its own `blocks` (`level: organization`), which hold in every space, and its `tool_admission` rule. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15722,8 +15521,13 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["listed", "approvals", "blocks"],
+                  "required": ["tool_admission", "listed", "approvals", "blocks", "tools"],
                   "properties": {
+                    "tool_admission": {
+                      "type": "string",
+                      "enum": ["review", "auto"],
+                      "description": "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval."
+                    },
                     "listed": {
                       "type": "array",
                       "items": {
@@ -15753,8 +15557,7 @@
                           "fingerprint",
                           "definition",
                           "approved_by",
-                          "approved_at",
-                          "level"
+                          "approved_at"
                         ],
                         "properties": {
                           "tool_name": {
@@ -15769,16 +15572,12 @@
                             "description": "The definition reviewed when it was approved."
                           },
                           "approved_by": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
                           },
                           "approved_at": {
                             "type": "string",
                             "format": "date-time"
-                          },
-                          "level": {
-                            "type": "string",
-                            "enum": ["space", "organization"],
-                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
                           }
                         },
                         "additionalProperties": false
@@ -15803,10 +15602,108 @@
                           "level": {
                             "type": "string",
                             "enum": ["space", "organization"],
-                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own."
+                            "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
                           }
                         },
                         "additionalProperties": false
+                      }
+                    },
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "status",
+                          "organization_status",
+                          "origin",
+                          "modified",
+                          "approval",
+                          "block"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                          },
+                          "policy": {
+                            "type": "object",
+                            "properties": {
+                              "required_scopes": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "approval": {
+                            "type": ["object", "null"],
+                            "description": "The tool's newest approval, at any definition; `null`: none.",
+                            "required": ["approved_by", "approved_at"],
+                            "properties": {
+                              "approved_by": {
+                                "type": ["string", "null"],
+                                "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
+                              },
+                              "approved_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "block": {
+                            "type": ["object", "null"],
+                            "description": "A `blocked` tool only: the block that decides it (`block_level`); else `null`.",
+                            "required": ["blocked_by", "blocked_at", "level"],
+                            "properties": {
+                              "blocked_by": {
+                                "type": ["string", "null"]
+                              },
+                              "blocked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": ["space", "organization"],
+                                "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
                       }
                     }
                   }
@@ -15826,6 +15723,106 @@
         }
       }
     },
+    "/api/org-integrations/{scope}/{name}/tool-policy/admission": {
+      "put": {
+        "operationId": "setOrgIntegrationToolAdmission",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Set the organization's rule for the tools nobody decided on yet",
+        "description": "Replaces the integration's `tool_admission` rule (see the schema). When the rule changed, it is applied at once to the listings the organization already holds, as a new listing would be: what it now admits among the tools waiting is approved automatically (`approved_by: null`, audited as `integration.tool.approved`), the rest stays pending. Audited as `integration.tool_admission.updated`, when the rule changed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["tool_admission"],
+                "properties": {
+                  "tool_admission": {
+                    "type": "string",
+                    "enum": ["review", "auto"],
+                    "description": "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rule in force.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["tool_admission"],
+                  "properties": {
+                    "tool_admission": {
+                      "type": "string",
+                      "enum": ["review", "auto"],
+                      "description": "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/org-integrations/{scope}/{name}/tool-policy/approvals": {
       "post": {
         "operationId": "approveOrgIntegrationTools",
@@ -15834,7 +15831,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Approve (pin) the current definition of tools for the whole organization",
-        "description": "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "description": "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved, and an undeclared tool of a closed catalog runs at all; a space may still block it. Another fingerprint already approved for the same tool stays approved; at most 32 definitions of one tool are approved (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15901,7 +15898,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -15922,7 +15919,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions at this level; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
+            "description": "`tool_snapshot_stale` — the server no longer lists the named tools (`tools`) at that fingerprint: refresh the snapshot and review again; `tool_definition_unavailable` — the listed definition of the named tools (`tools`) was too large to keep, so it cannot be reviewed nor approved; `tool_approvals_limit` — the named tools (`tools`) would exceed 32 approved definitions ; `tool_hidden` — the named tools (`tools`) are ones the platform hides (`hidden_tools`, the connect tool), and cannot be approved.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -15953,7 +15950,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Withdraw every organization approval of a tool",
-        "description": "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "description": "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -15995,7 +15992,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16015,6 +16012,24 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "description": "`tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -16029,7 +16044,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Withdraw the organization's approval of one definition of a tool",
-        "description": "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "description": "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16081,7 +16096,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16101,6 +16116,24 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "description": "`tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -16115,7 +16148,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Block tools of the integration in every space of the organization",
-        "description": "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "description": "Blocks the named tools, declared or not, in every space: no space can lift an organization block. Already blocked names are ignored. Each space has at most 500 tools per integration blocked, its own and the organization's together (`409 tool_blocks_limit`, judged against the space blocking the most). Audited as `integration.tool.blocked` (`level: organization`), one event per tool newly blocked. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16170,7 +16203,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16222,7 +16255,7 @@
         },
         "tags": ["Integrations"],
         "summary": "Lift the organization's block on a tool",
-        "description": "Lifts the organization's block; a space's own block of the tool stays. Answers 204 whether or not the organization blocked it (the audit event `integration.tool.unblocked`, `level: organization`, is recorded only when a block was lifted). Requires `org-integrations:configure` and a dashboard session (any other credential: `403 dashboard_session_required`). Rate limited to 30 requests per minute.",
+        "description": "Lifts the organization's block; a space's own block of the tool stays. Answers 204 whether or not the organization blocked it (the audit event `integration.tool.unblocked`, `level: organization`, is recorded only when a block was lifted). Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -16264,7 +16297,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise `org-integrations:configure` is missing.",
+            "description": "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -16280,6 +16313,250 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks": {
+      "get": {
+        "operationId": "listOrgIntegrationToolSpaceBlocks",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "List the tools team spaces block on their own",
+        "description": "Each tool of the integration that a team space blocks on its own (a space block, `POST /api/integrations/{packageId}/tool-policy/blocks`), with those spaces, beside the organization's status of each tool. Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an integration the caller does not read, as for an unknown one.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tools team spaces block on their own.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["tools"],
+                  "properties": {
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["tool_name", "spaces"],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "spaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["id", "name", "value", "can_reset"],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["blocked_by", "blocked_at"],
+                                  "properties": {
+                                    "blocked_by": {
+                                      "type": ["string", "null"]
+                                    },
+                                    "blocked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                "can_reset": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset": {
+      "post": {
+        "operationId": "resetOrgIntegrationToolSpaceBlocks",
+        "x-appstrate-space": {
+          "kind": "organization"
+        },
+        "tags": ["Integrations"],
+        "summary": "Lift team spaces' own block on a tool",
+        "description": "In each space of `space_ids`, the space's own block of the tool is lifted, as `DELETE /api/integrations/{packageId}/tool-policy/blocks/{toolName}` lifts it there, in one statement, and audited as that door audits it (`integration.tool.unblocked`, `level: space`), with that space's id; the organization's block, if any, stays. A named space blocking nothing of its own is left as is, and audits nothing. Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (its `can_reset` in `GET …/tool-policy/space-blocks`). Requires a dashboard session (`403 dashboard_session_required`); rate limited to 30 requests per minute.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XOrgId"
+          },
+          {
+            "$ref": "#/components/parameters/PackageScope"
+          },
+          {
+            "$ref": "#/components/parameters/PackageName"
+          },
+          {
+            "name": "toolName",
+            "in": "path",
+            "required": true,
+            "description": "The tool's name as the server lists it, 1 to 128 characters (percent-encode a `/`).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["space_ids"],
+                "properties": {
+                  "space_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tools team spaces block on their own, as `GET …/tool-policy/space-blocks` lists them after the reset.",
+            "headers": {
+              "Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Appstrate-Version": {
+                "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["tools"],
+                  "properties": {
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["tool_name", "spaces"],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "spaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["id", "name", "value", "can_reset"],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["blocked_by", "blocked_at"],
+                                  "properties": {
+                                    "blocked_by": {
+                                      "type": ["string", "null"]
+                                    },
+                                    "blocked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                "can_reset": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -25999,7 +26276,7 @@
                               },
                               "tools": {
                                 "type": "object",
-                                "description": "A remote integration only: its tools as the space's approvals and blocks judge the last stored listing of its server. Read from what is stored: its server is not contacted, so one that stopped answering since still shows its last counts.",
+                                "description": "A remote integration only: its tools as the organization's approvals and the space's blocks judge the last stored listing of its server. Read from what is stored: its server is not contacted, so one that stopped answering since still shows its last counts.",
                                 "required": ["available", "pending_approval", "listed_at"],
                                 "properties": {
                                   "available": {
@@ -39459,7 +39736,7 @@
             }
           },
           "404": {
-            "description": "`not_found` — the integration is not active in this space, has no published version, or its catalog offers no tool of that `name` (hidden, the connect tool, an `api_call` tool, or undeclared while `allow_undeclared_tools` is not `true` and the space approved none of its definitions), before any exchange; `credential_not_found` — no connection the caller reaches, or `connection_id` names nothing the caller reaches (the same body whether it is another member's connection out of reach or no connection at all), or `connection_id` is passed for an integration that declares no authentication (call it without `connection_id`).",
+            "description": "`not_found` — the integration is not active in this space, has no published version, or its catalog offers no tool of that `name` (hidden, the connect tool, an `api_call` tool, or undeclared while `allow_undeclared_tools` is not `true` and the organization approved none of its definitions), before any exchange; `credential_not_found` — no connection the caller reaches, or `connection_id` names nothing the caller reaches (the same body whether it is another member's connection out of reach or no connection at all), or `connection_id` is passed for an integration that declares no authentication (call it without `connection_id`).",
             "content": {
               "application/problem+json": {
                 "schema": {

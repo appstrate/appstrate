@@ -464,9 +464,9 @@ export async function assertPackageMutationAccess(
 
 /**
  * The home rule as a boolean: may the caller write (and so run the draft of)
- * this package? Module-local; callers go through {@link assertDraftSelectorAllowed},
- * {@link assertDependencyDraftOverridesAllowed} or {@link defaultDefinitionSelector}.
- * `false`, never a throw.
+ * this package? Behind {@link assertDraftSelectorAllowed},
+ * {@link assertDependencyDraftOverridesAllowed}, {@link defaultDefinitionSelector} and
+ * {@link mayDecideTools}. `false`, never a throw.
  */
 async function holdsPackageWriteAuthority(c: Context<AppEnv>, packageId: string): Promise<boolean> {
   const orgId = c.get("orgId");
@@ -475,6 +475,17 @@ async function holdsPackageWriteAuthority(c: Context<AppEnv>, packageId: string)
   if (isSystemPackageRow(pkg) || pkg.orgId !== orgId) return false;
   const accessible = await packageAccessSpaces(c);
   return holdsHomeAuthority(pkg, accessible, packagePermission(pkg.type, "write"));
+}
+
+/**
+ * Who decides the organization's tools of an integration: a holder of `org-integrations:configure`,
+ * or whoever may write the integration in its home (declaring a tool already makes it available).
+ */
+export async function mayDecideTools(c: Context<AppEnv>, packageId: string): Promise<boolean> {
+  return (
+    c.get("permissions")?.has("org-integrations:configure") === true ||
+    holdsPackageWriteAuthority(c, packageId)
+  );
 }
 
 /**

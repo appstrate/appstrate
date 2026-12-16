@@ -118,6 +118,7 @@ export function packageRest(type: PackageType, packageId: string): StudioRest {
 export const SHEET_TABS = [
   "overview",
   "definition",
+  "tools",
   "files",
   "versions",
   "access",

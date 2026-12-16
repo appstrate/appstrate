@@ -104,11 +104,12 @@ test("each type draws its own tabs, and each tab renders", async ({
   await createAgent(apiClient, scope, agent);
   await createSkill(apiClient, scope, skill);
 
-  // An agent has no « Utilisé par » (no package declares an agent); a system package no history.
+  // An agent has no « Utilisé par » (no package declares an agent); a system package no history;
+  // only an integration has « Outils ».
   const cases: Array<[packageId: string, tabs: string[]]> = [
     [`${scope}/${agent}`, ["Aperçu", "Définition", "Fichiers", "Versions", "Accès"]],
     [`${scope}/${skill}`, ["Aperçu", "Définition", "Fichiers", "Versions", "Accès", "Utilisé par"]],
-    ["@appstrate/slack", ["Aperçu", "Définition", "Fichiers", "Accès", "Utilisé par"]],
+    ["@appstrate/slack", ["Aperçu", "Définition", "Outils", "Fichiers", "Accès", "Utilisé par"]],
   ];
   for (const [packageId, tabs] of cases) {
     await page.goto(at.packageSheet(packageId));

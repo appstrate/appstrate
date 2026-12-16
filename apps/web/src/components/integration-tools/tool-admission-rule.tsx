@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * « Quand le serveur ajoute ou modifie un outil »: the organization's rule for the tools nobody
+ * decided on yet, two choices applied at once. On an open catalog (the manifest allows undeclared
+ * tools) every listed tool is callable by the definition itself, so the rule has nothing to decide.
+ */
+
+import { useId } from "react";
+import { useTranslation } from "react-i18next";
+import { BookOpenCheck, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { Badge } from "@appstrate/ui/components/badge";
+import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
+import { RadioGroup } from "@appstrate/ui/components/radio-group";
+import { ChoiceTile } from "../app-ui/choice-tile";
+import { TOOL_ADMISSION_KEYS, type ToolAdmission } from "../../lib/integration-tool-policy";
+
+const CHOICES = [
+  { value: "review", icon: ShieldCheck, recommended: true },
+  { value: "auto", icon: BookOpenCheck, recommended: false },
+] as const satisfies readonly { value: ToolAdmission; icon: LucideIcon; recommended: boolean }[];
+
+export function ToolAdmissionRule({
+  value,
+  open,
+  disabled = false,
+  onChange,
+}: {
+  /** The rule in force, or the one being written. */
+  value: ToolAdmission;
+  /** The integration's definition opens its catalog: the rule does not apply. */
+  open: boolean;
+  /** The reader does not decide, or a change is being written. */
+  disabled?: boolean;
+  onChange: (value: ToolAdmission) => void;
+}) {
+  const { t } = useTranslation("agents");
+  const idPrefix = useId();
+  return (
+    <section
+      className="flex flex-col gap-3 rounded-lg border p-4"
+      aria-labelledby={`${idPrefix}-title`}
+      data-testid="tool-admission-rule"
+    >
+      <div className="flex flex-col gap-1">
+        <h3 id={`${idPrefix}-title`} className="text-sm font-medium">
+          {t("integrationTools.rule.title")}
+        </h3>
+        <p className="text-muted-foreground text-sm">{t("integrationTools.rule.description")}</p>
+      </div>
+      {open ? (
+        <Alert variant="info" size="sm" role="note" data-testid="tool-admission-open-catalog">
+          <AlertTitle>{t("integrationTools.rule.openCatalog.title")}</AlertTitle>
+          <AlertDescription>{t("integrationTools.rule.openCatalog.description")}</AlertDescription>
+        </Alert>
+      ) : (
+        <FieldSet className="@container gap-2" disabled={disabled}>
+          <FieldLegend variant="label" className="sr-only">
+            {t("integrationTools.rule.title")}
+          </FieldLegend>
+          <RadioGroup
+            value={value}
+            disabled={disabled}
+            onValueChange={(next) => onChange(next as ToolAdmission)}
+            className="grid-cols-1 gap-3 @2xl:grid-cols-2"
+          >
+            {CHOICES.map(({ value: choice, icon, recommended }) => (
+              <ChoiceTile
+                key={choice}
+                id={`${idPrefix}-${choice}`}
+                value={choice}
+                icon={icon}
+                data-testid={`tool-admission-${choice}`}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    {t(TOOL_ADMISSION_KEYS[choice].title)}
+                    {recommended && (
+                      <Badge variant="secondary" className="font-normal">
+                        {t("integrationTools.rule.recommended")}
+                      </Badge>
+                    )}
+                  </span>
+                }
+                description={t(TOOL_ADMISSION_KEYS[choice].description)}
+              />
+            ))}
+          </RadioGroup>
+        </FieldSet>
+      )}
+    </section>
+  );
+}

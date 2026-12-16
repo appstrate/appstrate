@@ -18,12 +18,11 @@ export function resolveIntegrationConfigurationSection(
   return "authentication";
 }
 
-/** An editor section for whoever edits the draft, else `functioning`; the tool catalogue for all. */
+/** An editor section for whoever edits the draft, else `functioning`. */
 export function resolveIntegrationDefinitionSection(
   requested: string | null,
   { hasDefinition }: { hasDefinition: boolean },
 ): IntegrationDefinitionRailSection {
-  if (requested === "tools") return requested;
   if (hasDefinition) {
     return requested && (INTEGRATION_DEFINITION_SECTIONS as readonly string[]).includes(requested)
       ? (requested as IntegrationDefinitionRailSection)
