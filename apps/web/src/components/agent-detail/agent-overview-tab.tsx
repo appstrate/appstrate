@@ -12,7 +12,7 @@ import {
   useAgentRunsInFlightAcross,
 } from "../../hooks/use-paginated-runs";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
-import { useSpacesFor } from "../../hooks/use-space-action";
+import { useAgentReach } from "../../hooks/use-agent-reach";
 import { useStudioPath } from "../../hooks/use-scope";
 import { usePackagePagePath } from "../../hooks/use-sheet-opens";
 import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
@@ -337,9 +337,9 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
 export function AgentOverviewSkeleton() {
   const { t } = useTranslation(["agents", "common"]);
   const spanning = useSpansSpaces();
-  // The page's own verdict before the detail gives the placements it is judged among: without
-  // `agents:read` the Aperçu is the role's notice, not the definition.
-  const fullRead = useSpacesFor({ permission: "agents:read" }).offered;
+  // The page's own guess before the detail answers: without `agents:read` the Aperçu is the role's
+  // notice, not the definition.
+  const { fullRead } = useAgentReach();
   const { scope, name } = useParams<{ scope: string; name: string }>();
   if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
   return (

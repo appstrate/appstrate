@@ -272,6 +272,18 @@ describe("the skill page's Actions", () => {
     expect(probe("deactivate", row)).toContain("<p>none</p>");
   });
 
+  it("leaves « Activer » to the band where the skill is not placed here: one deed, one place", () => {
+    const row = libraryItem({
+      placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],
+      activation: [{ spaceId: "spc_a", activate: "allowed", deactivate: "allowed" }],
+    });
+    const html = renderPage(false, <DeedProbe of="activate" />, (qc) => {
+      seedDetail(qc, skillDetail({ availability: null, space_ids: ["spc_b"] }));
+      seedLibrary(qc, row);
+    });
+    expect(html).toContain("<p>none</p>");
+  });
+
   it("offers neither where the served verdict refuses the reader", () => {
     const off = libraryItem({
       placements: [{ space_id: "spc_a", via: "home", state: "inactive", shared_by: null }],

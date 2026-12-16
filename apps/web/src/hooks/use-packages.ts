@@ -62,7 +62,7 @@ function useCanSeePackage(type: PackageType): boolean {
  * so it needs one of `permissions` in SOME space the reader holds a role in. A necessary condition
  * only: whether the package is placed there is the server's to answer.
  */
-function useHoldsInSomeSpace(permissions: readonly string[]): boolean {
+export function useHoldsInSomeSpace(permissions: readonly string[]): boolean {
   const { data: spaces } = useSpaces();
   return spacesWhere(spaces, (can) => permissions.some(can)).length > 0;
 }

@@ -4,7 +4,7 @@
  * A skill's Studio page (spec §6.3): what a space does with it, in one tab, Aperçu — whether the
  * space runs it and what that offers its chat and MCP clients. Everything a skill IS (files,
  * versions, access, the agents declaring it) is its package sheet's: a space holds only « active
- * here », which the Actions menu switches.
+ * here », which the Actions menu switches, or the band's « Activer » where it is not placed.
  */
 
 import { Link, useParams } from "react-router";
@@ -28,6 +28,7 @@ import { PackageOwnershipNotice } from "../components/package-detail/package-own
 import { PackageOffHereAlert } from "../components/package-detail/package-off-here-alert";
 import { SkillActions } from "../components/skill-detail/skill-actions";
 import { SkillOverview } from "../components/skill-detail/skill-overview";
+import { skillOffHere } from "../lib/package-availability";
 
 /** One tab, drawn all the same: the bar always names where the page is. */
 const SKILL_TABS = ["overview"] as const;
@@ -90,10 +91,7 @@ function SkillDetailBody({ packageId }: { packageId: string }) {
       />
 
       {/* Read from another of the reader's spaces; switched off here, its availability says it. */}
-      <PackageOffHereAlert
-        packageId={packageId}
-        off={detail.availability === null ? "unplaced" : null}
-      />
+      <PackageOffHereAlert packageId={packageId} off={skillOffHere(detail)} />
 
       {/* Nothing published and the working copy is not this reader's. */}
       <PackageOwnershipNotice

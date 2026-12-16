@@ -70,12 +70,13 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
   // Each tab below is fed by a read of its own, none implied by this route. In « Tous les
   // espaces » a tab listing rows across spaces opens where some space admits its list (runs) or
-  // grants its read (memory); the agent's own content where a readable placement grants full access.
+  // grants its read (memory). The agent's own content is the detail's projection, whatever space.
   const spanning = useSpansSpaces();
   const memoryReach = useSpacesFor({ permission: "persistence:read" });
-  // Without `agents:read` a runner launches the agent and follows its own runs, but does not see
-  // what it is made of: such a reader opens on Runs (`useAgentReach`, which the skeleton asks too).
-  const { readsRuns, fullRead, defaultTab } = useAgentReach(detail?.read_space_ids);
+  // Without `agents:read` where the agent is placed, a runner launches it and follows its own runs,
+  // but does not see what it is made of: such a reader opens on Runs (`useAgentReach`, which the
+  // skeleton asks too).
+  const { readsRuns, fullRead, defaultTab } = useAgentReach(detail);
   // A refused tab speaks of the space its data is read in (the working one out of « Tous les
   // espaces »); its notice blames that space's role only where the role lacks the tab's read.
   // Where no space opens it, the notice names none.
