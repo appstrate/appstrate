@@ -27,9 +27,15 @@ import {
 } from "./connect-tunnel.ts";
 import { logger } from "./logger.ts";
 import { redactUrlForLog } from "./redact.ts";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+
+const UPSTREAM_CONNECT_REPLY_TIMEOUT_MS = 30_000;
 
 interface ForwardProxyDeps {
   config: SidecarConfig;
+  /** The instance's `PROXY_URL`: every target but the platform endpoint, no direct fallback. */
+  upstreamProxy: UpstreamProxy | null;
+  upstreamReplyTimeoutMs?: number;
   listenPort?: number; // default 8081 — tests use 0 (ephemeral)
   listenHost?: string; // default "0.0.0.0" — tests use "127.0.0.1"
   isBlockedHostFn?: typeof isBlockedHost; // injectable for testing pass-through
@@ -57,47 +63,14 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
   const listenHost = deps.listenHost ?? "0.0.0.0";
   const isBlockedHostFn = deps.isBlockedHostFn ?? isBlockedHost;
   const resolveHostFn = deps.resolveHostFn;
+  const upstreamReplyTimeoutMs = deps.upstreamReplyTimeoutMs ?? UPSTREAM_CONNECT_REPLY_TIMEOUT_MS;
 
   const MAX_CONNECT_HEADER_SIZE = 16_384; // 16 KB — CONNECT response headers should be tiny
 
-  function getUpstreamProxy(
-    targetHost: string,
-    targetPort: number,
-  ): { host: string; port: number; auth: string | null } | null {
-    if (!config.proxyUrl) return null;
-    // Bypass the upstream proxy when the target is the platform endpoint.
-    // Same rationale as isAllowedTarget() below: platform traffic is internal,
-    // trusted by construction (HMAC-signed run events scoped to a single
-    // run). Residential / datacenter egress proxies (Decodo, Bright Data,
-    // Smartproxy, …) typically refuse RFC1918 or docker-bridge hostnames
-    // as "restricted targets" with a 403 — which would crash the agent at
-    // bootstrap, since `emitRuntimeReady` POSTs to the platform sink as
-    // its very first action. Keeping platform traffic off the upstream
-    // proxy preserves the proxy's purpose (mask outbound IP for tracked
-    // upstreams) without breaking internal comms.
-    if (isPlatformEndpoint(targetHost, targetPort)) return null;
-    try {
-      const url = new URL(config.proxyUrl);
-      // HTTPS upstream proxies are not supported — the forward proxy connects via plain TCP.
-      if (url.protocol === "https:") {
-        logger.warn(
-          "HTTPS upstream proxy not supported, connection will use plain TCP — proxy may reject",
-          { proxyUrl: url.origin },
-        );
-      }
-      return {
-        host: url.hostname,
-        port: parseInt(url.port) || (url.protocol === "https:" ? 443 : 80),
-        auth: url.username
-          ? "Basic " +
-            btoa(decodeURIComponent(url.username) + ":" + decodeURIComponent(url.password))
-          : null,
-      };
-    } catch {
-      // The value is not logged: a proxy URL can carry `user:pass`.
-      logger.warn("Invalid proxy URL, ignoring");
-      return null;
-    }
+  // Platform traffic skips the upstream: egress proxies typically refuse RFC1918 / docker-bridge
+  // hosts, which would fail the agent's first sink POST (`emitRuntimeReady`).
+  function upstreamFor(targetHost: string, targetPort: number): UpstreamProxy | null {
+    return isPlatformEndpoint(targetHost, targetPort) ? null : deps.upstreamProxy;
   }
 
   // The platform API is a trusted destination: the agent can only send
@@ -176,34 +149,40 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
       return;
     }
 
-    // Resolve the upstream proxy with the target hostname — internal platform
-    // traffic bypasses the upstream proxy (see getUpstreamProxy docstring).
-    const upstream = getUpstreamProxy(parsed.hostname, targetPort);
+    const upstream = upstreamFor(parsed.hostname, targetPort);
 
     const cleaned = withoutHopByHop(req.headers);
 
-    const forward = (options: RequestOptions) =>
-      forwardHttpRequest(req, res, options, (err) =>
-        logger.error("Forward proxy HTTP error", {
-          target: redactUrlForLog(targetUrl),
-          error: err.message,
-        }),
+    const forward = (options: RequestOptions, refuseProxyAuth = false) =>
+      forwardHttpRequest(
+        req,
+        res,
+        options,
+        (err) =>
+          logger.error("Forward proxy HTTP error", {
+            target: redactUrlForLog(targetUrl),
+            error: err.message,
+          }),
+        { refuseProxyAuth },
       );
 
     if (upstream) {
       // Chained: the upstream proxy resolves the target remotely — no local
       // DNS to pin. Connect to the proxy itself.
-      forward({
-        hostname: upstream.host,
-        port: upstream.port,
-        path: targetUrl,
-        method: req.method,
-        headers: {
-          ...cleaned,
-          host: parsed.host,
-          ...(upstream.auth ? { "Proxy-Authorization": upstream.auth } : {}),
+      forward(
+        {
+          hostname: upstream.host,
+          port: upstream.port,
+          path: targetUrl,
+          method: req.method,
+          headers: {
+            ...cleaned,
+            host: parsed.host,
+            ...(upstream.authorization ? { "Proxy-Authorization": upstream.authorization } : {}),
+          },
         },
-      });
+        true,
+      );
       return;
     }
 
@@ -248,15 +227,15 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
       return;
     }
 
-    // Resolve the upstream proxy with the target hostname — internal platform
-    // traffic bypasses the upstream proxy (see getUpstreamProxy docstring).
-    const upstream = getUpstreamProxy(host, port);
+    const upstream = upstreamFor(host, port);
 
     if (upstream) {
       // Chain through authenticated upstream proxy
       const proxySocket = netConnectWithTimeout(upstream.port, upstream.host, () => {
         let connectReq = `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n`;
-        if (upstream.auth) connectReq += `Proxy-Authorization: ${upstream.auth}\r\n`;
+        if (upstream.authorization) {
+          connectReq += `Proxy-Authorization: ${upstream.authorization}\r\n`;
+        }
         connectReq += "\r\n";
         proxySocket.write(connectReq);
       });
@@ -287,8 +266,8 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
         proxySocket.off("data", onData);
 
         const headerStr = combined.subarray(0, headerEnd).toString();
-        const status = parseInt(headerStr.split(" ")[1] ?? "0");
-        if (status === 200) {
+        const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(headerStr)?.[1] ?? 0);
+        if (status >= 200 && status < 300) {
           established = true;
           clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           const remaining = combined.subarray(headerEnd + 4);
@@ -297,12 +276,19 @@ export function createForwardProxy(deps: ForwardProxyDeps): ForwardProxyResult {
           relaySockets(clientSocket, proxySocket);
         } else {
           logger.warn("Upstream CONNECT rejected", { target, status });
-          clientSocket.write(`HTTP/1.1 ${status} Upstream Rejected\r\n\r\n`);
+          // A 407 asks the sidecar, not the agent, for credentials; no status line or a 1xx-3xx
+          // is the proxy failing: both are 502. Another error status is relayed.
+          const relayed = status >= 400 && status <= 599 && status !== 407 ? status : 502;
+          const reason = relayed === 502 ? "Bad Gateway" : "Upstream Rejected";
+          clientSocket.write(`HTTP/1.1 ${relayed} ${reason}\r\n\r\n`);
           clientSocket.destroy();
           proxySocket.destroy();
         }
       };
       proxySocket.on("data", onData);
+      proxySocket.setTimeout(upstreamReplyTimeoutMs, () => {
+        if (!established) proxySocket.destroy(new Error("upstream proxy did not answer in time"));
+      });
       // Half-open allowed: an upstream proxy that hangs up without answering must still fail.
       proxySocket.once("end", () => {
         if (!established) proxySocket.destroy(new Error("upstream proxy closed before answering"));

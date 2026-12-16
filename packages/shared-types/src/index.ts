@@ -187,7 +187,6 @@ export interface RunWireDto {
    * the run executed that published definition (or a draft identical to it).
    */
   version_ref: string;
-  proxy_label: string | null;
   model_label: string | null;
   model_source: ModelPayer | null;
   /** Effective generation controls frozen at kickoff and raw override layer. */
@@ -416,7 +415,6 @@ export interface ScheduleWireDto {
   input: Record<string, unknown> | null;
   generation_config_override: ModelGenerationSettings | null;
   model_id_override: string | null;
-  proxy_id_override: string | null;
   version_override: string | null;
   connection_overrides: Record<string, string[]> | null;
   dependency_overrides: Record<string, string> | null;
@@ -1091,20 +1089,6 @@ export interface AgentPinnedSlotItem {
   spaceId: string;
 }
 
-// --- Org Proxy Types ---
-
-export interface OrgProxyInfo {
-  id: string;
-  label: string;
-  urlPrefix: string;
-  enabled: boolean;
-  is_default: boolean;
-  source: "built-in" | "custom";
-  created_by: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 // --- Org Model Types ---
 
 /**
@@ -1534,7 +1518,6 @@ export interface SpacePackage {
   packageId: string;
   generation: ModelGenerationSettings | null;
   modelId: string | null;
-  proxyId: string | null;
   /** The run size chosen here; `null` inherits the organization's level, else the default size. */
   run_size: RunSize | null;
   /** Whether the space RUNS it. The row and its settings survive a `false`. */
@@ -1559,7 +1542,7 @@ export interface SpacePackage {
  * `GET /api/spaces/{id}/packages/{scope}/{name}/run-config`.
  * Single source of truth for both the dashboard's per-space agent run and
  * the CLI's `appstrate run @scope/agent` invocation — keeping them in
- * lockstep prevents UI ↔ CLI drift on model / proxy / generation settings.
+ * lockstep prevents UI ↔ CLI drift on model / generation settings.
  * It carries no VERSION: which bytes run is the launch selector's business,
  * not the placement's.
  *
@@ -1574,7 +1557,6 @@ export interface SpacePackage {
 export interface ResolvedRunConfig {
   generation: ModelGenerationSettings | null;
   modelId: string | null;
-  proxyId: string | null;
   /** The run size a launch gets: the one in force, held under the instance's ceiling. */
   run_size: RunSize;
   /**

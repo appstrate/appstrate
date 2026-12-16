@@ -2585,7 +2585,7 @@ describe("handleChatStream", () => {
       });
 
       it("keeps of the org-level half only the reads it needs; an unlimited turn keeps it all", async () => {
-        const orgHalf = new Set(["org:read", "models:read", "proxies:write", "members:invite"]);
+        const orgHalf = new Set(["org:read", "models:read", "models:write", "members:invite"]);
         const withOrg = reach.map((space) => ({
           ...space,
           permissions: [...space.permissions, ...orgHalf],
@@ -2607,7 +2607,7 @@ describe("handleChatStream", () => {
           ].sort(),
         );
         // The prompt lists the turn's set: no org-level write is offered to the model either.
-        expect(limited.calls[0]!.system).not.toContain("proxies:write");
+        expect(limited.calls[0]!.system).not.toContain("models:write");
 
         const { engine, calls } = scriptedEngine();
         const res = await postChat(mintSessionId(), undefined, engine, {
@@ -2617,7 +2617,7 @@ describe("handleChatStream", () => {
         expect(res.status).toBe(200);
         await collectUiChunks(res);
         expect(await tokenPermissions(calls[0]!)).toEqual(
-          expect.arrayContaining(["proxies:write", "members:invite", "org:read"]),
+          expect.arrayContaining(["models:write", "members:invite", "org:read"]),
         );
       });
 

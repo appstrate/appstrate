@@ -14,6 +14,13 @@ consumer's publish rather than the first user's `npm install`.
 
 ## [Unreleased]
 
+### Added
+
+- **`parseUpstreamProxyUrl(raw)`** (`upstream-proxy`): parses the instance's upstream egress
+  proxy (`PROXY_URL`, `http://[user:pass@]host[:port]` only) into its host, port, origin and
+  `Basic` `Proxy-Authorization`, or a refusal reason that never quotes the value. The
+  platform's env schema and the sidecar apply this one rule.
+
 ## [0.14.1] — 2026-11-24
 
 - `integrationNamespaces` in `./mcp-naming` allocates deterministic namespaces for a space catalogue, including repeated connection bindings.

@@ -664,6 +664,74 @@ describe("ProcessOrchestrator", () => {
     }, 10_000);
   });
 
+  // The host's own proxy variables never reach a workload: an inherited
+  // HTTP(S)_PROXY would carry the sidecar's upstream when the spec sets no
+  // `proxyUrl`, and NO_PROXY would send its hosts direct past it. The sidecar's
+  // route is the spec's `proxyUrl` (the instance's PROXY_URL); the agent's is the sidecar.
+  describe("proxy environment", () => {
+    const HOST_PROXY_ENV = {
+      HTTP_PROXY: "http://host-proxy.test:1",
+      https_proxy: "http://host-proxy.test:2",
+      ALL_PROXY: "http://host-proxy.test:3",
+      no_proxy: "api.anthropic.test",
+      PROXY_URL: "http://host-proxy.test:4",
+    };
+    const STRIPPED = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].flatMap((k) => [
+      k,
+      k.toLowerCase(),
+    ]);
+
+    // Handed to the orchestrator as its host env, never written to `process.env`: Bun's fetch
+    // freezes the proxy variables it finds there at first use, so setting them here rerouted
+    // every later test file's local HTTP calls through `host-proxy.test`.
+    beforeEach(async () => {
+      await resetDataDir();
+      orchestrator = new ProcessOrchestrator({ ...process.env, ...HOST_PROXY_ENV });
+      await orchestrator.initialize();
+    });
+
+    /** Spawns `start` with an idle stand-in for the entrypoint, returning the env it was given. */
+    async function spawnedEnv(dir: string, start: () => Promise<unknown>) {
+      const fake = join(dir, "fake-entrypoint.ts");
+      await writeFile(fake, "setInterval(()=>{},60000);");
+      const originalSpawn = Bun.spawn;
+      let env: Record<string, string> | undefined;
+      (Bun as { spawn: typeof Bun.spawn }).spawn = ((
+        cmd: string[],
+        opts: Parameters<typeof Bun.spawn>[1],
+      ) => {
+        env = (opts as { env?: Record<string, string> } | undefined)?.env;
+        return originalSpawn(
+          cmd[0] === "bun" && cmd[1] === "run" ? ["bun", "run", fake] : cmd,
+          opts,
+        );
+      }) as typeof Bun.spawn;
+      try {
+        await start();
+      } finally {
+        (Bun as { spawn: typeof Bun.spawn }).spawn = originalSpawn;
+      }
+      return env ?? {};
+    }
+
+    for (const proxyUrl of ["http://user:pass@egress.test:3128", undefined]) {
+      it(`gives the sidecar the spec's PROXY_URL (${proxyUrl ? "set" : "unset"}) and none of the host's`, async () => {
+        const runId = `test-run-proxy-${proxyUrl ? "set" : "unset"}`;
+        const boundary = await orchestrator.createIsolationBoundary(runId);
+        const env = await spawnedEnv(boundary.id, () =>
+          orchestrator.createSidecar(runId, boundary, { runToken: "tok", proxyUrl }),
+        );
+        try {
+          expect(env.PROXY_URL).toBe(proxyUrl);
+          for (const key of STRIPPED) expect(env).not.toHaveProperty(key);
+          expect(JSON.stringify(env)).not.toContain("host-proxy.test");
+        } finally {
+          await orchestrator.stopByRunId(runId);
+        }
+      }, 10_000);
+    }
+  });
+
   describe("stopByRunId", () => {
     it("returns not_found for unknown run", async () => {
       orchestrator = new ProcessOrchestrator();

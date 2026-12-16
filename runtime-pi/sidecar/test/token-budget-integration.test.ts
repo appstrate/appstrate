@@ -41,7 +41,7 @@ import { noJournal } from "./helpers/call-journal.ts";
 
 function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
   return {
-    config: { platformApiUrl: "http://mock:3000", runToken: "tok", proxyUrl: "" },
+    config: { platformApiUrl: "http://mock:3000", runToken: "tok" },
     cookieJar: new Map(),
     // bun:test Mock lacks fetch.preconnect — cross-lib friction with DOM `typeof fetch`.
     fetchFn: mock(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
@@ -108,6 +108,7 @@ async function buildTestApp(opts: {
     config: opts.deps.config,
     cookieJar: opts.deps.cookieJar,
     fetchFn: opts.deps.fetchFn ?? fetch,
+    upstreamProxy: null,
     reportedAuthFailures: new Set<string>(),
   };
   // The credential-proxy core (token-budget / blob spillover) is exercised
@@ -445,7 +446,6 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
       config: {
         platformApiUrl: "http://mock:3000",
         runToken: "tok",
-        proxyUrl: "",
         modelContextWindow: 256_000,
         modelMaxTokens: 256_000,
       },
@@ -465,7 +465,6 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
       config: {
         platformApiUrl: "http://mock:3000",
         runToken: "tok",
-        proxyUrl: "",
         modelContextWindow: 200_000,
         modelMaxTokens: 64_000, // Claude Sonnet thinking — must be preserved
       },
@@ -479,7 +478,6 @@ describe("token-aware spill — env-var configuration via buildSidecarRuntimeDep
       config: {
         platformApiUrl: "http://mock:3000",
         runToken: "tok",
-        proxyUrl: "",
         modelContextWindow: 1_000_000,
         modelMaxTokens: 384_000,
       },

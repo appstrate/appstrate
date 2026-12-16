@@ -1760,44 +1760,6 @@ describe("Agents API", () => {
     });
   });
 
-  describe("PUT /api/agents/:scope/:name/proxy", () => {
-    it("returns the bare proxy-setting resource (same shape as GET)", async () => {
-      await seedActiveAgent({
-        id: "@myorg/proxy-agent",
-        orgId: ctx.orgId,
-        createdBy: ctx.user.id,
-        spaceId: ctx.defaultSpaceId,
-      });
-
-      const res = await app.request("/api/agents/@myorg/proxy-agent/proxy", {
-        method: "PUT",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
-        body: JSON.stringify({ proxyId: "none" }),
-      });
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        proxyId: string | null;
-        in_force: { value: string | null; source: string };
-      } & Record<string, unknown>;
-      // Bare proxy-setting resource — no `success` scrap (#657).
-      expect(body.proxyId).toBe("none");
-      expect(body.in_force).toEqual({ value: "none", source: "space" });
-      expect("resolved" in body).toBe(false);
-      expect("success" in body).toBe(false);
-
-      // The returned shape matches what GET …/proxy serves.
-      const get = await app.request("/api/agents/@myorg/proxy-agent/proxy", {
-        headers: authHeaders(ctx),
-      });
-      const getBody = (await get.json()) as {
-        proxyId: string | null;
-        in_force: unknown;
-      };
-      expect(getBody.proxyId).toBe(body.proxyId);
-      expect(getBody.in_force).toEqual(body.in_force);
-    });
-  });
-
   describe("GET + PUT /api/agents/:scope/:name/run-size", () => {
     const AGENT = "@myorg/sized-agent";
     const path = `/api/agents/${AGENT}/run-size`;

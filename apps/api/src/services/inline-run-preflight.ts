@@ -62,7 +62,6 @@ export interface InlineRunPreflightResult {
   prompt: string;
   effectiveInput: Record<string, unknown> | null;
   modelIdOverride: string | null;
-  proxyIdOverride: string | null;
   /**
    * Caller's per-integration connection picks (the launch override), read off
    * the body ONCE below and carried here. Nothing else on the inline path feeds
@@ -228,7 +227,6 @@ export async function runInlinePreflight(params: {
   }
 
   const modelIdOverride = body.modelId ?? null;
-  const proxyIdOverride = body.proxyId ?? null;
   const launchOverrides = toLaunchOverrides(body.connection_overrides, "run_override");
 
   // ----- 2. input against manifest schema (AJV) -----
@@ -337,7 +335,6 @@ export async function runInlinePreflight(params: {
     prompt,
     effectiveInput,
     modelIdOverride,
-    proxyIdOverride,
     launchOverrides,
     manifestCache,
     warnings,

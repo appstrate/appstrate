@@ -4,7 +4,7 @@
  * "Which settings does this package run with in this space?" — THE definition, as SQL and as a pure
  * function (`package-settings-parity.test.ts` holds them equal), over the space's level
  * (`space_packages`) and the organization's (`org_package_settings`), which every space inherits.
- *   model, proxy, run size  = the space's own, else the organization's (else the org-wide default)
+ *   model, run size         = the space's own, else the organization's (else the org-wide default)
  *   generation settings     = the layer naming the model; with none, the space's, else the org's
  *   input values            = per field, the space's, else the organization's
  *   locked inputs           = the space's alone
@@ -34,7 +34,6 @@ import { effectiveRunSize } from "./run-limits.ts";
 export interface OrgPackageSettings {
   modelId: string | null;
   generationConfig: ModelGenerationSettings | null;
-  proxyId: string | null;
   /** `null`: the default size. */
   runSize: RunSize | null;
   blockUserConnections: boolean;
@@ -52,7 +51,6 @@ export function emptyOrgSettings(): OrgPackageSettings {
   return {
     modelId: null,
     generationConfig: null,
-    proxyId: null,
     runSize: null,
     blockUserConnections: false,
     values: {},
@@ -61,14 +59,14 @@ export function emptyOrgSettings(): OrgPackageSettings {
 
 type StoredOrgField = Exclude<
   keyof typeof orgPackageSettings.$inferSelect,
-  "orgId" | "packageId" | "updatedAt"
+  // `proxyId` is RETIRED: script 0073 empties it, the follow-up release drops it.
+  "orgId" | "packageId" | "updatedAt" | "proxyId"
 >;
 
 /** Each settings column of `org_package_settings` and its field; a new column fails to compile without one. */
 export const ORG_SETTINGS_FIELDS = {
   modelId: "modelId",
   generationConfig: "generationConfig",
-  proxyId: "proxyId",
   runSize: "runSize",
   blockUserConnections: "blockUserConnections",
   inputValues: "values",
@@ -76,13 +74,12 @@ export const ORG_SETTINGS_FIELDS = {
 
 /**
  * The settings a package runs with; the block, which depends on who lifts it, is read apart.
- * `modelIds` / `proxyIds` are the candidates behind `modelId` / `proxyId`, in the order a run tries
- * them (the space's, then the organization's): one that is unavailable when the run starts is
- * skipped to the next level, never to the instance's default.
+ * `modelIds` are the candidates behind `modelId`, in the order a run tries them (the space's, then
+ * the organization's): one that is unavailable when the run starts is skipped to the next level,
+ * never to the instance's default.
  */
 export type PackageSettingsInForce = Omit<SpacePackageSettings, "blockUserConnections"> & {
   modelIds: string[];
-  proxyIds: string[];
 };
 
 /** `!= null`, as the SQL's IS NOT NULL: an empty string still names a level. */
@@ -108,8 +105,6 @@ export function resolvePackageSettings(
     modelId: space?.modelId ?? org?.modelId ?? null,
     modelIds: [space?.modelId, org?.modelId].filter(named),
     generationConfig: modelLayer?.generationConfig ?? null,
-    proxyId: space?.proxyId ?? org?.proxyId ?? null,
-    proxyIds: [space?.proxyId, org?.proxyId].filter(named),
     runSize: space?.runSize ?? org?.runSize ?? null,
     values: { ...org?.values, ...space?.values },
     locked: space?.locked ?? [],
@@ -119,16 +114,15 @@ export function resolvePackageSettings(
 /** Which level a setting in force comes from; `default`: neither names one. */
 export type SettingSource = "space" | "organization" | "default";
 
-/** A setting in force and where it comes from: the `in_force` of the agent's `/model`, `/proxy` and `/run-size` resources. */
+/** A setting in force and where it comes from: the `in_force` of the agent's `/model` and `/run-size` resources. */
 export interface InForce<T> {
   value: T;
   source: SettingSource;
 }
 
-/** The model, proxy and run size in force (a space package's `in_force`). */
+/** The model and run size in force (a space package's `in_force`). */
 export interface ScalarsInForce {
   model: InForce<{ modelId: string | null; generation: ModelGenerationSettings | null }>;
-  proxy: InForce<string | null>;
   run_size: InForce<RunSize>;
 }
 
@@ -158,7 +152,6 @@ export function scalarsInForce(
           ? "default"
           : modelLayerName(space, org),
     },
-    proxy: { value: settings.proxyId, source: sourceOf(space?.proxyId, org?.proxyId) },
     run_size: {
       value: effectiveRunSize(settings.runSize),
       source: sourceOf(space?.runSize, org?.runSize),
@@ -282,7 +275,6 @@ export async function readPackageSettingLayers(
         inputSettings: spacePackages.inputSettings,
         modelId: spacePackages.modelId,
         generationConfig: spacePackages.generationConfig,
-        proxyId: spacePackages.proxyId,
         runSize: spacePackages.runSize,
         blockUserConnections: spacePackages.blockUserConnections,
       },
@@ -291,7 +283,6 @@ export async function readPackageSettingLayers(
         inputValues: orgPackageSettings.inputValues,
         modelId: orgPackageSettings.modelId,
         generationConfig: orgPackageSettings.generationConfig,
-        proxyId: orgPackageSettings.proxyId,
         runSize: orgPackageSettings.runSize,
         blockUserConnections: orgPackageSettings.blockUserConnections,
       },
@@ -307,7 +298,6 @@ export async function readPackageSettingLayers(
     space: space && {
       modelId: space.modelId,
       generationConfig: space.generationConfig,
-      proxyId: space.proxyId,
       runSize: space.runSize,
       blockUserConnections: space.blockUserConnections === true,
       ...readInputSettings(space.inputSettings),
@@ -320,7 +310,6 @@ export async function readPackageSettingLayers(
 export function orgLayerOf(row: {
   modelId: string | null;
   generationConfig: ModelGenerationSettings | null;
-  proxyId: string | null;
   runSize: RunSize | null;
   blockUserConnections: boolean | null;
   inputValues: unknown;
@@ -328,7 +317,6 @@ export function orgLayerOf(row: {
   return {
     modelId: row.modelId,
     generationConfig: row.generationConfig,
-    proxyId: row.proxyId,
     runSize: row.runSize,
     blockUserConnections: row.blockUserConnections === true,
     values: asRecord(row.inputValues),

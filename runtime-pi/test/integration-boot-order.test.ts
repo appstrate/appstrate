@@ -49,7 +49,6 @@ function slowBootSidecar() {
     config: {
       platformApiUrl: "http://mock:3000",
       runToken: "tok",
-      proxyUrl: "",
       sidecarAuthToken: TOKEN,
     },
     cookieJar: new Map(),

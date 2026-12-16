@@ -345,15 +345,14 @@ Reason: SIEM queries (Datadog, Splunk) need stable field names.
 
 **Files**:
 
-- `packages/shared-types/src/index.ts` (`ApiKeyInfo`, `SpaceInfo`, `EndUserInfo`, `OrgProxyInfo`)
+- `packages/shared-types/src/index.ts` (`ApiKeyInfo`, `SpaceInfo`, `EndUserInfo`)
 - `apps/api/src/lib/list-response.ts` (`listResponse`, the list envelope)
-- `apps/api/src/openapi/schemas.ts` + `paths/{api-keys,spaces,end-users,proxies}.ts`
+- `apps/api/src/openapi/schemas.ts` + `paths/{api-keys,spaces,end-users}.ts`
 - Webhook module CRUD surface (`apps/api/src/modules/webhooks/`, its `openapi/`)
 
 **Rule**: a fixed set of headless-platform / developer-surface wire fields stays **camelCase** end-to-end (TS schema + service + OpenAPI + frontend hook all match):
 
 - API key surface: `keyPrefix`
-- Proxy surface: `urlPrefix`
 - Space / end-user surface: `externalId`, `isDefault`, `allowedRedirectDomains`
 - List envelope: `hasMore` — every list goes through `listResponse` (`{ object: "list", data, hasMore }`), `GET /api/notifications` and `GET /api/files` included; cursor param `startingAfter`
 - Webhook CRUD surface: `payloadMode`, `eventId`, `eventType`, `statusCode`; secret rotation (`POST /api/webhooks/{id}/rotate`): `windowSeconds`, `secretPrevious`, `rotationWindowEndsAt`
@@ -428,34 +427,32 @@ These are inconsistencies we know about and chose not to fix. Don't introduce ne
 | Env var                   | JSON casing |
 | ------------------------- | ----------- |
 | `SYSTEM_PROVIDER_KEYS`    | camelCase   |
-| `SYSTEM_PROXIES`          | camelCase   |
 | `OIDC_INSTANCE_CLIENTS`   | camelCase   |
 | `PLATFORM_RUN_LIMITS`     | snake_case  |
 | `INLINE_RUN_LIMITS`       | snake_case  |
 | `LLM_PROXY_LIMITS`        | snake_case  |
 | `CREDENTIAL_PROXY_LIMITS` | snake_case  |
 
-Credentials/clients/proxies envelopes follow the TS object convention (they map to TS types: `providerId`, `apiKey`, `baseUrlOverride`, `modelId`, …). Limit-config envelopes follow the JSON wire convention.
+Credentials/clients envelopes follow the TS object convention (they map to TS types: `providerId`, `apiKey`, `baseUrlOverride`, `modelId`, …). Limit-config envelopes follow the JSON wire convention.
 
 #### 5b — SSE vs REST wire on the same logical entity
 
 SSE Run payload is camelCase (per Carve-out 4h). REST Run payload mixes snake_case (domain) + camelCase (universal DB convention). The same logical Run has two field-name shapes depending on transport; `runUpdateToRunPatch` maps one onto the other.
 
-#### 5c — Model/proxy/credential ids
+#### 5c — Model/credential ids
 
-**Rule — name-based, like 4b**: `modelId`, `proxyId` and `credentialId` are camelCase **wherever they hold the org model, proxy or model-provider credential id**:
+**Rule — name-based, like 4b**: `modelId` and `credentialId` are camelCase **wherever they hold the org model or model-provider credential id**:
 
-- `GET`/`PATCH /api/agents/{scope}/{name}/model` (`modelId`) and `GET`/`PUT /api/agents/{scope}/{name}/proxy` (`proxyId`)
+- `GET`/`PATCH /api/agents/{scope}/{name}/model` (`modelId`)
 - the org model surface `/api/models*`: `credentialId`; `PUT /api/models/default` takes `modelId`
-- `PUT /api/proxies/default` (`proxyId`)
-- the space package (`space_package` on `/api/spaces/{id}/packages*`, and its `PATCH` body): `modelId`, `proxyId` — beside `generation` (the model's generation settings are `generation` on every settings door: the agent `model` route, the space package, the organization's level; only the SQL column keeps the name `generation_config`)
-- `ResolvedRunConfig` (`GET /api/spaces/{id}/packages/{scope}/{name}/run-config`): `modelId`, `proxyId`, beside `generation` and `input`
-- the run-launch bodies (`POST /api/agents/{scope}/{name}/run`, `POST /api/runs/inline` and `/inline/validate`): `modelId`, `proxyId`; the chat body (`POST /api/orgs/{orgId}/chat`): `modelId`
+- the space package (`space_package` on `/api/spaces/{id}/packages*`, and its `PATCH` body): `modelId` — beside `generation` (the model's generation settings are `generation` on every settings door: the agent `model` route, the space package, the organization's level; only the SQL column keeps the name `generation_config`)
+- `ResolvedRunConfig` (`GET /api/spaces/{id}/packages/{scope}/{name}/run-config`): `modelId`, beside `generation` and `input`
+- the run-launch bodies (`POST /api/agents/{scope}/{name}/run`, `POST /api/runs/inline` and `/inline/validate`): `modelId`; the chat body (`POST /api/orgs/{orgId}/chat`): `modelId`
 - the model-provider family (4e table): `credentialId` on the inline-test, discover and pairing bodies, the pairing status and the redeem response
 
 **Same name, different fact**: on `OrgModel`, its create/`PATCH` bodies and the `POST /api/models/test` body, `modelId` is the UPSTREAM provider model id (`gpt-4o`, …) that an org model binds — not the org model id (`OrgModel.id`) that `PUT /api/models/default`, the run-launch and chat bodies, `space_package` and `/api/agents/{scope}/{name}/model` call `modelId`. Only the spelling is shared.
 
-**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `proxy_id_override`, `version_override`. The MCP `run_and_wait` tool takes no model or proxy.
+**Other names are Zone 1**: a schedule's overrides are `model_id_override`, `version_override`. The MCP `run_and_wait` tool takes no model.
 
 **Why**: one fact, one spelling. The same id travels from the space package to `run-config` to a launch body; two spellings of it are the drift this document exists to prevent. They are not 4b names because they are not DB-convention columns shared across tables. A new field holding one of these ids uses the same name.
 
@@ -565,13 +562,13 @@ Authority: `afps-spec/packages/schema/src/schemas.ts`; Appstrate extensions are 
 **Mirror manifest** (snake_case on wire, projection from snake_case manifest):
 `display_name`, `schema_version`
 
-**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `runner_name`, `runner_kind`, `model_label`, `proxy_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `proxy_id_override`, `version_override`, `artifact_size`, `yanked_reason`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
+**Domain fields** (snake_case): `running_runs`, `used_by_agents`, `reused_by_agents`, `has_unarchived_changes`, `version_count`, `created_by`, `created_by_name`, `last_run`, `user_name`, `end_user_name`, `api_key_name`, `schedule_name`, `actor_name`, `actor_type`, `actor_id`, `manifest_name`, `latest_published_version`, `active_version`, `restored_version`, `total_connections`, `auto_installed`, `agent_scope`, `agent_name`, `package_ephemeral`, `inline_manifest`, `inline_prompt`, `runner_name`, `runner_kind`, `model_label`, `version_label`, `model_source`, `version_ref`, `token_usage`, `cost_pricing_status`, `cron_expression`, `connection_overrides`, `dependency_overrides`, `last_run_at`, `next_run_at`, `model_id_override`, `version_override`, `artifact_size`, `yanked_reason`, `dist_tags`, `draft_manifest`, `callback_url`, `started_at`, `completed_at`, `forked_from`, `read_at`
 
 **Generation settings** (snake_case — `ModelGenerationSettings`, `ModelGenerationCapabilities` in `packages/core/src/model-generation.ts`): run DTO `generation`, `generation_override`; space package and organization level `generation`; schedule `generation_config_override`; agent model and launch bodies `generation`. Interior: `temperature`, `reasoning_level`. Capabilities on `OrgModel` and registry models: `generation.{temperature, reasoning.{supported, temperature_compatible, adaptive, levels, off}}`.
 
-**Run-launch and chat bodies** (snake_case beside the 5c ids): `input`, `rerun_from`, `modelId`, `proxyId`, `generation`, `connection_overrides`, `dependency_overrides` (agent run); an inline run adds `manifest`, `prompt`, `context_files` and drops `rerun_from` / `dependency_overrides`; chat: `id`, `messages`, `modelId`, `generation`, `agent_authoring` (strict). The remote-run body keeps the 4b `contextSnapshot` beside `sink.ttl_seconds`.
+**Run-launch and chat bodies** (snake_case beside the 5c ids): `input`, `rerun_from`, `modelId`, `generation`, `connection_overrides`, `dependency_overrides` (agent run); an inline run adds `manifest`, `prompt`, `context_files` and drops `rerun_from` / `dependency_overrides`; chat: `id`, `messages`, `modelId`, `generation`, `agent_authoring` (strict). The remote-run body keeps the 4b `contextSnapshot` beside `sink.ttl_seconds`.
 
-**Space-package DTO domain fields** (snake_case — `space_package` object on `/api/spaces/{id}/packages*`): `installed_at`, `package_type`, `package_source`, `draft_manifest`, `generation`. `modelId`/`proxyId` on the same object stay camelCase per asymmetry 5c. `installed_at` keeps the spelling of the column it aliases: the act is spelled activate / deactivate everywhere else, and renaming a column is a migration of rows rather than of code.
+**Space-package DTO domain fields** (snake_case — `space_package` object on `/api/spaces/{id}/packages*`): `installed_at`, `package_type`, `package_source`, `draft_manifest`, `generation`. `modelId` on the same object stays camelCase per asymmetry 5c. `installed_at` keeps the spelling of the column it aliases: the act is spelled activate / deactivate everywhere else, and renaming a column is a migration of rows rather than of code.
 
 **Library DTO domain fields** (snake_case — `LibraryPackageList` and its `PackagePlacement` entries on `GET /api/library` and `GET /api/spaces/{id}/library`): `home_space_id`, `home_writable`, `home_deletable`, `allowed_actions`, and on each placement `space_id`, `via`, `state`, `shared_by.{user_id, name}` (see the counter-exception below).
 

@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING** — `validateAgentIntegrationScopes` treats a `remote` source that declares no tools as a closed catalog: every explicit tool selection is refused unless the tool is approved in the space (`options.approvedTools`); it used to accept any name. Only a `local` or `none` source declaring no tools keeps the no-check rule of AFPS §7.1.
 - **BREAKING** — `ConnectionResolutionResult` requires `servedWithoutConnection`: the `not_connected` items of the integrations whose connection is optional and that nothing in reach binds, served without a credential.
 - `CONNECTION_RESOLUTION_WARNING_CODES` and `ConnectionResolutionWarningCode` gain `integration_served_without_connection`, the launch warning of such an integration.
+- **BREAKING** — The permission resource `proxies` (`read`, `write`, `delete`) is removed from `@appstrate/core/permissions` (`CoreResources`, `CORE_RESOURCE_ACTIONS`, `CORE_RESOURCE_LEVELS`): an instance has one egress route, its `PROXY_URL`, and no organization manages proxies. `credential-proxy` and `llm-proxy` are unchanged.
+- **BREAKING** — `SidecarConfig.proxyUrl` is removed (`@appstrate/core/sidecar-types`): the sidecar reads its upstream route from `PROXY_URL` in its environment. `SidecarLaunchSpec.proxyUrl` stays, as the instance's `PROXY_URL` handed across the spawn boundary.
+- **BREAKING** — `InlineRunBody.proxyId` is removed (`@appstrate/core/platform-types`): a run no longer chooses its route.
 - `manifestHasRequiredAuth` is true when `connectionRequirement` is `required`: an integration stating `_meta["dev.appstrate/connection"].requirement: "required"` counts, as one with an auth marked `_meta["dev.appstrate/auth"].required: true` already did. The per-auth flag is still read.
 
 ## [19.0.0] — 2026-11-29

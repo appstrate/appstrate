@@ -6,6 +6,7 @@ import pLimit, { type LimitFunction } from "p-limit";
 import { mountMcp } from "./mcp.ts";
 import type { ApiCallBaseDeps } from "./credential-proxy.ts";
 import type { CookieJar } from "@appstrate/afps-runtime/resolvers";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import type { AppstrateToolDefinition } from "@appstrate/mcp-transport";
 import { BlobStore } from "./blob-store.ts";
 import { SIDECAR_AUTH_HEADER, type IntegrationBootReport } from "@appstrate/core/sidecar-types";
@@ -96,6 +97,8 @@ export const SIDECAR_IDLE_TIMEOUT_SECONDS = 255;
 export interface AppDeps {
   config: SidecarConfig;
   cookieJar: CookieJar;
+  /** The instance's `PROXY_URL`; absent or null: no upstream proxy. */
+  upstreamProxy?: UpstreamProxy | null;
   /** Tests only. Absent: api_call uses its pinned transport, `/llm/*` global fetch. */
   fetchFn?: typeof fetch;
   isReady?: () => boolean; // default: () => true — controls /health
@@ -605,6 +608,7 @@ export function buildSidecarRuntimeDeps(deps: AppDeps): SidecarRuntimeDeps {
   const proxyDeps: ApiCallBaseDeps = {
     config: deps.config,
     cookieJar: deps.cookieJar,
+    upstreamProxy: deps.upstreamProxy ?? null,
     ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
     reportedAuthFailures: new Set<string>(),
   };

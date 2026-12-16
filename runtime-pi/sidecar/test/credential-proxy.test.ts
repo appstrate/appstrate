@@ -8,7 +8,7 @@
  * a result branch) are caught without needing a Hono context.
  */
 
-import { describe, it, expect, mock } from "bun:test";
+import { describe, it, expect, mock, afterEach } from "bun:test";
 import { cookieScope, type ApiCallFailureCode } from "@appstrate/afps-runtime/resolvers";
 import { credentialScope, executeApiCall, type ApiCallDeps } from "../credential-proxy.ts";
 import { _setLogSinkForTesting } from "../logger.ts";
@@ -16,6 +16,16 @@ import type { CredentialsResponse } from "../helpers.ts";
 import type { DispatchedCall } from "../call-reporter.ts";
 import { InvalidHeaderValueError } from "@appstrate/afps-shared/delivery-http";
 import { noJournal } from "./helpers/call-journal.ts";
+import type { UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
+import {
+  closedPort,
+  startRecordingTarget,
+  startWitnessProxy,
+  upstreamAt,
+  WITNESS_AUTHORIZATION,
+  WITNESS_PASSWORD,
+  type RecordingTarget,
+} from "./helpers/witness-proxy.ts";
 
 /** The credential scope of `integrationId` on the `conn-1` connection these tests bind. */
 const scopeOf = (integrationId: string): string => credentialScope(integrationId, "conn-1");
@@ -40,6 +50,7 @@ function makeDeps(overrides: Partial<ApiCallDeps> = {}): ApiCallDeps {
       credentialHeaderPrefix: "Bearer ",
       credentialFieldName: "access_token",
     })),
+    upstreamProxy: null,
     reportedAuthFailures: new Set<string>(),
     journal: noJournal,
     // Deterministic public answer so the SSRF DNS-rebind layer never
@@ -3255,5 +3266,186 @@ describe("executeApiCall — the integration's own MCP endpoint", () => {
     expect(fetchFn).not.toHaveBeenCalled();
     expect((await call("https://files.example.com/v1/items", "GET")).ok).toBe(true);
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The instance's `PROXY_URL` on the real transport: a witness proxy demanding
+// credentials, and a target counting every connection so a call that skipped
+// the proxy cannot go unseen. `127.0.0.1` is literally declared and listed in the
+// test preload's EGRESS_ALLOW_INTERNAL_HOSTS, so a direct call WOULD reach it.
+describe("executeApiCall — through the instance upstream proxy (PROXY_URL)", () => {
+  const closers: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    await Promise.all(closers.splice(0).map((close) => close()));
+  });
+
+  async function target(status?: number): Promise<RecordingTarget> {
+    const t = await startRecordingTarget(status);
+    closers.push(t.close);
+    return t;
+  }
+  function callVia(
+    upstreamProxy: UpstreamProxy,
+    t: RecordingTarget,
+    scheme = "http",
+    deps: Partial<ApiCallDeps> = {},
+  ) {
+    const base = `${scheme}://127.0.0.1:${t.port}`;
+    const credentials = (
+      access_token: string,
+      credentialRevision: string,
+    ): CredentialsResponse => ({
+      credentials: { access_token },
+      credentialRevision,
+      authorizedUris: [`${base}/**`],
+      allowAllUris: false,
+      credentialHeaderName: "Authorization",
+      credentialHeaderPrefix: "Bearer ",
+      credentialFieldName: "access_token",
+    });
+    return executeApiCall(
+      {
+        integrationId: "@test/api",
+        connectionId: "conn-1",
+        targetUrl: `${base}/x`,
+        method: "GET",
+        callerHeaders: {},
+        body: { kind: "none" },
+      },
+      makeDeps({
+        // The real transport: what server.ts wires.
+        fetchFn: undefined,
+        upstreamProxy,
+        declaredUris: [`${base}/**`],
+        fetchCredentials: mock(async () => credentials("tok-123", "rev-1")),
+        refreshCredentials: mock(async () => credentials("tok-fresh", "rev-2")),
+        ...deps,
+      }),
+    );
+  }
+
+  it("sends the call through the upstream, with its credentials, once", async () => {
+    const t = await target();
+    const w = await startWitnessProxy();
+    closers.push(w.close);
+
+    const result = await callVia(upstreamAt(w.url), t);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.response.status).toBe(200);
+    expect(result.response.headers.get("x-via-witness")).toBe("1");
+    expect(await result.response.text()).toBe("target:/x");
+    expect(w.requests).toEqual([
+      {
+        kind: "http",
+        target: `http://127.0.0.1:${t.port}/x`,
+        proxyAuthorization: WITNESS_AUTHORIZATION,
+      },
+    ]);
+    expect(t.hits).toEqual(["/x"]);
+  });
+
+  it("an https target is tunnelled (CONNECT) through the upstream, with its credentials", async () => {
+    const t = await target();
+    const w = await startWitnessProxy();
+    closers.push(w.close);
+
+    // The target speaks no TLS: the call fails after the tunnel, which is all this pins.
+    await callVia(upstreamAt(w.url), t, "https");
+    expect(w.requests).toEqual([
+      { kind: "connect", target: `127.0.0.1:${t.port}`, proxyAuthorization: WITNESS_AUTHORIZATION },
+    ]);
+  });
+
+  it("upstream down: the call fails, nothing reaches the target directly, no secret echoed", async () => {
+    const t = await target();
+    const lines: string[] = [];
+    _setLogSinkForTesting((_level, line) => lines.push(line));
+    let result;
+    try {
+      result = await callVia(
+        upstreamAt(
+          `http://proxy-user:${encodeURIComponent(WITNESS_PASSWORD)}@127.0.0.1:${await closedPort()}`,
+        ),
+        t,
+      );
+    } finally {
+      _setLogSinkForTesting(null);
+    }
+    expect(result.ok).toBe(false);
+    expect(t.connections()).toBe(0);
+    const surfaced = `${JSON.stringify(result)}\n${lines.join("\n")}`;
+    expect(surfaced).not.toContain(WITNESS_PASSWORD);
+    expect(surfaced).not.toContain(encodeURIComponent(WITNESS_PASSWORD));
+    expect(surfaced).not.toContain(WITNESS_AUTHORIZATION.slice("Basic ".length));
+  });
+
+  it.each([["http"], ["https"]])(
+    "credentials refused (407, %s target): a transport failure naming the proxy, nothing journaled or direct",
+    async (scheme) => {
+      const t = await target();
+      const w = await startWitnessProxy();
+      closers.push(w.close);
+      const journal = mock(() => {});
+
+      const result = await callVia(
+        upstreamAt(`http://intruder:wrong@127.0.0.1:${w.port}`),
+        t,
+        scheme,
+        { journal },
+      );
+      expect(result).toEqual({
+        ok: false,
+        code: "upstream_unreachable",
+        error: `Upstream request failed: the egress proxy 127.0.0.1:${w.port} refused it with 407 Proxy Authentication Required (127.0.0.1)`,
+      });
+      expect(JSON.stringify(result)).not.toContain("wrong");
+      expect(journal).not.toHaveBeenCalled();
+      expect(w.requests).toHaveLength(1);
+      expect(t.connections()).toBe(0);
+    },
+  );
+
+  it.each([
+    ["an IPv4 proxy", "127.0.0.1:{port}"],
+    ["an IPv6 proxy", "[::1]:{port}"],
+  ])("%s down: the failure names the proxy, not only the target", async (_label, authority) => {
+    const t = await target();
+    const port = await closedPort();
+    const result = await callVia(upstreamAt(`http://${authority.replace("{port}", `${port}`)}`), t);
+    expect(result).toMatchObject({
+      ok: false,
+      code: "upstream_unreachable",
+      error: expect.stringContaining(
+        `through the egress proxy ${authority.replace("{port}", `${port}`)} (127.0.0.1)`,
+      ),
+    });
+    expect(t.connections()).toBe(0);
+  });
+
+  it("a 401 replay refused (407): the same failure, the first attempt journaled once", async () => {
+    const t = await target(401);
+    const w = await startWitnessProxy({ refuseAfter: 1 });
+    closers.push(w.close);
+    const journal = mock((_call: DispatchedCall) => {});
+
+    const result = await callVia(upstreamAt(w.url), t, "http", { journal });
+    expect(result).toEqual({
+      ok: false,
+      code: "upstream_unreachable",
+      error: `Upstream request failed: the egress proxy 127.0.0.1:${w.port} refused it with 407 Proxy Authentication Required (127.0.0.1)`,
+    });
+    const surfaced = JSON.stringify(result);
+    for (const secret of ["tok-123", "tok-fresh", WITNESS_PASSWORD]) {
+      expect(surfaced).not.toContain(secret);
+    }
+    expect(journal).toHaveBeenCalledTimes(1);
+    const [call] = journal.mock.calls[0]!;
+    expect([call.outcome, call.credential]).toEqual(["401", { revision: "rev-1" }]);
+    expect(w.requests.map((r) => r.proxyAuthorization)).toEqual([
+      WITNESS_AUTHORIZATION,
+      WITNESS_AUTHORIZATION,
+    ]);
+    expect(t.hits).toEqual(["/x"]);
   });
 });

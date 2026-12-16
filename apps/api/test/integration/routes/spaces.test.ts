@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { createOrgProxy } from "../../../src/services/org-proxies.ts";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
@@ -39,8 +38,6 @@ import { _setRunLimitsForTesting } from "../../../src/services/run-limits.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
 const app = getTestApp();
-
-const PROXY_URL = "https://proxy.example.com:8080";
 
 describe("Spaces API", () => {
   let ctx: TestContext;
@@ -721,7 +718,7 @@ describe("Spaces API", () => {
       });
       await seedSpacePackage(ctx.defaultSpaceId, "@testorg/placed-pkg");
 
-      const res = await putPackage("@testorg/placed-pkg", { proxyId: null });
+      const res = await putPackage("@testorg/placed-pkg", { run_size: null });
 
       expect(res.status, await res.clone().text()).toBe(200);
       const body = (await res.json()) as { object: string };
@@ -736,8 +733,7 @@ describe("Spaces API", () => {
       const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
       await seedPackage({ id: ELSEWHERE, orgId: ctx.orgId, homeSpaceId: elsewhere.id });
 
-      const prxAfter = await createOrgProxy(ctx.orgId, "After", PROXY_URL, ctx.user.id);
-      const refused = await putPackage(ELSEWHERE, { proxyId: prxAfter });
+      const refused = await putPackage(ELSEWHERE, { run_size: "s" });
       expect(refused.status, await refused.clone().text()).toBe(404);
       expect(await refused.json()).toMatchObject({
         code: "not_found",
@@ -751,29 +747,17 @@ describe("Spaces API", () => {
       // The discriminating control: same request, one row apart.
       await seedPackageShare(ctx.defaultSpaceId, ELSEWHERE);
 
-      const ok = await putPackage(ELSEWHERE, { proxyId: prxAfter });
+      const ok = await putPackage(ELSEWHERE, { run_size: "s" });
       expect(ok.status, await ok.clone().text()).toBe(200);
       expect((await ok.json()) as { packageId?: string }).toMatchObject({
         object: "space_package",
         packageId: ELSEWHERE,
       });
       const [written] = await db
-        .select({ proxyId: spacePackages.proxyId, enabled: spacePackages.enabled })
+        .select({ runSize: spacePackages.runSize, enabled: spacePackages.enabled })
         .from(spacePackages)
         .where(placementRowWhere(ELSEWHERE));
-      expect(written).toEqual({ proxyId: prxAfter, enabled: false });
-    });
-
-    it("answers 404 for a proxy the organization does not have, as the organization's door does", async () => {
-      await seedPackage({
-        id: "@testorg/no-proxy",
-        orgId: ctx.orgId,
-        homeSpaceId: ctx.defaultSpaceId,
-      });
-      await seedSpacePackage(ctx.defaultSpaceId, "@testorg/no-proxy");
-      const res = await putPackage("@testorg/no-proxy", { proxyId: "prx_missing" });
-      expect(res.status).toBe(404);
-      expect((await putPackage("@testorg/no-proxy", { proxyId: "none" })).status).toBe(200);
+      expect(written).toEqual({ runSize: "s", enabled: false });
     });
 
     it("audits each moved setting once, before and after, and a no-op write not at all", async () => {
@@ -783,11 +767,10 @@ describe("Spaces API", () => {
         homeSpaceId: ctx.defaultSpaceId,
       });
       await seedSpacePackage(ctx.defaultSpaceId, "@testorg/audited-pkg");
-      const prxA = await createOrgProxy(ctx.orgId, "A", PROXY_URL, ctx.user.id);
 
-      expect((await putPackage("@testorg/audited-pkg", { proxyId: prxA })).status).toBe(200);
-      expect((await putPackage("@testorg/audited-pkg", { proxyId: prxA })).status).toBe(200);
-      expect((await putPackage("@testorg/audited-pkg", { proxyId: null })).status).toBe(200);
+      expect((await putPackage("@testorg/audited-pkg", { run_size: "s" })).status).toBe(200);
+      expect((await putPackage("@testorg/audited-pkg", { run_size: "s" })).status).toBe(200);
+      expect((await putPackage("@testorg/audited-pkg", { run_size: null })).status).toBe(200);
 
       const rows = await db
         .select({ before: auditEvents.before, after: auditEvents.after })
@@ -801,8 +784,8 @@ describe("Spaces API", () => {
         .orderBy(auditEvents.id);
       const spaceId = ctx.defaultSpaceId;
       expect(rows).toEqual([
-        { before: { proxyId: null }, after: { level: "space", spaceId, proxyId: prxA } },
-        { before: { proxyId: prxA }, after: { level: "space", spaceId, proxyId: null } },
+        { before: { runSize: null }, after: { level: "space", spaceId, runSize: "s" } },
+        { before: { runSize: "s" }, after: { level: "space", spaceId, runSize: null } },
       ]);
     });
 
@@ -831,7 +814,7 @@ describe("Spaces API", () => {
         expect(await storedSize()).toBe("s");
 
         // A patch naming another setting leaves the size as stored.
-        expect((await putPackage(SIZED, { proxyId: null })).status).toBe(200);
+        expect((await putPackage(SIZED, { modelId: null })).status).toBe(200);
         expect(await storedSize()).toBe("s");
 
         const cleared = await putPackage(SIZED, { run_size: null });
@@ -973,7 +956,7 @@ describe("Spaces API", () => {
 
       // A patch that never names `modelId` cannot have changed the model, so
       // there is nothing to re-clamp against.
-      const res = await putPackage(packageId, { proxyId: null });
+      const res = await putPackage(packageId, { run_size: null });
 
       expect(res.status, await res.clone().text()).toBe(200);
       const [row] = await db

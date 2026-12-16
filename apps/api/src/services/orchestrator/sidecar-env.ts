@@ -27,7 +27,7 @@ interface BaseSidecarEnvParams {
   /**
    * Env the sidecar starts from — topology-owned. Docker/firecracker pass
    * `pickOperatorSidecarEnv()` (curated operator knobs only); process
-   * passes `cleanProcessEnv()` (full inherited host env).
+   * passes `cleanProcessEnv()` (the inherited host env, proxy variables removed).
    */
   baseEnv: Record<string, string>;
   /** Sidecar listen port, as the env string (`"8080"` in-container/in-guest, dynamic on the host). */

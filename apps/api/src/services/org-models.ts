@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   modelConfigs,
   modelProviderCredentials,
+  organizations,
   orgModels,
+  orgPackageSettings,
+  spacePackages,
+  spaces,
   type ModelConfigProvidedBy,
 } from "@appstrate/db/schema";
 import { getSystemModels, isSystemModel, type ModelDefinition } from "./model-registry.ts";
@@ -59,10 +63,10 @@ import {
   isInvalidTextRepresentation,
   isUniqueViolation,
   inTransaction,
+  isUuid,
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
-import { createDefaultPointer } from "./org-default-pointer.ts";
 import { readSettingLevels, type SpacePackageSettings } from "./package-settings.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { mapFetchErrorToTestResult } from "../lib/network-error.ts";
@@ -110,21 +114,99 @@ export function resolveModelMetadata(
 // --- Default pointer (org-level) ---
 
 /**
- * The org's default model pointer — a flat id naming a system model or an
- * `org_models.id` (UUID), or `null` when no explicit default is set (the
- * resolver then falls to the system-flagged model). Single read path for the
- * pointer so list/resolve agree. The four pointer operations (read, first-row
- * promotion, set-default, dangling-clear) are the generic `createDefaultPointer`
- * helper — shared byte-for-byte with `org-proxies`.
+ * The org's default model pointer (`organizations.default_model_id`): a system model id, an
+ * `org_models.id`, or `null` (the resolver then falls to the system-flagged model).
  */
-export const defaultModel = createDefaultPointer({
-  table: orgModels,
-  pointerField: "defaultModelId",
-  isSystem: isSystemModel,
-  scopeWhere: (orgId, rowId) =>
-    scopedWhere(orgModels, { orgId, extra: rowId !== undefined ? [eq(orgModels.id, rowId)] : [] }),
-  entityName: "Model",
-});
+export const defaultModel = {
+  async getDefaultId(orgId: string, executor: DbOrTx = db): Promise<string | null> {
+    const [row] = await executor
+      .select({ value: organizations.defaultModelId })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    return row?.value ?? null;
+  },
+
+  /** After the insert, in its transaction: point the default at `newRowId` if it is the first row. */
+  async promoteIfFirst(tx: Tx, orgId: string, newRowId: string): Promise<void> {
+    const existing = await tx
+      .select({ id: orgModels.id })
+      .from(orgModels)
+      .where(scopedWhere(orgModels, { orgId, extra: [ne(orgModels.id, newRowId)] }))
+      .limit(1);
+    if (existing.length === 0) {
+      await tx
+        .update(organizations)
+        .set({ defaultModelId: newRowId, updatedAt: new Date() })
+        .where(eq(organizations.id, orgId));
+    }
+  },
+
+  /** Set or clear the pointer; a custom id must name an org-owned row (404 otherwise). */
+  async setDefault(orgId: string, id: string | null, executor: DbOrTx = db): Promise<void> {
+    if (id !== null && !isSystemModel(id)) {
+      // A non-UUID id can't be a custom row PK — reject without hitting the
+      // `uuid` column (which would raise 22P02 → 500 instead of a clean 404).
+      const [row] = isUuid(id)
+        ? await executor
+            .select({ id: orgModels.id })
+            .from(orgModels)
+            .where(scopedWhere(orgModels, { orgId, extra: [eq(orgModels.id, id)] }))
+            .limit(1)
+        : [];
+      if (!row) throw notFound(`Model '${id}' not found`);
+    }
+    await executor
+      .update(organizations)
+      .set({ defaultModelId: id, updatedAt: new Date() })
+      .where(eq(organizations.id, orgId));
+  },
+
+  /** Point the default at `id` only when none is set; whether it did. */
+  async setDefaultIfUnset(tx: Tx, orgId: string, id: string): Promise<boolean> {
+    if (await defaultModel.getDefaultId(orgId, tx)) return false;
+    await tx
+      .update(organizations)
+      .set({ defaultModelId: id, updatedAt: new Date() })
+      .where(eq(organizations.id, orgId));
+    return true;
+  },
+
+  /**
+   * Clear what still names a deleted id: the org default and an agent's pick at either level of its
+   * settings. A schedule's or a run's own override is governed state, left for resolution to skip.
+   */
+  async clearDanglingPointers(
+    orgId: string,
+    deletedIds: readonly string[],
+    executor: DbOrTx = db,
+  ): Promise<void> {
+    if (deletedIds.length === 0) return;
+    const ids = [...deletedIds];
+    await executor.transaction(async (tx) => {
+      await tx
+        .update(organizations)
+        .set({ defaultModelId: null, updatedAt: new Date() })
+        .where(and(eq(organizations.id, orgId), inArray(organizations.defaultModelId, ids)));
+      await tx
+        .update(orgPackageSettings)
+        .set({ modelId: null, updatedAt: new Date() })
+        .where(and(eq(orgPackageSettings.orgId, orgId), inArray(orgPackageSettings.modelId, ids)));
+      await tx
+        .update(spacePackages)
+        .set({ modelId: null, updatedAt: new Date() })
+        .where(
+          and(
+            inArray(spacePackages.modelId, ids),
+            inArray(
+              spacePackages.spaceId,
+              tx.select({ id: spaces.id }).from(spaces).where(eq(spaces.orgId, orgId)),
+            ),
+          ),
+        );
+    });
+  },
+};
 
 // --- Model-alias projection (Threat A: dashboard user) ---
 
@@ -904,9 +986,8 @@ export async function seedOrgModelsForConfig(
 export async function setDefaultModel(orgId: string, modelDbId: string | null): Promise<void> {
   // The pointer feeds every run, chat and schedule: an enabled custom model of an
   // `organization` configuration must be served by a live organization connection. The check
-  // lives in this service — NOT in `createDefaultPointer`, which is shared byte-for-byte with
-  // `org-proxies` and must stay generic. System ids, unknown rows and non-UUIDs carry no
-  // configuration, so the pointer helper below still owns the 404.
+  // lives in this service, not in `defaultModel.setDefault`, which knows no configuration:
+  // system ids, unknown rows and non-UUIDs carry none, so the pointer helper owns their 404.
   const row =
     modelDbId === null || isSystemModel(modelDbId)
       ? null

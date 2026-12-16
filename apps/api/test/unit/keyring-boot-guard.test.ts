@@ -31,14 +31,14 @@ describe("assertKeyringCoversCiphertexts", () => {
   });
 
   it("ignores a value that is not a v1 envelope: unreadable data, not a keyring gap", async () => {
-    expect(await refusalOf([count("org_proxies", null, 3)])).toBe("booted");
+    expect(await refusalOf([count("space_smtp_configs", null, 3)])).toBe("booted");
   });
 
   it("refuses, naming each missing kid, where it is, and the fix", async () => {
     const message = await refusalOf([
       count("integration_connections", "k0", 12),
       count("model_provider_credentials", "k0", 2),
-      count("org_proxies", "k1"),
+      count("space_smtp_configs", "k1"),
       count("runs", "typo"),
     ]);
     expect(message).toContain(

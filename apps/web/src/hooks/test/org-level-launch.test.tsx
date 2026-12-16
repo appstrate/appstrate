@@ -2,7 +2,7 @@
 
 /**
  * What a run prepared in a space starts from when the space leaves a setting to its organization:
- * the organization's model, proxy and input values, never the org-wide default in their place.
+ * the organization's model and input values, never the org-wide default in their place.
  * An organization with no default model that names one for the agent blocks no run, and the
  * launch forms name that model and prefill the values it set.
  */
@@ -31,7 +31,6 @@ const SPACE = { ...ORG, "X-Space-Id": "spc_a" };
 
 type OrganizationChoices = {
   modelId: string | null;
-  proxyId: string | null;
   values: Record<string, unknown>;
 };
 
@@ -45,9 +44,6 @@ function renderWithReads(node: ReactElement, organization: OrganizationChoices):
   qc.setQueryData($api.queryOptions("get", "/api/models", { params: { header: ORG } }).queryKey, {
     data: [orgModelFixture({ id: "m_x", label: "Mistral Large", is_default: false })],
   });
-  qc.setQueryData($api.queryOptions("get", "/api/proxies", { params: { header: ORG } }).queryKey, {
-    data: [{ id: "prx_us", label: "Proxy US", is_default: false, enabled: true }],
-  });
   qc.setQueryData(
     $api.queryOptions("get", "/api/agents/{scope}/{name}/model", {
       params: { path: PATH, header: SPACE },
@@ -59,19 +55,6 @@ function renderWithReads(node: ReactElement, organization: OrganizationChoices):
       in_force: {
         value: { modelId: organization.modelId, generation: { temperature: 0.3 } },
         source: "organization",
-      },
-    },
-  );
-  qc.setQueryData(
-    $api.queryOptions("get", "/api/agents/{scope}/{name}/proxy", {
-      params: { path: PATH, header: SPACE },
-    }).queryKey,
-    {
-      proxyId: null,
-      organization: { proxyId: organization.proxyId },
-      in_force: {
-        value: organization.proxyId,
-        source: organization.proxyId ? "organization" : "default",
       },
     },
   );
@@ -120,7 +103,6 @@ function ScheduleOverrides() {
       packageId={PACKAGE_ID}
       persistedModelId={deps?.persistedModelId ?? null}
       persistedGenerationConfig={deps?.persistedGenerationConfig ?? null}
-      persistedProxyId={deps?.persistedProxyId ?? null}
       value={{}}
       onChange={() => undefined}
       version="latest"
@@ -129,7 +111,7 @@ function ScheduleOverrides() {
   );
 }
 
-const ORG_CHOICES = { modelId: "m_x", proxyId: "prx_us", values: { city: "Lyon", tone: "Libre" } };
+const ORG_CHOICES = { modelId: "m_x", values: { city: "Lyon", tone: "Libre" } };
 
 describe("a run in a space leaving the model to its organization", () => {
   it("is not blocked when the organization names a model, though it has no default", () => {
@@ -139,7 +121,6 @@ describe("a run in a space leaving the model to its organization", () => {
   it("is blocked when neither the space nor the organization names one", () => {
     const blocker = inSpace(() => useAgentModelBlocker(PACKAGE_ID), {
       modelId: null,
-      proxyId: null,
       values: {},
     });
     expect(blocker).toBe("detail.titleNoDefaultModel");
@@ -147,19 +128,17 @@ describe("a run in a space leaving the model to its organization", () => {
 });
 
 describe("the launch forms of a space leaving its settings to the organization", () => {
-  it("start from the organization's model, generation settings and proxy", () => {
+  it("start from the organization's model and generation settings", () => {
     const { deps } = inSpace(() => useScheduleFormDeps(PACKAGE_ID), ORG_CHOICES);
     expect(deps).toMatchObject({
       persistedModelId: "m_x",
       persistedGenerationConfig: { temperature: 0.3 },
-      persistedProxyId: "prx_us",
     });
   });
 
-  it("name the organization's model and proxy as what they inherit", () => {
+  it("name the organization's model as what they inherit", () => {
     const html = renderWithReads(<ScheduleOverrides />, ORG_CHOICES);
     expect(html).toContain("Hériter (Mistral Large)");
-    expect(html).toContain("Hériter (Proxy US)");
   });
 
   it("prefill a field the organization fills, the space's own value winning", () => {

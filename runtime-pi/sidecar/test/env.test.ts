@@ -33,6 +33,7 @@ describe("parseSidecarEnv", () => {
       port: 8080,
       forwardProxyPort: 8081,
       listenHost: "0.0.0.0",
+      upstreamProxy: null,
     });
   });
 
@@ -52,13 +53,36 @@ describe("parseSidecarEnv", () => {
     expect(parseSidecarEnv({ ...VALID, SIDECAR_AUTH_TOKEN: "", PROXY_URL: "" })).toEqual(
       parseSidecarEnv(VALID),
     );
+    expect(parseSidecarEnv({ ...VALID, PROXY_URL: "  " }).upstreamProxy).toBeNull();
     const env = parseSidecarEnv({
       ...VALID,
       SIDECAR_AUTH_TOKEN: "sat",
-      PROXY_URL: "http://proxy:3128",
+      PROXY_URL: "http://us%40er:pw@proxy:3128",
     });
     expect(env.sidecarAuthToken).toBe("sat");
-    expect(env.proxyUrl).toBe("http://proxy:3128");
+    expect(env.upstreamProxy).toEqual({
+      host: "proxy",
+      port: 3128,
+      origin: "http://proxy:3128",
+      authorization: `Basic ${btoa("us@er:pw")}`,
+    });
+  });
+
+  it.each([
+    ["https://alice:Sup3rS3cret@proxy:443", "must use the http:// scheme"],
+    ["socks5://alice:Sup3rS3cret@proxy:1080", "must use the http:// scheme"],
+    ["http://alice:Sup3rS3cret@proxy:3128/x", "must not carry a path"],
+    ["alice:Sup3rS3cret@proxy:3128", "must use the http:// scheme"],
+  ])("refuses to start on PROXY_URL %s, naming the reason, never the value", (raw, reason) => {
+    let message = "";
+    try {
+      parseSidecarEnv({ ...VALID, PROXY_URL: raw });
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toStartWith(`sidecar env invalid: PROXY_URL: ${reason}`);
+    expect(message).not.toContain("Sup3rS3cret");
+    expect(message).not.toContain("alice");
   });
 
   it("fails on every missing required var at once — no localhost / empty-token default", () => {

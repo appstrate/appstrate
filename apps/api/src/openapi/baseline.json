@@ -102,10 +102,6 @@
       "description": "Connect, list and disconnect the third-party services an agent can use"
     },
     {
-      "name": "Proxies",
-      "description": "Org-level HTTP proxy configuration"
-    },
-    {
       "name": "Meta",
       "description": "API documentation and specification"
     },
@@ -1172,189 +1168,6 @@
           },
           "422": {
             "$ref": "#/components/responses/VersionArtifactUnavailable"
-          }
-        }
-      }
-    },
-    "/api/agents/{scope}/{name}/proxy": {
-      "get": {
-        "operationId": "getAgentProxy",
-        "tags": ["Agents"],
-        "summary": "Get agent proxy configuration",
-        "description": "Returns the proxy chosen for an agent in this space (null inherits) and the organization's choice beside it.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "$ref": "#/components/parameters/PackageScope"
-          },
-          {
-            "$ref": "#/components/parameters/PackageName"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Agent proxy config",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["proxyId", "organization", "in_force"],
-                  "properties": {
-                    "proxyId": {
-                      "type": ["string", "null"],
-                      "description": "The proxy chosen in this space: an id, \"none\" to opt out, or null to inherit the organization's choice for this agent, else the organization default."
-                    },
-                    "organization": {
-                      "type": "object",
-                      "required": ["proxyId"],
-                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
-                      "properties": {
-                        "proxyId": {
-                          "type": ["string", "null"]
-                        }
-                      }
-                    },
-                    "in_force": {
-                      "type": "object",
-                      "required": ["value", "source"],
-                      "description": "The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `\"none\"` is a choice of no proxy.",
-                      "properties": {
-                        "value": {
-                          "type": ["string", "null"]
-                        },
-                        "source": {
-                          "type": "string",
-                          "enum": ["space", "organization", "default"]
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      },
-      "put": {
-        "operationId": "setAgentProxy",
-        "tags": ["Agents"],
-        "summary": "Set agent proxy override",
-        "description": "Set a proxy override for this agent in this space. Pass a proxy ID, \"none\" to disable proxying, or null to inherit the organization's choice for this agent, else the org default. A proxy ID naming no proxy of the organization (or built-in one) is a 404, as on the organization's level. At run time a proxy that has become unavailable (disabled) is skipped to the organization's choice for the agent, then the default.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "$ref": "#/components/parameters/PackageScope"
-          },
-          {
-            "$ref": "#/components/parameters/PackageName"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["proxyId"],
-                "properties": {
-                  "proxyId": {
-                    "type": ["string", "null"],
-                    "description": "Proxy ID, \"none\" to opt out, or null to inherit the organization's choice for this agent, else the org default"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Agent proxy updated — returns the bare proxy-setting resource",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["proxyId", "organization", "in_force"],
-                  "properties": {
-                    "proxyId": {
-                      "type": ["string", "null"],
-                      "description": "The proxy chosen in this space: an id, \"none\" to opt out, or null to inherit the organization's choice for this agent, else the organization default."
-                    },
-                    "organization": {
-                      "type": "object",
-                      "required": ["proxyId"],
-                      "description": "The organization's level of this agent's settings, which the space inherits where it sets none (`PATCH /api/org-packages/{scope}/{name}/settings`).",
-                      "properties": {
-                        "proxyId": {
-                          "type": ["string", "null"]
-                        }
-                      }
-                    },
-                    "in_force": {
-                      "type": "object",
-                      "required": ["value", "source"],
-                      "description": "The proxy a run starts from, and the level that names it: the space's, else the organization's, else `default` (value `null`: the organization default applies). `\"none\"` is a choice of no proxy.",
-                      "properties": {
-                        "value": {
-                          "type": ["string", "null"]
-                        },
-                        "source": {
-                          "type": "string",
-                          "enum": ["space", "organization", "default"]
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -2777,10 +2590,6 @@
                     "$ref": "#/components/schemas/ModelGenerationSettings",
                     "description": "Per-run temperature/reasoning override. A custom temperature is rejected only when explicitly unsupported; a reasoning level is accepted only when explicitly supported. Omitted properties inherit the agent defaults."
                   },
-                  "proxyId": {
-                    "type": "string",
-                    "description": "Proxy ID override for this run, or \"none\" to disable proxying. Takes priority over agent and org defaults."
-                  },
                   "connection_overrides": {
                     "type": "object",
                     "description": "Per-integration connection sets for THIS run. Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration, each carrying its own authKey; `[]` runs without the integration (see the set schema). Always an ARRAY, even for a single id. Resolved through the cascade `IntegrationAgentResolution` describes: this field is its launch-override layer. Under an admin pin or an enforced org default the governing set is an imposed floor, bound whole whatever the override says: the override names additions only, and one naming only imposed connections (or `[]`, meaning no addition) changes nothing. The set is stored as named, imposed ids included: the dashboard writes the additions only. It may name a connection outside the floor only when the admin pin allows additions (`additional_connections_allowed` of the readiness verdict; an enforced org default never does); otherwise it is refused with `override_outranked` — drop it or choose within the set. The run binds the floor then the additions, each carrying its own `source`; a union above 20 is refused with `connection_set_too_large`. Resolved at kickoff, persisted on `runs.connection_overrides` and snapshotted into `runs.resolved_connections` so the spawn loader + MITM credentials refresh honour the same set. A namespace bound to more than one connection exposes a REQUIRED `connection` argument on each of its tools, enumerating the connection labels. Ids that are not uuids, and a key that names no integration the agent declares, are refused at the write (`lib/launch-schemas.ts`): 400 `validation_failed`, an `errors[]` item on `connection_overrides.<id>` (`code: undeclared_connection_override` for the key). A set is judged by the resolver, not at the write: `[]` on an integration the agent marks `required` adds nothing under an admin pin or an enforced org default and is accepted there, and is `required_integration_unbound` where nothing imposes a set. A set that cannot bind answers 409 `missing_integration_connection`, whose per-integration `errors[].code` is `override_connection_unavailable` (an id not accessible to the actor), `override_outranked`, `connection_set_too_large` or `required_integration_unbound` (`source: run_override`).",
@@ -2886,7 +2695,6 @@
                   "token_usage": null,
                   "version_label": "1.2.0",
                   "version_ref": "1.2.0",
-                  "proxy_label": null,
                   "model_label": "Claude Sonnet 4",
                   "model_source": "org",
                   "runner_name": null,
@@ -3298,9 +3106,6 @@
                   "modelId": {
                     "type": ["string", "null"]
                   },
-                  "proxyId": {
-                    "type": ["string", "null"]
-                  },
                   "generation": {
                     "$ref": "#/components/schemas/ModelGenerationSettings",
                     "description": "Per-run temperature/reasoning override, same contract as `POST /api/agents/{scope}/{name}/run`. Omitted properties inherit the manifest's model settings."
@@ -3390,7 +3195,6 @@
                   "token_usage": null,
                   "version_label": null,
                   "version_ref": "draft",
-                  "proxy_label": null,
                   "model_label": "Claude Sonnet 4",
                   "model_source": "org",
                   "runner_name": null,
@@ -3597,9 +3401,6 @@
                     "description": "Same field as `POST /api/runs/inline` — applied to the integration readiness check so a pick that clears `must_choose_connection` here clears it on the real launch too. Never persisted; no run is created. Same array shape and same bounds as on the launch surfaces."
                   },
                   "modelId": {
-                    "type": ["string", "null"]
-                  },
-                  "proxyId": {
                     "type": ["string", "null"]
                   },
                   "generation": {
@@ -4299,7 +4100,6 @@
                   },
                   "version_label": "1.2.0",
                   "version_ref": "1.2.0",
-                  "proxy_label": null,
                   "model_label": "Claude Sonnet 4",
                   "model_source": "system",
                   "runner_name": null,
@@ -4465,7 +4265,6 @@
                   },
                   "version_label": "1.2.0",
                   "version_ref": "1.2.0",
-                  "proxy_label": null,
                   "model_label": "Claude Sonnet 4",
                   "model_source": "system",
                   "runner_name": null,
@@ -4713,7 +4512,6 @@
                   "token_usage": null,
                   "version_label": "1.2.0",
                   "version_ref": "1.2.0",
-                  "proxy_label": null,
                   "model_label": "Claude Sonnet 4",
                   "model_source": "org",
                   "runner_name": null,
@@ -7113,7 +6911,6 @@
                   },
                   "generation_config_override": null,
                   "model_id_override": null,
-                  "proxy_id_override": null,
                   "version_override": "1.2.0",
                   "connection_overrides": null,
                   "dependency_overrides": null,
@@ -7257,10 +7054,6 @@
                     "type": "string",
                     "description": "Override the persisted model on every run triggered by this schedule. It must be bound to an organization credential (a schedule never spends a member's own credential): a model each member serves with their own is a 409 `model_credential_required`. When unset, the effective model is the agent's model in the space, else the organization default, and the same rule applies to it."
                   },
-                  "proxy_id_override": {
-                    "type": "string",
-                    "description": "Override the persisted proxy on every run triggered by this schedule."
-                  },
                   "version_override": {
                     "type": "string",
                     "description": "Which agent definition every run triggered by this schedule executes: `draft`, `published`, or a version spec (exact version, dist-tag, or semver range). Omitting it is identical to `published` (latest published version; the working copy is opt-in via `draft` only). `draft` requires WRITE authority on the agent at THIS write — `403 draft_not_writable` otherwise — and is not re-checked at fire time, the way `connection_overrides` are frozen here too. The selected definition (manifest + prompt) is resolved at each fire — a schedule inheriting (`published`) on a never-published agent skips the fire and logs a warning until a version is published or `draft` is selected."
@@ -7371,7 +7164,6 @@
                   },
                   "generation_config_override": null,
                   "model_id_override": null,
-                  "proxy_id_override": null,
                   "version_override": null,
                   "connection_overrides": null,
                   "dependency_overrides": null,
@@ -7507,7 +7299,6 @@
                   },
                   "generation_config_override": null,
                   "model_id_override": null,
-                  "proxy_id_override": null,
                   "version_override": "1.2.0",
                   "connection_overrides": null,
                   "dependency_overrides": null,
@@ -7597,9 +7388,6 @@
                   "model_id_override": {
                     "type": ["string", "null"],
                     "description": "Same rule as on create: a model served only by each member's own credential is a 409 `model_credential_required`. Pass null to clear."
-                  },
-                  "proxy_id_override": {
-                    "type": ["string", "null"]
                   },
                   "version_override": {
                     "type": ["string", "null"],
@@ -17646,7 +17434,7 @@
         },
         "tags": ["Packages"],
         "summary": "Get the organization's settings of an agent or integration",
-        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "The settings stored for this package at the organization's level; a field none is stored for reads null (`values` {}, `block_user_connections` false). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -17677,7 +17465,6 @@
                     "packageId",
                     "modelId",
                     "generation",
-                    "proxyId",
                     "run_size",
                     "values",
                     "block_user_connections",
@@ -17702,10 +17489,6 @@
                       ],
                       "description": "Agent only; null = none."
                     },
-                    "proxyId": {
-                      "type": ["string", "null"],
-                      "description": "Agent only; `none` disables the proxy, null = none stored."
-                    },
                     "run_size": {
                       "type": ["string", "null"],
                       "enum": ["s", "m", "l", "xl", null],
@@ -17722,15 +17505,9 @@
                     },
                     "overrides": {
                       "type": "object",
-                      "required": [
-                        "model",
-                        "proxy",
-                        "run_size",
-                        "block_user_connections",
-                        "values"
-                      ],
+                      "required": ["model", "run_size", "block_user_connections", "values"],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -17745,29 +17522,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
-                              },
-                              "can_reset": {
-                                "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
-                              }
-                            }
-                          }
-                        },
-                        "proxy": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": ["id", "name", "value", "can_reset"],
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -17789,7 +17544,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -17811,7 +17566,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -17835,7 +17590,7 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
@@ -17874,7 +17629,7 @@
         },
         "tags": ["Packages"],
         "summary": "Update the organization's settings of an agent or integration",
-        "description": "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `proxyId`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset, `proxyId` a proxy of the organization, a system one or `none` (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model, proxy and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "Merge semantics: an absent field is unchanged and null clears a nullable one. `values` merges at the level of the input field, not recursively (not RFC 7396's merge): an input field sent replaces its whole value, an object included; `null` removes it; a field not sent is unchanged; `values` itself is not nullable. An agent takes `modelId`, `generation`, `run_size` and `values`; an integration takes `block_user_connections`; a field of the other type is a 400 naming it. `modelId` must name a model of the organization or a system preset (404 otherwise); an absent `generation` keeps the stored one, reconciled against the model. The merged `values` are held to the agent's input schema. Audited as `package.settings_updated` with `after.level: organization`, `before` / `after` reduced to the settings that changed and `after.fields` naming the input fields that changed, never their values. A body that changes nothing writes and audits nothing. No space's own settings change. Requires `org-agents:configure` for an agent, `org-integrations:configure` for an integration, neither ever granted to an API key, and a user credential unconfined to spaces (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Model and run size: a space's own value, else the organization's, else the organization-wide default. The generation settings in force come from the level that names the model. Input values: field by field, the space's value, else the organization's; locks are the space's alone. `block_user_connections`: each level's block holds unless the caller lifts it, `integrations:configure` in the space lifting the space's and `org-integrations:configure` on a user credential unconfined to spaces the organization's. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -17906,10 +17661,6 @@
                         "type": "null"
                       }
                     ]
-                  },
-                  "proxyId": {
-                    "type": ["string", "null"],
-                    "minLength": 1
                   },
                   "run_size": {
                     "type": ["string", "null"],
@@ -17947,7 +17698,6 @@
                     "packageId",
                     "modelId",
                     "generation",
-                    "proxyId",
                     "run_size",
                     "values",
                     "block_user_connections",
@@ -17972,10 +17722,6 @@
                       ],
                       "description": "Agent only; null = none."
                     },
-                    "proxyId": {
-                      "type": ["string", "null"],
-                      "description": "Agent only; `none` disables the proxy, null = none stored."
-                    },
                     "run_size": {
                       "type": ["string", "null"],
                       "enum": ["s", "m", "l", "xl", null],
@@ -17992,15 +17738,9 @@
                     },
                     "overrides": {
                       "type": "object",
-                      "required": [
-                        "model",
-                        "proxy",
-                        "run_size",
-                        "block_user_connections",
-                        "values"
-                      ],
+                      "required": ["model", "run_size", "block_user_connections", "values"],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -18015,29 +17755,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
-                              },
-                              "can_reset": {
-                                "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
-                              }
-                            }
-                          }
-                        },
-                        "proxy": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": ["id", "name", "value", "can_reset"],
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18059,7 +17777,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18081,7 +17799,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18105,7 +17823,7 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
@@ -18149,7 +17867,7 @@
         },
         "tags": ["Packages"],
         "summary": "Return spaces to the organization's value of an agent or integration setting",
-        "description": "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `proxy` and `run_size` clear its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. An agent takes `model`, `proxy`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
+        "description": "In each space of `space_ids`, one transaction for all: `model` clears the space's model and its generation settings, `run_size` clears its own, `block_user_connections` lifts its own block, `value` removes the input field `field` from its stored values (its locks kept). Each space then inherits the organization's level, and each space written is audited as `package.settings_updated` with `after.level: space`, `before` holding what it cleared (an input value is named in `after.fields`, never recorded). A space keeping no value of its own is left as is. An agent takes `model`, `run_size` and `value`, an integration `block_user_connections`; another setting is a 400 naming it. `field` is required with `value` and refused otherwise. The whole request is refused, nothing written, when one space is not one the caller sees the package in (404, as an unknown space), one where the caller lacks `agents:configure` (`integrations:configure` for the block) (403), or, with `value`, one that locks `field` (400 `input_field_locked`, whatever the field's default or optional status: unlock it in the space first): the `can_reset` of `overrides`. An API key, a token pinned to a space or the space-pinned MCP endpoint sees that space alone and resets it; a chat bearer bound to spaces enters no space on this organization-level route and sees none: 404, its own spaces included. 404 for a skill (which has no settings) and for a package the caller does not read (`agents:read` for an agent, `agents:run` alone is not enough; `integrations:read` for an integration) in a space where it is readable (`GET …/home`'s rule): configuring the type adds no sight, and a package homed in another member's personal space is seen only where it is placed.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -18171,7 +17889,7 @@
                 "properties": {
                   "setting": {
                     "type": "string",
-                    "enum": ["model", "proxy", "run_size", "block_user_connections", "value"]
+                    "enum": ["model", "run_size", "block_user_connections", "value"]
                   },
                   "field": {
                     "type": "string",
@@ -18212,7 +17930,6 @@
                     "packageId",
                     "modelId",
                     "generation",
-                    "proxyId",
                     "run_size",
                     "values",
                     "block_user_connections",
@@ -18237,10 +17954,6 @@
                       ],
                       "description": "Agent only; null = none."
                     },
-                    "proxyId": {
-                      "type": ["string", "null"],
-                      "description": "Agent only; `none` disables the proxy, null = none stored."
-                    },
                     "run_size": {
                       "type": ["string", "null"],
                       "enum": ["s", "m", "l", "xl", null],
@@ -18257,15 +17970,9 @@
                     },
                     "overrides": {
                       "type": "object",
-                      "required": [
-                        "model",
-                        "proxy",
-                        "run_size",
-                        "block_user_connections",
-                        "values"
-                      ],
+                      "required": ["model", "run_size", "block_user_connections", "values"],
                       "additionalProperties": false,
-                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, proxy, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
+                      "description": "Per setting, the spaces that set their own value, with that value, ordered by name: for model, run size and each input field it takes precedence over the organization's; for `block_user_connections`, the space blocks by itself, whatever the organization does. The model's entry covers the generation settings: an entry with `value: null` keeps its own generation settings and does not name a model, and `values` lists only the input fields some space sets. A space is named only if the caller holds the package type's read in it (`agents:read`, `integrations:read`), so never another member's personal space.",
                       "properties": {
                         "model": {
                           "type": "array",
@@ -18280,29 +17987,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
-                              },
-                              "can_reset": {
-                                "type": "boolean",
-                                "description": "The caller holds the space's configure permission of the type (`agents:configure`, `integrations:configure` for the block), on an input field the space does not lock: `POST …/settings/reset` takes this space."
-                              }
-                            }
-                          }
-                        },
-                        "proxy": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "required": ["id", "name", "value", "can_reset"],
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18324,7 +18009,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18346,7 +18031,7 @@
                                 "type": "string"
                               },
                               "value": {
-                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                               },
                               "can_reset": {
                                 "type": "boolean",
@@ -18370,7 +18055,7 @@
                                   "type": "string"
                                 },
                                 "value": {
-                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a proxy id or `none`, a run size, `true` for the block, an input field's JSON value."
+                                  "description": "The space's own value: a model id (null: the default model, with the space's own generation settings while the organization names no model), a run size, `true` for the block, an input field's JSON value."
                                 },
                                 "can_reset": {
                                   "type": "boolean",
@@ -21489,434 +21174,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/api/proxies": {
-      "get": {
-        "operationId": "listProxies",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "List organization proxies",
-        "description": "Returns all proxies (built-in + custom) for the current organization.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Proxy list",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["object", "data", "hasMore"],
-                  "properties": {
-                    "object": {
-                      "type": "string",
-                      "enum": ["list"]
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/OrgProxy"
-                      }
-                    },
-                    "hasMore": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "object": "list",
-                  "hasMore": false,
-                  "data": [
-                    {
-                      "id": "cm6pqr678",
-                      "label": "US Residential Proxy",
-                      "urlPrefix": "http://***:***@us-proxy.example.com:8080",
-                      "source": "custom",
-                      "enabled": true,
-                      "is_default": false,
-                      "created_by": "usr_k7x9m2p4q1",
-                      "createdAt": "2026-01-10T08:00:00Z",
-                      "updatedAt": "2026-01-10T08:00:00Z"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          }
-        }
-      },
-      "post": {
-        "operationId": "createProxy",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "Create a custom proxy",
-        "description": "Create a new custom proxy for the organization.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["label", "url"],
-                "properties": {
-                  "label": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Display name for the proxy"
-                  },
-                  "url": {
-                    "type": "string",
-                    "format": "uri",
-                    "description": "Proxy URL (http://user:pass@host:port)"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Proxy created",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrgProxy",
-                  "description": "The bare created proxy resource — same shape as the `GET /api/proxies` list items — so no follow-up GET is needed."
-                },
-                "example": {
-                  "id": "cm6pqr679",
-                  "label": "US Residential Proxy",
-                  "urlPrefix": "http://***:***@us-proxy.example.com:8080",
-                  "source": "custom",
-                  "enabled": true,
-                  "is_default": false,
-                  "created_by": "usr_k7x9m2p4q1",
-                  "createdAt": "2026-01-10T08:00:00Z",
-                  "updatedAt": "2026-01-10T08:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          }
-        }
-      }
-    },
-    "/api/proxies/default": {
-      "put": {
-        "operationId": "setDefaultProxy",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "Set the organization default proxy",
-        "description": "Set or unset the default proxy for the organization. Pass null to remove the default. Requires a user credential unconfined to spaces (`403` for an API key, a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces): the default governs every space.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["proxyId"],
-                "properties": {
-                  "proxyId": {
-                    "type": ["string", "null"],
-                    "description": "Proxy ID to set as default, or null to unset"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Default proxy updated — the bare *effective* default proxy resource (same shape as the `GET /api/proxies` list items). When no DB row is flagged, the system-default fallback (if any) is surfaced.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrgProxy"
-                },
-                "example": {
-                  "id": "cm6pqr679",
-                  "label": "US Residential Proxy",
-                  "urlPrefix": "http://***:***@us-proxy.example.com:8080",
-                  "source": "custom",
-                  "enabled": true,
-                  "is_default": true,
-                  "created_by": "usr_k7x9m2p4q1",
-                  "createdAt": "2026-01-10T08:00:00Z",
-                  "updatedAt": "2026-01-10T08:00:00Z"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "Default unset and no proxy remains in effect (no system default configured) — no resource to return.",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/api/proxies/{id}": {
-      "patch": {
-        "operationId": "updateProxy",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "Update a custom proxy",
-        "description": "Update a custom proxy (label, url, enabled). Built-in proxies cannot be modified. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "label": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "url": {
-                    "type": "string",
-                    "format": "uri"
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Proxy updated",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrgProxy",
-                  "description": "The bare updated proxy resource — same shape as the `GET /api/proxies` list items — so no follow-up GET is needed."
-                },
-                "example": {
-                  "id": "cm6pqr679",
-                  "label": "US Residential Proxy",
-                  "urlPrefix": "http://***:***@us-proxy.example.com:8080",
-                  "source": "custom",
-                  "enabled": true,
-                  "is_default": false,
-                  "created_by": "usr_k7x9m2p4q1",
-                  "createdAt": "2026-01-10T08:00:00Z",
-                  "updatedAt": "2026-01-12T09:00:00Z"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      },
-      "delete": {
-        "operationId": "deleteProxy",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "Delete a custom proxy",
-        "description": "Delete a custom proxy. Built-in proxies cannot be deleted.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Proxy deleted",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          }
-        }
-      }
-    },
-    "/api/proxies/{id}/test": {
-      "post": {
-        "operationId": "testProxy",
-        "x-appstrate-space": {
-          "kind": "organization"
-        },
-        "tags": ["Proxies"],
-        "summary": "Test proxy connection",
-        "description": "Test that the proxy is reachable by making a lightweight request through it. Rate limited to 5 requests per minute.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Test result",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestResult"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          },
-          "503": {
-            "$ref": "#/components/responses/EncryptionKeyUnavailable"
           }
         }
       }
@@ -35114,7 +34371,7 @@
         "operationId": "listSpacePackages",
         "tags": ["Space Packages"],
         "summary": "List this space's package placements",
-        "description": "List the packages PLACED in this space — active and inactive alike — with their `enabled` flag and their model/proxy overrides. A row survives deactivation, so an inactive entry still carries the settings the space chose. Returns only package types the caller has permission to read, within the credential scope ceiling.",
+        "description": "List the packages PLACED in this space — active and inactive alike — with their `enabled` flag and their model overrides. A row survives deactivation, so an inactive entry still carries the settings the space chose. Returns only package types the caller has permission to read, within the credential scope ceiling.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35186,7 +34443,7 @@
         "operationId": "activatePackage",
         "tags": ["Space Packages"],
         "summary": "Activate a package in this space",
-        "description": "Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model, proxy and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents and read it); it is placed nowhere, so a package it does not have is `404`, whatever the caller holds. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
+        "description": "Activate a package here — the ONE activation door, for every package type, for a personal space as for a team one. Idempotent: a package that is already active answers `200` with the same body, and one that was switched off comes back with the per-space model and input settings it kept. Where the package is PLACED here — homed in this space, holding a row here (`POST /api/packages/{scope}/{name}/shares` creates one), or a system package, placed everywhere — the row is switched on. Where it is not, this call places it, but only for a caller holding the package type's `share` permission in the package's HOME space and only when the package has a published version (`409 package_has_no_version`) — `403` without the permission, `404` when the package id is not reachable at all. Without that permission the call only switches on a row that exists, so a placement withdrawn while the call is in flight is refused with `404` rather than recreated. An API key never carries `share`, so it activates only what is already placed. In the caller's OWN personal space the type's activation grant is not required: ownership is the authorization, which is how the owner switches back on a package they switched off there, an offered one included (an offer that reaches the space already activates the package). A PERSONAL space has what is homed there, what the platform activates by default and what its owner's teams use (a package active in a team space where the owner may run agents and read it); it is placed nowhere, so a package it does not have is `404`, whatever the caller holds. The placement carries no version: the package runs its latest published version, and its draft runs for whoever can write it. Activating an AGENT activates nothing else: each integration it declares that is not active here is a `warnings[]` item of the response (`code: integration_not_active`, `required` saying whether a launch here is refused until it is activated, or starts without it) — activate it with this same call and its `packageId`, or leave the agent on without it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35295,7 +34552,7 @@
         "operationId": "getSpacePackage",
         "tags": ["Space Packages"],
         "summary": "Get one placement",
-        "description": "Get one of this space's package placements with its `enabled` flag and its model and proxy overrides.",
+        "description": "Get one of this space's package placements with its `enabled` flag and its model overrides.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35346,7 +34603,7 @@
         "operationId": "updateSpacePackage",
         "tags": ["Space Packages"],
         "summary": "Configure how this space runs a placed package",
-        "description": "Update the model/proxy overrides and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. A `proxyId` naming no proxy of the organization (or built-in one) and not `none` is a 404. Audited as `package.settings_updated` with `after.level: \"space\"`, `before` / `after` reduced to what changed. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
+        "description": "Update the model override and generation settings of a package PLACED in this space. Merge semantics (RFC 7396): an absent field is left unchanged, `null` clears a nullable one. Requires the package type's `configure` grant, personal space included: selecting a model spends the organization's budget. While the organization's level names a model and this space names none, generation settings come from the organization's level: sent here they are a 400 on `generation`, and a write of `modelId` or `generation` leaving this space naming no model clears the ones it stored. Until such a write, those this space stored before the organization named a model stay stored, ignored while it names one, and are in force again if it clears it. Audited as `package.settings_updated` with `after.level: \"space\"`, `before` / `after` reduced to what changed. There is no `enabled` field: activating and deactivating are their own acts, on `POST /api/spaces/{id}/packages` and `DELETE /api/spaces/{id}/packages/{scope}/{name}`, where the placement rule and the placement that may have to be created with it are stated once. Sending it is a `400`. There is no version field either: a placement carries no version — outside its home space a package runs its latest published version, and its draft runs for whoever can write it. The agent's stored input values are NOT settable here — use `PUT /api/agents/{scope}/{name}/input-settings`, which validates them against the manifest input schema.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35383,9 +34640,6 @@
                     ]
                   },
                   "modelId": {
-                    "type": ["string", "null"]
-                  },
-                  "proxyId": {
                     "type": ["string", "null"]
                   },
                   "run_size": {
@@ -35437,7 +34691,7 @@
         "operationId": "deactivatePackage",
         "tags": ["Space Packages"],
         "summary": "Deactivate a package in this space",
-        "description": "Switch the package off here — every package type, system packages included: the placement row always outranks the deployment's default, so a switch that changes nothing is never rendered. The row and every setting on it — model, proxy, generation settings, stored input values — are KEPT, so activating it again restores them; only withdrawing the placement (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`) removes the row. A SYSTEM package with no row yet gets one saying `false`, which is what makes the opt-out survive the next run. `404` when the package has no row here and the deployment does not switch it on by default: there is nothing to switch off. `400` for a system integration bound to the runtime (it serves the run's own tools and stays active in every space).",
+        "description": "Switch the package off here — every package type, system packages included: the placement row always outranks the deployment's default, so a switch that changes nothing is never rendered. The row and every setting on it — model, generation settings, stored input values — are KEPT, so activating it again restores them; only withdrawing the placement (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`) removes the row. A SYSTEM package with no row yet gets one saying `false`, which is what makes the opt-out survive the next run. `404` when the package has no row here and the deployment does not switch it on by default: there is nothing to switch off. `400` for a system integration bound to the runtime (it serves the run's own tools and stays active in every space).",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35481,7 +34735,7 @@
         "operationId": "getSpacePackageRunConfig",
         "tags": ["Space Packages"],
         "summary": "Get the resolved per-space run configuration",
-        "description": "Returns the configuration applied when this space runs the given agent: model override, generation settings, proxy override, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.",
+        "description": "Returns the configuration applied when this space runs the given agent: model override, generation settings, and the stored input layer (editor values plus locked fields). It carries no version — which bytes run is decided per launch by the `version` selector, defaulting to the latest published version. Used by the CLI to reproduce a UI run without stitching together three separate calls; the UI uses the same source for its run-from-space flow. 404 `package_not_placed` for a package that is not an agent placed in the space.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -35513,7 +34767,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["generation", "modelId", "proxyId", "run_size", "input"],
+                  "required": ["generation", "modelId", "run_size", "input"],
                   "properties": {
                     "generation": {
                       "oneOf": [
@@ -35526,9 +34780,6 @@
                       ]
                     },
                     "modelId": {
-                      "type": ["string", "null"]
-                    },
-                    "proxyId": {
                       "type": ["string", "null"]
                     },
                     "run_size": {
@@ -35553,7 +34804,6 @@
                     "reasoning_level": "high"
                   },
                   "modelId": "claude-sonnet-4-6",
-                  "proxyId": null,
                   "run_size": "m",
                   "input": {
                     "values": {
@@ -45668,12 +44918,11 @@
       },
       "SpacePackage": {
         "type": "object",
-        "description": "A package PLACED in a space, with `enabled` and its model/proxy overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`), or the package's home moves out of the space and leaves it (`keep_in_previous_home: false`, or a personal space); where an offer of the organization still reaches the space, the row stays as an offer row instead. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
+        "description": "A package PLACED in a space, with `enabled` and its model overrides. The row survives deactivation — every setting on it is kept — and goes away only when the placement behind it is withdrawn: the share is revoked (`DELETE /api/packages/{scope}/{name}/shares/{spaceId}`), or the package's home moves out of the space and leaves it (`keep_in_previous_home: false`, or a personal space); where an offer of the organization still reaches the space, the row stays as an offer row instead. It carries no version: outside its home space a package runs its latest published version, and its draft runs for whoever can write it.",
         "required": [
           "packageId",
           "generation",
           "modelId",
-          "proxyId",
           "run_size",
           "enabled",
           "installed_at",
@@ -45704,10 +44953,6 @@
           "modelId": {
             "type": ["string", "null"],
             "description": "Model override for this space"
-          },
-          "proxyId": {
-            "type": ["string", "null"],
-            "description": "Proxy override for this space"
           },
           "run_size": {
             "type": ["string", "null"],
@@ -46909,7 +46154,6 @@
           "token_usage",
           "version_label",
           "version_ref",
-          "proxy_label",
           "model_label",
           "model_source",
           "runner_name",
@@ -47081,10 +46325,6 @@
           "version_ref": {
             "type": "string",
             "description": "Unambiguous reference to the agent definition the run executed: 'draft' when the mutable draft ran with unpublished changes (or the agent has no published version), or the concrete semver (e.g. '2.1.0') when the run executed that published definition (or a draft identical to it)."
-          },
-          "proxy_label": {
-            "type": ["string", "null"],
-            "description": "Proxy label used at run time"
           },
           "model_label": {
             "type": ["string", "null"],
@@ -47393,7 +46633,6 @@
           "input",
           "generation_config_override",
           "model_id_override",
-          "proxy_id_override",
           "version_override",
           "connection_overrides",
           "dependency_overrides",
@@ -47473,9 +46712,6 @@
             ]
           },
           "model_id_override": {
-            "type": ["string", "null"]
-          },
-          "proxy_id_override": {
             "type": ["string", "null"]
           },
           "version_override": {
@@ -49116,53 +48352,6 @@
           }
         }
       },
-      "OrgProxy": {
-        "type": "object",
-        "required": [
-          "id",
-          "label",
-          "urlPrefix",
-          "enabled",
-          "is_default",
-          "source",
-          "created_by",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "urlPrefix": {
-            "type": "string",
-            "description": "Proxy URL for display, its username and password both masked"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "is_default": {
-            "type": "boolean"
-          },
-          "source": {
-            "type": "string",
-            "enum": ["built-in", "custom"]
-          },
-          "created_by": {
-            "type": ["string", "null"]
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
       "SpaceSweepResult": {
         "type": "object",
         "required": ["object", "spaceId", "rehomed_packages", "deleted_packages"],
@@ -49775,7 +48964,7 @@
           "state": {
             "type": "string",
             "enum": ["active", "inactive", "none"],
-            "description": "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it."
+            "description": "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it."
           },
           "shared_by": {
             "type": ["object", "null"],
@@ -49825,7 +49014,7 @@
           "state": {
             "type": "string",
             "enum": ["active", "inactive", "none"],
-            "description": "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model, proxy and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it."
+            "description": "Whether the space RUNS it. `active`: yes. `inactive`: its row here says off — switched off, or placed by someone who could not switch it on here — and its per-space model and input settings are kept. `none`: no row here, the deployment's default is off and no offer to the organization reaches this space. Activate with `POST /api/spaces/{id}/packages`, deactivate with `DELETE /api/spaces/{id}/packages/{scope}/{name}`. The placement ROW always wins, for every package type: a system one switched off here reads `inactive`. With NO row the deployment's default decides — `source: 'system'`, and for an integration only the ones bound to the runtime, so any other system integration reads `none` — unless an offer to the organization reaches this space (an axis of `access`), which activates it."
           },
           "shared_by": {
             "type": ["object", "null"],

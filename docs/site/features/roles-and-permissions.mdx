@@ -5,7 +5,7 @@ description: Organization roles, space roles, custom roles, and how a request's 
 
 Authorization has two layers that share one vocabulary of `resource:action` permissions such as `agents:run` or `runs:read-all`.
 
-- **Organization roles** are fixed: `owner`, `admin`, `member`, `guest`. They govern the organization itself: membership, spaces as a catalog, models, proxies, credentials.
+- **Organization roles** are fixed: `owner`, `admin`, `member`, `guest`. They govern the organization itself: membership, spaces as a catalog, models, credentials.
 - **Space roles** are bundles of permissions assigned per person **per space**. Five presets ship with the platform (`admin`, `builder`, `operator`, `runner`, `viewer`) and your organization can define its own. This is where the granularity is.
 
 A space is the unit of access. "Who can see this agent" is answered by "who is a member of its space". There is no per-object access list.
@@ -26,12 +26,12 @@ Every permission belongs to exactly one level, organization or space. A space-le
 
 ## Organization roles
 
-| Role                                 | Grants                                                                                                                                                                                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `owner`                              | Every organization-level permission, including deleting the organization and changing its name.                                                                                                                                                              |
-| `admin`                              | Every organization-level permission except deleting or renaming the organization. Admin in every space.                                                                                                                                                      |
-| `member` (displayed _Standard user_) | Read the organization, its members, spaces, roles, models and proxies, call the organization's models (`llm-proxy:call`) and attach a personal model credential (`model-provider-credentials:connect`). Enters `open` spaces with each space's default role. |
-| `guest`                              | Read the organization, spaces, models and proxies, call models and attach a personal model credential. No directory access, and **no implicit access to any space**: a guest sees only the spaces they were added to.                                        |
+| Role                                 | Grants                                                                                                                                                                                                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner`                              | Every organization-level permission, including deleting the organization and changing its name.                                                                                                                                                     |
+| `admin`                              | Every organization-level permission except deleting or renaming the organization. Admin in every space.                                                                                                                                             |
+| `member` (displayed _Standard user_) | Read the organization, its members, spaces, roles and models, call the organization's models (`llm-proxy:call`) and attach a personal model credential (`model-provider-credentials:connect`). Enters `open` spaces with each space's default role. |
+| `guest`                              | Read the organization, spaces and models, call models and attach a personal model credential. No directory access, and **no implicit access to any space**: a guest sees only the spaces they were added to.                                        |
 
 An organization can have several owners and always keeps at least one. See [Organizations](/features/organizations).
 
@@ -57,7 +57,7 @@ An organization can have several owners and always keeps at least one. See [Orga
 | `members`                    | `read`, `invite`, `remove`, `change-role` |
 | `roles`                      | `read`, `write`, `delete`                 |
 | `spaces`                     | `read`, `write`, `delete`                 |
-| `models`, `proxies`          | `read`, `write`, `delete`                 |
+| `models`                     | `read`, `write`, `delete`                 |
 | `model-provider-credentials` | `read`, `write`, `delete`, `connect`      |
 | `llm-proxy`                  | `call`                                    |
 | `org-integrations`           | `configure`                               |
@@ -85,7 +85,7 @@ Modules add more: `org-webhooks`, `oauth-clients` and `access-grants` (owners an
 Notes on the less obvious ones:
 
 - `runs:read` shows the runs you launched (including those of your own schedules). `runs:read-all` shows every run of the space and implies `runs:read`.
-- `agents:write` authors an agent, `agents:configure` activates it and sets its per-space model, proxy and input values, `agents:run` launches it. Composing and running an [inline agent](/features/runs) needs `agents:write` and `agents:run`.
+- `agents:write` authors an agent, `agents:configure` activates it and sets its per-space model and input values, `agents:run` launches it. Composing and running an [inline agent](/features/runs) needs `agents:write` and `agents:run`.
 - `share` offers a package to another space. It decides who runs a package with whose credentials, so API keys never carry it. The same goes for `integrations:configure`.
 - `credential-proxy:call` reaches every connection usable in the space and a run's own connections. `credential-proxy:call-own` is the narrower grant, limited to the caller's own connections outside a run, and `call` implies it. A `viewer` holds neither.
 - `model-provider-credentials:connect` lets a member attach a personal model credential, `write` manages the organization's.

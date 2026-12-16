@@ -9,6 +9,7 @@
 import { isIP } from "node:net";
 import { normalizeHttpUrl } from "@appstrate/core/url";
 import { parseEgressAllowInternalHosts } from "@appstrate/afps-shared/ssrf";
+import { parseUpstreamProxyUrl, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 
 export interface SidecarEnv {
   platformApiUrl: string;
@@ -21,8 +22,8 @@ export interface SidecarEnv {
   listenHost: string;
   /** Absent on a connect-run, which never serves the agent surface. */
   sidecarAuthToken?: string;
-  /** Upstream egress proxy — set only when the run resolved one. */
-  proxyUrl?: string;
+  /** `PROXY_URL`, parsed once: null = no upstream proxy. */
+  upstreamProxy: UpstreamProxy | null;
   /** `CONNECT_RESULT_KEY`, required with `CONNECT_LOGIN_JSON` (connect mode). */
   connectResultKey?: Buffer;
 }
@@ -63,6 +64,10 @@ export function parseSidecarEnv(source: NodeJS.ProcessEnv = process.env): Sideca
     issues.push(`EGRESS_ALLOW_INTERNAL_HOSTS: ${m}`);
   }
 
+  // Never quote the value: it can carry the proxy's credentials.
+  const upstreamProxy = parseUpstreamProxyUrl(source.PROXY_URL);
+  if (!upstreamProxy.ok) issues.push(`PROXY_URL: ${upstreamProxy.reason}`);
+
   if (issues.length > 0) throw new SidecarEnvError(issues);
 
   return {
@@ -73,7 +78,7 @@ export function parseSidecarEnv(source: NodeJS.ProcessEnv = process.env): Sideca
     forwardProxyPort: forwardProxyPort!,
     listenHost,
     ...(source.SIDECAR_AUTH_TOKEN ? { sidecarAuthToken: source.SIDECAR_AUTH_TOKEN } : {}),
-    ...(source.PROXY_URL ? { proxyUrl: source.PROXY_URL } : {}),
+    upstreamProxy: upstreamProxy.ok ? upstreamProxy.proxy : null,
     ...(connectResultKey ? { connectResultKey } : {}),
   };
 }

@@ -69,6 +69,7 @@ import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useStudioPath, useCurrentSpaceId, useOrgSlug } from "../hooks/use-scope";
 import {
   CONFIGURATION_TAB,
+  INTEGRATION_CONFIGURATION_SECTIONS,
   integrationConfigurationHref,
   organizationConnectionRulesHref,
   SECTION_PARAM,
@@ -77,6 +78,15 @@ import {
 import { isSpaceId } from "@appstrate/core/dashboard-addresses";
 
 const INTEGRATION_TABS = ["overview", "connections", CONFIGURATION_TAB] as const;
+
+/** The rail row of each section every integration shows. */
+const RAIL_ITEMS = {
+  authentication: { icon: KeyRound, label: "integration.presentation.authentication" },
+  access: { icon: ShieldCheck, label: "integration.admin.access.title" },
+} as const satisfies Record<
+  (typeof INTEGRATION_CONFIGURATION_SECTIONS)[number],
+  { icon: unknown; label: string }
+>;
 
 /** What a locked Configuration section asks of the space's role. */
 const CONFIGURE_NEEDS = ["integrations:configure"];
@@ -159,8 +169,9 @@ export function IntegrationConfiguration({
     {
       title: t("integration.tabs.configuration"),
       items: [
-        item("authentication", KeyRound, t("integration.presentation.authentication")),
-        item("access", ShieldCheck, t("integration.admin.access.title")),
+        ...INTEGRATION_CONFIGURATION_SECTIONS.map((id) =>
+          item(id, RAIL_ITEMS[id].icon, t(RAIL_ITEMS[id].label)),
+        ),
         ...(reviewsTools
           ? [item("tools", Wrench, t("integrationEditor.tabTools", { ns: "agents" }))]
           : []),

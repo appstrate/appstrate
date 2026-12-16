@@ -11,7 +11,10 @@ import {
   ListPageSkeleton,
   ModelsPageSkeleton,
   CataloguePageSkeleton,
+  PackageDetailSkeleton,
   OrganizationShellSkeleton,
+  RunDetailSkeleton,
+  RunResultsSkeleton,
   ScheduleDetailSkeleton,
   SettingsSkeleton,
   SettingsTableSkeleton,
@@ -26,6 +29,9 @@ import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
 import { FILE_ROW_MEDIA } from "../file-tile.tsx";
 import { useListView, type ListView } from "../../stores/list-view-store.ts";
+import { INTEGRATION_CONFIGURATION_SECTIONS } from "../../lib/settings-section-href.ts";
+import { SCHEDULE_SETTINGS_SECTIONS } from "../../lib/schedule-options.ts";
+import { agentConfigurationSections } from "../../lib/agent-configuration-sections.ts";
 
 // The rail shells' skeletons draw the shared header, which reads the window as it renders; the route
 // tree, which says what they stand for at an address, reads the document on import.
@@ -243,6 +249,38 @@ describe("detail page skeleton", () => {
     expect(at("#runs")).toContain("sm:max-w-[280px]");
     expect(at("")).not.toContain(rail);
     expect(at("")).not.toContain("sm:max-w-[280px]");
+  });
+
+  it("draws a schedule's Paramètres rail as its heading over its sections", () => {
+    const html = render(<ScheduleDetailSkeleton />, {
+      initialEntries: ["/o/acme/s/spc_a/schedules/sched_1#settings"],
+    });
+    expect(count(html, "h-7 w-full")).toBe(1 + SCHEDULE_SETTINGS_SECTIONS.length);
+  });
+
+  it("draws an agent's Configuration rail as its heading over the sections every agent shows", () => {
+    const html = render(<PackageDetailSkeleton type="agent" />, {
+      initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing#configuration"],
+    });
+    expect(count(html, "h-7 w-full")).toBe(
+      1 + agentConfigurationSections({ integrations: false, inputs: false }).length,
+    );
+  });
+});
+
+describe("integration and run results skeletons", () => {
+  it("draws an integration's Configuration rail as its heading over the sections every integration shows", () => {
+    const html = render(<PackageDetailSkeleton type="integration" />, {
+      initialEntries: ["/o/acme/s/spc_a/integrations/@acme/crm#configuration"],
+    });
+    expect(count(html, "h-7 w-full")).toBe(1 + INTEGRATION_CONFIGURATION_SECTIONS.length);
+  });
+
+  it("draws a run's Résultats tab as the frame the results view draws while it loads", () => {
+    const page = render(<RunDetailSkeleton />, {
+      initialEntries: ["/o/acme/s/spc_a/agents/@acme/briefing/runs/run_1#results"],
+    });
+    expect(page).toContain(render(<RunResultsSkeleton />));
   });
 });
 

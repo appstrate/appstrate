@@ -31,7 +31,6 @@ import { idempotencyGuard } from "../../src/middleware/idempotency-guard.ts";
 import { requestDone } from "../../src/middleware/request-done.ts";
 import { shutdownGate } from "../../src/middleware/shutdown-gate.ts";
 import { getCachedOrgApiVersion } from "../../src/services/organizations.ts";
-import { initSystemProxies } from "../../src/services/proxy-registry.ts";
 import { initSystemModelProviderKeys } from "../../src/services/model-registry.ts";
 import { initSystemIntegrations } from "../../src/services/integration-client-registry.ts";
 import { initRunLimits } from "../../src/services/run-limits.ts";
@@ -62,7 +61,6 @@ import { createRunsRemoteRouter } from "../../src/routes/runs-remote.ts";
 import { createSchedulesRouter } from "../../src/routes/schedules.ts";
 import { createLibraryRouter } from "../../src/routes/library.ts";
 import { createApiKeysRouter } from "../../src/routes/api-keys.ts";
-import { createProxiesRouter } from "../../src/routes/proxies.ts";
 import { createModelsRouter } from "../../src/routes/models.ts";
 import { createModelProvidersOAuthRouter } from "../../src/routes/model-providers-oauth.ts";
 import { createModelProviderCredentialsRouter } from "../../src/routes/model-provider-credentials.ts";
@@ -114,7 +112,6 @@ interface GetTestAppOptions {
 let cachedApp: Hono<AppEnv> | null = null;
 
 // Initialize boot-time singletons that core routes depend on.
-initSystemProxies(); // initializes from SYSTEM_PROXIES env var (empty array in test)
 initSystemIntegrations(); // SYSTEM_INTEGRATIONS — empty array in test; tests seed via initSystemIntegrations([...])
 initRunLimits(); // PLATFORM_RUN_LIMITS / INLINE_RUN_LIMITS — defaults when unset
 initProxyLimits(); // LLM_PROXY_LIMITS / CREDENTIAL_PROXY_LIMITS — defaults when unset
@@ -325,7 +322,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
     if (moduleRouter) app.route("/", moduleRouter);
   }
   app.route("/api/api-keys", createApiKeysRouter());
-  app.route("/api/proxies", createProxiesRouter());
   app.route("/api/models", createModelsRouter());
   app.route("/api/model-configs", createModelConfigsRouter());
   app.route("/api/model-provider-credentials", createModelProviderCredentialsRouter());

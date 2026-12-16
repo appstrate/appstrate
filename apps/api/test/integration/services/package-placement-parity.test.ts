@@ -216,7 +216,7 @@ describe("the joins are owned, not copied", () => {
    * FROM-clause entry`, but joining on the PACKAGE ALONE raises nothing: it
    * turns "placed in THIS space" into "placed in any space at all", makes
    * `activeHereSql` read another space's `enabled`, and makes a listing project
-   * another space's model and proxy overrides. All silently.
+   * another space's model overrides. All silently.
    *
    * `placementRowJoin` takes the space as a required argument, so that mistake
    * has nowhere to live. The test below is what keeps the next reader from

@@ -29,12 +29,12 @@ by the level's route table as the layout of every route it declares: the level i
 nothing else (`routes/test/shell-coherence.test.tsx`). All four draw one header (`ShellHeader`):
 trail, page slots, the bell when the address names an organization.
 
-| Level (shell) | What it is for                                          | Content                                                                                                                                                                                                       |
-| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Instance      | Getting into the product                                | sign-in, sign-up, invitation, the e-mail check, claim, the welcome, « Nouvelle organisation », the wait for an invitation, `/`, an unknown address; no left column, the brand leads the header                |
-| Account       | What concerns the person only, outside any organization | general preferences, appearance, security, the person's connections and apps, across every organization                                                                                                       |
-| Organization  | What holds for every space                              | three layouts: the Catalogue (catalogue, package sheets), the Settings (members, roles, spaces, models, proxies, OAuth, billing, then « Moi ici ») and the onboarding's steps of an organization just created |
-| Work          | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                                                                                                                                    |
+| Level (shell) | What it is for                                          | Content                                                                                                                                                                                              |
+| ------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Instance      | Getting into the product                                | sign-in, sign-up, invitation, the e-mail check, claim, the welcome, « Nouvelle organisation », the wait for an invitation, `/`, an unknown address; no left column, the brand leads the header       |
+| Account       | What concerns the person only, outside any organization | general preferences, appearance, security, the person's connections and apps, across every organization                                                                                              |
+| Organization  | What holds for every space                              | three layouts: the Catalogue (catalogue, package sheets), the Settings (members, roles, spaces, models, OAuth, billing, then « Moi ici ») and the onboarding's steps of an organization just created |
+| Work          | Daily work                                              | **Chat** and **Studio**, same sidebar, same space selector                                                                                                                                           |
 
 Chat and Studio sit side by side: two products of the same frame
 (`components/product-tabs.tsx`). The space selector there picks the space segment of the address,
@@ -88,7 +88,7 @@ whole organization, and it blocks deletion whatever the space.
 
 | Level        | Resources                                                                                  |
 | ------------ | ------------------------------------------------------------------------------------------ |
-| Organization | members, invitations, role definitions, models and credentials, proxies, billing, usage    |
+| Organization | members, invitations, role definitions, models and credentials, billing, usage             |
 | Space        | runs, logs, schedules, files, memory, space members, API keys, end users and their sign-in |
 
 ### 4.4 Straddling both

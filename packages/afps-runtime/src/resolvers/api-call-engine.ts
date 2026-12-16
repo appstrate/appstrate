@@ -343,7 +343,7 @@ export async function fetchApiCall(opts: FetchApiCallOptions): Promise<GuardedFe
           opts.cookies ?? cookieScope(new Map(), opts.integrationId, gated ? declaredUris : null),
         followRedirects: !streamed,
         // A Bun `proxy` resolves the name itself and matches its ACLs on it.
-        pinToResolvedAddress: !(opts.init as { proxy?: string }).proxy,
+        pinToResolvedAddress: !(opts.init as BunFetchRequestInit).proxy,
         ...(opts.fetchFn ? { fetchImpl: opts.fetchFn } : {}),
         ...(opts.resolveHost ? { resolve: opts.resolveHost } : {}),
       },

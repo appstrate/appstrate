@@ -7,7 +7,6 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
 import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -21,7 +20,7 @@ import { SettingsHeading } from "../settings/settings-heading";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
 import { EmptyState } from "../page-states";
-import { TextSkeleton } from "../loading-skeletons";
+import { RunResultsSkeleton } from "../loading-skeletons";
 import { MemoryPanel } from "../persistence/memory-panel";
 import { RailButton } from "../settings/rail-link";
 import { featuredRunFile, producedRunFiles } from "../../lib/files";
@@ -175,22 +174,7 @@ export function RunResultsContent({
   // The sections are told by the journal, the memory and the file container:
   // until those that decide them answer, the frame is drawn and waits.
   if (outputLoading || memoryLoading || (isLoading && !activeSection)) {
-    return (
-      <AgentDetailSplit
-        data-run-results-split
-        railClassName="p-3"
-        rail={
-          <div className="flex flex-col gap-0.5">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-          </div>
-        }
-      >
-        <section className="min-w-0 p-6">
-          <TextSkeleton lines={4} />
-        </section>
-      </AgentDetailSplit>
-    );
+    return <RunResultsSkeleton />;
   }
 
   if (!hasProduction && !isLoading) {

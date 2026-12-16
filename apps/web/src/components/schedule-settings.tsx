@@ -569,7 +569,6 @@ function storedOverrides(schedule: Schedule): RunOverridesValue {
     ...(schedule.generation_config_override
       ? { generation_config_override: schedule.generation_config_override }
       : {}),
-    ...(schedule.proxy_id_override ? { proxy_id_override: schedule.proxy_id_override } : {}),
   };
 }
 
@@ -605,7 +604,6 @@ function ExecutionSection({ schedule, draft, edit, version, deps }: BodyProps & 
         packageId={schedule.packageId}
         persistedModelId={deps.persistedModelId}
         persistedGenerationConfig={deps.persistedGenerationConfig}
-        persistedProxyId={deps.persistedProxyId}
         value={draft.overrides ?? storedOverrides(schedule)}
         onChange={(next) => edit({ overrides: next })}
         version={firedVersion(version)}

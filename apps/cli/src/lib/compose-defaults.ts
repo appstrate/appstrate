@@ -86,7 +86,6 @@ export const CODE_DEFAULTS: Record<string, string> = {
   SIDECAR_MAX_MCP_ENVELOPE_BYTES: "16777216",
   SYSTEM_INTEGRATIONS: "[]",
   SYSTEM_PROVIDER_KEYS: "[]",
-  SYSTEM_PROXIES: "[]",
   TRUST_PROXY: "false",
   TRUSTED_ORIGINS: "",
   WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS: "300",
@@ -210,12 +209,9 @@ function defaultPattern(): RegExp {
   return /\$\{([A-Z_][A-Z0-9_]*):-([^}]*)\}/g;
 }
 
-// The literal shapes — the ones `defaultPattern()` is blind to, and the
-// reason `test/setup/docker-compose.health-e2e.yml` pinned `MODULES`,
-// `SYSTEM_PROVIDER_KEYS` and `SYSTEM_PROXIES` at their schema defaults for a
-// whole release while this module reported the file clean. A pinned literal is
-// the WORSE half of that drift: `${MODULES:-…}` at least still lets the host
-// environment win, a literal does not.
+// The literal shapes, which `defaultPattern()` is blind to. A pinned literal
+// is worse drift than `${MODULES:-…}`: there the host environment still wins,
+// with a literal it cannot.
 //
 // Both are anchored and capture at most once per line, so unlike
 // `defaultPattern()` they carry no `/g` `lastIndex` state and can safely be
@@ -234,7 +230,7 @@ const LITERAL_SEQUENCE = /^\s*-\s*([A-Z_][A-Z0-9_]*)=(.*?)\s*$/;
  * of quotes removed, and a trailing ` # comment` dropped from an unquoted
  * value (YAML ends an unquoted scalar at a space-preceded `#`).
  *
- * Comparing before this ran would miss `SYSTEM_PROXIES: "[]"` mirroring the
+ * Comparing before this ran would miss `SYSTEM_PROVIDER_KEYS: "[]"` mirroring the
  * `[]` code default purely because of the quotes — and comparing a value whose
  * comment is still attached would silently under-report instead of
  * over-reporting, which is the wrong direction for a gate.

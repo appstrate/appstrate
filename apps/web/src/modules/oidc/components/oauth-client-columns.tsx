@@ -36,7 +36,7 @@ export function useOAuthClientColumns({
     },
     {
       id: "type",
-      header: t("proxies.col.type"),
+      header: t("table.column.type"),
       width: 60,
       cell: (client) => (
         <CellText>
@@ -48,7 +48,7 @@ export function useOAuthClientColumns({
     },
     {
       id: "status",
-      header: t("proxies.col.status"),
+      header: t("table.column.status"),
       width: 56,
       cell: (client) => (
         <Badge variant={client.disabled ? "secondary" : "success"}>

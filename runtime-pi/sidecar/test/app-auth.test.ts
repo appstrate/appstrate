@@ -35,7 +35,6 @@ function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
       platformApiUrl: "http://mock:3000",
       runToken: "run-token-never-leaves-the-platform",
       sidecarAuthToken: TOKEN,
-      proxyUrl: "",
       llm: {
         authMode: "platform",
         apiShape: "anthropic-messages",

@@ -24,7 +24,6 @@ function makeDeps(overrides: Partial<AppDeps> = {}): AppDeps {
     config: {
       platformApiUrl: "http://localhost:3000",
       runToken: "test-token",
-      proxyUrl: "",
     },
     cookieJar: new Map(),
     isReady: () => true,

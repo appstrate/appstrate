@@ -12,13 +12,13 @@ import { isAllowedInternalIdpHost } from "@appstrate/connect";
 
 /**
  * Allowlist-aware server-egress host check for platform-initiated fetches to an
- * operator-configured URL (LLM upstream, org proxy, org model test, credential
- * proxy target, remote MCP server).
+ * operator-configured URL (LLM upstream, org model test, credential proxy
+ * target, remote MCP server).
  *
  * Wraps {@link resolveAndCheckHost} (DNS-resolve + private/link-local/loopback
  * blocklist, fail-closed) with the operator internal-host allowlist
  * (`EGRESS_ALLOW_INTERNAL_HOSTS`): a host the operator has explicitly declared
- * trusted — a self-hosted deployment reaching an internal model/proxy/IdP/MCP
+ * trusted — a self-hosted deployment reaching an internal model/IdP/MCP
  * endpoint on a private address — is exempt. Unset in production by default, so
  * every host stays fully guarded.
  *
@@ -34,10 +34,10 @@ async function checkEgressHost(hostname: string): Promise<ResolvedHostCheck> {
 }
 
 /**
- * Allowlist-aware literal (no-DNS) twin of {@link checkEgressHost}. Retained for
- * the config-write path (org proxy create/update) that validates a URL before
- * it is ever fetched — there is nothing to DNS-resolve at rest, only a literal
- * blocklist to enforce. Runtime egress sites use {@link checkEgressUrl}, which
+ * Allowlist-aware literal (no-DNS) twin of {@link checkEgressHost}, for a URL
+ * validated before it is ever fetched (an advertised issuer or registration
+ * endpoint, a run's LLM base URL at launch) — there is nothing to DNS-resolve
+ * yet, only a literal blocklist to enforce. Runtime egress sites use {@link checkEgressUrl}, which
  * subsumes this literal check inside its host gate. Parse/scheme stay fail-
  * closed inside `isBlockedUrl`.
  */
@@ -82,8 +82,8 @@ interface CheckEgressUrlOptions {
 /**
  * Canonical platform-egress guard for a fetch to an operator/agent-supplied
  * URL. ONE decision site for {parse, scheme floor, allowlist-aware literal +
- * DNS-rebind host gate} so the egress sites (LLM upstream, org proxy test, org
- * model test, credential proxy target, remote-MCP spawn) cannot drift apart.
+ * DNS-rebind host gate} so the egress sites (LLM upstream, org model test,
+ * credential proxy target, remote-MCP spawn) cannot drift apart.
  *
  * Non-throwing: returns a discriminated result so each caller maps a block to
  * its own shape (invalidRequest / TestResult / ProxyCallError / skip).

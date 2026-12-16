@@ -449,7 +449,7 @@ only the open tab's panel.
     mode). A single text field uses `InlineTextSetting` (Save or Enter, Cancel or
     Escape). Keep API and permission boundaries explicit.
   - At once: theme, language, cards/table choice, column widths and visibility, the
-    chat's model/generation choices and composer switches, an agent's proxy, an auth's default OAuth client, a space's visibility
+    chat's model/generation choices and composer switches, an agent's run size, an auth's default OAuth client, a space's visibility
     and default role, the icon and colour of an organization or a space, activating a
     package in a space, a space member's role, sharing a connection, an organization
     policy switch, and the deeds (Send, Run, Delete, Connect, Set as default). One whose effect reaches others asks first with a
@@ -501,7 +501,7 @@ only the open tab's panel.
   A control that stays visible but dead is for a right the person lacks, with its
   reason (section 11), not for a setting the object cannot have.
 - "Inherit" is always an explicit option and names what it inherits
-  (« Hériter (Mistral Medium) »). A space's model, proxy and run size name the level above them,
+  (« Hériter (Mistral Medium) »). A space's model and run size name the level above them,
   « Hériter de l’organisation (X) », X being the organization's choice for the package, else its
   default (`inheritOptionLabel`, `lib/setting-level.ts`, the one source of the wording); a space's
   empty input reads the organization's value as its placeholder, and a block the organization
@@ -519,7 +519,7 @@ only the open tab's panel.
   when equal (it still does not follow the organization), nothing while it inherits or, for an
   input, when the organization holds no value (`organizationValueNote`, `lib/setting-level.ts`).
   « Rétablir » is picking the inherit option under the section's own rule: the model's draft,
-  the proxy and run size at once, an input emptied in the draft. A locked input has none: a lock
+  the run size at once, an input emptied in the draft. A locked input has none: a lock
   keeps the space's own value, so the field is unlocked before it is reset; in the pill its space
   reads « Verrouillé dans cet espace » and « Rétablir partout » leaves it out. The connection block
   has no such note in a space: the organization's block shows as « Imposé par l’organisation ».
@@ -844,7 +844,7 @@ surface that picks a model uses this component.
   delete last behind a separator. A click on the row opens what its main deed
   did: its detail through `rowHref` (a row link is never replaced), else its
   edit modal through `rowAction` (`rowActionable` leaves the rows it does not
-  apply to static: a built-in proxy, a space you are not a member of). **Rename**
+  apply to static: an invitation no longer pending, a space you are not a member of). **Rename**
   is a menu entry (`btn.rename`) and the only way in: it opens the shared rename modal
   (`RenameModal`, one field on the current name, Cancel and Save; focus returns to the
   row's « … »). The name is the row's plain text (`RowName`, raised above the row's cover
@@ -975,14 +975,14 @@ surface that picks a model uses this component.
     modal that several pages offer is mounted by each of them.
   - **URL** (`useUrlModal` / `useUrlModalTarget`, `hooks/use-url-modal.ts`): only what is
     worth a link: the detail or the edition of an object a list or a table row opens
-    (`?endUser=<id>`, `?editProxy=<id>`), a share, a view, or a creation another page
-    sends the user to (`?newSpace=1` from the organization switcher, `?newProxy=1`
-    from an agent's configuration, the `?create` hand-off). Such a modal can be
+    (`?endUser=<id>`, `?editOauthClient=<id>`), a share, a view, or a creation another page
+    sends the user to (`?newSpace=1` from the organization switcher, the `?create`
+    hand-off). Such a modal can be
     linked, reloads onto the same modal and Back closes it: opening pushes an entry,
     closing goes back over it (or replaces it when the address opened it). An edition
     reached from another modal's button (`editModel`, `editEndUser`) is a state of
     the page instead.
-  - **Naming** of a URL param: the act and the object, camelCase (`?editProxy=<id>`,
+  - **Naming** of a URL param: the act and the object, camelCase (`?editOauthClient=<id>`,
     `?endUser=<id>`); `1` when there is no object, the
     object's id otherwise. Export the name when several entry points open the same
     modal (`SHARE_PARAM`).

@@ -78,7 +78,6 @@ describe("runtime-pi sidecar transport wiring", () => {
           platformApiUrl: "http://mock:3000",
           runToken: "tok",
           sidecarAuthToken: SIDECAR_AUTH_TOKEN,
-          proxyUrl: "",
           llm: {
             authMode: "oauth",
             baseUrl: "https://upstream.example",

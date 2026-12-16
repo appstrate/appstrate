@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Operators
+
+Upgrading from beta.76 applies no drizzle migration. A run no longer chooses its egress route (#2666): it takes the instance's `PROXY_URL`, or none, and the release refuses to boot while a proxy, a proxy choice, a `proxies:*` grant or a proxy audit url is stored, naming script `0073` (`scripts/migration/README.md`, "0073"):
+
+1. Before the deploy, dry-run `0073-retire-run-proxy-selection.ts` with the new release's image or checkout and the platform's environment, against the running release (`set -a && . ./.env && set +a && bun scripts/migration/0073-retire-run-proxy-selection.ts`; read-only; on an embedded database stop it first; with Compose add `-e SYSTEM_PROXIES`). It lists the instance's `PROXY_URL` and `SYSTEM_PROXIES`, then per organization its custom proxies, its default, each agent's choice and each schedule override (enabled schedules flagged: they may depend on a fixed IP), the `proxies:*` grants and the proxy audit events recording a `url`, never a URL, host or credential.
+2. Choose the route: set `PROXY_URL` to an `http://` URL or leave it unset, and remove `SYSTEM_PROXIES`. Nothing promotes a tenant's proxy for you: as `PROXY_URL` it carries every organization's runs. A need of one site (a geolocation, a fixed IP) moves to the service that visits it, such as Firecrawl's proxy or location setting.
+3. Drain the runs, stop the platform, take a `pg_dump`.
+4. Deploy, then run `0073 --apply` with the new image before the platform serves: one transaction deleting the custom proxies, clearing the defaults, choices and schedule overrides, removing `proxies:read|write|delete` from keys, OAuth clients, consents, tokens, CLI tokens, device codes and space roles, and the `url` from those audit events (it may hold a proxy's credentials). Start the platform. With `MIGRATIONS_DATA_SCRIPTS=apply-disposable-data`, the `appstrate-data-scripts` service runs it.
+
+Rollback to beta.76 is an image swap: nothing is dropped. What `--apply` cleared is only in the dump. The next release drops `org_proxies` and the selection columns, and `runs.proxy_label` with its values.
+
+- **BREAKING (operators)**: `SYSTEM_PROXIES` is removed: the release does not read it, and the shipped compose files no longer forward it.
+- **BREAKING (operators)**: `PROXY_URL` is validated. Only `http://[user:pass@]host[:port]` is accepted (credentials percent-encoded; blank means none): an `https://` or `socks*://` value, port 0, a path, a query or a fragment now fails boot, with the reason and never the value, and the sidecar applies the same rule at its start. Being `http://`, the proxy receives its credentials as `Proxy-Authorization: Basic` in clear: keep it on a network you trust. It carries the agent's own HTTP and `CONNECT` traffic and `api_call` / `api_upload`; local MCP runners, remote MCP servers and model calls (a subscription's `/llm` calls included) do not go through it (`docs/architecture/SIDECAR.md`, "Upstream egress proxy"). It has no bypass list: the agent's traffic to the platform endpoint skips it, and nothing else, so an `api_call` to a host listed in `EGRESS_ALLOW_INTERNAL_HOSTS` goes through it too. On the agent's path the proxy resolves the target names, so it is the barrier against internal names (the sidecar still refuses a blocked IP literal or a name such as `localhost`). A proxy that fails fails the request it carried, never retried direct; a `407` is answered as the proxy's failure: the agent gets `502` (HTTP and `CONNECT`), `api_call` a transport failure (`status: 0`, `upstream_unreachable`, naming the proxy's host and port). Another 4xx or 5xx refusing a `CONNECT` is relayed. The platform process is not governed by `PROXY_URL`: its own `fetch` calls follow the standard proxy variables of its own environment (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), if you set them.
+- **BREAKING (operators)**: `RUN_ADAPTER=process`: the sidecar no longer inherits the host's `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` (either case) with the rest of the platform's environment; it gets `PROXY_URL` from the platform's value alone, as under Docker and Firecracker. A host proxy the runs must go through is set as `PROXY_URL`; what it does not carry is listed above.
+
+### Upgrade and client changes
+
+- **BREAKING**: a run no longer chooses its egress route (#2666); it takes the instance's `PROXY_URL` (Operators, above). Removed: `GET`/`POST /api/proxies`, `PUT /api/proxies/default`, `PATCH`/`DELETE /api/proxies/{id}`, `POST /api/proxies/{id}/test` and `GET`/`PUT /api/agents/{scope}/{name}/proxy`; `proxyId` on the launch bodies (`POST /api/agents/{scope}/{name}/run`, `POST /api/runs/inline` and `/inline/validate`), on `PATCH /api/spaces/{id}/packages/{scope}/{name}` and `PATCH /api/org-packages/{scope}/{name}/settings`, and in the space package, `run-config` and settings reads; `proxy_id_override` on schedules; `proxy_label` on runs; the permissions `proxies:read`, `proxies:write` and `proxies:delete`, API-key and OAuth scopes included. A request still sending one of the removed fields answers a validation error. `credential-proxy:*` and `llm-proxy:call` are unchanged.
+- **BREAKING**: the CLI's `appstrate run --proxy` and `APPSTRATE_PROXY` are removed. A platform run takes the instance's route; a run executed locally leaves from your host, as before. `appstrate models --proxy-only` is unchanged.
+
+### Dashboard
+
+- The organization's « Proxies » settings page, the agent's « Proxy » section, the proxy choice of a launch and of a schedule, and the proxy shown on a run are gone: runs take the instance's route (#2666).
+
 ## [1.0.0-beta.76] - 2026-12-15
 
 ### Operators

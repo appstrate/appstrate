@@ -52,13 +52,10 @@ export const organizations = pgTable(
     // No FK: a system id is not a DB row. Stale custom ids are cleared on delete
     // and ignored by the resolver (it falls through to the cascade).
     defaultModelId: text("default_model_id"),
-    // The org's default proxy — same pointer pattern as `default_model_id`: a flat
-    // proxy id naming a system proxy (SYSTEM_PROXIES) OR an `org_proxies.id` (UUID).
-    // A pointer rather than an `is_default` boolean on `org_proxies` so the default
-    // can point at a system proxy too; picking any row — system or custom — makes
-    // exactly that one the default. NULL ⇒ no explicit default; the resolver falls
-    // to the system-flagged proxy then `PROXY_URL`. No FK (a system id is not a DB
-    // row); stale custom ids are cleared on delete and ignored by the resolver.
+    /**
+     * RETIRED — a run takes the instance's `PROXY_URL`. Only
+     * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+     */
     defaultProxyId: text("default_proxy_id"),
     // Running total of durable file bytes stored by this org. Maintained
     // transactionally alongside `files` insert/delete so the synchronous
@@ -242,6 +239,10 @@ export const apiKeys = pgTable(
   ],
 );
 
+/**
+ * RETIRED — a run takes the instance's `PROXY_URL`. Only
+ * `scripts/migration/0073-retire-run-proxy-selection.ts` reads it; the follow-up release drops it.
+ */
 export const orgProxies = pgTable(
   "org_proxies",
   {
@@ -252,19 +253,13 @@ export const orgProxies = pgTable(
     label: text("label").notNull(),
     urlEncrypted: text("url_encrypted").notNull(),
     enabled: boolean("enabled").notNull().default(true),
-    // The default proxy is an org-level pointer (`organizations.default_proxy_id`),
-    // not a per-row boolean — so it can point at a system proxy too. See the
-    // column comment on `organizations`.
-    source: text("source").notNull().default("custom"), // "built-in" | "custom"
+    source: text("source").notNull().default("custom"),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("idx_org_proxies_org_id").on(table.orgId),
-    // Referencing-side index for the `user` SET NULL action (0048).
-    // Postgres indexes only the REFERENCED side of a foreign key; without
-    // this, deleting one user seq-scans this table under the deletion's lock.
     index("idx_org_proxies_created_by").on(table.createdBy),
     check("org_proxies_source_valid", sql`source IN ('built-in', 'custom')`),
   ],

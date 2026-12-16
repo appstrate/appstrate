@@ -686,7 +686,7 @@ describe("Schedules API", () => {
         body: JSON.stringify({
           cron_expression: "0 9 * * *",
           connection_overrides: { [integration]: ids },
-          proxy_id_override: "none",
+          name: "Morning digest",
         }),
       });
       expect(res.status).toBe(201);
@@ -698,7 +698,7 @@ describe("Schedules API", () => {
         packageId: agent.id,
         cronExpression: "0 9 * * *",
         connectionOverrides: { [integration]: ids },
-        proxyIdOverride: "none",
+        name: "Morning digest",
         modelIdOverride: null,
         dependencyOverrides: null,
         actorType: "user",

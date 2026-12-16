@@ -14,7 +14,6 @@ import { packageSightPermissions } from "@appstrate/core/permissions";
 import { usePackageDetail } from "./use-packages";
 import { useAgentModel } from "./use-models";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import { useAgentProxy } from "./use-proxies";
 import { scheduleKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import { launchInput } from "../lib/agent-input";
@@ -196,7 +195,6 @@ interface ScheduleFormDeps {
   inputWrapper: AgentDetail["input"];
   persistedModelId: string | null;
   persistedGenerationConfig: ModelGenerationSettings | null;
-  persistedProxyId: string | null;
   /** Whether the caller may write the package: only they get the `draft` option (`403 draft_not_writable` otherwise). */
   homeWritable: boolean;
   hasFileInputs: boolean;
@@ -207,7 +205,7 @@ interface ScheduleFormDeps {
 }
 
 /**
- * Aggregates the agent-detail / model / proxy lookups the schedule forms and run options need.
+ * Aggregates the agent-detail / model lookups the schedule forms and run options need.
  * `deps` is `null` until the agent detail lands, so no form mounts on settings it lacks; `error`
  * is that query's failure (a deleted agent never lets it land). They share ONE hook so `version`
  * cannot reach one read and not the other. `version` pins the projection to a published version;
@@ -219,7 +217,6 @@ export function useScheduleFormDeps(
 ): { deps: ScheduleFormDeps | null; error: Error | null; denied: boolean } {
   const { data: agentDetail, error } = usePackageDetail("agent", packageId, { version });
   const { data: agentModel } = useAgentModel(packageId);
-  const { data: agentProxy } = useAgentProxy(packageId);
   // The detail read gates itself: a caller who may not see the agent gets neither data nor error.
   const { can, ready } = usePermissions();
   const denied = !!packageId && ready && !packageSightPermissions("agent").some(can);
@@ -250,7 +247,6 @@ export function useScheduleFormDeps(
       // What the space runs with (`in_force`: its own setting, else the organization's).
       persistedModelId: model.modelId,
       persistedGenerationConfig: model.generation,
-      persistedProxyId: agentProxy?.in_force.value ?? null,
       homeWritable: agentDetail.home_writable,
       hasFileInputs: schemaHasFileFields(agentDetail.input.schema),
       agentIntegrations: integrationDeps,

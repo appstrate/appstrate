@@ -129,8 +129,8 @@ const RH = { id: "spc_r", name: "RH", value: "m_b", can_reset: false };
 
 describe("resetBody", () => {
   it("sends the setting and the spaces, no field", () => {
-    expect(resetBody({ setting: "proxy" }, ["spc_v", "spc_m"])).toEqual({
-      setting: "proxy",
+    expect(resetBody({ setting: "run_size" }, ["spc_v", "spc_m"])).toEqual({
+      setting: "run_size",
       space_ids: ["spc_v", "spc_m"],
     });
     expect(resetBody({ setting: "block_user_connections" }, ["spc_v"])).toEqual({

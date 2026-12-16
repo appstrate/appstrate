@@ -1053,7 +1053,7 @@ describe("a row created under the offer is a decision about the offer, not a pla
       const scope = { orgId: ctx.orgId, spaceId };
       await expect(activatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
       await expect(deactivatePackage(scope, AGENT)).rejects.toMatchObject({ status: 404 });
-      await expect(updateSpacePackage(scope, AGENT, { proxyId: null })).rejects.toMatchObject({
+      await expect(updateSpacePackage(scope, AGENT, { runSize: null })).rejects.toMatchObject({
         status: 404,
       });
       await expect(

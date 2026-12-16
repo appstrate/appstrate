@@ -375,6 +375,7 @@ describe("createApiCallCredentialAdapter + executeApiCall — rendered vs declar
         cookies.push(new Headers(init?.headers).get("cookie"));
         return new Response("{}", { headers: { "Set-Cookie": "sess=S; Path=/" } });
       }) as unknown as typeof fetch,
+      upstreamProxy: null,
       reportedAuthFailures: new Set<string>(),
       journal: noJournal,
       resolveHost,

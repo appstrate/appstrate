@@ -55,7 +55,6 @@ import {
   resolveModelCascade,
   setDefaultModel,
 } from "../../../src/services/org-models.ts";
-import { createOrgProxy, resolveProxy, updateOrgProxy } from "../../../src/services/org-proxies.ts";
 import { usableInSpace } from "../../../src/services/connection-reach.ts";
 import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
@@ -233,11 +232,10 @@ describe("who writes and reads the organization's level", () => {
       packageId: AGENT,
       modelId: null,
       generation: null,
-      proxyId: null,
       run_size: null,
       values: { topic: "org" },
       block_user_connections: false,
-      overrides: { model: [], proxy: [], run_size: [], block_user_connections: [], values: {} },
+      overrides: { model: [], run_size: [], block_user_connections: [], values: {} },
     });
   });
 
@@ -314,26 +312,24 @@ describe("what the organization's level takes", () => {
     );
   });
 
-  it("refuses an unknown field, a wrong type, an unknown model and an unknown proxy", async () => {
+  it("refuses an unknown field, a wrong type and an unknown model", async () => {
     expect((await patch(AGENT, { bogus: 1 })).status).toBe(400);
     expect((await patch(AGENT, { run_size: "huge" })).status).toBe(400);
     expect((await patch(AGENT, { values: { topic: { nested: true } } })).status).toBe(400);
     expect((await patch(AGENT, { modelId: "no-such-model" })).status).toBe(404);
-    expect((await patch(AGENT, { proxyId: "no-such-proxy" })).status).toBe(404);
     expect((await patch(AGENT, { modelId: "" })).status).toBe(400);
-    expect((await patch(AGENT, { proxyId: "" })).status).toBe(400);
     expect(await orgRow(AGENT)).toBeUndefined();
   });
 
   it("merges, audits the change, writes nothing for an identical body and keeps a cleared row", async () => {
-    await patch(AGENT, { modelId: modelB, run_size: "s" });
-    await patch(AGENT, { proxyId: "none" });
-    expect(await orgRow(AGENT)).toMatchObject({ modelId: modelB, runSize: "s", proxyId: "none" });
+    await patch(AGENT, { modelId: modelB });
+    await patch(AGENT, { run_size: "s" });
+    expect(await orgRow(AGENT)).toMatchObject({ modelId: modelB, runSize: "s" });
     const written = await audits();
     expect(written).toHaveLength(2);
-    expect(written.find((e) => (e.after as Record<string, unknown>).proxyId)).toMatchObject({
-      before: { proxyId: null },
-      after: { proxyId: "none" },
+    expect(written.find((e) => (e.after as Record<string, unknown>).runSize)).toMatchObject({
+      before: { runSize: null },
+      after: { runSize: "s" },
     });
 
     const before = (await orgRow(AGENT))!.updatedAt;
@@ -341,8 +337,8 @@ describe("what the organization's level takes", () => {
     expect((await orgRow(AGENT))!.updatedAt).toEqual(before);
     expect(await audits()).toHaveLength(2);
 
-    await patch(AGENT, { modelId: null, run_size: null, proxyId: null });
-    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: null, proxyId: null });
+    await patch(AGENT, { modelId: null, run_size: null });
+    expect(await orgRow(AGENT)).toMatchObject({ modelId: null, runSize: null });
     expect(await audits()).toHaveLength(3);
   });
 
@@ -464,24 +460,16 @@ describe("every space inherits the organization's level", () => {
     });
   });
 
-  it("launches with the organization's proxy, run size and generation settings", async () => {
-    const proxyId = await createOrgProxy(
-      ctx.orgId,
-      "Org proxy",
-      "http://proxy.example.com:3128",
-      ctx.user.id,
-    );
+  it("launches with the organization's run size and generation settings", async () => {
     const res = await patch(AGENT, {
       modelId: modelB,
       generation: { reasoning_level: "low" },
-      proxyId,
       run_size: "s",
     });
     expect(res.status, await res.clone().text()).toBe(200);
 
     const run = await launchedRun();
     expect(run.modelId).toBe(modelB);
-    expect(run.proxyLabel).toBe("Org proxy");
     expect(run.generationConfig).toEqual({ reasoning_level: "low" });
     expect((await agentWorkload(run.id)).resources).toEqual({
       memoryBytes: 1024 * 1024 * 1024,
@@ -544,23 +532,10 @@ describe("every space inherits the organization's level", () => {
   /** Each pointer of the organization's level, and the deletion nulling it. */
   const POINTERS: {
     gone: string;
-    field: "modelId" | "proxyId";
+    field: "modelId";
     seed: () => Promise<[id: string, path: string]>;
   }[] = [
     { gone: "its model", field: "modelId", seed: async () => [modelB, `/api/models/${modelB}`] },
-    {
-      gone: "its proxy",
-      field: "proxyId",
-      seed: async () => {
-        const id = await createOrgProxy(
-          ctx.orgId,
-          "Gone",
-          "http://proxy.example.com:3128",
-          ctx.user.id,
-        );
-        return [id, `/api/proxies/${id}`];
-      },
-    },
     {
       gone: "its model's configuration, inside the deleting transaction",
       field: "modelId",
@@ -807,7 +782,6 @@ interface Override {
 }
 interface Overrides {
   model: Override[];
-  proxy: Override[];
   run_size: Override[];
   block_user_connections: Override[];
   values: Record<string, Override[]>;
@@ -844,7 +818,6 @@ describe("the spaces keeping their own value", () => {
     });
     await seedSpacePackage(achats.id, AGENT, {
       enabled: false,
-      proxyId: "none",
       inputSettings: inputs({ tone: "warm", topic: "buying" }),
     });
     await seedSpacePackage(ventes.id, INTEGRATION, { blockUserConnections: true });
@@ -853,7 +826,6 @@ describe("the spaces keeping their own value", () => {
 
     expect(await overridesOf(AGENT)).toEqual({
       model: [named(ventes, modelB)],
-      proxy: [named(achats, "none")],
       run_size: [named(ventes, "s")],
       block_user_connections: [],
       values: {
@@ -863,7 +835,6 @@ describe("the spaces keeping their own value", () => {
     });
     expect(await overridesOf(INTEGRATION)).toEqual({
       model: [],
-      proxy: [],
       run_size: [],
       block_user_connections: [named(ventes, true)],
       values: {},
@@ -946,7 +917,6 @@ describe("returning spaces to the organization's value", () => {
     await seedSpacePackage(ctx.defaultSpaceId, AGENT, {
       modelId: modelA,
       generationConfig: { reasoning_level: "low" },
-      proxyId: "none",
       runSize: "s",
       inputSettings: inputs({ topic: "space", tone: "dry" }, ["tone"]),
     });
@@ -971,7 +941,6 @@ describe("returning spaces to the organization's value", () => {
     expect(await spaceRow(ctx.defaultSpaceId)).toMatchObject({
       modelId: null,
       generationConfig: null,
-      proxyId: "none",
       runSize: "s",
     });
     const model = await app.request(`/api/agents/${AGENT}/model`, { headers: authHeaders(ctx) });
@@ -999,9 +968,7 @@ describe("returning spaces to the organization's value", () => {
     expect((await overridesOf(AGENT)).model.map((space) => space.id)).not.toContain(achats.id);
   });
 
-  it("clears the proxy and the run size of every space named", async () => {
-    const proxy = await reset(AGENT, { setting: "proxy", space_ids: [ctx.defaultSpaceId] });
-    expect(((await proxy.json()) as { overrides: Overrides }).overrides.proxy).toEqual([]);
+  it("clears the run size of every space named", async () => {
     const size = await reset(AGENT, {
       setting: "run_size",
       space_ids: [ventes.id, ctx.defaultSpaceId],
@@ -1009,7 +976,7 @@ describe("returning spaces to the organization's value", () => {
     expect(size.status).toBe(200);
     expect(((await size.json()) as { overrides: Overrides }).overrides.run_size).toEqual([]);
     for (const spaceId of [ventes.id, ctx.defaultSpaceId]) {
-      expect(await spaceRow(spaceId)).toMatchObject({ proxyId: null, runSize: null });
+      expect(await spaceRow(spaceId)).toMatchObject({ runSize: null });
     }
     expect((await spaceRow(ventes.id)).modelId).toBe(modelA);
   });
@@ -1217,7 +1184,6 @@ describe("returning spaces to the organization's value", () => {
 });
 
 describe("the setting in force, as every read of a space shows it", () => {
-  const PROXY_URL = "https://proxy.example.com:8080";
   const json = () => ({ ...authHeaders(ctx), "Content-Type": "application/json" });
   const send = (method: string, path: string, body: unknown) =>
     app.request(path, { method, headers: json(), body: JSON.stringify(body) });
@@ -1230,12 +1196,10 @@ describe("the setting in force, as every read of a space shows it", () => {
         any
       >;
     const model = await read(`/api/agents/${AGENT}/model`);
-    const proxy = await read(`/api/agents/${AGENT}/proxy`);
     const size = await read(`/api/agents/${AGENT}/run-size`);
     const detail = await read(`/api/packages/agents/${AGENT}`);
     return {
       model: model.in_force,
-      proxy: proxy.in_force,
       run_size: size.in_force,
       input: detail.input.in_force,
     };
@@ -1244,23 +1208,19 @@ describe("the setting in force, as every read of a space shows it", () => {
   it("is the default when no level names anything", async () => {
     expect(await readAll()).toEqual({
       model: { value: { modelId: null, generation: null }, source: "default" },
-      proxy: { value: null, source: "default" },
       run_size: { value: "m", source: "default" },
       input: { values: {}, sources: {} },
     });
   });
 
   it("is the organization's when only it names a setting", async () => {
-    const px = await createOrgProxy(ctx.orgId, "Org", PROXY_URL, ctx.user.id);
     await patch(AGENT, {
       modelId: modelB,
-      proxyId: px,
       run_size: "s",
       values: { topic: "org", tone: "dry" },
     });
     expect(await readAll()).toEqual({
       model: { value: { modelId: modelB, generation: null }, source: "organization" },
-      proxy: { value: px, source: "organization" },
       run_size: { value: "s", source: "organization" },
       input: {
         values: { topic: "org", tone: "dry" },
@@ -1270,39 +1230,31 @@ describe("the setting in force, as every read of a space shows it", () => {
   });
 
   it("is the space's when only it names a setting", async () => {
-    const px = await createOrgProxy(ctx.orgId, "Space", PROXY_URL, ctx.user.id);
     expect((await send("PATCH", `/api/agents/${AGENT}/model`, { modelId: modelA })).status).toBe(
       200,
     );
-    expect((await send("PUT", `/api/agents/${AGENT}/proxy`, { proxyId: px })).status).toBe(200);
     expect((await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "s" })).status).toBe(
       200,
     );
     expect((await putInputSettings({ topic: "space" })).status).toBe(200);
     expect(await readAll()).toEqual({
       model: { value: { modelId: modelA, generation: null }, source: "space" },
-      proxy: { value: px, source: "space" },
       run_size: { value: "s", source: "space" },
       input: { values: { topic: "space" }, sources: { topic: "space" } },
     });
   });
 
   it("is the space's over the organization's, field by field for the input", async () => {
-    const orgPx = await createOrgProxy(ctx.orgId, "Org", PROXY_URL, ctx.user.id);
-    const spacePx = await createOrgProxy(ctx.orgId, "Space", PROXY_URL, ctx.user.id);
     await patch(AGENT, {
       modelId: modelB,
-      proxyId: orgPx,
       run_size: "s",
       values: { topic: "org", tone: "dry" },
     });
     await send("PATCH", `/api/agents/${AGENT}/model`, { modelId: modelA });
-    await send("PUT", `/api/agents/${AGENT}/proxy`, { proxyId: spacePx });
     await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "m" });
     await putInputSettings({ topic: "space" });
     expect(await readAll()).toEqual({
       model: { value: { modelId: modelA, generation: null }, source: "space" },
-      proxy: { value: spacePx, source: "space" },
       run_size: { value: "m", source: "space" },
       input: {
         values: { topic: "space", tone: "dry" },
@@ -1322,32 +1274,13 @@ describe("the setting in force, as every read of a space shows it", () => {
     }
   });
 
-  it("falls to the organization's proxy when the space's is disabled", async () => {
-    const orgPx = await createOrgProxy(ctx.orgId, "Org", PROXY_URL, ctx.user.id);
-    const spacePx = await createOrgProxy(ctx.orgId, "Space", PROXY_URL, ctx.user.id);
-    await updateOrgProxy(ctx.orgId, spacePx, { enabled: false });
-    expect((await resolveProxy(ctx.orgId, AGENT, [spacePx, orgPx]))?.label).toBe("Org");
-  });
-
   it("falls to the organization's model when the space's is unavailable, and says which was skipped", async () => {
     const cascade = await resolveModelCascade(ctx.orgId, AGENT, ["gone-model", modelB], null);
     expect(cascade?.model.modelId).toBe("gpt-5.4");
     expect(cascade?.unavailableModelId).toBe("gone-model");
   });
 
-  it("refuses an unknown proxy on the space's doors, as the organization's door does", async () => {
-    expect((await send("PUT", `/api/agents/${AGENT}/proxy`, { proxyId: "no-such" })).status).toBe(
-      404,
-    );
-    const placement = await send("PATCH", `/api/spaces/${ctx.defaultSpaceId}/packages/${AGENT}`, {
-      proxyId: "no-such",
-    });
-    expect(placement.status).toBe(404);
-    expect((await spaceRow(ctx.defaultSpaceId)).proxyId).toBeNull();
-  });
-
   it("audits every space door as one package.settings_updated, and writes nothing for a no-op", async () => {
-    const px = await createOrgProxy(ctx.orgId, "Space", PROXY_URL, ctx.user.id);
     const spaceEvents = async () =>
       (
         await db
@@ -1356,25 +1289,22 @@ describe("the setting in force, as every read of a space shows it", () => {
           .where(eq(auditEvents.action, "package.settings_updated"))
       ).filter((e) => (e.after as Record<string, unknown>).level === "space");
     await send("PATCH", `/api/agents/${AGENT}/model`, { modelId: modelA });
-    await send("PUT", `/api/agents/${AGENT}/proxy`, { proxyId: px });
     await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "s" });
     await putInputSettings({ topic: "secret" }, ["topic"]);
     const events = await spaceEvents();
-    expect(events).toHaveLength(4);
+    expect(events).toHaveLength(3);
     const level = { level: "space", spaceId: ctx.defaultSpaceId };
     expect(events.map((e) => e.after)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ ...level, modelId: modelA }),
-        expect.objectContaining({ ...level, proxyId: px }),
         expect.objectContaining({ ...level, runSize: "s" }),
         expect.objectContaining({ ...level, fields: ["topic"] }),
       ]),
     );
     expect(JSON.stringify(events)).not.toContain("secret");
 
-    await send("PUT", `/api/agents/${AGENT}/proxy`, { proxyId: px });
     await send("PUT", `/api/agents/${AGENT}/run-size`, { run_size: "s" });
-    expect(await spaceEvents()).toHaveLength(4);
+    expect(await spaceEvents()).toHaveLength(3);
   });
 
   it("no longer records the retired audit names", async () => {
@@ -1382,7 +1312,6 @@ describe("the setting in force, as every read of a space shows it", () => {
     for (const retired of [
       "agent.run_size_updated",
       "agent.model_updated",
-      "agent.proxy_updated",
       "agent.input_settings_updated",
       "package.org_settings_updated",
       "package.placement.updated",

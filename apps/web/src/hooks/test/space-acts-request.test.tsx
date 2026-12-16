@@ -32,7 +32,6 @@ const { useIntegrationDetail } = await import("../use-integrations.ts");
 const { useImportPackage, useImportFromGithub } = await import("../use-mutations.ts");
 const { fetchSchedules } = await import("../use-schedules.ts");
 const { useRowSpaceGrants } = await import("../use-permissions.ts");
-const { useSetAgentProxy } = await import("../use-proxies.ts");
 const { useSetAgentRunSize } = await import("../use-run-size.ts");
 const { useSetAgentModel } = await import("../use-models.ts");
 const { useUpsertMemberIntegrationPin } = await import("../use-member-integration-pins.ts");
@@ -368,7 +367,6 @@ describe("the writes of a page reading one space name it", () => {
 
   it("sends the page's space with every write, the address naming none", async () => {
     const hooks = capture(() => ({
-      proxy: useSetAgentProxy(PACKAGE_ID),
       runSize: useSetAgentRunSize(PACKAGE_ID),
       model: useSetAgentModel(PACKAGE_ID),
       pin: useUpsertMemberIntegrationPin(),
@@ -380,7 +378,6 @@ describe("the writes of a page reading one space name it", () => {
     // « Tous les espaces », on the page of a resource read in Atelier.
     renderInMode(<hooks.Probe />);
     const h = hooks.current!;
-    await h.proxy.mutateAsync(null);
     await h.runSize.mutateAsync(null);
     await h.model.mutateAsync(null);
     await h.pin.mutateAsync({
@@ -402,6 +399,6 @@ describe("the writes of a page reading one space name it", () => {
     });
     await h.cancel.mutateAsync({ params: { path: { id: "cr_1" } } });
     await h.decline.mutateAsync({ params: { path: { id: "cr_1" } } });
-    expect(sent.map((call) => call.space)).toEqual(Array(8).fill("spc_a"));
+    expect(sent.map((call) => call.space)).toEqual(Array(7).fill("spc_a"));
   });
 });

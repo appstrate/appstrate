@@ -55,6 +55,7 @@ import {
 } from "@appstrate/afps-runtime/resolvers";
 import { buildInjectedCredentialHeader } from "@appstrate/connect/proxy-primitives";
 import { getErrorMessage } from "@appstrate/core/errors";
+import { upstreamProxyAddress, type UpstreamProxy } from "@appstrate/afps-shared/upstream-proxy";
 import { targetsMcpEndpoint, type McpEndpoint } from "@appstrate/core/mcp-endpoint";
 import { logger } from "./logger.ts";
 import { filterSensitiveHeaders } from "./redact.ts";
@@ -110,8 +111,6 @@ interface ApiCallArgs {
   body: ApiCallRequestBody;
   /** When true, substitute `{{credential}}` placeholders inside the body. */
   substituteBody?: boolean;
-  /** Outbound HTTP proxy URL — empty string disables. */
-  proxyUrl?: string;
 }
 
 /**
@@ -147,6 +146,8 @@ export interface ApiCallBaseDeps {
   config: SidecarConfig;
   /** Run-wide sticky-cookie store, read and written through `cookieScope`. */
   cookieJar: CookieJar;
+  /** The instance's `PROXY_URL`: every upstream request goes through it. */
+  upstreamProxy: UpstreamProxy | null;
   /** Transport override (tests); disables the address pin of `api_call` upstreams. */
   fetchFn?: typeof fetch;
   /**
@@ -247,6 +248,30 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 }
 
 /**
+ * Bun's `proxy` option for an `api_call`: the instance proxy, or `false`. On Bun 1.4.2 `false`
+ * is not direct when `HTTP(S)_PROXY` is set in the sidecar's env; none is, no launcher passes one.
+ */
+function bunFetchProxy(upstream: UpstreamProxy | null): Bun.FetchProxyOption {
+  if (!upstream) return false;
+  return upstream.authorization
+    ? { url: upstream.origin, headers: { "Proxy-Authorization": upstream.authorization } }
+    : upstream.origin;
+}
+
+/** A 407 under an upstream proxy is the proxy's refusal, which Bun's fetch resolves with. */
+function upstreamProxyRefusal(
+  upstream: UpstreamProxy,
+  host: string,
+): ApiCallFailure & { code: "upstream_unreachable" } {
+  const address = upstreamProxyAddress(upstream);
+  return {
+    ok: false,
+    code: "upstream_unreachable",
+    error: `Upstream request failed: the egress proxy ${address} refused it with 407 Proxy Authentication Required (${host})`,
+  };
+}
+
+/**
  * Execute an integration call end-to-end: fetch credentials, validate
  * the URL, substitute placeholders, inject the credential header
  * server-side, send the request, retry once on 401, capture cookies,
@@ -256,6 +281,7 @@ function structuredBodyStrings(body: ApiCallRequestBody): Iterable<string> {
 export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Promise<ApiCallResult> {
   const { config, cookieJar, fetchFn, fetchCredentials, refreshCredentials, reportedAuthFailures } =
     deps;
+  const proxy = bunFetchProxy(deps.upstreamProxy);
   const { integrationId, targetUrl, method, body, substituteBody } = args;
   const scope = credentialScope(integrationId, args.connectionId);
 
@@ -345,10 +371,24 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
   // `undispatched` runs when the failed request sent nothing: a replay's refusal then leaves the
   // first attempt, which did reach the upstream, as the call's record.
   const failedCall = (err: unknown, undispatched?: () => void): ApiCallFailure => {
-    const { failure, dispatched } = wrapRequestError(err, integrationId, targetHost);
+    const { failure, dispatched } = wrapRequestError(
+      err,
+      integrationId,
+      targetHost,
+      deps.upstreamProxy,
+    );
     if (dispatched) journalCall(failure.code, null);
     else undispatched?.();
     return failure;
+  };
+
+  const { upstreamProxy } = deps;
+  const proxyRefusal = async (
+    response: Response,
+  ): Promise<ReturnType<typeof upstreamProxyRefusal> | null> => {
+    if (!upstreamProxy || response.status !== 407) return null;
+    await response.body?.cancel().catch(() => {});
+    return upstreamProxyRefusal(upstreamProxy, targetHost);
   };
 
   // 4b. This call's view of the run-wide jar (docs/architecture/SIDECAR.md), keyed by the
@@ -432,7 +472,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
       headers: resolvedHeaders,
       body: buildBody(caller),
       signal: args.signal,
-      proxy: args.proxyUrl || undefined,
+      proxy,
     };
     const sent = await fetchApiCall({
       url: resolvedUrl,
@@ -492,6 +532,13 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
     args.signal?.throwIfAborted();
     return failure;
   }
+  // Journaled only when a redirect hop before the refused one reached the target.
+  const refused = await proxyRefusal(upstream);
+  if (refused) {
+    if (upstreamHops > 0) journalCall(refused.code, null);
+    args.signal?.throwIfAborted();
+    return refused;
+  }
 
   // 5b. Retry on 401 — force a refresh and re-issue the call. The platform
   //     `/refresh` flags the connection needsReconnection when the credential
@@ -528,6 +575,7 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
         journalCall(String(upstream.status), answered);
         args.signal.throwIfAborted();
       }
+      const first = { status: String(upstream.status), answered };
       try {
         const r = await doUpstreamRequest(fresh, again.request);
         upstream = r.response;
@@ -540,6 +588,13 @@ export async function executeApiCall(args: ApiCallArgs, deps: ApiCallDeps): Prom
         const failure = failedCall(err, () => journalCall(String(upstream.status), answered));
         args.signal?.throwIfAborted();
         return failure;
+      }
+      // The proxy refused the replay: the first attempt, which reached the target, is the record.
+      const replayRefused = await proxyRefusal(upstream);
+      if (replayRefused) {
+        journalCall(first.status, first.answered);
+        args.signal?.throwIfAborted();
+        return replayRefused;
       }
     }
   }
@@ -597,7 +652,10 @@ function wrapRequestError(
   err: unknown,
   integrationId: string,
   host: string,
+  upstream: UpstreamProxy | null,
 ): { failure: ApiCallFailure & { code: ApiCallFailureCode }; dispatched: boolean } {
+  // Name the proxy the call went through, as a 407 does: the failure may be the proxy's.
+  const via = upstream ? ` through the egress proxy ${upstreamProxyAddress(upstream)}` : "";
   const failure = classifyApiCallFailure(err);
   const dispatched = mayHaveReachedUpstream(failure);
   let error: string;
@@ -615,10 +673,10 @@ function wrapRequestError(
       error = credentialUnusableMessage(integrationId, failure.message);
       break;
     case "upstream_timeout":
-      error = `Upstream timeout: ${host} did not answer in time`;
+      error = `Upstream timeout: ${host} did not answer in time${via}`;
       break;
     case "upstream_unreachable":
-      error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""} (${host})`;
+      error = `Upstream request failed${failure.systemCode ? `: ${failure.systemCode}` : ""}${via} (${host})`;
       break;
   }
   return { failure: { ok: false, code: failure.code, error }, dispatched };

@@ -5,7 +5,7 @@
  * packages within a space context.
  *
  * `space_packages` is the placement: one row per (package, space) carrying
- * `enabled`, model, proxy and input settings (RBAC spec §6.10). Outside the home a placement
+ * `enabled`, model and input settings (RBAC spec §6.10). Outside the home a placement
  * (`placed_by_offer = false`) is created by {@link placePackage}; offer rows and opt-outs by the
  * doors through `offerOnlyRow`. Deactivating keeps a row; the one delete is `withdrawPlacementPairs`.
  * Locks follow the one order of the `oauth-clients.ts` header.
@@ -252,7 +252,6 @@ function spacePackageWire(
     packageId: row.packageId,
     generation: row.generationConfig,
     modelId: row.modelId,
-    proxyId: row.proxyId,
     run_size: row.runSize,
     enabled: row.enabled,
     installed_at: row.installedAt,
@@ -474,7 +473,6 @@ const spacePackageSelect = {
   packageId: spacePackages.packageId,
   generation: spacePackages.generationConfig,
   modelId: spacePackages.modelId,
-  proxyId: spacePackages.proxyId,
   run_size: spacePackages.runSize,
   enabled: spacePackages.enabled,
   installed_at: spacePackages.installedAt,
@@ -950,7 +948,7 @@ export async function isPackageActiveHere(scope: SpaceScope, packageId: string):
 // Resolved run-config — single source of truth for both the UI's per-space
 // agent run and the CLI's `appstrate run @scope/agent` invocation. The
 // CLI reads this endpoint after profile resolution to reproduce the UI
-// run byte-for-byte (same model, proxy, generation settings) unless the user
+// run byte-for-byte (same model, generation settings) unless the user
 // passed an explicit override flag. It carries no VERSION: which bytes run is
 // the launch selector's business, not the placement's.
 //
@@ -990,7 +988,6 @@ export async function getResolvedRunConfig(
   return {
     generation: settings.generationConfig,
     modelId: settings.modelId,
-    proxyId: settings.proxyId,
     // The size a launch gets, held under the operator ceiling.
     run_size: effectiveRunSize(settings.runSize),
     input: { values: settings.values, locked_fields: settings.locked },
@@ -1016,7 +1013,7 @@ export async function assertPlacedForSettings(scope: SpaceScope, packageId: stri
 }
 
 /**
- * Update the per-space settings row: model, proxy, generation settings, input
+ * Update the per-space settings row: model, generation settings, input
  * values and an integration's default OAuth client per auth (`clientId: null`
  * removes the auth's entry: the space's client is then resolved when read). Never
  * `enabled` (activation doors own it). The org check shares the write's
@@ -1027,10 +1024,10 @@ export async function assertPlacedForSettings(scope: SpaceScope, packageId: stri
  *     placed without one (home, system or reach), preserving the default activation.
  *
  * Recording an OAuth client choice where the integration is placed without a row creates the row
- * with its default activation, which then holds like any other per-space setting (model, proxy).
+ * with its default activation, which then holds like any other per-space setting (the model).
  * Clearing a choice there, with no other update, writes nothing. Withdrawing the placement
- * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model and
- * proxy settings. A space with no choice has its client resolved when read: the org default
+ * (`withdrawPlacement`) deletes the row and its OAuth client choices with it, like the model
+ * settings. A space with no choice has its client resolved when read: the org default
  * reaching it, else the one client reaching it, else 409 `oauth_client_default_missing`.
  */
 export async function updateSpacePackage(
@@ -1040,7 +1037,6 @@ export async function updateSpacePackage(
     inputSettings?: { values: Record<string, unknown>; locked: string[] };
     modelId?: string | null;
     generationConfig?: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
-    proxyId?: string | null;
     runSize?: RunSize | null;
     oauthClientDefault?: { authKey: string; clientId: string | null };
   },
@@ -1054,7 +1050,6 @@ export async function updateSpacePackage(
     inputSettings: { values: Record<string, unknown>; locked: string[] };
     modelId: string | null;
     generationConfig: import("@appstrate/core/model-generation").ModelGenerationSettings | null;
-    proxyId: string | null;
     runSize: RunSize | null;
     oauthClientDefaults: SQL;
   }> = { updatedAt: new Date() };
@@ -1066,7 +1061,6 @@ export async function updateSpacePackage(
   if (inputSettings !== undefined) set.inputSettings = inputSettings;
   if (updates.modelId !== undefined) set.modelId = updates.modelId;
   if (updates.generationConfig !== undefined) set.generationConfig = updates.generationConfig;
-  if (updates.proxyId !== undefined) set.proxyId = updates.proxyId;
   if (updates.runSize !== undefined) set.runSize = updates.runSize;
   const clientDefault = updates.oauthClientDefault;
   if (clientDefault !== undefined) {
@@ -1112,7 +1106,6 @@ export async function updateSpacePackage(
         ...(updates.generationConfig !== undefined
           ? { generationConfig: updates.generationConfig }
           : {}),
-        ...(updates.proxyId !== undefined ? { proxyId: updates.proxyId } : {}),
         ...(updates.runSize !== undefined ? { runSize: updates.runSize } : {}),
         ...(clientDefault?.clientId
           ? { oauthClientDefaults: { [clientDefault.authKey]: clientDefault.clientId } }

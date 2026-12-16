@@ -384,6 +384,8 @@ describe("PATCH /api/schedules/:id — body validation", () => {
   it("rejects an unknown field with 400 instead of applying the rest of the patch", async () => {
     const res = await put({ enabled: false, config: { days: 30 } });
     await expectRejectedField(res, "config");
+    const [row] = await db.select().from(schedules).where(eq(schedules.id, scheduleId));
+    expect(row!.enabled).toBe(true);
   });
 
   it("rejects an empty or non-uuid connection id inside a connection_overrides set", async () => {

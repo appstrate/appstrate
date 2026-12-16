@@ -64,7 +64,6 @@ describe("the runs column set", () => {
     expect(html).toContain(`#42 · ${STARTED_AT_LABEL}`); // under the agent, in « Run »
     expect(html).toContain("Rapport trimestriel");
     expect(html).toContain("Alice"); // trigger
-    expect(html).toContain('aria-label="eu-proxy"'); // the egress it went through
     expect(html).toContain("4,2\u202fs"); // duration, at the end of « Run »
   });
 
@@ -98,7 +97,7 @@ describe("the trigger column", () => {
   });
 
   it("is a dash, not a blank, when nothing is recorded", () => {
-    const html = table([makeRun({ user_name: null, proxy_label: null })]);
+    const html = table([makeRun({ user_name: null })]);
     expect(html).not.toContain("Alice");
     expect(html).toContain("text-muted-foreground/50");
   });

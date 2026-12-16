@@ -371,7 +371,7 @@ describe("runRemote — happy path", () => {
     expect(logCalls[1]!.url).toContain("since=2");
   });
 
-  it("forwards modelId, proxyId, and version override to the trigger", async () => {
+  it("forwards modelId and version override to the trigger", async () => {
     const calls: FetchCall[] = [];
     const fetchImpl = makeFetchImpl(
       {
@@ -395,7 +395,6 @@ describe("runRemote — happy path", () => {
         name: "agent",
         spec: "1.2.3",
         modelId: "claude-opus-4-7",
-        proxyId: "px_test",
       }),
     );
 
@@ -405,7 +404,6 @@ describe("runRemote — happy path", () => {
     expect(trigger.url).toContain("version=1.2.3");
     const body = JSON.parse(trigger.body!);
     expect(body.modelId).toBe("claude-opus-4-7");
-    expect(body.proxyId).toBe("px_test");
     expect("connection_overrides" in body).toBe(false);
   });
 

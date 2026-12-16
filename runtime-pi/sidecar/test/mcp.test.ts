@@ -33,7 +33,7 @@ const echoTool: AppstrateToolDefinition = {
 
 function makeDeps(overrides?: Partial<AppDeps>): AppDeps {
   return {
-    config: { platformApiUrl: "http://mock:3000", runToken: "tok", proxyUrl: "" },
+    config: { platformApiUrl: "http://mock:3000", runToken: "tok" },
     cookieJar: new Map(),
     // Bun's `Mock` lacks the `preconnect` member that `typeof fetch`
     // declares; the cast bridges that cross-lib friction.

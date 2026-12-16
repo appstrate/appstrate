@@ -105,7 +105,6 @@ export interface CoreResources {
   models: "read" | "write" | "delete";
   // `connect` = attach a personal credential; `write` = manage org credentials.
   "model-provider-credentials": "read" | "write" | "delete" | "connect";
-  proxies: "read" | "write" | "delete";
   "api-keys": "read" | "create" | "revoke";
   spaces: "read" | "write" | "delete";
   "end-users": "read" | "write" | "delete";
@@ -316,7 +315,6 @@ export const CORE_RESOURCE_ACTIONS = {
   persistence: ["read", "delete"],
   models: ["read", "write", "delete"],
   "model-provider-credentials": ["read", "write", "delete", "connect"],
-  proxies: ["read", "write", "delete"],
   "api-keys": ["read", "create", "revoke"],
   spaces: ["read", "write", "delete"],
   "end-users": ["read", "write", "delete"],
@@ -360,7 +358,6 @@ export const CORE_RESOURCE_LEVELS = {
   spaces: "org",
   models: "org",
   "model-provider-credentials": "org",
-  proxies: "org",
   // `/api/llm-proxy` is not space-scoped — usage is metered per org.
   "llm-proxy": "org",
   "org-integrations": "org",

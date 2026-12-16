@@ -81,8 +81,6 @@ export interface ParsedInput {
   modelIdOverride?: string;
   /** Per-run sampling/reasoning override. */
   generationConfigOverride?: ModelGenerationSettings;
-  /** Per-run proxy override (wire field `proxyId` on the request body). */
-  proxyIdOverride?: string;
   /**
    * Per-integration connection picks for THIS run.
    * Wire field `connectionOverrides` on the request body; flows into the
@@ -123,8 +121,8 @@ export interface ParsedInput {
  * Structural on purpose, not the inferred type of one surface's schema: each
  * launch route owns the `.strict()` Zod schema for its OWN surface and hands
  * the parsed result here. `POST /runs/inline` passes a WIDER body (`manifest`,
- * `prompt`, `context_files` on top of these keys, and nullable `modelId` /
- * `proxyId`), so this type is the intersection the parser actually reads.
+ * `prompt`, `context_files` on top of these keys, and a nullable `modelId`), so
+ * this type is the intersection the parser actually reads.
  *
  * Every field is therefore already shape-validated by the time the parser sees
  * it — no cast, no `c.req.json<T>()` lie. What remains below are the semantic
@@ -145,8 +143,6 @@ interface RunRequestBody {
   /** Nullable on the inline surface only (`null` == "no override"). */
   modelId?: string | null | undefined;
   generation?: ModelGenerationSettings | undefined;
-  /** Nullable on the inline surface only (`null` == "no override"). */
-  proxyId?: string | null | undefined;
   connection_overrides?: ConnectionOverrides | undefined;
   dependency_overrides?: Record<string, string> | undefined;
 }
@@ -1009,7 +1005,6 @@ export async function parseRequestInput(
     // "no override") onto the one representation every consumer reads.
     modelIdOverride: body.modelId ?? undefined,
     generationConfigOverride,
-    proxyIdOverride: body.proxyId ?? undefined,
     connectionOverrides: body.connection_overrides,
     dependencyOverrides,
   };

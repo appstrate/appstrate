@@ -123,7 +123,6 @@ const config = {
   // everyone (see `SidecarConfig.sidecarAuthToken`) — there is no
   // unauthenticated mode to fall back to.
   sidecarAuthToken: env.sidecarAuthToken,
-  proxyUrl: env.proxyUrl,
   llm: readLlmConfigFromEnv(),
   modelContextWindow: readPositiveIntFromEnv("MODEL_CONTEXT_WINDOW"),
   modelMaxTokens: readPositiveIntFromEnv("MODEL_MAX_TOKENS"),
@@ -182,6 +181,7 @@ const cookieJar: CookieJar = new Map();
 let peerAttribution: PeerAttribution = noRunnerPeers;
 const proxy = createForwardProxy({
   config,
+  upstreamProxy: env.upstreamProxy,
   listenPort: env.forwardProxyPort,
   listenHost: env.listenHost,
   isPeerAllowed: (peer) => admitsAgentProxyPeer(peerAttribution, peer),
@@ -215,6 +215,7 @@ const oauthTokenCache = new OAuthTokenCache({
 const runtimeDeps = buildSidecarRuntimeDeps({
   config,
   cookieJar,
+  upstreamProxy: env.upstreamProxy,
   ...(env.runId && { runId: env.runId }),
 });
 

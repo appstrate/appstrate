@@ -120,8 +120,6 @@ interface RunPipelineParams {
   generationConfig?: ModelGenerationSettings | null;
   /** Raw manual/schedule invocation layer. */
   generationConfigOverride?: ModelGenerationSettings | null;
-  /** The proxies asked for, in order: a per-run override, then the settings in force's (`proxyIds`). */
-  proxyIds?: readonly string[];
   /** Persisted run size resolved by preflight. */
   runSize?: RunSize | null;
   overrideVersionLabel?: string;
@@ -176,7 +174,7 @@ interface RunPipelineParams {
  * Shared by the POST /run route and the scheduler's triggerScheduledRun.
  *
  * Returns the launch response's `warnings`. The run settings
- * (model, generation config, proxy) are read by each origin from the
+ * (model, generation config) are read by each origin from the
  * settings in force (`getPackageSettingsInForce`) it already loaded to resolve the input
  * layers — projecting them back through here only duplicated that read.
  *
@@ -385,7 +383,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
     input,
     files,
     modelIds,
-    proxyIds,
     overrideVersionLabel,
     scheduleId,
     spaceId,
@@ -511,7 +508,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
   let agentPackage: Buffer | null;
   let versionLabel: string | null;
   let versionRef: string;
-  let proxyLabel: string | null;
   let modelLabel: string;
   let modelSource: ModelPayer;
   let modelCost: ModelCost | null;
@@ -533,7 +529,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
       agentPackage,
       versionLabel,
       versionRef,
-      proxyLabel,
       modelLabel,
       modelSource,
       modelCost,
@@ -557,7 +552,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig: params.generationConfig,
         generationConfigOverride: params.generationConfigOverride,
         scheduleId: params.scheduleId,
-        proxyIds,
         runSize: params.runSize,
         overrideVersionLabel,
         dependencyOverrides: params.dependencyOverrides ?? null,
@@ -643,7 +637,6 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         scheduleId,
         versionLabel: versionLabel ?? undefined,
         versionRef,
-        proxyLabel: proxyLabel ?? undefined,
         modelLabel,
         modelSource,
         modelId: plan.llmConfig.aliasId,

@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import { encrypt } from "@appstrate/connect";
-import { orgProxies } from "@appstrate/db/schema";
+import { modelProviderCredentials } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { assertKeyringCoversCiphertexts } from "../../../src/lib/boot-guards/schema-invariants.ts";
@@ -23,18 +23,24 @@ describe("assertKeyringCoversCiphertexts — live inventory", () => {
   });
 
   it("boots on ciphertexts the configured keyring opens", async () => {
-    await db.insert(orgProxies).values({ orgId, label: "P", urlEncrypted: encrypt("http://p") });
+    await db.insert(modelProviderCredentials).values({
+      orgId,
+      label: "M",
+      providerId: "openai",
+      credentialsEncrypted: encrypt("sk-test"),
+    });
     expect(await assertKeyringCoversCiphertexts()).toBeUndefined();
   });
 
   it("refuses, naming the kid and its column, for one row under a missing kid", async () => {
-    await db.insert(orgProxies).values({
+    await db.insert(modelProviderCredentials).values({
       orgId,
-      label: "P",
-      urlEncrypted: `v1:k0gone:${Buffer.alloc(40).toString("base64")}`,
+      label: "M",
+      providerId: "openai",
+      credentialsEncrypted: `v1:k0gone:${Buffer.alloc(40).toString("base64")}`,
     });
     await expect(assertKeyringCoversCiphertexts()).rejects.toThrow(
-      "'k0gone' in org_proxies.url_encrypted (1)",
+      "'k0gone' in model_provider_credentials.credentials_encrypted (1)",
     );
   });
 });

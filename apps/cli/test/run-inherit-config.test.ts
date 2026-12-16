@@ -197,7 +197,6 @@ describe("mergeRunConfig — priority order", () => {
     const merged = mergeRunConfig({ inherited: null });
     expect(merged.inherited).toBe(false);
     expect(merged.modelId).toBeNull();
-    expect(merged.proxyId).toBeNull();
     expect(merged.generation).toBeNull();
     expect(merged.inputValues).toEqual({});
     expect(merged.lockedInputFields).toEqual([]);
@@ -209,7 +208,6 @@ function stubPayload(): ResolvedRunConfig {
   return {
     generation: null,
     modelId: null,
-    proxyId: null,
     run_size: "m",
     input: { values: {}, locked_fields: [] },
   };
