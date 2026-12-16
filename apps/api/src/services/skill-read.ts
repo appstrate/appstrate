@@ -97,18 +97,18 @@ async function resolveSkillReadAccess(
 ): Promise<SkillReadAccess | null> {
   const packageId = typeof target === "string" ? target : target.id;
   const served = claimedHere(c, space, packageId);
-  if (!served && typeof target !== "string" && !target.contentRead) {
-    throw notFound(`Package '${packageId}' not found`);
+  if (typeof target !== "string") {
+    // Listed in this space: placed there, its content read already judged with the listing.
+    if (!served && !target.contentRead) throw notFound(`Package '${packageId}' not found`);
+  } else {
+    // The URI's space serves the skill only where it is placed; the content read enters that
+    // space (`enterableSpaces`), unless the turn served it.
+    const [placed] = await Promise.all([
+      isPackageReadableInSpace(space.spaceId, target),
+      served || assertPackageContentRead(c, target, { enters: space.spaceId }),
+    ]);
+    if (!placed) return null;
   }
-  // The URI's space serves the skill only where it is placed (a listed target was listed there).
-  const [placed] = await Promise.all([
-    typeof target !== "string" || isPackageReadableInSpace(space.spaceId, target),
-    // Then the content read, entering that space (`enterableSpaces`), unless the turn served it.
-    served ||
-      typeof target !== "string" ||
-      assertPackageContentRead(c, target, { enters: space.spaceId }),
-  ]);
-  if (!placed) return null;
   const pkg =
     typeof target === "string" ? await findFileExplorerPackage(space.orgId, target) : target;
   if (pkg?.type !== "skill") return null;

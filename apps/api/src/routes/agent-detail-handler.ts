@@ -17,7 +17,11 @@ import {
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
 import { isPackageActiveHere } from "../services/space-packages.ts";
-import { emptyOrgSettings, inputInForce, readSettingLevels } from "../services/package-settings.ts";
+import {
+  emptySettingLevels,
+  inputInForce,
+  readSettingLevels,
+} from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -206,7 +210,7 @@ export async function buildAgentDetailDto(
 
   const { space: ownSettings, organization: orgSettings } =
     opts.placedHere === false
-      ? { space: { ...emptyOrgSettings(), locked: [] }, organization: emptyOrgSettings() }
+      ? emptySettingLevels()
       : await readSettingLevels({ orgId, spaceId }, agent.id);
   const { values: storedValues, locked: lockedFields } = ownSettings;
   const inForce = inputInForce(ownSettings, orgSettings);
