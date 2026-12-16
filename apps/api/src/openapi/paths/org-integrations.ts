@@ -194,6 +194,50 @@ const orgDefaultViewSchema = orgLevelViewOf(orgDefaultConnectionIdSetJsonSchema,
 const ORG_DEFAULT_SCOPE =
   "The organization's default is in force in every team space holding no default of its own for the integration, and never in a personal space; a space returns to it by deleting its own (`DELETE /api/integrations/{packageId}/default`) or by `POST …/default/reset`.";
 
+/** The team spaces blocking a tool on their own, by tool, as « Tous les espaces » shows them. */
+const spaceToolBlocksSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["tools"],
+  properties: {
+    tools: {
+      type: "array",
+      description:
+        "Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["tool_name", "spaces"],
+        properties: {
+          tool_name: { type: "string" },
+          spaces: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "name", "value", "can_reset"],
+              properties: {
+                id: { type: "string" },
+                name: { type: "string" },
+                value: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["blocked_by", "blocked_at"],
+                  properties: {
+                    blocked_by: { type: ["string", "null"] },
+                    blocked_at: { type: "string", format: "date-time" },
+                  },
+                },
+                can_reset: { type: "boolean" },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 /** The body of a reset of team spaces to the organization's level. */
 const resetRequestBody = jsonBody({
   type: "object",
@@ -564,6 +608,50 @@ export const orgIntegrationsPaths = {
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks": {
+    get: {
+      operationId: "listOrgIntegrationToolSpaceBlocks",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "List the tools team spaces block on their own",
+      description:
+        "Each tool of the integration that a team space blocks on its own (a space block, `POST /api/integrations/{packageId}/tool-policy/blocks`), with those spaces, beside the organization's status of each tool. " +
+        "Readable with `integrations:read` in a team space where the integration is readable, as the organization's settings of a package are from team spaces; 404 for an integration the caller does not read, as for an unknown one.",
+      parameters: [...packageParams],
+      responses: {
+        "200": {
+          description: "The tools team spaces block on their own.",
+          headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: spaceToolBlocksSchema } },
+        },
+        "403": { $ref: "#/components/responses/Forbidden" },
+        "404": { $ref: "#/components/responses/NotFound" },
+      },
+    },
+  },
+  "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset": {
+    post: {
+      operationId: "resetOrgIntegrationToolSpaceBlocks",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Lift team spaces' own block on a tool",
+      description:
+        "In each space of `space_ids`, the space's own block of the tool is lifted, as `DELETE /api/integrations/{packageId}/tool-policy/blocks/{toolName}` lifts it there, in one statement, and audited as that door audits it (`integration.tool.unblocked`, `level: space`), with that space's id; the organization's block, if any, stays. A named space blocking nothing of its own is left as is, and audits nothing. " +
+        "Refused whole, nothing written, as `resetOrgPackageSpaceSettings` is: a space that is not a team space where the caller sees the integration is a 404, one where the caller lacks `integrations:configure` a 403 (its `can_reset` in `GET …/tool-policy/space-blocks`). Requires a dashboard session (`403 dashboard_session_required`); rate limited to 30 requests per minute.",
+      parameters: [...packageParams, toolNameParam],
+      requestBody: resetRequestBody,
+      responses: {
+        "204": {
+          description: "None of the named spaces blocks the tool of its own",
+          headers: STD_RESPONSE_HEADERS,
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": { $ref: "#/components/responses/Forbidden" },
         "404": { $ref: "#/components/responses/NotFound" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },

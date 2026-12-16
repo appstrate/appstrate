@@ -1423,6 +1423,8 @@
   "levelOverrides.overriddenIn_other": "Overridden in {{count}} spaces",
   "levelOverrides.blockedIn_one": "Restricted to administrators in {{count}} space",
   "levelOverrides.blockedIn_other": "Restricted to administrators in {{count}} spaces",
+  "levelOverrides.toolBlockedIn_one": "Blocked in {{count}} space",
+  "levelOverrides.toolBlockedIn_other": "Blocked in {{count}} spaces",
   "levelOverrides.sameAsOrganization": "Same value as the organization",
   "levelOverrides.reset": "Restore",
   "levelOverrides.resetIn": "Restore the organization’s value in {{space}}",

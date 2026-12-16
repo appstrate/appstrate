@@ -391,6 +391,47 @@ export async function blockTools(
   });
 }
 
+/** Every space's own block of the integration's tools, across the organization. */
+export async function readSpaceToolBlocks(orgId: string, packageId: string) {
+  const rows = await db
+    .select({
+      spaceId: integrationToolBlocks.spaceId,
+      toolName: integrationToolBlocks.toolName,
+      blockedBy: integrationToolBlocks.blockedBy,
+      blockedAt: integrationToolBlocks.blockedAt,
+    })
+    .from(integrationToolBlocks)
+    .where(
+      and(
+        eq(integrationToolBlocks.orgId, orgId),
+        eq(integrationToolBlocks.packageId, packageId),
+        isNotNull(integrationToolBlocks.spaceId),
+      ),
+    );
+  return rows.map(({ spaceId, ...row }) => ({ spaceId: spaceId!, ...row }));
+}
+
+/** Lifts each of `spaceIds`' own block of `toolName`, in one statement: the spaces it lifted one in. */
+export async function unblockToolInSpaces(
+  orgId: string,
+  packageId: string,
+  toolName: string,
+  spaceIds: readonly string[],
+): Promise<string[]> {
+  const deleted = await db
+    .delete(integrationToolBlocks)
+    .where(
+      and(
+        eq(integrationToolBlocks.orgId, orgId),
+        eq(integrationToolBlocks.packageId, packageId),
+        eq(integrationToolBlocks.toolName, toolName),
+        inArray(integrationToolBlocks.spaceId, [...spaceIds]),
+      ),
+    )
+    .returning({ spaceId: integrationToolBlocks.spaceId });
+  return deleted.map((row) => row.spaceId!);
+}
+
 /**
  * Lifts the block on a tool set at the target's level; answers whether there was one. A space
  * never lifts the organization's: a space's unblock of a tool only the organization blocks is

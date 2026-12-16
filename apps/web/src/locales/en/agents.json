@@ -464,6 +464,7 @@
   "integrationTools.status.automatic": "automatically",
   "integrationTools.status.blockedBy": "by {{name}}, on {{date}}",
   "integrationTools.status.blockedOn": "on {{date}}",
+  "integrationTools.spaceBlock.label": "Blocked {{detail}}",
   "integrationTools.block.title": "Block “{{name}}” in the whole organization?",
   "integrationTools.block.description": "This tool will no longer be offered to or callable by the agents of any space of the organization. You can turn it back on here.",
   "integrationTools.block.confirm": "Block",

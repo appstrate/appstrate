@@ -464,6 +464,7 @@
   "integrationTools.status.automatic": "automatiquement",
   "integrationTools.status.blockedBy": "par {{name}}, le {{date}}",
   "integrationTools.status.blockedOn": "le {{date}}",
+  "integrationTools.spaceBlock.label": "Bloqué {{detail}}",
   "integrationTools.block.title": "Bloquer « {{name}} » dans toute l’organisation ?",
   "integrationTools.block.description": "Cet outil ne sera plus proposé ni appelable par les agents d’aucun espace de l’organisation. Vous pourrez le réactiver ici.",
   "integrationTools.block.confirm": "Bloquer",

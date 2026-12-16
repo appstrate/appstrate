@@ -37,7 +37,7 @@ import {
   orgPinRead,
   orgPinRequest,
 } from "../lib/org-integration-requests";
-import type { SettingLevel } from "../lib/setting-level";
+import type { OverridesReset, SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
 import type { ToolAdmission } from "../lib/integration-tool-policy";
@@ -344,6 +344,44 @@ export function useToolPolicyView(packageId: string | undefined, decides: boolea
   return decides ? organization : space;
 }
 
+/** The tools team spaces block on their own, each with those spaces: « Tous les espaces »' read. */
+export function useToolSpaceBlocks(packageId: string) {
+  const scope = useOrgOnlyScope();
+  return $api.useQuery(
+    "get",
+    TOOL_SPACE_BLOCKS,
+    { params: { path: splitPackageRef(packageId), header: scope.header } },
+    { enabled: scope.enabled, select: (view) => view.tools },
+  );
+}
+
+const TOOL_SPACE_BLOCKS = "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks";
+
+/** The spaces blocking one tool on their own, as `useToolSpaceBlocks` lists them. */
+export type ToolSpaceBlocks =
+  paths[typeof TOOL_SPACE_BLOCKS]["get"]["responses"]["200"]["content"]["application/json"]["tools"][number]["spaces"];
+
+/** Lifts the named spaces' own block of `toolName`, from « Tous les espaces ». */
+export function useResetToolSpaceBlocks(packageId: string, toolName: string): OverridesReset {
+  const qc = useQueryClient();
+  const mutation = $api.useMutation(
+    "post",
+    "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset",
+    { onSuccess: () => settleToolPolicyWrite(qc) },
+  );
+  return {
+    pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
+    reset: (spaceIds, onSuccess) =>
+      mutation.mutate(
+        {
+          params: { path: { ...splitPackageRef(packageId), toolName } },
+          body: { space_ids: [...spaceIds] },
+        },
+        { onSuccess },
+      ),
+  };
+}
+
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
 
 type ApprovedTools =
@@ -353,7 +391,7 @@ type ApprovedTools =
 function settleToolPolicyWrite(qc: QueryClient) {
   return Promise.all([
     invalidateIntegrationQueries(qc),
-    invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
+    invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy", TOOL_SPACE_BLOCKS]),
   ]);
 }
 

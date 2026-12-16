@@ -21,7 +21,7 @@ import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integ
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { IntegrationOverview } from "../components/package-detail/integration-overview";
 import {
-  OrganizationDecidesCallout,
+  SpacesToolsSection,
   SpaceToolsSection,
 } from "../components/integration-tools/space-tools-section";
 import { authMethodLabel } from "../lib/integration-presentation";
@@ -178,9 +178,9 @@ export function IntegrationConfiguration({
                 title={t("integrationEditor.tabTools", { ns: "agents" })}
                 description={t("integrationTools.space.description", { ns: "agents" })}
               />
-              {/* « Tous les espaces » has no space to read them in: where they are decided only. */}
+              {/* « Tous les espaces »: the organization's verdict, and the spaces withdrawing a tool. */}
               {spanning ? (
-                <OrganizationDecidesCallout packageId={packageId} />
+                <SpacesToolsSection packageId={packageId} catalog={detail.tool_catalog ?? []} />
               ) : (
                 <SpaceToolsSection
                   packageId={packageId}

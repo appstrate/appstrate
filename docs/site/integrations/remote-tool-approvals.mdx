@@ -18,7 +18,7 @@ The tools of an integration are governed on its package sheet, in the **Tools** 
 
 Anyone else reads the same tab with its controls disabled, and the reason given. The tab's label counts the tools waiting for a decision.
 
-In a space's Studio, **Configuration › Tools** shows what the agents of that space may call there, and how many tools are available, waiting for the organization and blocked. It approves nothing: it links to the sheet's **Tools** tab, and lets a holder of `integrations:configure` in the space [withdraw a tool from the space](#restrict-a-tool-in-a-space). Under **All spaces** the section only says where the tools are decided.
+In a space's Studio, **Configuration › Tools** shows what the agents of that space may call there, and how many tools are available, waiting for the organization and blocked. It approves nothing: it links to the sheet's **Tools** tab, and lets a holder of `integrations:configure` in the space [withdraw a tool from the space](#restrict-a-tool-in-a-space). Under **All spaces** the section reads each tool as the organization decided it, decides nothing, and shows the spaces that withdrew a tool on their own (below).
 
 ## The tool snapshot
 
@@ -126,7 +126,7 @@ In the **Tools** tab, the **Authorized** switch of a tool blocks it for the orga
 
 ## Restrict a tool in a space
 
-A space cannot approve: it only restricts. In the space's **Configuration › Tools**, a holder of `integrations:configure` there turns off the switch of an available tool to withdraw it from the space (a space block), and **Put back** lifts it. A tool the organization blocks stays blocked: a space's unblock of a tool only the organization blocks is refused (`409 tool_governed_by_organization`). A space holds at most 500 blocks per integration, its own and the organization's together; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted, and an organization block is refused when it would take any space past 500.
+A space cannot approve: it only restricts. In the space's **Configuration › Tools**, a holder of `integrations:configure` there turns off the switch of an available tool to withdraw it from the space (a space block), and **Put back** lifts it. A tool the organization blocks stays blocked: a space's unblock of a tool only the organization blocks is refused (`409 tool_governed_by_organization`). Under **All spaces**, a tool that team spaces withdrew on their own shows **Blocked in N spaces** under the organization's status: it lists those spaces with who blocked the tool and when, and **Reset** lifts a space's block where you hold `integrations:configure` (`GET /api/org-integrations/{scope}/{name}/tool-policy/space-blocks` lists them, `POST …/space-blocks/{toolName}/reset` with `space_ids` lifts them). A tool the organization blocks shows none: it is blocked everywhere. A space holds at most 500 blocks per integration, its own and the organization's together; past that, blocking is refused with `409 tool_blocks_limit` until one is lifted, and an organization block is refused when it would take any space past 500.
 
 ## Routes
 

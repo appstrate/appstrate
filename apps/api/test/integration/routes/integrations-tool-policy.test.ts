@@ -679,6 +679,77 @@ describe("integration tool policy routes", () => {
       expect((await send("DELETE", "/blocks/read_file")).status).toBe(204);
     });
 
+    it("lists each space's own blocks by tool, and lifts the named spaces' blocks from the organization", async () => {
+      await listed(tool("read_file"), tool("write_file"));
+      const inB = await secondSpace();
+      const spaceB = inB["X-Space-Id"]!;
+      await send("POST", "/blocks", { tools: ["read_file"] });
+      await sendAt("space", "POST", "/blocks", { tools: ["read_file", "write_file"] }, inB);
+
+      const spaceBlocks = async () =>
+        (
+          (await (await sendOrg("GET", "/space-blocks")).json()) as {
+            tools: {
+              tool_name: string;
+              spaces: { id: string; value: { blocked_by: string | null }; can_reset: boolean }[];
+            }[];
+          }
+        ).tools;
+      const blocks = await spaceBlocks();
+      expect(blocks.map((b) => [b.tool_name, b.spaces.map((s) => s.id).sort()])).toEqual([
+        ["read_file", [ctx.defaultSpaceId, spaceB].sort()],
+        ["write_file", [spaceB]],
+      ]);
+      expect(blocks[0]!.spaces[0]).toMatchObject({
+        value: { blocked_by: ctx.user.id },
+        can_reset: true,
+      });
+
+      // A member who reads the integration without deciding its tools sees the spaces' blocks and
+      // lifts none; the organization's decisions stay the deciders'.
+      const viewer = await memberContext(ctx, "member", "viewer");
+      const asViewer = orgOnlyHeaders(viewer);
+      expect((await sendOrg("GET", "", undefined, asViewer)).status).toBe(403);
+      const seenByViewer = await sendOrg("GET", "/space-blocks", undefined, asViewer);
+      expect(seenByViewer.status).toBe(200);
+      const viewerBlocks = (
+        (await seenByViewer.json()) as {
+          tools: { tool_name: string; spaces: { id: string; can_reset: boolean }[] }[];
+        }
+      ).tools;
+      expect(viewerBlocks.map((b) => b.tool_name)).toEqual(["read_file", "write_file"]);
+      expect(viewerBlocks.flatMap((b) => b.spaces).every((space) => !space.can_reset)).toBe(true);
+      const viewerReset = await sendOrg(
+        "POST",
+        "/space-blocks/read_file/reset",
+        { space_ids: [ctx.defaultSpaceId] },
+        asViewer,
+      );
+      expect(viewerReset.status).toBe(403);
+
+      // An unknown space refuses the whole reset: nothing lifted.
+      const unseen = await sendOrg("POST", "/space-blocks/read_file/reset", {
+        space_ids: [spaceB, "spc_unknown"],
+      });
+      expect(unseen.status).toBe(404);
+      expect((await spaceBlocks())[0]!.spaces).toHaveLength(2);
+
+      const reset = await sendOrg("POST", "/space-blocks/read_file/reset", { space_ids: [spaceB] });
+      expect(reset.status).toBe(204);
+      expect((await spaceBlocks()).map((b) => [b.tool_name, b.spaces.map((s) => s.id)])).toEqual([
+        ["read_file", [ctx.defaultSpaceId]],
+        ["write_file", [spaceB]],
+      ]);
+      expect(await entryIn(inB, "read_file")).toMatchObject({ status: "available" });
+      const lifted = await db
+        .select({ spaceId: auditEvents.spaceId, after: auditEvents.after })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "integration.tool.unblocked"));
+      expect(lifted).toEqual([
+        { spaceId: spaceB, after: { toolName: "read_file", level: "space" } },
+      ]);
+    });
+
     it("approves an undeclared tool for every space, and no space withdraws it", async () => {
       await listed(tool("write_file"));
       const inB = await secondSpace();

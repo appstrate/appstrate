@@ -811,6 +811,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
   {
     method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset",
+    jsonSchema: toJsonSchema(orgIntegrationResetSchema),
+    description: "Lift team spaces' own block on a tool",
+  },
+  {
+    method: "POST",
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/scope-sets",
     jsonSchema: toJsonSchema(scopeSetCreateSchema),
     description: "Create a scope set of an integration auth",

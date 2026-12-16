@@ -96,14 +96,16 @@ function ToolStatusCell({
   tool,
   listedAt,
   space,
+  overrides,
 }: {
   tool: PackageTool;
   listedAt: string | null | undefined;
   space: string;
+  overrides?: ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const badge = toolStatusBadge(tool, listedAt, space, t);
-  if (!badge) return null;
+  if (!badge) return overrides ?? null;
   return (
     <div className="flex flex-col items-start gap-1">
       <Badge
@@ -122,6 +124,7 @@ function ToolStatusCell({
       {tool.status === "available" && tool.modified && (
         <span className="text-muted-foreground text-xs">{t("packageTools.modified")}</span>
       )}
+      {overrides}
     </div>
   );
 }
@@ -169,6 +172,7 @@ export function PackageToolCatalog({
   tools,
   selection,
   rowActions,
+  overrides,
   listedAt,
   spaceName,
 }: {
@@ -176,6 +180,8 @@ export function PackageToolCatalog({
   spaceName?: string;
   /** A row's « … » menu, where the reader acts on the tools. */
   rowActions?: (tool: PackageTool) => ReactNode;
+  /** Under a tool's status, the spaces overriding it, where the statuses are the organization's. */
+  overrides?: (tool: PackageTool) => ReactNode;
   tools: PackageTool[];
   /** When the server was last read, named by a « missing » tool's reason. */
   listedAt?: string | null;
@@ -219,7 +225,12 @@ export function PackageToolCatalog({
             width: 216,
             narrowWidth: 112,
             cell: (tool: PackageTool) => (
-              <ToolStatusCell tool={tool} listedAt={listedAt} space={space} />
+              <ToolStatusCell
+                tool={tool}
+                listedAt={listedAt}
+                space={space}
+                overrides={overrides?.(tool)}
+              />
             ),
           },
         ]

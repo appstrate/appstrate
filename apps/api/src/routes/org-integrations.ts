@@ -29,8 +29,9 @@ import { recordAuditFromContext, recordAuditsFromContext } from "../services/aud
 import { removeScheduleJobs } from "../services/scheduler.ts";
 import { pinAuditResourceId, removeOwnAdminPin } from "../services/integration-pins-service.ts";
 import { resetSpaces, type GovernanceChange } from "../services/governance-levels.ts";
-import type { VisibleSpace } from "../services/org-package-settings.ts";
+import { overridesAmong, type VisibleSpace } from "../services/org-package-settings.ts";
 import type { Tx } from "../lib/db-helpers.ts";
+import { codeUnitOrder } from "../lib/code-unit-order.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { removeOwnDefault } from "../services/space-integration-defaults-service.ts";
 import {
@@ -47,7 +48,12 @@ import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-p
 import { assertCatalogPackageRead, mayDecideTools } from "../lib/package-access.ts";
 import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
 import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
-import { approveTools, revokeToolApproval } from "../services/integration-tool-policy.ts";
+import {
+  approveTools,
+  readSpaceToolBlocks,
+  revokeToolApproval,
+  unblockToolInSpaces,
+} from "../services/integration-tool-policy.ts";
 import { setToolAdmission } from "../services/integration-tool-admission.ts";
 import {
   auditedScopeSet,
@@ -119,6 +125,26 @@ export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSche
 
 /** An empty description is no description. */
 const descriptionOrNull = (value: string | null | undefined) => value || null;
+
+/**
+ * The tools the spaces of `seen` block on their own, by tool name, each with those spaces by name,
+ * who blocked and when: the organization's read of its tools lists them as its `space_blocks`.
+ */
+function spaceBlocksView(
+  seen: readonly VisibleSpace[],
+  blocks: Awaited<ReturnType<typeof readSpaceToolBlocks>>,
+) {
+  const byTool = new Map<string, typeof blocks>();
+  for (const block of blocks)
+    byTool.set(block.toolName, [...(byTool.get(block.toolName) ?? []), block]);
+  return [...byTool.keys()].sort(codeUnitOrder).flatMap((toolName) => {
+    const spaces = overridesAmong(seen, byTool.get(toolName)!, (block) => ({
+      blocked_by: block.blockedBy,
+      blocked_at: block.blockedAt.toISOString(),
+    }));
+    return spaces.length > 0 ? [{ tool_name: toolName, spaces }] : [];
+  });
+}
 
 export function createOrgIntegrationsRouter() {
   const router = new Hono<AppEnv>();
@@ -259,6 +285,42 @@ export function createOrgIntegrationsRouter() {
   router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, revoke);
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
+  /**
+   * Each tool the team spaces the reader sees block on their own, with those spaces: what
+   * « Tous les espaces » shows beside the organization's status of each tool.
+   */
+  router.get(`${path}/space-blocks`, requireAnyCeiling(["integrations:read"]), async (c) => {
+    const { orgId } = getOrgScope(c);
+    const { id: packageId, visibleSpaces } = await configurableIntegration(c);
+    const blocks = await readSpaceToolBlocks(orgId, packageId);
+    return c.json({ tools: spaceBlocksView(visibleSpaces, blocks) });
+  });
+  /**
+   * Lifts the named spaces' own block of the tool, decided per space on its
+   * `integrations:configure` (the whole request or nothing, as the other resets), each audited as
+   * that space's door audits it.
+   */
+  router.post(
+    `${path}/space-blocks/:toolName/reset`,
+    ...toolPolicyWriteGuards(requireAnyCeiling(["integrations:configure"])),
+    async (c) => {
+      const { orgId } = getOrgScope(c);
+      const toolName = toolNameParam(c);
+      const body = await readJsonBody(c, orgIntegrationResetSchema);
+      const { id: packageId, visibleSpaces } = await configurableIntegration(c);
+      assertResettable(c, visibleSpaces, body.space_ids, "integrations:configure");
+      const lifted = await unblockToolInSpaces(orgId, packageId, toolName, body.space_ids);
+      for (const spaceId of lifted) {
+        await auditToolPolicy(
+          c,
+          { level: { orgId, spaceId }, packageId },
+          "integration.tool.unblocked",
+          [{ toolName }],
+        );
+      }
+      return c.body(null, 204);
+    },
+  );
 
   /** 404 an agent the caller does not read, as an unknown id, before any read or write. */
   const readableAgent = async (c: Context<AppEnv>) => {

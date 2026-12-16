@@ -29,7 +29,9 @@ afterAll(() => {
 });
 
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
+const { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } =
+  await import("../../test/space-context.ts");
+const { $api } = await import("../../api/client.ts");
 const { IntegrationConfiguration } = await import("../integration-detail.tsx");
 const { useConfiguresPackage } = await import("../../hooks/use-org-package-settings.ts");
 
@@ -63,6 +65,21 @@ const REMOTE_TOOLS: IntegrationDetailWire["tool_catalog"] = [
     modified: false,
   },
 ];
+
+/** Two spaces withdrew « fetch » on their own. */
+const SPACE_BLOCKS = {
+  tools: [
+    {
+      tool_name: "fetch",
+      spaces: ["spc_a", "spc_b"].map((id) => ({
+        id,
+        name: id,
+        value: { blocked_by: null, blocked_at: "2026-12-12T10:00:00.000Z" },
+        can_reset: true,
+      })),
+    },
+  ],
+};
 
 /** The page's wiring: whether some space of the integration configures it is the page's, handed down. */
 function Settings({
@@ -164,8 +181,8 @@ describe("an integration's configuration with a space selected", () => {
 });
 
 // The tools: decided by the organization on the package's sheet. A space reads them, and whoever
-// configures the integration there withdraws an allowed one; « Tous les espaces » says where they
-// are decided, nothing else.
+// configures the integration there withdraws an allowed one; « Tous les espaces » reads the
+// organization's verdict and the spaces withdrawing a tool.
 describe("an integration's tools in its Configuration", () => {
   const STATUS = 'data-testid="tool-status-search"';
   // « Retirer de cet espace » sits in the row's menu.
@@ -177,6 +194,12 @@ describe("an integration's tools in its Configuration", () => {
       testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
       testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
     ]);
+    queryClient.setQueryData(
+      $api.queryOptions("get", "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks", {
+        params: { path: { scope: "@acme", name: "crm" }, header: { "X-Org-Id": TEST_ORG.id } },
+      }).queryKey,
+      SPACE_BLOCKS,
+    );
     return renderInSpace(<Settings spaceIds={spaceIds} active remote />, {
       spanning: overview,
       queryClient,
@@ -199,9 +222,14 @@ describe("an integration's tools in its Configuration", () => {
     expect(html).not.toContain(WITHDRAW);
   });
 
-  it("says in « Tous les espaces » where the tools are decided, and lists none", () => {
+  it("reads in « Tous les espaces » the organization's verdict and the spaces withdrawing a tool, deciding nothing", () => {
     const html = tools(true, ["integrations:configure"]);
     expect(html).toContain(CALLOUT);
-    expect(html).not.toContain(STATUS);
+    // The organization's status: « search » waits for it, whatever a space did.
+    expect(html).toContain('data-testid="tool-status-search"');
+    expect(html).toContain(settingsT("levelOverrides.toolBlockedIn", { count: 2 }));
+    // Nothing is decided or withdrawn here.
+    expect(html).not.toContain(WITHDRAW);
+    expect(html).not.toContain('data-testid="tool-authorized-fetch"');
   });
 });

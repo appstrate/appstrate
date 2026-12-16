@@ -1092,6 +1092,8 @@ export const auditToolPolicy = (
       resourceType: "integration",
       resourceId: target.packageId,
       after: { ...entry, level: levelName(target.level.spaceId) },
+      // A space's decision is recorded in that space, whichever door it came through.
+      ...(target.level.spaceId !== null && { spaceIdOverride: target.level.spaceId }),
     })),
   );
 
