@@ -15,7 +15,6 @@
  * reimplementing them here would only let the two drift.
  */
 
-import { createHash } from "node:crypto";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import { FILE_URI_PREFIX } from "@appstrate/core/file-uri";
@@ -499,13 +498,14 @@ export function buildStructuredPiTurn(
 }
 
 /**
- * The Pi session id of one chat conversation. Pi forwards it to the provider as its prompt-cache
- * and affinity key, so it must repeat across the turns of a conversation (the session is rebuilt
- * each turn) and differ between conversations. Hashed because the provider sees it and the chat id
- * is client-chosen; scoped by org so equal client ids in two orgs never share a cache key.
+ * Pi forwards the session id as the provider's prompt-cache key: stable across a conversation's turns,
+ * hashed (the chat id is client-chosen) and org-scoped.
  */
 export function piChatSessionId(orgId: string, chatSessionId: string): string {
-  return createHash("sha256").update(`${orgId}:${chatSessionId}`).digest("hex").slice(0, 32);
+  return new Bun.CryptoHasher("sha256")
+    .update(`${orgId}:${chatSessionId}`)
+    .digest("hex")
+    .slice(0, 32);
 }
 
 /**
