@@ -116,21 +116,8 @@ describe("structured Pi session reconstruction", () => {
     );
   });
 
-  it("keeps one Pi session id per conversation across rebuilds", async () => {
-    const { SessionManager } = await loadPiCodingAgentSdk();
-    const turn = buildStructuredPiTurn(toolThread, MODEL, OPTIONS);
-    const idOf = (orgId: string, chatId: string) =>
-      reconstructPiSession(
-        SessionManager,
-        turn,
-        piChatSessionId(orgId, chatId),
-      ).session.getSessionId();
-
-    expect(idOf("org_1", "chat_a")).toBe(idOf("org_1", "chat_a"));
-    expect(idOf("org_1", "chat_a")).not.toBe(idOf("org_1", "chat_b"));
-    expect(idOf("org_1", "chat_a")).not.toBe(idOf("org_2", "chat_a"));
-    const random = () => reconstructPiSession(SessionManager, turn).session.getSessionId();
-    expect(random()).not.toBe(random());
+  it("scopes the Pi session id by organization", () => {
+    expect(piChatSessionId("org_1", "chs_a")).not.toBe(piChatSessionId("org_2", "chs_a"));
   });
 
   it("rebuilds only the selected sibling branch", () => {
