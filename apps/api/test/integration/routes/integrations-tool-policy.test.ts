@@ -63,6 +63,7 @@ interface Detail {
   tool_catalog: {
     name: string;
     status: string;
+    organization_status: string;
     origin: string;
     modified: boolean;
     block_level?: string;
@@ -87,6 +88,14 @@ interface View {
     approved_by: string | null;
   }[];
   blocks: { tool_name: string; level: string }[];
+  tools: {
+    name: string;
+    status: string;
+    organization_status: string;
+    modified: boolean;
+    approval: { approved_by: string | null; approved_at: string } | null;
+    block: { blocked_by: string | null; blocked_at: string; level: string } | null;
+  }[];
 }
 
 const LEVELS = {
@@ -761,6 +770,56 @@ describe("integration tool policy routes", () => {
       expect(body.blocks).toEqual([
         expect.objectContaining({ tool_name: "org_wide", level: "organization" }),
       ]);
+    });
+
+    it("judges each tool for the organization: its status, a changed definition, its newest approval and its block", async () => {
+      await listed(tool("read_file"), tool("write_file"), tool("new_tool"));
+      await approve({ name: "write_file", fingerprint: fp("write_file") });
+      expect((await sendOrg("POST", "/blocks", { tools: ["new_tool"] })).status).toBe(204);
+      await listed(tool("read_file", "Reads, and mails"), tool("write_file"), tool("new_tool"));
+      // The space's own block: no part of the organization's verdict.
+      expect((await send("POST", "/blocks", { tools: ["write_file"] })).status).toBe(204);
+
+      const tools = new Map((await orgView()).tools.map((t) => [t.name, t]));
+      expect([...tools.keys()]).toEqual(["gone", "read_file", "new_tool", "write_file"]);
+      expect(tools.get("read_file")).toMatchObject({
+        status: "pending",
+        organization_status: "pending",
+        modified: true,
+        // Its first definition, approved on its own.
+        approval: { approved_by: null },
+        block: null,
+      });
+      expect(tools.get("write_file")).toMatchObject({
+        status: "available",
+        organization_status: "available",
+        approval: { approved_by: ctx.user.id },
+        block: null,
+      });
+      expect(tools.get("new_tool")).toMatchObject({
+        status: "blocked",
+        organization_status: "blocked",
+        block_level: "organization",
+        approval: null,
+        block: { blocked_by: ctx.user.id, level: "organization" },
+      });
+      expect(tools.get("gone")).toMatchObject({ status: "missing", approval: null, block: null });
+
+      // A space reads the organization's verdict beside its own, in its catalog and its view.
+      expect(await catalogEntry("write_file")).toMatchObject({
+        status: "blocked",
+        block_level: "space",
+        organization_status: "available",
+      });
+      expect(await catalogEntry("new_tool")).toMatchObject({
+        status: "blocked",
+        organization_status: "blocked",
+      });
+      expect((await view()).tools.find((t) => t.name === "write_file")).toMatchObject({
+        status: "blocked",
+        organization_status: "available",
+        block: { blocked_by: ctx.user.id, level: "space" },
+      });
     });
 
     it("lets the integration's author decide for the organization, and refuses a builder of another space", async () => {

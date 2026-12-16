@@ -320,18 +320,28 @@ export function useIntegrationConnections(packageId: string | undefined) {
 }
 
 /**
- * What the organization decided about the integration's tools (its approvals, its blocks, its rule
- * for new and changed tools), read by whoever decides: a holder of `org-integrations:configure`, or
- * a writer of the package's home.
+ * What was decided about the integration's tools (the approvals, the blocks, the rule for new and
+ * changed tools) and each tool as the platform judges it, `organization_status` its verdict for the
+ * organization. Whoever decides (`org-integrations:configure`, or a writer of the package's home)
+ * reads the organization's view, judged against every listing of the organization; any other
+ * reader the space's, judged against the listings of the connections they may use.
  */
-export function useOrgToolPolicy(packageId: string | undefined, enabled: boolean) {
-  const scope = useOrgOnlyScope();
-  return $api.useQuery(
+export function useToolPolicyView(packageId: string | undefined, decides: boolean) {
+  const orgScope = useOrgOnlyScope();
+  const spaceScope = useSpaceReadScope("integrations:read");
+  const organization = $api.useQuery(
     "get",
     "/api/org-integrations/{scope}/{name}/tool-policy",
-    { params: { path: splitPackageRef(packageId ?? ""), header: scope.header } },
-    { enabled: enabled && !!packageId && scope.enabled },
+    { params: { path: splitPackageRef(packageId ?? ""), header: orgScope.header } },
+    { enabled: decides && orgScope.enabled && !!packageId },
   );
+  const space = $api.useQuery(
+    "get",
+    "/api/integrations/{packageId}/tool-policy",
+    { params: { path: { packageId: packageId ?? "" }, header: spaceScope.header } },
+    { enabled: !decides && spaceScope.enabled && !!packageId },
+  );
+  return decides ? organization : space;
 }
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
@@ -413,6 +423,41 @@ export function useOrgToolPolicyActions(packageId: string) {
   };
 }
 
+/**
+ * The working space's own restriction of the tools the organization allows: withdraw one from the
+ * space (a space block), put it back. A refusal is toasted by the mutation cache.
+ */
+export function useSpaceToolBlocks(packageId: string) {
+  const qc = useQueryClient();
+  const header = scopeHeader({ spaceId: useCurrentSpaceId() });
+  const onSuccess = () => invalidateIntegrationQueries(qc);
+  const block = useMutation({
+    mutationFn: async (name: string) => {
+      await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
+        params: { path: { packageId }, header },
+        body: { tools: [name] },
+      });
+    },
+    onSuccess,
+  });
+  const unblock = useMutation({
+    mutationFn: async (toolName: string) => {
+      await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
+        params: { path: { packageId, toolName }, header },
+      });
+    },
+    onSuccess,
+  });
+  return {
+    block: (name: string) => block.mutate(name),
+    unblock: (name: string) => unblock.mutate(name),
+    /** Whether a write is in flight for the tool `name`: its row is locked. */
+    isBusy: (name: string): boolean =>
+      (block.isPending && block.variables === name) ||
+      (unblock.isPending && unblock.variables === name),
+  };
+}
+
 /** The organization's tool writes: what the tab's controls and the review queue call. */
 export type OrgToolPolicyWrites = ReturnType<typeof useOrgToolPolicyActions>;
 
@@ -444,7 +489,8 @@ export function useToolSnapshotRefresh(packageId: string) {
   const qc = useQueryClient();
   const refresh = $api.useMutation("post", "/api/integrations/{packageId}/tool-snapshot/refresh", {
     meta: { errorHandledByCaller: true },
-    onSuccess: () => invalidateIntegrationQueries(qc),
+    // A new listing moves the verdicts of the policy views too.
+    onSuccess: () => settleToolPolicyWrite(qc),
   });
   const spaceId = useCurrentSpaceId();
   const request = (connectionId?: string) => ({

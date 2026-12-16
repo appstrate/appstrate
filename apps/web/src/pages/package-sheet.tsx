@@ -33,9 +33,10 @@ import { PackageSheetSkeleton, SheetHeader } from "../components/package-sheet/s
 import { SheetOverview } from "../components/package-sheet/sheet-overview";
 import { SHEET_TAB_LABEL, sheetTabsOf } from "../components/package-sheet/sheet-tabs";
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
-import { useIntegrationDetail } from "../hooks/use-integrations";
+import { useToolPolicyView } from "../hooks/use-integrations";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
 import { useOrg } from "../hooks/use-org";
+import { usePermissions } from "../hooks/use-permissions";
 import {
   useAgentBundleExport,
   usePackageDetail,
@@ -133,10 +134,16 @@ function PackageSheetBody({
   const download = usePackageDownload(scope, name);
   const downloadBundle = useAgentBundleExport(scope, name);
 
-  // The tools waiting for the organization's decision, counted on the « Outils » tab.
-  const toolsDetail = useIntegrationDetail(type === "integration" ? packageId : undefined).data;
+  // The tools waiting for the organization's decision, counted on the « Outils » tab. Whoever
+  // decides for the organization (or writes the package's home) reads its view; anyone else the space's.
+  const { can } = usePermissions();
+  const decidesTools = can("org-integrations:configure") || !!base?.home_writable;
+  const toolPolicy = useToolPolicyView(
+    type === "integration" && base ? packageId : undefined,
+    decidesTools,
+  ).data;
   const pendingTools =
-    toolsDetail?.tool_catalog?.filter((tool) => tool.status === "pending").length ?? 0;
+    toolPolicy?.tools.filter((tool) => tool.organization_status === "pending").length ?? 0;
 
   const tabs = sheetTabsOf(type, { system });
   const [tab, setTab] = useTabWithHash<SheetTab>(tabs, "overview");
@@ -293,7 +300,7 @@ function PackageSheetBody({
               packageId={packageId}
               row={row}
               definition={editable ? other : undefined}
-              homeWritable={homeWritable}
+              decides={decidesTools}
               system={system}
               published={published}
             />

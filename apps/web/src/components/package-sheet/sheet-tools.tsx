@@ -9,7 +9,7 @@
 import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import type { OrgPackageItemDetail } from "@appstrate/shared-types";
-import { useIntegrationDetail } from "../../hooks/use-integrations";
+import { useIntegrationDetail, useToolPolicyView } from "../../hooks/use-integrations";
 import type { LibraryPackageItem } from "../../hooks/use-library";
 import type { Versioned } from "../../hooks/use-packages";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -32,7 +32,7 @@ export function SheetTools({
   packageId,
   row,
   definition,
-  homeWritable,
+  decides,
   system,
   published,
 }: {
@@ -40,8 +40,8 @@ export function SheetTools({
   row: Pick<LibraryPackageItem, "placements" | "active_by_default" | "source_kind">;
   /** The package draft, when the reader writes it: the declaration is then edited here. */
   definition?: Versioned<OrgPackageItemDetail>;
-  /** The reader writes the package's home: they decide for the organization too. */
-  homeWritable: boolean;
+  /** The reader decides for the organization: `org-integrations:configure`, or the home's writer. */
+  decides: boolean;
   system: boolean;
   /** A version is published: the server's tools are read from the latest one. */
   published: boolean;
@@ -49,19 +49,23 @@ export function SheetTools({
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
   const query = useIntegrationDetail(packageId);
-  if (query.error) return <ResourceErrorState error={query.error} />;
+  const policyQuery = useToolPolicyView(packageId, decides);
+  const error = query.error ?? policyQuery.error;
+  if (error) return <ResourceErrorState error={error} />;
   const detail = query.data;
-  if (!detail) return <ToolsTabSkeleton />;
+  const policy = policyQuery.data;
+  if (!detail || !policy) return <ToolsTabSkeleton />;
   const tab: Omit<IntegrationToolsTabProps, "edit"> = {
     packageId,
     detail,
+    policy,
     remote: row.source_kind === "remote",
     snapshot: toolSnapshot(
       detail,
       manifestServerRead(detail.manifest, detail, can("credential-proxy:call-own")),
       published,
     ),
-    decides: can("org-integrations:configure") || homeWritable,
+    decides,
     spaces: {
       active: row.placements.filter((placement) => placement.state === "active").length,
       everywhere: row.active_by_default,

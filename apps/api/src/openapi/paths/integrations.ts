@@ -1055,7 +1055,7 @@ const authStatusSchema = {
 
 const toolCatalogEntrySchema = {
   type: "object",
-  required: ["name", "status", "origin", "modified"],
+  required: ["name", "status", "organization_status", "origin", "modified"],
   properties: {
     name: { type: "string" },
     description: { type: "string" },
@@ -1064,6 +1064,12 @@ const toolCatalogEntrySchema = {
       enum: ["available", "missing", "pending", "blocked"],
       description:
         "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).",
+    },
+    organization_status: {
+      type: "string",
+      enum: ["available", "missing", "pending", "blocked"],
+      description:
+        "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.",
     },
     block_level: {
       type: "string",
@@ -1364,11 +1370,45 @@ export const toolAdmissionSchema = {
     "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule approves nothing already pending: it decides the listings recorded from then on.",
 } as const;
 
+/** One tool of a tool policy view: its catalog entry as the level judges it, with who decided it. */
+const toolPolicyToolSchema = {
+  ...toolCatalogEntrySchema,
+  required: [...toolCatalogEntrySchema.required, "approval", "block"],
+  properties: {
+    ...toolCatalogEntrySchema.properties,
+    approval: {
+      type: ["object", "null"],
+      description: "The tool's newest approval, at any definition; `null`: none.",
+      required: ["approved_by", "approved_at"],
+      properties: {
+        approved_by: {
+          type: ["string", "null"],
+          description:
+            "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted.",
+        },
+        approved_at: { type: "string", format: "date-time" },
+      },
+      additionalProperties: false,
+    },
+    block: {
+      type: ["object", "null"],
+      description: "A `blocked` tool only: the block that decides it (`block_level`); else `null`.",
+      required: ["blocked_by", "blocked_at", "level"],
+      properties: {
+        blocked_by: { type: ["string", "null"] },
+        blocked_at: { type: "string", format: "date-time" },
+        level: toolPolicyLevelSchema,
+      },
+      additionalProperties: false,
+    },
+  },
+} as const;
+
 /** The tool policy of one level: what was listed, the organization's approvals and rule, the blocks holding there. */
 export const toolPolicyViewSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["tool_admission", "listed", "approvals", "blocks"],
+  required: ["tool_admission", "listed", "approvals", "blocks", "tools"],
   properties: {
     tool_admission: toolAdmissionSchema,
     listed: {
@@ -1420,6 +1460,12 @@ export const toolPolicyViewSchema = {
         },
         additionalProperties: false,
       },
+    },
+    tools: {
+      type: "array",
+      description:
+        "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+      items: toolPolicyToolSchema,
     },
   },
 } as const;

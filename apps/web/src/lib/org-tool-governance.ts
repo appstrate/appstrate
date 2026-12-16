@@ -13,7 +13,6 @@ import {
   reviewKey,
   type CatalogRow,
   type ReviewItem,
-  type ToolCatalogEntry,
   type ToolDefinition,
   type ToolPolicy,
 } from "./integration-tool-policy";
@@ -49,7 +48,7 @@ export interface ToolDecision {
 export interface OrgToolRow {
   name: string;
   description?: string;
-  origin: ToolCatalogEntry["origin"] | "draft";
+  origin: ToolPolicy["tools"][number]["origin"] | "draft";
   status: OrgToolStatus;
   /** A pending tool an approval covered at another definition: « Définition modifiée ». */
   changed: boolean;
@@ -64,79 +63,52 @@ export interface OrgToolRow {
   block: ToolDecision | null;
 }
 
+/** The definition a tool's server lists now (the first listing carrying one), else the one last approved. */
+export function currentDefinition(
+  policy: Pick<ToolPolicy, "listed" | "approvals">,
+  name: string,
+  latest = latestApprovals(policy.approvals),
+): ToolDefinition {
+  return (
+    policy.listed.find((l) => l.name === name && l.definition !== null)?.definition ??
+    latest.get(name)?.definition ??
+    null
+  );
+}
+
 /**
- * The saved catalog read at the organization's level. With the organization's `policy` (read by
- * whoever decides), each listed tool is judged as the platform judges it: available at an approved
- * definition, or, holding no approval, when declared or on an open catalog; pending otherwise; an
- * organization block wins. Without it, the catalog's own statuses are kept, but a space's block,
- * which is not the organization's, reads as available. `drafted`: the scopes the draft declares
- * per tool, which replace the saved ones and add the tools the saved catalog does not list yet.
+ * The tab's rows: each tool of the policy view as the platform judged it for the organization
+ * (`organization_status`: a space's own block is not the organization's), with the definition its
+ * server lists now, else the one last approved. `drafted`: the scopes the draft declares per tool,
+ * which replace the saved ones and add the tools the saved catalog does not list yet.
  */
 export function orgToolRows({
-  catalog,
   policy,
-  open,
   drafted,
 }: {
-  catalog: readonly ToolCatalogEntry[];
-  policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> | null;
-  /** The manifest allows undeclared tools (`allow_undeclared_tools`). */
-  open: boolean;
+  policy: Pick<ToolPolicy, "tools" | "listed" | "approvals">;
   drafted?: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>;
 }): OrgToolRow[] {
-  const latest = latestApprovals(policy?.approvals ?? []);
-  const approvedFingerprints = new Map<string, Set<string>>();
-  for (const approval of policy?.approvals ?? []) {
-    const set = approvedFingerprints.get(approval.tool_name) ?? new Set<string>();
-    set.add(approval.fingerprint);
-    approvedFingerprints.set(approval.tool_name, set);
-  }
-  const blocks = new Map(
-    (policy?.blocks ?? [])
-      .filter((block) => block.level === "organization")
-      .map((block) => [block.tool_name, { by: block.blocked_by, at: block.blocked_at }]),
-  );
-  const listedOf = (name: string) => (policy?.listed ?? []).filter((l) => l.name === name);
-
-  const judge = (entry: ToolCatalogEntry): Pick<OrgToolRow, "status" | "changed"> => {
-    if (blocks.has(entry.name)) return { status: "blocked", changed: false };
-    if (entry.status === "blocked" && entry.block_level === "organization")
-      return { status: "blocked", changed: false };
-    if (entry.status === "missing") return { status: "missing", changed: false };
-    const listed = listedOf(entry.name);
-    if (!policy || listed.length === 0) {
-      if (entry.status === "pending") return { status: "pending", changed: entry.modified };
-      return { status: "available", changed: false };
-    }
-    const approved = approvedFingerprints.get(entry.name);
-    if (approved) {
-      return listed.some((l) => approved.has(l.fingerprint))
-        ? { status: "available", changed: false }
-        : { status: "pending", changed: true };
-    }
-    return entry.origin === "declared" || open
-      ? { status: "available", changed: false }
-      : { status: "pending", changed: false };
-  };
-
-  const rows: OrgToolRow[] = catalog.map((entry) => {
-    const listedDefinition = listedOf(entry.name).find((l) => l.definition !== null)?.definition;
-    const approval = latest.get(entry.name);
-    const definition = listedDefinition ?? approval?.definition ?? null;
-    const block = blocks.get(entry.name) ?? null;
+  const latest = latestApprovals(policy.approvals);
+  const rows: OrgToolRow[] = policy.tools.map((tool) => {
+    const definition = currentDefinition(policy, tool.name, latest);
+    const block = tool.block?.level === "organization" ? tool.block : null;
     return {
-      name: entry.name,
-      description: entry.description,
-      origin: entry.origin,
-      ...judge(entry),
+      name: tool.name,
+      description: tool.description,
+      origin: tool.origin,
+      status: tool.organization_status,
+      changed: tool.organization_status === "pending" && tool.modified,
       kind: toolKind(definition),
       definition,
-      permissions: drafted ? drafted.get(entry.name) : entry.policy?.required_scopes,
-      approval: approval ? { by: approval.approved_by, at: approval.approved_at } : null,
-      block,
+      permissions: drafted ? drafted.get(tool.name) : tool.policy?.required_scopes,
+      approval: tool.approval
+        ? { by: tool.approval.approved_by, at: tool.approval.approved_at }
+        : null,
+      block: block ? { by: block.blocked_by, at: block.blocked_at } : null,
     };
   });
-  const saved = new Set(catalog.map((entry) => entry.name));
+  const saved = new Set(policy.tools.map((tool) => tool.name));
   for (const [name, permissions] of drafted ?? []) {
     if (saved.has(name)) continue;
     rows.push({

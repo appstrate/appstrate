@@ -9012,7 +9012,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["tool_admission", "listed", "approvals", "blocks"],
+                  "required": ["tool_admission", "listed", "approvals", "blocks", "tools"],
                   "properties": {
                     "tool_admission": {
                       "type": "string",
@@ -9097,6 +9097,104 @@
                           }
                         },
                         "additionalProperties": false
+                      }
+                    },
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "status",
+                          "organization_status",
+                          "origin",
+                          "modified",
+                          "approval",
+                          "block"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                          },
+                          "policy": {
+                            "type": "object",
+                            "properties": {
+                              "required_scopes": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "approval": {
+                            "type": ["object", "null"],
+                            "description": "The tool's newest approval, at any definition; `null`: none.",
+                            "required": ["approved_by", "approved_at"],
+                            "properties": {
+                              "approved_by": {
+                                "type": ["string", "null"],
+                                "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
+                              },
+                              "approved_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "block": {
+                            "type": ["object", "null"],
+                            "description": "A `blocked` tool only: the block that decides it (`block_level`); else `null`.",
+                            "required": ["blocked_by", "blocked_at", "level"],
+                            "properties": {
+                              "blocked_by": {
+                                "type": ["string", "null"]
+                              },
+                              "blocked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": ["space", "organization"],
+                                "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
                       }
                     }
                   }
@@ -9690,7 +9788,7 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name", "status", "origin", "modified"],
+                        "required": ["name", "status", "organization_status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
@@ -9702,6 +9800,11 @@
                             "type": "string",
                             "enum": ["available", "missing", "pending", "blocked"],
                             "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
                           },
                           "block_level": {
                             "type": "string",
@@ -13635,7 +13738,7 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "required": ["name", "status", "origin", "modified"],
+                        "required": ["name", "status", "organization_status", "origin", "modified"],
                         "properties": {
                           "name": {
                             "type": "string"
@@ -13647,6 +13750,11 @@
                             "type": "string",
                             "enum": ["available", "missing", "pending", "blocked"],
                             "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
                           },
                           "block_level": {
                             "type": "string",
@@ -15413,7 +15521,7 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["tool_admission", "listed", "approvals", "blocks"],
+                  "required": ["tool_admission", "listed", "approvals", "blocks", "tools"],
                   "properties": {
                     "tool_admission": {
                       "type": "string",
@@ -15498,6 +15606,104 @@
                           }
                         },
                         "additionalProperties": false
+                      }
+                    },
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "status",
+                          "organization_status",
+                          "origin",
+                          "modified",
+                          "approval",
+                          "block"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`)."
+                          },
+                          "organization_status": {
+                            "type": "string",
+                            "enum": ["available", "missing", "pending", "blocked"],
+                            "description": "What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it."
+                          },
+                          "block_level": {
+                            "type": "string",
+                            "enum": ["space", "organization"],
+                            "description": "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block."
+                          },
+                          "origin": {
+                            "type": "string",
+                            "enum": ["declared", "approved", "listed"],
+                            "description": "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it."
+                          },
+                          "modified": {
+                            "type": "boolean",
+                            "description": "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it)."
+                          },
+                          "policy": {
+                            "type": "object",
+                            "properties": {
+                              "required_scopes": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "approval": {
+                            "type": ["object", "null"],
+                            "description": "The tool's newest approval, at any definition; `null`: none.",
+                            "required": ["approved_by", "approved_at"],
+                            "properties": {
+                              "approved_by": {
+                                "type": ["string", "null"],
+                                "description": "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted."
+                              },
+                              "approved_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "block": {
+                            "type": ["object", "null"],
+                            "description": "A `blocked` tool only: the block that decides it (`block_level`); else `null`.",
+                            "required": ["blocked_by", "blocked_at", "level"],
+                            "properties": {
+                              "blocked_by": {
+                                "type": ["string", "null"]
+                              },
+                              "blocked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": ["space", "organization"],
+                                "description": "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it."
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
                       }
                     }
                   }

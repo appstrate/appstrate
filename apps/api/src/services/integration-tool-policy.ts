@@ -31,7 +31,10 @@ import {
 import {
   atLevel,
   holdingAt,
+  judgeToolSpacePolicy,
+  policyOfRows,
   readToolPolicyRows,
+  resolveEffectiveToolCatalog,
   toolPolicyQueries,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
@@ -104,24 +107,47 @@ async function loadListedTools(target: ToolPolicyTarget) {
     }
   }
   // The tool names the platform withholds from every surface.
-  return { listed, hidden: hiddenToolNames(manifest) };
+  return { listed, hidden: hiddenToolNames(manifest), manifest, snapshots };
 }
 
 /**
  * What the level can review: the tools listed, the organization's approvals, the blocks holding
- * there, and the organization's rule for the tools nobody decided on yet.
+ * there, the organization's rule for the tools nobody decided on yet, and each tool of the catalog
+ * those listings make as the level's decisions judge it ({@link resolveEffectiveToolCatalog}),
+ * with its newest approval and the block deciding it.
  */
 export async function getToolPolicy(target: ToolPolicyTarget) {
-  const [{ listed }, { approvals, blocks }, admission] = await Promise.all([
+  const [{ listed, manifest, snapshots }, rows, admission] = await Promise.all([
     loadListedTools(target),
     readToolPolicyRows(target.level, target.packageId),
     readToolAdmission(target.level.orgId, target.packageId),
   ]);
+  const approvals = rows.approvals.map((a) => ({ ...a, approved_at: a.approved_at.toISOString() }));
+  const blocks = rows.blocks.map((b) => ({ ...b, blocked_at: b.blocked_at.toISOString() }));
+  const catalog = resolveEffectiveToolCatalog({
+    integration: manifest,
+    policy: judgeToolSpacePolicy(policyOfRows(rows), manifest),
+    snapshots,
+  });
   return {
     tool_admission: admission,
     listed: [...listed.values()],
-    approvals: approvals.map((a) => ({ ...a, approved_at: a.approved_at.toISOString() })),
-    blocks: blocks.map((b) => ({ ...b, blocked_at: b.blocked_at.toISOString() })),
+    approvals,
+    blocks,
+    tools: catalog.map((entry) => {
+      // Newest first: the first row of the tool is its latest approval.
+      const approval = approvals.find((a) => a.tool_name === entry.name);
+      const block = blocks.find((b) => b.tool_name === entry.name && b.level === entry.block_level);
+      return {
+        ...entry,
+        approval: approval
+          ? { approved_by: approval.approved_by, approved_at: approval.approved_at }
+          : null,
+        block: block
+          ? { blocked_by: block.blocked_by, blocked_at: block.blocked_at, level: block.level }
+          : null,
+      };
+    }),
   };
 }
 

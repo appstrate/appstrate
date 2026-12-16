@@ -46,9 +46,22 @@ const DETAIL = {
   organization: { block_user_connections: false },
 } as unknown as IntegrationDetailWire;
 
-/** A remote server lists a tool the working space has not decided on yet. */
-const PENDING_SEARCH: IntegrationDetailWire["tool_catalog"] = [
-  { name: "search", status: "pending", origin: "listed", modified: false },
+/** A remote server lists a tool the organization allows, and one it has not decided on yet. */
+const REMOTE_TOOLS: IntegrationDetailWire["tool_catalog"] = [
+  {
+    name: "fetch",
+    status: "available",
+    organization_status: "available",
+    origin: "declared",
+    modified: false,
+  },
+  {
+    name: "search",
+    status: "pending",
+    organization_status: "pending",
+    origin: "listed",
+    modified: false,
+  },
 ];
 
 /** The page's wiring: whether some space of the integration configures it is the page's, handed down. */
@@ -68,7 +81,7 @@ function Settings({
       detail={{
         ...DETAIL,
         active,
-        tool_catalog: remote ? PENDING_SEARCH : DETAIL.tool_catalog,
+        tool_catalog: remote ? REMOTE_TOOLS : DETAIL.tool_catalog,
         manifest: (remote
           ? {
               source: {
@@ -150,13 +163,13 @@ describe("an integration's configuration with a space selected", () => {
   });
 });
 
-// The tool review: the working space's decisions with a space selected; in « Tous les espaces »
-// the organization's alone, read from its own policy, for whoever sets them.
+// The tools: decided by the organization on the package's sheet. A space reads them, and whoever
+// configures the integration there withdraws an allowed one; « Tous les espaces » says where they
+// are decided, nothing else.
 describe("an integration's tools in its Configuration", () => {
-  // The space's read of the catalog: one status per tool. Deciding is the organization's, on the
-  // package's sheet: nothing here approves or blocks.
-  const STATUS = 'data-testid="tool-status-search"';
-  const REVIEW = 'data-testid="tool-review-notice"';
+  const STATUS = 'data-testid="tool-space-status-search"';
+  const WITHDRAW = 'data-testid="tool-space-withdraw-fetch"';
+  const CALLOUT = 'data-testid="tool-space-callout"';
 
   function tools(overview: boolean, workingGrants: string[], spaceIds = ["spc_a", "spc_b"]) {
     const queryClient = memberSpaceClient([
@@ -171,14 +184,23 @@ describe("an integration's tools in its Configuration", () => {
     });
   }
 
-  it("shows the tools as the space reads them, deciding nothing", () => {
+  it("shows the space's tools, approving nothing, and the switch to whoever configures it here", () => {
     const html = tools(false, ["integrations:configure"]);
     expect(html).toContain(STATUS);
-    expect(html).not.toContain(REVIEW);
+    expect(html).toContain(CALLOUT);
+    expect(html).toContain(WITHDRAW);
+    expect(html).not.toContain('data-testid="tool-review-notice"');
   });
 
-  it("is absent where no space of the integration offers configuring it", () => {
-    expect(tools(true, [], ["spc_a"])).not.toContain(STATUS);
-    expect(tools(false, [])).not.toContain(STATUS);
+  it("is read by a member who does not configure it, without the switch", () => {
+    const html = tools(false, []);
+    expect(html).toContain(STATUS);
+    expect(html).not.toContain(WITHDRAW);
+  });
+
+  it("says in « Tous les espaces » where the tools are decided, and lists none", () => {
+    const html = tools(true, ["integrations:configure"]);
+    expect(html).toContain(CALLOUT);
+    expect(html).not.toContain(STATUS);
   });
 });

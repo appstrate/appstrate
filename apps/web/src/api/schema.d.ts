@@ -16225,6 +16225,11 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @enum {string}
+                             */
+                            organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
@@ -18323,6 +18328,11 @@ export interface operations {
                              */
                             status: "available" | "missing" | "pending" | "blocked";
                             /**
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @enum {string}
+                             */
+                            organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
                              * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
                              * @enum {string}
                              */
@@ -18445,6 +18455,56 @@ export interface operations {
                              * @enum {string}
                              */
                             level: "space" | "organization";
+                        }[];
+                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first. */
+                        tools: {
+                            name: string;
+                            description?: string;
+                            /**
+                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).
+                             * @enum {string}
+                             */
+                            status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @enum {string}
+                             */
+                            organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
+                             * @enum {string}
+                             */
+                            block_level?: "space" | "organization";
+                            /**
+                             * @description `declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it.
+                             * @enum {string}
+                             */
+                            origin: "declared" | "approved" | "listed";
+                            /** @description A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it). */
+                            modified: boolean;
+                            policy?: {
+                                required_scopes?: {
+                                    [key: string]: string[];
+                                };
+                            };
+                            /** @description The tool's newest approval, at any definition; `null`: none. */
+                            approval: {
+                                /** @description Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted. */
+                                approved_by: string | null;
+                                /** Format: date-time */
+                                approved_at: string;
+                            } | null;
+                            /** @description A `blocked` tool only: the block that decides it (`block_level`); else `null`. */
+                            block: {
+                                blocked_by: string | null;
+                                /** Format: date-time */
+                                blocked_at: string;
+                                /**
+                                 * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it.
+                                 * @enum {string}
+                                 */
+                                level: "space" | "organization";
+                            } | null;
                         }[];
                     };
                 };
@@ -24716,6 +24776,56 @@ export interface operations {
                              * @enum {string}
                              */
                             level: "space" | "organization";
+                        }[];
+                        /** @description Each tool of the catalog `listed` makes, judged by the level's decisions as `GET /api/integrations/{packageId}` judges its `tool_catalog`: for the organization, its approvals and its own blocks (`status` is then `organization_status`); for a space, those and the space's blocks. Declared tools first. */
+                        tools: {
+                            name: string;
+                            description?: string;
+                            /**
+                             * @description What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).
+                             * @enum {string}
+                             */
+                            status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description What the organization's decisions alone make of the tool, judged against the same listings: `status`, except for a tool only this space blocks, where it is what every space that does not block it reads. `blocked`: the organization blocks it.
+                             * @enum {string}
+                             */
+                            organization_status: "available" | "missing" | "pending" | "blocked";
+                            /**
+                             * @description A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.
+                             * @enum {string}
+                             */
+                            block_level?: "space" | "organization";
+                            /**
+                             * @description `declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it.
+                             * @enum {string}
+                             */
+                            origin: "declared" | "approved" | "listed";
+                            /** @description A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it). */
+                            modified: boolean;
+                            policy?: {
+                                required_scopes?: {
+                                    [key: string]: string[];
+                                };
+                            };
+                            /** @description The tool's newest approval, at any definition; `null`: none. */
+                            approval: {
+                                /** @description Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted. */
+                                approved_by: string | null;
+                                /** Format: date-time */
+                                approved_at: string;
+                            } | null;
+                            /** @description A `blocked` tool only: the block that decides it (`block_level`); else `null`. */
+                            block: {
+                                blocked_by: string | null;
+                                /** Format: date-time */
+                                blocked_at: string;
+                                /**
+                                 * @description `space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it.
+                                 * @enum {string}
+                                 */
+                                level: "space" | "organization";
+                            } | null;
                         }[];
                     };
                 };

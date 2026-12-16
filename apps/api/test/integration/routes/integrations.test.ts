@@ -389,10 +389,17 @@ describe("GET /api/integrations/:packageId", () => {
         name: "search",
         description: "Search threads",
         status: "available",
+        organization_status: "available",
         origin: "declared",
         modified: false,
       },
-      { name: "send", status: "available", origin: "declared", modified: false },
+      {
+        name: "send",
+        status: "available",
+        organization_status: "available",
+        origin: "declared",
+        modified: false,
+      },
     ]);
   });
 

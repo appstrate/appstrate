@@ -2,8 +2,8 @@
 
 /**
  * An integration's Studio page (spec §6.4): what a space does with it, in three tabs — Aperçu,
- * Connexions (the accounts connected here) and Configuration (authentication, access, the tool
- * review). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
+ * Connexions (the accounts connected here) and Configuration (authentication, access, the tools
+ * as this space has them). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
  * listed in one table across tiers (the space's own, the organization's, the system's); client and
  * connection mutations retain their ownership gates. The sections live in
  * `components/integration-detail/`.
@@ -20,7 +20,10 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { IntegrationOverview } from "../components/package-detail/integration-overview";
-import { PackageToolCatalog } from "../components/package-detail/package-tool-catalog";
+import {
+  OrganizationDecidesCallout,
+  SpaceToolsSection,
+} from "../components/integration-tools/space-tools-section";
 import { authMethodLabel } from "../lib/integration-presentation";
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { needsWizardFinish, wizardResumePath } from "../lib/integration-wizard";
@@ -143,8 +146,9 @@ export function IntegrationConfiguration({
     id,
     icon,
     label,
-    // Every section stays in the rail; one the reader does not configure is locked, its panel says why.
-    locked: !canConfigure,
+    // Every section stays in the rail; one the reader does not configure is locked, its panel says
+    // why. The tools are read by anyone: what agents may call here, decided elsewhere.
+    locked: !canConfigure && id !== "tools",
   });
   const groups = [
     {
@@ -168,24 +172,27 @@ export function IntegrationConfiguration({
     >
       {({ active }) => (
         <div className="p-6">
-          {!canConfigure ? (
-            <RoleLimitNotice
-              refusal={{ refusal: "agents:detail.roleLimit.section", needs: CONFIGURE_NEEDS }}
-            />
-          ) : active === "tools" ? (
+          {active === "tools" ? (
             <>
               <SettingsHeading
                 title={t("integrationEditor.tabTools", { ns: "agents" })}
-                description={t("integrationEditor.description.tools", { ns: "agents" })}
+                description={t("integrationTools.space.description", { ns: "agents" })}
               />
-              <PackageToolCatalog
-                tools={(detail.tool_catalog ?? []).map((tool) => ({
-                  ...tool,
-                  permissions: tool.policy?.required_scopes,
-                }))}
-                listedAt={snapshot?.summary?.listed_at}
-              />
+              {/* « Tous les espaces » has no space to read them in: where they are decided only. */}
+              {spanning ? (
+                <OrganizationDecidesCallout packageId={packageId} />
+              ) : (
+                <SpaceToolsSection
+                  packageId={packageId}
+                  catalog={detail.tool_catalog ?? []}
+                  canConfigure={canConfigure}
+                />
+              )}
             </>
+          ) : !canConfigure ? (
+            <RoleLimitNotice
+              refusal={{ refusal: "agents:detail.roleLimit.section", needs: CONFIGURE_NEEDS }}
+            />
           ) : !configurationShown ? (
             <ActivationHint />
           ) : (

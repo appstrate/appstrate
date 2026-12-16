@@ -82,7 +82,7 @@ export function toolPolicyQueries(
   };
 }
 
-interface ToolPolicyRows {
+export interface ToolPolicyRows {
   approvals: {
     tool_name: string;
     fingerprint: string;
@@ -170,6 +170,13 @@ export async function readToolPolicyRows(
   };
 }
 
+/** The rows {@link readToolPolicyRows} read at a level, as the unjudged policy holding there. */
+export const policyOfRows = ({ approvals, blocks }: ToolPolicyRows): ToolSpacePolicy => ({
+  approvals,
+  blocks: [...new Set(blocks.map((b) => b.tool_name))],
+  organizationBlocks: blocks.filter((b) => b.level === "organization").map((b) => b.tool_name),
+});
+
 /** An approval of a tool the manifest hides stands for nothing, even one recorded before it changed. */
 export function judgeToolSpacePolicy(
   raw: ToolSpacePolicy,
@@ -180,7 +187,7 @@ export function judgeToolSpacePolicy(
 }
 
 /** The judged policy of every space in `spaceIds`, the organization's decisions included. */
-export async function loadToolSpacePoliciesForSpaces(
+async function loadToolSpacePoliciesForSpaces(
   orgId: string,
   spaceIds: readonly string[],
   packageId: string,
@@ -331,6 +338,8 @@ type EffectiveToolOrigin = "declared" | "approved" | "listed";
 
 export interface EffectiveToolEntry extends IntegrationToolCatalogEntry {
   status: EffectiveToolStatus;
+  /** What the organization's decisions alone make of it: `status`, unless only the space blocks it. */
+  organization_status: EffectiveToolStatus;
   origin: EffectiveToolOrigin;
   /** Holding an approval: a listed fingerprint is not approved. Declared, holding none: a listed definition changed. */
   modified: boolean;
@@ -416,9 +425,12 @@ export function resolveEffectiveToolCatalog(
         status = origin === "declared" || open ? "available" : "pending";
       }
     }
-    if (!blocked.has(entry.name)) return { ...entry, status, origin, modified };
-    const block_level = blockedByOrganization.has(entry.name) ? "organization" : "space";
-    return { ...entry, status: "blocked", origin, modified, block_level };
+    const byOrganization = blockedByOrganization.has(entry.name);
+    const organization_status = byOrganization ? "blocked" : status;
+    if (!blocked.has(entry.name))
+      return { ...entry, status, organization_status, origin, modified };
+    const block_level = byOrganization ? "organization" : "space";
+    return { ...entry, status: "blocked", organization_status, origin, modified, block_level };
   };
 
   // Hidden tools are not approvable: the server may list them, the space never sees them.

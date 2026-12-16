@@ -22,7 +22,6 @@ import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/al
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
 import {
-  useOrgToolPolicy,
   useOrgToolPolicyActions,
   useSetToolAdmission,
   useToolSnapshotRefresh,
@@ -35,6 +34,7 @@ import {
   declareTools,
   reviewItems,
   reviewKey,
+  type ToolPolicy,
 } from "../../lib/integration-tool-policy";
 import type { ToolSnapshot } from "../../lib/integration-tool-snapshot";
 import { usePanelListParams } from "../../lib/list-params";
@@ -53,7 +53,6 @@ import {
 import { matchesSearch } from "../../lib/strings";
 import { ConfirmModal } from "../confirm-modal";
 import { Modal } from "../modal";
-import { ErrorState } from "../page-states";
 import { PageActionsMenu } from "../page-actions-menu";
 import { RoleLimitNotice } from "../role-limit-notice";
 import { TableRowActions } from "../table-row-actions";
@@ -83,8 +82,10 @@ const FILTER_LABEL: Record<ToolFilter | "all", string> = {
 
 export interface IntegrationToolsTabProps {
   packageId: string;
-  /** The integration read in the sheet's space: its saved catalog, listing summary, auths. */
+  /** The integration read in the sheet's space: its manifest, listing summary, wildcard. */
   detail: IntegrationDetailWire;
+  /** The tool policy view ({@link useToolPolicyView}): each tool judged, the decisions, the rule. */
+  policy: ToolPolicy;
   /** A remote MCP server: its listing, the review and the rule apply (a local catalog is declared). */
   remote: boolean;
   /** The server's last listing and the way to ask for another; absent for a server never listed (SSE). */
@@ -193,6 +194,7 @@ function ServerStrip({
 export function IntegrationToolsTab({
   packageId,
   detail,
+  policy,
   remote,
   snapshot,
   decides,
@@ -201,8 +203,6 @@ export function IntegrationToolsTab({
   edit,
 }: IntegrationToolsTabProps) {
   const { t } = useTranslation(["agents", "common"]);
-  const policyQuery = useOrgToolPolicy(packageId, decides && remote);
-  const policy = policyQuery.data ?? null;
   const writes = useOrgToolPolicyActions(packageId);
   const admission = useSetToolAdmission(packageId);
   const members = useOrgDetail({ enabled: decides }).data?.members;
@@ -223,14 +223,11 @@ export function IntegrationToolsTab({
   } | null>(null);
 
   const policies = edit ? getToolsPolicy(edit.manifest) : null;
-  const catalog = detail.tool_catalog ?? [];
   // Enforcement follows the saved package: the draft's wildcard counts once published.
   const open = detail.allow_undeclared_tools;
   const oauth = snapshot?.oauth ?? false;
   const rows: ToolTableRow[] = orgToolRows({
-    catalog,
     policy,
-    open,
     drafted: policies
       ? new Map(policies.map((policy) => [policy.name, policy.requiredScopes]))
       : undefined,
@@ -242,7 +239,7 @@ export function IntegrationToolsTab({
       Object.values(row.permissions ?? {}).every((scopes) => scopes.length === 0),
   }));
   const byName = new Map(rows.map((row) => [row.name, row]));
-  const items = policy && decides ? reviewItems(reviewCatalog(rows), policy) : [];
+  const items = decides ? reviewItems(reviewCatalog(rows), policy) : [];
   const pending = rows.filter((row) => row.status === "pending");
   const changed = pending.filter((row) => row.changed).length;
   const counts = filterCounts(rows);
@@ -282,7 +279,7 @@ export function IntegrationToolsTab({
 
   // Declaring a listed tool edits the draft; saving and publishing stay the author's.
   const declared = new Set(Object.keys(asRecord(edit?.manifest.tools_policy)));
-  const toDeclare = edit ? declarableTools(catalog).filter((name) => !declared.has(name)) : [];
+  const toDeclare = edit ? declarableTools(policy.tools).filter((name) => !declared.has(name)) : [];
   const commit = (next: ToolPolicyState[]) =>
     edit && edit.onChange(setToolsPolicy(edit.manifest, next));
   const rowMenu = (row: ToolTableRow): MenuAction[] => [
@@ -350,7 +347,6 @@ export function IntegrationToolsTab({
               }
             />
           )}
-          {decides && policyQuery.error ? <ErrorState error={policyQuery.error} /> : null}
           {pending.length > 0 && (
             <Alert
               variant="warning"
@@ -390,7 +386,7 @@ export function IntegrationToolsTab({
           )}
           {remote && (
             <ToolAdmissionRule
-              value={policy?.tool_admission ?? null}
+              value={policy.tool_admission}
               open={open}
               disabledReason={decideReason}
               onChange={admission.set}

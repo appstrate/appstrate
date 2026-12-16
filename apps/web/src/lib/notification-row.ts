@@ -6,12 +6,13 @@ import {
   accountPath,
   isSpaceId,
   notificationRest,
+  orgPath,
   packageRest,
   runRest,
+  sheetRest,
   studioPath,
   type StudioScope,
 } from "./addresses";
-import { integrationConfigurationHref } from "./settings-section-href";
 import { linkedSpacePath } from "./across-spaces";
 import { connectRequestParams } from "./connect-request-params";
 import type { paths } from "../api/client";
@@ -100,14 +101,9 @@ export function notificationRow(
     };
   }
   if (notification.type === "integration_tools_review") {
-    // The tools wait in the integration's Configuration › Outils, where they are reviewed.
+    // The organization decides on the tools on the integration's sheet, its « Outils » tab.
     const review = notification.payload;
-    const href = review
-      ? integrationConfigurationHref(
-          studioPath(ownScope, packageRest("integration", review.packageId)),
-          "tools",
-        )
-      : null;
+    const href = review ? `${orgPath(scope.org, sheetRest(review.packageId))}#tools` : null;
     return {
       title: t("notifications.integrationToolsReview", {
         name: review?.integration_name ?? review?.packageId ?? "",
