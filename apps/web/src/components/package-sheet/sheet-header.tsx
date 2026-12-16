@@ -23,6 +23,7 @@ import {
   ListTabSkeleton,
   RailPanelBlocks,
   TextSkeleton,
+  ToolsTabSkeleton,
 } from "../loading-skeletons";
 import { SHEET_TABS, type SheetTab } from "../../lib/addresses";
 import { CATALOGUE_TYPE_LABEL_KEY } from "../../lib/catalogue-link";
@@ -154,6 +155,12 @@ function SheetPanelBlocks({ tab, type }: { tab: SheetTab; type: PackageType | un
         <RailPanelBlocks>
           <EditorPanelSkeleton />
         </RailPanelBlocks>
+      );
+    case "tools":
+      return (
+        <div className={FRAMED_PANEL}>
+          <ToolsTabSkeleton />
+        </div>
       );
     case "files":
       return (

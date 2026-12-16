@@ -24,10 +24,12 @@ import { SourceSection } from "../components/integration-editor/source-section";
 import { getSource, isRemoteSourceUrl } from "../components/integration-editor/utils";
 import { IntegrationIconField } from "../components/integration-editor/integration-icon-field";
 import { AuthsSection } from "../components/integration-editor/auths-section";
-import { IntegrationToolsSection } from "../components/integration-editor/integration-tools-section";
 import { ServerIdentityFill } from "../components/integration-editor/server-identity-fill";
 import type { ServerReadAvailability } from "../lib/integration-server-sync";
-import type { ToolPolicyAccess } from "../components/integration-editor/integration-tool-policy-section";
+import {
+  IntegrationToolsTab,
+  type IntegrationToolsTabProps,
+} from "../components/integration-tools/integration-tools-tab";
 
 import {
   manifestToSchemaFields,
@@ -37,8 +39,6 @@ import {
   fieldsToSchema,
 } from "../components/agent-editor/utils";
 import type { ResourceEntry, SchemaField } from "../components/agent-editor/types";
-import type { ToolCatalogEntry } from "../lib/integration-tool-policy";
-import type { ToolSnapshot } from "../lib/integration-tool-snapshot";
 
 const asNumber = (value: unknown) => (typeof value === "number" ? value : undefined);
 
@@ -316,22 +316,16 @@ function IntegrationEditorInner({
   initialState,
   packageId,
   tab,
-  toolCatalog,
-  snapshot,
   serverRead,
-  toolPolicy,
+  toolsTab,
 }: {
   initialState: EditorState;
   packageId: string;
   tab: PackageEditorTab;
-  /** The saved package's tool catalog, shown with the draft's policy. */
-  toolCatalog: ToolCatalogEntry[];
-  /** The server's last listing, summarised above the table. */
-  snapshot?: ToolSnapshot;
   /** Whether the draft's server can be read for its identity; `null`: not a remote source. */
   serverRead: ServerReadAvailability;
-  /** What the Tools section offers about the space's review and blocks, given the draft's declaration. */
-  toolPolicy?: ToolPolicyAccess;
+  /** The sheet's « Outils », whose declaration the draft carries. */
+  toolsTab?: Omit<IntegrationToolsTabProps, "edit">;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   // Set by `validate` when it refuses the local server: the Source tab flags its empty fields.
@@ -419,12 +413,9 @@ function IntegrationEditorInner({
         <AuthsSection manifest={state.manifest} onChange={onManifestChange} />
       )}
 
-      {activeTab === "tools" && (
-        <IntegrationToolsSection
-          packageId={packageId}
-          tools={toolCatalog}
-          snapshot={snapshot}
-          spacePolicy={toolPolicy}
+      {activeTab === "tools" && toolsTab && (
+        <IntegrationToolsTab
+          {...toolsTab}
           edit={{ manifest: state.manifest, onChange: onManifestChange }}
         />
       )}
@@ -438,19 +429,16 @@ export type IntegrationDefinitionSection = "general" | "source" | "auths" | "too
 export function IntegrationDefinitionEditor({
   detail,
   section,
-  toolCatalog,
-  snapshot,
-  serverRead,
-  toolPolicy,
+  serverRead = null,
+  toolsTab,
 }: {
   detail: Versioned<OrgPackageItemDetail>;
+  /** The Définition's sections, or the sheet's « Outils » (`tools`). */
   section: IntegrationDefinitionSection;
-  toolCatalog: ToolCatalogEntry[];
-  snapshot?: ToolSnapshot;
   /** Whether the draft's remote server can be read for its identity; `null`: not remote. */
-  serverRead: ServerReadAvailability;
-  /** What the Tools section offers about the space's review and blocks. */
-  toolPolicy?: ToolPolicyAccess;
+  serverRead?: ServerReadAvailability;
+  /** The « Outils » tab around the draft's declaration, for `section: "tools"`. */
+  toolsTab?: Omit<IntegrationToolsTabProps, "edit">;
 }) {
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
@@ -458,10 +446,8 @@ export function IntegrationDefinitionEditor({
         initialState={{ manifest: detail.manifest ?? {}, etag: detail.etag }}
         packageId={detail.id}
         tab={section}
-        toolCatalog={toolCatalog}
-        snapshot={snapshot}
         serverRead={serverRead}
-        toolPolicy={toolPolicy}
+        toolsTab={toolsTab}
       />
     </DraftEditorMount>
   );

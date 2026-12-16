@@ -16,7 +16,8 @@ export function unavailableReason(
       ? t("agents:packageTools.reason.missingAt", { date: formatDateField(listedAt) })
       : t("agents:packageTools.reason.missing");
   }
-  if (tool.status === "pending") return t("agents:packageTools.reason.pending", { space });
+  // Only the organization approves: no space can lift the wait.
+  if (tool.status === "pending") return t("agents:packageTools.reason.pending");
   if (tool.status === "blocked") {
     // An organization block holds in every space: naming this one would suggest it can lift it.
     return tool.block_level === "organization"

@@ -8,7 +8,6 @@ import {
   isToolWithoutPermission,
   isUsableToolStatus,
   latestApprovals,
-  reviewAfter,
   reviewItems,
   reviewKey,
   toolHints,
@@ -29,7 +28,6 @@ const policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> = {
       definition: { description: "Search" },
       approved_by: null,
       approved_at: "2026-11-01T00:00:00.000Z",
-      level: "space",
     },
   ],
   blocks: [
@@ -55,7 +53,12 @@ describe("reviewItems", () => {
       name: "search",
       fingerprint: "fp-new",
       description: "Search pages",
-      approved: { fingerprint: "fp-old", definition: { description: "Search" } },
+      approved: {
+        fingerprint: "fp-old",
+        definition: { description: "Search" },
+        approved_by: null,
+        approved_at: "2026-11-01T00:00:00.000Z",
+      },
     });
   });
 
@@ -101,7 +104,6 @@ describe("latestApprovals / newest approval", () => {
     definition: { description },
     approved_by: null,
     approved_at,
-    level: "space" as const,
   });
 
   it("keeps the newest approval of a tool, whatever the order", () => {
@@ -114,7 +116,12 @@ describe("latestApprovals / newest approval", () => {
       listed: [{ name: "search", fingerprint: "fp-c", definition: {} }],
       approvals,
     });
-    expect(items[0]?.approved).toEqual({ fingerprint: "fp-b", definition: { description: "B" } });
+    expect(items[0]?.approved).toEqual({
+      fingerprint: "fp-b",
+      definition: { description: "B" },
+      approved_by: null,
+      approved_at: "2026-11-05T00:00:00.000Z",
+    });
   });
 });
 
@@ -188,20 +195,10 @@ describe("isUsableToolStatus", () => {
   });
 });
 
-describe("the review queue", () => {
-  const item = (name: string, fingerprint: string | null) =>
-    ({ name, fingerprint }) as Parameters<typeof reviewAfter>[0][number];
-  const queue = [item("search", "a"), item("search", "b"), item("export", null)];
-
+describe("reviewKey", () => {
   it("tells apart two definitions of one tool", () => {
-    expect(reviewKey(queue[0]!)).not.toBe(reviewKey(queue[1]!));
-    expect(reviewKey(queue[2]!)).toBe(reviewKey(item("export", null)));
-  });
-
-  it("moves on to the next review, the one before at the end, none once the queue is done", () => {
-    expect(reviewAfter(queue, reviewKey(queue[0]!))).toBe(reviewKey(queue[1]!));
-    expect(reviewAfter(queue, reviewKey(queue[2]!))).toBe(reviewKey(queue[1]!));
-    expect(reviewAfter([queue[2]!], reviewKey(queue[2]!))).toBeNull();
-    expect(reviewAfter(queue, "gone")).toBeNull();
+    const key = (name: string, fingerprint: string | null) => reviewKey({ name, fingerprint });
+    expect(key("search", "a")).not.toBe(key("search", "b"));
+    expect(key("export", null)).toBe(key("export", null));
   });
 });

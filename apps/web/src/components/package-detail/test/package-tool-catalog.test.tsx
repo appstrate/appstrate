@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A tool holding an approval reads « Approuvé » only while that approval is what the space uses,
- * naming the level that approved it.
+ * A tool's one status as a space reads it: approvals are the organization's alone, so an approved
+ * tool reads available and a waiting one names no space; a block names who holds it.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -14,40 +14,24 @@ import { PackageToolCatalog, type PackageTool } from "../package-tool-catalog.ts
 await i18nReady;
 installFakeStorage({});
 
-// Text nodes, never an attribute: what a status leaves out is drawn, not hidden in a tooltip.
-const APPROVED = ">Approuvé dans cet espace<";
-
 function renderTool(tool: Partial<PackageTool>): string {
   return render(
-    <PackageToolCatalog
-      tools={[{ name: "export_notes", origin: "approved", approval_level: "space", ...tool }]}
-    />,
+    <PackageToolCatalog tools={[{ name: "export_notes", origin: "approved", ...tool }]} />,
   );
 }
 
-describe("PackageToolCatalog, approved tools", () => {
-  it("marks an available approved tool", () => {
-    expect(renderTool({ status: "available" })).toContain(APPROVED);
+describe("PackageToolCatalog, approvals", () => {
+  // Text nodes, never an attribute: what a status leaves out is drawn, not hidden in a tooltip.
+  it("reads an approved tool as available, naming no level: only the organization approves", () => {
+    const html = renderTool({ status: "available" });
+    expect(html).toContain(">Disponible<");
+    expect(html).not.toContain("Approuvé");
   });
 
-  it("names the organization for an organization approval, never this space", () => {
-    const html = renderTool({ status: "available", approval_level: "organization" });
-    expect(html).toContain("Approuvé par l’organisation");
-    expect(html).not.toContain(APPROVED);
-  });
-
-  it("marks a pinned declared tool too", () => {
-    expect(renderTool({ status: "available", origin: "declared" })).toContain(APPROVED);
-  });
-
-  it("drops the mark once the definition moved and the tool waits for a new approval", () => {
+  it("says a waiting tool waits for the organization, naming no space", () => {
     const html = renderTool({ status: "pending", modified: true });
-    expect(html).not.toContain(APPROVED);
-    expect(html).toContain(">En attente d’approbation dans cet espace<");
-  });
-
-  it("drops the mark on a blocked tool", () => {
-    expect(renderTool({ status: "blocked" })).not.toContain(APPROVED);
+    expect(html).toContain(">En attente de la décision de l’organisation<");
+    expect(html).not.toContain("cet espace");
   });
 });
 
@@ -77,7 +61,7 @@ describe("PackageToolCatalog, one status per tool", () => {
   });
 
   it("labels a declared tool without approval « Disponible », a missing one « Absent du serveur »", () => {
-    const tool = { origin: "declared" as const, approval_level: undefined };
+    const tool = { origin: "declared" as const };
     expect(badge(renderTool({ ...tool, status: "available" }), "export_notes")).toBe("Disponible");
     expect(badge(renderTool({ ...tool, status: "missing" }), "export_notes")).toBe(
       "Absent du serveur",
@@ -85,9 +69,7 @@ describe("PackageToolCatalog, one status per tool", () => {
   });
 
   it("draws nothing under the badge when the label says it all", () => {
-    expect(renderTool({ status: "available", approval_level: "organization" })).not.toContain(
-      "tool-reason-",
-    );
+    expect(renderTool({ status: "available" })).not.toContain("tool-reason-");
     expect(renderTool({ status: "blocked", block_level: "organization" })).not.toContain(
       "tool-reason-",
     );

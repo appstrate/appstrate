@@ -40,6 +40,7 @@ import {
 import type { SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
+import type { ToolAdmission } from "../lib/integration-tool-policy";
 
 // Spec-pinned: the generated response shape verbatim (a rename/removal of any non-`manifest`
 // field breaks compilation), narrowing only the freeform AFPS `manifest` to IntegrationManifestView.
@@ -318,139 +319,120 @@ export function useIntegrationConnections(packageId: string | undefined) {
   );
 }
 
-/** Where a tool-policy decision lands: the working space, or every space of the organization. */
-export type ToolPolicyLevel = "space" | "organization";
-
 /**
- * What was decided about the integration's tools at `level`: the working space's read (carrying
- * the organization's rows too), or the organization's alone (`org-integrations:configure`).
+ * What the organization decided about the integration's tools (its approvals, its blocks, its rule
+ * for new and changed tools), read by whoever decides: a holder of `org-integrations:configure`, or
+ * a writer of the package's home.
  */
-export function useIntegrationToolPolicy(
-  packageId: string | undefined,
-  enabled: boolean,
-  level: ToolPolicyLevel,
-) {
-  const spaceScope = useOrgScope();
-  const orgScope = useOrgOnlyScope();
-  const ready = enabled && !!packageId;
-  const space = $api.useQuery(
-    "get",
-    "/api/integrations/{packageId}/tool-policy",
-    { params: { path: { packageId: packageId ?? "" }, header: spaceScope.header } },
-    { enabled: ready && level === "space" && spaceScope.enabled },
-  );
-  const organization = $api.useQuery(
+export function useOrgToolPolicy(packageId: string | undefined, enabled: boolean) {
+  const scope = useOrgOnlyScope();
+  return $api.useQuery(
     "get",
     "/api/org-integrations/{scope}/{name}/tool-policy",
-    { params: { path: splitPackageRef(packageId ?? ""), header: orgScope.header } },
-    { enabled: ready && level === "organization" && orgScope.enabled },
+    { params: { path: splitPackageRef(packageId ?? ""), header: scope.header } },
+    { enabled: enabled && !!packageId && scope.enabled },
   );
-  return level === "space" ? space : organization;
 }
 
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
 
 type ApprovedTools =
-  paths["/api/integrations/{packageId}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
+  paths["/api/org-integrations/{scope}/{name}/tool-policy/approvals"]["post"]["requestBody"]["content"]["application/json"]["tools"];
+
+/** A tool-policy write refreshes every integrations read (the catalog's statuses) and the policy. */
+function settleToolPolicyWrite(qc: QueryClient) {
+  return Promise.all([
+    invalidateIntegrationQueries(qc),
+    invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
+  ]);
+}
 
 /**
- * The tool policy's four writes at one level (the organization's need `org-integrations:configure`).
- * Each refreshes every integrations read and the organization's policy: the detail's
- * `tool_catalog` statuses move with the policy. A refusal is toasted by the mutation cache.
+ * The organization's four writes on the integration's tools: approve definitions, withdraw a
+ * tool's approvals, block it everywhere, lift that block. A refusal is toasted by the mutation cache.
  */
-export function useIntegrationToolPolicyActions(packageId: string, level: ToolPolicyLevel) {
+export function useOrgToolPolicyActions(packageId: string) {
   const qc = useQueryClient();
-  const onSuccess = () =>
-    Promise.all([
-      invalidateIntegrationQueries(qc),
-      invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
-    ]);
-  const org = level === "organization";
-  const header = scopeHeader({ spaceId: useCurrentSpaceId() });
-  const space = { packageId };
-  const tool = (toolName: string) => ({ ...splitPackageRef(packageId), toolName });
+  const onSuccess = () => settleToolPolicyWrite(qc);
+  const path = splitPackageRef(packageId);
+  const tool = (toolName: string) => ({ ...path, toolName });
   const approve = useMutation({
     mutationFn: async (tools: ApprovedTools) => {
-      const body = { tools };
-      if (org) {
-        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
-          params: { path: splitPackageRef(packageId) },
-          body,
-        });
-      } else {
-        await client.POST("/api/integrations/{packageId}/tool-policy/approvals", {
-          params: { path: space, header },
-          body,
-        });
-      }
+      await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/approvals", {
+        params: { path },
+        body: { tools },
+      });
     },
     onSuccess,
   });
   const revoke = useMutation({
     mutationFn: async (toolName: string) => {
-      if (org) {
-        await client.DELETE(
-          "/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}",
-          { params: { path: tool(toolName) } },
-        );
-      } else {
-        await client.DELETE("/api/integrations/{packageId}/tool-policy/approvals/{toolName}", {
-          params: { path: { ...space, toolName }, header },
-        });
-      }
+      await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/approvals/{toolName}", {
+        params: { path: tool(toolName) },
+      });
     },
     onSuccess,
   });
   const block = useMutation({
     mutationFn: async (name: string) => {
-      const body = { tools: [name] };
-      if (org) {
-        await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
-          params: { path: splitPackageRef(packageId) },
-          body,
-        });
-      } else {
-        await client.POST("/api/integrations/{packageId}/tool-policy/blocks", {
-          params: { path: space, header },
-          body,
-        });
-      }
+      await client.POST("/api/org-integrations/{scope}/{name}/tool-policy/blocks", {
+        params: { path },
+        body: { tools: [name] },
+      });
     },
     onSuccess,
   });
   const unblock = useMutation({
     mutationFn: async (toolName: string) => {
-      if (org) {
-        await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
-          params: { path: tool(toolName) },
-        });
-      } else {
-        await client.DELETE("/api/integrations/{packageId}/tool-policy/blocks/{toolName}", {
-          params: { path: { ...space, toolName }, header },
-        });
-      }
+      await client.DELETE("/api/org-integrations/{scope}/{name}/tool-policy/blocks/{toolName}", {
+        params: { path: tool(toolName) },
+      });
     },
     onSuccess,
   });
   const byName = { revoke, block, unblock };
   const isPending = (action: ToolPolicyAction, name: string): boolean =>
     action === "approve"
-      ? approve.isPending && !!approve.variables?.some((t) => t.name === name)
+      ? approve.isPending && !!approve.variables?.some((item) => item.name === name)
       : byName[action].isPending && byName[action].variables === name;
   return {
-    /** `onDone` runs once the write succeeded (a confirmation closes then). */
+    /** `onDone` runs once the write succeeded (a confirmation closes then, the queue moves on). */
     approve: (items: ApprovedTools, onDone?: () => void) =>
       approve.mutate(items, { onSuccess: onDone }),
     revoke: (toolName: string, onDone?: () => void) =>
       revoke.mutate(toolName, { onSuccess: onDone }),
     block: (name: string, onDone?: () => void) => block.mutate(name, { onSuccess: onDone }),
-    unblock: (toolName: string) => unblock.mutate(toolName),
+    unblock: (toolName: string, onDone?: () => void) =>
+      unblock.mutate(toolName, { onSuccess: onDone }),
     /** Whether `action` is in flight for the tool `name`: a row waits on its own write only. */
     isPending,
     /** Whether any write is in flight for the tool `name`: its row is locked. */
     isBusy: (name: string): boolean =>
       isPending("approve", name) ||
       (Object.keys(byName) as (keyof typeof byName)[]).some((action) => isPending(action, name)),
+  };
+}
+
+/** The organization's tool writes: what the tab's controls and the review queue call. */
+export type OrgToolPolicyWrites = ReturnType<typeof useOrgToolPolicyActions>;
+
+/** « Quand le serveur ajoute ou modifie un outil »: sets the organization's rule, at once. */
+export function useSetToolAdmission(packageId: string) {
+  const qc = useQueryClient();
+  const mutation = $api.useMutation(
+    "put",
+    "/api/org-integrations/{scope}/{name}/tool-policy/admission",
+    { onSuccess: () => invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]) },
+  );
+  return {
+    isPending: mutation.isPending,
+    /** The rule being written, while it is. */
+    pendingValue: mutation.isPending ? mutation.variables?.body.tool_admission : undefined,
+    set: (toolAdmission: ToolAdmission) =>
+      mutation.mutate({
+        params: { path: splitPackageRef(packageId) },
+        body: { tool_admission: toolAdmission },
+      }),
   };
 }
 

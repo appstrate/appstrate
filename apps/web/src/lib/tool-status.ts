@@ -20,16 +20,16 @@ export const TOOL_STATUS_FILTER_LABEL: Record<ToolStatus, string> = {
 export interface ToolStatusBadge {
   tone: NonNullable<BadgeProps["variant"]>;
   label: string;
-  /** What the label leaves out, drawn under it: the space it holds in, the date it went missing. */
+  /** What the label leaves out, drawn under it: the space a block holds in, the date it went missing. */
   detail: string | null;
 }
 
 /**
- * A tool's status as ONE badge: what waits for a decision, what an approval opened, what a block
+ * A tool's status as ONE badge: what waits for the organization's decision, what is usable, what a block
  * shuts, what the server stopped listing. `null` for a catalog without a verdict (a draft's tools).
  */
 export function toolStatusBadge(
-  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "approval_level" | "block_level">>,
+  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "block_level">>,
   listedAt: string | null | undefined,
   space: string,
   t: TFunction<string>,
@@ -37,16 +37,8 @@ export function toolStatusBadge(
   if (tool.status === undefined) return null;
   const label = statusLabel(tool, t);
   // The reason names the space or the date; an organization block names neither, as its label.
-  const reason =
-    tool.status === "available"
-      ? tool.approval_level === "space"
-        ? t("agents:packageTools.approved", { space })
-        : null
-      : unavailableReason(tool, listedAt, space, t);
-  // Available without an approval: open by the integration's own declaration, nobody's verdict.
-  const tone =
-    tool.status === "available" && !tool.approval_level ? "outline" : STATUS_TONE[tool.status];
-  return { tone, label, detail: reason === label ? null : reason };
+  const reason = unavailableReason(tool, listedAt, space, t);
+  return { tone: STATUS_TONE[tool.status], label, detail: reason === label ? null : reason };
 }
 
 const STATUS_TONE = {
@@ -57,7 +49,7 @@ const STATUS_TONE = {
 } as const satisfies Record<ToolStatus, ToolStatusBadge["tone"]>;
 
 function statusLabel(
-  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "approval_level" | "block_level">>,
+  tool: Partial<Pick<ToolCatalogEntry, "status" | "modified" | "block_level">>,
   t: TFunction<string>,
 ): string {
   switch (tool.status) {
@@ -74,12 +66,6 @@ function statusLabel(
     case "missing":
       return t("agents:packageTools.state.missing");
     default:
-      return t(
-        tool.approval_level === "organization"
-          ? "agents:packageTools.approvedByOrganization"
-          : tool.approval_level === "space"
-            ? "agents:packageTools.state.approved"
-            : "agents:packageTools.state.available",
-      );
+      return t("agents:packageTools.state.available");
   }
 }

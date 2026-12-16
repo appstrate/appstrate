@@ -864,8 +864,6 @@
   "integration.tabs.connections": "Connections",
   "integration.tabs.configuration": "Configuration",
   "integration.tabs.tools": "Tools",
-  "integration.tools.wildcardNotice.title": "Wildcard tools permitted",
-  "integration.tools.wildcardNotice.body": "This integration lets an agent opt into every tool the upstream MCP server advertises via tools: \"*\". The catalog below is indicative; additional tools may appear at runtime. The OAuth permissions requested will be those of every tool declared in the tools policy, plus the auth's always-requested scopes.",
   "integration.auth.none": "This integration declares no authentication — nothing to connect.",
   "integration.clients.title": "Available clients",
   "integration.clients.empty": "No OAuth client registered",

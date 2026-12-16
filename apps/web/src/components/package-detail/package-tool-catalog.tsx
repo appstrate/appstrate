@@ -19,11 +19,9 @@ import {
   type ToolStatus,
 } from "../../lib/tool-status";
 
-/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level`, `approval_level` out. */
+/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
-  Partial<
-    Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "block_level" | "approval_level">
-  > & {
+  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "block_level">> & {
     permissions?: Readonly<Record<string, readonly string[]>>;
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
@@ -218,7 +216,7 @@ export function PackageToolCatalog({
             id: "status",
             header: t("packageTools.status"),
             hideHeader: true as const,
-            // The longest label (« Approuvé par l’organisation ») on one line; it wraps when narrow.
+            // The longest label (« Bloqué par l’organisation ») on one line; it wraps when narrow.
             width: 216,
             narrowWidth: 112,
             cell: (tool: PackageTool) => (

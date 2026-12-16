@@ -152,38 +152,18 @@ describe("an integration's configuration with a space selected", () => {
 
 // The tool review: the working space's decisions with a space selected; in « Tous les espaces »
 // the organization's alone, read from its own policy, for whoever sets them.
-describe("an integration's tool review", () => {
-  const POLICY = 'data-testid="integration-tool-policy"';
-  // What a reader who may decide is shown of the pending tool: the notice that opens its review.
+describe("an integration's tools in its Configuration", () => {
+  // The space's read of the catalog: one status per tool. Deciding is the organization's, on the
+  // package's sheet: nothing here approves or blocks.
+  const STATUS = 'data-testid="tool-status-search"';
   const REVIEW = 'data-testid="tool-review-notice"';
-  const POLICY_KEY = [
-    "get",
-    "/api/integrations/{packageId}/tool-policy",
-    {
-      params: {
-        path: { packageId: "@acme/crm" },
-        header: { "X-Org-Id": "org_1", "X-Space-Id": "spc_a" },
-      },
-    },
-  ];
 
-  function tools(
-    overview: boolean,
-    workingGrants: string[],
-    spaceIds = ["spc_a", "spc_b"],
-    active = true,
-    policyKey: unknown[] = POLICY_KEY,
-  ) {
+  function tools(overview: boolean, workingGrants: string[], spaceIds = ["spc_a", "spc_b"]) {
     const queryClient = memberSpaceClient([
       testSpace("spc_a", ["integrations:read", ...workingGrants], "Studio"),
       testSpace("spc_b", ["integrations:read", "integrations:configure"], "Coffre"),
     ]);
-    queryClient.setQueryData(policyKey, {
-      listed: [{ name: "search", fingerprint: "s", definition: {} }],
-      approvals: [],
-      blocks: [],
-    });
-    return renderInSpace(<Settings spaceIds={spaceIds} active={active} remote />, {
+    return renderInSpace(<Settings spaceIds={spaceIds} active remote />, {
       spanning: overview,
       queryClient,
       rest: "integrations/@acme/crm",
@@ -191,36 +171,14 @@ describe("an integration's tool review", () => {
     });
   }
 
-  const ORG_POLICY_KEY = [
-    "get",
-    "/api/org-integrations/{scope}/{name}/tool-policy",
-    { params: { path: { scope: "@acme", name: "crm" }, header: { "X-Org-Id": "org_1" } } },
-  ];
-
-  it("reviews the organization's decisions in « Tous les espaces », for whoever sets them", () => {
-    const html = tools(true, ["org-integrations:configure"], ["spc_b"], true, ORG_POLICY_KEY);
-    expect(html).toContain(REVIEW);
-  });
-
-  it("decides nothing in « Tous les espaces » without the organization's right", () => {
-    // The working space would review it: a page spanning spaces does not read the space's decisions.
-    const html = tools(true, ["integrations:configure"]);
-    expect(html).toContain(POLICY);
+  it("shows the tools as the space reads them, deciding nothing", () => {
+    const html = tools(false, ["integrations:configure"]);
+    expect(html).toContain(STATUS);
     expect(html).not.toContain(REVIEW);
   });
 
   it("is absent where no space of the integration offers configuring it", () => {
-    expect(tools(true, [], ["spc_a"])).not.toContain(POLICY);
-    expect(tools(false, [])).not.toContain(POLICY);
-  });
-
-  it("shows plainly with a space selected", () => {
-    expect(tools(false, ["integrations:configure"])).toContain(REVIEW);
-  });
-
-  it("opens the pending tool's review from its row for a reader who decides, only", () => {
-    const ROW = 'aria-label="Examiner « search »"';
-    expect(tools(false, ["integrations:configure"])).toContain(ROW);
-    expect(tools(true, [])).not.toContain(ROW);
+    expect(tools(true, [], ["spc_a"])).not.toContain(STATUS);
+    expect(tools(false, [])).not.toContain(STATUS);
   });
 });

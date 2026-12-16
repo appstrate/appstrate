@@ -20,8 +20,7 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { IntegrationOverview } from "../components/package-detail/integration-overview";
-import { IntegrationToolsSection } from "../components/integration-editor/integration-tools-section";
-import type { ToolPolicyAccess } from "../components/integration-editor/integration-tool-policy-section";
+import { PackageToolCatalog } from "../components/package-detail/package-tool-catalog";
 import { authMethodLabel } from "../lib/integration-presentation";
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { needsWizardFinish, wizardResumePath } from "../lib/integration-wizard";
@@ -125,21 +124,13 @@ export function IntegrationConfiguration({
     if (clientTarget !== null && !hasClientTable) closeClient();
   }, [clientTarget, hasClientTable, closeClient]);
 
-  // Only an integration listing tools offers a review: the working space's decisions with a space
-  // selected, the organization's (which hold in every space) for whoever sets them.
+  // Only an integration listing tools shows them here, as this space reads them; the organization
+  // decides on them on the package's sheet.
   const snapshot = toolSnapshot(
     detail,
     manifestServerRead(detail.manifest, detail, can("credential-proxy:call-own")),
     published,
   );
-  const toolPolicy: ToolPolicyAccess | undefined =
-    snapshot && canConfigure
-      ? {
-          packageId,
-          review: !spanning && detail.active && can("integrations:configure"),
-          organization: can("org-integrations:configure"),
-        }
-      : undefined;
   const reviewsTools = !!snapshot;
   const resolve = (requested: string | null): IntegrationConfigurationSection =>
     resolveIntegrationConfigurationSection(requested, { reviewsTools });
@@ -187,12 +178,12 @@ export function IntegrationConfiguration({
                 title={t("integrationEditor.tabTools", { ns: "agents" })}
                 description={t("integrationEditor.description.tools", { ns: "agents" })}
               />
-              <IntegrationToolsSection
-                packageId={packageId}
-                tools={detail.tool_catalog ?? []}
-                allowUndeclaredTools={detail.allow_undeclared_tools}
-                snapshot={snapshot}
-                spacePolicy={toolPolicy}
+              <PackageToolCatalog
+                tools={(detail.tool_catalog ?? []).map((tool) => ({
+                  ...tool,
+                  permissions: tool.policy?.required_scopes,
+                }))}
+                listedAt={snapshot?.summary?.listed_at}
               />
             </>
           ) : !configurationShown ? (
