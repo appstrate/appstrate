@@ -1742,6 +1742,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // "expired" variant — that's keyed on `kind === "revoked"`).
     const res = await app.request(
       "/api/integrations/callback?code=any-code&state=forged-state-never-stored",
+      { headers: { "Accept-Language": "en" } },
     );
     expect(res.status).toBe(200);
     const body = await res.text();
@@ -1769,6 +1770,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // and shown.
     const res = await app.request(
       `/api/integrations/callback?error=${encodeURIComponent("Your account is suspended, call 555-0100")}`,
+      { headers: { "Accept-Language": "en" } },
     );
     expect(res.status).toBe(200);
     const body = await res.text();
@@ -1784,6 +1786,7 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // code for a failure the provider was not even asked about.
     const res = await app.request(
       "/api/integrations/callback?code=any-code&state=forged-state-never-stored",
+      { headers: { "Accept-Language": "en" } },
     );
     const body = await res.text();
     expect(body).toMatch(/Could not complete the connection/i);
@@ -1795,7 +1798,9 @@ describe("GET /api/integrations/callback (public — no session required)", () =
     // ?code=… without ?state=… — caller is treated as missing-params, not
     // exchanged. The route's pre-handler guard at `if (!code || !state)`
     // is the first line of defence.
-    const res = await app.request("/api/integrations/callback?code=any-code&state=");
+    const res = await app.request("/api/integrations/callback?code=any-code&state=", {
+      headers: { "Accept-Language": "en" },
+    });
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(body).toContain("window.close");
