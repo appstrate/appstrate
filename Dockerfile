@@ -138,6 +138,8 @@ COPY --from=build /app/packages/core/schema ./packages/core/schema
 
 # Built frontend
 COPY --from=build /app/apps/web/dist ./apps/web/dist
+# The sentences of the pages the API renders itself (`apps/api/src/lib/popup-i18n.ts`).
+COPY --from=build --parents /app/./apps/web/src/locales/*/common.json ./
 
 # Create mount points for runtime volumes (data + storage)
 RUN mkdir -p data storage && chown -R bun:bun data storage

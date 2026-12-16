@@ -32,6 +32,7 @@ import {
   type IntegrationConnectCompletion,
 } from "@appstrate/core/connect-handshake";
 import { getPublicAppOrigin } from "./public-url.ts";
+import { popupText, type PopupLanguage } from "./popup-i18n.ts";
 
 type OAuthCallbackDetail = Pick<IntegrationConnectCompletion, "state" | "packageId">;
 
@@ -53,13 +54,14 @@ function jsonForScript(value: unknown): string {
 }
 
 function page(
+  language: PopupLanguage,
   payload: Parameters<typeof buildIntegrationConnectCompletion>[0],
   body: string,
   closeDelayMs: number,
 ): string {
   const data = jsonForScript(buildIntegrationConnectCompletion(payload));
   const targetOrigin = JSON.stringify(integrationConnectOrigin(getPublicAppOrigin()));
-  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Appstrate</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center;background:#0b0b0c;color:#e5e5e5}main{text-align:center;padding:2rem;max-width:28rem}.ok{color:#4ade80}.err{color:#f87171}p{line-height:1.5}</style></head><body><main>${body}</main><script>
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Appstrate</title><style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center;background:#0b0b0c;color:#e5e5e5}main{text-align:center;padding:2rem;max-width:28rem}.ok{color:#4ade80}.err{color:#f87171}p{line-height:1.5}</style></head><body><main>${body}</main><script>
 (function(){
   var detail = ${data};
   try { if (window.opener) window.opener.postMessage(detail, ${targetOrigin}); } catch (e) {}
@@ -71,22 +73,24 @@ function page(
 
 /** Success: signal the opener/channel, then close (popup) or confirm (tab); `scopesDenied` is shown long enough to be read. */
 export function popupHtmlClose(
+  language: PopupLanguage,
   detail: OAuthCallbackDetail = {},
   scopesDenied: readonly string[] = [],
 ): string {
   const partial = scopesDenied.length > 0;
   return page(
+    language,
     {
       ok: true,
       state: detail.state,
       packageId: detail.packageId,
       ...(partial ? { scopesDenied: [...scopesDenied] } : {}),
     },
-    `<p class="ok">&#10003; Intégration connectée.</p>${
+    `<p class="ok">&#10003; ${escapeHtml(popupText(language, "connectPopup.connected"))}</p>${
       partial
-        ? `<p>Autorisations demandées mais non accordées : ${escapeHtml(scopesDenied.join(", "))}.</p>`
+        ? `<p>${escapeHtml(popupText(language, "connectPopup.scopesDenied", { scopes: scopesDenied.join(", ") }))}</p>`
         : ""
-    }<p>Vous pouvez fermer cet onglet et revenir à la conversation.</p>`,
+    }<p>${escapeHtml(popupText(language, "connectPopup.closeBack"))}</p>`,
     partial ? 5000 : 300,
   );
 }
@@ -96,13 +100,15 @@ export function popupHtmlClose(
  * it can stop showing a pending state, then schedule a close after `ttlMs`.
  */
 export function popupHtmlError(
+  language: PopupLanguage,
   msg: string,
   detail: OAuthCallbackDetail = {},
   ttlMs = 5000,
 ): string {
   return page(
+    language,
     { ok: false, state: detail.state, packageId: detail.packageId, error: msg },
-    `<p class="err">${escapeHtml(msg)}</p><p>Vous pouvez fermer cet onglet et réessayer depuis la conversation.</p>`,
+    `<p class="err">${escapeHtml(msg)}</p><p>${escapeHtml(popupText(language, "connectPopup.closeRetry"))}</p>`,
     ttlMs,
   );
 }

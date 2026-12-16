@@ -175,6 +175,7 @@ async function consentAndCallback(authUrl: string): Promise<string> {
   expect(state).toBeTruthy();
   const res = await app.request(
     `/api/integrations/callback?code=${encodeURIComponent(code!)}&state=${encodeURIComponent(state!)}`,
+    { headers: { "Accept-Language": "en" } },
   );
   expect(res.status).toBe(200);
   return res.text();
@@ -926,7 +927,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
     // Replay: the state is consume-once, so the platform must not even reach
     // the provider a second time.
     const before = provider.tokenRequests.length;
-    const replay = await app.request(callback);
+    const replay = await app.request(callback, { headers: { "Accept-Language": "en" } });
     expect(replay.status).toBe(200);
     expect(await replay.text()).toMatch(/Could not complete the connection|try again/i);
     expect(provider.tokenRequests.length).toBe(before);
