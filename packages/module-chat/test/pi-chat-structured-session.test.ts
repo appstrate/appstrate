@@ -5,6 +5,7 @@ import type { UIMessage } from "ai";
 import { loadPiCodingAgentSdk, type Api } from "@appstrate/runner-pi";
 import {
   buildStructuredPiTurn,
+  piChatSessionId,
   reconstructPiSession,
   type BuildStructuredPiTurnOptions,
   type PiHistoryModel,
@@ -113,6 +114,23 @@ describe("structured Pi session reconstruction", () => {
     expect(afterRestart.buildSessionContext().messages).toEqual(
       beforeRestart.buildSessionContext().messages,
     );
+  });
+
+  it("keeps one Pi session id per conversation across rebuilds", async () => {
+    const { SessionManager } = await loadPiCodingAgentSdk();
+    const turn = buildStructuredPiTurn(toolThread, MODEL, OPTIONS);
+    const idOf = (orgId: string, chatId: string) =>
+      reconstructPiSession(
+        SessionManager,
+        turn,
+        piChatSessionId(orgId, chatId),
+      ).session.getSessionId();
+
+    expect(idOf("org_1", "chat_a")).toBe(idOf("org_1", "chat_a"));
+    expect(idOf("org_1", "chat_a")).not.toBe(idOf("org_1", "chat_b"));
+    expect(idOf("org_1", "chat_a")).not.toBe(idOf("org_2", "chat_a"));
+    const random = () => reconstructPiSession(SessionManager, turn).session.getSessionId();
+    expect(random()).not.toBe(random());
   });
 
   it("rebuilds only the selected sibling branch", () => {

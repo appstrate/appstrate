@@ -15,6 +15,7 @@
  * reimplementing them here would only let the two drift.
  */
 
+import { createHash } from "node:crypto";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 import { FILE_URI_PREFIX } from "@appstrate/core/file-uri";
@@ -111,10 +112,11 @@ interface SessionManagerLike {
   appendCompaction(summary: string, firstKeptEntryId: string | null, tokensBefore: number): string;
   getEntry(id: string): { timestamp: string } | undefined;
   getSessionFile(): string | undefined;
+  getSessionId(): string;
 }
 
 interface SessionManagerFactory<T extends SessionManagerLike> {
-  inMemory(cwd?: string): T;
+  inMemory(cwd?: string, options?: { id?: string }): T;
 }
 
 type AssistantMessage = Extract<Message, { role: "assistant" }>;
@@ -497,6 +499,16 @@ export function buildStructuredPiTurn(
 }
 
 /**
+ * The Pi session id of one chat conversation. Pi forwards it to the provider as its prompt-cache
+ * and affinity key, so it must repeat across the turns of a conversation (the session is rebuilt
+ * each turn) and differ between conversations. Hashed because the provider sees it and the chat id
+ * is client-chosen; scoped by org so equal client ids in two orgs never share a cache key.
+ */
+export function piChatSessionId(orgId: string, chatSessionId: string): string {
+  return createHash("sha256").update(`${orgId}:${chatSessionId}`).digest("hex").slice(0, 32);
+}
+
+/**
  * Reconstruct a disposable Pi session without creating a second durable history, and map each
  * entry it appended to the branch message it came from.
  *
@@ -507,8 +519,9 @@ export function buildStructuredPiTurn(
 export function reconstructPiSession<T extends SessionManagerLike>(
   SessionManager: SessionManagerFactory<T>,
   turn: Pick<StructuredPiTurn, "history" | "origins" | "summary">,
+  sessionId?: string,
 ): { session: T; origins: Map<string, MessageOrigin> } {
-  const session = SessionManager.inMemory(PI_CHAT_CWD);
+  const session = SessionManager.inMemory(PI_CHAT_CWD, sessionId ? { id: sessionId } : undefined);
   const origins = new Map<string, MessageOrigin>();
   const append = (message: Message, index: number) => {
     origins.set(session.appendMessage(message), turn.origins[index]!);
