@@ -22,7 +22,11 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { seedAgent, seedRun } from "../../helpers/seed.ts";
+import { eq } from "drizzle-orm";
+import { db } from "@appstrate/db/client";
+import { runs } from "@appstrate/db/schema";
+import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
+import { runColumnsFor } from "../../../src/services/state/runs.ts";
 
 const app = getTestApp();
 
@@ -218,8 +222,23 @@ describe("Enriched run projection", () => {
     });
 
     it("counts input files from a stored input that the projection itself omits", async () => {
+      await db
+        .update(runs)
+        .set({ input: { doc: "appfile://file_aaaaaaaa", docs: ["appfile://file_bbbbbbbb"] } })
+        .where(eq(runs.id, runId));
       const [row] = await listRows("/api/runs?fields=file_counts");
-      expect(row).toEqual({ id: runId, file_counts: { input: 0, output: 0 } });
+      expect(row).toEqual({ id: runId, file_counts: { input: 2, output: 0 } });
+    });
+
+    it("reads result and input from the database only when a selected field needs them", () => {
+      const columnsRead = (fields: string[]) =>
+        db
+          .select(runColumnsFor(new Set(fields)))
+          .from(runs)
+          .toSQL().sql;
+      expect(columnsRead(["status"])).not.toMatch(/"(result|input)"/);
+      expect(columnsRead(["file_counts"])).toContain('"input"');
+      expect(columnsRead(["result"])).toContain('"result"');
     });
 
     it("rejects an unknown field with the 400 listIntegrations answers", async () => {
@@ -229,15 +248,31 @@ describe("Enriched run projection", () => {
       expect(body.code).toBe("invalid_request");
       expect(body.param).toBe("fields");
       expect(body.detail).toContain("bogus");
+      const scoped = await app.request(
+        `/api/agents/@${ctx.org.slug}/proj-agent/runs?fields=bogus`,
+        {
+          headers: authHeaders(ctx),
+        },
+      );
+      expect(scoped.status).toBe(400);
     });
 
-    it("projects the org-wide and per-agent lists the same way", async () => {
+    it("projects the org-wide, per-agent and per-schedule lists the same way", async () => {
       const [orgRow] = await listRows(`/api/orgs/${ctx.orgId}/runs?fields=status`);
       expect(orgRow).toEqual({ id: runId, status: "success" });
       const [agentRow] = await listRows(
         `/api/agents/@${ctx.org.slug}/proj-agent/runs?fields=status`,
       );
       expect(agentRow).toEqual({ id: runId, status: "success" });
+      const schedule = await seedSchedule({
+        packageId: `@${ctx.org.slug}/proj-agent`,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      await db.update(runs).set({ scheduleId: schedule.id }).where(eq(runs.id, runId));
+      const [scheduleRow] = await listRows(`/api/schedules/${schedule.id}/runs?fields=status`);
+      expect(scheduleRow).toEqual({ id: runId, status: "success" });
     });
 
     it("leaves the full row untouched without fields", async () => {

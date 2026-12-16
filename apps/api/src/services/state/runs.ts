@@ -228,7 +228,7 @@ type RunProjection = Pick<typeof runs.$inferSelect, keyof typeof enrichedRunColu
  * ships them; `input` stays when `file_counts` is asked, which counts the
  * `appfile://` ids inside it.
  */
-function runColumnsFor(fields: ReadonlySet<string> | null): typeof enrichedRunColumns {
+export function runColumnsFor(fields: ReadonlySet<string> | null): typeof enrichedRunColumns {
   if (!fields) return enrichedRunColumns;
   const keepInput = fields.has("input") || fields.has("file_counts");
   return {
@@ -1835,7 +1835,7 @@ export async function deletePackageRuns(scope: SpaceScope, packageId: string): P
 }
 
 /** A row is whole, or reduced to the `?fields=` the caller selected (`id` always kept). */
-type RunListPage = ListEnvelope<EnrichedRun | Partial<EnrichedRun>> & { total: number };
+type RunListPage = ListEnvelope<Partial<EnrichedRun>> & { total: number };
 
 /**
  * The enriched page + total behind all run lists in this module. Module-private: a caller outside
