@@ -378,7 +378,15 @@ only the open tab's panel.
    A space is named with `SpaceName`/`SpaceNameOf`, several with `SpaceTileStack`; the integrations an agent connects to, on its card, its row or a run's line in the chat, with
    `IntegrationLogoStack` (`@appstrate/ui/components/integration-logo-stack`). Both are `TileStack`
    (`@appstrate/ui/components/tile-stack`), the one overlapping
-   stack: a new kind of stacked tile renders through it, never a stack of its own. A package's
+   stack: a new kind of stacked tile renders through it, never a stack of its own (the chat's
+   glyphs included). Several things named on one line (a package's spaces, an agent's
+   integrations, a member's or an invitation's spaces, the people a connection reaches) read the
+   same way, through `NamedTileStack` (`@appstrate/ui/components/named-tile-stack`): the tiles, the
+   first one's name, the others counted « +N » with their names in a tooltip. A line with no room
+   for a name draws the tiles alone, three at most then « +N », every name in the tooltip
+   (`LabelledTileStack`, `tilesOnly` on `SpaceTilesOf` and `IntegrationLogoStack`). Inside a link,
+   a button or a menu row the names ride in `title` instead (`interactive={false}`): no focusable
+   trigger nests there. A package's
    settings never ask for a space: the switcher decides the level (`useSettingLevel`,
    `hooks/use-org-package-settings.ts`). In « Tous les espaces » a settings section edits the
    ORGANIZATION's value, which every space inherits (read as text without the org permission);
@@ -934,7 +942,10 @@ surface that picks a model uses this component.
   pane is `SectionCard` (`components/section-card.tsx`, a real `<h3>`); a figure with a label is `OperationalStat` (a `dl` row) with
   `OverviewCardAction` as its quiet footer action; a label and value fact grid is
   not a collection. Entity cards in lists: `PackageCard` (every package
-  type, the dashboard's agents included), a run as
+  type, the dashboard's agents included), one height whatever it carries: a
+  one-line name, two lines of description held however short, and a footer of
+  stacked tiles alone and its action — no version, no keywords, a run in progress
+  and unread runs marked on its tile; a run as
   a dense list row is `RunRow` (the dashboard); the chat's context panel draws its
   runs with `RunLine` (section 13).
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one

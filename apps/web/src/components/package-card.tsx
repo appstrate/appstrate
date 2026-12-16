@@ -3,18 +3,14 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ShieldCheck } from "lucide-react";
-import { Badge as UIBadge } from "@appstrate/ui/components/badge";
 import { Card } from "@appstrate/ui/components/card";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { SkeletonBadge, SkeletonLine } from "./skeleton-line";
-import { RunStatusBadge, MetaBadge } from "./status-badge";
+import { SkeletonLine } from "./skeleton-line";
 import { CountBadge } from "./count-badge";
 import { PackageIcon } from "./package-icon";
 import { RunAgentButton } from "./run-agent-button";
 import type { CardItem } from "../lib/package-card-item";
-import { useSharedFromText } from "../hooks/use-shared-from-text";
-import { PackageSharedFrom } from "./package-shared-from";
 import { useSpaceLink } from "../hooks/use-current-space";
 import { PackageSpaces } from "./package-spaces";
 import {
@@ -24,16 +20,16 @@ import {
 import { usePackagePagePath } from "../hooks/use-sheet-opens";
 
 /**
- * A package as a card, the same on every surface (the dashboard, the index
- * pages, the catalogue): its tile, name and description, its badges top right,
- * its keywords and an optional footer row. The card is ONE link, its title's,
- * stretched over the surface (`after:absolute after:inset-0`); what acts on
- * its own (run, the footer) is raised above it. A deed wider than an icon goes
- * in the footer row, never beside the title: there it would take the width the
- * name and the description need.
+ * A package as a card, the same on every surface (the dashboard, the index pages, the
+ * catalogue), and the same height on every one of them, whatever it carries: three rows of a
+ * fixed height, none of them optional. The tile, left of the name (one line) and the description
+ * (two lines, both reserved however short it is); then the footer: what the package works with
+ * as stacked tiles alone, the names in their tooltips (an agent's integrations, a list spanning
+ * spaces its spaces), or a line of text (`meta`), and at its end what acts (run, `actions`). What
+ * a package is beyond that (its version, keywords, origin) is its page's, not the card's. A run in
+ * progress and unread runs mark the tile, never a row. The card is ONE link, its title's,
+ * stretched over the surface (`after:absolute after:inset-0`); the footer is raised above it.
  */
-const KEYWORD_PILL = "bg-background text-muted-foreground shrink-0 px-2 text-[0.7rem] font-normal";
-
 export function PackageCard({
   id,
   spaceIds,
@@ -42,13 +38,10 @@ export function PackageCard({
   description,
   type,
   source,
-  version,
   runningRuns,
-  keywords,
   usedByAgents,
   unreadCount,
   actions,
-  autoInstalled,
   icon,
   identity,
   logo,
@@ -61,12 +54,11 @@ export function PackageCard({
   onOpen,
   headingLevel = 2,
 }: CardItem & {
-  /** Name the item's spaces on the card: a list spanning spaces (like `FileTile`'s). */
+  /** Stack the item's spaces in the footer: a list spanning spaces (like `FileTile`'s). */
   showSpace?: boolean;
   /**
-   * Whether an agent card offers to run it. False in the catalogue: a package
-   * this space has not activated cannot be run from here, and the button would
-   * make those cards a row taller than the rest.
+   * Whether an agent card offers to run it. False in the catalogue: a package this space has not
+   * activated cannot be run from here.
    */
   showRun?: boolean;
   /** Where the card leads instead of its Studio page (the catalogue: the package's sheet). */
@@ -77,7 +69,6 @@ export function PackageCard({
   headingLevel?: 2 | 3;
 }) {
   const { t } = useTranslation(["agents", "settings", "common"]);
-  const sharedFrom = useSharedFromText(homeSpaceId, source === "system");
   const linkInSpace = useSpaceLink();
   const packagePage = usePackagePagePath();
   const page = packagePage(type, id);
@@ -88,194 +79,160 @@ export function PackageCard({
   const titleClass =
     "truncate outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring";
   const Heading = headingLevel === 3 ? "h3" : "h2";
+  const running = type === "agent" && (runningRuns ?? 0) > 0;
+  const stacksIntegrations = type === "agent" && !!integrations?.length;
+  // A skill's or a tool's own line when its page gives none: what it is used by.
+  const line =
+    meta ??
+    (type !== "agent" && (usedByAgents ?? 0) > 0 ? (
+      <span className="truncate">{t("list.usedByAgents", { count: usedByAgents })}</span>
+    ) : null);
+  const acts =
+    actions ??
+    (type === "agent" && showRun && (
+      // Listed here IS runnable here: the index and the launch routes read the same rule (placed in
+      // this space and switched on), so the card never has to explain an activation it could not carry.
+      <RunAgentButton
+        packageId={id}
+        spaceIds={spaceIds}
+        displayName={displayName}
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground hover:text-primary"
+      />
+    ));
 
   return (
     // `--tile-ring`: the card's ground at rest and hovered, which its stacked tiles (spaces,
-    // integration logos) ring themselves in.
+    // integration logos) and the marks on its tile ring themselves in.
     // A card that leads nowhere does not react to the pointer.
     <Card
       className={cn(
-        "relative flex h-full w-full flex-col p-4 transition-colors [--tile-ring:var(--color-card)]",
+        "relative flex h-full w-full flex-col gap-3 p-4 transition-colors [--tile-ring:var(--color-card)]",
         opens &&
           "hover:border-foreground/20 hover:bg-muted/50 hover:[--tile-ring:color-mix(in_oklab,var(--color-muted)_50%,var(--color-card))]",
       )}
     >
-      {/* The icon tile sits LEFT of the title and its description, the way a
-          store's card reads: what it is, then what it does. */}
       <div className="flex min-w-0 gap-3">
-        {icon ?? (
-          <PackageIcon
-            type={type}
-            id={id}
-            name={displayName}
-            icon={type === "agent" ? identity?.icon : logo}
-            color={identity?.color}
-          />
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <Heading className="text-foreground truncate text-sm font-medium">
-                {onOpen && !href ? (
-                  <button type="button" className={titleClass} onClick={onOpen}>
-                    {displayName}
-                  </button>
-                ) : to ? (
-                  <Link to={to} className={titleClass}>
-                    {displayName}
-                  </Link>
-                ) : (
-                  // A page that does not open for the reader: the title alone, no link.
-                  <span className="truncate">{displayName}</span>
-                )}
-              </Heading>
-            </div>
-            <div className="relative z-10 flex shrink-0 items-center gap-1.5">
-              {source === "system" && (
-                <span title={t("list.badgeBuiltIn")}>
-                  <ShieldCheck
-                    className="text-muted-foreground size-4"
-                    role="img"
-                    aria-label={t("list.badgeBuiltIn")}
-                  />
-                </span>
-              )}
-              {autoInstalled && <MetaBadge label={t("list.badgeAutoInstalled")} />}
-              <CountBadge
-                count={unreadCount ?? 0}
-                label={t("dashboard.unreadRuns", { ns: "agents", count: unreadCount ?? 0 })}
-              />
-              {type === "agent" && !!runningRuns && runningRuns > 0 && (
-                <RunStatusBadge status="running" />
-              )}
-              {/* Listed here IS runnable here: the index and the launch routes
-                  read the same rule (placed in this space and switched on), so
-                  the card never has to explain an activation the row could not
-                  carry. A package placed here but switched off is not on this
-                  list at all — it is in the space library, with its switch. */}
-              {type === "agent" && showRun && (
-                <RunAgentButton
-                  packageId={id}
-                  spaceIds={spaceIds}
-                  displayName={displayName}
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground hover:text-primary desktop-pointer:size-7"
-                />
-              )}
-            </div>
-          </div>
-          {/* Up to two lines, no reserved second one: the grid stretches every
-          card of a row to the tallest and the footer sits at the bottom
-          (`mt-auto`), so rows stay aligned without an empty line under a
-          short description. */}
-          <p className="text-muted-foreground mt-0.5 line-clamp-2 text-xs">{description || ""}</p>
-          {/* Under the description and still right of the icon: the text column
-              never runs under the tile. */}
-          {(version || integrations?.length || showSpace || sharedFrom || meta) && (
-            <div className="text-muted-foreground/80 mt-2 flex min-w-0 items-center gap-2 text-xs">
-              {version && (
-                <UIBadge variant="secondary" className="shrink-0 font-mono text-[10px]">
-                  v{version}
-                </UIBadge>
-              )}
-              {integrations && (
-                <IntegrationLogoStack integrations={integrations} inactive={inactiveIntegrations} />
-              )}
-              {showSpace && <PackageSpaces item={{ homeSpaceId, spaceIds, source }} />}
-              <PackageSharedFrom homeSpaceId={homeSpaceId} system={source === "system"} inline />
-              {(showSpace || sharedFrom) && meta && <span aria-hidden>·</span>}
-              {meta}
-            </div>
+        <span className="relative h-fit shrink-0">
+          {icon ?? (
+            <PackageIcon
+              type={type}
+              id={id}
+              name={displayName}
+              icon={type === "agent" ? identity?.icon : logo}
+              color={identity?.color}
+            />
           )}
+          <CountBadge
+            count={unreadCount ?? 0}
+            label={t("dashboard.unreadRuns", { ns: "agents", count: unreadCount ?? 0 })}
+            className="absolute -top-1.5 -right-1.5 ring-2 ring-(--tile-ring)"
+          />
+          {running && (
+            <span
+              role="img"
+              aria-label={t("status.running", { ns: "common" })}
+              title={t("status.running", { ns: "common" })}
+              className="bg-primary absolute -right-1 -bottom-1 size-2.5 animate-pulse rounded-full ring-2 ring-(--tile-ring)"
+            />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex h-5 min-w-0 items-center gap-1.5">
+            <Heading className="text-foreground truncate text-sm font-medium">
+              {onOpen && !href ? (
+                <button type="button" className={titleClass} onClick={onOpen}>
+                  {displayName}
+                </button>
+              ) : to ? (
+                <Link to={to} className={titleClass}>
+                  {displayName}
+                </Link>
+              ) : (
+                // A page that does not open for the reader: the title alone, no link.
+                <span className="truncate">{displayName}</span>
+              )}
+            </Heading>
+            {source === "system" && (
+              <ShieldCheck
+                className="text-muted-foreground relative z-10 size-3.5 shrink-0"
+                role="img"
+                aria-label={t("list.badgeBuiltIn")}
+              />
+            )}
+          </div>
+          {/* Two lines held even when it is shorter: the card's height never follows its text. */}
+          <p className="text-muted-foreground mt-0.5 line-clamp-2 h-8 text-xs leading-4">
+            {description || ""}
+          </p>
         </div>
       </div>
-      {keywords?.length || (type !== "agent" && (usedByAgents ?? 0) > 0) ? (
-        <div className="no-scrollbar scroll-fade-x relative z-10 mt-2 flex w-full gap-1 overflow-x-auto">
-          {keywords?.map((kw) => (
-            <UIBadge key={kw} variant="outline" className={KEYWORD_PILL}>
-              {kw}
-            </UIBadge>
-          ))}
-          {type !== "agent" && usedByAgents !== undefined && usedByAgents > 0 && (
-            <UIBadge variant="outline" className={KEYWORD_PILL}>
-              {t("list.usedByAgents", { count: usedByAgents, ns: "agents" })}
-            </UIBadge>
-          )}
-        </div>
-      ) : null}
-      {actions && <div className="min-h-3" aria-hidden />}
-      {actions && (
-        <div
-          // `min-h-8` so a footer carrying a button and one carrying a line of
-          // text are the same height, which is what kept the rows ragged.
-          className="border-border relative z-10 mt-auto flex min-h-8 items-center justify-between gap-2 border-t pt-3"
-        >
-          {actions}
-        </div>
-      )}
+      <div
+        data-testid="package-card-footer"
+        className="text-muted-foreground relative z-10 mt-auto flex h-7 min-w-0 items-center gap-2 text-xs"
+      >
+        {stacksIntegrations && (
+          <IntegrationLogoStack
+            integrations={integrations}
+            inactive={inactiveIntegrations}
+            tilesOnly
+          />
+        )}
+        {stacksIntegrations && showSpace && (
+          <span aria-hidden className="bg-border h-3 w-px shrink-0" />
+        )}
+        {showSpace && <PackageSpaces item={{ homeSpaceId, spaceIds, source }} tilesOnly />}
+        {line && <span className="flex min-w-0 flex-1 items-center gap-1">{line}</span>}
+        {acts && <div className="ml-auto flex shrink-0 items-center">{acts}</div>}
+      </div>
     </Card>
   );
 }
 
 /**
- * `PackageCard` while its collection loads, at its fullest: two lines of
- * description, a version, keywords — and, when `runnable`, the run button that
- * makes the title row `size-7` tall; with `action`, the footer row and its button.
+ * `PackageCard` while its collection loads, in the card's own fixed rows: the tile, the name and
+ * two lines of description, then the footer with what the list's cards carry there.
  */
 export function PackageCardSkeleton({
   runnable = false,
-  meta = "version",
-  spaceName = false,
-  keywords = true,
   integrations = false,
+  spaceName = false,
+  meta = false,
   action = false,
 }: {
+  /** The run button at the footer's end. */
   runnable?: boolean;
-  /** The footer row's button, at the card's end (the catalogue's « Gérer l'accès… »). */
-  action?: boolean;
-  /** The stack of an agent's integration logos beside the version. */
+  /** The stack of an agent's integrations. */
   integrations?: boolean;
-  /** The card names its space beside the version (a list spanning spaces). */
+  /** The stack of the item's spaces (a list spanning spaces). */
   spaceName?: boolean;
-  /** What the line under the description carries: a version badge, a line of text (the catalogue's origin), or both. */
-  meta?: "version" | "line" | "both";
-  /** The keyword pills under the card's body. */
-  keywords?: boolean;
+  /** A line of text in the footer (an integration's origin, the catalogue's). */
+  meta?: boolean;
+  /** A button at the footer's end (the catalogue's « Gérer l'accès… »). */
+  action?: boolean;
 }) {
   return (
-    <Card className="flex h-full w-full flex-col p-4">
+    <Card className="flex h-full w-full flex-col gap-3 p-4">
       <div className="flex min-w-0 gap-3">
         <Skeleton className="size-10 shrink-0 rounded-[10px]" />
         <div className="min-w-0 flex-1">
-          <div className={cn("flex items-center", runnable && "min-h-7")}>
+          <div className="flex h-5 items-center">
             <SkeletonLine className="w-28 text-sm font-medium" />
           </div>
-          <SkeletonLine className="mt-0.5 w-full text-xs" />
-          <SkeletonLine className="w-2/3 text-xs" />
-          <div className="mt-2 flex min-w-0 items-center gap-2 text-xs">
-            {meta !== "line" && <SkeletonBadge className="w-14 font-mono text-[10px]" />}
-            {integrations && <IntegrationLogoStackSkeleton />}
-            {meta !== "version" && <SkeletonLine className="w-36" />}
-            {spaceName && <SkeletonLine className="w-20" />}
+          <div className="mt-0.5 h-8">
+            <SkeletonLine className="w-full text-xs leading-4" />
+            <SkeletonLine className="w-2/3 text-xs leading-4" />
           </div>
         </div>
       </div>
-      {keywords && (
-        <div className="mt-2 flex gap-1">
-          {["w-12", "w-16", "w-24"].map((width) => (
-            <SkeletonBadge key={width} className={cn(KEYWORD_PILL, width)} />
-          ))}
-        </div>
-      )}
-      {action && (
-        <>
-          <div className="min-h-3" aria-hidden />
-          <div className="border-border mt-auto flex min-h-8 items-center justify-end border-t pt-3">
-            <Skeleton className="h-7 w-28 rounded-md" />
-          </div>
-        </>
-      )}
+      <div className="mt-auto flex h-7 items-center gap-2 text-xs">
+        {integrations && <IntegrationLogoStackSkeleton />}
+        {spaceName && <SkeletonLine className="w-10" />}
+        {meta && <SkeletonLine className="w-36" />}
+        {runnable && <Skeleton className="ml-auto size-7 rounded-md" />}
+        {action && <Skeleton className="ml-auto h-7 w-28 rounded-md" />}
+      </div>
     </Card>
   );
 }

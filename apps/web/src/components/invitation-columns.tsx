@@ -18,7 +18,8 @@ import type { components } from "../api/schema";
 import type { DataColumn } from "./data-table";
 import { rowActionsColumn } from "./row-actions-column";
 import { TableRowActions } from "./table-row-actions";
-import { CellDate, CellList, CellText } from "./table-cells";
+import { CellDate, CellText } from "./table-cells";
+import { InvitationSpaces, type SpaceAssignment } from "./invitation-spaces";
 import { roleI18nKey } from "../hooks/use-permissions";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -35,8 +36,8 @@ export function useInvitationColumns({
   onCancel,
   onReinvite,
 }: {
-  /** "Space · Role" for each space the invitation assigns. */
-  assignments: (invitation: Invitation) => string[];
+  /** Each space the invitation assigns, named, with the role it gives there. */
+  assignments: (invitation: Invitation) => SpaceAssignment[];
   /** The spaces or roles that name the assignments are still being read. */
   assignmentsLoading?: boolean;
   canEdit: boolean;
@@ -83,7 +84,7 @@ export function useInvitationColumns({
         assignmentsLoading ? (
           <Skeleton className="h-4 w-40" />
         ) : (
-          <CellList items={assignments(invitation)} />
+          <InvitationSpaces assignments={assignments(invitation)} />
         ),
     },
     {

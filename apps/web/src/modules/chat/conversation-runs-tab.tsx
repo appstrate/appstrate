@@ -141,12 +141,12 @@ function RunDisclosure({
             <>
               {agent ? (
                 <span className="pointer-events-auto flex">
-                  <IntegrationLogoStack integrations={agent.integrations} />
+                  <IntegrationLogoStack integrations={agent.integrations} tilesOnly />
                 </span>
               ) : null}
               {spanning ? (
                 <span className="text-muted-foreground flex text-xs">
-                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly />
+                  <SpaceTilesOf spaceIds={[run.spaceId]} tilesOnly interactive={false} />
                 </span>
               ) : null}
               <RunDuration

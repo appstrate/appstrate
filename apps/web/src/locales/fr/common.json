@@ -424,6 +424,7 @@
   "status.pending": "en attente",
   "status.timeout": "timeout",
   "status.cancelled": "annulé",
+  "packageSpaces.activeIn": "Actif dans {{names}}",
   "packageSpaces.alsoActiveIn": "Actif aussi dans {{names}}",
   "packageSpaces.availableIn": "Disponible dans {{names}}",
   "packageSpaces.hiddenHome": "Espace non visible",

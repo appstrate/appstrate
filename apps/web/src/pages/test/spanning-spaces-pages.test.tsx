@@ -396,7 +396,7 @@ describe("the integration index across spaces", () => {
     expect(html).toContain('href="/o/acme/s/all/integrations/@acme/crm"');
     // The org-scoped connection reaches both spaces and counts once.
     expect(html).toMatch(
-      /title="Studio">Studio<\/span>.*aria-label="Actif aussi dans spc_b".*?<span aria-hidden="true">·<\/span>.*?2 connexions/,
+      /aria-label="Actif dans Studio, spc_b".*?<span aria-hidden="true">·<\/span>.*?2 connexions/,
     );
     expect(html).toContain("data-page-actions-trigger");
   });

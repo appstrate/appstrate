@@ -15,7 +15,6 @@ import { reachSummaryText } from "../../lib/reach-summary";
 import { useNarrowingGate } from "../../hooks/use-narrowing-gate";
 import { useConnectionAudience } from "../../hooks/use-integrations";
 import {
-  audienceCountText,
   audienceLeaving,
   audienceLeavingText,
   reachedAudience,
@@ -24,7 +23,7 @@ import {
   spaceSummary,
   type ConnectionAudience,
 } from "../../lib/connection-audience";
-import { AudienceLine, AudienceStack } from "./connection-audience";
+import { AudienceLine, AudienceName, AudienceStack } from "./connection-audience";
 import {
   accessAfterMode,
   accessAfterToggle,
@@ -183,16 +182,18 @@ export function ConnectionShareEditor({
           }}
           data-testid={`share-editor-${connectionId}`}
         >
-          {/* « Toute l'organisation » is said in words alone, the dialog draws its faces: a
-              fixed-width cell holds two faces and a count, not the faces and that sentence. */}
-          {stored && !stored.wholeOrg && (
-            <AudienceStack summary={stored} max={2} testId={`share-audience-${connectionId}`} />
+          {/* « Toute l'organisation » is said in words alone, the dialog draws its faces. */}
+          {stored ? (
+            <AudienceName
+              summary={stored}
+              whenEmpty={t("integration.connection.share.none")}
+              testId={`share-audience-${connectionId}`}
+            />
+          ) : (
+            <span className="truncate">
+              {reachSummaryText(t, access, t("integration.connection.share.none"))}
+            </span>
           )}
-          <span className="truncate">
-            {stored
-              ? audienceCountText(t, stored, t("integration.connection.share.none"))
-              : reachSummaryText(t, access, t("integration.connection.share.none"))}
-          </span>
         </Button>
         <Modal
           open={open}
