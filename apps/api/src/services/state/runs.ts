@@ -21,6 +21,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { runListConditions, type GlobalRunListFilters } from "../../lib/run-list-filters.ts";
+import { projectFields } from "../../lib/list-query.ts";
 import { db, type Db } from "@appstrate/db/client";
 import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -221,9 +222,25 @@ const enrichedRunColumns = {
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
 type RunProjection = Pick<typeof runs.$inferSelect, keyof typeof enrichedRunColumns>;
 
-function enrichedRunSelect(actor: Actor | null) {
+/**
+ * `result` and `input` are the unbounded jsonb columns of a row. A `?fields=`
+ * list that does not select them reads `null` in their place, so Postgres never
+ * ships them; `input` stays when `file_counts` is asked, which counts the
+ * `appfile://` ids inside it.
+ */
+function runColumnsFor(fields: ReadonlySet<string> | null): typeof enrichedRunColumns {
+  if (!fields) return enrichedRunColumns;
+  const keepInput = fields.has("input") || fields.has("file_counts");
   return {
-    run: enrichedRunColumns,
+    ...enrichedRunColumns,
+    ...(fields.has("result") ? {} : { result: sql<RunProjection["result"]>`null` }),
+    ...(keepInput ? {} : { input: sql<RunProjection["input"]>`null` }),
+  } as typeof enrichedRunColumns;
+}
+
+function enrichedRunSelect(actor: Actor | null, fields: ReadonlySet<string> | null = null) {
+  return {
+    run: runColumnsFor(fields),
     userName: profiles.displayName,
     endUserName: sql<string | null>`coalesce(${endUsers.name}, ${endUsers.externalId})`,
     apiKeyName: apiKeys.name,
@@ -1817,7 +1834,8 @@ export async function deletePackageRuns(scope: SpaceScope, packageId: string): P
   });
 }
 
-type RunListPage = ListEnvelope<EnrichedRun> & { total: number };
+/** A row is whole, or reduced to the `?fields=` the caller selected (`id` always kept). */
+type RunListPage = ListEnvelope<EnrichedRun | Partial<EnrichedRun>> & { total: number };
 
 /**
  * The enriched page + total behind all run lists in this module. Module-private: a caller outside
@@ -1832,6 +1850,7 @@ async function listRunsWithFilter(
   actor: Actor | null,
   /** Decided per row, by the row's space: a list may span spaces. */
   canReadAgentInput: (spaceId: string) => boolean,
+  fields: ReadonlySet<string> | null,
 ): Promise<RunListPage> {
   const { limit, startingAfter } = page;
   const boundary = await olderThanTimestampCursor(
@@ -1851,7 +1870,7 @@ async function listRunsWithFilter(
       .leftJoin(packages, eq(packages.id, runs.packageId))
       .where(filter),
     db
-      .select(enrichedRunSelect(actor))
+      .select(enrichedRunSelect(actor, fields))
       .from(runs)
       .leftJoin(profiles, eq(runs.userId, profiles.id))
       .leftJoin(endUsers, eq(runs.endUserId, endUsers.id))
@@ -1866,7 +1885,7 @@ async function listRunsWithFilter(
 
   const hasMore = rows.length > limit;
   const data = (hasMore ? rows.slice(0, limit) : rows).map((row) =>
-    mapEnrichedRun(row, canReadAgentInput(row.run.spaceId)),
+    projectFields(mapEnrichedRun(row, canReadAgentInput(row.run.spaceId)), fields, ["id"]),
   );
   return { ...listResponse(data, { hasMore }), total: countRow?.count ?? 0 };
 }
@@ -1880,6 +1899,7 @@ interface ScopedRunListOptions {
   /** Caller's run-read predicate (`runVisibilityFilter`); absent = no narrowing. */
   visibility?: SQL;
   canReadAgentInput?: boolean;
+  fields?: ReadonlySet<string> | null;
 }
 
 function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
@@ -1894,6 +1914,7 @@ function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOp
     { limit: options.limit ?? 20, startingAfter: options.startingAfter },
     options.actor ?? null,
     () => options.canReadAgentInput ?? false,
+    options.fields ?? null,
   );
 }
 
@@ -1941,6 +1962,7 @@ export async function listGlobalRuns(
     ownOnly = false,
     spaceKind,
     spaceIds,
+    fields = null,
     actor = null,
   } = options;
 
@@ -2007,6 +2029,7 @@ export async function listGlobalRuns(
     { limit, startingAfter },
     actor,
     (spaceId) => agentInput.has(spaceId),
+    fields,
   );
 }
 

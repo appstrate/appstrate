@@ -194,4 +194,57 @@ describe("Enriched run projection", () => {
     expectDtoRoundTrip(row!);
     expectNoInternalColumns(row!);
   });
+
+  describe("?fields= projection", () => {
+    const listRows = async (path: string) => {
+      const res = await app.request(path, { headers: authHeaders(ctx) });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: Record<string, unknown>[] }).data;
+    };
+
+    it("returns only the selected keys plus id", async () => {
+      const [row] = await listRows("/api/runs?fields=status,duration");
+      expect(Object.keys(row!).sort()).toEqual(["duration", "id", "status"]);
+      expect(row).toEqual({ id: runId, status: "success", duration: 1234 });
+    });
+
+    it("serves result and input when they are selected", async () => {
+      const [row] = await listRows("/api/runs?fields=result,input");
+      expect(row).toEqual({
+        id: runId,
+        result: { output: { ok: true } },
+        input: { q: "hello" },
+      });
+    });
+
+    it("counts input files from a stored input that the projection itself omits", async () => {
+      const [row] = await listRows("/api/runs?fields=file_counts");
+      expect(row).toEqual({ id: runId, file_counts: { input: 0, output: 0 } });
+    });
+
+    it("rejects an unknown field with the 400 listIntegrations answers", async () => {
+      const res = await app.request("/api/runs?fields=status,bogus", { headers: authHeaders(ctx) });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code: string; param?: string; detail?: string };
+      expect(body.code).toBe("invalid_request");
+      expect(body.param).toBe("fields");
+      expect(body.detail).toContain("bogus");
+    });
+
+    it("projects the org-wide and per-agent lists the same way", async () => {
+      const [orgRow] = await listRows(`/api/orgs/${ctx.orgId}/runs?fields=status`);
+      expect(orgRow).toEqual({ id: runId, status: "success" });
+      const [agentRow] = await listRows(
+        `/api/agents/@${ctx.org.slug}/proj-agent/runs?fields=status`,
+      );
+      expect(agentRow).toEqual({ id: runId, status: "success" });
+    });
+
+    it("leaves the full row untouched without fields", async () => {
+      const [row] = await listRows("/api/runs");
+      expect(row!.result).toEqual({ output: { ok: true } });
+      expect(row!.input).toEqual({ q: "hello" });
+      expect(row!.status).toBe("success");
+    });
+  });
 });

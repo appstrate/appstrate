@@ -111,7 +111,7 @@ export function parseFieldSelection(c: Context, allowed: readonly string[]): Set
  */
 export function projectFields<T extends object>(
   item: T,
-  fields: Set<string> | null,
+  fields: ReadonlySet<string> | null,
   always: readonly string[] = [],
 ): Partial<T> {
   if (fields === null) return item;

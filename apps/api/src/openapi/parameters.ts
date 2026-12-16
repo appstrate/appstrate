@@ -58,6 +58,14 @@ export const parameters = {
       "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
+  RunFields: {
+    name: "fields",
+    in: "query" as const,
+    required: false,
+    description:
+      "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`.",
+    schema: { type: "string", example: "id,status,started_at,duration" },
+  },
   IfMatch: {
     name: "If-Match",
     in: "header" as const,

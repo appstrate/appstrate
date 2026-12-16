@@ -8899,6 +8899,187 @@ export interface components {
             /** @description How to read a truncated result. */
             message?: string;
         };
+        RunListRow: {
+            id: string;
+            /** @description Source agent ID. NULL when the source agent has been deleted — the run row survives via `runs.package_id ON DELETE SET NULL` (migration 0017). Read `agent_scope` / `agent_name` for display in that case; re-running is not possible. */
+            packageId?: string | null;
+            /** @description Dashboard user ID that triggered the run (null for end-user/schedule runs) */
+            userId?: string | null;
+            orgId?: string;
+            /** @enum {string} */
+            status?: "pending" | "running" | "success" | "failed" | "timeout" | "cancelled";
+            /** @description Resolved run input. Registered-agent input is null without agents:read because it can contain editor-imposed values, including historical locks. Inline input remains visible. Execution and rerun retain the complete input server-side. */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description What the run produced: the structured output, and nothing else. Human-facing deliverables are files (see the run's files), not fields here. `null` while the run is in flight or when no output was emitted. */
+            result?: {
+                /** @description Structured JSON emitted via the `output` tool the runner injects from the agent's `output.schema`. Validated against the agent's declared output schema when one exists — a schema mismatch flips the run to `failed` (with the validation errors in `error`) but the payload is still stored, never dropped. */
+                output?: unknown;
+            } | null;
+            /** @description Terminal summary of the run's end-of-run `outputs/` sweep. `status: "partial"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null on older runs / containers that never reported it. */
+            artifacts?: {
+                /** @enum {string} */
+                status: "complete" | "partial";
+                /** @description Count of deliverables the sweep published to durable storage. */
+                published: number;
+                /** @description Deliverables the sweep could not publish (lost). */
+                failed: {
+                    /** @description Workspace-relative path of the lost file under `outputs/`. */
+                    name: string;
+                    /** @description Stable failure category: `file_too_large`, `quota_exceeded`, `conflict`, or `upload_failed`. */
+                    code: string;
+                }[];
+            } | null;
+            checkpoint?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The failure as it happened, verbatim — a debugging surface. To say WHY a run failed, branch on `model_error` (and `status`), never on this text. */
+            error?: string | null;
+            /** @description What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and on a run finalized before the platform recorded it. A `cancelled` run is always a member's cancellation (`POST /api/runs/{id}/cancel`). */
+            model_error?: {
+                /** @enum {string} */
+                category: "credential_unavailable" | "rate_limited" | "upstream_unavailable" | "invalid_request" | "unknown";
+                /** @description Known provider reason carried by the terminal refusal. */
+                reason?: "runtime_version_too_old";
+                retryable: boolean;
+                status: number | null;
+                message: string | null;
+            } | null;
+            /** @description Snapshot of token consumption for the run, as every runner (PiRunner / remote CLI / GitHub Action) reports it, parsed on ingestion before it is stored. `null` until the run reports usage. */
+            token_usage?: components["schemas"]["TokenUsage"] | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** @description Duration in milliseconds */
+            duration?: number | null;
+            scheduleId?: string | null;
+            /** @description Version label at run time (e.g. '1.0.0'). For draft runs this is the latest published version the draft sits on top of — read `version_ref` to know which definition actually executed. */
+            version_label?: string | null;
+            /** @description Unambiguous reference to the agent definition the run executed: 'draft' when the mutable draft ran with unpublished changes (or the agent has no published version), or the concrete semver (e.g. '2.1.0') when the run executed that published definition (or a draft identical to it). */
+            version_ref?: string;
+            /** @description Proxy label used at run time */
+            proxy_label?: string | null;
+            /** @description Model label used at run time */
+            model_label?: string | null;
+            /**
+             * @description Who paid for the run's model: 'system' (platform-provided), 'org' (an organization credential) or 'user' (the launching member's own personal credential). Resolved at run creation — an org-default change between triggers applies to subsequent runs unless the run was pinned via the runAgent `modelId` override. `null` on a remote-origin run (its runner brings its own model) and on a run refused before launch.
+             * @enum {string|null}
+             */
+            model_source?: "system" | "org" | "user" | null;
+            /** @description Run cost in USD */
+            cost?: number | null;
+            /**
+             * @description How much of `cost` is backed by real per-token rates. `priced`: every token bucket that carried usage had a rate, so the figure is complete. `partial`: part of the consumption (cached input) had no rate and was priced at zero, so the figure is a FLOOR, not the full amount. `unpriced`: no rates were available for the model at all — a `cost` of 0 alongside this value means "not priced", NOT "free"; do not bill or display it as zero spend. `null` on runs finalized before this field existed and on runs that produced no usage rows; never read `null` as `priced`.
+             * @enum {string|null}
+             */
+            cost_pricing_status?: "priced" | "partial" | "unpriced" | null;
+            /** @description End-user ID (eu_ prefix) if executed on behalf of an end-user */
+            endUserId?: string | null;
+            /** @description API key ID that triggered the run (null for dashboard/schedule runs) */
+            apiKeyId?: string | null;
+            /** @description Space ID (spc_ prefix) that owns this run */
+            spaceId?: string;
+            /** @description Additional module-supplied metadata (e.g. usage-metering fields written by an optional module). Free-form; core does not define billing-specific keys. */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Effective generation controls resolved and frozen when the run was created. */
+            generation?: components["schemas"]["ModelGenerationSettings"] | null;
+            /** @description Raw per-invocation generation layer, before agent defaults are applied. */
+            generation_override?: components["schemas"]["ModelGenerationSettings"] | null;
+            /** @description Display name of the dashboard user who triggered the run (from profiles table) */
+            user_name?: string | null;
+            /** @description Display name of the end-user (name or externalId fallback) */
+            end_user_name?: string | null;
+            /** @description Name of the API key that triggered the run */
+            api_key_name?: string | null;
+            /** @description Name of the schedule that triggered the run */
+            schedule_name?: string | null;
+            /** @description Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended. */
+            model_connection_label?: string | null;
+            /**
+             * @description The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded.
+             * @enum {string|null}
+             */
+            run_size?: "s" | "m" | "l" | "xl" | null;
+            /** @description Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated. */
+            runner_name?: string | null;
+            /** @description Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context. */
+            runner_kind?: string | null;
+            /** @description Denormalized agent scope at run creation, including the leading `@` (e.g. `@myorg`). Survives rename, delete, or shadow compaction — the global run view falls back to this when the source package is gone. */
+            agent_scope?: string | null;
+            /** @description Denormalized agent name at run creation (see agent_scope). */
+            agent_name?: string | null;
+            /** @description Present on enriched run responses. True when the source package is an inline-run shadow (POST /api/runs/inline). */
+            package_ephemeral?: boolean;
+            /** @description Per-run file counts, always present on enriched list responses. Computed server-side: `input` from the distinct `appfile://` references in the run's persisted input, `output` from the count of files the run produced. */
+            file_counts?: {
+                /** @description Distinct files referenced as input by the run. */
+                input: number;
+                /** @description Files produced by the run. */
+                output: number;
+            };
+            /** @description Inline runs only. Snapshot of the manifest submitted at run time. Null once the shadow has been compacted (see INLINE_RUN_LIMITS.retention_days). */
+            inline_manifest?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted. */
+            inline_prompt?: string | null;
+            /** @description True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it. */
+            unread?: boolean;
+            /** @description Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display. */
+            runNumber?: number | null;
+            /**
+             * @description Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events).
+             * @enum {string|null}
+             */
+            runOrigin?: "platform" | "remote" | null;
+            /** @description Runner-provided execution environment metadata (os, cli version, git sha, ...) stamped at run creation. */
+            contextSnapshot?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description ID of the model_provider_credentials row resolved at run creation (audit + cost-attribution). */
+            modelCredentialId?: string | null;
+            /** @description Per-integration connection picks for this run (the launch-override layer). Map of sets: `{ "@scope/integration": ["<connection_id>", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only. */
+            connection_overrides?: {
+                [key: string]: string[];
+            } | null;
+            /** @description Per-run dependency version overrides. Flat map: `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`. A `"draft"` value means the run consumed a dependency's mutable working copy — so it is NOT reproducible from `version_ref` alone. Null when the run resolved the manifest pins verbatim against published versions. */
+            dependency_overrides?: {
+                [key: string]: string;
+            } | null;
+            /** @description Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations. */
+            connections_used?: {
+                integration_package_id: string;
+                /** @description The connection's label, copied at kickoff. */
+                label: string;
+                /** @description Its account identifier, copied at kickoff. */
+                account_id: string;
+                /**
+                 * @description The cascade layer that bound the connection.
+                 * @enum {string}
+                 */
+                source: "admin_pin" | "org_default_enforced" | "run_override" | "schedule_override" | "member_pin" | "org_default" | "fallback_auto";
+                /**
+                 * @description Where the admin pin or default that bound the connection (`source` `admin_pin`, `org_default`, `org_default_enforced`) is stored: `space` (the run's space's own) or `organization` (the organization's, inherited by a team space). `null` on any other `source`, and on a run recorded before the level was.
+                 * @enum {string|null}
+                 */
+                level: "space" | "organization" | null;
+            }[] | null;
+            /** @description Declared integrations this run started without, or served without a credential (`integration_served_without_connection`; never on a remote run, whose runner calls no server without a credential, so such an integration is `not_connected` there), and why — the launch `warnings` recorded at kickoff, without their candidate or auth detail. In declaration order; empty when every one was bound; null when the run recorded none (no connection resolution ran, or the run predates the record). */
+            integrations_unbound?: {
+                integration_package_id: string;
+                /** @description The launch warning's code (see ConnectionResolutionWarning). */
+                code: "not_connected" | "must_choose_connection" | "auth_key_mismatch" | "integration_not_active" | "integration_unbound" | "integration_served_without_connection";
+                /**
+                 * @description The cascade layer that chose no connection, on `integration_unbound`; null otherwise.
+                 * @enum {string|null}
+                 */
+                source: "admin_pin" | "org_default_enforced" | "run_override" | "schedule_override" | "member_pin" | "org_default" | "fallback_auto" | null;
+            }[] | null;
+        };
         RunLog: {
             /** Format: int64 */
             id: number;
@@ -9558,6 +9739,8 @@ export interface components {
         RunStatusFilter: ("pending" | "running" | "success" | "failed" | "timeout" | "cancelled")[];
         /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
         RunSearch: string;
+        /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+        RunFields: string;
         /** @description Optional optimistic-concurrency precondition (RFC 9110 §13.1.1): the `ETag` of the representation the write is based on. When it no longer matches the current version the write is refused with `412 precondition_failed` and nothing changes. Omitted: last write wins. */
         IfMatch: string;
         /** @description The `ETag` of the draft the write is based on (read it from the package GET, or from the previous write's response). Mandatory: absent is `428 precondition_required`; stale is `412 precondition_failed` and nothing is written. `*` writes over whatever is current. */
@@ -11105,6 +11288,8 @@ export interface operations {
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
             };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
@@ -11134,7 +11319,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: components["schemas"]["Run"][];
+                        data: components["schemas"]["RunListRow"][];
                         total: number;
                         hasMore: boolean;
                     };
@@ -28106,6 +28291,8 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
                 /** @description When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`. */
                 unread?: boolean;
             };
@@ -28130,7 +28317,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: components["schemas"]["Run"][];
+                        data: components["schemas"]["RunListRow"][];
                         total: number;
                         hasMore: boolean;
                     };
@@ -31808,6 +31995,8 @@ export interface operations {
                 packageId?: string;
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
                 /** @description When true, only the runs the caller has not read yet are returned (`unread` on each row). Read state is per recipient: a run finished for a dashboard user is unread for that user only. A value that is neither `true` nor `false` is rejected with `400`. */
                 unread?: boolean;
             };
@@ -31836,7 +32025,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: components["schemas"]["Run"][];
+                        data: components["schemas"]["RunListRow"][];
                         total: number;
                         hasMore: boolean;
                     };
@@ -33688,6 +33877,8 @@ export interface operations {
                 status?: components["parameters"]["RunStatusFilter"];
                 /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                fields?: components["parameters"]["RunFields"];
             };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
@@ -33714,7 +33905,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: components["schemas"]["Run"][];
+                        data: components["schemas"]["RunListRow"][];
                         total: number;
                         hasMore: boolean;
                     };
