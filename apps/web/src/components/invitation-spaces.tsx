@@ -15,8 +15,9 @@ export interface SpaceAssignment {
 
 /**
  * The spaces an invitation assigns, named as the members table names a member's spaces
- * (`SpaceTilesOf`): their tiles, the first one's name, the others counted. Each space's role is in
- * the hover (« Studio · Opérateur »); a space the reader cannot see is named there, without a tile.
+ * (`SpaceTilesOf`): their tiles, the first one's name with the role it gives (« Studio ·
+ * Opérateur »: what the invitation grants is the row's point), the others counted, every space and
+ * its role in the hover. A space the reader cannot see is named, without a tile.
  */
 export function InvitationSpaces({ assignments }: { assignments: readonly SpaceAssignment[] }) {
   const spaces = useSpacesOf(assignments.map((assignment) => assignment.spaceId));
@@ -29,7 +30,7 @@ export function InvitationSpaces({ assignments }: { assignments: readonly SpaceA
       keyOf={(space) => space.id}
       render={(space, className) => <SpaceTile space={space} className={className} />}
       tileClass={STACK_TILE}
-      name={lead.space}
+      name={said(lead)}
       nameTitle={said(lead)}
       others={others.length}
       othersLabel={assignments.map(said).join(", ")}

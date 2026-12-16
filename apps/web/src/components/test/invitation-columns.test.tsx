@@ -55,12 +55,12 @@ function spacesCell(assignments: { spaceId: string; space: string; role: string 
 }
 
 describe("an invitation's spaces", () => {
-  it("names the first space after the tiles, counts the others and says each role on hover", () => {
+  it("names the first space and its role after the tiles, counts the others, every role on hover", () => {
     const html = spacesCell([
       { spaceId: "spc_b", space: "Studio", role: "Opérateur" },
       { spaceId: "spc_c", space: "Coffre", role: "Admin" },
     ]);
-    expect(html).toContain('title="Studio · Opérateur">Studio</span>');
+    expect(html).toContain('title="Studio · Opérateur">Studio · Opérateur</span>');
     expect(html).toContain('aria-label="Studio · Opérateur, Coffre · Admin"');
     expect(html).toMatch(/>\+1<\/span>/);
     expect((html.match(/data-testid="space-tile-stack"/g) ?? []).length).toBe(1);
