@@ -3082,6 +3082,9 @@
           },
           {
             "$ref": "#/components/parameters/RunSearch"
+          },
+          {
+            "$ref": "#/components/parameters/RunFields"
           }
         ],
         "responses": {
@@ -3111,7 +3114,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Run"
+                        "$ref": "#/components/schemas/RunListRow"
                       }
                     },
                     "total": {
@@ -3818,6 +3821,9 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunFields"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -3853,7 +3859,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Run"
+                        "$ref": "#/components/schemas/RunListRow"
                       }
                     },
                     "total": {
@@ -4004,6 +4010,9 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
+            "$ref": "#/components/parameters/RunFields"
+          },
+          {
             "name": "unread",
             "in": "query",
             "schema": {
@@ -4039,7 +4048,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Run"
+                        "$ref": "#/components/schemas/RunListRow"
                       }
                     },
                     "total": {
@@ -7833,6 +7842,9 @@
           },
           {
             "$ref": "#/components/parameters/RunSearch"
+          },
+          {
+            "$ref": "#/components/parameters/RunFields"
           }
         ],
         "responses": {
@@ -7862,7 +7874,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Run"
+                        "$ref": "#/components/schemas/RunListRow"
                       }
                     },
                     "total": {
@@ -44943,6 +44955,16 @@
           "maxLength": 200
         }
       },
+      "RunFields": {
+        "name": "fields",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`.",
+        "schema": {
+          "type": "string",
+          "example": "id,status,started_at,duration"
+        }
+      },
       "IfMatch": {
         "name": "If-Match",
         "in": "header",
@@ -50634,6 +50656,415 @@
         "required": ["requestId"],
         "additionalProperties": false,
         "description": "The caller's mutating request `requestId` has answered. Sent after the request's writes committed, so every `resource_change` frame they caused reached the stream before it. Announced exactly for the responses carrying `Appstrate-Echo: request_done`."
+      },
+      "RunListRow": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "packageId": {
+            "type": ["string", "null"],
+            "description": "Source agent ID. NULL when the source agent has been deleted — the run row survives via `runs.package_id ON DELETE SET NULL` (migration 0017). Read `agent_scope` / `agent_name` for display in that case; re-running is not possible."
+          },
+          "userId": {
+            "type": ["string", "null"],
+            "description": "Dashboard user ID that triggered the run (null for end-user/schedule runs)"
+          },
+          "orgId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "running", "success", "failed", "timeout", "cancelled"]
+          },
+          "input": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "Resolved run input. Registered-agent input is null without agents:read because it can contain editor-imposed values, including historical locks. Inline input remains visible. Execution and rerun retain the complete input server-side."
+          },
+          "result": {
+            "type": ["object", "null"],
+            "description": "What the run produced: the structured output, and nothing else. Human-facing deliverables are files (see the run's files), not fields here. `null` while the run is in flight or when no output was emitted.",
+            "properties": {
+              "output": {
+                "description": "Structured JSON emitted via the `output` tool the runner injects from the agent's `output.schema`. Validated against the agent's declared output schema when one exists — a schema mismatch flips the run to `failed` (with the validation errors in `error`) but the payload is still stored, never dropped."
+              }
+            }
+          },
+          "artifacts": {
+            "type": ["object", "null"],
+            "description": "Terminal summary of the run's end-of-run `outputs/` sweep. `status: \"partial\"` means at least one deliverable was LOST (upload abandoned after retries, or a file over the per-file cap); `failed` lists each lost file's name + a stable code (`file_too_large`, `quota_exceeded`, `conflict`, `upload_failed`). Independent of the run `status` — a successful run can still be `partial`. Null on older runs / containers that never reported it.",
+            "required": ["status", "published", "failed"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["complete", "partial"]
+              },
+              "published": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Count of deliverables the sweep published to durable storage."
+              },
+              "failed": {
+                "type": "array",
+                "description": "Deliverables the sweep could not publish (lost).",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "code"],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "Workspace-relative path of the lost file under `outputs/`."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable failure category: `file_too_large`, `quota_exceeded`, `conflict`, or `upload_failed`."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "checkpoint": {
+            "type": ["object", "null"],
+            "additionalProperties": true
+          },
+          "error": {
+            "type": ["string", "null"],
+            "description": "The failure as it happened, verbatim — a debugging surface. To say WHY a run failed, branch on `model_error` (and `status`), never on this text."
+          },
+          "model_error": {
+            "description": "What a run that failed on a model call failed on, classified once when it finalized: `category` (one of `credential_unavailable`, `rate_limited`, `upstream_unavailable`, `invalid_request`, `unknown`), `retryable` (derived from it), the provider's HTTP `status` and its own `message`, each `null` when the failure text carried none. `null` on every other run, and on a run finalized before the platform recorded it. A `cancelled` run is always a member's cancellation (`POST /api/runs/{id}/cancel`).",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["category", "retryable", "status", "message"],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "credential_unavailable",
+                      "rate_limited",
+                      "upstream_unavailable",
+                      "invalid_request",
+                      "unknown"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "x-extensible-enum": ["runtime_version_too_old"],
+                    "description": "Known provider reason carried by the terminal refusal."
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": ["integer", "null"],
+                    "minimum": 100,
+                    "maximum": 599
+                  },
+                  "message": {
+                    "type": ["string", "null"]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token_usage": {
+            "description": "Snapshot of token consumption for the run, as every runner (PiRunner / remote CLI / GitHub Action) reports it, parsed on ingestion before it is stored. `null` until the run reports usage.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "completed_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "duration": {
+            "type": ["integer", "null"],
+            "description": "Duration in milliseconds"
+          },
+          "scheduleId": {
+            "type": ["string", "null"]
+          },
+          "version_label": {
+            "type": ["string", "null"],
+            "description": "Version label at run time (e.g. '1.0.0'). For draft runs this is the latest published version the draft sits on top of — read `version_ref` to know which definition actually executed."
+          },
+          "version_ref": {
+            "type": "string",
+            "description": "Unambiguous reference to the agent definition the run executed: 'draft' when the mutable draft ran with unpublished changes (or the agent has no published version), or the concrete semver (e.g. '2.1.0') when the run executed that published definition (or a draft identical to it)."
+          },
+          "proxy_label": {
+            "type": ["string", "null"],
+            "description": "Proxy label used at run time"
+          },
+          "model_label": {
+            "type": ["string", "null"],
+            "description": "Model label used at run time"
+          },
+          "model_source": {
+            "type": ["string", "null"],
+            "enum": ["system", "org", "user", null],
+            "description": "Who paid for the run's model: 'system' (platform-provided), 'org' (an organization credential) or 'user' (the launching member's own personal credential). Resolved at run creation — an org-default change between triggers applies to subsequent runs unless the run was pinned via the runAgent `modelId` override. `null` on a remote-origin run (its runner brings its own model) and on a run refused before launch."
+          },
+          "cost": {
+            "type": ["number", "null"],
+            "description": "Run cost in USD"
+          },
+          "cost_pricing_status": {
+            "type": ["string", "null"],
+            "enum": ["priced", "partial", "unpriced", null],
+            "description": "How much of `cost` is backed by real per-token rates. `priced`: every token bucket that carried usage had a rate, so the figure is complete. `partial`: part of the consumption (cached input) had no rate and was priced at zero, so the figure is a FLOOR, not the full amount. `unpriced`: no rates were available for the model at all — a `cost` of 0 alongside this value means \"not priced\", NOT \"free\"; do not bill or display it as zero spend. `null` on runs finalized before this field existed and on runs that produced no usage rows; never read `null` as `priced`."
+          },
+          "endUserId": {
+            "type": ["string", "null"],
+            "description": "End-user ID (eu_ prefix) if executed on behalf of an end-user"
+          },
+          "apiKeyId": {
+            "type": ["string", "null"],
+            "description": "API key ID that triggered the run (null for dashboard/schedule runs)"
+          },
+          "spaceId": {
+            "type": "string",
+            "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Space ID (spc_ prefix) that owns this run"
+          },
+          "metadata": {
+            "type": ["object", "null"],
+            "description": "Additional module-supplied metadata (e.g. usage-metering fields written by an optional module). Free-form; core does not define billing-specific keys.",
+            "additionalProperties": true
+          },
+          "generation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelGenerationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Effective generation controls resolved and frozen when the run was created."
+          },
+          "generation_override": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelGenerationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Raw per-invocation generation layer, before agent defaults are applied."
+          },
+          "user_name": {
+            "type": ["string", "null"],
+            "description": "Display name of the dashboard user who triggered the run (from profiles table)"
+          },
+          "end_user_name": {
+            "type": ["string", "null"],
+            "description": "Display name of the end-user (name or externalId fallback)"
+          },
+          "api_key_name": {
+            "type": ["string", "null"],
+            "description": "Name of the API key that triggered the run"
+          },
+          "schedule_name": {
+            "type": ["string", "null"],
+            "description": "Name of the schedule that triggered the run"
+          },
+          "model_connection_label": {
+            "type": ["string", "null"],
+            "description": "Name of the model connection the run was launched on (`modelCredentialId`), as it read at launch: a later rename does not change it, nor does the deletion of the connection (`modelCredentialId` then reads `null`). `null` for a built-in or aliased model and for a run launched before the label was recorded. A run served by organization API keys resolves its connection per call, so a later call may be served by the next one when this one is suspended."
+          },
+          "run_size": {
+            "type": ["string", "null"],
+            "enum": ["s", "m", "l", "xl", null],
+            "description": "The workload size the run's plan was sized to at launch: the size in force (the space's, else the organization's, else the default size) held under the instance's ceiling, not the one a settings level named. `null` for a run launched before the size was recorded."
+          },
+          "runner_name": {
+            "type": ["string", "null"],
+            "description": "Human-friendly label for the runner that triggered the run — CLI host (`os.hostname()`), GitHub Action workflow, or whatever the caller passes via `X-Appstrate-Runner-Name`. Stamped at INSERT and never updated."
+          },
+          "runner_kind": {
+            "type": ["string", "null"],
+            "description": "Free-form classifier driving the dashboard icon (`cli`, `github-action`, …). Sourced from `X-Appstrate-Runner-Kind` or inferred from the auth context."
+          },
+          "agent_scope": {
+            "type": ["string", "null"],
+            "description": "Denormalized agent scope at run creation, including the leading `@` (e.g. `@myorg`). Survives rename, delete, or shadow compaction — the global run view falls back to this when the source package is gone."
+          },
+          "agent_name": {
+            "type": ["string", "null"],
+            "description": "Denormalized agent name at run creation (see agent_scope)."
+          },
+          "package_ephemeral": {
+            "type": "boolean",
+            "description": "Present on enriched run responses. True when the source package is an inline-run shadow (POST /api/runs/inline)."
+          },
+          "file_counts": {
+            "type": "object",
+            "description": "Per-run file counts, always present on enriched list responses. Computed server-side: `input` from the distinct `appfile://` references in the run's persisted input, `output` from the count of files the run produced.",
+            "required": ["input", "output"],
+            "properties": {
+              "input": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Distinct files referenced as input by the run."
+              },
+              "output": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Files produced by the run."
+              }
+            }
+          },
+          "inline_manifest": {
+            "type": ["object", "null"],
+            "description": "Inline runs only. Snapshot of the manifest submitted at run time. Null once the shadow has been compacted (see INLINE_RUN_LIMITS.retention_days).",
+            "additionalProperties": true
+          },
+          "inline_prompt": {
+            "type": ["string", "null"],
+            "description": "Inline runs only. Snapshot of the prompt submitted at run time. Null once the shadow has been compacted."
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "True when the caller has not read this run yet. Per recipient, so a dashboard user and an end-user see independent state. Drives the unread dot on run rows; `PUT /api/runs/{id}/read` clears it."
+          },
+          "runNumber": {
+            "type": ["integer", "null"],
+            "description": "Per-(app, package) monotonic counter assigned at run creation. Stable identifier for UI display."
+          },
+          "runOrigin": {
+            "type": ["string", "null"],
+            "enum": ["platform", "remote", null],
+            "description": "Which runner drives this run: 'platform' (server-managed Docker container) or 'remote' (caller's host via signed events)."
+          },
+          "contextSnapshot": {
+            "type": ["object", "null"],
+            "description": "Runner-provided execution environment metadata (os, cli version, git sha, ...) stamped at run creation.",
+            "additionalProperties": true
+          },
+          "modelCredentialId": {
+            "type": ["string", "null"],
+            "description": "ID of the model_provider_credentials row resolved at run creation (audit + cost-attribution)."
+          },
+          "connection_overrides": {
+            "type": ["object", "null"],
+            "description": "Per-integration connection picks for this run (the launch-override layer). Map of sets: `{ \"@scope/integration\": [\"<connection_id>\", ...] }` — 0..20 connections per integration (`[]` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (`[]` = no addition), and a connection outside the floor only when the admin pin allows additions (`override_outranked` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 0,
+              "maxItems": 20,
+              "uniqueItems": true,
+              "description": "A connection set. Absent (no pin, no key) defers to the next cascade layer; `[]` is explicit none: it wins its layer and the run starts without the integration. On an integration the agent marks `required`, `[]` is `required_integration_unbound` wherever nothing imposes a set: a 409 item on a launch or a schedule write (`source` `run_override` / `schedule_override`) and a 409 item on the runs a `[]` pin governs. Under an admin pin or an enforced org default a launch override of `[]` means no addition and is accepted."
+            }
+          },
+          "dependency_overrides": {
+            "type": ["object", "null"],
+            "description": "Per-run dependency version overrides. Flat map: `{ \"@scope/skill\": \"draft\" | \"<semver|dist-tag>\" }`. A `\"draft\"` value means the run consumed a dependency's mutable working copy — so it is NOT reproducible from `version_ref` alone. Null when the run resolved the manifest pins verbatim against published versions.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "connections_used": {
+            "type": ["array", "null"],
+            "description": "Connections resolved for this run, projected from the internal snapshot for display — one entry per BOUND connection, so an integration bound to several contributes several entries sharing an `integration_package_id`. Null when the agent declares no integrations.",
+            "items": {
+              "type": "object",
+              "required": ["integration_package_id", "label", "account_id", "source", "level"],
+              "properties": {
+                "integration_package_id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "The connection's label, copied at kickoff."
+                },
+                "account_id": {
+                  "type": "string",
+                  "description": "Its account identifier, copied at kickoff."
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "admin_pin",
+                    "org_default_enforced",
+                    "run_override",
+                    "schedule_override",
+                    "member_pin",
+                    "org_default",
+                    "fallback_auto"
+                  ],
+                  "description": "The cascade layer that bound the connection."
+                },
+                "level": {
+                  "type": ["string", "null"],
+                  "enum": ["space", "organization", null],
+                  "description": "Where the admin pin or default that bound the connection (`source` `admin_pin`, `org_default`, `org_default_enforced`) is stored: `space` (the run's space's own) or `organization` (the organization's, inherited by a team space). `null` on any other `source`, and on a run recorded before the level was."
+                }
+              }
+            }
+          },
+          "integrations_unbound": {
+            "type": ["array", "null"],
+            "description": "Declared integrations this run started without, or served without a credential (`integration_served_without_connection`; never on a remote run, whose runner calls no server without a credential, so such an integration is `not_connected` there), and why — the launch `warnings` recorded at kickoff, without their candidate or auth detail. In declaration order; empty when every one was bound; null when the run recorded none (no connection resolution ran, or the run predates the record).",
+            "items": {
+              "type": "object",
+              "required": ["integration_package_id", "code", "source"],
+              "properties": {
+                "integration_package_id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string",
+                  "x-extensible-enum": [
+                    "not_connected",
+                    "must_choose_connection",
+                    "auth_key_mismatch",
+                    "integration_not_active",
+                    "integration_unbound",
+                    "integration_served_without_connection"
+                  ],
+                  "description": "The launch warning's code (see ConnectionResolutionWarning)."
+                },
+                "source": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "admin_pin",
+                    "org_default_enforced",
+                    "run_override",
+                    "schedule_override",
+                    "member_pin",
+                    "org_default",
+                    "fallback_auto",
+                    null
+                  ],
+                  "description": "The cascade layer that chose no connection, on `integration_unbound`; null otherwise."
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {

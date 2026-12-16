@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api } from "../../api/client";
 import { useCurrentOrgId } from "../../hooks/use-scope";
 import { useAgents } from "../../hooks/use-packages";
@@ -38,7 +39,8 @@ export function useConversationRuns(conversationId: string | null, active: boole
   );
   return {
     query,
-    runs: query.data?.data ?? [],
+    // The list schema types a row as optional-keyed (`?fields=`); this read sends no `fields`.
+    runs: (query.data?.data ?? []) as EnrichedRun[],
     total: query.data?.total ?? 0,
     agentName,
     agentById,
