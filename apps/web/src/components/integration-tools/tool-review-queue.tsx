@@ -10,10 +10,11 @@
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Ban, Check } from "lucide-react";
-import { asRecord } from "@appstrate/core/safe-json";
+import { toolKind } from "@appstrate/core/integration";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
@@ -22,35 +23,26 @@ import type { OrgToolPolicyWrites } from "../../hooks/use-integrations";
 import { formatDateField } from "../../lib/format-date";
 import { reviewKey, type ReviewItem } from "../../lib/integration-tool-policy";
 import {
+  afterDecision,
   definitionDescription,
   nextUndecided,
   paramRows,
   reviewShortcut,
-  toolKind,
   type ParamRow,
   type QueueDecision,
+  type QueueState,
 } from "../../lib/org-tool-governance";
 import { stableJson } from "../../lib/stable-json";
+import { toolStatusLabel } from "../../lib/tool-status";
 import { DraftDiffView } from "../draft-diff-view";
 import { JsonView } from "../json-view";
 import { Modal } from "../modal";
+import { ScopeBadges } from "../package-detail/package-tool-catalog";
 import { TOOL_KIND_LABEL, type ToolTableRow } from "./tool-labels";
 
-/** What the server says of the tool, as a pill: its own claim, never a verdict. */
-const KIND_HINT = {
-  read: "integrationTools.review.hint.read",
-  write: "integrationTools.review.hint.write",
-  destructive: "integrationTools.review.hint.destructive",
-} as const;
-
-/** Whether the server annotated the tool at all (`readOnlyHint` or `destructiveHint` as booleans). */
-function annotated(definition: ReviewItem["definition"]): boolean {
-  const annotations = asRecord(asRecord(definition).annotations);
-  return (
-    typeof annotations.readOnlyHint === "boolean" ||
-    typeof annotations.destructiveHint === "boolean"
-  );
-}
+/** « À examiner » or « Définition modifiée », as the tab and every catalog say it. */
+const waitingLabel = (item: ReviewItem, t: TFunction<string>) =>
+  toolStatusLabel({ status: "pending", modified: item.approved !== null }, t);
 
 const CHANGE_MARK: Record<NonNullable<ParamRow["change"]>, string> = {
   added: "+",
@@ -73,7 +65,7 @@ const CHANGE_TONE: Record<NonNullable<ParamRow["change"]>, string> = {
 /** The description: as removed and added lines when it changed since the approval. */
 function DescriptionDiff({ item }: { item: ReviewItem }) {
   const { t } = useTranslation("agents");
-  const current = definitionDescription(item.definition) ?? item.description;
+  const current = definitionDescription(item.definition);
   const previous = item.approved ? definitionDescription(item.approved.definition) : null;
   if (item.approved && previous !== current) {
     return (
@@ -210,23 +202,18 @@ export function ToolReviewDetail({
   nameOf: (userId: string) => string | null;
 }) {
   const { t } = useTranslation("agents");
-  const kind = toolKind(item.definition);
+  const kind = toolKind(item.definition?.annotations);
   const approvedBy = item.approved?.approved_by ? nameOf(item.approved.approved_by) : null;
-  const scopes = Object.entries(row?.permissions ?? {}).flatMap(([auth, list]) =>
-    list.map((scope) => ({ auth, scope })),
-  );
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid={`tool-review-${item.name}`}>
       <div className="flex flex-col gap-2">
         <h3 className="font-mono text-base font-medium break-all">{item.name}</h3>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="warning" className="font-normal">
-            {t(item.approved ? "integrationTools.status.changed" : "integrationTools.status.new")}
+            {waitingLabel(item, t)}
           </Badge>
           <Badge variant={kind === "read" ? "secondary" : "failed"} className="font-normal">
-            {annotated(item.definition)
-              ? t(KIND_HINT[kind])
-              : t("integrationTools.review.hint.none")}
+            {t(TOOL_KIND_LABEL[kind])}
           </Badge>
         </div>
         {item.approved && (
@@ -272,18 +259,9 @@ export function ToolReviewDetail({
           <h4 className="text-muted-foreground text-xs font-medium">
             {t("integrationTools.columns.scopes")}
           </h4>
-          {scopes.length > 0 ? (
+          {Object.values(row?.permissions ?? {}).some((list) => list.length > 0) ? (
             <div className="flex flex-wrap gap-1.5">
-              {scopes.map(({ auth, scope }) => (
-                <Badge
-                  key={`${auth}:${scope}`}
-                  variant="secondary"
-                  className="font-mono font-normal"
-                  title={`${auth}: ${scope}`}
-                >
-                  {scope}
-                </Badge>
-              ))}
+              <ScopeBadges permissions={row?.permissions} namesAuth={false} />
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">{t("integrationTools.review.noScopes")}</p>
@@ -343,15 +321,11 @@ export function ToolReviewList({
                   </Badge>
                 ) : (
                   <Badge variant="warning" className="font-normal">
-                    {t(
-                      item.approved
-                        ? "integrationTools.status.changed"
-                        : "integrationTools.status.new",
-                    )}
+                    {waitingLabel(item, t)}
                   </Badge>
                 )}
                 <span className="text-muted-foreground text-xs">
-                  {t(TOOL_KIND_LABEL[toolKind(item.definition)])}
+                  {t(TOOL_KIND_LABEL[toolKind(item.definition?.annotations)])}
                 </span>
               </span>
             </button>
@@ -383,8 +357,9 @@ export function ToolReviewQueue({
   onClose: () => void;
 }) {
   const { t } = useTranslation("agents");
-  const [current, setCurrent] = useState(start);
-  const [decided, setDecided] = useState<ReadonlyMap<string, QueueDecision>>(() => new Map());
+  const [state, setState] = useState<QueueState>(() => ({ current: start, decided: new Map() }));
+  const { current, decided } = state;
+  const setCurrent = (key: string) => setState((prev) => ({ ...prev, current: key }));
   const detail = useRef<HTMLDivElement>(null);
   // A new tool is a new reading: the focus goes to it, so no button stays armed on the next one.
   useEffect(() => detail.current?.focus({ preventScroll: true }), [current]);
@@ -393,19 +368,20 @@ export function ToolReviewQueue({
   const item = items[at];
   if (!item) return null;
   const decision = decided.get(current);
-  const busy = writes.isBusy(item.name);
+  // One decision at a time: a second write would drop the first one's `onDone`.
+  const busy = writes.isAnyPending;
 
   const record = (kind: QueueDecision, keys: readonly string[]) => {
-    const next = new Map(decided);
-    for (const key of keys) next.set(key, kind);
-    setDecided(next);
-    const following = nextUndecided(items, next, current);
-    if (following === null) {
+    // Nothing else is decided while a write runs: `decided` is still the queue's.
+    if (afterDecision(items, state, kind, keys).current === null) {
       toast.success(t("integrationTools.review.done"));
       onClose();
-    } else {
-      setCurrent(following);
+      return;
     }
+    setState((prev) => {
+      const next = afterDecision(items, prev, kind, keys);
+      return { decided: next.decided, current: next.current ?? prev.current };
+    });
   };
   const approve = () => {
     if (decision || busy || item.fingerprint === null) return;

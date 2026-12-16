@@ -6,7 +6,7 @@
  * here.
  */
 
-import { and, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, or, type SQL } from "drizzle-orm";
 import type { PgColumn, SelectedFields } from "drizzle-orm/pg-core";
 import { isToolsWildcard } from "@appstrate/core/dependencies";
 import {
@@ -27,7 +27,6 @@ import {
   type ToolDefinition,
 } from "@appstrate/db/schema";
 import { ApiError } from "../lib/errors.ts";
-import type { SpaceScope } from "../lib/scope.ts";
 import { syntheticToolNames } from "./integration-manifest-helpers.ts";
 import { type ToolSnapshot, readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
 
@@ -46,15 +45,13 @@ export const levelName = (spaceId: string | null): ToolPolicyLevelName =>
 export const atLevel = (column: PgColumn, spaceId: string | null): SQL =>
   spaceId === null ? isNull(column) : eq(column, spaceId);
 
-/** The rows that hold at a level: a space's own and the organization's; the organization's alone. */
-export const holdingAt = (column: PgColumn, spaceId: string | null): SQL =>
-  spaceId === null ? isNull(column) : or(eq(column, spaceId), isNull(column))!;
-
-/** The organization's approvals (newest first) of `packageId`, and its blocks whose level `spaces` keeps. */
+/** The organization's approvals (newest first) of `packageId`, and the blocks holding at `level`. */
 export function toolPolicyQueries(
   executor: Pick<typeof db, "select">,
-  where: { orgId: string; packageId: string; spaces: (column: PgColumn) => SQL },
+  level: ToolPolicyLevel,
+  packageId: string,
 ) {
+  const { orgId, spaceId } = level;
   return {
     approvals: <T extends SelectedFields>(fields: T) =>
       executor
@@ -62,8 +59,8 @@ export function toolPolicyQueries(
         .from(integrationToolApprovals)
         .where(
           and(
-            eq(integrationToolApprovals.orgId, where.orgId),
-            eq(integrationToolApprovals.packageId, where.packageId),
+            eq(integrationToolApprovals.orgId, orgId),
+            eq(integrationToolApprovals.packageId, packageId),
           ),
         )
         .$dynamic()
@@ -74,9 +71,14 @@ export function toolPolicyQueries(
         .from(integrationToolBlocks)
         .where(
           and(
-            eq(integrationToolBlocks.orgId, where.orgId),
-            where.spaces(integrationToolBlocks.spaceId),
-            eq(integrationToolBlocks.packageId, where.packageId),
+            eq(integrationToolBlocks.orgId, orgId),
+            spaceId === null
+              ? isNull(integrationToolBlocks.spaceId)
+              : or(
+                  eq(integrationToolBlocks.spaceId, spaceId),
+                  isNull(integrationToolBlocks.spaceId),
+                ),
+            eq(integrationToolBlocks.packageId, packageId),
           ),
         ),
   };
@@ -98,57 +100,12 @@ export interface ToolPolicyRows {
   }[];
 }
 
-/**
- * The names and fingerprints holding in every space of `spaceIds`, unjudged: the lean read of the
- * enforcement paths, which never need a definition.
- */
-async function readRawToolPolicyForSpaces(
-  orgId: string,
-  spaceIds: readonly string[],
-  packageId: string,
-): Promise<Map<string, ToolSpacePolicy>> {
-  if (spaceIds.length === 0) return new Map();
-  const query = toolPolicyQueries(db, {
-    orgId,
-    packageId,
-    spaces: (column) => or(inArray(column, [...spaceIds]), isNull(column))!,
-  });
-  const [approvals, blocks] = await Promise.all([
-    query.approvals({
-      tool_name: integrationToolApprovals.toolName,
-      fingerprint: integrationToolApprovals.fingerprint,
-    }),
-    query.blocks({
-      spaceId: integrationToolBlocks.spaceId,
-      tool_name: integrationToolBlocks.toolName,
-    }),
-  ]);
-  const organizationBlocks = blocks.filter((b) => b.spaceId === null).map((b) => b.tool_name);
-  return new Map(
-    spaceIds.map((id) => {
-      const own = blocks.filter((b) => b.spaceId === id).map((b) => b.tool_name);
-      return [
-        id,
-        {
-          approvals,
-          blocks: [...new Set([...organizationBlocks, ...own])],
-          organizationBlocks,
-        },
-      ];
-    }),
-  );
-}
-
 /** The rows holding at a level, definitions and authors included: what the review surface shows. */
 export async function readToolPolicyRows(
   level: ToolPolicyLevel,
   packageId: string,
 ): Promise<ToolPolicyRows> {
-  const query = toolPolicyQueries(db, {
-    orgId: level.orgId,
-    packageId,
-    spaces: (column) => holdingAt(column, level.spaceId),
-  });
+  const query = toolPolicyQueries(db, level, packageId);
   const [approvals, blocks] = await Promise.all([
     query.approvals({
       tool_name: integrationToolApprovals.toolName,
@@ -170,13 +127,6 @@ export async function readToolPolicyRows(
   };
 }
 
-/** The rows {@link readToolPolicyRows} read at a level, as the unjudged policy holding there. */
-export const policyOfRows = ({ approvals, blocks }: ToolPolicyRows): ToolSpacePolicy => ({
-  approvals,
-  blocks: [...new Set(blocks.map((b) => b.tool_name))],
-  organizationBlocks: blocks.filter((b) => b.level === "organization").map((b) => b.tool_name),
-});
-
 /** An approval of a tool the manifest hides stands for nothing, even one recorded before it changed. */
 export function judgeToolSpacePolicy(
   raw: ToolSpacePolicy,
@@ -186,51 +136,49 @@ export function judgeToolSpacePolicy(
   return { ...raw, approvals: raw.approvals.filter((a) => !hidden.has(a.tool_name)) };
 }
 
-/** The judged policy of every space in `spaceIds`, the organization's decisions included. */
-async function loadToolSpacePoliciesForSpaces(
-  orgId: string,
-  spaceIds: readonly string[],
-  packageId: string,
+/** The judged policy the rows read at a level make. */
+export const policyOfRows = (
+  {
+    approvals,
+    blocks,
+  }: Pick<ToolPolicyRows, "approvals"> & {
+    blocks: readonly Pick<ToolPolicyRows["blocks"][number], "tool_name" | "level">[];
+  },
   manifest: IntegrationManifest,
-): Promise<Map<string, ToolSpacePolicy>> {
-  const raw = await readRawToolPolicyForSpaces(orgId, spaceIds, packageId);
-  return new Map([...raw].map(([id, policy]) => [id, judgeToolSpacePolicy(policy, manifest)]));
-}
+): ToolSpacePolicy =>
+  judgeToolSpacePolicy(
+    {
+      approvals,
+      blocks: [...new Set(blocks.map((b) => b.tool_name))],
+      organizationBlocks: blocks.filter((b) => b.level === "organization").map((b) => b.tool_name),
+    },
+    manifest,
+  );
 
-/**
- * The judged policy of the organization itself: its approvals and its own blocks, what holds in a
- * space that blocks nothing of its own.
- */
-export async function loadOrganizationToolPolicy(
-  orgId: string,
+/** The judged policy holding at a level, read lean: the enforcement paths never need a definition. */
+export async function loadToolPolicy(
+  level: ToolPolicyLevel,
   packageId: string,
   manifest: IntegrationManifest,
 ): Promise<ToolSpacePolicy> {
-  const query = toolPolicyQueries(db, { orgId, packageId, spaces: isNull });
+  const query = toolPolicyQueries(db, level, packageId);
   const [approvals, blocks] = await Promise.all([
     query.approvals({
       tool_name: integrationToolApprovals.toolName,
       fingerprint: integrationToolApprovals.fingerprint,
     }),
-    query.blocks({ tool_name: integrationToolBlocks.toolName }),
+    query.blocks({
+      tool_name: integrationToolBlocks.toolName,
+      spaceId: integrationToolBlocks.spaceId,
+    }),
   ]);
-  const names = blocks.map((b) => b.tool_name);
-  return judgeToolSpacePolicy({ approvals, blocks: names, organizationBlocks: names }, manifest);
-}
-
-/** The judged policy of one space. */
-export async function loadToolSpacePolicy(
-  scope: SpaceScope,
-  packageId: string,
-  manifest: IntegrationManifest,
-): Promise<ToolSpacePolicy> {
-  const policies = await loadToolSpacePoliciesForSpaces(
-    scope.orgId,
-    [scope.spaceId],
-    packageId,
+  return policyOfRows(
+    {
+      approvals,
+      blocks: blocks.map((b) => ({ tool_name: b.tool_name, level: levelName(b.spaceId) })),
+    },
     manifest,
   );
-  return policies.get(scope.spaceId)!;
 }
 
 /** The refusal of a tool the space blocked, whichever door the call came through. */
@@ -369,7 +317,7 @@ export interface ToolSnapshotView {
 
 interface ResolveEffectiveToolCatalogInput {
   integration: IntegrationManifest;
-  /** Judged by {@link loadToolSpacePolicy}; `null`: no space context, nothing approved or blocked. */
+  /** Judged by {@link loadToolPolicy}; `null`: no space context, nothing approved or blocked. */
   policy: ToolSpacePolicy | null;
   snapshots: readonly ToolSnapshotView[];
 }
@@ -478,7 +426,7 @@ export async function loadEffectiveToolCatalog(input: {
   const [policy, snapshots] = await Promise.all([
     input.spaceId === null
       ? null
-      : loadToolSpacePolicy(
+      : loadToolPolicy(
           { orgId: input.orgId, spaceId: input.spaceId },
           input.packageId,
           input.manifest,

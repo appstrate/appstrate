@@ -136,7 +136,6 @@ import {
   importConnectionSchema,
   connectOAuthSchema,
   updateSettingsSchema,
-  approveToolsSchema,
   blockToolsSchema,
   setPinSchema,
   setIntegrationDefaultSchema,
@@ -158,7 +157,8 @@ import {
   orgIntegrationResetSchema,
   scopeSetCreateSchema,
   scopeSetUpdateSchema,
-  toolAdmissionSchema,
+  setToolAdmissionSchema,
+  approveToolsSchema,
 } from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
@@ -770,7 +770,7 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   {
     method: "PUT",
     path: "/api/org-integrations/{scope}/{name}/tool-policy/admission",
-    jsonSchema: toJsonSchema(toolAdmissionSchema),
+    jsonSchema: toJsonSchema(setToolAdmissionSchema),
     description: "Set the organization's rule for the tools nobody decided on yet",
   },
   {

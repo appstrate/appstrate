@@ -17,7 +17,8 @@
 -- without a default are catalog-only; `ADD CONSTRAINT … UNIQUE` builds one index over
 -- `integration_tool_approvals`, the `CHECK` scans `org_package_settings`, and the notice index is
 -- built over the unread review notices: ACCESS EXCLUSIVE on `integration_tool_approvals` and
--- `org_package_settings`, SHARE on `notifications`, until commit.
+-- `org_package_settings`, SHARE on `notifications`, and SHARE ROW EXCLUSIVE on `spaces` (dropping
+-- the approvals' foreign key to it), until commit.
 DO $$
 DECLARE
   space_approvals bigint := (

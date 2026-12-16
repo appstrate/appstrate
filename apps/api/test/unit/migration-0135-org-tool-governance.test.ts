@@ -3,10 +3,10 @@
 /**
  * `0135_org_tool_governance.sql` on the chain through `0134`. It refuses (and applies nothing)
  * while a space tool approval remains or two unread review notices of one recipient name the same
- * integration; script `0073` (its `--apply` path, run here through its exported function)
- * deletes both, keeping the organization's approvals and the newest notice. Applied, approvals are the organization's alone (one per fingerprint), the notice index
- * no longer keys on the space, and `org_package_settings.tool_admission` takes only the rule's
- * values.
+ * integration; script `0073` (its `--apply` path, run here through its exported function) deletes
+ * both, keeping the organization's approvals and the newest notice. Applied, approvals are the
+ * organization's alone (one per fingerprint), the notice index no longer keys on the space, and
+ * `org_package_settings.tool_admission` takes only the rule's values.
  */
 
 import { expect, it } from "bun:test";

@@ -323,6 +323,7 @@
   "apiError.remote_mcp_endpoint_not_proxied": "Ce point d’accès MCP n’est joignable que par les outils de l’intégration, qui appliquent la politique d’outils de cet espace.",
   "apiError.tool_approvals_limit": "Cet outil a déjà le nombre maximal de définitions approuvées. Retirez d’abord l’approbation d’une définition de l’outil (une par empreinte, ou toutes), puis approuvez la définition à garder.",
   "apiError.tool_blocks_limit": "Un espace bloquerait plus que le nombre maximal d’outils de cette intégration, ses blocages et ceux de l’organisation ensemble : levez un blocage avant d’en ajouter un autre.",
+  "apiError.tool_declared_by_integration": "L’intégration déclare cet outil : son approbation ne peut pas être retirée, sa prochaine liste l’approuverait de nouveau. Bloquez l’outil à la place.",
   "apiError.tool_governed_by_organization": "L’organisation a bloqué cet outil : un espace ne lève pas un blocage posé par l’organisation. Adressez-vous à qui gère les intégrations de l’organisation.",
   "apiError.tool_hidden": "La plateforme masque cet outil dans tous les espaces : il ne peut pas être approuvé.",
   "apiError.tool_definition_not_approved": "La définition de cet outil n’est pas une définition approuvée : examinez-la dans l’onglet Outils de la fiche de l’intégration.",

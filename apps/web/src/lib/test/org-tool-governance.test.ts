@@ -3,17 +3,15 @@
 import { describe, expect, it } from "bun:test";
 import type { ReviewItem, ToolPolicy } from "../integration-tool-policy";
 import {
-  availabilityChange,
+  afterDecision,
   definitionDescription,
-  filterCounts,
   groupRows,
   nextUndecided,
   orgToolRows,
   paramRows,
   requestedScopes,
-  reviewCatalog,
   reviewShortcut,
-  toolKind,
+  toolRowDeeds,
   type OrgToolRow,
 } from "../org-tool-governance";
 
@@ -56,24 +54,6 @@ const policy = (
   ...part,
 });
 
-describe("toolKind", () => {
-  it("files a tool by the server's annotations, and one it says nothing of as destructive", () => {
-    expect(toolKind({ annotations: { readOnlyHint: true } })).toBe("read");
-    expect(toolKind({ annotations: { readOnlyHint: true, destructiveHint: true } })).toBe(
-      "destructive",
-    );
-    expect(toolKind({ annotations: { readOnlyHint: false } })).toBe("write");
-    expect(toolKind({ annotations: { readOnlyHint: false, destructiveHint: false } })).toBe(
-      "write",
-    );
-    expect(toolKind({ annotations: { destructiveHint: true } })).toBe("destructive");
-    expect(toolKind({})).toBe("destructive");
-    expect(toolKind(null)).toBe("destructive");
-    // Only a literal boolean counts: a string is a claim the platform does not read.
-    expect(toolKind({ annotations: { readOnlyHint: "true" } })).toBe("destructive");
-  });
-});
-
 describe("orgToolRows", () => {
   it("reads the organization's verdict, its decisions and the definition listed now", () => {
     const rows = orgToolRows({
@@ -101,7 +81,7 @@ describe("orgToolRows", () => {
           }),
         ],
         listed: [listed("moved", "fp-new", { annotations: { readOnlyHint: true } })],
-        approvals: [approval("stopped", "fp-s", { annotations: { readOnlyHint: false } })],
+        approvals: [approval("stopped", "fp-s", { annotations: { destructiveHint: false } })],
       }),
     });
     const by = Object.fromEntries(rows.map((row) => [row.name, row]));
@@ -134,21 +114,18 @@ describe("orgToolRows", () => {
       ["search", "available", { a: ["y"] }],
       ["new_tool", "draft", { a: ["z"] }],
     ]);
-    // A draft-only tool is never reviewed nor counted by a filter.
-    expect(reviewCatalog(rows)).toEqual([{ name: "search", status: "available" }]);
-    expect(filterCounts(rows)).toEqual({ pending: 0, available: 1, blocked: 0, missing: 0 });
   });
 });
 
 describe("groupRows", () => {
-  it("returns the three groups in order, each keeping the catalog's order", () => {
+  it("returns the groups holding a tool, in order, each keeping the catalog's order", () => {
     const rows = orgToolRows({
       policy: policy({
         tools: [tool("b", "available"), tool("a", "available"), tool("c", "available")],
         listed: [
           listed("b", "1", { annotations: { readOnlyHint: true } }),
           listed("a", "2", { annotations: { readOnlyHint: true } }),
-          listed("c", "3", { annotations: { readOnlyHint: false } }),
+          listed("c", "3", { annotations: { destructiveHint: false } }),
         ],
       }),
     });
@@ -156,9 +133,44 @@ describe("groupRows", () => {
       [
         ["read", ["b", "a"]],
         ["write", ["c"]],
-        ["destructive", []],
       ],
     );
+  });
+});
+
+describe("toolRowDeeds", () => {
+  const context = {
+    drafted: new Set(["list_notes"]),
+    toDeclare: ["export_note"],
+    saved: new Set(["list_notes"]),
+    decides: true,
+  };
+  const approved = { by: null, at: "2026-12-01T00:00:00.000Z" };
+
+  it("declares a listed tool, removes a drafted one, edits every row's scopes", () => {
+    expect(toolRowDeeds({ name: "export_note", approval: null }, context)).toEqual({
+      editScopes: true,
+      declare: true,
+      removePolicy: false,
+      revoke: false,
+    });
+    expect(toolRowDeeds({ name: "list_notes", approval: null }, context)).toMatchObject({
+      declare: false,
+      removePolicy: true,
+    });
+    expect(
+      toolRowDeeds({ name: "list_notes", approval: null }, { ...context, drafted: null }),
+    ).toMatchObject({ editScopes: false, declare: false, removePolicy: false });
+  });
+
+  it("withdraws an approval only of an approved tool the package does not declare", () => {
+    expect(toolRowDeeds({ name: "export_note", approval: approved }, context).revoke).toBe(true);
+    expect(toolRowDeeds({ name: "list_notes", approval: approved }, context).revoke).toBe(false);
+    expect(toolRowDeeds({ name: "other", approval: null }, context).revoke).toBe(false);
+    expect(
+      toolRowDeeds({ name: "export_note", approval: approved }, { ...context, decides: false })
+        .revoke,
+    ).toBe(false);
   });
 });
 
@@ -175,10 +187,8 @@ describe("requestedScopes", () => {
       name: `t${index}`,
       status,
       permissions,
-      origin: "declared",
       changed: false,
       kind: "read",
-      definition: null,
       approval: null,
       block: null,
     }));
@@ -186,17 +196,6 @@ describe("requestedScopes", () => {
       { auth: "oauth", scopes: ["openid", "read", "write"] },
       { auth: "other", scopes: ["x"] },
     ]);
-  });
-});
-
-describe("availabilityChange", () => {
-  it("blocks a tool switched off, lifts the organization's block of one switched on", () => {
-    expect(availabilityChange({ status: "available", block: null }, false)).toBe("block");
-    expect(availabilityChange({ status: "blocked", block: { by: "u", at: "" } }, true)).toBe(
-      "unblock",
-    );
-    expect(availabilityChange({ status: "available", block: null }, true)).toBeNull();
-    expect(availabilityChange({ status: "blocked", block: { by: "u", at: "" } }, false)).toBeNull();
   });
 });
 
@@ -217,6 +216,31 @@ describe("the review queue", () => {
       queue.map((entry) => [key(entry.name, entry.fingerprint!), "approved" as const]),
     );
     expect(nextUndecided(queue, all, key("a", "1"))).toBeNull();
+  });
+
+  it("keeps two quick decisions apart: a move made while a write ran stands", () => {
+    // « a » approved, then the reader went on to « c » before the write answered.
+    const first = afterDecision(queue, { current: key("c", "3"), decided: new Map() }, "approved", [
+      key("a", "1"),
+    ]);
+    expect(first.current).toBe(key("c", "3"));
+    expect([...first.decided]).toEqual([[key("a", "1"), "approved"]]);
+    // « c » blocked from there: the reader moves on to the one left.
+    const second = afterDecision(
+      queue,
+      { current: key("c", "3"), decided: first.decided },
+      "blocked",
+      [key("c", "3")],
+    );
+    expect(second.current).toBe(key("b", "2"));
+    expect(second.decided.get(key("a", "1"))).toBe("approved");
+    const last = afterDecision(
+      queue,
+      { current: key("b", "2"), decided: second.decided },
+      "approved",
+      [key("b", "2")],
+    );
+    expect(last.current).toBeNull();
   });
 
   it("reads A, B, J and K, never with a modifier nor while typing in a field", () => {

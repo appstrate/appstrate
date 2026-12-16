@@ -37,7 +37,7 @@ export function SheetTools({
   published,
 }: {
   packageId: string;
-  row: Pick<LibraryPackageItem, "placements" | "active_by_default" | "source_kind">;
+  row: Pick<LibraryPackageItem, "source_kind">;
   /** The package draft, when the reader writes it: the declaration is then edited here. */
   definition?: Versioned<OrgPackageItemDetail>;
   /** The reader decides for the organization: `org-integrations:configure`, or the home's writer. */
@@ -66,10 +66,6 @@ export function SheetTools({
       published,
     ),
     decides,
-    spaces: {
-      active: row.placements.filter((placement) => placement.state === "active").length,
-      everywhere: row.active_by_default,
-    },
     forkable: system,
   };
   return definition ? (

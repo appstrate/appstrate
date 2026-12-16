@@ -46,7 +46,7 @@ import {
 } from "../integration-service.ts";
 import {
   approvedFingerprintsByTool,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
   toolBlockedInSpace,
@@ -534,8 +534,7 @@ export async function listRemoteTools(
       }
     }
   }
-  const policy =
-    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest));
+  const policy = input.policy ?? (await loadToolPolicy(input.scope, input.integrationId, manifest));
   const offered = offeredRemoteToolNames(
     manifest,
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
@@ -616,7 +615,7 @@ export async function callRemoteTool(
   },
 ): Promise<CallToolResult> {
   const manifest = await loadStreamableRemote(input.scope, input.integrationId);
-  const policy = await loadToolSpacePolicy(input.scope, input.integrationId, manifest);
+  const policy = await loadToolPolicy(input.scope, input.integrationId, manifest);
   if (policy.blocks.includes(input.name)) {
     throw toolBlockedInSpace(input.integrationId, input.name);
   }

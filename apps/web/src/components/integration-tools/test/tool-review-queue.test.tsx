@@ -14,18 +14,16 @@ await i18nReady;
 
 const definition = (description: string, properties: Record<string, unknown>) => ({
   description,
-  annotations: { readOnlyHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: false },
   inputSchema: { type: "object", properties, required: ["query"] },
 });
 const changed: ReviewItem = {
   name: "search",
   fingerprint: "fp-new",
-  description: "Search pages and blocks",
   definition: definition("Search pages and blocks", {
     query: { type: "string" },
     cursor: { type: "string", description: "Next page" },
   }),
-  hints: { readOnly: false, destructive: false },
   approved: {
     fingerprint: "fp-old",
     definition: definition("Search pages", {
@@ -39,32 +37,24 @@ const changed: ReviewItem = {
 const fresh: ReviewItem = {
   name: "export",
   fingerprint: "fp-e",
-  description: "Export a page",
   definition: { description: "Export a page", inputSchema: { type: "object", properties: {} } },
-  hints: { readOnly: false, destructive: false },
   approved: null,
 };
 const nameOf = (id: string) => (id === "u_1" ? "Alice Martin" : null);
 
 describe("ToolReviewDetail", () => {
-  it("shows a changed description as a removed line and an added line", () => {
+  it("shows what changed since the approval: the description's lines, then each parameter", () => {
     const html = render(
       <ToolReviewDetail item={changed} row={undefined} scoped={false} nameOf={nameOf} />,
     );
     expect(html).toContain('data-testid="tool-review-description-diff-search"');
     expect(html).toMatch(/line-through[^>]*>.*Search pages</);
     expect(html).toContain("Search pages and blocks");
-    expect(html).toContain("Définition modifiée");
-    expect(html).toContain("Écriture selon le serveur");
+    expect(html).toContain(">Définition modifiée<");
+    expect(html).toContain(">Écriture<");
     expect(html).toContain("par Alice Martin");
     // No OAuth auth: no scopes to show.
     expect(html).not.toContain("Scopes requis");
-  });
-
-  it("marks the parameters added, unchanged and removed since the approval", () => {
-    const html = render(
-      <ToolReviewDetail item={changed} row={undefined} scoped={false} nameOf={nameOf} />,
-    );
     const change = (name: string) =>
       new RegExp(`data-testid="tool-review-param-${name}"(?: data-change="([a-z]+)")?`).exec(
         html,
@@ -85,12 +75,28 @@ describe("ToolReviewDetail", () => {
     );
     expect(html).not.toContain("tool-review-description-diff-");
     expect(html).toContain("Export a page");
-    expect(html).toContain(">Nouveau<");
-    expect(html).toContain("Aucune annotation du serveur");
+    expect(html).toContain(">À examiner<");
+    // Not annotated by the server: filed as destructive.
+    expect(html).toContain(">Destructif<");
     expect(html).toContain("Aucun paramètre.");
     expect(html).toContain("Scopes requis");
     expect(html).toContain("pages:read");
     expect(html).toContain("Voir la définition brute (JSON)");
+  });
+
+  it("says a definition past the size cap was not kept, with nothing to read nor diff", () => {
+    const html = render(
+      <ToolReviewDetail
+        item={{ ...changed, definition: null }}
+        row={undefined}
+        scoped={false}
+        nameOf={nameOf}
+      />,
+    );
+    expect(html).toContain("Définition trop volumineuse, non conservée.");
+    expect(html).not.toContain("tool-review-params-");
+    expect(html).not.toContain("tool-review-description-diff-");
+    expect(html).not.toContain('data-testid="tool-definition-search"');
   });
 });
 

@@ -116,40 +116,15 @@ export async function readToolAdmission(
   orgId: string,
   packageId: string,
   executor: DbOrTx = db,
+  lock?: "update",
 ): Promise<ToolAdmission> {
-  const [row] = await executor
+  const query = executor
     .select({ toolAdmission: orgPackageSettings.toolAdmission })
     .from(orgPackageSettings)
     .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
     .limit(1);
+  const [row] = await (lock ? query.for(lock) : query);
   return row?.toolAdmission ?? "review";
-}
-
-/**
- * Sets the rule under the `packages` row (`FOR SHARE`, as {@link updateOrgPackageSettings}); answers
- * the rule it replaced. It decides only listings recorded from then on.
- */
-export async function setToolAdmission(
-  orgId: string,
-  packageId: string,
-  admission: ToolAdmission,
-): Promise<ToolAdmission> {
-  return db.transaction(async (tx) => {
-    await lockPlaceablePackage(tx, orgId, packageId, "share");
-    const [before] = await tx
-      .select({ toolAdmission: orgPackageSettings.toolAdmission })
-      .from(orgPackageSettings)
-      .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
-      .for("update");
-    await tx
-      .insert(orgPackageSettings)
-      .values({ orgId, packageId, toolAdmission: admission })
-      .onConflictDoUpdate({
-        target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
-        set: { toolAdmission: admission, updatedAt: new Date() },
-      });
-    return before?.toolAdmission ?? "review";
-  });
 }
 
 /** A space the caller sees the package in, and whether it configures the package's type there. */

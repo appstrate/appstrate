@@ -7,36 +7,18 @@
  * definition (its parameters, what changed since the approval).
  */
 
+import { toolKind, type ToolKind } from "@appstrate/core/integration";
 import { asRecord } from "@appstrate/core/safe-json";
 import {
   latestApprovals,
   reviewKey,
-  type CatalogRow,
   type ReviewItem,
   type ToolDefinition,
   type ToolPolicy,
 } from "./integration-tool-policy";
-
-/** Where a tool is shown, from its MCP `annotations`; a tool the server says nothing of is destructive. */
-export type ToolKind = "read" | "write" | "destructive";
+import type { ToolStatus } from "./tool-status";
 
 const TOOL_KINDS = ["read", "write", "destructive"] as const satisfies readonly ToolKind[];
-
-/**
- * `readOnlyHint: true` → read; `destructiveHint: true` → destructive; `readOnlyHint: false` and not
- * destructive → write; nothing said (no annotation, no definition) → destructive. Only a literal
- * boolean counts: the annotations are the server's claims, never verified.
- */
-export function toolKind(definition: ToolDefinition | undefined): ToolKind {
-  const annotations = asRecord(asRecord(definition).annotations);
-  if (annotations.destructiveHint === true) return "destructive";
-  if (annotations.readOnlyHint === true) return "read";
-  if (annotations.readOnlyHint === false) return "write";
-  return "destructive";
-}
-
-/** A tool's state for the organization; `draft`: declared by the draft, not in the saved catalog. */
-export type OrgToolStatus = "pending" | "available" | "blocked" | "missing" | "draft";
 
 /** Who decided and when; `by` null: nobody (an automatic approval, or a deleted author). */
 export interface ToolDecision {
@@ -44,43 +26,23 @@ export interface ToolDecision {
   at: string;
 }
 
-/** One row of the tab. */
 export interface OrgToolRow {
   name: string;
   description?: string;
-  origin: ToolPolicy["tools"][number]["origin"] | "draft";
-  status: OrgToolStatus;
-  /** A pending tool an approval covered at another definition: « Définition modifiée ». */
+  /** `draft`: declared by the draft, not in the saved catalog. */
+  status: ToolStatus;
+  /** A pending tool an approval covered at another definition. */
   changed: boolean;
   kind: ToolKind;
-  /** The definition listed now (the first listing carrying one), else the approved one. */
-  definition: ToolDefinition;
-  /** The scopes it requires per auth (the draft's when the reader edits it). */
   permissions?: Readonly<Record<string, readonly string[]>>;
-  /** The newest approval of the organization. */
   approval: ToolDecision | null;
-  /** The organization's block. */
   block: ToolDecision | null;
 }
 
-/** The definition a tool's server lists now (the first listing carrying one), else the one last approved. */
-export function currentDefinition(
-  policy: Pick<ToolPolicy, "listed" | "approvals">,
-  name: string,
-  latest = latestApprovals(policy.approvals),
-): ToolDefinition {
-  return (
-    policy.listed.find((l) => l.name === name && l.definition !== null)?.definition ??
-    latest.get(name)?.definition ??
-    null
-  );
-}
-
 /**
- * The tab's rows: each tool of the policy view as the platform judged it for the organization
- * (`organization_status`: a space's own block is not the organization's), with the definition its
- * server lists now, else the one last approved. `drafted`: the scopes the draft declares per tool,
- * which replace the saved ones and add the tools the saved catalog does not list yet.
+ * The tab's rows, as judged for the organization (a space's own block is not the organization's),
+ * filed by the definition listed now, else the one last approved. `drafted`: the draft's scopes per
+ * tool, which replace the saved ones and add the tools the saved catalog does not list yet.
  */
 export function orgToolRows({
   policy,
@@ -90,17 +52,18 @@ export function orgToolRows({
   drafted?: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>;
 }): OrgToolRow[] {
   const latest = latestApprovals(policy.approvals);
+  const definitionOf = (name: string): ToolDefinition =>
+    policy.listed.find((l) => l.name === name && l.definition !== null)?.definition ??
+    latest.get(name)?.definition ??
+    null;
   const rows: OrgToolRow[] = policy.tools.map((tool) => {
-    const definition = currentDefinition(policy, tool.name, latest);
     const block = tool.block?.level === "organization" ? tool.block : null;
     return {
       name: tool.name,
       description: tool.description,
-      origin: tool.origin,
       status: tool.organization_status,
       changed: tool.organization_status === "pending" && tool.modified,
-      kind: toolKind(definition),
-      definition,
+      kind: toolKind(definitionOf(tool.name)?.annotations),
       permissions: drafted ? drafted.get(tool.name) : tool.policy?.required_scopes,
       approval: tool.approval
         ? { by: tool.approval.approved_by, at: tool.approval.approved_at }
@@ -113,11 +76,9 @@ export function orgToolRows({
     if (saved.has(name)) continue;
     rows.push({
       name,
-      origin: "draft",
       status: "draft",
       changed: false,
       kind: "destructive",
-      definition: null,
       permissions,
       approval: null,
       block: null,
@@ -126,36 +87,40 @@ export function orgToolRows({
   return rows;
 }
 
-/** The rows as the review reads a catalog: their names and the ones waiting. */
-export function reviewCatalog(rows: readonly OrgToolRow[]): CatalogRow[] {
-  return rows.flatMap((row) =>
-    row.status === "draft" ? [] : [{ name: row.name, status: row.status }],
+/** The non-empty groups, in `TOOL_KINDS` order, each keeping the catalog's order. */
+export function groupRows<R extends Pick<OrgToolRow, "kind">>(
+  rows: readonly R[],
+): { kind: ToolKind; rows: R[] }[] {
+  return TOOL_KINDS.map((kind) => ({ kind, rows: rows.filter((row) => row.kind === kind) })).filter(
+    (group) => group.rows.length > 0,
   );
 }
 
-/** Whether an agent may call the tool, for the organization. */
-export const isAuthorized = (row: Pick<OrgToolRow, "status">): boolean =>
-  row.status === "available";
-
-/** The statuses the toolbar filters by, in its order (« Tous » is no filter). */
-export const TOOL_FILTERS = ["pending", "available", "blocked", "missing"] as const;
-export type ToolFilter = (typeof TOOL_FILTERS)[number];
-
-/** How many rows each filter keeps. */
-export function filterCounts(rows: readonly OrgToolRow[]): Record<ToolFilter, number> {
-  const counts: Record<ToolFilter, number> = { pending: 0, available: 0, blocked: 0, missing: 0 };
-  for (const row of rows) if (row.status !== "draft") counts[row.status] += 1;
-  return counts;
-}
-
-/** The rows per group, in `TOOL_KINDS` order, each group's rows in the catalog's order. */
-export function groupRows(rows: readonly OrgToolRow[]): { kind: ToolKind; rows: OrgToolRow[] }[] {
-  return TOOL_KINDS.map((kind) => ({ kind, rows: rows.filter((row) => row.kind === kind) }));
+/**
+ * A row's deeds the tab offers. `drafted`: the tools the draft declares, when the reader writes it;
+ * `saved`: those the saved package declares, whose approval the server refuses to withdraw.
+ */
+export function toolRowDeeds(
+  row: Pick<OrgToolRow, "name" | "approval">,
+  context: {
+    drafted: ReadonlySet<string> | null;
+    toDeclare: readonly string[];
+    saved: ReadonlySet<string>;
+    decides: boolean;
+  },
+): { editScopes: boolean; declare: boolean; removePolicy: boolean; revoke: boolean } {
+  const { drafted, toDeclare, saved, decides } = context;
+  return {
+    editScopes: drafted !== null,
+    declare: drafted !== null && toDeclare.includes(row.name),
+    removePolicy: drafted?.has(row.name) ?? false,
+    revoke: decides && row.approval !== null && !saved.has(row.name),
+  };
 }
 
 /**
- * The scopes a connection asks for, per auth: the auth's own required scopes, plus those of every
- * tool agents may call. A blocked tool asks for nothing.
+ * The scopes a connection asks for, per auth: the auth's own, plus those of every tool agents may
+ * call. A blocked tool asks for nothing.
  */
 export function requestedScopes(
   rows: readonly OrgToolRow[],
@@ -169,7 +134,7 @@ export function requestedScopes(
   };
   for (const [auth, scopes] of Object.entries(authScopes)) add(auth, scopes);
   for (const row of rows) {
-    if (!isAuthorized(row)) continue;
+    if (row.status !== "available") continue;
     for (const [auth, scopes] of Object.entries(row.permissions ?? {})) add(auth, scopes);
   }
   return [...byAuth]
@@ -177,24 +142,14 @@ export function requestedScopes(
     .map(([auth, scopes]) => ({ auth, scopes: [...scopes].sort() }));
 }
 
-/** A switch moved on a row: what it asks for. Turning a tool off blocks it, after a confirmation. */
-export function availabilityChange(
-  row: Pick<OrgToolRow, "status" | "block">,
-  checked: boolean,
-): "block" | "unblock" | null {
-  if (checked) return row.block ? "unblock" : null;
-  return row.block ? null : "block";
-}
-
-// ─── The review queue ────────────────────────────────────────────
-
-/** A decision the queue recorded on one of its tools. */
 export type QueueDecision = "approved" | "blocked";
 
-/**
- * The queue's tool to show after `key`: the next one not decided yet, wrapping around, else
- * `null` (every tool is decided).
- */
+export interface QueueState {
+  current: string;
+  decided: ReadonlyMap<string, QueueDecision>;
+}
+
+/** The queue's next tool after `key` not decided yet, wrapping around; `null` once all are. */
 export function nextUndecided(
   items: readonly ReviewItem[],
   decided: ReadonlyMap<string, QueueDecision>,
@@ -208,13 +163,27 @@ export function nextUndecided(
   return null;
 }
 
-/** What a key pressed in the queue asks for: A approve, B block, J next, K previous. */
+/**
+ * The queue once `keys` are decided: the reader moves on only if still on a decided tool (a move
+ * made while the write ran stands); `current` is `null` once every tool is decided.
+ */
+export function afterDecision(
+  items: readonly ReviewItem[],
+  state: QueueState,
+  kind: QueueDecision,
+  keys: readonly string[],
+): { current: string | null; decided: ReadonlyMap<string, QueueDecision> } {
+  const decided = new Map(state.decided);
+  for (const key of keys) decided.set(key, kind);
+  const following = nextUndecided(items, decided, state.current);
+  const moves = following === null || keys.includes(state.current);
+  return { current: moves ? following : state.current, decided };
+}
+
+/** A approve, B block, J next, K previous. */
 export type ReviewShortcut = "approve" | "block" | "next" | "previous";
 
-/**
- * The shortcut of a key press in the queue, `null` for any other key, a key typed with a modifier,
- * or one typed in a field (an input, a text area, an editable region).
- */
+/** `null` for any other key, one typed with a modifier, or one typed in a field. */
 export function reviewShortcut(event: {
   key: string;
   altKey?: boolean;
@@ -240,7 +209,6 @@ export function reviewShortcut(event: {
   }
 }
 
-/** One parameter of a tool, read from its input schema. */
 export interface ToolParam {
   name: string;
   type: string;
@@ -256,7 +224,6 @@ function schemaType(schema: Record<string, unknown>): string {
   return "—";
 }
 
-/** The parameters a definition's `inputSchema` declares, in its order. */
 function toolParams(definition: ToolDefinition | undefined): ToolParam[] {
   const schema = asRecord(asRecord(definition).inputSchema);
   const properties = asRecord(schema.properties);
@@ -310,7 +277,6 @@ export function paramRows(
   return rows;
 }
 
-/** A definition's description, `null` when it carries none. */
 export function definitionDescription(definition: ToolDefinition | undefined): string | null {
   const description = asRecord(definition).description;
   return typeof description === "string" && description.trim() !== "" ? description : null;

@@ -3,9 +3,9 @@
 /**
  * Spawn resolver — the tool policy reaches the sidecar: the tools the space and the organization
  * block through `blockedTools`, and through `approvedToolFingerprints` the fingerprints the
- * organization approved for every
- * exposed tool holding an approval (declared or not, closed or open catalog) and for each
- * undeclared tool the agent names on a closed remote catalog (`[]` when none is approved).
+ * organization approved for every exposed tool holding an approval (declared or not, closed or open
+ * catalog) and for each undeclared tool the agent names on a closed remote catalog (`[]` when none
+ * is approved).
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";

@@ -63,6 +63,7 @@ import {
   findRuntimeBinding,
   getIntegrationSourceKind,
   getRemoteSource,
+  toolKind,
 } from "../src/integration.ts";
 import { validateManifest, metaSchema } from "../src/validation.ts";
 import { TOOL_NAME_MAX_LEN } from "../src/naming.ts";
@@ -3450,5 +3451,17 @@ describe("selectsPlatformLog", () => {
   it("is false when the selection does not name `log`", () => {
     expect(selectsPlatformLog(entry(["note", "pin"]))).toBe(false);
     expect(selectsPlatformLog(entry([]))).toBe(false);
+  });
+});
+
+describe("toolKind", () => {
+  it("reads the MCP annotations with their defaults", () => {
+    expect(toolKind({ readOnlyHint: true })).toBe("read");
+    expect(toolKind({ readOnlyHint: true, destructiveHint: true })).toBe("destructive");
+    expect(toolKind({ destructiveHint: false })).toBe("write");
+    expect(toolKind({ readOnlyHint: false, destructiveHint: false })).toBe("write");
+    expect(toolKind({ readOnlyHint: false })).toBe("destructive");
+    expect(toolKind(undefined)).toBe("destructive");
+    expect(toolKind({ readOnlyHint: "true" })).toBe("destructive");
   });
 });

@@ -40,7 +40,7 @@ import type { ProxyConnectionStatus } from "../integration-connections.ts";
 import {
   apiCallBlocks,
   declaredToolNames,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   unblockedApprovedToolNames,
   type ToolSpacePolicy,
 } from "../integration-tool-catalog.ts";
@@ -567,7 +567,7 @@ export async function listIntegrationTools(
           manifest,
           connections,
           apiCallNames: apiCallToolNames(id, namespace, manifest),
-          policy: await loadToolSpacePolicy(scope, id, manifest),
+          policy: await loadToolPolicy(scope, id, manifest),
         };
       }),
   );

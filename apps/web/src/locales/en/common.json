@@ -323,6 +323,7 @@
   "apiError.remote_mcp_endpoint_not_proxied": "This MCP endpoint can only be reached through the integration's tools, which apply this space's tool policy.",
   "apiError.tool_approvals_limit": "This tool already has the maximum number of approved definitions. Withdraw the approval of one definition of the tool first (one by fingerprint, or all of them), then approve the definition to keep.",
   "apiError.tool_blocks_limit": "A space would block more than the maximum number of tools of this integration, its own blocks and the organization's together: lift a block before adding another.",
+  "apiError.tool_declared_by_integration": "The integration declares this tool: its approval cannot be withdrawn, because its next listing would approve it again. Block the tool instead.",
   "apiError.tool_governed_by_organization": "The organization blocked this tool: a space cannot lift a block the organization set. Ask someone who manages the organization's integrations.",
   "apiError.tool_hidden": "The platform hides this tool in every space: it cannot be approved.",
   "apiError.tool_definition_not_approved": "This tool's definition is not an approved one: review it in the Tools tab of the integration's sheet.",

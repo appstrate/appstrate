@@ -13,7 +13,12 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq } from "drizzle-orm";
 import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import { toolDefinitionFingerprint } from "@appstrate/mcp-transport";
-import { auditEvents, integrationToolApprovals, type ToolAdmission } from "@appstrate/db/schema";
+import {
+  auditEvents,
+  integrationToolApprovals,
+  orgPackageSettings,
+  type ToolAdmission,
+} from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -31,7 +36,7 @@ import {
   snapshotTools,
   tool,
 } from "../../helpers/tool-policy.ts";
-import { setToolAdmission } from "../../../src/services/org-package-settings.ts";
+import { readToolSnapshots } from "../../../src/services/integration-tool-snapshot-reads.ts";
 
 const ID = "@acme/files";
 
@@ -55,7 +60,8 @@ describe("the organization's admission of listed tools", () => {
         ...opts,
       }),
     );
-  const rule = (admission: ToolAdmission) => setToolAdmission(ctx.orgId, ID, admission);
+  const rule = (toolAdmission: ToolAdmission) =>
+    db.insert(orgPackageSettings).values({ orgId: ctx.orgId, packageId: ID, toolAdmission });
   const list = (tools: Tool[], connectionId?: string) =>
     snapshotTools({ orgId: ctx.orgId, packageId: ID }, tools, { connectionId });
   /** `tool:fingerprint:author` of every approval, the author `auto` when there is none. */
@@ -92,7 +98,9 @@ describe("the organization's admission of listed tools", () => {
     await list([
       reads,
       annotated("wipe", { readOnlyHint: true, destructiveHint: true }),
+      // Neither a tool the server says is not read-only nor a non-destructive write is a read.
       annotated("write_file", { readOnlyHint: false }),
+      annotated("edit", { destructiveHint: false }),
       tool("plain"),
     ]);
     expect(await approvals()).toEqual([at(reads)]);
@@ -179,10 +187,11 @@ describe("the organization's admission of listed tools", () => {
 
     await db.delete(integrationToolApprovals);
     await list(oversizedListing());
-    const kept = await db.select().from(integrationToolApprovals);
+    const [snapshot] = await readToolSnapshots({ orgId: ctx.orgId, packageId: ID });
     // Only the tools whose definition was kept: the oversized tail is listed by name only.
-    expect(kept.length).toBeGreaterThan(0);
-    expect(kept.length).toBeLessThan(oversizedListing().length);
+    const readable = snapshot!.tools.filter((t) => t.definition !== null).length;
+    expect(readable).toBeLessThan(oversizedListing().length);
+    expect(await db.select().from(integrationToolApprovals)).toHaveLength(readable);
   });
 
   it("approves nothing on an open catalog: its tools need no approval", async () => {

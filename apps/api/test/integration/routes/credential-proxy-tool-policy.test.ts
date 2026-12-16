@@ -169,7 +169,7 @@ describe("the tool policy over a remote integration's typed tools", () => {
     const server = serve("Writes a file.");
     // The manifest now hides `write_file`; `read_file`, declared, stays pinned at its live definition.
     await seedProxyIntegration(ctx, closed(server.url, { hiddenTools: ["write_file"] }));
-    await approveLive("write_file", "read_file");
+    await approveLive("write_file");
     server.requests.length = 0;
 
     expect(await listNames()).toEqual([DECLARED]);

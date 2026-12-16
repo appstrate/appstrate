@@ -167,8 +167,9 @@ describe("an integration's configuration with a space selected", () => {
 // configures the integration there withdraws an allowed one; « Tous les espaces » says where they
 // are decided, nothing else.
 describe("an integration's tools in its Configuration", () => {
-  const STATUS = 'data-testid="tool-space-status-search"';
-  const WITHDRAW = 'data-testid="tool-space-withdraw-fetch"';
+  const STATUS = 'data-testid="tool-status-search"';
+  // « Retirer de cet espace » sits in the row's menu.
+  const WITHDRAW = 'aria-label="Actions pour fetch"';
   const CALLOUT = 'data-testid="tool-space-callout"';
 
   function tools(overview: boolean, workingGrants: string[], spaceIds = ["spc_a", "spc_b"]) {

@@ -15,11 +15,9 @@ await i18nReady;
 
 const row = (name: string, part: Partial<ToolTableRow> = {}): ToolTableRow => ({
   name,
-  origin: "listed",
   status: "available",
   changed: false,
   kind: "read",
-  definition: null,
   approval: null,
   block: null,
   scopesUnknown: false,
@@ -51,10 +49,10 @@ describe("ToolGroupTable", () => {
   it("heads the group with its counts", () => {
     const html = table([row("a"), row("b", { status: "blocked", block: { by: null, at: "" } })]);
     expect(html).toContain(">Lecture seule<");
-    expect(html).toContain("2 outils · 1 autorisé");
+    expect(html).toContain("Disponibles : 1 sur 2");
   });
 
-  it("draws the « Autorisé » switch on for an available tool, off for a blocked one", () => {
+  it("draws the « Disponible » switch on for an available tool, off for a blocked one", () => {
     const html = table([
       row("on"),
       row("off", { status: "blocked", block: { by: "u_1", at: "2026-12-02T00:00:00.000Z" } }),
@@ -79,13 +77,6 @@ describe("ToolGroupTable", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="tool-review-open-wait"/);
   });
 
-  it("shows the first five rows and the way to the others", () => {
-    const html = table(Array.from({ length: 8 }, (_, i) => row(`t${i}`)));
-    expect(html).toContain('data-testid="tool-authorized-t4"');
-    expect(html).not.toContain('data-testid="tool-authorized-t5"');
-    expect(html).toContain("Afficher les 3 autres");
-  });
-
   it("flags a callable OAuth tool without a declared scope", () => {
     const html = table([row("bare", { scopesUnknown: true })]);
     expect(html).toContain(">Scopes requis<");
@@ -102,8 +93,8 @@ describe("ToolGroupTable", () => {
 
 describe("orgToolStatusLabel", () => {
   const t = i18n.t.bind(i18n);
-  it("says one status, with who blocked and an automatic approval under it", () => {
-    expect(orgToolStatusLabel(row("x", { status: "pending" }), t, nameOf).label).toBe("Nouveau");
+  it("says the status in a space's words, with who blocked and an automatic approval under it", () => {
+    expect(orgToolStatusLabel(row("x", { status: "pending" }), t, nameOf).label).toBe("À examiner");
     expect(
       orgToolStatusLabel(row("x", { status: "pending", changed: true }), t, nameOf).label,
     ).toBe("Définition modifiée");
@@ -112,14 +103,17 @@ describe("orgToolStatusLabel", () => {
       t,
       nameOf,
     );
-    expect(blocked.label).toBe("Bloqué");
+    expect(blocked.label).toBe("Bloqué par l’organisation");
     expect(blocked.detail).toStartWith("par Alice Martin, le ");
     const automatic = orgToolStatusLabel(
       row("x", { approval: { by: null, at: "2026-12-01T00:00:00.000Z" } }),
       t,
       nameOf,
     );
-    expect([automatic.label, automatic.detail]).toEqual(["Autorisé", "automatiquement"]);
-    expect(orgToolStatusLabel(row("x", { status: "missing" }), t, nameOf).label).toBe("Disparu");
+    expect([automatic.label, automatic.detail]).toEqual(["Disponible", "automatiquement"]);
+    expect(orgToolStatusLabel(row("x", { status: "missing" }), t, nameOf).label).toBe(
+      "Absent du serveur",
+    );
+    expect(orgToolStatusLabel(row("x", { status: "draft" }), t, nameOf).label).toBe("Brouillon");
   });
 });

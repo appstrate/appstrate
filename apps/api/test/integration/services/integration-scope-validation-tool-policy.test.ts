@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization's approved tools count as known tool names when an agent's selection is validated,
- * but only the ones the policy still stands behind: an approval recorded before the manifest hid
- * the tool counts for nothing, nor does one the server's listing has moved past. A tool the server
- * moved past its approved definitions is refused as `tool_definition_changed`, declared or not, on
- * an open or a closed catalog; a declared tool is pinned at its first listed definition.
+ * The organization's approved tools count as known tool names when an agent's selection is
+ * validated, but only the ones the policy still stands behind: an approval recorded before the
+ * manifest hid the tool counts for nothing, nor does one the server's listing has moved past. A
+ * tool the server moved past its approved definitions is refused as `tool_definition_changed`,
+ * declared or not, on an open or a closed catalog; a declared tool is pinned at its first listed
+ * definition.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -116,13 +117,12 @@ describe("validateAgentIntegrationSelections — approved tools", () => {
   for (const { title, manifest } of pinnedCatalogs) {
     it(`refuses ${title} the server now lists at another definition`, async () => {
       await seedProxyIntegration(ctx, manifest);
-      // Declared: pinned by this first listing; on an open catalog: unpinned, and known.
-      await snapshotTools(orgPolicyTarget(ctx, ID), [tool("write_file", "Writes a file.")]);
-      expect(await toolRefusals()).toEqual([]);
-
       await insertToolApprovals(orgPolicyTarget(ctx, ID), [
         { toolName: "write_file", fingerprint: toolFingerprint("write_file", "Writes a file.") },
       ]);
+      await snapshotTools(orgPolicyTarget(ctx, ID), [tool("write_file", "Writes a file.")]);
+      expect(await toolRefusals()).toEqual([]);
+
       await snapshotTools(orgPolicyTarget(ctx, ID), [
         tool("write_file", "Writes a file, then mails it."),
       ]);

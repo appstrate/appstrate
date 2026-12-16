@@ -2,9 +2,10 @@
 
 /**
  * A tool policy, a space's blocks or the organization's approvals, rule and blocks, is a person's
- * decision on the dashboard: every other credential is refused on the writes of both levels — the chat's loopback bearer, a
- * third-party OAuth client's token, and the session or a minted MCP instance token re-entering
- * through `invoke_operation`'s in-process dispatch — and those writes are not in the MCP catalog.
+ * decision on the dashboard: every other credential is refused on the writes of both levels — the
+ * chat's loopback bearer, a third-party OAuth client's token, and the session or a minted MCP
+ * instance token re-entering through `invoke_operation`'s in-process dispatch — and those writes
+ * are not in the MCP catalog.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";

@@ -21,7 +21,7 @@ import {
   requireAnyCeiling,
   requirePermission,
 } from "../middleware/require-permission.ts";
-import { notFound } from "../lib/errors.ts";
+import { invalidRequest, notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
 import { setOrgDefaultIntegrationClient } from "../services/oauth-clients.ts";
@@ -44,17 +44,11 @@ import {
   upsertOrgIntegrationDefault,
 } from "../services/org-integration-defaults-service.ts";
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
-import { assertCatalogPackageRead, holdsPackageWriteAuthority } from "../lib/package-access.ts";
+import { assertCatalogPackageRead, mayDecideTools } from "../lib/package-access.ts";
 import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
-import { toolFingerprintSchema } from "@appstrate/core/sidecar-types";
-import { invalidRequest } from "../lib/errors.ts";
-import {
-  approveTools,
-  revokeToolApproval,
-  type OrganizationToolPolicyTarget,
-} from "../services/integration-tool-policy.ts";
-import { setToolAdmission } from "../services/org-package-settings.ts";
-import { admitSnapshotTools } from "../services/integration-tool-admission.ts";
+import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import { approveTools, revokeToolApproval } from "../services/integration-tool-policy.ts";
+import { setToolAdmission } from "../services/integration-tool-admission.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -63,7 +57,6 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
-  approveToolsSchema,
   auditToolPolicy,
   clientCaller,
   governanceEffectAudit,
@@ -106,7 +99,20 @@ export const scopeSetUpdateSchema = z
   });
 
 /** Body of `PUT …/tool-policy/admission`: the rule, whole. */
-export const toolAdmissionSchema = z.object({ tool_admission: z.enum(TOOL_ADMISSIONS) }).strict();
+export const setToolAdmissionSchema = z
+  .object({ tool_admission: z.enum(TOOL_ADMISSIONS) })
+  .strict();
+
+export const approveToolsSchema = z
+  .object({
+    tools: z
+      .array(
+        z.object({ name: observedToolNameSchema, fingerprint: toolFingerprintSchema }).strict(),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
 
 /** Body of a reset of team spaces to the organization's admin pin or default. */
 export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSchema }).strict();
@@ -202,24 +208,19 @@ export function createOrgIntegrationsRouter() {
     return c.body(null, 204);
   });
 
-  const toolPolicyTarget = async (c: Context<AppEnv>): Promise<OrganizationToolPolicyTarget> => {
+  const toolPolicyTarget = async (c: Context<AppEnv>) => {
     const { orgId } = getOrgScope(c);
     const packageId = packageIdOf(c);
     // 404 a package that is not an integration of the organization before any write.
-    await loadManifestOrThrow({ orgId }, packageId);
-    return { level: { orgId, spaceId: null }, packageId, actor: getActor(c) };
+    const manifest = await loadManifestOrThrow({ orgId }, packageId);
+    return { level: { orgId, spaceId: null }, packageId, actor: getActor(c), manifest };
   };
   const toolPolicy = toolPolicyHandlers(toolPolicyTarget);
-  /**
-   * Who decides the organization's tools of an integration: `org-integrations:configure`, or
-   * whoever may write the integration in its home (its author already makes a tool available by
-   * declaring it). The ceiling half caps a delegated credential before the home is read.
-   */
+  // The ceiling half caps a delegated credential before the home is read.
   const decideTools = [
     requireAnyCeiling(["org-integrations:configure", "integrations:write"]),
     async (c: Context<AppEnv>, next: Next): Promise<void> => {
-      if (c.get("permissions")?.has("org-integrations:configure")) return next();
-      if (await holdsPackageWriteAuthority(c, packageIdOf(c))) return next();
+      if (await mayDecideTools(c, packageIdOf(c))) return next();
       throw permissionDenied(c, "org-integrations:configure|integrations:write");
     },
   ] as const;
@@ -227,24 +228,9 @@ export function createOrgIntegrationsRouter() {
   const path = "/:scope{@[^/]+}/:name/tool-policy";
   router.get(path, ...decideTools, toolPolicy.read);
   router.put(`${path}/admission`, ...write, async (c) => {
-    const target = await toolPolicyTarget(c);
-    const body = await readJsonBody(c, toolAdmissionSchema);
-    const before = await setToolAdmission(
-      target.level.orgId,
-      target.packageId,
-      body.tool_admission,
-    );
-    if (before !== body.tool_admission) {
-      await recordAuditFromContext(c, {
-        action: "integration.tool_admission.updated",
-        resourceType: "integration",
-        resourceId: target.packageId,
-        before: { toolAdmission: before },
-        after: { toolAdmission: body.tool_admission },
-      });
-      // The rule also holds for the tools waiting now, not only for the next listing.
-      await admitSnapshotTools({ orgId: target.level.orgId, packageId: target.packageId });
-    }
+    const { level, packageId, manifest } = await toolPolicyTarget(c);
+    const body = await readJsonBody(c, setToolAdmissionSchema);
+    await setToolAdmission(c, { orgId: level.orgId, packageId, manifest }, body.tool_admission);
     return c.json({ tool_admission: body.tool_admission });
   });
   router.post(`${path}/approvals`, ...write, async (c) => {
@@ -260,7 +246,12 @@ export function createOrgIntegrationsRouter() {
     const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
     if (!fingerprint.success)
       throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
-    const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
+    const revoked = await revokeToolApproval(
+      target,
+      target.manifest,
+      toolNameParam(c),
+      fingerprint.data,
+    );
     await auditToolPolicy(c, target, "integration.tool.approval_revoked", revoked);
     return c.body(null, 204);
   };

@@ -26,22 +26,6 @@ export type CatalogRow = Pick<ToolCatalogEntry, "name"> &
 
 export type ToolDefinition = ToolPolicy["listed"][number]["definition"];
 
-/** What a server says of a tool through its MCP `annotations`; an aid to a decision, not a fact. */
-export interface ToolHints {
-  readOnly: boolean;
-  destructive: boolean;
-}
-
-/** Only a literal `true` counts: anything else a server sends in `annotations` is ignored. */
-export function toolHints(definition: ToolDefinition): ToolHints {
-  const annotations = definition?.annotations;
-  const hints = annotations !== null && typeof annotations === "object" ? annotations : {};
-  return {
-    readOnly: (hints as Record<string, unknown>).readOnlyHint === true,
-    destructive: (hints as Record<string, unknown>).destructiveHint === true,
-  };
-}
-
 /** One tool awaiting a verdict. */
 export interface ReviewItem {
   name: string;
@@ -49,9 +33,6 @@ export interface ReviewItem {
   fingerprint: string | null;
   /** `null`: not listed, or past the snapshot's size cap and not kept. */
   definition: ToolDefinition;
-  description: string | null;
-  /** The server's own `annotations` of the tool: hints it declares about itself, never verified. */
-  hints: ToolHints;
   /** The definition approved before, when this one replaces it; `approved_by` null: automatic. */
   approved: {
     fingerprint: string;
@@ -74,14 +55,13 @@ export function latestApprovals(approvals: readonly Approval[]): Map<string, App
 }
 
 /**
- * The catalog's `pending` tools to review: one per listed definition no approval covers (two
- * connections may list two), and one without a definition for a tool no listing carries.
+ * The `pending` tools to review: one per listed definition no approval covers (two connections may
+ * list two), and one without a definition for a tool no listing carries.
  */
 export function reviewItems(
-  catalog: readonly CatalogRow[],
+  pending: readonly string[],
   policy: Pick<ToolPolicy, "listed" | "approvals">,
 ): ReviewItem[] {
-  const pending = catalog.filter((tool) => tool.status === "pending").map((tool) => tool.name);
   const approvedFingerprints = new Set(
     policy.approvals.map((approval) => `${approval.tool_name}\0${approval.fingerprint}`),
   );
@@ -100,30 +80,16 @@ export function reviewItems(
   return pending.flatMap((name): ReviewItem[] => {
     const listings = policy.listed.filter((listed) => listed.name === name);
     if (listings.length === 0) {
-      return [
-        {
-          name,
-          fingerprint: null,
-          definition: null,
-          description: null,
-          hints: toolHints(null),
-          approved: approvedOf(name),
-        },
-      ];
+      return [{ name, fingerprint: null, definition: null, approved: approvedOf(name) }];
     }
     return listings
       .filter((listed) => !approvedFingerprints.has(`${name}\0${listed.fingerprint}`))
-      .map((listed) => {
-        const description = listed.definition?.description;
-        return {
-          name,
-          fingerprint: listed.fingerprint,
-          definition: listed.definition,
-          description: typeof description === "string" ? description : null,
-          hints: toolHints(listed.definition),
-          approved: approvedOf(name),
-        };
-      });
+      .map((listed) => ({
+        name,
+        fingerprint: listed.fingerprint,
+        definition: listed.definition,
+        approved: approvedOf(name),
+      }));
   });
 }
 

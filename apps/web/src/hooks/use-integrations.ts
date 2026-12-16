@@ -416,6 +416,8 @@ export function useOrgToolPolicyActions(packageId: string) {
       unblock.mutate(toolName, { onSuccess: onDone }),
     /** Whether `action` is in flight for the tool `name`: a row waits on its own write only. */
     isPending,
+    /** Whether any write is in flight, whatever its tool: the review queue decides one at a time. */
+    isAnyPending: approve.isPending || Object.values(byName).some((write) => write.isPending),
     /** Whether any write is in flight for the tool `name`: its row is locked. */
     isBusy: (name: string): boolean =>
       isPending("approve", name) ||

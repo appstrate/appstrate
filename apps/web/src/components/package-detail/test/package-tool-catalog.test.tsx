@@ -25,13 +25,11 @@ describe("PackageToolCatalog, approvals", () => {
   it("reads an approved tool as available, naming no level: only the organization approves", () => {
     const html = renderTool({ status: "available" });
     expect(html).toContain(">Disponible<");
-    expect(html).not.toContain("Approuvé");
   });
 
   it("says a waiting tool waits for the organization, naming no space", () => {
     const html = renderTool({ status: "pending", modified: true });
     expect(html).toContain(">En attente de la décision de l’organisation<");
-    expect(html).not.toContain("cet espace");
   });
 });
 
@@ -111,27 +109,5 @@ describe("PackageToolCatalog, permissions", () => {
   it("flags a tool without a declared permission in the permissions column", () => {
     const html = render(<PackageToolCatalog tools={[{ name: "a", scopesUnknown: true }]} />);
     expect(html).toContain("sans permission déclarée");
-  });
-});
-
-describe("PackageToolCatalog, a row that opens", () => {
-  const tools: PackageTool[] = [
-    { name: "pending_tool", status: "pending" },
-    { name: "ok_tool", status: "available" },
-  ];
-  const cover = (html: string) => [...html.matchAll(/<button type="button" aria-label="([^"]*)"/g)];
-
-  it("names what the row's button opens, on the rows that open only", () => {
-    const html = render(
-      <PackageToolCatalog
-        tools={tools}
-        rowAction={() => {}}
-        rowActionable={(tool) => tool.status === "pending"}
-        rowActionLabel={(tool) => `Examiner « ${tool.name} »`}
-      />,
-    );
-    const labels = cover(html).map((match) => match[1]);
-    expect(labels).toContain("Examiner « pending_tool »");
-    expect(labels).not.toContain("Examiner « ok_tool »");
   });
 });

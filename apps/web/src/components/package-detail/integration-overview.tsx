@@ -86,7 +86,7 @@ export function IntegrationOverview({
   const connectionsTo = { pathname: location.pathname, hash: "#connections" };
   // The tools and their review are the organization's, on the sheet's « Outils ». No target for a
   // reader the sheet does not open for.
-  const toolsTarget = opens(packageId) ? { to: `${sheet(packageId)}#tools` } : undefined;
+  const toolsTarget = opens(packageId) ? { to: sheet(packageId, { tab: "tools" }) } : undefined;
   const labelFor = (auth: IntegrationAuthStatus) =>
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>

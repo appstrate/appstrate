@@ -81,26 +81,22 @@ export const fillerApprovals = (
 /** The fingerprint of the `i`-th {@link fillerApprovals} row. */
 export const fillerFingerprint = (i: number): string => i.toString(16).padStart(64, "0");
 
-/** Insert the organization's approval rows straight into the table, bypassing the approval route; one already there is kept. */
+/** Insert the organization's approval rows straight into the table, bypassing the approval route; one already there fails. */
 export const insertToolApprovals = (
   target: { orgId: string; packageId: string },
   rows: readonly ApprovalRow[],
 ) =>
-  db
-    .insert(integrationToolApprovals)
-    .values(
-      rows.map((row) => ({
-        orgId: target.orgId,
-        packageId: target.packageId,
-        toolName: row.toolName,
-        fingerprint: row.fingerprint,
-        definition: {},
-        approvedBy: row.approvedBy ?? null,
-        ...(row.approvedAt ? { approvedAt: row.approvedAt } : {}),
-      })),
-    )
-    // A declared tool's first listed definition may already be pinned by the listing itself.
-    .onConflictDoNothing();
+  db.insert(integrationToolApprovals).values(
+    rows.map((row) => ({
+      orgId: target.orgId,
+      packageId: target.packageId,
+      toolName: row.toolName,
+      fingerprint: row.fingerprint,
+      definition: {},
+      approvedBy: row.approvedBy ?? null,
+      ...(row.approvedAt ? { approvedAt: row.approvedAt } : {}),
+    })),
+  );
 
 /** Insert block rows straight into the table, bypassing the policy route. */
 export const insertToolBlocks = (target: ToolPolicyTarget, toolNames: readonly string[]) =>

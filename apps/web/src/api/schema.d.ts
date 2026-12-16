@@ -3548,7 +3548,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw every organization approval of a tool
-         * @description Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.
+         * @description Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.
          */
         delete: operations["revokeOrgIntegrationToolApproval"];
         options?: never;
@@ -3568,7 +3568,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw the organization's approval of one definition of a tool
-         * @description Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.
+         * @description Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two), and a dashboard session (any other credential: `403 dashboard_session_required`). Writes a level that governs every space: a user credential unconfined to spaces is required (403 for a token pinned to a space, any call through the space-pinned MCP endpoint and a chat bearer bound to spaces). Rate limited to 30 requests per minute.
          */
         delete: operations["revokeOrgIntegrationToolDefinitionApproval"];
         options?: never;
@@ -25002,6 +25002,17 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description `tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -25049,6 +25060,17 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            /** @description `tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead. */
+            409: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };

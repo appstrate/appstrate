@@ -51,7 +51,7 @@
  * connect-window handler can detect completion and refresh.
  */
 
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import {
@@ -122,7 +122,7 @@ import {
   unblockTool,
   type ToolPolicyTarget,
 } from "../services/integration-tool-policy.ts";
-import { observedToolNameSchema, toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import { observedToolNameSchema } from "@appstrate/core/sidecar-types";
 import {
   listRemoteTools,
   loadStreamableRemote,
@@ -367,17 +367,6 @@ export const discoverIntegrationSchema = z
       const parsed = URL.parse(url);
       return !parsed || (parsed.username === "" && parsed.password === "");
     }, "The URL must not carry a username or password."),
-  })
-  .strict();
-
-export const approveToolsSchema = z
-  .object({
-    tools: z
-      .array(
-        z.object({ name: observedToolNameSchema, fingerprint: toolFingerprintSchema }).strict(),
-      )
-      .min(1)
-      .max(100),
   })
   .strict();
 
@@ -1083,8 +1072,11 @@ async function integrationDetail(
 }
 
 /** What every tool-policy write mounts: the rate limit, the level's permission, a dashboard session. */
-export const toolPolicyWriteGuards = <P extends readonly unknown[]>(...permission: P) =>
-  [rateLimit(30), ...permission, requireDashboardSession] as const;
+export const toolPolicyWriteGuards = <
+  P extends readonly ((c: Context<AppEnv>, next: Next) => Promise<unknown>)[],
+>(
+  ...permission: P
+) => [rateLimit(30), ...permission, requireDashboardSession] as const;
 
 /** The audit rows of tool-policy decisions, `level` saying whose. */
 export const auditToolPolicy = (

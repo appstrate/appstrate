@@ -64,8 +64,8 @@ A declared tool keeps the description its `tools_policy` gives it; declared with
 
 When a listing is recorded, the platform approves some definitions on its own, for the organization, with no author:
 
-- **A declared tool's first listed definition** is always approved (trust on first use). If the server later lists it at another definition, the tool turns `pending` until someone approves the new one.
-- **Every other new or changed tool** of a closed catalog that the organization does not block follows the integration's rule, **When the server adds or changes a tool**, set at the top of the **Tools** tab (`PUT /api/org-integrations/{scope}/{name}/tool-policy/admission`, `tool_admission`):
+- **A declared tool's first listed definition** is always approved (trust on first use). When instances of a templated integration list a declared tool at different definitions, the first listed is approved and the others go to review.
+- **Every other new or changed tool**, a declared tool listed at a new definition included, of a closed catalog that the organization does not block follows the integration's rule, **When the server adds or changes a tool**, set at the top of the **Tools** tab (`PUT /api/org-integrations/{scope}/{name}/tool-policy/admission`, `tool_admission`):
 
 | Rule                              | `tool_admission` | Effect                                                                                                     |
 | --------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -100,7 +100,7 @@ The keys `A` (approve), `B` (block), `J` and `K` (next, previous) act while the 
 
 - A tool that no snapshot contains cannot be reviewed: read the server again first.
 - If the definition changed between your review and your click, the approval is refused (`tool_snapshot_stale`): review the new one.
-- One tool can have several approved definitions, for instance when a templated server URL points each connection at its own instance: at most 32 per tool (`409 tool_approvals_limit`). **Withdraw approval**, in a tool's row menu, removes every approved definition of the tool; `DELETE …/tool-policy/approvals/{toolName}/{fingerprint}` removes just one, so to stay under the limit withdraw a definition, then approve the one to keep.
+- One tool can have several approved definitions, for instance when a templated server URL points each connection at its own instance: at most 32 per tool (`409 tool_approvals_limit`). **Withdraw the approval**, in a tool's row menu, removes every approved definition of the tool; `DELETE …/tool-policy/approvals/{toolName}/{fingerprint}` removes just one, so to stay under the limit withdraw a definition, then approve the one to keep. A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would approve it again, so block it instead.
 - A definition too large to be kept cannot be reviewed, so it cannot be approved (`tool_definition_unavailable`).
 - A hidden tool cannot be approved (`409 tool_hidden`).
 
@@ -114,7 +114,6 @@ In the sheet's **Tools** tab, the draft's writer finds **Declare in the integrat
 
 - **Who**: anyone with write access to the integration in its home space.
 - **Effect**: the tool is added to the draft only. Save the draft, then publish a version. From that version on the tool is declared, and its first listed definition is approved on its own. Declaring does not remove an approval: a tool the organization approved stays pinned to its approved definitions.
-- **Approving instead**: approving takes effect at once and leaves the manifest untouched.
 - **Nothing is removed**: declaring only adds. A declared tool the server stops listing stays in the list as `missing`.
 
 The draft's changes (declarations, scopes, the wildcard) apply when it is published; the decisions (approve, block, the rule) apply at once, to the whole organization.
@@ -131,7 +130,7 @@ A space cannot approve: it only restricts. In the space's **Configuration › To
 
 ## Routes
 
-- `GET /api/org-integrations/{scope}/{name}/tool-policy` reads the organization's approvals, its own blocks, its rule and the tools every snapshot of the organization lists, each judged in `tools`. `PUT …/tool-policy/admission` sets the rule; `POST`/`DELETE` on `…/tool-policy/approvals` and `…/tool-policy/blocks` write the decisions. All require `org-integrations:configure`, or write access to the integration in its home space.
+- `GET /api/org-integrations/{scope}/{name}/tool-policy` reads the organization's approvals, its own blocks, its rule and the tools every snapshot of the organization lists, each judged in `tools`. `PUT …/tool-policy/admission` sets the rule; `POST`/`DELETE` on `…/tool-policy/approvals` and `…/tool-policy/blocks` write the decisions.
 - `GET /api/integrations/{packageId}/tool-policy` reads, for a space, the tools listed by the connections the caller may use, the organization's approvals and rule, and the blocks holding there, each with its `level`; `POST`/`DELETE` on `…/tool-policy/blocks` write the space's own blocks (`integrations:configure`). There is no approval route for a space.
 
 ## Who can change a policy

@@ -2,11 +2,11 @@
 
 import type { TFunction } from "i18next";
 import { formatDateField } from "./format-date";
-import type { ToolCatalogEntry } from "./integration-tool-policy";
+import type { ToolVerdict } from "./tool-status";
 
 /** Why a tool is not usable here, drawn under its status or its name; `null` for a usable tool. */
 export function unavailableReason(
-  tool: Partial<Pick<ToolCatalogEntry, "status" | "block_level">>,
+  tool: Pick<ToolVerdict, "status" | "block_level">,
   listedAt: string | null | undefined,
   space: string,
   t: TFunction<string>,

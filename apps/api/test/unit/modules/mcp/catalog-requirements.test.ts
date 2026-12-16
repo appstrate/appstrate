@@ -558,7 +558,7 @@ const NO_MOUNTED_GUARD: ReadonlyArray<AllowlistEntry> = [
     [["GET"], "/api/orgs/{orgId}/packages/integrations"],
   ]),
   ...rowDecided(
-    "`org-integrations:configure`, or `integrations:write` in the integration's home space (`holdsPackageWriteAuthority`), read in the handler",
+    "`org-integrations:configure`, or `integrations:write` in the integration's home space (`mayDecideTools`), read in the handler",
     [[["GET"], "/api/org-integrations/{scope}/{name}/tool-policy"]],
   ),
   ...rowDecided("`gateSpacePackageWrite`: the per-type permission in the path's space", [

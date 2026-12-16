@@ -9,7 +9,7 @@
  */
 
 import { and, count, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
-import { hiddenToolNames } from "@appstrate/core/integration";
+import { hiddenToolNames, type IntegrationManifest } from "@appstrate/core/integration";
 import {
   MAX_APPROVED_FINGERPRINTS_PER_TOOL,
   OBSERVED_TOOLS_MAX_COUNT,
@@ -30,8 +30,7 @@ import {
 } from "./integration-connections.ts";
 import {
   atLevel,
-  holdingAt,
-  judgeToolSpacePolicy,
+  declaredToolNames,
   policyOfRows,
   readToolPolicyRows,
   resolveEffectiveToolCatalog,
@@ -126,7 +125,7 @@ export async function getToolPolicy(target: ToolPolicyTarget) {
   const blocks = rows.blocks.map((b) => ({ ...b, blocked_at: b.blocked_at.toISOString() }));
   const catalog = resolveEffectiveToolCatalog({
     integration: manifest,
-    policy: judgeToolSpacePolicy(policyOfRows(rows), manifest),
+    policy: policyOfRows(rows, manifest),
     snapshots,
   });
   return {
@@ -154,7 +153,7 @@ export async function getToolPolicy(target: ToolPolicyTarget) {
 const namesOf = (tools: readonly { name: string }[]) => [...new Set(tools.map((t) => t.name))];
 
 /** One tool at one definition: what an approval and a listing are keyed by. */
-const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =>
+export const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =>
   `${name}\u0000${fingerprint}`;
 
 /**
@@ -284,12 +283,23 @@ export async function approveTools(
   });
 }
 
-/** Withdraws the organization's approvals of the tool, all or the one `fingerprint` names; answers the rows withdrawn. */
+/**
+ * Withdraws the organization's approvals of an undeclared tool, all or the one `fingerprint` names;
+ * answers the rows withdrawn. A declared tool is refused: the next listing would pin it again.
+ */
 export async function revokeToolApproval(
   target: Pick<OrganizationToolPolicyTarget, "level" | "packageId">,
+  manifest: IntegrationManifest,
   toolName: string,
   fingerprint?: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
+  if (declaredToolNames(manifest).includes(toolName)) {
+    throw conflict(
+      "tool_declared_by_integration",
+      `The integration declares ${toolName}: its approval cannot be withdrawn, block the tool instead.`,
+      { tools: [toolName] },
+    );
+  }
   return db
     .delete(integrationToolApprovals)
     .where(
@@ -347,11 +357,10 @@ export async function blockTools(
   const wanted = [...new Set(names)];
   return db.transaction(async (tx) => {
     await lockToolPolicy(tx, level, packageId);
-    const holding = await toolPolicyQueries(tx, {
-      orgId: level.orgId,
-      packageId,
-      spaces: (column) => holdingAt(column, level.spaceId),
-    }).blocks({ toolName: integrationToolBlocks.toolName, spaceId: integrationToolBlocks.spaceId });
+    const holding = await toolPolicyQueries(tx, level, packageId).blocks({
+      toolName: integrationToolBlocks.toolName,
+      spaceId: integrationToolBlocks.spaceId,
+    });
     const own = new Set(holding.filter((r) => r.spaceId === level.spaceId).map((r) => r.toolName));
     const fresh = wanted.filter((name) => !own.has(name));
     const after = [...new Set([...holding.map((r) => r.toolName), ...fresh])];

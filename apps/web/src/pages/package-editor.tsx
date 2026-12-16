@@ -315,17 +315,14 @@ function PackageEditorInner({
 function IntegrationEditorInner({
   initialState,
   packageId,
-  tab,
+  view,
   serverRead,
-  toolsTab,
 }: {
   initialState: EditorState;
   packageId: string;
-  tab: PackageEditorTab;
+  view: IntegrationEditorView;
   /** Whether the draft's server can be read for its identity; `null`: not a remote source. */
   serverRead: ServerReadAvailability;
-  /** The sheet's « Outils », whose declaration the draft carries. */
-  toolsTab?: Omit<IntegrationToolsTabProps, "edit">;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   // Set by `validate` when it refuses the local server: the Source tab flags its empty fields.
@@ -334,7 +331,7 @@ function IntegrationEditorInner({
     type: "integration",
     initialState,
     packageId,
-    tab,
+    tab: view.section,
     validate: (s) => {
       const source = getSource(s.manifest);
       setLocalServerRefused(false);
@@ -413,9 +410,9 @@ function IntegrationEditorInner({
         <AuthsSection manifest={state.manifest} onChange={onManifestChange} />
       )}
 
-      {activeTab === "tools" && toolsTab && (
+      {view.section === "tools" && (
         <IntegrationToolsTab
-          {...toolsTab}
+          {...view.toolsTab}
           edit={{ manifest: state.manifest, onChange: onManifestChange }}
         />
       )}
@@ -423,31 +420,29 @@ function IntegrationEditorInner({
   );
 }
 
-export type IntegrationDefinitionSection = "general" | "source" | "auths" | "tools";
+export type IntegrationDefinitionSection = "general" | "source" | "auths";
+
+/** A section of the Définition, or the sheet's « Outils » around the draft's declaration. */
+type IntegrationEditorView =
+  | { section: IntegrationDefinitionSection }
+  | { section: "tools"; toolsTab: Omit<IntegrationToolsTabProps, "edit"> };
 
 /** An integration's definition, edited inside its settings — see `AgentDefinitionEditor`. */
-export function IntegrationDefinitionEditor({
-  detail,
-  section,
-  serverRead = null,
-  toolsTab,
-}: {
-  detail: Versioned<OrgPackageItemDetail>;
-  /** The Définition's sections, or the sheet's « Outils » (`tools`). */
-  section: IntegrationDefinitionSection;
-  /** Whether the draft's remote server can be read for its identity; `null`: not remote. */
-  serverRead?: ServerReadAvailability;
-  /** The « Outils » tab around the draft's declaration, for `section: "tools"`. */
-  toolsTab?: Omit<IntegrationToolsTabProps, "edit">;
-}) {
+export function IntegrationDefinitionEditor(
+  props: {
+    detail: Versioned<OrgPackageItemDetail>;
+    /** Whether the draft's remote server can be read for its identity; `null`: not remote. */
+    serverRead?: ServerReadAvailability;
+  } & IntegrationEditorView,
+) {
+  const { detail } = props;
   return (
     <DraftEditorMount id={detail.id} etag={detail.etag}>
       <IntegrationEditorInner
         initialState={{ manifest: detail.manifest ?? {}, etag: detail.etag }}
         packageId={detail.id}
-        tab={section}
-        serverRead={serverRead}
-        toolsTab={toolsTab}
+        view={props}
+        serverRead={props.serverRead ?? null}
       />
     </DraftEditorMount>
   );

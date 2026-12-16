@@ -41,15 +41,15 @@ const CHOICE_KEYS: Record<ToolAdmission, { title: string; description: string }>
 export function ToolAdmissionRule({
   value,
   open,
-  disabledReason,
+  disabled = false,
   onChange,
 }: {
-  /** The rule in force; `null` while it is not read (a reader who does not decide). */
-  value: ToolAdmission | null;
+  /** The rule in force, or the one being written. */
+  value: ToolAdmission;
   /** The integration's definition opens its catalog: the rule does not apply. */
   open: boolean;
-  /** Why the reader cannot change it; absent when they can. */
-  disabledReason?: string;
+  /** The reader does not decide, or a change is being written. */
+  disabled?: boolean;
   onChange: (value: ToolAdmission) => void;
 }) {
   const { t } = useTranslation("agents");
@@ -72,13 +72,13 @@ export function ToolAdmissionRule({
           <AlertDescription>{t("integrationTools.rule.openCatalog.description")}</AlertDescription>
         </Alert>
       ) : (
-        <FieldSet className="@container gap-2" disabled={!!disabledReason || value === null}>
+        <FieldSet className="@container gap-2" disabled={disabled}>
           <FieldLegend variant="label" className="sr-only">
             {t("integrationTools.rule.title")}
           </FieldLegend>
           <RadioGroup
-            value={value ?? undefined}
-            disabled={!!disabledReason || value === null}
+            value={value}
+            disabled={disabled}
             onValueChange={(next) => onChange(next as ToolAdmission)}
             className="grid-cols-1 gap-3 @2xl:grid-cols-3"
           >
@@ -103,11 +103,6 @@ export function ToolAdmissionRule({
               />
             ))}
           </RadioGroup>
-          {disabledReason && (
-            <p className="text-muted-foreground text-xs" data-testid="tool-admission-disabled">
-              {disabledReason}
-            </p>
-          )}
         </FieldSet>
       )}
     </section>

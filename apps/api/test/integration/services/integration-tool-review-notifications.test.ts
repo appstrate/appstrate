@@ -36,6 +36,7 @@ import {
 } from "../../helpers/tool-policy.ts";
 import { seedSpace, seedSpaceMember, seedSpacePackage } from "../../helpers/seed.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
+import { ensurePersonalSpaceFor } from "../../../src/services/spaces.ts";
 
 const ID = "@acme/files";
 
@@ -100,6 +101,19 @@ describe("tool review notifications", () => {
     );
     const [row] = await db.select().from(notifications).limit(1);
     expect(row?.payload).toEqual({ packageId: ID, integration_name: "Files" });
+  });
+
+  it("files a decider's notice in the default space when they do not write a personal-space home", async () => {
+    await seed();
+    const author = await memberContext(ctx, "member");
+    const personal = await ensurePersonalSpaceFor(ctx.orgId, author.user.id);
+    await db.update(packages).set({ homeSpaceId: personal.id }).where(eq(packages.id, ID));
+
+    await list([tool("write_file")]);
+
+    expect(await notices()).toEqual(
+      [`${personal.id}:${author.user.id}`, `${ctx.defaultSpaceId}:${ctx.user.id}`].sort(),
+    );
   });
 
   it("keeps one unread notice per integration, whichever connection listed it", async () => {

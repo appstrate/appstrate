@@ -194,9 +194,7 @@ export const orgPackageSettings = pgTable(
       .references(() => packages.id, { onDelete: "cascade" }),
     ...packageSettingsColumns(),
     inputValues: jsonb("input_values").$type<Record<string, unknown>>().notNull().default({}),
-    // An integration only: what a recorded listing approves on its own among the tools of a
-    // closed remote catalog nobody decided on yet (`services/integration-tool-admission.ts`).
-    // NULL is `review`.
+    // An integration only: its rule for undecided tools (`TOOL_ADMISSIONS`); NULL is `review`.
     toolAdmission: text("tool_admission", { enum: TOOL_ADMISSIONS }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

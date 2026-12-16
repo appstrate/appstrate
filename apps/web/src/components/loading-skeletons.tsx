@@ -809,7 +809,7 @@ export function EditorPanelSkeleton() {
 
 /**
  * An integration's sheet › « Outils »: its heading, then the main column (the server's listing, the
- * rule card, the toolbar, a group of tools) beside its aside cards, stacked when narrow.
+ * rule card, the toolbar, a group of tools) beside the requested scopes, stacked when narrow.
  */
 export function ToolsTabSkeleton() {
   return (
@@ -829,10 +829,7 @@ export function ToolsTabSkeleton() {
               <TableBlocks framed={false} />
             </div>
           </div>
-          <div className="flex flex-col gap-4">
-            <Skeleton className="h-24 w-full rounded-lg" />
-            <Skeleton className="h-20 w-full rounded-lg" />
-          </div>
+          <Skeleton className="h-24 w-full rounded-lg" />
         </div>
       </div>
     </Waiting>

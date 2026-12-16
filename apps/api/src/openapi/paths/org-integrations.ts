@@ -12,8 +12,6 @@ import {
   orgDefaultSetRefusals,
   schedulesDisabledCountSchema,
   setDefaultRequestBody,
-  approveTools409,
-  approveToolsRequestBody,
   authKeyParam,
   connectionIdSetJsonSchema,
   connectionSetRefusals,
@@ -30,6 +28,7 @@ import {
   scopeSetUpdateBodySchema,
   setOrgDefaultClientBodySchema,
   toolFingerprintParam,
+  toolNameJsonSchema,
   toolNameParam,
   toolAdmissionSchema,
   toolPolicyViewSchema,
@@ -61,6 +60,57 @@ const TOOL_POLICY_WRITE_NOTE = `${TOOL_DECIDERS}, and a dashboard session (any o
 const orgToolPolicyWrite403 = {
   description:
     "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
+
+/** The body of the organization's tool approval. */
+const approveToolsRequestBody = {
+  required: true,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["tools"],
+        properties: {
+          tools: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["name", "fingerprint"],
+              properties: {
+                name: toolNameJsonSchema,
+                fingerprint: {
+                  type: "string",
+                  pattern: "^[0-9a-f]{64}$",
+                  description:
+                    "A SHA-256 tool definition fingerprint, as the tool policy lists it.",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+} as const;
+
+/** The refusals of the organization's tool approval. */
+const approveTools409 = {
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions ; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
+
+const REVOKE_DECLARED_NOTE =
+  "A tool the integration declares is refused (`409 tool_declared_by_integration`): its next listing would pin it again, so it is blocked instead.";
+const revokeDeclared409 = {
+  description:
+    "`tool_declared_by_integration` — the integration declares the tool (`tools`): block it instead.",
   headers: STD_RESPONSE_HEADERS,
   content: problemContent,
 } as const;
@@ -434,7 +484,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every organization approval of a tool",
       description:
-        "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
+        "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. " +
+        REVOKE_DECLARED_NOTE +
+        " Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam],
       responses: {
@@ -445,6 +497,7 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": revokeDeclared409,
         "429": { $ref: "#/components/responses/RateLimited" },
       },
     },
@@ -456,7 +509,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw the organization's approval of one definition of a tool",
       description:
-        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
+        "Removes the one fingerprint of the tool the organization approved; its other approved definitions stay. Answers 204 whether or not there was one. " +
+        REVOKE_DECLARED_NOTE +
+        " Audited as `integration.tool.approval_revoked` (`level: organization`) with the fingerprint, when a definition was removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam, toolFingerprintParam],
       responses: {
@@ -464,6 +519,7 @@ export const orgIntegrationsPaths = {
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": orgToolPolicyWrite403,
         "404": { $ref: "#/components/responses/NotFound" },
+        "409": revokeDeclared409,
         "429": { $ref: "#/components/responses/RateLimited" },
       },
     },

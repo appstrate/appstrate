@@ -10,7 +10,6 @@ import {
   latestApprovals,
   reviewItems,
   reviewKey,
-  toolHints,
   type ToolPolicy,
 } from "../integration-tool-policy";
 
@@ -39,20 +38,14 @@ const policy: Pick<ToolPolicy, "listed" | "approvals" | "blocks"> = {
     },
   ],
 };
-const catalog = [
-  { name: "declared", status: "available" as const },
-  { name: "search", status: "pending" as const },
-  { name: "export", status: "blocked" as const },
-];
-
 describe("reviewItems", () => {
   it("lists pending tools' definitions no approval covers, with the one they replace", () => {
-    const items = reviewItems(catalog, policy);
+    const items = reviewItems(["search"], policy);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
       name: "search",
       fingerprint: "fp-new",
-      description: "Search pages",
+      definition: { description: "Search pages" },
       approved: {
         fingerprint: "fp-old",
         definition: { description: "Search" },
@@ -62,38 +55,11 @@ describe("reviewItems", () => {
     });
   });
 
-  it("keeps a tool whose definition was too large, and skips non-pending tools", () => {
-    const items = reviewItems([{ name: "export", status: "pending" }], policy);
-    expect(items).toEqual([
-      {
-        name: "export",
-        fingerprint: "fp-e",
-        definition: null,
-        description: null,
-        hints: { readOnly: false, destructive: false },
-        approved: null,
-      },
+  it("keeps a tool whose definition was too large, and one no listing carries", () => {
+    expect(reviewItems(["export", "gone"], policy)).toEqual([
+      { name: "export", fingerprint: "fp-e", definition: null, approved: null },
+      { name: "gone", fingerprint: null, definition: null, approved: null },
     ]);
-  });
-});
-
-describe("toolHints", () => {
-  it("reads only literal true hints from the server's annotations", () => {
-    expect(toolHints({ annotations: { readOnlyHint: true, destructiveHint: false } })).toEqual({
-      readOnly: true,
-      destructive: false,
-    });
-    expect(toolHints({ annotations: { destructiveHint: true } })).toEqual({
-      readOnly: false,
-      destructive: true,
-    });
-    for (const definition of [null, {}, { annotations: null }, { annotations: "x" }]) {
-      expect(toolHints(definition)).toEqual({ readOnly: false, destructive: false });
-    }
-    expect(toolHints({ annotations: { readOnlyHint: "true", destructiveHint: 1 } })).toEqual({
-      readOnly: false,
-      destructive: false,
-    });
   });
 });
 
@@ -112,7 +78,7 @@ describe("latestApprovals / newest approval", () => {
       approval("fp-a", "2026-11-01T00:00:00.000Z", "A"),
     ];
     expect(latestApprovals(approvals).get("search")?.fingerprint).toBe("fp-b");
-    const items = reviewItems([{ name: "search", status: "pending" }], {
+    const items = reviewItems(["search"], {
       listed: [{ name: "search", fingerprint: "fp-c", definition: {} }],
       approvals,
     });

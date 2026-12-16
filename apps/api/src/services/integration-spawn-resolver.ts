@@ -68,7 +68,7 @@ import {
   isClosedRemoteCatalog,
   namedToolSelection,
   declaredToolNames,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   unblockedApprovedToolNames,
 } from "./integration-tool-catalog.ts";
 import {
@@ -407,7 +407,7 @@ async function resolveOne(
   // What the space decided about this integration's tools: blocked ones are hidden, a tool holding
   // an approval is offered only at an approved definition, and on a closed remote catalog an
   // undeclared tool the agent names needs one to be offered at all.
-  const policy = await loadToolSpacePolicy({ orgId, spaceId }, integrationId, manifest);
+  const policy = await loadToolPolicy({ orgId, spaceId }, integrationId, manifest);
   const judgedConfigs = selectedApiCallConfigs(manifest, effectiveSelection).map((cfg) => ({
     cfg,
     ...apiCallBlocks(cfg, policy.blocks),
