@@ -131,10 +131,10 @@ describe("IntegrationToolsTab", () => {
     expect(oauth).toContain('data-testid="tool-requested-scopes"');
   });
 
-  it("lets the draft's writer declare and edit scopes: the draft's tools, its toolbar menu, its wildcard", () => {
+  it("lets the draft's writer declare and edit scopes: the draft's tools and its toolbar menu", () => {
     const html = tab({ decides: true, oauth: true, edit: DRAFT });
     expect(html).toContain('data-testid="integration-tools-draft-note"');
-    expect(html).toContain('data-testid="integration-editor-allow-undeclared-tools"');
+    expect(html).not.toContain("allow-undeclared-tools");
     // A tool only the draft declares, scopes the draft gives, a callable tool it gives none.
     expect(html).toMatch(/data-testid="tool-status-draft_only"[^>]*>Brouillon</);
     expect(html).toContain("notes.read");

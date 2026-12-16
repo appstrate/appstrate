@@ -86,7 +86,7 @@ What happens to an undeclared tool depends on `allow_undeclared_tools` in the in
 | **Closed** (default)                      | Unavailable in every space until the organization approves its exact definition, by a decision or by its rule. |
 | **Open** (`allow_undeclared_tools: true`) | Usable without approval, unless someone pinned it by approving a definition. Blocking still applies.           |
 
-The draft's writer sets this with **Allow wildcard tool selection (advanced)**, at the bottom of the **Tools** tab; it takes effect when the draft is published. Tools in `hidden_tools` (and the connect and login tools the platform keeps out of reach) are never offered and can never be approved, whatever the catalog.
+To let new tools through without review, set the rule to **Authorize everything** (above): it applies at once, records an approval for each definition, and is undone by choosing another rule. `allow_undeclared_tools` is an AFPS manifest field, set in the manifest itself and effective when the draft is published; the platform offers no control for it. Tools in `hidden_tools` (and the connect and login tools the platform keeps out of reach) are never offered and can never be approved, whatever the catalog.
 
 ## Review the tools
 

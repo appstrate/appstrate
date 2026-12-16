@@ -67,7 +67,7 @@ import {
   type ToolPolicyState,
 } from "../integration-editor/utils";
 import { ToolAdmissionRule } from "./tool-admission-rule";
-import { AllowUndeclaredToggle, ToolPolicyForm } from "./tool-draft-controls";
+import { ToolPolicyForm } from "./tool-draft-controls";
 import { ToolGroupTable } from "./tool-group-table";
 import type { ToolTableRow } from "./tool-labels";
 import { ToolReviewQueue } from "./tool-review-queue";
@@ -451,7 +451,6 @@ export function IntegrationToolsTab({
               )}
             </div>
           </div>
-          {edit && <AllowUndeclaredToggle manifest={edit.manifest} onChange={edit.onChange} />}
         </div>
 
         {oauth && (
