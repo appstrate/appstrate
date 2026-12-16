@@ -18462,10 +18462,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
+                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
                          * @enum {string}
                          */
-                        tool_admission: "review" | "read_only" | "auto";
+                        tool_admission: "review" | "auto";
                         listed: {
                             name: string;
                             fingerprint: string;
@@ -24783,10 +24783,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
+                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
                          * @enum {string}
                          */
-                        tool_admission: "review" | "read_only" | "auto";
+                        tool_admission: "review" | "auto";
                         listed: {
                             name: string;
                             fingerprint: string;
@@ -24894,10 +24894,10 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
+                     * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
                      * @enum {string}
                      */
-                    tool_admission: "review" | "read_only" | "auto";
+                    tool_admission: "review" | "auto";
                 };
             };
         };
@@ -24912,10 +24912,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
+                         * @description What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule applies it at once to the listings already stored, then to every listing recorded from then on; a stricter rule withdraws no approval.
                          * @enum {string}
                          */
-                        tool_admission: "review" | "read_only" | "auto";
+                        tool_admission: "review" | "auto";
                     };
                 };
             };

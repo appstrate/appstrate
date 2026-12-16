@@ -1002,44 +1002,45 @@ describe("integration tool policy routes", () => {
 
     it("sets the rule, audited once per change, refusing a value it does not know", async () => {
       expect((await orgView()).tool_admission).toBe("review");
-      for (const body of [{ tool_admission: "sometimes" }, {}, { tool_admission: "auto", x: 1 }]) {
+      for (const body of [
+        { tool_admission: "sometimes" },
+        { tool_admission: "read_only" },
+        {},
+        { tool_admission: "auto", x: 1 },
+      ]) {
         const res = await sendOrg("PUT", "/admission", body);
         expect(res.status).toBe(400);
       }
-      const res = await sendOrg("PUT", "/admission", { tool_admission: "read_only" });
+      const res = await sendOrg("PUT", "/admission", { tool_admission: "auto" });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ tool_admission: "read_only" });
-      expect((await sendOrg("PUT", "/admission", { tool_admission: "read_only" })).status).toBe(
-        200,
-      );
-      expect((await orgView()).tool_admission).toBe("read_only");
+      expect(await res.json()).toEqual({ tool_admission: "auto" });
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "auto" })).status).toBe(200);
+      expect((await orgView()).tool_admission).toBe("auto");
       // A space reads the organization's rule.
-      expect((await view()).tool_admission).toBe("read_only");
+      expect((await view()).tool_admission).toBe("auto");
       const events = await db
         .select({ before: auditEvents.before, after: auditEvents.after })
         .from(auditEvents)
         .where(eq(auditEvents.action, "integration.tool_admission.updated"));
       expect(events).toEqual([
-        { before: { toolAdmission: "review" }, after: { toolAdmission: "read_only" } },
+        { before: { toolAdmission: "review" }, after: { toolAdmission: "auto" } },
       ]);
     });
 
     it("applies a changed rule to the tools waiting now; the same rule writes nothing, a stricter one withdraws nothing", async () => {
-      const peek: Tool = { ...tool("peek"), annotations: { readOnlyHint: true } };
-      await listed(peek, tool("write_file"));
+      await listed(tool("peek"), tool("write_file"));
       const status = async (name: string) => (await entryIn(authHeaders(ctx), name))?.status;
       expect([await status("peek"), await status("write_file")]).toEqual(["pending", "pending"]);
 
       const put = (tool_admission: string) => sendOrg("PUT", "/admission", { tool_admission });
-      expect((await put("read_only")).status).toBe(200);
-      expect([await status("peek"), await status("write_file")]).toEqual(["available", "pending"]);
-      const admitted = await policyRows();
-      expect((await put("read_only")).status).toBe(200);
-      expect(await policyRows()).toEqual(admitted);
-
       expect((await put("auto")).status).toBe(200);
-      expect(await status("write_file")).toBe("available");
+      expect([await status("peek"), await status("write_file")]).toEqual([
+        "available",
+        "available",
+      ]);
       const all = await policyRows();
+      expect((await put("auto")).status).toBe(200);
+      expect(await policyRows()).toEqual(all);
       expect((await put("review")).status).toBe(200);
       expect(await policyRows()).toEqual(all);
     });

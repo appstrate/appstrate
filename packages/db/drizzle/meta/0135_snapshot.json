@@ -2982,7 +2982,7 @@
         },
         "org_package_settings_tool_admission_valid": {
           "name": "org_package_settings_tool_admission_valid",
-          "value": "tool_admission IS NULL OR tool_admission IN ('review', 'read_only', 'auto')"
+          "value": "tool_admission IS NULL OR tool_admission IN ('review', 'auto')"
         }
       },
       "isRLSEnabled": false

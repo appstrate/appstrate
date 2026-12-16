@@ -4,14 +4,10 @@ import { describe, expect, it } from "bun:test";
 import type { ReviewItem, ToolPolicy } from "../integration-tool-policy";
 import {
   admittedByRule,
-  afterDecision,
   definitionDescription,
-  groupRows,
-  nextUndecided,
   orgToolRows,
   paramRows,
   requestedScopes,
-  reviewShortcut,
   toolRowDeeds,
   type OrgToolRow,
 } from "../org-tool-governance";
@@ -34,29 +30,13 @@ const tool = (
   ...extra,
 });
 
-const listed = (name: string, fingerprint: string, definition: Record<string, unknown> = {}) => ({
-  name,
-  fingerprint,
-  definition,
-});
-const approval = (name: string, fingerprint: string, definition: Record<string, unknown> = {}) => ({
-  tool_name: name,
-  fingerprint,
-  definition,
-  approved_by: "u_1",
-  approved_at: "2026-12-01T00:00:00.000Z",
-});
-const policy = (
-  part: Partial<Pick<ToolPolicy, "tools" | "listed" | "approvals">>,
-): Pick<ToolPolicy, "tools" | "listed" | "approvals"> => ({
+const policy = (part: Partial<Pick<ToolPolicy, "tools">>): Pick<ToolPolicy, "tools"> => ({
   tools: [],
-  listed: [],
-  approvals: [],
   ...part,
 });
 
 describe("orgToolRows", () => {
-  it("reads the organization's verdict, its decisions and the definition listed now", () => {
+  it("reads the organization's verdict and its decisions", () => {
     const rows = orgToolRows({
       policy: policy({
         tools: [
@@ -81,17 +61,14 @@ describe("orgToolRows", () => {
             block: { blocked_by: "u_3", blocked_at: "2026-12-03T00:00:00.000Z", level: "space" },
           }),
         ],
-        listed: [listed("moved", "fp-new", { annotations: { readOnlyHint: true } })],
-        approvals: [approval("stopped", "fp-s", { annotations: { destructiveHint: false } })],
       }),
     });
     const by = Object.fromEntries(rows.map((row) => [row.name, row]));
-    expect(by.moved).toMatchObject({ status: "pending", changed: true, kind: "read" });
+    expect(by.moved).toMatchObject({ status: "pending", changed: true });
     expect(by.moved?.approval).toEqual({ by: null, at: "2026-12-01T00:00:00.000Z" });
     // A pending tool no approval covered is new.
-    expect(by.unknown).toMatchObject({ status: "pending", changed: false, kind: "destructive" });
-    // Not listed: its approved definition files it.
-    expect(by.stopped).toMatchObject({ status: "blocked", kind: "write" });
+    expect(by.unknown).toMatchObject({ status: "pending", changed: false });
+    expect(by.stopped).toMatchObject({ status: "blocked" });
     expect(by.stopped?.block).toEqual({ by: "u_2", at: "2026-12-02T00:00:00.000Z" });
     expect(by.here).toMatchObject({ status: "available", block: null });
   });
@@ -115,27 +92,6 @@ describe("orgToolRows", () => {
       ["search", "available", { a: ["y"] }],
       ["new_tool", "draft", { a: ["z"] }],
     ]);
-  });
-});
-
-describe("groupRows", () => {
-  it("returns the groups holding a tool, in order, each keeping the catalog's order", () => {
-    const rows = orgToolRows({
-      policy: policy({
-        tools: [tool("b", "available"), tool("a", "available"), tool("c", "available")],
-        listed: [
-          listed("b", "1", { annotations: { readOnlyHint: true } }),
-          listed("a", "2", { annotations: { readOnlyHint: true } }),
-          listed("c", "3", { annotations: { destructiveHint: false } }),
-        ],
-      }),
-    });
-    expect(groupRows(rows).map((group) => [group.kind, group.rows.map((row) => row.name)])).toEqual(
-      [
-        ["read", ["b", "a"]],
-        ["write", ["c"]],
-      ],
-    );
   });
 });
 
@@ -189,7 +145,6 @@ describe("requestedScopes", () => {
       status,
       permissions,
       changed: false,
-      kind: "read",
       approval: null,
       block: null,
     }));
@@ -197,67 +152,6 @@ describe("requestedScopes", () => {
       { auth: "oauth", scopes: ["openid", "read", "write"] },
       { auth: "other", scopes: ["x"] },
     ]);
-  });
-});
-
-describe("the review queue", () => {
-  const item = (name: string, fingerprint: string) => ({ name, fingerprint }) as ReviewItem;
-  const queue = [item("a", "1"), item("b", "2"), item("c", "3")];
-  const key = (name: string, fingerprint: string) => `${name}\0${fingerprint}`;
-
-  it("moves to the next tool not decided, wrapping around, none once all are decided", () => {
-    expect(nextUndecided(queue, new Map(), key("a", "1"))).toBe(key("b", "2"));
-    expect(nextUndecided(queue, new Map([[key("b", "2"), "approved"]]), key("a", "1"))).toBe(
-      key("c", "3"),
-    );
-    expect(nextUndecided(queue, new Map([[key("a", "1"), "blocked"]]), key("c", "3"))).toBe(
-      key("b", "2"),
-    );
-    const all = new Map(
-      queue.map((entry) => [key(entry.name, entry.fingerprint!), "approved" as const]),
-    );
-    expect(nextUndecided(queue, all, key("a", "1"))).toBeNull();
-  });
-
-  it("keeps two quick decisions apart: a move made while a write ran stands", () => {
-    // « a » approved, then the reader went on to « c » before the write answered.
-    const first = afterDecision(queue, { current: key("c", "3"), decided: new Map() }, "approved", [
-      key("a", "1"),
-    ]);
-    expect(first.current).toBe(key("c", "3"));
-    expect([...first.decided]).toEqual([[key("a", "1"), "approved"]]);
-    // « c » blocked from there: the reader moves on to the one left.
-    const second = afterDecision(
-      queue,
-      { current: key("c", "3"), decided: first.decided },
-      "blocked",
-      [key("c", "3")],
-    );
-    expect(second.current).toBe(key("b", "2"));
-    expect(second.decided.get(key("a", "1"))).toBe("approved");
-    const last = afterDecision(
-      queue,
-      { current: key("b", "2"), decided: second.decided },
-      "approved",
-      [key("b", "2")],
-    );
-    expect(last.current).toBeNull();
-  });
-
-  it("reads A, B, J and K, never with a modifier nor while typing in a field", () => {
-    expect(reviewShortcut({ key: "a" })).toBe("approve");
-    expect(reviewShortcut({ key: "B" })).toBe("block");
-    expect(reviewShortcut({ key: "j" })).toBe("next");
-    expect(reviewShortcut({ key: "k" })).toBe("previous");
-    expect(reviewShortcut({ key: "x" })).toBeNull();
-    expect(reviewShortcut({ key: "a", metaKey: true })).toBeNull();
-    expect(reviewShortcut({ key: "a", ctrlKey: true })).toBeNull();
-    expect(reviewShortcut({ key: "a", target: { tagName: "INPUT" } })).toBeNull();
-    expect(reviewShortcut({ key: "a", target: { tagName: "TEXTAREA" } })).toBeNull();
-    expect(
-      reviewShortcut({ key: "a", target: { tagName: "DIV", isContentEditable: true } }),
-    ).toBeNull();
-    expect(reviewShortcut({ key: "a", target: { tagName: "BUTTON" } })).toBe("approve");
   });
 });
 
@@ -304,38 +198,19 @@ describe("paramRows", () => {
 });
 
 describe("admittedByRule", () => {
-  const item = (name: string, annotations: Record<string, unknown> | null): ReviewItem => ({
+  const item = (name: string, readable = true): ReviewItem => ({
     name,
     fingerprint: `fp-${name}`,
-    definition: annotations === null ? null : { annotations },
+    definition: readable ? { description: name } : null,
     approved: null,
   });
-  const items = [
-    item("get", { readOnlyHint: true }),
-    item("edit", { destructiveHint: false }),
-    item("wipe", {}),
-    item("huge", null),
-  ];
+  const items = [item("get"), item("edit"), item("get"), item("huge", false)];
 
   it("approves nothing under review", () => {
     expect(admittedByRule(items, "review")).toEqual([]);
   });
 
-  it("under read_only, approves the readable read-only definitions only", () => {
-    expect(admittedByRule(items, "read_only")).toEqual([{ name: "get", kind: "read" }]);
-  });
-
-  it("under auto, approves every readable definition, never one past the size cap", () => {
-    expect(admittedByRule(items, "auto")).toEqual([
-      { name: "get", kind: "read" },
-      { name: "edit", kind: "write" },
-      { name: "wipe", kind: "destructive" },
-    ]);
-  });
-
-  it("names a tool once, at the most dangerous kind its admitted definitions carry", () => {
-    const twice = [item("get", { readOnlyHint: true }), item("get", {})];
-    expect(admittedByRule(twice, "auto")).toEqual([{ name: "get", kind: "destructive" }]);
-    expect(admittedByRule(twice, "read_only")).toEqual([{ name: "get", kind: "read" }]);
+  it("under auto, names each tool with a readable definition once, never one past the size cap", () => {
+    expect(admittedByRule(items, "auto")).toEqual(["get", "edit"]);
   });
 });

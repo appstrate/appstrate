@@ -140,7 +140,7 @@ it("applies once script 0073 deleted the space approvals and kept the newest not
     // The rule: NULL (review) or one of its values.
     await pg.exec(
       `INSERT INTO org_package_settings (org_id, package_id) VALUES ('${org}', '${PKG}');
-       UPDATE org_package_settings SET tool_admission = 'read_only'`,
+       UPDATE org_package_settings SET tool_admission = 'auto'`,
     );
     await expect(
       pg.exec(`UPDATE org_package_settings SET tool_admission = 'sometimes'`),

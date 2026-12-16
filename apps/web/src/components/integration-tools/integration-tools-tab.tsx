@@ -2,10 +2,10 @@
 
 /**
  * An integration's « Outils » on its sheet: what its tools are for the whole organization. The
- * server's listing and the way to read it again, the tools waiting for a decision and the queue
- * that reviews them, the rule for the tools the server adds or changes, then every tool, grouped by
- * what the server says it does, with ONE status and ONE control each (the « Autorisé » switch, or
- * « Examiner »). Its aside says what a connection asks for.
+ * server's listing and the way to read it again, how many tools wait for a decision, the rule for
+ * the tools the server adds or changes, then every tool, with ONE status and ONE control each (the
+ * « Autorisé » switch, or « Examiner », which opens the tool's review). Its aside says what a
+ * connection asks for.
  *
  * Decisions (approve, block, the rule) are the organization's and apply at once, for a holder of
  * `org-integrations:configure` or a writer of the package's home; any other reader reads them. The
@@ -18,8 +18,6 @@ import { useTranslation } from "react-i18next";
 import { FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import { Badge } from "@appstrate/ui/components/badge";
-import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import {
   useOrgToolPolicyActions,
@@ -35,7 +33,6 @@ import {
   hasOAuthAuth,
   isToolWithoutPermission,
   reviewItems,
-  reviewKey,
   type ReviewItem,
   TOOL_ADMISSION_KEYS,
   type ToolAdmission,
@@ -47,7 +44,6 @@ import { memberLabel } from "../../lib/members";
 import type { MenuAction } from "../../lib/menu-action";
 import {
   admittedByRule,
-  groupRows,
   orgToolRows,
   requestedScopes,
   toolRowDeeds,
@@ -72,9 +68,9 @@ import {
 } from "../integration-editor/utils";
 import { ToolAdmissionRule } from "./tool-admission-rule";
 import { ToolPolicyForm } from "./tool-draft-controls";
-import { ToolGroupTable } from "./tool-group-table";
 import type { ToolTableRow } from "./tool-labels";
-import { ToolReviewQueue } from "./tool-review-queue";
+import { ToolReviewDialog } from "./tool-review-dialog";
+import { ToolTable } from "./tool-table";
 
 /** Each confirmed write's dialog, spelled out so the locale audit sees every key. */
 const CONFIRM = {
@@ -206,11 +202,11 @@ export function IntegrationToolsTab({
   // A rule that approves tools waiting now, held for its confirmation; kept while the dialog fades out.
   const [ruleChange, setRuleChange] = useState<{
     rule: ToolAdmission;
-    admitted: ReturnType<typeof admittedByRule>;
+    admitted: string[];
     open: boolean;
   } | null>(null);
-  // The queue as it stood when it opened, and the tool it opened on.
-  const [queue, setQueue] = useState<{ items: ReviewItem[]; start: string } | null>(null);
+  // The tool under review.
+  const [reviewed, setReviewed] = useState<ReviewItem | null>(null);
 
   const policies = edit ? getToolsPolicy(edit.manifest) : null;
   const auths = getAuths(asRecord(edit?.manifest ?? detail.manifest));
@@ -260,10 +256,8 @@ export function IntegrationToolsTab({
   );
   const decideReason = decides ? undefined : t("integrationTools.decideReason");
 
-  const openQueue = (name?: string) => {
-    const first = name ? items.find((item) => item.name === name) : items[0];
-    if (first) setQueue({ items, start: reviewKey(first) });
-  };
+  const openReview = (name: string) =>
+    setReviewed(items.find((item) => item.name === name) ?? null);
   const onToggle = (row: ToolTableRow, checked: boolean) =>
     checked
       ? writes.unblock(row.name)
@@ -345,23 +339,7 @@ export function IntegrationToolsTab({
             />
           )}
           {pending.length > 0 && (
-            <Alert
-              variant="warning"
-              role="note"
-              data-testid="tool-review-notice"
-              action={
-                items.length > 0 ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => openQueue()}
-                    data-testid="tool-review-start"
-                  >
-                    {t("integrationTools.review.start", { count: items.length })}
-                  </Button>
-                ) : undefined
-              }
-            >
+            <Alert variant="warning" role="note" data-testid="tool-review-notice">
               <AlertTitle>
                 {t("integrationTools.review.notice", { count: pending.length })}
               </AlertTitle>
@@ -429,41 +407,34 @@ export function IntegrationToolsTab({
                 )
               }
             />
-            <p className="text-muted-foreground mb-4 text-xs">
-              {t("integrationTools.group.caption")}
-            </p>
-            <div className="flex flex-col gap-4">
+            <div className="mt-4 flex flex-col gap-4">
               {rows.length === 0 ? (
                 <EmptyState icon={Wrench} message={t("packageTools.empty")} compact />
               ) : shown.length === 0 ? (
                 <NoMatchState message={t("packageTools.noMatch")} onReset={list.reset} />
               ) : (
-                groupRows(shown).map((group) => (
-                  <ToolGroupTable
-                    key={group.kind}
-                    kind={group.kind}
-                    rows={group.rows}
-                    scoped={oauth}
-                    namesAuth={scopedAuthKeys(rows).length > 1}
-                    nameOf={nameOf}
-                    decideReason={decideReason}
-                    isBusy={writes.isBusy}
-                    onReview={openQueue}
-                    onToggle={onToggle}
-                    onEditScopes={policies ? setPolicyTarget : undefined}
-                    rowActions={
-                      hasRowMenu
-                        ? (row) => (
-                            <TableRowActions
-                              menuLabel={t("editor.rowActions", { name: row.name })}
-                              isPending={writes.isBusy(row.name)}
-                              actions={rowMenu(row)}
-                            />
-                          )
-                        : undefined
-                    }
-                  />
-                ))
+                <ToolTable
+                  rows={shown}
+                  scoped={oauth}
+                  namesAuth={scopedAuthKeys(rows).length > 1}
+                  nameOf={nameOf}
+                  decideReason={decideReason}
+                  isBusy={writes.isBusy}
+                  onReview={openReview}
+                  onToggle={onToggle}
+                  onEditScopes={policies ? setPolicyTarget : undefined}
+                  rowActions={
+                    hasRowMenu
+                      ? (row) => (
+                          <TableRowActions
+                            menuLabel={t("editor.rowActions", { name: row.name })}
+                            isPending={writes.isBusy(row.name)}
+                            actions={rowMenu(row)}
+                          />
+                        )
+                      : undefined
+                  }
+                />
               )}
             </div>
           </div>
@@ -574,27 +545,23 @@ export function IntegrationToolsTab({
       >
         {ruleChange && (
           <ul className="flex flex-col gap-1 text-sm" data-testid="tool-rule-admitted">
-            {ruleChange.admitted.map((tool) => (
-              <li key={tool.name} className="flex items-center gap-2">
-                <code className="font-mono">{tool.name}</code>
-                {tool.kind === "destructive" && (
-                  <Badge variant="destructive">{t("integrationTools.group.destructive")}</Badge>
-                )}
+            {ruleChange.admitted.map((name) => (
+              <li key={name}>
+                <code className="font-mono">{name}</code>
               </li>
             ))}
           </ul>
         )}
       </ConfirmModal>
-      {queue && (
-        <ToolReviewQueue
-          key={queue.start}
-          items={queue.items}
-          start={queue.start}
-          rows={byName}
+      {reviewed && (
+        <ToolReviewDialog
+          key={`${reviewed.name}:${reviewed.fingerprint}`}
+          item={reviewed}
+          row={byName.get(reviewed.name)}
           scoped={oauth}
           writes={writes}
           nameOf={nameOf}
-          onClose={() => setQueue(null)}
+          onClose={() => setReviewed(null)}
         />
       )}
     </div>

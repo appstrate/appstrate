@@ -1051,7 +1051,7 @@ constraint org_package_settings org_package_settings_org_id_organizations_id_fk 
 constraint org_package_settings org_package_settings_org_id_package_id_pk PRIMARY KEY (org_id, package_id)
 constraint org_package_settings org_package_settings_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
 constraint org_package_settings org_package_settings_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
-constraint org_package_settings org_package_settings_tool_admission_valid CHECK (((tool_admission IS NULL) OR (tool_admission = ANY (ARRAY['review'::text, 'read_only'::text, 'auto'::text]))))
+constraint org_package_settings org_package_settings_tool_admission_valid CHECK (((tool_admission IS NULL) OR (tool_admission = ANY (ARRAY['review'::text, 'auto'::text]))))
 constraint org_proxies org_proxies_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint org_proxies org_proxies_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_proxies org_proxies_pkey PRIMARY KEY (id)

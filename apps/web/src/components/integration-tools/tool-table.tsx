@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One group of the « Outils » tab (Lecture seule, Écriture, Destructif): its heading with its
- * counts, then a table whose rows carry ONE status and ONE control: the « Autorisé » switch, or
- * « Examiner » for a tool waiting for a decision. « Examiner » is the row's only way to the review:
- * the row itself is not a link, so each tool names one control per deed.
+ * The « Outils » tab's table: each row carries ONE status and ONE control, the « Autorisé » switch,
+ * or « Examiner » for a tool waiting for a decision. « Examiner » is the row's only way to the
+ * review: the row itself is not a link, so each tool names one control per deed.
  */
 
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ToolKind } from "@appstrate/core/integration";
 import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Switch } from "@appstrate/ui/components/switch";
@@ -17,7 +15,7 @@ import { DataTable, type DataColumn } from "../data-table";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { ScopeBadges, ToolName } from "../package-detail/package-tool-catalog";
 import { rowActionsColumn } from "../row-actions-column";
-import { orgToolStatusLabel, TOOL_KIND_LABEL, type ToolTableRow } from "./tool-labels";
+import { orgToolStatusLabel, type ToolTableRow } from "./tool-labels";
 
 /** The scopes a tool needs, and a mark on a callable one that declares none. */
 function ScopesCell({
@@ -102,8 +100,7 @@ function AuthorizedCell({
   );
 }
 
-export function ToolGroupTable({
-  kind,
+export function ToolTable({
   rows,
   scoped,
   namesAuth,
@@ -115,8 +112,7 @@ export function ToolGroupTable({
   onEditScopes,
   rowActions,
 }: {
-  kind: ToolKind;
-  /** The group's rows the toolbar keeps. */
+  /** The rows the toolbar keeps. */
   rows: ToolTableRow[];
   /** The integration has an OAuth auth: each tool's scopes are a column. */
   scoped: boolean;
@@ -132,8 +128,6 @@ export function ToolGroupTable({
   rowActions?: (row: ToolTableRow) => ReactNode;
 }) {
   const { t } = useTranslation("agents");
-  const headingId = useId();
-  const authorized = rows.filter((row) => row.status === "available").length;
   const columns: DataColumn<ToolTableRow>[] = [
     {
       id: "name",
@@ -205,26 +199,12 @@ export function ToolGroupTable({
   ];
 
   return (
-    <section
-      className="flex flex-col gap-2"
-      aria-labelledby={headingId}
-      data-testid={`tool-group-${kind}`}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 id={headingId} className="text-sm font-medium">
-          {t(TOOL_KIND_LABEL[kind])}
-        </h3>
-        <p className="text-muted-foreground text-xs" data-testid={`tool-group-${kind}-counts`}>
-          {t("integrationTools.group.counts", { count: rows.length, authorized })}
-        </p>
-      </div>
-      <DataTable
-        tableId="integration-tools"
-        label={t(TOOL_KIND_LABEL[kind])}
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.name}
-      />
-    </section>
+    <DataTable
+      tableId="integration-tools"
+      label={t("integrationTools.table.label")}
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.name}
+    />
   );
 }

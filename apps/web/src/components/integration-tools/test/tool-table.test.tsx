@@ -8,7 +8,7 @@ installThemeEnv();
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { render } = await import("../../../test/render.tsx");
-const { ToolGroupTable } = await import("../tool-group-table.tsx");
+const { ToolTable } = await import("../tool-table.tsx");
 const { orgToolStatusLabel } = await import("../tool-labels.ts");
 
 await i18nReady;
@@ -17,7 +17,6 @@ const row = (name: string, part: Partial<ToolTableRow> = {}): ToolTableRow => ({
   name,
   status: "available",
   changed: false,
-  kind: "read",
   approval: null,
   block: null,
   scopesUnknown: false,
@@ -28,8 +27,7 @@ const nameOf = (id: string) => names[id] ?? null;
 
 function table(rows: ToolTableRow[], extra: { decideReason?: string; scoped?: boolean } = {}) {
   return render(
-    <ToolGroupTable
-      kind="read"
+    <ToolTable
       rows={rows}
       scoped={extra.scoped ?? true}
       namesAuth={false}
@@ -45,13 +43,7 @@ function table(rows: ToolTableRow[], extra: { decideReason?: string; scoped?: bo
 const switchOf = (html: string, name: string) =>
   new RegExp(`<button[^>]*data-testid="tool-authorized-${name}"[^>]*>`).exec(html)?.[0] ?? "";
 
-describe("ToolGroupTable", () => {
-  it("heads the group with its counts", () => {
-    const html = table([row("a"), row("b", { status: "blocked", block: { by: null, at: "" } })]);
-    expect(html).toContain(">Lecture seule<");
-    expect(html).toContain("Disponibles : 1 sur 2");
-  });
-
+describe("ToolTable", () => {
   it("draws the « Disponible » switch on for an available tool, off for a blocked one", () => {
     const html = table([
       row("on"),

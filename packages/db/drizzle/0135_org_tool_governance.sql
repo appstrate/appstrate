@@ -42,4 +42,4 @@ ALTER TABLE "org_package_settings" ADD COLUMN "tool_admission" text;--> statemen
 CREATE UNIQUE INDEX "uq_notifications_tools_review_unread" ON "notifications" USING btree ("recipient_type","recipient_id",("payload"->>'packageId')) WHERE "notifications"."type" = 'integration_tools_review' AND "notifications"."read_at" IS NULL;--> statement-breakpoint
 ALTER TABLE "integration_tool_approvals" DROP COLUMN "space_id";--> statement-breakpoint
 ALTER TABLE "integration_tool_approvals" ADD CONSTRAINT "uq_integration_tool_approvals" UNIQUE("org_id","package_id","tool_name","fingerprint");--> statement-breakpoint
-ALTER TABLE "org_package_settings" ADD CONSTRAINT "org_package_settings_tool_admission_valid" CHECK (tool_admission IS NULL OR tool_admission IN ('review', 'read_only', 'auto'));
+ALTER TABLE "org_package_settings" ADD CONSTRAINT "org_package_settings_tool_admission_valid" CHECK (tool_admission IS NULL OR tool_admission IN ('review', 'auto'));

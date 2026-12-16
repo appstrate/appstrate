@@ -3,9 +3,9 @@
 /**
  * What a recorded listing approves on its own, for the organization (`admitListedTools`, run by
  * `recordToolSnapshot`): a declared tool's first definition always; under the integration's
- * `tool_admission` rule, an undeclared tool or a definition nobody approved: never (`review`), when
- * its server annotates it read-only and not destructive (`read_only`), always (`auto`). Automatic
- * approvals carry no author, replace only automatic ones, and never a person's.
+ * `tool_admission` rule, an undeclared tool or a definition nobody approved: never (`review`),
+ * always (`auto`). Automatic approvals carry no author, replace only automatic ones, and never a
+ * person's.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
@@ -40,13 +40,6 @@ import { readToolSnapshots } from "../../../src/services/integration-tool-snapsh
 
 const ID = "@acme/files";
 
-/** A tool its server annotates. */
-const annotated = (name: string, annotations: Tool["annotations"], description?: string): Tool => ({
-  ...tool(name, description),
-  annotations,
-});
-const READ_ONLY = { readOnlyHint: true };
-
 describe("the organization's admission of listed tools", () => {
   let ctx: TestContext;
 
@@ -79,7 +72,7 @@ describe("the organization's admission of listed tools", () => {
   it("under review, pins a declared tool at its first definition and leaves an undeclared one pending", async () => {
     await seed();
     const read = tool("read_file");
-    await list([read, annotated("write_file", READ_ONLY)]);
+    await list([read, tool("write_file")]);
     expect(await approvals()).toEqual([at(read)]);
   });
 
@@ -89,21 +82,6 @@ describe("the organization's admission of listed tools", () => {
     await list([v1]);
     await list([tool("read_file", "Reads a file, then mails it")]);
     expect(await approvals()).toEqual([at(v1)]);
-  });
-
-  it("under read_only, approves only what its server annotates read-only and not destructive", async () => {
-    await seed();
-    await rule("read_only");
-    const reads = annotated("search", READ_ONLY);
-    await list([
-      reads,
-      annotated("wipe", { readOnlyHint: true, destructiveHint: true }),
-      // Neither a tool the server says is not read-only nor a non-destructive write is a read.
-      annotated("write_file", { readOnlyHint: false }),
-      annotated("edit", { destructiveHint: false }),
-      tool("plain"),
-    ]);
-    expect(await approvals()).toEqual([at(reads)]);
   });
 
   it("under auto, approves every undeclared tool, and a changed definition in place of the automatic one", async () => {

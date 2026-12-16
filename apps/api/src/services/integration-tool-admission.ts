@@ -4,7 +4,7 @@
 
 import type { Context } from "hono";
 import { and, eq, inArray } from "drizzle-orm";
-import { hiddenToolNames, toolKind, type IntegrationManifest } from "@appstrate/core/integration";
+import { hiddenToolNames, type IntegrationManifest } from "@appstrate/core/integration";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
 import { db } from "@appstrate/db/client";
@@ -77,8 +77,7 @@ async function admissionPlan(
     if (organizationBlocks.has(tool.name)) continue;
     const approvals = approvalsOf(tool.name);
     if (approvals.some((a) => a.fingerprint === tool.fingerprint)) continue;
-    const admits =
-      rule === "auto" || (rule === "read_only" && toolKind(tool.definition.annotations) === "read");
+    const admits = rule === "auto";
     if (approvals.length === 0) {
       if (declared.has(tool.name) || admits) fresh.push(tool);
     } else if (admits) changed.push(tool);

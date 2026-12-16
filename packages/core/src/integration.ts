@@ -2328,20 +2328,3 @@ export interface ConnectionResolutionResult {
   /** The optional connections served without a credential: their `not_connected` items. */
   servedWithoutConnection: ConnectionResolutionError[];
 }
-
-/** How a tool acts, from its MCP `ToolAnnotations`. */
-export type ToolKind = "read" | "write" | "destructive";
-
-/**
- * The kind a tool's MCP annotations claim (MCP 2025-06-18 `ToolAnnotations`): `readOnlyHint` defaults
- * to false and `destructiveHint` to true, so a tool that says nothing is destructive. Only a literal
- * boolean counts; the annotations are the server's unverified claims.
- */
-export function toolKind(annotations: unknown): ToolKind {
-  const hints =
-    typeof annotations === "object" && annotations !== null
-      ? (annotations as Record<string, unknown>)
-      : {};
-  if (hints.readOnlyHint === true && hints.destructiveHint !== true) return "read";
-  return hints.destructiveHint === false ? "write" : "destructive";
-}

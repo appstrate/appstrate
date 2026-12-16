@@ -67,13 +67,12 @@ When a listing is recorded, the platform approves some definitions on its own, f
 - **A declared tool's first listed definition** is always approved (trust on first use). When instances of a templated integration list a declared tool at different definitions, the first listed is approved and the others go to review.
 - **Every other new or changed tool**, a declared tool listed at a new definition included, of a closed catalog that the organization does not block follows the integration's rule, **When the server adds or changes a tool**, set at the top of the **Tools** tab (`PUT /api/org-integrations/{scope}/{name}/tool-policy/admission`, `tool_admission`):
 
-| Rule                              | `tool_admission` | Effect                                                                                                     |
-| --------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Hold for review** (recommended) | `review`         | Nothing is approved on its own: the tool stays `pending` until someone decides.                            |
-| **Authorize read-only tools**     | `read_only`      | A tool its server annotates `readOnlyHint: true`, and not `destructiveHint: true`, is approved on its own. |
-| **Authorize everything**          | `auto`           | Every added or changed tool is approved on its own.                                                        |
+| Rule                              | `tool_admission` | Effect                                                                          |
+| --------------------------------- | ---------------- | ------------------------------------------------------------------------------- |
+| **Hold for review** (recommended) | `review`         | Nothing is approved on its own: the tool stays `pending` until someone decides. |
+| **Authorize everything**          | `auto`           | Every added or changed tool is approved on its own.                             |
 
-The annotations are the server's claims, never verified. Changing the rule applies it at once to the tools waiting now, as a new listing would (each automatic approval audited as `integration.tool.approved`), then to every listing recorded afterwards. A stricter rule withdraws no approval, so on the **Tools** tab a change that approves tools waiting now lists them first, destructive ones flagged, and asks for confirmation. When a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced; a person's are never withdrawn. A definition too large to keep is never approved.
+Changing the rule applies it at once to the tools waiting now, as a new listing would (each automatic approval audited as `integration.tool.approved`), then to every listing recorded afterwards. Going back to review withdraws no approval, so on the **Tools** tab a change that approves tools waiting now lists them first and asks for confirmation. When a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced; a person's are never withdrawn. A definition too large to keep is never approved.
 
 On an open catalog (`allow_undeclared_tools: true`) the rule does not apply: the tab says the integration's definition opens its catalog.
 
@@ -90,13 +89,12 @@ To let new tools through without review, set the rule to **Authorize everything*
 
 ## Review the tools
 
-When tools wait for a decision, the **Tools** tab says how many, new and changed, and **Review the N tools** opens the review queue (**Review** on a tool's row opens it on that tool). On the left, the waiting tools; on the right, the tool's description, its parameters (name, type, required, description) and, for an integration with an OAuth auth, the scopes it requires. For a changed tool, the description and the parameters are compared with the approved definition: what was removed, added or changed is marked. **View the raw definition (JSON)** shows what the server lists.
+When tools wait for a decision, the **Tools** tab says how many, new and changed, and **Review** on a waiting tool's row opens its review: the tool's description, its parameters (name, type, required, description) and, for an integration with an OAuth auth, the scopes it requires. For a changed tool, the description and the parameters are compared with the approved definition: what was removed, added or changed is marked. **View the raw definition (JSON)** shows what the server lists.
 
-- **Approve and go to the next** accepts that exact definition, identified by its fingerprint, for the whole organization. An approval covers the definition the server lists, not what the server does when the tool is called.
+- **Approve** accepts that exact definition, identified by its fingerprint, for the whole organization. An approval covers the definition the server lists, not what the server does when the tool is called.
 - **Block** blocks the tool for the organization.
-- **Later** moves to the next tool without deciding.
 
-The keys `A` (approve), `B` (block), `J` and `K` (next, previous) act while the queue has focus, never while you type in a field. The queue closes once every tool is decided.
+Either decision closes the review.
 
 - A tool that no snapshot contains cannot be reviewed: read the server again first.
 - If the definition changed between your review and your click, the approval is refused (`tool_snapshot_stale`): review the new one.
@@ -118,7 +116,7 @@ In the sheet's **Tools** tab, the draft's writer finds **Declare in the integrat
 
 The draft's changes (declarations, scopes, the wildcard) apply when it is published; the decisions (approve, block, the rule) apply at once, to the whole organization.
 
-An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool; the tools the server lists are reviewed through the snapshot, and the server's `readOnlyHint` and `destructiveHint` annotations group them (**Read-only**, **Write**, **Destructive**; a tool the server says nothing of is filed as destructive) and appear in the review as unverified hints.
+An integration created [from an MCP URL](/integrations/custom-integrations#pack-import-publish) declares no tool; the tools the server lists are reviewed through the snapshot.
 
 ## Block a tool
 

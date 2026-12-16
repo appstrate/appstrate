@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What the « Outils » tab's table and its review queue both say of a tool. */
+/** What the « Outils » tab's table and its review dialog both say of a tool. */
 
 import type { TFunction } from "i18next";
-import type { ToolKind } from "@appstrate/core/integration";
 import { formatDateField } from "../../lib/format-date";
 import type { OrgToolRow } from "../../lib/org-tool-governance";
 import { TOOL_STATUS_TONE, toolStatusLabel, type ToolStatusBadge } from "../../lib/tool-status";
-
-/** Each group's heading, spelled out so the locale audit sees every key. */
-export const TOOL_KIND_LABEL: Record<ToolKind, string> = {
-  read: "integrationTools.group.read",
-  write: "integrationTools.group.write",
-  destructive: "integrationTools.group.destructive",
-};
 
 export type ToolTableRow = OrgToolRow & {
   /** A tool of an OAuth integration agents may call without a declared scope. */

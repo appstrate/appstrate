@@ -21,10 +21,6 @@ export const TOOL_ADMISSION_KEYS: Record<ToolAdmission, { title: string; descrip
     title: "integrationTools.rule.review.title",
     description: "integrationTools.rule.review.description",
   },
-  read_only: {
-    title: "integrationTools.rule.readOnly.title",
-    description: "integrationTools.rule.readOnly.description",
-  },
   auto: {
     title: "integrationTools.rule.auto.title",
     description: "integrationTools.rule.auto.description",

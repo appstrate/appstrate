@@ -2,13 +2,13 @@
 
 /**
  * « Quand le serveur ajoute ou modifie un outil »: the organization's rule for the tools nobody
- * decided on yet, three choices applied at once. On an open catalog (the manifest allows undeclared
+ * decided on yet, two choices applied at once. On an open catalog (the manifest allows undeclared
  * tools) every listed tool is callable by the definition itself, so the rule has nothing to decide.
  */
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpenCheck, Eye, ShieldCheck, type LucideIcon } from "lucide-react";
+import { BookOpenCheck, ShieldCheck, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
 import { Badge } from "@appstrate/ui/components/badge";
 import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
@@ -18,7 +18,6 @@ import { TOOL_ADMISSION_KEYS, type ToolAdmission } from "../../lib/integration-t
 
 const CHOICES = [
   { value: "review", icon: ShieldCheck, recommended: true },
-  { value: "read_only", icon: Eye, recommended: false },
   { value: "auto", icon: BookOpenCheck, recommended: false },
 ] as const satisfies readonly { value: ToolAdmission; icon: LucideIcon; recommended: boolean }[];
 
@@ -64,7 +63,7 @@ export function ToolAdmissionRule({
             value={value}
             disabled={disabled}
             onValueChange={(next) => onChange(next as ToolAdmission)}
-            className="grid-cols-1 gap-3 @2xl:grid-cols-3"
+            className="grid-cols-1 gap-3 @2xl:grid-cols-2"
           >
             {CHOICES.map(({ value: choice, icon, recommended }) => (
               <ChoiceTile

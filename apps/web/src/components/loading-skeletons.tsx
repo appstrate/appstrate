@@ -823,9 +823,8 @@ export function ToolsTabSkeleton() {
           <div className="flex min-w-0 flex-col gap-6">
             <Skeleton className="h-20 w-full rounded-lg" />
             <Skeleton className="h-40 w-full rounded-lg" />
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               <Skeleton className="h-8 w-72 max-w-full" />
-              <SkeletonLine className="w-32 text-sm" />
               <TableBlocks framed={false} />
             </div>
           </div>
