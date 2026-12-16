@@ -19,7 +19,7 @@ export const tool = (name: string, description = `Tool ${name}`): Tool => ({
 export const toolFingerprint = (name: string, description?: string): string =>
   toolDefinitionFingerprint(tool(name, description));
 
-/** Where an approval lives: a space of an organization, or (`spaceId` null) the organization, on one integration. */
+/** Where a block lives: a space of an organization, or (`spaceId` null) the organization, on one integration. */
 export interface ToolPolicyTarget {
   orgId: string;
   spaceId: string | null;
@@ -62,6 +62,8 @@ export interface ApprovalRow {
   toolName: string;
   fingerprint: string;
   approvedAt?: Date;
+  /** A person's approval; absent, an automatic one (`approved_by` NULL). */
+  approvedBy?: string;
 }
 
 /** `count` approvals of `toolName` for definitions no server lists, dated a second apart from `datedFrom` when given. */
@@ -79,19 +81,26 @@ export const fillerApprovals = (
 /** The fingerprint of the `i`-th {@link fillerApprovals} row. */
 export const fillerFingerprint = (i: number): string => i.toString(16).padStart(64, "0");
 
-/** Insert approval rows straight into the table, bypassing the approval route. */
-export const insertToolApprovals = (target: ToolPolicyTarget, rows: readonly ApprovalRow[]) =>
-  db.insert(integrationToolApprovals).values(
-    rows.map((row) => ({
-      spaceId: target.spaceId,
-      orgId: target.orgId,
-      packageId: target.packageId,
-      toolName: row.toolName,
-      fingerprint: row.fingerprint,
-      definition: {},
-      ...(row.approvedAt ? { approvedAt: row.approvedAt } : {}),
-    })),
-  );
+/** Insert the organization's approval rows straight into the table, bypassing the approval route; one already there is kept. */
+export const insertToolApprovals = (
+  target: { orgId: string; packageId: string },
+  rows: readonly ApprovalRow[],
+) =>
+  db
+    .insert(integrationToolApprovals)
+    .values(
+      rows.map((row) => ({
+        orgId: target.orgId,
+        packageId: target.packageId,
+        toolName: row.toolName,
+        fingerprint: row.fingerprint,
+        definition: {},
+        approvedBy: row.approvedBy ?? null,
+        ...(row.approvedAt ? { approvedAt: row.approvedAt } : {}),
+      })),
+    )
+    // A declared tool's first listed definition may already be pinned by the listing itself.
+    .onConflictDoNothing();
 
 /** Insert block rows straight into the table, bypassing the policy route. */
 export const insertToolBlocks = (target: ToolPolicyTarget, toolNames: readonly string[]) =>

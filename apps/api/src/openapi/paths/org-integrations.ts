@@ -31,9 +31,8 @@ import {
   setOrgDefaultClientBodySchema,
   toolFingerprintParam,
   toolNameParam,
+  toolAdmissionSchema,
   toolPolicyViewSchema,
-  toolPolicyWrite403,
-  toolPolicyWriteNote,
 } from "./integrations.ts";
 
 /**
@@ -54,8 +53,17 @@ const packageParams = [
   { $ref: "#/components/parameters/PackageName" },
 ] as const;
 
-const TOOL_POLICY_WRITE_NOTE = toolPolicyWriteNote("org-integrations:configure");
-const orgToolPolicyWrite403 = toolPolicyWrite403("org-integrations:configure");
+/** Who decides the organization's tools of an integration. */
+const TOOL_DECIDERS =
+  "Requires `org-integrations:configure`, or `integrations:write` in the integration's home space (its author, who already makes a tool available by declaring it; a delegated credential's ceiling must include one of the two)";
+const TOOL_POLICY_READ_NOTE = `${TOOL_DECIDERS}.`;
+const TOOL_POLICY_WRITE_NOTE = `${TOOL_DECIDERS}, and a dashboard session (any other credential: \`403 dashboard_session_required\`). ${ORG_WIDE_NOTE} Rate limited to 30 requests per minute.`;
+const orgToolPolicyWrite403 = {
+  description:
+    "`dashboard_session_required` — the credential is not a dashboard session; otherwise the caller holds neither `org-integrations:configure` nor `integrations:write` in the integration's home space, or the credential is confined to spaces.",
+  headers: STD_RESPONSE_HEADERS,
+  content: problemContent,
+} as const;
 
 const scopeSetConflict = {
   description: "`scope_set_name_taken`, or `scope_sets_limit` on a create",
@@ -337,8 +345,8 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Read what the organization decided about the integration's tools",
       description:
-        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), and the organization's own `approvals` and `blocks` (`level: organization`), which hold in every space. " +
-        PERMISSION_NOTE,
+        "What the organization can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) any snapshot of the organization recorded (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (the only ones: a space never approves) and its own `blocks` (`level: organization`), which hold in every space, and its `tool_admission` rule. " +
+        TOOL_POLICY_READ_NOTE,
       parameters: [...packageParams],
       responses: {
         "200": {
@@ -351,6 +359,51 @@ export const orgIntegrationsPaths = {
       },
     },
   },
+  "/api/org-integrations/{scope}/{name}/tool-policy/admission": {
+    put: {
+      operationId: "setOrgIntegrationToolAdmission",
+      "x-appstrate-space": { kind: "organization" },
+      tags: ["Integrations"],
+      summary: "Set the organization's rule for the tools nobody decided on yet",
+      description:
+        "Replaces the integration's `tool_admission` rule (see the schema). It decides the listings recorded from then on: a tool already pending stays pending until approved. Audited as `integration.tool_admission.updated`, when the rule changed. " +
+        TOOL_POLICY_WRITE_NOTE,
+      parameters: [...packageParams],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["tool_admission"],
+              properties: { tool_admission: toolAdmissionSchema },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+      responses: {
+        "200": {
+          description: "The rule in force.",
+          headers: STD_RESPONSE_HEADERS,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["tool_admission"],
+                properties: { tool_admission: toolAdmissionSchema },
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+        "400": { $ref: "#/components/responses/ValidationError" },
+        "403": orgToolPolicyWrite403,
+        "404": { $ref: "#/components/responses/NotFound" },
+        "429": { $ref: "#/components/responses/RateLimited" },
+      },
+    },
+  },
   "/api/org-integrations/{scope}/{name}/tool-policy/approvals": {
     post: {
       operationId: "approveOrgIntegrationTools",
@@ -358,9 +411,9 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Approve (pin) the current definition of tools for the whole organization",
       description:
-        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved: from then on only the organization's approvals count for that tool, a space's approvals of it count for nothing, and no space approves it or withdraws the organization's. Another fingerprint already approved for the same tool stays approved; at most " +
+        "Approves each `{ name, fingerprint }` as a snapshot of the organization last listed it, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: the approval holds in every space, where the tool then runs only at a definition the organization approved, and an undeclared tool of a closed catalog runs at all; a space may still block it. Another fingerprint already approved for the same tool stays approved; at most " +
         MAX_APPROVED_FINGERPRINTS_PER_TOOL +
-        " definitions of one tool are approved at this level (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
+        " definitions of one tool are approved (`409 tool_approvals_limit`). Audited as `integration.tool.approved` (`level: organization`), one event per tool newly approved. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: approveToolsRequestBody,
@@ -381,7 +434,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Withdraw every organization approval of a tool",
       description:
-        "Removes all fingerprints of the tool the organization approved; a space's own approvals of it, which counted for nothing while the organization held one, count again. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
+        "Removes all fingerprints of the tool the organization approved, a person's and automatic ones alike. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` (`level: organization`), one event per approval removed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams, toolNameParam],
       responses: {

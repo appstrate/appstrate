@@ -8,7 +8,13 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { orgPackageSettings, spacePackages, spaces, type RunSize } from "@appstrate/db/schema";
+import {
+  orgPackageSettings,
+  spacePackages,
+  spaces,
+  type RunSize,
+  type ToolAdmission,
+} from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { ApiError, parseBody } from "../lib/errors.ts";
 import { inputValuesSchema } from "../lib/jsonb-schemas.ts";
@@ -102,6 +108,47 @@ export async function updateOrgPackageSettings(
       })
       .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)));
     return state;
+  });
+}
+
+/** The organization's rule for an integration's tools nobody decided on yet; `review` when unset. */
+export async function readToolAdmission(
+  orgId: string,
+  packageId: string,
+  executor: DbOrTx = db,
+): Promise<ToolAdmission> {
+  const [row] = await executor
+    .select({ toolAdmission: orgPackageSettings.toolAdmission })
+    .from(orgPackageSettings)
+    .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
+    .limit(1);
+  return row?.toolAdmission ?? "review";
+}
+
+/**
+ * Sets the rule under the `packages` row (`FOR SHARE`, as {@link updateOrgPackageSettings}); answers
+ * the rule it replaced. It decides only listings recorded from then on.
+ */
+export async function setToolAdmission(
+  orgId: string,
+  packageId: string,
+  admission: ToolAdmission,
+): Promise<ToolAdmission> {
+  return db.transaction(async (tx) => {
+    await lockPlaceablePackage(tx, orgId, packageId, "share");
+    const [before] = await tx
+      .select({ toolAdmission: orgPackageSettings.toolAdmission })
+      .from(orgPackageSettings)
+      .where(and(eq(orgPackageSettings.orgId, orgId), eq(orgPackageSettings.packageId, packageId)))
+      .for("update");
+    await tx
+      .insert(orgPackageSettings)
+      .values({ orgId, packageId, toolAdmission: admission })
+      .onConflictDoUpdate({
+        target: [orgPackageSettings.orgId, orgPackageSettings.packageId],
+        set: { toolAdmission: admission, updatedAt: new Date() },
+      });
+    return before?.toolAdmission ?? "review";
   });
 }
 

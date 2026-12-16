@@ -2,11 +2,12 @@
 
 /**
  * The organization's view of the OAuth clients (every client, its default), the organization's
- * tool policy, its admin pins and its default connection sets, holding in every (team) space, and
- * the resets of team spaces to the latter two; handlers shared with `routes/integrations.ts`.
+ * tool policy (the only level that approves a tool, and its rule for the tools nobody decided on
+ * yet), its admin pins and its default connection sets, holding in every (team) space, and the
+ * resets of team spaces to the latter two; handlers shared with `routes/integrations.ts`.
  */
 
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import type { AuditPayload } from "@appstrate/core/module";
 import { z } from "zod";
 import { scopeTokenSchema } from "@appstrate/core/integration";
@@ -15,7 +16,11 @@ import { readJsonBody } from "@appstrate/core/request-body";
 import type { AppEnv } from "../types/index.ts";
 import { getOrgScope } from "../lib/scope.ts";
 import { getActor } from "../lib/actor.ts";
-import { requireAnyCeiling, requirePermission } from "../middleware/require-permission.ts";
+import {
+  permissionDenied,
+  requireAnyCeiling,
+  requirePermission,
+} from "../middleware/require-permission.ts";
 import { notFound } from "../lib/errors.ts";
 import { requireOrgWideCredential } from "../middleware/require-org-wide-credential.ts";
 import { loadManifestOrThrow } from "../services/integration-connections.ts";
@@ -39,7 +44,16 @@ import {
   upsertOrgIntegrationDefault,
 } from "../services/org-integration-defaults-service.ts";
 import { assertResettable, loadConfigurable, resetSpaceIdsSchema } from "./org-packages.ts";
-import { assertCatalogPackageRead } from "../lib/package-access.ts";
+import { assertCatalogPackageRead, holdsPackageWriteAuthority } from "../lib/package-access.ts";
+import { TOOL_ADMISSIONS } from "@appstrate/db/schema";
+import { toolFingerprintSchema } from "@appstrate/core/sidecar-types";
+import { invalidRequest } from "../lib/errors.ts";
+import {
+  approveTools,
+  revokeToolApproval,
+  type OrganizationToolPolicyTarget,
+} from "../services/integration-tool-policy.ts";
+import { setToolAdmission } from "../services/org-package-settings.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -48,6 +62,8 @@ import {
   updateScopeSet,
 } from "../services/integration-scope-sets.ts";
 import {
+  approveToolsSchema,
+  auditToolPolicy,
   clientCaller,
   governanceEffectAudit,
   oauthClientListHandlers,
@@ -55,6 +71,7 @@ import {
   setOrgDefaultClientSchema,
   setIntegrationDefaultSchema,
   setPinSchema,
+  toolNameParam,
   toolPolicyHandlers,
   toolPolicyWriteGuards,
 } from "./integrations.ts";
@@ -86,6 +103,9 @@ export const scopeSetUpdateSchema = z
   .refine((body) => Object.values(body).some((value) => value !== undefined), {
     message: "Set at least one of name, description, scopes",
   });
+
+/** Body of `PUT …/tool-policy/admission`: the rule, whole. */
+export const toolAdmissionSchema = z.object({ tool_admission: z.enum(TOOL_ADMISSIONS) }).strict();
 
 /** Body of a reset of team spaces to the organization's admin pin or default. */
 export const orgIntegrationResetSchema = z.object({ space_ids: resetSpaceIdsSchema }).strict();
@@ -181,19 +201,68 @@ export function createOrgIntegrationsRouter() {
     return c.body(null, 204);
   });
 
-  const toolPolicy = toolPolicyHandlers(async (c) => {
+  const toolPolicyTarget = async (c: Context<AppEnv>): Promise<OrganizationToolPolicyTarget> => {
     const { orgId } = getOrgScope(c);
     const packageId = packageIdOf(c);
     // 404 a package that is not an integration of the organization before any write.
     await loadManifestOrThrow({ orgId }, packageId);
     return { level: { orgId, spaceId: null }, packageId, actor: getActor(c) };
-  });
-  const write = [...toolPolicyWriteGuards(configure), orgWide] as const;
+  };
+  const toolPolicy = toolPolicyHandlers(toolPolicyTarget);
+  /**
+   * Who decides the organization's tools of an integration: `org-integrations:configure`, or
+   * whoever may write the integration in its home (its author already makes a tool available by
+   * declaring it). The ceiling half caps a delegated credential before the home is read.
+   */
+  const decideTools = [
+    requireAnyCeiling(["org-integrations:configure", "integrations:write"]),
+    async (c: Context<AppEnv>, next: Next): Promise<void> => {
+      if (c.get("permissions")?.has("org-integrations:configure")) return next();
+      if (await holdsPackageWriteAuthority(c, packageIdOf(c))) return next();
+      throw permissionDenied(c, "org-integrations:configure|integrations:write");
+    },
+  ] as const;
+  const write = [...toolPolicyWriteGuards(...decideTools), orgWide] as const;
   const path = "/:scope{@[^/]+}/:name/tool-policy";
-  router.get(path, configure, toolPolicy.read);
-  router.post(`${path}/approvals`, ...write, toolPolicy.approve);
-  router.delete(`${path}/approvals/:toolName`, ...write, toolPolicy.revoke);
-  router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, toolPolicy.revoke);
+  router.get(path, ...decideTools, toolPolicy.read);
+  router.put(`${path}/admission`, ...write, async (c) => {
+    const target = await toolPolicyTarget(c);
+    const body = await readJsonBody(c, toolAdmissionSchema);
+    const before = await setToolAdmission(
+      target.level.orgId,
+      target.packageId,
+      body.tool_admission,
+    );
+    if (before !== body.tool_admission) {
+      await recordAuditFromContext(c, {
+        action: "integration.tool_admission.updated",
+        resourceType: "integration",
+        resourceId: target.packageId,
+        before: { toolAdmission: before },
+        after: { toolAdmission: body.tool_admission },
+      });
+    }
+    return c.json({ tool_admission: body.tool_admission });
+  });
+  router.post(`${path}/approvals`, ...write, async (c) => {
+    const target = await toolPolicyTarget(c);
+    const body = await readJsonBody(c, approveToolsSchema);
+    const approved = await approveTools(target, body.tools, c.get("user")!.id);
+    await auditToolPolicy(c, target, "integration.tool.approved", approved);
+    return c.body(null, 204);
+  });
+  /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
+  const revoke = async (c: Context<AppEnv>) => {
+    const target = await toolPolicyTarget(c);
+    const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
+    if (!fingerprint.success)
+      throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
+    const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
+    await auditToolPolicy(c, target, "integration.tool.approval_revoked", revoked);
+    return c.body(null, 204);
+  };
+  router.delete(`${path}/approvals/:toolName`, ...write, revoke);
+  router.delete(`${path}/approvals/:toolName/:fingerprint`, ...write, revoke);
   router.post(`${path}/blocks`, ...write, toolPolicy.block);
   router.delete(`${path}/blocks/:toolName`, ...write, toolPolicy.unblock);
 

@@ -1063,7 +1063,7 @@ const toolCatalogEntrySchema = {
       type: "string",
       enum: ["available", "missing", "pending", "blocked"],
       description:
-        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool holding an approval (the space's or the organization's), declared or not, only at definitions nobody approved; or an undeclared tool of a closed catalog that nobody approved. `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).",
+        "What this space can do with the tool. `available`: usable. `missing`: the manifest or an approval names it and the server no longer lists it. `pending`: the server lists a tool the organization approved, declared or not, only at definitions it did not approve; or an undeclared tool of a closed catalog the organization did not approve. A declared tool's first listed definition is approved automatically, and the integration's `tool_admission` rule may approve the others when they are listed (`GET /api/org-integrations/{scope}/{name}/tool-policy`). `blocked`: the space or the organization refuses it, whatever its definition (`block_level`).",
     },
     block_level: {
       type: "string",
@@ -1071,22 +1071,16 @@ const toolCatalogEntrySchema = {
       description:
         "A `blocked` tool only: who blocked it. `organization`: an organization block, which holds in every space and which no space can lift (it wins when both levels block). `space`: this space's own block.",
     },
-    approval_level: {
-      type: "string",
-      enum: ["space", "organization"],
-      description:
-        "A tool holding an approval only: who approved the definition in use (of a definition the server lists, else of any). `organization`: an organization approval, which holds in every space (it wins when both levels approved). `space`: this space's own.",
-    },
     origin: {
       type: "string",
       enum: ["declared", "approved", "listed"],
       description:
-        "`declared`: in the manifest's catalog. `approved`: undeclared, approved in this space or for the whole organization. `listed`: only the server lists it.",
+        "`declared`: in the manifest's catalog. `approved`: undeclared, approved by the organization. `listed`: only the server lists it.",
     },
     modified: {
       type: "boolean",
       description:
-        "A tool holding an approval, declared or not: a listed definition is not one the space or the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it).",
+        "A tool holding an approval, declared or not: a listed definition is not one the organization approved. A declared tool holding none: a listing carries a definition that changed since first seen (a signal only: it stays `available`, and nothing acknowledges it).",
     },
     policy: {
       type: "object",
@@ -1354,20 +1348,29 @@ const connectLogin502Headers = {
 const problemJson = {
   "application/problem+json": { schema: { $ref: "#/components/schemas/ProblemDetail" } },
 } as const;
-/** Where a tool-policy row applies. */
+/** Where a block applies. */
 const toolPolicyLevelSchema = {
   type: "string",
   enum: ["space", "organization"],
   description:
-    "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift or withdraw it. Once the organization approves a tool, only the organization's approvals count for that tool, in every space: a space's approval of it counts for nothing (and is not listed) until the organization withdraws its own.",
+    "`space`: set for this space. `organization`: set for the whole organization, holding in every space; a space cannot lift it.",
 } as const;
 
-/** The tool policy of one level: what was listed, and the approvals and blocks holding there. */
+/** The organization's rule for the tools nobody decided on yet. */
+export const toolAdmissionSchema = {
+  type: "string",
+  enum: ["review", "read_only", "auto"],
+  description:
+    "What a listing of the integration's server approves on its own, for the organization, among the tools of a closed catalog that are not blocked by the organization and hold no approval at the definition listed. A declared tool's first definition is always approved (trust on first use). For an undeclared tool, or a tool listed at a definition nobody approved: `review` (the default) approves nothing, the tool stays `pending` until someone decides; `read_only` approves a tool its server annotates `readOnlyHint: true` and not `destructiveHint: true`; `auto` approves every one. An automatic approval has no author (`approved_by: null`); when a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced, a person's are never withdrawn. A definition too large to keep is never approved. Changing the rule approves nothing already pending: it decides the listings recorded from then on.",
+} as const;
+
+/** The tool policy of one level: what was listed, the organization's approvals and rule, the blocks holding there. */
 export const toolPolicyViewSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["listed", "approvals", "blocks"],
+  required: ["tool_admission", "listed", "approvals", "blocks"],
   properties: {
+    tool_admission: toolAdmissionSchema,
     listed: {
       type: "array",
       items: {
@@ -1385,7 +1388,7 @@ export const toolPolicyViewSchema = {
       type: "array",
       items: {
         type: "object",
-        required: ["tool_name", "fingerprint", "definition", "approved_by", "approved_at", "level"],
+        required: ["tool_name", "fingerprint", "definition", "approved_by", "approved_at"],
         properties: {
           tool_name: { type: "string" },
           fingerprint: { type: "string" },
@@ -1394,9 +1397,12 @@ export const toolPolicyViewSchema = {
             additionalProperties: true,
             description: "The definition reviewed when it was approved.",
           },
-          approved_by: { type: ["string", "null"] },
+          approved_by: {
+            type: ["string", "null"],
+            description:
+              "Who approved it; `null` for an approval a listing made on its own (`tool_admission`) or whose author was deleted.",
+          },
           approved_at: { type: "string", format: "date-time" },
-          level: toolPolicyLevelSchema,
         },
         additionalProperties: false,
       },
@@ -1418,7 +1424,7 @@ export const toolPolicyViewSchema = {
   },
 } as const;
 
-/** The body of a tool-policy approval, at either level. */
+/** The body of the organization's tool approval. */
 export const approveToolsRequestBody = {
   required: true,
   content: {
@@ -1453,21 +1459,11 @@ export const approveToolsRequestBody = {
   },
 } as const;
 
-/** The refusals of a tool-policy approval, at either level. */
+/** The refusals of the organization's tool approval. */
 export const approveTools409 = {
-  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions at this level; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
+  description: `\`tool_snapshot_stale\` — the server no longer lists the named tools (\`tools\`) at that fingerprint: refresh the snapshot and review again; \`tool_definition_unavailable\` — the listed definition of the named tools (\`tools\`) was too large to keep, so it cannot be reviewed nor approved; \`tool_approvals_limit\` — the named tools (\`tools\`) would exceed ${MAX_APPROVED_FINGERPRINTS_PER_TOOL} approved definitions ; \`tool_hidden\` — the named tools (\`tools\`) are ones the platform hides (\`hidden_tools\`, the connect tool), and cannot be approved.`,
   headers: STD_RESPONSE_HEADERS,
   content: problemJson,
-} as const;
-
-/** A space's approval refused: its tools are governed by an organization approval. */
-const toolGovernedByOrganizationApproval =
-  "`tool_governed_by_organization` — the organization approved the named tools (`tools`): only the organization's approvals count for them, in every space, so a space cannot approve them; ask a holder of `org-integrations:configure` to approve the definition at the organization level.";
-
-/** The refusals of a space's tool approval: those of either level, and the organization's governance. */
-const approveSpaceTools409 = {
-  ...approveTools409,
-  description: `${approveTools409.description} ${toolGovernedByOrganizationApproval}`,
 } as const;
 
 /** The body of a tool-policy block, at either level. */
@@ -1500,11 +1496,11 @@ export const blockTools409 = {
 } as const;
 
 /** What every tool-policy write requires at a level, `permission` and a dashboard session, and how often it may be made. */
-export const toolPolicyWriteNote = (permission: string) =>
+const toolPolicyWriteNote = (permission: string) =>
   `Requires \`${permission}\` and a dashboard session (any other credential: \`403 dashboard_session_required\`). Rate limited to 30 requests per minute.`;
 
 /** The refusal of a tool-policy write: a credential that is not the dashboard's session, or a missing `permission`. */
-export const toolPolicyWrite403 = (permission: string) =>
+const toolPolicyWrite403 = (permission: string) =>
   ({
     description: `\`dashboard_session_required\` — the credential is not a dashboard session; otherwise \`${permission}\` is missing.`,
     headers: STD_RESPONSE_HEADERS,
@@ -2191,7 +2187,7 @@ export const integrationsPaths = {
       tags: ["Integrations"],
       summary: "Read what the space decided about the integration's tools",
       description:
-        "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the `approvals` (pinned definitions, several fingerprints per tool may coexist) and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. Requires `integrations:read`.",
+        "What a space can review about a remote integration's tools: `listed`, every distinct (name, fingerprint) the caller's connections last listed (`definition` is null for a tool past the snapshot's size cap), the organization's `approvals` (pinned definitions, several fingerprints per tool may coexist; only the organization approves, `POST /api/org-integrations/{scope}/{name}/tool-policy/approvals`) and its `tool_admission` rule, and the `blocks` holding in the space: its own and the organization's, each row's `level` saying which. A space only restricts: it blocks, it never approves. Requires `integrations:read`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -2208,79 +2204,6 @@ export const integrationsPaths = {
           },
         },
         "403": { $ref: "#/components/responses/Forbidden" },
-        "404": { $ref: "#/components/responses/NotFound" },
-      },
-    },
-  },
-  "/api/integrations/{packageId}/tool-policy/approvals": {
-    post: {
-      operationId: "approveIntegrationTools",
-      tags: ["Integrations"],
-      summary: "Approve (pin) the current definition of tools in the space",
-      description:
-        "Approves each `{ name, fingerprint }` as the server last listed it, in this space, for any listed tool the platform does not hide, declared or not, on a closed or an open catalog: from then on the tool runs here only at an approved definition, and an undeclared tool of a closed catalog runs at all. Another fingerprint already approved for the same tool stays approved. A tool the organization approved is the organization's to decide: only its approvals count for it, in every space, and approving it here is refused (`409 tool_governed_by_organization`). At most " +
-        MAX_APPROVED_FINGERPRINTS_PER_TOOL +
-        " definitions of one tool are approved at one level (`409 tool_approvals_limit`). Audited as `integration.tool.approved`, one event per tool newly approved. " +
-        SPACE_TOOL_POLICY_WRITE_NOTE,
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        packageIdParam,
-      ],
-      requestBody: approveToolsRequestBody,
-      responses: {
-        "204": { description: "Approved", headers: STD_RESPONSE_HEADERS },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": spaceToolPolicyWrite403,
-        "429": { $ref: "#/components/responses/RateLimited" },
-        "404": { $ref: "#/components/responses/NotFound" },
-        "409": approveSpaceTools409,
-      },
-    },
-  },
-  "/api/integrations/{packageId}/tool-policy/approvals/{toolName}": {
-    delete: {
-      operationId: "revokeIntegrationToolApproval",
-      tags: ["Integrations"],
-      summary: "Withdraw every approval of a tool in the space",
-      description:
-        "Removes all approved fingerprints of the tool set for this space; an organization approval of it stays and keeps holding here (a space approval of a tool the organization approved counted for nothing anyway). Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked`, one event per approval removed (tool and fingerprint). " +
-        SPACE_TOOL_POLICY_WRITE_NOTE,
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        packageIdParam,
-        toolNameParam,
-      ],
-      responses: {
-        "204": { description: "No approval of the tool remains", headers: STD_RESPONSE_HEADERS },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": spaceToolPolicyWrite403,
-        "429": { $ref: "#/components/responses/RateLimited" },
-        "404": { $ref: "#/components/responses/NotFound" },
-      },
-    },
-  },
-  "/api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}": {
-    delete: {
-      operationId: "revokeIntegrationToolDefinitionApproval",
-      tags: ["Integrations"],
-      summary: "Withdraw the approval of one definition of a tool in the space",
-      description:
-        "Removes the one approved fingerprint of the tool set for this space; its other approved definitions and any organization approval stay. Answers 204 whether or not there was one. Audited as `integration.tool.approval_revoked` with the fingerprint, when a definition was removed. " +
-        SPACE_TOOL_POLICY_WRITE_NOTE,
-      parameters: [
-        { $ref: "#/components/parameters/XOrgId" },
-        { $ref: "#/components/parameters/XSpaceId" },
-        packageIdParam,
-        toolNameParam,
-        toolFingerprintParam,
-      ],
-      responses: {
-        "204": { description: "Definition no longer approved", headers: STD_RESPONSE_HEADERS },
-        "400": { $ref: "#/components/responses/ValidationError" },
-        "403": spaceToolPolicyWrite403,
-        "429": { $ref: "#/components/responses/RateLimited" },
         "404": { $ref: "#/components/responses/NotFound" },
       },
     },

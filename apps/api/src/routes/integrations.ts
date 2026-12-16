@@ -16,11 +16,8 @@
  *   - `GET    /:packageId`                           — manifest + per-auth status for caller
  *   - `POST   /:packageId/discover`                  — the connected server's identity, as a manifest proposal
  *   - `POST   /:packageId/tool-snapshot/refresh`     — list the server's tools again, now, into the snapshot
- *   - `GET    /:packageId/tool-policy`               — the tools listed, and what the space and the org approved and blocked
- *   - `POST   /:packageId/tool-policy/approvals`     — admin, dashboard session: approve (pin) tool definitions, declared or not
- *   - `DELETE /:packageId/tool-policy/approvals/:toolName` — admin, dashboard session: withdraw a tool's approvals
- *   - `DELETE /:packageId/tool-policy/approvals/:toolName/:fingerprint` — the same, for one definition
- *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space
+ *   - `GET    /:packageId/tool-policy`               — the tools listed, what the org approved, what the space and the org blocked
+ *   - `POST   /:packageId/tool-policy/blocks`        — admin, dashboard session: block tools in the space (a space only restricts)
  *   - `DELETE /:packageId/tool-policy/blocks/:toolName`    — admin, dashboard session: lift a block
  *   - `GET    /:packageId/auths/:authKey/scope-sets` — the organization's scope sets of one auth
  *   - `GET    /:packageId/auths/:authKey/clients`    — the OAuth clients reaching the space
@@ -120,10 +117,8 @@ import { levelName } from "../services/integration-tool-catalog.ts";
 import { assertScopesInAuthCatalog, listScopeSets } from "../services/integration-scope-sets.ts";
 import { readToolSnapshots } from "../services/integration-tool-snapshot-reads.ts";
 import {
-  approveTools,
   blockTools,
   getToolPolicy,
-  revokeToolApproval,
   unblockTool,
   type ToolPolicyTarget,
 } from "../services/integration-tool-policy.ts";
@@ -1088,62 +1083,49 @@ async function integrationDetail(
 }
 
 /** What every tool-policy write mounts: the rate limit, the level's permission, a dashboard session. */
-export const toolPolicyWriteGuards = (permission: ReturnType<typeof requirePermission>) =>
-  [rateLimit(30), permission, requireDashboardSession] as const;
+export const toolPolicyWriteGuards = <P extends readonly unknown[]>(...permission: P) =>
+  [rateLimit(30), ...permission, requireDashboardSession] as const;
+
+/** The audit rows of tool-policy decisions, `level` saying whose. */
+export const auditToolPolicy = (
+  c: Context<AppEnv>,
+  target: Pick<ToolPolicyTarget, "level" | "packageId">,
+  action: string,
+  entries: readonly { toolName: string; fingerprint?: string }[],
+) =>
+  recordAuditsFromContext(
+    c,
+    entries.map((entry) => ({
+      action,
+      resourceType: "integration",
+      resourceId: target.packageId,
+      after: { ...entry, level: levelName(target.level.spaceId) },
+    })),
+  );
+
+/** The `:toolName` path parameter, as a tool name. */
+export const toolNameParam = (c: Context<AppEnv>) => {
+  const parsed = observedToolNameSchema.safeParse(c.req.param("toolName")!);
+  if (!parsed.success) throw invalidRequest("toolName is not a tool name", "toolName");
+  return parsed.data;
+};
 
 /**
- * The tool-policy handlers of one level, registered by this router (a space) and
- * `routes/org-integrations.ts` (the organization) with the level's target; the audit row's `level`
- * tells them apart. Each router registers them itself so the `verify:openapi` route scan sees
- * every path.
+ * The tool-policy handlers both levels serve (the read and the blocks), registered by this router
+ * (a space) and `routes/org-integrations.ts` (the organization, which alone approves) with the
+ * level's target; the audit row's `level` tells them apart. Each router registers them itself so
+ * the `verify:openapi` route scan sees every path.
  */
 export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<ToolPolicyTarget>) {
-  const audit = (
-    c: Context<AppEnv>,
-    target: ToolPolicyTarget,
-    action: string,
-    entries: readonly { toolName: string; fingerprint?: string }[],
-  ) =>
-    recordAuditsFromContext(
-      c,
-      entries.map((entry) => ({
-        action,
-        resourceType: "integration",
-        resourceId: target.packageId,
-        after: { ...entry, level: levelName(target.level.spaceId) },
-      })),
-    );
-  const toolNameParam = (c: Context<AppEnv>) => {
-    const parsed = observedToolNameSchema.safeParse(c.req.param("toolName")!);
-    if (!parsed.success) throw invalidRequest("toolName is not a tool name", "toolName");
-    return parsed.data;
-  };
   return {
     async read(c: Context<AppEnv>) {
       return c.json(await getToolPolicy(await targetOf(c)));
-    },
-    async approve(c: Context<AppEnv>) {
-      const target = await targetOf(c);
-      const body = await readJsonBody(c, approveToolsSchema);
-      const approved = await approveTools(target, body.tools, c.get("user")!.id);
-      await audit(c, target, "integration.tool.approved", approved);
-      return c.body(null, 204);
-    },
-    /** Withdraws every approved definition of the tool, or the one `:fingerprint` names. */
-    async revoke(c: Context<AppEnv>) {
-      const target = await targetOf(c);
-      const fingerprint = toolFingerprintSchema.optional().safeParse(c.req.param("fingerprint"));
-      if (!fingerprint.success)
-        throw invalidRequest("fingerprint is not a fingerprint", "fingerprint");
-      const revoked = await revokeToolApproval(target, toolNameParam(c), fingerprint.data);
-      await audit(c, target, "integration.tool.approval_revoked", revoked);
-      return c.body(null, 204);
     },
     async block(c: Context<AppEnv>) {
       const target = await targetOf(c);
       const body = await readJsonBody(c, blockToolsSchema);
       const blocked = await blockTools(target, body.tools, c.get("user")!.id);
-      await audit(
+      await auditToolPolicy(
         c,
         target,
         "integration.tool.blocked",
@@ -1155,7 +1137,7 @@ export function toolPolicyHandlers(targetOf: (c: Context<AppEnv>) => Promise<Too
       const target = await targetOf(c);
       const toolName = toolNameParam(c);
       if (await unblockTool(target, toolName)) {
-        await audit(c, target, "integration.tool.unblocked", [{ toolName }]);
+        await auditToolPolicy(c, target, "integration.tool.unblocked", [{ toolName }]);
       }
       return c.body(null, 204);
     },
@@ -1513,13 +1495,6 @@ export function createIntegrationsRouter() {
   const toolPolicyWrite = toolPolicyWriteGuards(requirePermission("integrations", "configure"));
   const toolPolicyPath = "/:packageId{@[^/]+/[^/]+}/tool-policy";
   router.get(toolPolicyPath, requirePermission("integrations", "read"), toolPolicy.read);
-  router.post(`${toolPolicyPath}/approvals`, ...toolPolicyWrite, toolPolicy.approve);
-  router.delete(`${toolPolicyPath}/approvals/:toolName`, ...toolPolicyWrite, toolPolicy.revoke);
-  router.delete(
-    `${toolPolicyPath}/approvals/:toolName/:fingerprint`,
-    ...toolPolicyWrite,
-    toolPolicy.revoke,
-  );
   router.post(`${toolPolicyPath}/blocks`, ...toolPolicyWrite, toolPolicy.block);
   router.delete(`${toolPolicyPath}/blocks/:toolName`, ...toolPolicyWrite, toolPolicy.unblock);
 

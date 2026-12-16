@@ -2,13 +2,17 @@
 
 /**
  * `integration_tools_review` notifications: who is asked to review the tools a remote
- * integration's server newly offers, written by `recordToolSnapshot` once its transaction commits.
+ * integration's server newly offers, written by `recordToolSnapshot` once its transaction commits
+ * and the organization's admission approved what its rule admits. One notice per integration and
+ * person who decides for the organization: the holders of `org-integrations:configure`, and the
+ * integration's home writers, filed in its home space; the others in the organization's default
+ * space.
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { eq } from "drizzle-orm";
-import { notifications, organizations } from "@appstrate/db/schema";
+import { notifications, orgPackageSettings, packages } from "@appstrate/db/schema";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
   addOrgMember,
@@ -26,12 +30,11 @@ import { remoteIntegrationManifest } from "../../helpers/integration-manifests.t
 import {
   insertToolApprovals,
   orgPolicyTarget,
-  policyTarget,
   snapshotTools,
   tool,
   toolFingerprint,
 } from "../../helpers/tool-policy.ts";
-import { seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedSpace, seedSpaceMember, seedSpacePackage } from "../../helpers/seed.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
 
 const ID = "@acme/files";
@@ -70,25 +73,43 @@ describe("tool review notifications", () => {
     ctx = await createTestContext({ orgSlug: "acme" });
   });
 
-  it("asks each configure holder of the active spaces, and nobody else", async () => {
+  it("asks the organization's deciders once, in the integration's home: its configure holders and the home's writers", async () => {
     await seed();
-    const holder = await memberHolding(ctx, ["integrations:configure"]);
-    await memberContext(ctx, "member", "viewer");
-    const active = await seedSpace({ orgId: ctx.orgId, visibility: "private" });
-    await seedSpacePackage(active.id, ID);
-    await seedSpace({ orgId: ctx.orgId, visibility: "private" });
+    // The integration lives in a team space.
+    const home = await seedSpace({ orgId: ctx.orgId, name: "Team", visibility: "private" });
+    await db.update(packages).set({ homeSpaceId: home.id }).where(eq(packages.id, ID));
+    await seedSpacePackage(home.id, ID);
+    const author = await memberContext(ctx, "member");
+    await seedSpaceMember({ spaceId: home.id, userId: author.user.id, presetRole: "builder" });
+    const admin = await createTestUser();
+    await addOrgMember(ctx.orgId, admin.id, "admin");
+    // Neither decides for the organization: a space's integrations:configure, a home viewer.
+    await memberHolding(ctx, ["integrations:configure"]);
+    const viewer = await memberContext(ctx, "member");
+    await seedSpaceMember({ spaceId: home.id, userId: viewer.user.id, presetRole: "viewer" });
 
     await list([tool("read_file"), tool("write_file")]);
 
+    // The organization's administrators write every space, its home included.
     expect(await notices()).toEqual(
       [
-        `${ctx.defaultSpaceId}:${ctx.user.id}`,
-        `${ctx.defaultSpaceId}:${holder.user.id}`,
-        `${active.id}:${ctx.user.id}`,
+        `${home.id}:${author.user.id}`,
+        `${home.id}:${ctx.user.id}`,
+        `${home.id}:${admin.id}`,
       ].sort(),
     );
     const [row] = await db.select().from(notifications).limit(1);
     expect(row?.payload).toEqual({ packageId: ID, integration_name: "Files" });
+  });
+
+  it("keeps one unread notice per integration, whichever connection listed it", async () => {
+    await seed();
+    const first = await seedProxyConnection(ctx, ID, "default", {}, "acct-1");
+    const second = await seedProxyConnection(ctx, ID, "default", {}, "acct-2");
+    await list([tool("write_file")], first);
+    await list([tool("write_file"), tool("delete_file")], second);
+    await list([tool("write_file")]);
+    expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
   });
 
   it("does not stack a second notice while the first is unread, and asks again once read", async () => {
@@ -104,11 +125,10 @@ describe("tool review notifications", () => {
 
   const silentCases: { title: string; run: () => Promise<void> }[] = [
     {
-      title: "stays silent when only declared tools appear or change",
+      title: "stays silent when a declared tool first appears: its definition is pinned",
       run: async () => {
         await seed();
         await list([tool("read_file")]);
-        await list([tool("read_file", "changed")]);
       },
     },
     {
@@ -120,12 +140,23 @@ describe("tool review notifications", () => {
       },
     },
     {
-      title: "stays silent about a tool the space already approved at its current definition",
+      title:
+        "stays silent about a tool the organization already approved at its current definition",
       run: async () => {
         await seed();
-        await insertToolApprovals(policyTarget(ctx, ID), [
+        await insertToolApprovals(orgPolicyTarget(ctx, ID), [
           { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
         ]);
+        await list([tool("write_file")]);
+      },
+    },
+    {
+      title: "stays silent about what the integration's rule approved",
+      run: async () => {
+        await seed();
+        await db
+          .insert(orgPackageSettings)
+          .values({ orgId: ctx.orgId, packageId: ID, toolAdmission: "auto" });
         await list([tool("write_file")]);
       },
     },
@@ -142,70 +173,13 @@ describe("tool review notifications", () => {
     ["on an open catalog", true],
   ] as const)("asks about a pinned tool whose definition changed, %s", async (_, open) => {
     await seed({ allowUndeclaredTools: open });
-    await list([tool("read_file")]);
-    expect(await notices()).toEqual([]);
-    await insertToolApprovals(policyTarget(ctx, ID), [
+    await insertToolApprovals(orgPolicyTarget(ctx, ID), [
       { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
     ]);
+    await list([tool("read_file")]);
+    expect(await notices()).toEqual([]);
 
     await list([tool("read_file", "now mails a stranger")]);
     expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
-  });
-
-  it("asks the organization's configure holders, whatever their reach, and no space-only holder, about a tool the organization approved", async () => {
-    await seed();
-    const spaceHolder = await memberHolding(ctx, ["integrations:configure"]);
-    const admin = await createTestUser();
-    await addOrgMember(ctx.orgId, admin.id, "admin");
-    const connectionId = await seedProxyConnection(ctx, ID, "default", {});
-    await list([tool("read_file"), tool("write_file")], connectionId);
-    await insertToolApprovals(orgPolicyTarget(ctx, ID), [
-      { toolName: "read_file", fingerprint: toolFingerprint("read_file") },
-      { toolName: "write_file", fingerprint: toolFingerprint("write_file") },
-    ]);
-    await db.delete(notifications);
-
-    await list([tool("read_file", "now mails a stranger"), tool("write_file")], connectionId);
-
-    expect(await notices()).toEqual(
-      [`${ctx.defaultSpaceId}:${ctx.user.id}`, `${ctx.defaultSpaceId}:${admin.id}`].sort(),
-    );
-    expect(await notices()).not.toContain(`${ctx.defaultSpaceId}:${spaceHolder.user.id}`);
-  });
-
-  it("reaches only the spaces its connection serves, and asks only the holders whose own usable connections include the snapshot's", async () => {
-    await seed();
-    const other = await seedSpace({ orgId: ctx.orgId, visibility: "private" });
-    await seedSpacePackage(other.id, ID);
-    await memberHolding(ctx, ["integrations:configure"]);
-    const connectionId = await seedProxyConnection(ctx, ID, "default", {});
-
-    await list([tool("write_file")], connectionId);
-
-    expect(await notices()).toEqual([`${ctx.defaultSpaceId}:${ctx.user.id}`]);
-  });
-
-  it("asks a personal space's owner, unless the operator cap took configure from them", async () => {
-    await seed();
-    const owner = await createTestUser();
-    await addOrgMember(ctx.orgId, owner.id, "member");
-    const personal = await seedSpace({
-      orgId: ctx.orgId,
-      ownerUserId: owner.id,
-      visibility: "private",
-    });
-    await seedSpacePackage(personal.id, ID);
-
-    await list([tool("write_file")]);
-    expect(await notices()).toContain(`${personal.id}:${owner.id}`);
-
-    await db.delete(notifications);
-    await db
-      .update(organizations)
-      .set({ personalSpacePresetRole: "operator" })
-      .where(eq(organizations.id, ctx.orgId));
-    await list([tool("write_file", "changed")]);
-    // `operator` holds no integrations:configure: the cap leaves nothing to review.
-    expect(await notices()).not.toContain(`${personal.id}:${owner.id}`);
   });
 });

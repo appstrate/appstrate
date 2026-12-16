@@ -308,7 +308,7 @@ interface ListedIntegration {
   connections: readonly ConnectionOutsideRun[];
   /** Exposed name → `api_call` tool name. */
   apiCallNames: ReadonlyMap<string, string>;
-  /** What the space approved and blocked among the integration's tools. */
+  /** What the organization approved and the space blocks among the integration's tools. */
   policy: ToolSpacePolicy;
 }
 

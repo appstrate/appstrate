@@ -158,6 +158,7 @@ import {
   orgIntegrationResetSchema,
   scopeSetCreateSchema,
   scopeSetUpdateSchema,
+  toolAdmissionSchema,
 } from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
@@ -690,12 +691,6 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
   {
     method: "POST",
-    path: "/api/integrations/{packageId}/tool-policy/approvals",
-    jsonSchema: toJsonSchema(approveToolsSchema),
-    description: "Approve (pin) tool definitions in the space",
-  },
-  {
-    method: "POST",
     path: "/api/integrations/{packageId}/tool-policy/blocks",
     jsonSchema: toJsonSchema(blockToolsSchema),
     description: "Block tools of the integration in the space",
@@ -771,6 +766,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/auths/{authKey}/default-client",
     jsonSchema: toJsonSchema(setOrgDefaultClientSchema),
     description: "Select the org-level default OAuth client for an integration auth",
+  },
+  {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/admission",
+    jsonSchema: toJsonSchema(toolAdmissionSchema),
+    description: "Set the organization's rule for the tools nobody decided on yet",
   },
   {
     method: "POST",

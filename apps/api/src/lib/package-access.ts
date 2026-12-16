@@ -464,11 +464,15 @@ export async function assertPackageMutationAccess(
 
 /**
  * The home rule as a boolean: may the caller write (and so run the draft of)
- * this package? Module-local; callers go through {@link assertDraftSelectorAllowed},
- * {@link assertDependencyDraftOverridesAllowed} or {@link defaultDefinitionSelector}.
- * `false`, never a throw.
+ * this package? Behind {@link assertDraftSelectorAllowed},
+ * {@link assertDependencyDraftOverridesAllowed}, {@link defaultDefinitionSelector}, and the
+ * organization's tool decisions on an integration (`routes/org-integrations.ts`: its author may
+ * decide them, as declaring a tool already makes it available). `false`, never a throw.
  */
-async function holdsPackageWriteAuthority(c: Context<AppEnv>, packageId: string): Promise<boolean> {
+export async function holdsPackageWriteAuthority(
+  c: Context<AppEnv>,
+  packageId: string,
+): Promise<boolean> {
   const orgId = c.get("orgId");
   const pkg = await findPackageRow(packageId, orgId);
   if (!pkg) return false;

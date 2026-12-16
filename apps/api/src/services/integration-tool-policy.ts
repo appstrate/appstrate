@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The decisions on the tools of a remote integration, for one space or for the whole organization:
- * which definitions are approved (pinned), and which tools are blocked. One
- * implementation for both levels; reads judge against the stored snapshots (a space's: those of
- * the connections the detail view uses; the organization's: all of them); every write is one the
- * dashboard makes for a person.
+ * The decisions on the tools of a remote integration: which definitions the organization approved
+ * (pinned), and which tools are blocked, for one space or for the whole organization. Reads judge
+ * against the stored snapshots (a space's: those of the connections the detail view uses; the
+ * organization's: all of them); every write here is one the dashboard makes for a person (a
+ * recorded listing approves on its own: `integration-tool-admission.ts`).
  */
 
 import { and, count, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
-import { parseManifestIntegrations } from "@appstrate/core/dependencies";
-import { hiddenToolNames, resolveEffectiveToolSelection } from "@appstrate/core/integration";
+import { hiddenToolNames } from "@appstrate/core/integration";
 import {
   MAX_APPROVED_FINGERPRINTS_PER_TOOL,
   OBSERVED_TOOLS_MAX_COUNT,
@@ -23,35 +22,34 @@ import {
 } from "@appstrate/db/schema";
 import type { Tx } from "../lib/db-helpers.ts";
 import { conflict } from "../lib/errors.ts";
-import type { SpaceScope } from "../lib/scope.ts";
 import type { Actor } from "../lib/actor.ts";
 import {
   listReachableConnections,
   loadManifestOrThrow,
   toolSnapshotConnectionIds,
 } from "./integration-connections.ts";
-import { readIntegrationManifestForConnect } from "./integration-service.ts";
 import {
-  approvedToolStanding,
   atLevel,
-  declaredToolNames,
   holdingAt,
-  isClosedRemoteCatalog,
-  loadToolSpacePolicy,
-  namedToolSelection,
   readToolPolicyRows,
   toolPolicyQueries,
   type ToolPolicyLevel,
 } from "./integration-tool-catalog.ts";
 import { readToolSnapshots } from "./integration-tool-snapshot-reads.ts";
+import { readToolAdmission } from "./org-package-settings.ts";
 
 export interface ToolPolicyTarget {
-  /** Where the decisions are read and written: one space, or the organization (`spaceId` null). */
+  /** Where the decisions are read and blocks written: one space, or the organization (`spaceId` null). */
   level: ToolPolicyLevel;
   packageId: string;
   /** Whose usable connections a space's listing is read through. */
   actor: Actor;
 }
+
+/** The organization's own target: the only level that approves. */
+export type OrganizationToolPolicyTarget = ToolPolicyTarget & {
+  level: { orgId: string; spaceId: null };
+};
 
 export interface ListedTool {
   name: string;
@@ -59,13 +57,13 @@ export interface ListedTool {
   definition: ToolDefinition | null;
 }
 
-/** The rows set at the target's own level on its integration. */
-const approvalsAt = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
+/** The organization's approvals of the target's integration. */
+const approvalsOf = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
   and(
     eq(integrationToolApprovals.orgId, level.orgId),
-    atLevel(integrationToolApprovals.spaceId, level.spaceId),
     eq(integrationToolApprovals.packageId, packageId),
   );
+/** The blocks set at the target's own level on its integration. */
 const blocksAt = ({ level, packageId }: Pick<ToolPolicyTarget, "level" | "packageId">) =>
   and(
     eq(integrationToolBlocks.orgId, level.orgId),
@@ -109,13 +107,18 @@ async function loadListedTools(target: ToolPolicyTarget) {
   return { listed, hidden: hiddenToolNames(manifest) };
 }
 
-/** What the level can review: the tools listed, and the approvals and blocks holding there. */
+/**
+ * What the level can review: the tools listed, the organization's approvals, the blocks holding
+ * there, and the organization's rule for the tools nobody decided on yet.
+ */
 export async function getToolPolicy(target: ToolPolicyTarget) {
-  const [{ listed }, { approvals, blocks }] = await Promise.all([
+  const [{ listed }, { approvals, blocks }, admission] = await Promise.all([
     loadListedTools(target),
     readToolPolicyRows(target.level, target.packageId),
+    readToolAdmission(target.level.orgId, target.packageId),
   ]);
   return {
+    tool_admission: admission,
     listed: [...listed.values()],
     approvals: approvals.map((a) => ({ ...a, approved_at: a.approved_at.toISOString() })),
     blocks: blocks.map((b) => ({ ...b, blocked_at: b.blocked_at.toISOString() })),
@@ -133,10 +136,15 @@ const toolKey = ({ name, fingerprint }: { name: string; fingerprint: string }) =
  * of the transaction. The limits are counted over rows that may not exist yet, which no row lock
  * covers: without it two concurrent writers both count under the limit and both insert past it.
  * A space's limit counts the organization's blocks too, and the organization's counts every
- * space's: a space writer holds the organization's lock shared, the organization's writer holds
- * it exclusive, so writers of two spaces never wait on each other.
+ * space's: a space writer holds the organization's lock shared, the organization's writer (an
+ * approval, a recorded listing's admission, a block) holds it exclusive, so writers of two spaces
+ * never wait on each other.
  */
-async function lockToolPolicy(tx: Tx, level: ToolPolicyLevel, packageId: string): Promise<void> {
+export async function lockToolPolicy(
+  tx: Tx,
+  level: ToolPolicyLevel,
+  packageId: string,
+): Promise<void> {
   const orgKey = `tool-policy:org:${level.orgId}:${packageId}`;
   if (level.spaceId === null) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${orgKey})::bigint)`);
@@ -148,23 +156,22 @@ async function lockToolPolicy(tx: Tx, level: ToolPolicyLevel, packageId: string)
   );
 }
 
-/** The refusal of a space's decision on a tool the organization decides alone. */
+/** The refusal of a space's unblock of a tool the organization blocks. */
 const toolGovernedByOrganization = (tools: readonly string[]) =>
   conflict(
     "tool_governed_by_organization",
-    `The organization decides ${tools.join(", ")}: a space can neither approve a tool the organization approved nor lift a block the organization set.`,
+    `The organization blocks ${tools.join(", ")}: a space cannot lift a block the organization set.`,
     { tools: [...tools] },
   );
 
 /**
- * Approves (pins) the current definition of listed tools at the target's level, declared or not,
- * on a closed or an open catalog: from then on the tool runs only at an approved definition.
- * Another fingerprint of the same tool stays approved: two instances behind a templated URL each
- * have theirs. A space cannot approve a tool the organization approved (only the organization's
- * approvals count for it). Answers the rows it added.
+ * Approves (pins) for the organization the current definition of listed tools, declared or not,
+ * on a closed or an open catalog: from then on the tool runs, in every space, only at an approved
+ * definition. Another fingerprint of the same tool stays approved: two instances behind a
+ * templated URL each have theirs. Answers the rows it added.
  */
 export async function approveTools(
-  target: ToolPolicyTarget,
+  target: OrganizationToolPolicyTarget,
   tools: readonly { name: string; fingerprint: string }[],
   approvedBy: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
@@ -199,22 +206,6 @@ export async function approveTools(
   // carries per tool: past it an approval would be silently left out.
   return db.transaction(async (tx) => {
     await lockToolPolicy(tx, target.level, target.packageId);
-    if (target.level.spaceId !== null) {
-      // Read under the organization's lock held shared: no organization approval lands meanwhile.
-      const governed = await tx
-        .selectDistinct({ toolName: integrationToolApprovals.toolName })
-        .from(integrationToolApprovals)
-        .where(
-          and(
-            approvalsAt({ level: { ...target.level, spaceId: null }, packageId: target.packageId }),
-            inArray(
-              integrationToolApprovals.toolName,
-              distinct.map((t) => t.name),
-            ),
-          ),
-        );
-      if (governed.length > 0) throw toolGovernedByOrganization(governed.map((r) => r.toolName));
-    }
     const held = await tx
       .select({
         tool_name: integrationToolApprovals.toolName,
@@ -223,7 +214,7 @@ export async function approveTools(
       .from(integrationToolApprovals)
       .where(
         and(
-          approvalsAt(target),
+          approvalsOf(target),
           inArray(
             integrationToolApprovals.toolName,
             distinct.map((t) => t.name),
@@ -251,7 +242,6 @@ export async function approveTools(
       .insert(integrationToolApprovals)
       .values(
         distinct.map(({ name, fingerprint }, i) => ({
-          spaceId: target.level.spaceId,
           orgId: target.level.orgId,
           packageId: target.packageId,
           toolName: name,
@@ -268,9 +258,9 @@ export async function approveTools(
   });
 }
 
-/** Withdraws the tool's approvals set at the target's level, all or the one `fingerprint` names; answers the rows withdrawn. */
+/** Withdraws the organization's approvals of the tool, all or the one `fingerprint` names; answers the rows withdrawn. */
 export async function revokeToolApproval(
-  target: Pick<ToolPolicyTarget, "level" | "packageId">,
+  target: Pick<OrganizationToolPolicyTarget, "level" | "packageId">,
   toolName: string,
   fingerprint?: string,
 ): Promise<{ toolName: string; fingerprint: string }[]> {
@@ -278,7 +268,7 @@ export async function revokeToolApproval(
     .delete(integrationToolApprovals)
     .where(
       and(
-        approvalsAt(target),
+        approvalsOf(target),
         eq(integrationToolApprovals.toolName, toolName),
         fingerprint === undefined
           ? undefined
@@ -394,40 +384,4 @@ export async function unblockTool(
     if (organizationBlock) throw toolGovernedByOrganization([toolName]);
   }
   return false;
-}
-
-/**
- * `[integrationId, tool]` for each tool an agent selects that only this space's approval makes
- * usable at all (undeclared, on a closed remote catalog): what an export carries out of the space
- * without the approval that backs it. A pinned declared tool runs elsewhere without one, and a tool
- * the organization approved stays approved in any space of the organization. The
- * selection is the one a run spawns with ({@link namedToolSelection}): a wildcard on a closed
- * remote catalog names every approved tool, and `default_tools` stand when the agent wrote none.
- */
-export async function selectedApprovedTools(
-  scope: SpaceScope,
-  agentManifest: Record<string, unknown>,
-): Promise<[integrationId: string, tool: string][]> {
-  const perIntegration = await Promise.all(
-    parseManifestIntegrations(agentManifest).map(async (entry) => {
-      const read = await readIntegrationManifestForConnect(scope, entry.id);
-      if (!read.ok) return [];
-      if (!isClosedRemoteCatalog(read.manifest)) return [];
-      const policy = await loadToolSpacePolicy(scope, entry.id, read.manifest);
-      const { standing } = await approvedToolStanding({
-        orgId: scope.orgId,
-        packageId: entry.id,
-        manifest: read.manifest,
-        policy,
-      });
-      // An organization approval holds in every space of the organization: not this space's to carry.
-      const governed = new Set(policy.organizationApprovals.map((a) => a.tool_name));
-      const declared = new Set(declaredToolNames(read.manifest));
-      const selection = resolveEffectiveToolSelection(entry.tools, read.manifest);
-      return namedToolSelection(read.manifest, selection, policy)
-        .filter((tool) => standing.has(tool) && !declared.has(tool) && !governed.has(tool))
-        .map((tool): [string, string] => [entry.id, tool]);
-    }),
-  );
-  return perIntegration.flat();
 }

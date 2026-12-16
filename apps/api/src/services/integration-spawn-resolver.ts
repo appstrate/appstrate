@@ -568,7 +568,7 @@ async function resolveOne(
   const declaredNames = new Set(declaredToolNames(manifest));
   const closedRemote = isClosedRemoteCatalog(manifest);
   // A wildcard on a closed remote catalog is not "every tool the server lists": it is what the
-  // manifest declares plus what the space approved, named like an explicit selection.
+  // manifest declares plus what the organization approved, named like an explicit selection.
   const closedWildcard = wildcardSelection && closedRemote;
   // The synthetic `api_call`/`api_upload` names are the platform's, granted by the selection of
   // their own, never named to the server.

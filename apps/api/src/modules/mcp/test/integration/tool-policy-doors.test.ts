@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A tool policy, a space's or the organization's, is a person's decision on the dashboard: every
- * other credential is refused on the writes of both levels — the chat's loopback bearer, a
+ * A tool policy, a space's blocks or the organization's approvals, rule and blocks, is a person's
+ * decision on the dashboard: every other credential is refused on the writes of both levels — the chat's loopback bearer, a
  * third-party OAuth client's token, and the session or a minted MCP instance token re-entering
  * through `invoke_operation`'s in-process dispatch — and those writes are not in the MCP catalog.
  */
@@ -32,12 +32,12 @@ await registerTestPlatformApp();
 
 const ID = "@acme/files";
 const WRITES = [
-  "approveIntegrationTools",
-  "revokeIntegrationToolApproval",
   "blockIntegrationTools",
   "unblockIntegrationTool",
   "approveOrgIntegrationTools",
   "revokeOrgIntegrationToolApproval",
+  "revokeOrgIntegrationToolDefinitionApproval",
+  "setOrgIntegrationToolAdmission",
   "blockOrgIntegrationTools",
   "unblockOrgIntegrationTool",
 ];
@@ -123,20 +123,20 @@ const CREDENTIALS = {
 describe("the tool policy writes, through every door", () => {
   let ctx: TestContext;
 
-  const approve = (headers: Record<string, string>) =>
-    app.request(`/api/integrations/${ID}/tool-policy/approvals`, {
+  const blockInSpace = (headers: Record<string, string>) =>
+    app.request(`/api/integrations/${ID}/tool-policy/blocks`, {
       method: "POST",
       headers: { ...headers, "X-Space-Id": ctx.defaultSpaceId, "Content-Type": "application/json" },
+      body: JSON.stringify({ tools: ["write_file"] }),
+    });
+
+  const approveForOrg = (headers: Record<string, string>) =>
+    app.request(`/api/org-integrations/${ID}/tool-policy/approvals`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({
         tools: [{ name: "write_file", fingerprint: toolFingerprint("write_file") }],
       }),
-    });
-
-  const blockForOrg = (headers: Record<string, string>) =>
-    app.request(`/api/org-integrations/${ID}/tool-policy/blocks`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ tools: ["write_file"] }),
     });
 
   const nothingWritten = async () => {
@@ -169,7 +169,7 @@ describe("the tool policy writes, through every door", () => {
     "refuses %s on a %s write with dashboard_session_required, writing nothing",
     async (credential, level) => {
       const headers = await CREDENTIALS[credential as keyof typeof CREDENTIALS](ctx);
-      const res = await (level === "space" ? approve(headers) : blockForOrg(headers));
+      const res = await (level === "space" ? blockInSpace(headers) : approveForOrg(headers));
       expect(res.status, await res.clone().text()).toBe(403);
       expect(((await res.json()) as { code: string }).code).toBe("dashboard_session_required");
       await nothingWritten();

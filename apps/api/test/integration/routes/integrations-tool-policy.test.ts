@@ -2,8 +2,10 @@
 /**
  * The tool policy routes of a space (`/api/integrations/{packageId}/tool-policy`) and of the
  * organization (`/api/org-integrations/{scope}/{name}/tool-policy`): reading what the server listed
- * and what was decided, the dashboard-only writes (approve, revoke, block, unblock) with their
- * refusals and their audit trail, and the organization's decisions holding in every space.
+ * and what was decided, the dashboard-only writes (the organization's approve, revoke and rule; a
+ * block and unblock at either level) with their refusals and their audit trail, who decides for
+ * the organization (`org-integrations:configure`, or the integration's author), and the
+ * organization's decisions holding in every space, where a space only restricts.
  */
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -18,7 +20,7 @@ import {
 } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { seedApiKey, seedPackage, seedSpace } from "../../helpers/seed.ts";
+import { seedApiKey, seedPackage, seedSpace, seedSpaceMember } from "../../helpers/seed.ts";
 import {
   fillerApprovals,
   insertToolApprovals,
@@ -76,8 +78,14 @@ interface Problem {
   code: string;
 }
 interface View {
+  tool_admission: string;
   listed: { name: string; fingerprint: string; definition: Record<string, unknown> | null }[];
-  approvals: { tool_name: string; fingerprint: string; definition: object; level: string }[];
+  approvals: {
+    tool_name: string;
+    fingerprint: string;
+    definition: object;
+    approved_by: string | null;
+  }[];
   blocks: { tool_name: string; level: string }[];
 }
 
@@ -110,7 +118,7 @@ describe("integration tool policy routes", () => {
   /** Every approval and block row, to prove a refused write changed nothing. */
   const policyRows = async () => ({
     approvals: (await db.select().from(integrationToolApprovals))
-      .map((r) => `${r.spaceId}:${r.toolName}:${r.fingerprint}`)
+      .map((r) => `${r.toolName}:${r.fingerprint}`)
       .sort(),
     blocks: (await db.select().from(integrationToolBlocks))
       .map((r) => `${r.spaceId}:${r.toolName}`)
@@ -124,10 +132,18 @@ describe("integration tool policy routes", () => {
   const catalogEntry = async (name: string) =>
     (await detail()).tool_catalog.find((t) => t.name === name);
   const listed = (...tools: Tool[]) => snapshotTools({ orgId: ctx.orgId, packageId: ID }, tools);
+  /** The organization's approval: the only one there is. */
   const approve = (...tools: { name: string; fingerprint: string }[]) =>
-    send("POST", "/approvals", { tools });
+    sendAt("organization", "POST", "/approvals", { tools });
+  const revoke = (path: string) => sendAt("organization", "DELETE", path);
+  /** The decisions a person made (a listing's own approvals are the system's). */
   const auditActions = async () =>
-    (await db.select({ action: auditEvents.action }).from(auditEvents))
+    (
+      await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(eq(auditEvents.actorType, "user"))
+    )
       .map((r) => r.action)
       .filter((a) => a.startsWith("integration.tool."));
 
@@ -145,7 +161,7 @@ describe("integration tool policy routes", () => {
     );
   });
 
-  it("answers what was listed, with definitions, and what the space decided", async () => {
+  it("answers what was listed, with definitions, what the organization approved and the space blocked", async () => {
     await listed(tool("read_file"), tool("write_file"));
     await approve({ name: "write_file", fingerprint: fp("write_file") });
     await send("POST", "/blocks", { tools: ["read_file"] });
@@ -160,29 +176,43 @@ describe("integration tool policy routes", () => {
       fingerprint: fp("write_file"),
       definition: { name: "write_file", description: "Tool write_file" },
     });
+    // `read_file` is declared: its first listed definition was approved on its own, with no author.
     expect(body.approvals).toEqual([
-      expect.objectContaining({ tool_name: "write_file", fingerprint: fp("write_file") }),
+      expect.objectContaining({
+        tool_name: "write_file",
+        fingerprint: fp("write_file"),
+        approved_by: ctx.user.id,
+      }),
+      expect.objectContaining({ tool_name: "read_file", approved_by: null }),
     ]);
     expect(body.blocks).toEqual([expect.objectContaining({ tool_name: "read_file" })]);
+    expect(body.tool_admission).toBe("review");
   });
 
-  const keyWrites = [
-    ["POST", "/approvals", { tools: [{ name: "other_tool", fingerprint: fp("other_tool") }] }],
-    ["DELETE", "/approvals/write_file"],
-    ["DELETE", `/approvals/write_file/${fp("write_file")}`],
+  const blockWrites = [
     ["POST", "/blocks", { tools: ["write_file"] }],
     ["DELETE", "/blocks/other_tool"],
   ] as const;
+  const keyWrites = {
+    space: blockWrites,
+    organization: [
+      ["POST", "/approvals", { tools: [{ name: "other_tool", fingerprint: fp("other_tool") }] }],
+      ["DELETE", "/approvals/write_file"],
+      ["DELETE", `/approvals/write_file/${fp("write_file")}`],
+      ["PUT", "/admission", { tool_admission: "auto" }],
+      ...blockWrites,
+    ],
+  } as const;
   it.each(
     (Object.keys(LEVELS) as Level[]).flatMap((level) =>
-      keyWrites.map(([method, path, body]) => [level, method, path, body] as const),
+      keyWrites[level].map(([method, path, body]) => [level, method, path, body] as const),
     ),
   )(
     "refuses an API key at the %s level, %s %s, with dashboard_session_required, changing nothing",
     async (level, method, path, body) => {
       await listed(tool("write_file"), tool("other_tool"));
       const target = level === "space" ? policyTarget(ctx, ID) : orgPolicyTarget(ctx, ID);
-      await insertToolApprovals(target, [
+      await insertToolApprovals(orgPolicyTarget(ctx, ID), [
         { toolName: "write_file", fingerprint: fp("write_file") },
       ]);
       await insertToolBlocks(target, ["other_tool"]);
@@ -203,6 +233,7 @@ describe("integration tool policy routes", () => {
       expect(res.status).toBe(403);
       expect(((await res.json()) as Problem).code).toBe("dashboard_session_required");
       expect(await policyRows()).toEqual(before);
+      expect((await view()).tool_admission).toBe("review");
     },
   );
 
@@ -216,8 +247,17 @@ describe("integration tool policy routes", () => {
 
       const attempts: [string, string, unknown?][] = [
         ["GET", ""],
-        ["POST", "/approvals", { tools: [{ name: "write_file", fingerprint: fp("write_file") }] }],
-        ["DELETE", "/approvals/write_file"],
+        ...(level === "organization"
+          ? ([
+              [
+                "POST",
+                "/approvals",
+                { tools: [{ name: "write_file", fingerprint: fp("write_file") }] },
+              ],
+              ["DELETE", "/approvals/write_file"],
+              ["PUT", "/admission", { tool_admission: "auto" }],
+            ] as [string, string, unknown?][])
+          : []),
         ["POST", "/blocks", { tools: ["write_file"] }],
         ["DELETE", "/blocks/write_file"],
       ];
@@ -257,9 +297,18 @@ describe("integration tool policy routes", () => {
     expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
   });
 
-  it("pins a declared tool: it stays available at that definition, pending once it changes", async () => {
+  it("pins a declared tool at its first listed definition: available there, pending once it changes", async () => {
     await listed(tool("read_file"));
+    expect((await view()).approvals).toEqual([
+      expect.objectContaining({
+        tool_name: "read_file",
+        fingerprint: fp("read_file"),
+        approved_by: null,
+      }),
+    ]);
+    // Approving the definition already pinned writes nothing new.
     expect((await approve({ name: "read_file", fingerprint: fp("read_file") })).status).toBe(204);
+    expect((await view()).approvals).toHaveLength(1);
     expect(await catalogEntry("read_file")).toMatchObject({
       status: "available",
       origin: "declared",
@@ -280,7 +329,8 @@ describe("integration tool policy routes", () => {
     const body = await detail();
     const entry = (name: string) => body.tool_catalog.find((t) => t.name === name);
 
-    expect(entry("read_file")).toMatchObject({ status: "available", modified: true });
+    // Pinned at its first listing: the changed definition waits for a review.
+    expect(entry("read_file")).toMatchObject({ status: "pending", modified: true });
     expect(entry("write_file")).toMatchObject({ status: "pending", origin: "listed" });
     expect(entry("gone")).toMatchObject({ status: "missing", origin: "declared" });
     expect(body.tool_snapshot).toMatchObject({
@@ -300,9 +350,9 @@ describe("integration tool policy routes", () => {
       [fp("write_file", "Writes"), fp("write_file", "Writes, v2")].sort(),
     );
 
-    expect((await send("DELETE", "/approvals/write_file")).status).toBe(204);
+    expect((await revoke("/approvals/write_file")).status).toBe(204);
     expect((await view()).approvals).toEqual([]);
-    expect((await send("DELETE", "/approvals/write_file")).status).toBe(204);
+    expect((await revoke("/approvals/write_file")).status).toBe(204);
 
     const rows = await db
       .select({ after: auditEvents.after })
@@ -312,8 +362,12 @@ describe("integration tool policy routes", () => {
       rows.map((r) => r.after).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ).toEqual(
       [
-        { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "space" },
-        { toolName: "write_file", fingerprint: fp("write_file", "Writes, v2"), level: "space" },
+        { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "organization" },
+        {
+          toolName: "write_file",
+          fingerprint: fp("write_file", "Writes, v2"),
+          level: "organization",
+        },
       ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     );
   });
@@ -324,10 +378,8 @@ describe("integration tool policy routes", () => {
     await listed(tool("write_file", "Writes, v2"));
     await approve({ name: "write_file", fingerprint: fp("write_file", "Writes, v2") });
 
-    expect((await send("DELETE", "/approvals/write_file/not-a-fingerprint")).status).toBe(400);
-    expect(
-      (await send("DELETE", `/approvals/write_file/${fp("write_file", "Writes")}`)).status,
-    ).toBe(204);
+    expect((await revoke("/approvals/write_file/not-a-fingerprint")).status).toBe(400);
+    expect((await revoke(`/approvals/write_file/${fp("write_file", "Writes")}`)).status).toBe(204);
     expect((await view()).approvals.map((a) => a.fingerprint)).toEqual([
       fp("write_file", "Writes, v2"),
     ]);
@@ -337,7 +389,7 @@ describe("integration tool policy routes", () => {
       .from(auditEvents)
       .where(eq(auditEvents.action, "integration.tool.approval_revoked"));
     expect(rows.map((r) => r.after)).toEqual([
-      { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "space" },
+      { toolName: "write_file", fingerprint: fp("write_file", "Writes"), level: "organization" },
     ]);
   });
 
@@ -345,7 +397,7 @@ describe("integration tool policy routes", () => {
     const approvalCount = async () => (await db.select().from(integrationToolApprovals)).length;
     await listed(tool("write_file", "live"));
     await insertToolApprovals(
-      policyTarget(ctx, ID),
+      orgPolicyTarget(ctx, ID),
       fillerApprovals("write_file", MAX_APPROVED_FINGERPRINTS_PER_TOOL - 1),
     );
     const live = { name: "write_file", fingerprint: fp("write_file", "live") };
@@ -363,7 +415,7 @@ describe("integration tool policy routes", () => {
     });
     expect(await approvalCount()).toBe(MAX_APPROVED_FINGERPRINTS_PER_TOOL);
 
-    expect((await send("DELETE", "/approvals/write_file")).status).toBe(204);
+    expect((await revoke("/approvals/write_file")).status).toBe(204);
     expect((await approve(next)).status).toBe(204);
   });
 
@@ -409,7 +461,7 @@ describe("integration tool policy routes", () => {
     expect(body.approvals.map((a) => a.tool_name)).toEqual([colon]);
     expect(body.blocks.map((b) => b.tool_name)).toEqual([long]);
     expect((await send("DELETE", `/blocks/${long}`)).status).toBe(204);
-    expect((await send("DELETE", `/approvals/${encodeURIComponent(colon)}`)).status).toBe(204);
+    expect((await revoke(`/approvals/${encodeURIComponent(colon)}`)).status).toBe(204);
     expect((await view()).approvals).toHaveLength(0);
   });
 
@@ -419,7 +471,7 @@ describe("integration tool policy routes", () => {
       { name: "a_tool", fingerprint: fp("a_tool") },
       { name: "b_tool", fingerprint: fp("b_tool") },
     );
-    await send("DELETE", "/approvals/a_tool");
+    await revoke("/approvals/a_tool");
     await send("POST", "/blocks", { tools: ["a_tool"] });
     await send("DELETE", "/blocks/a_tool");
 
@@ -464,9 +516,9 @@ describe("integration tool policy routes", () => {
     await seedProxyIntegration(ctx, openManifest(openId));
     for (const id of [hiddenId, openId]) {
       await snapshotTools({ orgId: ctx.orgId, packageId: id }, [tool("secret_tool")]);
-      const res = await app.request(`/api/integrations/${id}/tool-policy/approvals`, {
+      const res = await app.request(`/api/org-integrations/${id}/tool-policy/approvals`, {
         method: "POST",
-        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        headers: { ...orgOnlyHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify({ tools: [{ name: "secret_tool", fingerprint: fp("secret_tool") }] }),
       });
       if (id === openId) {
@@ -483,7 +535,7 @@ describe("integration tool policy routes", () => {
   });
 
   describe("isolation", () => {
-    it("keeps an approval and a block of one space out of another space of the org", async () => {
+    it("keeps a block of one space out of another space, where the organization's approval holds", async () => {
       await listed(tool("read_file"), tool("write_file"));
       await approve({ name: "write_file", fingerprint: fp("write_file") });
       await send("POST", "/blocks", { tools: ["read_file"] });
@@ -495,7 +547,7 @@ describe("integration tool policy routes", () => {
       const res = await send("GET", "", undefined, inB);
       expect(res.status).toBe(200);
       const body = (await res.json()) as View;
-      expect(body.approvals).toEqual([]);
+      expect(body.approvals.map((a) => a.tool_name).sort()).toEqual(["read_file", "write_file"]);
       expect(body.blocks).toEqual([]);
       // The listing is the server's: org-wide, so B still sees what it could review.
       expect(body.listed.map((t) => t.name).sort()).toEqual(["read_file", "write_file"]);
@@ -503,14 +555,14 @@ describe("integration tool policy routes", () => {
       const detail = await app.request(`/api/integrations/${ID}`, { headers: inB });
       const catalog = ((await detail.json()) as Detail).tool_catalog;
       expect(catalog.find((t) => t.name === "write_file")).toMatchObject({
-        status: "pending",
-        origin: "listed",
+        status: "available",
+        origin: "approved",
       });
       expect(catalog.find((t) => t.name === "read_file")).toMatchObject({ status: "available" });
 
       const inA = await view();
-      expect(inA.approvals.map((a) => a.tool_name)).toEqual(["write_file"]);
       expect(inA.blocks.map((b) => b.tool_name)).toEqual(["read_file"]);
+      expect(await catalogEntry("read_file")).toMatchObject({ status: "blocked" });
     });
 
     it("keeps the tools a connection listed from a colleague who cannot use that connection", async () => {
@@ -659,10 +711,11 @@ describe("integration tool policy routes", () => {
         });
       }
       expect((await view()).approvals).toEqual([
-        expect.objectContaining({ tool_name: "write_file", level: "organization" }),
+        expect.objectContaining({ tool_name: "write_file", approved_by: ctx.user.id }),
       ]);
 
-      expect((await send("DELETE", "/approvals/write_file")).status).toBe(204);
+      // A space has no approval door: it cannot withdraw the organization's.
+      expect((await send("DELETE", "/approvals/write_file")).status).toBe(404);
       expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({
         status: "available",
       });
@@ -710,23 +763,58 @@ describe("integration tool policy routes", () => {
       ]);
     });
 
-    it("refuses a space builder without org-integrations:configure, who may still decide for the space", async () => {
+    it("lets the integration's author decide for the organization, and refuses a builder of another space", async () => {
       await listed(tool("write_file"));
-      const builder = await memberContext(ctx, "member", "builder");
-      const res = await sendOrg(
+      // A builder of the integration's home space writes it: its author.
+      const author = await memberContext(ctx, "member", "builder");
+      expect((await sendOrg("GET", "", undefined, orgOnlyHeaders(author))).status).toBe(200);
+      const tools = [{ name: "write_file", fingerprint: fp("write_file") }];
+      expect((await sendOrg("POST", "/approvals", { tools }, orgOnlyHeaders(author))).status).toBe(
+        204,
+      );
+      expect(
+        (await sendOrg("PUT", "/admission", { tool_admission: "auto" }, orgOnlyHeaders(author)))
+          .status,
+      ).toBe(200);
+      expect(
+        (await sendOrg("POST", "/blocks", { tools: ["read_file"] }, orgOnlyHeaders(author))).status,
+      ).toBe(204);
+
+      // A builder of another space, where the integration is only placed: not its author.
+      const spaceB = await seedSpace({ orgId: ctx.orgId, name: "Team B" });
+      await db.insert(spacePackages).values({ enabled: true, spaceId: spaceB.id, packageId: ID });
+      const outsider = await memberContext(ctx, "member");
+      await seedSpaceMember({
+        spaceId: spaceB.id,
+        userId: outsider.user.id,
+        presetRole: "builder",
+      });
+      // A viewer of the home space reads the integration but does not write it.
+      const viewer = await memberContext(ctx, "member", "viewer");
+      const before = await policyRows();
+      for (const who of [outsider, viewer]) {
+        for (const [method, path, body] of [
+          ["GET", ""],
+          ["POST", "/approvals", { tools }],
+          ["DELETE", "/approvals/write_file"],
+          ["PUT", "/admission", { tool_admission: "review" }],
+          ["POST", "/blocks", { tools: ["write_file"] }],
+        ] as [string, string, unknown?][]) {
+          const res = await sendOrg(method, path, body, orgOnlyHeaders(who));
+          expect({ method, path, status: res.status }).toEqual({ method, path, status: 403 });
+        }
+      }
+      expect(await policyRows()).toEqual(before);
+      expect((await orgView()).tool_admission).toBe("auto");
+
+      // The outsider still blocks in its own space.
+      const inB = await send(
         "POST",
         "/blocks",
         { tools: ["write_file"] },
-        orgOnlyHeaders(builder),
+        authHeaders(outsider, { "X-Space-Id": spaceB.id }),
       );
-      expect(res.status).toBe(403);
-      expect(((await res.json()) as Problem).code).toBe("forbidden");
-      const read = await sendOrg("GET", "", undefined, orgOnlyHeaders(builder));
-      expect(read.status).toBe(403);
-      expect(await db.select().from(integrationToolBlocks)).toHaveLength(0);
-
-      const space = await send("POST", "/blocks", { tools: ["write_file"] }, authHeaders(builder));
-      expect(space.status).toBe(204);
+      expect(inB.status).toBe(204);
     });
 
     it("refuses an organization block that would take a space past 500 blocked tools", async () => {
@@ -759,45 +847,6 @@ describe("integration tool policy routes", () => {
       expect((await send("POST", "/blocks", { tools: ["tool_1"] })).status).toBe(204);
     });
 
-    it("refuses past the organization's limit, and no space approves past it", async () => {
-      await listed(tool("write_file", "live"));
-      await insertToolApprovals(
-        orgPolicyTarget(ctx, ID),
-        fillerApprovals("write_file", MAX_APPROVED_FINGERPRINTS_PER_TOOL),
-      );
-      const tools = [{ name: "write_file", fingerprint: fp("write_file", "live") }];
-      const refused = await sendOrg("POST", "/approvals", { tools });
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({ code: "tool_approvals_limit" });
-      const inSpace = await send("POST", "/approvals", { tools });
-      expect(inSpace.status).toBe(409);
-      expect(await inSpace.json()).toMatchObject({ code: "tool_governed_by_organization" });
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
-    });
-
-    it("lists no space approval of a tool the organization approved, and counts it again once the organization withdraws", async () => {
-      await listed(tool("write_file", "v2"));
-      await insertToolApprovals(orgPolicyTarget(ctx, ID), [
-        { toolName: "write_file", fingerprint: fp("write_file", "v1") },
-      ]);
-      await insertToolApprovals(policyTarget(ctx, ID), [
-        { toolName: "write_file", fingerprint: fp("write_file", "v2") },
-      ]);
-      expect((await view()).approvals).toEqual([
-        expect.objectContaining({ tool_name: "write_file", level: "organization" }),
-      ]);
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
-
-      expect((await sendOrg("DELETE", "/approvals/write_file")).status).toBe(204);
-      expect((await view()).approvals).toEqual([
-        expect.objectContaining({ tool_name: "write_file", level: "space" }),
-      ]);
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({
-        status: "available",
-        approval_level: "space",
-      });
-    });
-
     it("judges an organization approval against the org's snapshots: a stale fingerprint is refused", async () => {
       await listed(tool("write_file", "Writes"));
       const res = await sendOrg("POST", "/approvals", {
@@ -805,6 +854,64 @@ describe("integration tool policy routes", () => {
       });
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ code: "tool_snapshot_stale" });
+    });
+
+    it("leaves a space no approval door: it cannot approve or withdraw, and it still blocks", async () => {
+      await listed(tool("write_file"));
+      const tools = [{ name: "write_file", fingerprint: fp("write_file") }];
+      for (const [method, path, body] of [
+        ["POST", "/approvals", { tools }],
+        ["DELETE", "/approvals/write_file"],
+        ["DELETE", `/approvals/write_file/${fp("write_file")}`],
+        ["PUT", "/admission", { tool_admission: "auto" }],
+      ] as [string, string, unknown?][]) {
+        const res = await send(method, path, body);
+        expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
+      }
+      expect(await db.select().from(integrationToolApprovals)).toHaveLength(0);
+      expect(await catalogEntry("write_file")).toMatchObject({ status: "pending" });
+
+      expect((await send("POST", "/blocks", { tools: ["write_file"] })).status).toBe(204);
+      expect(await catalogEntry("write_file")).toMatchObject({
+        status: "blocked",
+        block_level: "space",
+      });
+    });
+
+    it("sets the rule, audited once per change, refusing a value it does not know", async () => {
+      expect((await orgView()).tool_admission).toBe("review");
+      for (const body of [{ tool_admission: "sometimes" }, {}, { tool_admission: "auto", x: 1 }]) {
+        const res = await sendOrg("PUT", "/admission", body);
+        expect(res.status).toBe(400);
+      }
+      const res = await sendOrg("PUT", "/admission", { tool_admission: "read_only" });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ tool_admission: "read_only" });
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "read_only" })).status).toBe(
+        200,
+      );
+      expect((await orgView()).tool_admission).toBe("read_only");
+      // A space reads the organization's rule.
+      expect((await view()).tool_admission).toBe("read_only");
+      const events = await db
+        .select({ before: auditEvents.before, after: auditEvents.after })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "integration.tool_admission.updated"));
+      expect(events).toEqual([
+        { before: { toolAdmission: "review" }, after: { toolAdmission: "read_only" } },
+      ]);
+    });
+
+    it("approves nothing already pending when the rule changes: the next listing does", async () => {
+      await listed(tool("write_file"));
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "auto" })).status).toBe(200);
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+      await listed(tool("write_file"));
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({
+        status: "available",
+        origin: "approved",
+      });
     });
   });
 });
