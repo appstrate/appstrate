@@ -11,6 +11,7 @@
 import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
 import type { paths } from "../api/schema";
 import type { SpaceKind } from "./space-filter";
+import type { RunPeriod } from "./run-period";
 
 type Id = string | null | undefined;
 
@@ -94,17 +95,17 @@ export const paginatedRunsKeys = {
     kind: string | null | undefined,
     status: string | null | undefined,
     unread: boolean | undefined,
+    period: RunPeriod | undefined,
     spaceKind: SpaceKind | undefined,
     spaceIds: string | undefined,
     search: string | null | undefined,
     limit: number,
-    period?: string,
   ) =>
     [
       "paginated-runs",
       orgId,
       spaceId,
-      { endpoint, user, kind, status, unread, spaceKind, spaceIds, search, limit, period },
+      { endpoint, user, kind, status, unread, period, spaceKind, spaceIds, search, limit },
     ] as const,
 };
 

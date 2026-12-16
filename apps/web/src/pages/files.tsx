@@ -3,7 +3,7 @@
 /**
  * Files gallery. Paginated (keyset "load more") list of every file
  * visible to the caller in the current space, or in every space it reaches
- * in « Tous les espaces », with a purpose and a producing-agent filter. Visibility is the API's
+ * in « Tous les espaces », filtered by origin and by producing agent. Visibility is the API's
  * (container-inherited ACL): members see the space's files, end-users see only
  * their own.
  */
@@ -20,6 +20,7 @@ import { useListView } from "../stores/list-view-store";
 import { DocumentListPanel } from "../components/document-list-panel";
 import { KeysetListFooter, ListToolbar, type FilterSpec } from "../components/list-toolbar";
 import { useListParams } from "../lib/list-params";
+import { readerFiltered } from "../lib/list-filters";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -39,7 +40,7 @@ function FilesCollection({ spanning }: { spanning: boolean }) {
   const purposes = list.values("purpose", PURPOSES);
   const effectivePurpose = purposes.length === 1 ? purposes[0] : undefined;
   const { t } = useTranslation(["files", "common"]);
-  const agentFilter = useAgentFilter(list, spanning);
+  const agentFilter = useAgentFilter(list, { label: t("filter.producedBy"), spanning });
   const runSpaces = useAdmittingSpaces("runs");
   const [view, setView] = useListView("documents");
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.files"));
@@ -71,7 +72,7 @@ function FilesCollection({ spanning }: { spanning: boolean }) {
     },
     ...(agentFilter.filter ? [agentFilter.filter] : []),
   ];
-  const filtering = purposes.length > 0 || !!agentFilter.agent || query.trim() !== "";
+  const filtering = readerFiltered(filters) || query.trim() !== "";
   const countLabel = hasNextPage
     ? t("page.countLoaded", { count: files.length })
     : t("page.count", { count: files.length });

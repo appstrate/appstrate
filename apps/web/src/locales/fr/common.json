@@ -454,7 +454,6 @@
   "toolbar.reset": "Réinitialiser",
   "toolbar.clearFilters": "Effacer ce filtre",
   "toolbar.noResults": "Aucun résultat",
-  "toolbar.filterAgent": "Agent",
   "validation.required": "Ce champ est requis",
   "validation.schema.required": "Ce champ est requis.",
   "validation.schema.type": "La valeur n'a pas le type attendu.",

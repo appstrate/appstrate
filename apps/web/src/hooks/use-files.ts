@@ -29,8 +29,6 @@ export interface FileListFilters {
   search?: string;
   purpose?: "user_upload" | "agent_output";
   runId?: string;
-  /** The files the runs of this agent (`@scope/name`) produced. */
-  packageId?: string;
   contextChatSessionId?: string;
   limit?: number;
   enabled?: boolean;
@@ -72,8 +70,10 @@ export function useFiles(filters: FileListFilters = {}) {
 
 /** The gallery's (or one run's) files, keyset-paged; `spanning`, every space's the reader reaches. The `[method, path]` prefix lets write invalidations reach it; the extra segment keeps it apart from `useFiles`. */
 export function useFilesPaged(
-  filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "packageId" | "limit"> & {
+  filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "limit"> & {
     spanning?: boolean;
+    /** The files the runs of this agent (`@scope/name`) produced. */
+    packageId?: string;
   } = {},
 ) {
   const spanning = !!filters.spanning;

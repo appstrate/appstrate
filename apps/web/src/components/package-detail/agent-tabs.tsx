@@ -14,6 +14,7 @@ import { Ban, CalendarClock, Play } from "lucide-react";
 import { EmptyState, EmptyStateAction, NoMatchState } from "../page-states";
 import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { usePanelListParams } from "../../lib/list-params";
+import { AGENT_RUN_PARAMS } from "../../lib/agent-overview";
 import { matchesSearch } from "../../lib/strings";
 import { deedEntry } from "../space-deed";
 import { useScheduleCreation } from "./use-schedule-creation";
@@ -21,13 +22,7 @@ import { useScheduleCreation } from "./use-schedule-creation";
 export function AgentRunsTab({ packageId }: { packageId: string }) {
   const { t } = useTranslation(["agents", "common"]);
   // The overview's counters open this tab already filtered.
-  const list = usePanelListParams({
-    status: "agentRunStatus",
-    user: "agentRunUser",
-    period: "agentRunPeriod",
-    read: "agentRunRead",
-    q: "agentRunSearch",
-  });
+  const list = usePanelListParams(AGENT_RUN_PARAMS);
 
   return (
     <ScopedRunList

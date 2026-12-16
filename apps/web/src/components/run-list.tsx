@@ -42,14 +42,9 @@ interface RunListProps {
   status?: RunStatus[];
   /** Free text: the agent a run executed, the error it ended on, its number. */
   search?: string;
-  /**
-   * Narrows a list of several agents' runs to one agent's (the runs page's agent filter). Unlike
-   * `packageId`, the rows keep naming their agent.
-   */
+  /** One agent's runs in a list of several agents' (the runs page's filter): unlike `packageId`, each row keeps naming its agent. */
   agent?: string;
-  /** The runs started within this period. */
   period?: RunPeriod;
-  /** The reader's unread runs only. */
   unread?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;

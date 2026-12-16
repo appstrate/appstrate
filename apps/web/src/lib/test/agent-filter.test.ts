@@ -1,41 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { agentFilterOptions, readAgentParam } from "../agent-filter";
+import { agentChoices, isPackageId } from "../agent-filter";
+import { readList } from "../list-params";
 
-describe("readAgentParam", () => {
-  it("keeps a package id and drops anything else", () => {
-    expect(readAgentParam("@acme/email-sorter")).toBe("@acme/email-sorter");
-    expect(readAgentParam("email-sorter")).toBeUndefined();
-    expect(readAgentParam("")).toBeUndefined();
-    expect(readAgentParam(null)).toBeUndefined();
+const agent = (id: string, display_name?: string) => ({
+  id,
+  display_name,
+  icon: null,
+  color: null,
+});
+
+describe("isPackageId", () => {
+  it("admits a package id from the URL and nothing else", () => {
+    expect(readList("@acme/email-sorter", isPackageId)).toEqual(["@acme/email-sorter"]);
+    expect(readList("email-sorter", isPackageId)).toEqual([]);
+    expect(readList(null, isPackageId)).toEqual([]);
   });
 });
 
-describe("agentFilterOptions", () => {
-  const agents = [
-    { id: "@acme/zeta", display_name: "Zeta" },
-    { id: "@acme/alpha", display_name: "alpha" },
-  ];
-
+describe("agentChoices", () => {
   it("lists the agents by name", () => {
-    expect(agentFilterOptions(agents, undefined)).toEqual([
-      { value: "@acme/alpha", label: "alpha" },
-      { value: "@acme/zeta", label: "Zeta" },
-    ]);
+    const labels = agentChoices(
+      [agent("@acme/zeta", "Zeta"), agent("@acme/alpha", "alpha")],
+      undefined,
+    );
+    expect(labels.map((choice) => choice.label)).toEqual(["alpha", "Zeta"]);
   });
 
-  it("names an agent without a display name by its id", () => {
-    expect(agentFilterOptions([{ id: "@acme/bare" }], undefined)).toEqual([
-      { value: "@acme/bare", label: "@acme/bare" },
+  it("names agents that share a name by their package name, or their id when that is shared too", () => {
+    const labels = (ids: string[]) =>
+      agentChoices(
+        [...ids.map((id) => agent(id, "Sorter")), agent("@acme/zeta", "Zeta")],
+        undefined,
+      ).map((choice) => choice.label);
+    expect(labels(["@acme/sorter-a", "@acme/sorter-b"])).toEqual([
+      "Sorter (sorter-a)",
+      "Sorter (sorter-b)",
+      "Zeta",
+    ]);
+    expect(labels(["@acme/sorter", "@team/sorter"])).toEqual([
+      "Sorter (@acme/sorter)",
+      "Sorter (@team/sorter)",
+      "Zeta",
     ]);
   });
 
   it("offers the chosen agent first when the index does not list it", () => {
-    expect(agentFilterOptions(agents, "@acme/gone")[0]).toEqual({
-      value: "@acme/gone",
-      label: "@acme/gone",
-    });
-    expect(agentFilterOptions(agents, "@acme/zeta")).toHaveLength(2);
+    const choices = agentChoices([agent("@acme/zeta", "Zeta")], "@acme/gone");
+    expect(choices[0]).toEqual({ id: "@acme/gone", label: "@acme/gone", icon: null, color: null });
+    expect(agentChoices([agent("@acme/zeta", "Zeta")], "@acme/zeta")).toHaveLength(1);
   });
 });

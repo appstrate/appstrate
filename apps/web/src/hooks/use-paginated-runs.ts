@@ -26,7 +26,7 @@ interface UseRunsOptions {
   search?: string;
   /** The caller's unread runs only. */
   unread?: boolean;
-  /** The runs started within this period; ignored for a schedule's list. */
+  /** Ignored for a schedule's list. */
   period?: RunPeriod;
   /** Every space the reader reaches (`GET /api/orgs/{orgId}/runs`); ignored for a schedule's list. */
   spanning?: boolean;
@@ -79,7 +79,7 @@ export function useRuns({
   const spaceIdsQuery =
     spaces?.spaceIds && spaces.spaceIds.length > 0 ? spaces.spaceIds : undefined;
 
-  // A key discriminator, never requested: the SSE patcher compares it, so it stays stable per scope.
+  // A key discriminator, never requested: it keeps one agent's or schedule's list apart from the page's.
   const endpoint = scheduleId
     ? `/schedules/${scheduleId}/runs`
     : packageId
@@ -94,12 +94,12 @@ export function useRuns({
     kind,
     statusKey,
     unread,
+    period,
     // The key carries it only where the request does.
     acrossSpaces ? spaces?.spaceKind : undefined,
     acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
     search,
     limit,
-    period,
   );
 
   return useInfiniteQuery({

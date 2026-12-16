@@ -762,6 +762,11 @@ surface that picks a model uses this component.
   one preference per screen: a preference, not a location). Files and integrations
   default to cards, the other indexes to tables; a saved choice wins. Hidden
   columns are in `stores/column-visibility-store.ts`.
+- **A filter takes several values; one whose endpoint takes one is `single`** (an agent, a
+  period): a radio list in the same menu, where a pick replaces the previous value and closes
+  the menu. A dimension of two values the endpoint reads as "one, or both" (the runs' kind)
+  stays a checkbox list, both ticked meaning no filter. A dimension named after what it filters
+  on says so (« Produit par », not « Agent », on the files).
 - Toolbar buttons have two treatments (`lib/toolbar-button.ts`): `TOOLBAR_UTILITY`
   adjusts the view (filters, columns), `TOOLBAR_ACTION` acts on the data (outline,
   32 px, on a `bg-card` surface — the same in a detail page's header).

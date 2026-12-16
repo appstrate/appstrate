@@ -19,7 +19,7 @@ import { useAgentMemories, useAgentPinned } from "../../hooks/use-persistence";
 import { RunStatusBadge } from "../status-badge";
 import { formatDateField } from "../../lib/format-date";
 import { ScheduledAt } from "../scheduled-at";
-import { latestMemoryDate } from "../../lib/agent-overview";
+import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agent-overview";
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
@@ -152,18 +152,11 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const activeScheduleCount = schedules?.filter((schedule) => schedule.enabled).length;
   const latestMemory = pinned && memories ? latestMemoryDate(pinned, memories) : undefined;
 
-  const destination = (hash: string, key?: string, value?: string) => {
-    const search = new URLSearchParams(location.search);
-    // A counter opens the tab on what it counted: no narrowing left over from a previous visit.
-    if (hash === "#runs") {
-      for (const name of ["agentRunStatus", "agentRunUser", "agentRunPeriod", "agentRunRead"]) {
-        search.delete(name);
-      }
-    }
-    if (hash === "#memory") search.delete("agentMemory");
-    if (key && value) search.set(key, value);
-    return { pathname: location.pathname, search: searchOf(search), hash };
-  };
+  const destination = (hash: "#runs" | "#memory", filter?: readonly [string, string]) => ({
+    pathname: location.pathname,
+    search: searchOf(counterQuery(location.search, hash, filter)),
+    hash,
+  });
   const memoryTo =
     (pinned?.length ?? 0) + (memories?.length ?? 0) > 0 ? destination("#memory") : undefined;
 
@@ -250,7 +243,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 (runningRuns ?? 0) > 0
-                  ? { to: destination("#runs", "agentRunStatus", "running") }
+                  ? { to: destination("#runs", [AGENT_RUN_PARAMS.status, "running"]) }
                   : undefined
               }
             />
@@ -288,7 +281,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 pinned && pinned.length > 0
-                  ? { to: destination("#memory", "agentMemory", "pinned") }
+                  ? { to: destination("#memory", ["agentMemory", "pinned"]) }
                   : undefined
               }
             />
@@ -301,7 +294,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
               }
               target={
                 memories && memories.length > 0
-                  ? { to: destination("#memory", "agentMemory", "archive") }
+                  ? { to: destination("#memory", ["agentMemory", "archive"]) }
                   : undefined
               }
             />

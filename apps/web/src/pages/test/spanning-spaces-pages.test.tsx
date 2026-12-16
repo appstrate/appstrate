@@ -529,6 +529,7 @@ describe("the dashboard across spaces", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
         15,
       ),
       {
@@ -608,6 +609,7 @@ describe("the dashboard across spaces", () => {
             "org_1",
             "spc_a",
             "/runs",
+            undefined,
             undefined,
             undefined,
             undefined,
