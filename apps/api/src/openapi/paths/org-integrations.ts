@@ -646,9 +646,11 @@ export const orgIntegrationsPaths = {
       parameters: [...packageParams, toolNameParam],
       requestBody: resetRequestBody,
       responses: {
-        "204": {
-          description: "None of the named spaces blocks the tool of its own",
+        "200": {
+          description:
+            "The tools team spaces block on their own, as `GET …/tool-policy/space-blocks` lists them after the reset.",
           headers: STD_RESPONSE_HEADERS,
+          content: { "application/json": { schema: spaceToolBlocksSchema } },
         },
         "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },

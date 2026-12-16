@@ -25292,14 +25292,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description None of the named spaces blocks the tool of its own */
-            204: {
+            /** @description The tools team spaces block on their own, as `GET …/tool-policy/space-blocks` lists them after the reset. */
+            200: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
                     "Appstrate-Version": components["headers"]["AppstrateVersion"];
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        /** @description Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there. */
+                        tools: {
+                            tool_name: string;
+                            spaces: {
+                                id: string;
+                                name: string;
+                                value: {
+                                    blocked_by: string | null;
+                                    /** Format: date-time */
+                                    blocked_at: string;
+                                };
+                                can_reset: boolean;
+                            }[];
+                        }[];
+                    };
+                };
             };
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];

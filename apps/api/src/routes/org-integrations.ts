@@ -128,22 +128,21 @@ const descriptionOrNull = (value: string | null | undefined) => value || null;
 
 /**
  * The tools the spaces of `seen` block on their own, by tool name, each with those spaces by name,
- * who blocked and when: the organization's read of its tools lists them as its `space_blocks`.
+ * who blocked and when: `GET …/tool-policy/space-blocks`, and its reset's answer.
  */
-function spaceBlocksView(
-  seen: readonly VisibleSpace[],
-  blocks: Awaited<ReturnType<typeof readSpaceToolBlocks>>,
-) {
+async function spaceBlocksRead(orgId: string, packageId: string, seen: readonly VisibleSpace[]) {
+  const blocks = await readSpaceToolBlocks(orgId, packageId);
   const byTool = new Map<string, typeof blocks>();
   for (const block of blocks)
     byTool.set(block.toolName, [...(byTool.get(block.toolName) ?? []), block]);
-  return [...byTool.keys()].sort(codeUnitOrder).flatMap((toolName) => {
+  const tools = [...byTool.keys()].sort(codeUnitOrder).flatMap((toolName) => {
     const spaces = overridesAmong(seen, byTool.get(toolName)!, (block) => ({
       blocked_by: block.blockedBy,
       blocked_at: block.blockedAt.toISOString(),
     }));
     return spaces.length > 0 ? [{ tool_name: toolName, spaces }] : [];
   });
+  return { tools };
 }
 
 export function createOrgIntegrationsRouter() {
@@ -292,13 +291,12 @@ export function createOrgIntegrationsRouter() {
   router.get(`${path}/space-blocks`, requireAnyCeiling(["integrations:read"]), async (c) => {
     const { orgId } = getOrgScope(c);
     const { id: packageId, visibleSpaces } = await configurableIntegration(c);
-    const blocks = await readSpaceToolBlocks(orgId, packageId);
-    return c.json({ tools: spaceBlocksView(visibleSpaces, blocks) });
+    return c.json(await spaceBlocksRead(orgId, packageId, visibleSpaces));
   });
   /**
    * Lifts the named spaces' own block of the tool, decided per space on its
    * `integrations:configure` (the whole request or nothing, as the other resets), each audited as
-   * that space's door audits it.
+   * that space's door audits it. The answer is the read it changed, as the other resets'.
    */
   router.post(
     `${path}/space-blocks/:toolName/reset`,
@@ -318,7 +316,7 @@ export function createOrgIntegrationsRouter() {
           [{ toolName }],
         );
       }
-      return c.body(null, 204);
+      return c.json(await spaceBlocksRead(orgId, packageId, visibleSpaces));
     },
   );
 

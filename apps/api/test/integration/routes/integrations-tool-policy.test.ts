@@ -735,8 +735,12 @@ describe("integration tool policy routes", () => {
       expect((await spaceBlocks())[0]!.spaces).toHaveLength(2);
 
       const reset = await sendOrg("POST", "/space-blocks/read_file/reset", { space_ids: [spaceB] });
-      expect(reset.status).toBe(204);
-      expect((await spaceBlocks()).map((b) => [b.tool_name, b.spaces.map((s) => s.id)])).toEqual([
+      expect(reset.status).toBe(200);
+      // The answer is the read it changed.
+      const answered = ((await reset.json()) as { tools: Awaited<ReturnType<typeof spaceBlocks>> })
+        .tools;
+      expect(answered).toEqual(await spaceBlocks());
+      expect(answered.map((b) => [b.tool_name, b.spaces.map((s) => s.id)])).toEqual([
         ["read_file", [ctx.defaultSpaceId]],
         ["write_file", [spaceB]],
       ]);

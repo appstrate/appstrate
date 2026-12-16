@@ -37,7 +37,7 @@ import {
   orgPinRead,
   orgPinRequest,
 } from "../lib/org-integration-requests";
-import type { OverridesReset, SettingLevel } from "../lib/setting-level";
+import type { SettingLevel } from "../lib/setting-level";
 import type { AdminPinBody } from "../lib/admin-pin-payload";
 import type { StoredDefault } from "../lib/connection-set";
 import type { ToolAdmission } from "../lib/integration-tool-policy";
@@ -103,9 +103,10 @@ export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey
         if (queryKey[0] === "packages" && path === "integrations") return true;
         return (
           path.startsWith("/api/integrations") ||
-          // The organization's pin and default list the spaces whose own replaces them.
+          // The organization's pin, default and tools list the spaces whose own replaces them.
           path === ORG_PIN ||
           path === ORG_DEFAULT ||
+          path === TOOL_SPACE_BLOCKS ||
           path.startsWith("/api/me/connections") ||
           // A request's state is derived from its recipients' connections.
           path.startsWith("/api/connection-requests") ||
@@ -119,6 +120,7 @@ export function invalidateIntegrationQueries(qc: QueryClient, written?: QueryKey
 
 export const ORG_PIN = "/api/org-integrations/{scope}/{name}/pins/{agentPackageId}";
 export const ORG_DEFAULT = "/api/org-integrations/{scope}/{name}/default";
+export const TOOL_SPACE_BLOCKS = "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks";
 
 /**
  * Settles a governance write: warns about the schedules it disabled, and refreshes the integration
@@ -344,44 +346,6 @@ export function useToolPolicyView(packageId: string | undefined, decides: boolea
   return decides ? organization : space;
 }
 
-/** The tools team spaces block on their own, each with those spaces: « Tous les espaces »' read. */
-export function useToolSpaceBlocks(packageId: string) {
-  const scope = useOrgOnlyScope();
-  return $api.useQuery(
-    "get",
-    TOOL_SPACE_BLOCKS,
-    { params: { path: splitPackageRef(packageId), header: scope.header } },
-    { enabled: scope.enabled, select: (view) => view.tools },
-  );
-}
-
-const TOOL_SPACE_BLOCKS = "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks";
-
-/** The spaces blocking one tool on their own, as `useToolSpaceBlocks` lists them. */
-export type ToolSpaceBlocks =
-  paths[typeof TOOL_SPACE_BLOCKS]["get"]["responses"]["200"]["content"]["application/json"]["tools"][number]["spaces"];
-
-/** Lifts the named spaces' own block of `toolName`, from « Tous les espaces ». */
-export function useResetToolSpaceBlocks(packageId: string, toolName: string): OverridesReset {
-  const qc = useQueryClient();
-  const mutation = $api.useMutation(
-    "post",
-    "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset",
-    { onSuccess: () => settleToolPolicyWrite(qc) },
-  );
-  return {
-    pendingIds: mutation.isPending ? (mutation.variables?.body.space_ids ?? []) : null,
-    reset: (spaceIds, onSuccess) =>
-      mutation.mutate(
-        {
-          params: { path: { ...splitPackageRef(packageId), toolName } },
-          body: { space_ids: [...spaceIds] },
-        },
-        { onSuccess },
-      ),
-  };
-}
-
 export type ToolPolicyAction = "approve" | "revoke" | "block" | "unblock";
 
 type ApprovedTools =
@@ -391,7 +355,7 @@ type ApprovedTools =
 function settleToolPolicyWrite(qc: QueryClient) {
   return Promise.all([
     invalidateIntegrationQueries(qc),
-    invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy", TOOL_SPACE_BLOCKS]),
+    invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]),
   ]);
 }
 

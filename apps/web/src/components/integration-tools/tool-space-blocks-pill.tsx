@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import { useResetToolSpaceBlocks, type ToolSpaceBlocks } from "../../hooks/use-integrations";
+import { useResetToolSpaceBlocks, type ToolSpaceBlocks } from "../../hooks/use-org-integrations";
 import { formatDateField } from "../../lib/format-date";
 import { OverridesPill } from "../settings/overrides-pill";
 

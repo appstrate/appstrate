@@ -16480,14 +16480,72 @@
           }
         },
         "responses": {
-          "204": {
-            "description": "None of the named spaces blocks the tool of its own",
+          "200": {
+            "description": "The tools team spaces block on their own, as `GET …/tool-policy/space-blocks` lists them after the reset.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
               },
               "Appstrate-Version": {
                 "$ref": "#/components/headers/AppstrateVersion"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["tools"],
+                  "properties": {
+                    "tools": {
+                      "type": "array",
+                      "description": "Each tool a team space the caller sees (with `integrations:read`) blocks on its own, whether or not the organization blocks it too, by tool name; `spaces` by name, each with who blocked it and when, and `can_reset` when the caller configures integrations there.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["tool_name", "spaces"],
+                        "properties": {
+                          "tool_name": {
+                            "type": "string"
+                          },
+                          "spaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["id", "name", "value", "can_reset"],
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["blocked_by", "blocked_at"],
+                                  "properties": {
+                                    "blocked_by": {
+                                      "type": ["string", "null"]
+                                    },
+                                    "blocked_at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                },
+                                "can_reset": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           },
