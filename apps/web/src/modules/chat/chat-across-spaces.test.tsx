@@ -500,11 +500,12 @@ describe("the spaces a conversation touched", () => {
   // An identity tile (the « +N » count is not one).
   const tiles = (html: string) => html.match(/overflow-hidden @container/g)?.length ?? 0;
 
-  it("draws one tile per touched space in a list row, then the names joined", () => {
+  it("names the first touched space after the tiles and counts the others, their names said", () => {
     const { html } = renderOverview(<>{renderSpaces(["spc_a", "spc_b", "spc_c"])}</>, spaces);
     expect(tiles(html)).toBe(3);
-    expect(html).toContain("Studio, Coffre, Atelier");
-    expect(html).not.toContain("+2");
+    expect(html).toContain('title="Studio">Studio</span>');
+    expect(html).toContain('title="Coffre, Atelier"');
+    expect(html).toContain(">+2</span>");
   });
 
   it("rings the stacked tiles in the container's variable, the page background by default", () => {

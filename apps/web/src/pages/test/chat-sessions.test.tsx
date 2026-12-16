@@ -242,7 +242,9 @@ describe("chat run line", () => {
 
   it("stacks the agent's glyph after its name, its integrations left to the context panel", () => {
     const html = card("@acme/bot");
-    expect(html).toContain('class="flex shrink-0 items-center -space-x-1"');
+    // The app's one stack, ringed in the card's colour.
+    expect(html).toContain('class="flex shrink-0 [--tile-ring:var(--card)]"');
+    expect(html).toContain("flex-row-reverse");
     expect(html).toContain("bg-identity-pink-tile");
     expect(html).not.toContain('data-testid="integration-logo-stack"');
   });

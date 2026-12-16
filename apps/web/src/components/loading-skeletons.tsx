@@ -576,8 +576,8 @@ function ViewedCollectionBlocks({ list, views }: { list: ViewedList; views: bool
       cards={view === "cards"}
       runnable={list === "agent"}
       files={list === "documents"}
-      // An integration's card line also says its source.
-      cardMeta={list === "integrations" ? "both" : "version"}
+      // An integration's card footer says its source.
+      cardMeta={list === "integrations"}
       views={views}
       spaceName={spanning}
       identity={IDENTITY_ROWS[list]}
@@ -673,7 +673,7 @@ function CollectionBlocks({
   runnable = false,
   spaceName = false,
   files = false,
-  cardMeta = "version",
+  cardMeta = false,
   views = false,
   columns = false,
   frameless = false,
@@ -688,8 +688,8 @@ function CollectionBlocks({
   spaceName?: boolean;
   /** The cards are file tiles (the gallery). */
   files?: boolean;
-  /** What the cards' line under the description carries. */
-  cardMeta?: "version" | "both";
+  /** The cards' footer carries a line of text. */
+  cardMeta?: boolean;
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;

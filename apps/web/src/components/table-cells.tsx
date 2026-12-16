@@ -126,13 +126,6 @@ export function CellDate({
   return <CellText>{formatDateField(value, granularity)}</CellText>;
 }
 
-/** Names joined on one line, the whole list on hover; the dash when there is none. */
-export function CellList({ items }: { items: readonly string[] }) {
-  if (items.length === 0) return <CellEmpty />;
-  const text = items.join(", ");
-  return <CellText title={text}>{text}</CellText>;
-}
-
 /**
  * A cell while its rows load (`DataColumn.placeholder`): an optional icon tile
  * (`icon` carries the real tile's size and radius), then `CellText`'s lines — the

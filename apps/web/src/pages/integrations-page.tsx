@@ -199,7 +199,7 @@ export function IntegrationsPage() {
           isLoading={isLoading}
           failure={error}
           empty={empty}
-          placeholder={<PackageCardSkeleton meta="both" spaceName={spanning} />}
+          placeholder={<PackageCardSkeleton meta spaceName={spanning} />}
         />
       )}
       <ListFooter

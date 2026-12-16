@@ -3,7 +3,9 @@
 import * as React from "react";
 import { BookOpenIcon, CircleUserIcon } from "lucide-react";
 import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
+import { cn } from "@appstrate/ui/cn";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
+import { TileStack } from "@appstrate/ui/components/tile-stack";
 import { KnownAgentGlyph } from "./agent-glyph.tsx";
 import { subjectIconSrc, subjectName } from "./tool-presentation.ts";
 
@@ -38,7 +40,8 @@ export function SubjectGlyph({
   }
 }
 
-const MAX_STACKED = 4;
+/** Glyphs drawn before the rest is counted: as many as every stack of the app shows. */
+const MAX_STACKED = 3;
 
 /** One glyph of a {@link GlyphStack}: a key unique in the stack, and the glyph (size-3.5). */
 interface StackedGlyph {
@@ -46,22 +49,26 @@ interface StackedGlyph {
   readonly node: React.ReactNode;
 }
 
-/** The line's overlapping glyphs, past 4 « +N »: the one stack a group's subjects and a run's agent share. */
+/** The size and corners of a glyph's tile, which the « +N » tile takes too. */
+const GLYPH_TILE = "size-3.5 rounded-sm";
+
+/**
+ * The line's overlapping glyphs, past three « +N »: the one stack a group's subjects and a run's
+ * agent share, drawn by the app's one stack ({@link TileStack}), ringed in the card's colour.
+ */
 export function GlyphStack({ items }: { items: readonly StackedGlyph[] }) {
   if (items.length === 0) return null;
-  const hidden = items.length - MAX_STACKED;
   return (
-    <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true">
-      {items.slice(0, MAX_STACKED).map((item) => (
-        <span key={item.key} className="ring-card inline-flex rounded-sm ring-2">
-          {item.node}
-        </span>
-      ))}
-      {hidden > 0 ? (
-        <span className="bg-muted text-muted-foreground ring-card inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-sm px-0.5 text-[9px] leading-none font-medium tabular-nums ring-2">
-          +{hidden}
-        </span>
-      ) : null}
+    <span className="flex shrink-0 [--tile-ring:var(--card)]" aria-hidden="true">
+      <TileStack
+        items={items}
+        keyOf={(item) => item.key}
+        render={(item, className) => (
+          <span className={cn("inline-flex shrink-0", GLYPH_TILE, className)}>{item.node}</span>
+        )}
+        tileClass={GLYPH_TILE}
+        max={MAX_STACKED}
+      />
     </span>
   );
 }

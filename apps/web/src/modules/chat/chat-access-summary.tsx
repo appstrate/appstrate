@@ -16,16 +16,14 @@
 import { useTranslation } from "react-i18next";
 import { CheckIcon, EyeIcon, ShieldIcon, XIcon } from "lucide-react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { cn } from "@appstrate/ui/cn";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { roleI18nKey, usePermissions } from "../../hooks/use-permissions";
 import { spaceRoleLabel } from "../../hooks/use-roles";
 import { useOrg } from "../../hooks/use-org";
-import { useSpaces, useSpacesOf } from "../../hooks/use-spaces";
-import { SpaceTileStack } from "../../components/space-name";
-import { spaceLabels } from "../../lib/space-label";
+import { useSpaces } from "../../hooks/use-spaces";
+import { SpaceTilesOf } from "../../components/space-name";
 import { actingSpaces } from "../../lib/space-lists";
 import { useViewAs } from "../../stores/view-as-store";
 import {
@@ -98,24 +96,6 @@ export function ChatAccessSummary({
   );
 }
 
-/** The tiles of the spaces granting a row, stacked, their names in a tooltip. */
-function GrantingSpaces({ spaceIds }: { spaceIds: readonly string[] }) {
-  const { t } = useTranslation();
-  const spaces = useSpacesOf(spaceIds);
-  if (spaces.length === 0) return null;
-  const names = spaceLabels(spaces, t);
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<span tabIndex={0} role="img" aria-label={names} className="ml-auto shrink-0" />}
-      >
-        <SpaceTileStack spaces={spaces} />
-      </TooltipTrigger>
-      <TooltipContent>{names}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 /** One item per capability with the verdict INSIDE it; the icon is `aria-hidden`, the spoken verdict follows the label. */
 export function ChatCapabilityList({
   capabilities,
@@ -146,7 +126,9 @@ export function ChatCapabilityList({
               {", "}
               {t(granted ? "chat:access.granted" : "chat:access.denied")}
             </span>
-            {namesSpaces && granted && <GrantingSpaces spaceIds={capability.spaceIds} />}
+            {namesSpaces && granted && (
+              <SpaceTilesOf spaceIds={capability.spaceIds} tilesOnly className="ml-auto" />
+            )}
           </li>
         );
       })}
