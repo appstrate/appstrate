@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A Découvrir card keeps its name on one line and two lines of description at every width the grid
- * allows: its « Gérer l'accès… » sits in the footer row, under a rule at the card's full width,
- * never beside the title.
+ * A card is the same height whatever it carries: its name on one line, two lines of description held
+ * however short it is, and a footer of a fixed height, where « Gérer l'accès… » sits, never beside
+ * the title.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -43,7 +43,7 @@ function card() {
 
 /** The markup from the footer row's opening tag to the end. */
 const footerOf = (html: string) => {
-  const at = html.search(/<div[^>]*class="[^"]*\bborder-t\b[^"]*"/);
+  const at = html.indexOf('data-testid="package-card-footer"');
   expect(at).toBeGreaterThan(-1);
   return { before: html.slice(0, at), footer: html.slice(at) };
 };
@@ -64,11 +64,42 @@ describe("a catalogue card", () => {
     expect(html).toMatch(/<p class="[^"]*\bline-clamp-2\b[^"]*">Automatisation marketing/);
   });
 
-  it("waits in the same shape: the footer row and its button", () => {
-    const { footer } = footerOf(
-      render(<PackageCardSkeleton meta="line" keywords={false} action />),
+  it("holds the same rows when it carries nothing: no description, no footer content", () => {
+    const html = render(
+      <PackageCard
+        id="@acme/bare"
+        displayName="Bare"
+        type="skill"
+        description={null}
+        href="/o/acme/packages/@acme/bare"
+      />,
+      { initialEntries: ["/o/acme/catalogue/skill"] },
     );
-    expect(footer).toContain("h-7");
-    expect(render(<PackageCardSkeleton meta="line" keywords={false} />)).not.toContain("border-t");
+    expect(html).toMatch(/<p class="[^"]*\bline-clamp-2\b[^"]*\bh-8\b[^"]*"><\/p>/);
+    expect(footerOf(html).footer).toMatch(/^data-testid="package-card-footer" class="[^"]*\bh-7\b/);
+  });
+
+  it("draws neither a version nor keywords", () => {
+    const html = render(
+      <PackageCard
+        id="@acme/notes"
+        displayName="Notes"
+        type="skill"
+        keywords={["crm", "ventes"]}
+        autoInstalled
+        href="/o/acme/packages/@acme/notes"
+      />,
+      { initialEntries: ["/o/acme/catalogue/skill"] },
+    );
+    expect(html).not.toContain("crm");
+    expect(html).not.toContain("font-mono");
+  });
+
+  it("waits in the same rows: the footer and its button", () => {
+    const html = render(<PackageCardSkeleton meta action />);
+    expect(html).toContain("h-8");
+    expect(html).toContain("mt-auto flex h-7");
+    expect(html).toContain("h-7 w-28");
+    expect(render(<PackageCardSkeleton meta />)).not.toContain("h-7 w-28");
   });
 });

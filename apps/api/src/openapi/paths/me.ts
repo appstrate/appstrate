@@ -1228,7 +1228,7 @@ export const mePaths = {
                         tools: {
                           type: "object",
                           description:
-                            "A remote integration only: its tools as the space's approvals and " +
+                            "A remote integration only: its tools as the organization's approvals and the space's " +
                             "blocks judge the last stored listing of its server. Read from what " +
                             "is stored: its server is not contacted, so one that stopped " +
                             "answering since still shows its last counts.",

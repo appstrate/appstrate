@@ -136,8 +136,8 @@ export function usePackageColumns(holds: PackageType, spanning = false): DataCol
     {
       id: "integrations",
       header: t("list.column.integrations"),
-      // Fits the header, which is wider than four logos and a count.
-      width: 136,
+      // Three logos, a short name and a count; a longer name is cut with an ellipsis.
+      width: 176,
       cell: (item) =>
         item.integrations?.length ? (
           <IntegrationLogoStack

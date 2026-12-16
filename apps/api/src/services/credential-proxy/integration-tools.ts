@@ -40,7 +40,7 @@ import type { ProxyConnectionStatus } from "../integration-connections.ts";
 import {
   apiCallBlocks,
   declaredToolNames,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   unblockedApprovedToolNames,
   type ToolSpacePolicy,
 } from "../integration-tool-catalog.ts";
@@ -308,7 +308,7 @@ interface ListedIntegration {
   connections: readonly ConnectionOutsideRun[];
   /** Exposed name → `api_call` tool name. */
   apiCallNames: ReadonlyMap<string, string>;
-  /** What the space approved and blocked among the integration's tools. */
+  /** What the organization approved and the space blocks among the integration's tools. */
   policy: ToolSpacePolicy;
 }
 
@@ -567,7 +567,7 @@ export async function listIntegrationTools(
           manifest,
           connections,
           apiCallNames: apiCallToolNames(id, namespace, manifest),
-          policy: await loadToolSpacePolicy(scope, id, manifest),
+          policy: await loadToolPolicy(scope, id, manifest),
         };
       }),
   );

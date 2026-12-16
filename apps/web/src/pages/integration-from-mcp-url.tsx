@@ -315,13 +315,7 @@ function ReadyStep({
         { name: detail.display_name, version: detail.manifest.version },
       )}
     >
-      <p className="text-sm">
-        {t(
-          detail.allow_undeclared_tools
-            ? "integrationWizard.ready.trusted"
-            : "integrationWizard.ready.reviewed",
-        )}
-      </p>
+      <p className="text-sm">{t("integrationWizard.ready.tools")}</p>
       {detail.proxy_connection.status === "must_choose" && (
         <p className="text-muted-foreground text-sm">{t("integrationWizard.ready.mustChoose")}</p>
       )}

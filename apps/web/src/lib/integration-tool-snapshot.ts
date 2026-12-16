@@ -2,7 +2,6 @@
 
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { paths } from "../api/client";
-import { hasOAuthAuth } from "./integration-tool-policy";
 import {
   manifestConnectionOptional,
   serverReadAvailability,
@@ -23,8 +22,6 @@ export interface ToolSnapshot {
   summary: IntegrationDetail["tool_snapshot"];
   /** The label of the connection the server was listed with; `null` for none (or one since removed). */
   connectionLabel: string | null;
-  /** An OAuth integration: its tools without a permission are counted. */
-  oauth: boolean;
   /** `null`: the listing can be asked for. */
   refreshBlock: SnapshotRefreshBlock | null;
 }
@@ -55,7 +52,7 @@ export function manifestServerRead(
  */
 export function toolSnapshot(
   detail: Pick<IntegrationDetail, "active" | "tool_snapshot"> & {
-    auths: readonly { type: string; connections: readonly { id: string; label: string }[] }[];
+    auths: readonly { connections: readonly { id: string; label: string }[] }[];
   },
   availability: ServerReadAvailability,
   published: boolean,
@@ -69,7 +66,6 @@ export function toolSnapshot(
           .flatMap((auth) => auth.connections)
           .find((connection) => connection.id === connectionId)?.label ?? null)
       : null,
-    oauth: hasOAuthAuth(detail.auths),
     refreshBlock: !published
       ? "unpublished"
       : !detail.active

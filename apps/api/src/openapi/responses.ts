@@ -653,7 +653,7 @@ export const runListPage = {
           object: { type: "string", enum: ["list"] },
           data: {
             type: "array",
-            items: { $ref: "#/components/schemas/Run" },
+            items: { $ref: "#/components/schemas/RunListRow" },
           },
           total: { type: "integer" },
           hasMore: { type: "boolean" },

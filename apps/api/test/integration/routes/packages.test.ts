@@ -22,7 +22,7 @@ import {
   seedSpacePackage,
   loseVersionArchive,
 } from "../../helpers/seed.ts";
-import { insertToolApprovals, policyTarget } from "../../helpers/tool-policy.ts";
+import { insertToolApprovals, orgPolicyTarget } from "../../helpers/tool-policy.ts";
 import {
   initSystemIntegrations,
   __resetSystemIntegrationsForTest,
@@ -1815,9 +1815,9 @@ describe("Packages API", () => {
       expect(body.errors?.[0]?.field).toBe(`integrations_configuration.${integrationId}.tools`);
     });
 
-    it("judges a package's selection against its home space's approvals, not the request's", async () => {
+    it("judges a package's selection against the organization's approvals, from any space", async () => {
       await seedGmailIntegration();
-      await insertToolApprovals(policyTarget(ctx, integrationId), [
+      await insertToolApprovals(orgPolicyTarget(ctx, integrationId), [
         { toolName: "delete_message", fingerprint: "a".repeat(64) },
       ]);
       const body = buildAgentBody({ version: "^1.0.0", tools: ["delete_message"] }, "homed");

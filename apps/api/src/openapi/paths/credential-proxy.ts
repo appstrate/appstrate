@@ -1232,7 +1232,7 @@ export const credentialProxyPaths = {
             "`not_found` — the integration is not active in this space, has no published version, " +
             "or its catalog offers no tool of that `name` (hidden, the connect tool, an " +
             "`api_call` tool, or undeclared while `allow_undeclared_tools` is not `true` and the " +
-            "space approved none of its definitions), before any exchange; `credential_not_found` — no connection the caller reaches, or " +
+            "organization approved none of its definitions), before any exchange; `credential_not_found` — no connection the caller reaches, or " +
             "`connection_id` names nothing the caller reaches (the same body whether it is " +
             "another member's connection out of reach or no connection at all), or " +
             "`connection_id` is passed for an integration that declares no authentication " +

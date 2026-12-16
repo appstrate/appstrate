@@ -459,9 +459,10 @@ function remoteMcpManifest(name = "@myorg/remote-mcp"): IntegrationManifest {
   } as unknown as IntegrationManifest;
 }
 
-async function startConnect(token: string): Promise<Response> {
+async function startConnect(token: string, acceptLanguage = "en"): Promise<Response> {
   return app.request(`/api/integrations/connect/start?token=${encodeURIComponent(token)}`, {
     redirect: "manual",
+    headers: { "Accept-Language": acceptLanguage },
   });
 }
 
@@ -582,6 +583,55 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
     }
   });
 
+  it("words the popup in the reader's language, French when none is asked (issue #2628)", async () => {
+    await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: "abc", client_secret: "shh" }),
+    });
+    const refuse = () =>
+      new ApiError({
+        status: 403,
+        code: "authorization_server_pkce_unsupported",
+        title: "Refused",
+        detail: "operator detail",
+      });
+    const begin = spyOn(OAuth2Strategy.prototype, "begin")
+      .mockImplementationOnce(async () => {
+        throw refuse();
+      })
+      .mockImplementationOnce(async () => {
+        throw refuse();
+      })
+      .mockImplementationOnce(async () => {
+        throw refuse();
+      });
+    try {
+      const unasked = await app.request(
+        `/api/integrations/connect/start?token=${encodeURIComponent(await mintSession(ctx, "@myorg/gsuite", "google"))}`,
+        { redirect: "manual" },
+      );
+      const french = await unasked.text();
+      expect(french).toContain('<html lang="fr">');
+      expect(french).toContain("n&#39;annonce pas PKCE");
+      expect(french).toContain("Vous pouvez fermer cet onglet");
+      expect(french).not.toContain("close this tab");
+
+      const englishRes = await startConnect(
+        await mintSession(ctx, "@myorg/gsuite", "google"),
+        "de;q=0.5, en-GB",
+      );
+      expect(englishRes.headers.get("vary")).toMatch(/accept-language/i);
+      const english = await englishRes.text();
+      expect(english).toContain('<html lang="en">');
+      expect(english).toContain("does not advertise PKCE");
+      expect(english).toContain("You can close this tab");
+      expect(english).not.toContain("Vous pouvez");
+    } finally {
+      begin.mockRestore();
+    }
+  });
+
   it("names a PKCE-less server on a reusable link without inviting a reopen", async () => {
     await app.request("/api/integrations/@myorg/gsuite/auths/google/oauth-clients", {
       method: "POST",
@@ -600,7 +650,7 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
       const res = await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"));
       expect(res.status).toBe(403);
       const html = await res.text();
-      expect(html).toContain("does not support PKCE");
+      expect(html).toContain("does not advertise PKCE");
       expect(html).not.toContain("This link can be opened again.");
       expect(html).not.toContain("This link is used up");
     } finally {

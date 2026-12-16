@@ -12,7 +12,6 @@ import { useMyConnections } from "../../hooks/use-me-connections";
 import { connectionsInSpaces } from "../../lib/connection-count";
 import { authMethodLabel } from "../../lib/integration-presentation";
 import { packageRest } from "../../lib/addresses";
-import { sectionHref, SECTION_PARAM } from "../../lib/settings-section-href";
 import { isOauthAuthConnectable } from "../integration-connect/connectable-auth-keys";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonLine } from "../skeleton-line";
@@ -85,11 +84,9 @@ export function IntegrationOverview({
   const available = catalog.filter((tool) => isUsableToolStatus(tool.status)).length;
   const pending = catalog.filter((tool) => tool.status === "pending").length;
   const connectionsTo = { pathname: location.pathname, hash: "#connections" };
-  // The catalogue is the package's, read on its sheet; its review is the Configuration's. No
-  // target for a reader the sheet does not open for.
-  const toolsTarget = opens(packageId)
-    ? { to: sectionHref(sheet(packageId), "definition", SECTION_PARAM, "tools") }
-    : undefined;
+  // The tools and their review are the organization's, on the sheet's « Outils ». No target for a
+  // reader the sheet does not open for.
+  const toolsTarget = opens(packageId) ? { to: sheet(packageId, { tab: "tools" }) } : undefined;
   const labelFor = (auth: IntegrationAuthStatus) =>
     authMethodLabel(auth, detail.auths, t(`integration.auth.type.${auth.type}`));
   const prepared = (auth: IntegrationAuthStatus) =>
@@ -226,7 +223,7 @@ export function IntegrationOverview({
             />
             {pending > 0 && (
               <OperationalStat
-                label={t("integrationTools.policy.review.title", { ns: "agents" })}
+                label={t("integrationTools.review.title", { ns: "agents" })}
                 value={pending}
                 target={toolsTarget}
               />

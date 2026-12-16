@@ -12,19 +12,14 @@ import { rowActionsColumn } from "../row-actions-column";
 import { useLocalListParams } from "../../lib/list-params";
 import { matchesSearch } from "../../lib/strings";
 import { isUsableToolStatus, type ToolCatalogEntry } from "../../lib/integration-tool-policy";
-import {
-  TOOL_STATUS_FILTER_LABEL,
-  TOOL_STATUSES,
-  toolStatusBadge,
-  type ToolStatus,
-} from "../../lib/tool-status";
+import { scopedAuthKeys, toolStatusBadge, toolStatusFilter } from "../../lib/tool-status";
 
-/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level`, `approval_level` out. */
+type Permissions = Readonly<Record<string, readonly string[]>>;
+
+/** What the table shows of a tool; a catalog without a space verdict leaves `status`, `origin`, `modified`, `block_level` out. */
 export type PackageTool = Pick<ToolCatalogEntry, "name" | "description"> &
-  Partial<
-    Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "block_level" | "approval_level">
-  > & {
-    permissions?: Readonly<Record<string, readonly string[]>>;
+  Partial<Pick<ToolCatalogEntry, "status" | "origin" | "modified" | "block_level">> & {
+    permissions?: Permissions;
     /** Required scopes are unknown on an authenticated integration. */
     scopesUnknown?: boolean;
   };
@@ -56,24 +51,39 @@ function ToolNameCell({
           onCheckedChange={() => selection.onToggle(tool.name)}
         />
       )}
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-foreground font-mono text-sm font-medium break-words">
-          {tool.name}
-        </span>
-        {tool.description && (
-          <span
-            className="text-muted-foreground line-clamp-2 text-xs break-words"
-            title={tool.description}
-          >
-            {tool.description}
-          </span>
-        )}
+      <ToolName name={tool.name} description={tool.description}>
         {!usable && selected && (
           <span className="text-warning text-xs" data-testid={`tool-warning-${tool.name}`}>
             {t("packageTools.unavailableSelected")}
           </span>
         )}
-      </div>
+      </ToolName>
+    </div>
+  );
+}
+
+/** A tool's name, its description under it, and what a caller adds below. */
+export function ToolName({
+  name,
+  description,
+  children,
+}: {
+  name: string;
+  description?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-foreground font-mono text-sm font-medium break-words">{name}</span>
+      {description && (
+        <span
+          className="text-muted-foreground line-clamp-2 text-xs break-words"
+          title={description}
+        >
+          {description}
+        </span>
+      )}
+      {children}
     </div>
   );
 }
@@ -86,14 +96,16 @@ function ToolStatusCell({
   tool,
   listedAt,
   space,
+  overrides,
 }: {
   tool: PackageTool;
   listedAt: string | null | undefined;
   space: string;
+  overrides?: ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const badge = toolStatusBadge(tool, listedAt, space, t);
-  if (!badge) return null;
+  if (!badge) return overrides ?? null;
   return (
     <div className="flex flex-col items-start gap-1">
       <Badge
@@ -112,30 +124,40 @@ function ToolStatusCell({
       {tool.status === "available" && tool.modified && (
         <span className="text-muted-foreground text-xs">{t("packageTools.modified")}</span>
       )}
+      {overrides}
     </div>
   );
 }
 
-/** The scopes a tool needs, each a pill; the auth is named when the catalog holds more than one. */
+/** Each scope a pill; the auth is named when the catalog holds more than one. */
+export function ScopeBadges({
+  permissions,
+  namesAuth,
+}: {
+  permissions: Permissions | undefined;
+  namesAuth: boolean;
+}) {
+  return Object.entries(permissions ?? {}).flatMap(([auth, list]) =>
+    list.map((scope, index) => (
+      <Badge
+        key={`${auth}:${index}:${scope}`}
+        variant="secondary"
+        className="max-w-full gap-1 font-mono font-normal"
+        title={`${auth}: ${scope}`}
+      >
+        {namesAuth && <span className="text-muted-foreground shrink-0">{auth}</span>}
+        <span className="truncate">{scope}</span>
+      </Badge>
+    )),
+  );
+}
+
 function ToolPermissionsCell({ tool, namesAuth }: { tool: PackageTool; namesAuth: boolean }) {
   const { t } = useTranslation("agents");
-  const scopes = Object.entries(tool.permissions ?? {}).flatMap(([auth, list]) =>
-    list.map((scope, index) => ({ auth, scope, key: `${auth}:${index}:${scope}` })),
-  );
-  if (scopes.length === 0 && !tool.scopesUnknown) return null;
+  if (scopedAuthKeys([tool]).length === 0 && !tool.scopesUnknown) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
-      {scopes.map(({ auth, scope, key }) => (
-        <Badge
-          key={key}
-          variant="secondary"
-          className="max-w-full gap-1 font-mono font-normal"
-          title={`${auth}: ${scope}`}
-        >
-          {namesAuth && <span className="text-muted-foreground shrink-0">{auth}</span>}
-          <span className="truncate">{scope}</span>
-        </Badge>
-      ))}
+      <ScopeBadges permissions={tool.permissions} namesAuth={namesAuth} />
       {tool.scopesUnknown && (
         <Badge variant="warning" className="font-normal">
           {t("packageTools.scopesUnknown")}
@@ -149,24 +171,17 @@ function ToolPermissionsCell({ tool, namesAuth }: { tool: PackageTool; namesAuth
 export function PackageToolCatalog({
   tools,
   selection,
-  actions,
   rowActions,
-  rowAction,
-  rowActionable,
-  rowActionLabel,
+  overrides,
   listedAt,
   spaceName,
 }: {
   /** The space the statuses are read in, named when it is not the reader's current one. */
   spaceName?: string;
-  /** The list's one "Actions" menu, when the catalog is edited where it is read. */
-  actions?: ReactNode;
-  /** A row's "…" menu, likewise. */
+  /** A row's « … » menu, where the reader acts on the tools. */
   rowActions?: (tool: PackageTool) => ReactNode;
-  /** What a click on a row opens (a pending tool's review), and what its row button says it opens. */
-  rowAction?: (tool: PackageTool) => void;
-  rowActionable?: (tool: PackageTool) => boolean;
-  rowActionLabel?: (tool: PackageTool) => string;
+  /** Under a tool's status, the spaces overriding it, where the statuses are the organization's. */
+  overrides?: (tool: PackageTool) => ReactNode;
   tools: PackageTool[];
   /** When the server was last read, named by a « missing » tool's reason. */
   listedAt?: string | null;
@@ -179,28 +194,16 @@ export function PackageToolCatalog({
   const space = spaceName ?? t("packageTools.thisSpace");
   // Read once: the selection as saved, before this session's toggles.
   const [saved] = useState<ReadonlySet<string>>(() => new Set(selection?.values));
-  const authKeys = [
-    ...new Set(
-      tools.flatMap((tool) =>
-        Object.entries(tool.permissions ?? {})
-          .filter(([, scopes]) => scopes.length > 0)
-          .map(([auth]) => auth),
-      ),
-    ),
-  ];
-  const statusCounts = new Map<ToolStatus, number>();
-  for (const tool of tools) {
-    if (tool.status) statusCounts.set(tool.status, (statusCounts.get(tool.status) ?? 0) + 1);
-  }
-  const presentStatuses = TOOL_STATUSES.filter((status) => statusCounts.has(status));
+  const authKeys = scopedAuthKeys(tools);
   const list = useLocalListParams();
   const auths = list.values("auth", authKeys);
-  const statuses = list.values("status", presentStatuses);
+  const status = toolStatusFilter(tools, list, t);
   const rows = tools.filter(
     (tool) =>
       matchesSearch(list.search, [tool.name, tool.description]) &&
       (auths.length === 0 || auths.some((key) => (tool.permissions?.[key]?.length ?? 0) > 0)) &&
-      (statuses.length === 0 || (tool.status !== undefined && statuses.includes(tool.status))),
+      (status.values.length === 0 ||
+        (tool.status !== undefined && status.values.includes(tool.status))),
   );
   const columns: DataColumn<PackageTool>[] = [
     {
@@ -212,17 +215,22 @@ export function PackageToolCatalog({
       elastic: true,
       cell: (tool) => <ToolNameCell tool={tool} selection={selection} saved={saved} />,
     },
-    ...(presentStatuses.length
+    ...(status.present.length
       ? [
           {
             id: "status",
             header: t("packageTools.status"),
             hideHeader: true as const,
-            // The longest label (« Approuvé par l’organisation ») on one line; it wraps when narrow.
+            // The longest label (« Bloqué par l’organisation ») on one line; it wraps when narrow.
             width: 216,
             narrowWidth: 112,
             cell: (tool: PackageTool) => (
-              <ToolStatusCell tool={tool} listedAt={listedAt} space={space} />
+              <ToolStatusCell
+                tool={tool}
+                listedAt={listedAt}
+                space={space}
+                overrides={overrides?.(tool)}
+              />
             ),
           },
         ]
@@ -244,23 +252,7 @@ export function PackageToolCatalog({
     ...(rowActions ? [rowActionsColumn(rowActions)] : []),
   ];
   const filters: FilterSpec[] = [
-    ...(presentStatuses.length > 1
-      ? [
-          {
-            id: "status",
-            label: t("packageTools.status"),
-            values: statuses,
-            options: presentStatuses.map((status) => ({
-              value: status,
-              label: t("packageTools.statusOption", {
-                label: t(TOOL_STATUS_FILTER_LABEL[status]),
-                count: statusCounts.get(status) ?? 0,
-              }),
-            })),
-            onChange: list.setValues("status"),
-          },
-        ]
-      : []),
+    ...status.filters,
     ...(authKeys.length
       ? [
           {
@@ -277,7 +269,6 @@ export function PackageToolCatalog({
   return (
     <>
       <ListToolbar
-        actions={actions}
         search={{
           value: list.search,
           onChange: list.setSearch,
@@ -292,9 +283,6 @@ export function PackageToolCatalog({
         columns={columns}
         rows={rows}
         rowKey={(tool) => tool.name}
-        rowAction={rowAction}
-        rowActionable={rowActionable}
-        rowLabel={rowActionLabel ?? ((tool) => tool.name)}
         empty={
           tools.length ? (
             <NoMatchState message={t("packageTools.noMatch")} onReset={list.reset} />

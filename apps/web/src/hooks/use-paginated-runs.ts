@@ -167,6 +167,12 @@ type RunPageRequest = Omit<UseRunsOptions, "spanning" | "enabled"> & {
   spaceId?: string | null;
 };
 
+/** The list schema types a row as optional-keyed (`?fields=`); this page never sends `fields`, so rows are whole. */
+const wholeRows = (page: Omit<RunsPage, "data"> & { data: Partial<EnrichedRun>[] }): RunsPage => ({
+  ...page,
+  data: page.data as EnrichedRun[],
+});
+
 /** One page: a schedule's runs, else the current space's runs, or the org's with `acrossOrgId`. Exported for its test. */
 export async function fetchRunPage(
   {
@@ -195,7 +201,7 @@ export async function fetchRunPage(
       },
       signal,
     });
-    return data!;
+    return wholeRows(data!);
   }
   const query = {
     limit,
@@ -215,11 +221,11 @@ export async function fetchRunPage(
       },
       signal,
     });
-    return data!;
+    return wholeRows(data!);
   }
   const { data } = await client.GET("/api/runs", {
     params: { query, header: scopeHeader({ spaceId }) },
     signal,
   });
-  return data!;
+  return wholeRows(data!);
 }

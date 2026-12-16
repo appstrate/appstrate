@@ -576,8 +576,8 @@ function ViewedCollectionBlocks({ list, views }: { list: ViewedList; views: bool
       cards={view === "cards"}
       runnable={list === "agent"}
       files={list === "documents"}
-      // An integration's card line also says its source.
-      cardMeta={list === "integrations" ? "both" : "version"}
+      // An integration's card footer says its source.
+      cardMeta={list === "integrations"}
       views={views}
       spaceName={spanning}
       identity={IDENTITY_ROWS[list]}
@@ -673,7 +673,7 @@ function CollectionBlocks({
   runnable = false,
   spaceName = false,
   files = false,
-  cardMeta = "version",
+  cardMeta = false,
   views = false,
   columns = false,
   frameless = false,
@@ -688,8 +688,8 @@ function CollectionBlocks({
   spaceName?: boolean;
   /** The cards are file tiles (the gallery). */
   files?: boolean;
-  /** What the cards' line under the description carries. */
-  cardMeta?: "version" | "both";
+  /** The cards' footer carries a line of text. */
+  cardMeta?: boolean;
   views?: boolean;
   /** The table's column menu (a table view only). */
   columns?: boolean;
@@ -803,6 +803,34 @@ export function EditorPanelSkeleton() {
         <Skeleton className="mt-1.5 h-4 w-80 max-w-full" />
       </div>
       <SettingsSkeleton />
+    </Waiting>
+  );
+}
+
+/**
+ * An integration's sheet › « Outils »: its heading, then the main column (the server's listing, the
+ * rule card, the toolbar, a group of tools) beside the requested scopes, stacked when narrow.
+ */
+export function ToolsTabSkeleton() {
+  return (
+    <Waiting className="flex flex-1 flex-col gap-4 p-6">
+      <div className="mb-2">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="mt-1.5 h-4 w-80 max-w-full" />
+      </div>
+      <div className="@container/tools">
+        <div className="grid gap-6 @5xl/tools:grid-cols-[minmax(0,1fr)_18rem]">
+          <div className="flex min-w-0 flex-col gap-6">
+            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-40 w-full rounded-lg" />
+            <div className="flex flex-col gap-4">
+              <Skeleton className="h-8 w-72 max-w-full" />
+              <TableBlocks framed={false} />
+            </div>
+          </div>
+          <Skeleton className="h-24 w-full rounded-lg" />
+        </div>
+      </div>
     </Waiting>
   );
 }

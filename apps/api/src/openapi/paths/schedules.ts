@@ -566,6 +566,7 @@ export const schedulesPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
+        { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
         "200": runListPage,

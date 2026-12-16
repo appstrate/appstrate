@@ -2,8 +2,8 @@
 
 /**
  * An integration's Studio page (spec §6.4): what a space does with it, in three tabs — Aperçu,
- * Connexions (the accounts connected here) and Configuration (authentication, access, the tool
- * review). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
+ * Connexions (the accounts connected here) and Configuration (authentication, access, the tools
+ * as this space has them). What it IS (definition, files, versions) is its package sheet's. OAuth clients are
  * listed in one table across tiers (the space's own, the organization's, the system's); client and
  * connection mutations retain their ownership gates. The sections live in
  * `components/integration-detail/`.
@@ -20,8 +20,10 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import { EDIT_OAUTH_CLIENT_PARAM, integrationClientModalRef } from "../lib/integration-clients";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { IntegrationOverview } from "../components/package-detail/integration-overview";
-import { IntegrationToolsSection } from "../components/integration-editor/integration-tools-section";
-import type { ToolPolicyAccess } from "../components/integration-editor/integration-tool-policy-section";
+import {
+  SpacesToolsSection,
+  SpaceToolsSection,
+} from "../components/integration-tools/space-tools-section";
 import { authMethodLabel } from "../lib/integration-presentation";
 import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { needsWizardFinish, wizardResumePath } from "../lib/integration-wizard";
@@ -127,21 +129,13 @@ export function IntegrationConfiguration({
     if (clientTarget !== null && !hasClientTable) closeClient();
   }, [clientTarget, hasClientTable, closeClient]);
 
-  // Only an integration listing tools offers a review: the working space's decisions with a space
-  // selected, the organization's (which hold in every space) for whoever sets them.
+  // Only an integration listing tools shows them here, as this space reads them; the organization
+  // decides on them on the package's sheet.
   const snapshot = toolSnapshot(
     detail,
     manifestServerRead(detail.manifest, detail, can("credential-proxy:call-own")),
     published,
   );
-  const toolPolicy: ToolPolicyAccess | undefined =
-    snapshot && canConfigure
-      ? {
-          packageId,
-          review: !spanning && detail.active && can("integrations:configure"),
-          organization: can("org-integrations:configure"),
-        }
-      : undefined;
   const reviewsTools = !!snapshot;
   const resolve = (requested: string | null): IntegrationConfigurationSection =>
     resolveIntegrationConfigurationSection(requested, { reviewsTools });
@@ -154,8 +148,9 @@ export function IntegrationConfiguration({
     id,
     icon,
     label,
-    // Every section stays in the rail; one the reader does not configure is locked, its panel says why.
-    locked: !canConfigure,
+    // Every section stays in the rail; one the reader does not configure is locked, its panel says
+    // why. The tools are read by anyone: what agents may call here, decided elsewhere.
+    locked: !canConfigure && id !== "tools",
   });
   const groups = [
     {
@@ -179,24 +174,27 @@ export function IntegrationConfiguration({
     >
       {({ active }) => (
         <div className="p-6">
-          {!canConfigure ? (
-            <RoleLimitNotice
-              refusal={{ refusal: "agents:detail.roleLimit.section", needs: CONFIGURE_NEEDS }}
-            />
-          ) : active === "tools" ? (
+          {active === "tools" ? (
             <>
               <SettingsHeading
                 title={t("integrationEditor.tabTools", { ns: "agents" })}
-                description={t("integrationEditor.description.tools", { ns: "agents" })}
+                description={t("integrationTools.space.description", { ns: "agents" })}
               />
-              <IntegrationToolsSection
-                packageId={packageId}
-                tools={detail.tool_catalog ?? []}
-                allowUndeclaredTools={detail.allow_undeclared_tools}
-                snapshot={snapshot}
-                spacePolicy={toolPolicy}
-              />
+              {/* « Tous les espaces »: the organization's verdict, and the spaces withdrawing a tool. */}
+              {spanning ? (
+                <SpacesToolsSection packageId={packageId} catalog={detail.tool_catalog ?? []} />
+              ) : (
+                <SpaceToolsSection
+                  packageId={packageId}
+                  catalog={detail.tool_catalog ?? []}
+                  canConfigure={canConfigure}
+                />
+              )}
             </>
+          ) : !canConfigure ? (
+            <RoleLimitNotice
+              refusal={{ refusal: "agents:detail.roleLimit.section", needs: CONFIGURE_NEEDS }}
+            />
           ) : !configurationShown ? (
             <ActivationHint />
           ) : (

@@ -3888,3 +3888,6 @@ export const schemas = {
   },
   ...sseEventSchemas,
 } as const;
+
+/** A run list row: `Run`'s properties, only `id` guaranteed, since `?fields=` drops the others. */
+export const runListRowSchema = { ...schemas.Run, required: ["id"] } as const;

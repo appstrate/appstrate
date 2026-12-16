@@ -136,7 +136,6 @@ import {
   importConnectionSchema,
   connectOAuthSchema,
   updateSettingsSchema,
-  approveToolsSchema,
   blockToolsSchema,
   setPinSchema,
   setIntegrationDefaultSchema,
@@ -158,6 +157,8 @@ import {
   orgIntegrationResetSchema,
   scopeSetCreateSchema,
   scopeSetUpdateSchema,
+  setToolAdmissionSchema,
+  approveToolsSchema,
 } from "../routes/org-integrations.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
 
@@ -690,12 +691,6 @@ const coreSchemas: OpenApiSchemaEntry[] = [
   },
   {
     method: "POST",
-    path: "/api/integrations/{packageId}/tool-policy/approvals",
-    jsonSchema: toJsonSchema(approveToolsSchema),
-    description: "Approve (pin) tool definitions in the space",
-  },
-  {
-    method: "POST",
     path: "/api/integrations/{packageId}/tool-policy/blocks",
     jsonSchema: toJsonSchema(blockToolsSchema),
     description: "Block tools of the integration in the space",
@@ -773,6 +768,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     description: "Select the org-level default OAuth client for an integration auth",
   },
   {
+    method: "PUT",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/admission",
+    jsonSchema: toJsonSchema(setToolAdmissionSchema),
+    description: "Set the organization's rule for the tools nobody decided on yet",
+  },
+  {
     method: "POST",
     path: "/api/org-integrations/{scope}/{name}/tool-policy/approvals",
     jsonSchema: toJsonSchema(approveToolsSchema),
@@ -807,6 +808,12 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/org-integrations/{scope}/{name}/default/reset",
     jsonSchema: toJsonSchema(orgIntegrationResetSchema),
     description: "Return team spaces to the organization's default connection set",
+  },
+  {
+    method: "POST",
+    path: "/api/org-integrations/{scope}/{name}/tool-policy/space-blocks/{toolName}/reset",
+    jsonSchema: toJsonSchema(orgIntegrationResetSchema),
+    description: "Lift team spaces' own block on a tool",
   },
   {
     method: "POST",

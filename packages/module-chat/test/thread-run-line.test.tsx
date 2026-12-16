@@ -129,10 +129,11 @@ describe("a run's line in the thread", () => {
 
   it("draws the agent's glyph in the group's stack after the name, a bot icon for an agent the data does not hold", () => {
     const html = render({ runId: "run_1", initialStatus: "running" });
-    const stack = '<span class="flex shrink-0 items-center -space-x-1" aria-hidden="true">';
-    expect(html).toContain(`${stack}<span class="ring-card inline-flex rounded-sm ring-2">`);
+    // The app's one stack (`TileStack`), ringed in the card's colour.
+    const stack = '<span class="flex shrink-0 [--tile-ring:var(--card)]" aria-hidden="true">';
+    expect(html).toContain(`${stack}<span class="flex shrink-0 flex-row-reverse items-center">`);
     // The agent's identity tile, in the stack.
-    expect(html).toMatch(new RegExp(`${stack}.*?bg-identity-`));
+    expect(html.indexOf("bg-identity-", html.indexOf(stack))).toBeGreaterThan(html.indexOf(stack));
     expect(html.indexOf(">Agent amont<")).toBeLessThan(html.indexOf(stack));
     expect(html.indexOf(stack)).toBeLessThan(html.indexOf('title="run.openPage"'));
     // No lead tile: the name sits on the column's edge.
@@ -170,7 +171,7 @@ describe("a run's line in the thread", () => {
     const html = render({ runId: "run_1", initialStatus: "running" });
     // The button holds the name, then the agent's glyph.
     expect(html).toMatch(
-      /<button[^>]*><span class="[^"]*shimmer-text[^"]*">Agent amont<\/span><span class="flex shrink-0 items-center -space-x-1"/,
+      /<button[^>]*><span class="[^"]*shimmer-text[^"]*">Agent amont<\/span><span class="flex shrink-0 \[--tile-ring:var\(--card\)\]"/,
     );
 
     const opened: ThreadItem[] = [];

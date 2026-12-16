@@ -59,9 +59,10 @@ export function emptyOrgSettings(): OrgPackageSettings {
   };
 }
 
+/** The run settings of the organization's level; the tool rule (`tool_admission`) is not one of them. */
 type StoredOrgField = Exclude<
   keyof typeof orgPackageSettings.$inferSelect,
-  "orgId" | "packageId" | "updatedAt"
+  "orgId" | "packageId" | "updatedAt" | "toolAdmission"
 >;
 
 /** Each settings column of `org_package_settings` and its field; a new column fails to compile without one. */

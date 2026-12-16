@@ -46,7 +46,7 @@ import {
 } from "../integration-service.ts";
 import {
   approvedFingerprintsByTool,
-  loadToolSpacePolicy,
+  loadToolPolicy,
   resolveEffectiveToolCatalog,
   type ToolSpacePolicy,
   toolBlockedInSpace,
@@ -97,7 +97,7 @@ const MAX_CACHED_CATALOGS = 128;
 interface SanitisedTool {
   tool: Tool;
   reduced: ToolDescriptorReduction[];
-  /** Of the descriptor as listed, before sanitising: what a space approves. */
+  /** Of the descriptor as listed, before sanitising: what the organization approves. */
   fingerprint: string;
 }
 
@@ -534,8 +534,7 @@ export async function listRemoteTools(
       }
     }
   }
-  const policy =
-    input.policy ?? (await loadToolSpacePolicy(input.scope, input.integrationId, manifest));
+  const policy = input.policy ?? (await loadToolPolicy(input.scope, input.integrationId, manifest));
   const offered = offeredRemoteToolNames(
     manifest,
     described?.tools.map(({ tool, fingerprint }) => ({ ...tool, fingerprint })),
@@ -616,7 +615,7 @@ export async function callRemoteTool(
   },
 ): Promise<CallToolResult> {
   const manifest = await loadStreamableRemote(input.scope, input.integrationId);
-  const policy = await loadToolSpacePolicy(input.scope, input.integrationId, manifest);
+  const policy = await loadToolPolicy(input.scope, input.integrationId, manifest);
   if (policy.blocks.includes(input.name)) {
     throw toolBlockedInSpace(input.integrationId, input.name);
   }
@@ -634,7 +633,7 @@ export async function callRemoteTool(
   const resolved = await resolveRemoteConnection(input, manifest, input.name);
   const { connectionId, url, access } = resolved;
   if (pinned) {
-    // The listing offers it only at a definition the space approved.
+    // The listing offers it only at a definition the organization approved.
     const catalog = await listRemoteTools({ ...input, manifest, policy, resolved });
     if (!catalog.listed) {
       throw catalogUnavailable(input.integrationId, input.name, catalog.listingFailure);
@@ -642,7 +641,7 @@ export async function callRemoteTool(
     if (!catalog.tools.some((tool) => tool.name === input.name)) {
       throw conflict(
         "tool_definition_not_approved",
-        `The definition of tool '${input.name}' on integration '${input.integrationId}' is not one this space approved; review it in the integration's settings.`,
+        `The definition of tool '${input.name}' on integration '${input.integrationId}' is not one the organization approved; review it in the integration's settings.`,
       );
     }
   }

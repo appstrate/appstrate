@@ -64,6 +64,29 @@ describe("notificationRow, connection_requested", () => {
   });
 });
 
+describe("notificationRow, integration_tools_review", () => {
+  const REVIEW = {
+    ...REQUESTED,
+    type: "integration_tools_review",
+    payload: { packageId: "@acme/notes", integration_name: "Notes" },
+  } as NotificationItem;
+  const review = (canReach: (target: string) => boolean) =>
+    notificationRow(REVIEW, () => undefined, canReach, i18n.t.bind(i18n), {
+      org: "acme",
+      space: "spc_1",
+    });
+
+  it("leads to the « Outils » tab of the integration's sheet, where the organization decides", () => {
+    const view = review(() => true);
+    expect(view.title).toBe(i18n.t("notifications.integrationToolsReview", { name: "Notes" }));
+    expect(view.target).toBe("/o/acme/packages/@acme/notes#tools");
+  });
+
+  it("leads nowhere when the sheet is closed to the reader", () => {
+    expect(review(() => false).target).toBeNull();
+  });
+});
+
 describe("notificationHref", () => {
   const failed = { ...REQUESTED, type: "run_failed", spaceId: "spc_2" } as NotificationItem;
 

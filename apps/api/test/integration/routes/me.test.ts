@@ -1445,7 +1445,6 @@ describe("Me API (/api/me)", () => {
         const search = snapshot!.tools.find((tool) => tool.name === "search")!;
         await db.insert(integrationToolApprovals).values({
           orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
           packageId: id,
           toolName: "search",
           fingerprint: search.fingerprint,

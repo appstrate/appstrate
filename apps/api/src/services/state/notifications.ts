@@ -129,7 +129,7 @@ export async function createAgentMessageNotifications(
 
 /**
  * Writes one notice of `type` per recipient in `spaceId`; the partial unique index (one unread
- * notice per space, recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
+ * notice per recipient and subject) absorbs a repeat. Who to ask, and whether to, is the
  * caller's judgement (`services/integration-tool-review.ts`, `services/connection-requests.ts`).
  * `executor` lets the caller write them in the transaction that holds the subject.
  */
