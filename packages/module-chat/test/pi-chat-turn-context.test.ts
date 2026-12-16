@@ -119,6 +119,8 @@ interface TurnOptions {
   readAttachment?: ReadAttachment;
   /** Receives the reconstructed session handed to Pi. */
   onSession?: (sessionManager: ReturnType<SessionManagerOf["inMemory"]>) => void;
+  /** The persisted conversation; default: an unpersisted turn. */
+  chatSessionId?: string;
 }
 
 function turn(
@@ -126,7 +128,7 @@ function turn(
   contextWindow: number | null,
   replay: Replay = {},
   history: UIMessage[] = [],
-  { prompt, readAttachment, onSession }: TurnOptions = {},
+  { prompt, readAttachment, onSession, chatSessionId = null }: TurnOptions = {},
 ) {
   const binding = createPiOAuthModelBinding(
     {
@@ -150,7 +152,7 @@ function turn(
     modelLabel: "Context preset",
     orgId: "org_context",
     userId: "user_context",
-    chatSessionId: null,
+    chatSessionId,
     messages: [
       ...history,
       prompt ?? { id: "u1", role: "user", parts: [{ type: "text", text: "bonjour" }] },
@@ -176,6 +178,23 @@ function turn(
 }
 
 describe("chat turn context", () => {
+  it("gives every turn of a persisted conversation the same Pi session id", async () => {
+    const ids: string[] = [];
+    const record = (chatSessionId?: string) =>
+      closingTurn(
+        turn([{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }], 200_000, {}, [], {
+          ...(chatSessionId ? { chatSessionId } : {}),
+          onSession: (manager) => ids.push(manager.getSessionId()),
+        }),
+      );
+    await record("chs_a");
+    await record("chs_a");
+    await record("chs_b");
+    await record();
+    expect(ids[0]).toBe(ids[1]!);
+    expect(new Set(ids).size).toBe(3);
+  });
+
   it("closes with the last call's context over the model's window", async () => {
     const meta = await closingTurn(
       turn(

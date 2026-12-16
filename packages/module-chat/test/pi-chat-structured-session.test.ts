@@ -5,6 +5,7 @@ import type { UIMessage } from "ai";
 import { loadPiCodingAgentSdk, type Api } from "@appstrate/runner-pi";
 import {
   buildStructuredPiTurn,
+  piChatSessionId,
   reconstructPiSession,
   type BuildStructuredPiTurnOptions,
   type PiHistoryModel,
@@ -113,6 +114,10 @@ describe("structured Pi session reconstruction", () => {
     expect(afterRestart.buildSessionContext().messages).toEqual(
       beforeRestart.buildSessionContext().messages,
     );
+  });
+
+  it("scopes the Pi session id by organization", () => {
+    expect(piChatSessionId("org_1", "chs_a")).not.toBe(piChatSessionId("org_2", "chs_a"));
   });
 
   it("rebuilds only the selected sibling branch", () => {
