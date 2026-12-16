@@ -1949,17 +1949,32 @@ describe("handleChatStream", () => {
     });
   });
 
-  it("hands the engine a byte-identical system prompt across turns", async () => {
+  it("hands the engine a byte-identical system prompt across the turns of a conversation", async () => {
+    const sessionId = mintSessionId();
     const first = scriptedEngine();
-    await postChat(mintSessionId(), undefined, first.engine);
+    await collectUiChunks(await postChat(sessionId, undefined, first.engine));
+    await waitForAssistantPersist(sessionId);
     const second = scriptedEngine();
-    await postChat(mintSessionId(), undefined, second.engine);
+    await collectUiChunks(await postChat(sessionId, undefined, second.engine, { messageId: "u2" }));
+    await waitForAssistantPersist(sessionId);
 
     expect(first.calls).toHaveLength(1);
     expect(second.calls).toHaveLength(1);
     expect(second.calls[0]!.system).toBe(first.calls[0]!.system);
     expect(first.calls[0]!.system).toContain(CONTEXT_ORG_MARKER);
+    // The conversation's own address, on the public origin, is part of that stable block.
+    expect(first.calls[0]!.system).toMatch(
+      new RegExp(
+        `This conversation is \`${sessionId}\`; its page is https?://[^ ]+/o/[^/]+/s/[^/]+/chat/${sessionId},`,
+      ),
+    );
   }, 20_000);
+
+  it("names no conversation on a turn that persists none", async () => {
+    const { engine, calls } = scriptedEngine();
+    await collectUiChunks(await postChat(mintSessionId(), undefined, engine, { messageId: "" }));
+    expect(calls[0]!.system).not.toContain("This conversation is");
+  });
 
   describe("package authoring follows the caller's grants", () => {
     /** The one argument a model needs to compose an inline agent, whatever the prose. */

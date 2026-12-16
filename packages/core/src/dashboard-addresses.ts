@@ -66,3 +66,16 @@ export function runPath(
 ): string {
   return `${spacePrefix(scope.org, scope.space)}/${runRest(packageId, runId)}`;
 }
+
+/** What follows `/o/<org>/s/<space>/` on a conversation's page in the chat. */
+export function chatConversationRest(conversationId: string): `chat/${string}` {
+  return `chat/${encodeURIComponent(conversationId)}`;
+}
+
+/** A conversation's page in the chat: `/o/<org>/s/<space>/chat/<conversation>`. */
+export function chatConversationPath(
+  scope: { org: string; space: string },
+  conversationId: string,
+): string {
+  return `${spacePrefix(scope.org, scope.space)}/${chatConversationRest(conversationId)}`;
+}
