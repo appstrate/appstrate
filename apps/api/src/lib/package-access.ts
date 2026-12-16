@@ -287,11 +287,8 @@ export async function agentExecutionBlock(
   return null;
 }
 
-/**
- * Where the caller reaches a package: the spaces of their reach where it is placed and they
- * hold its sight (`sightSpaceIds`) or its `<type>:read` (`readSpaceIds`), with its row.
- */
-export type PackageReach = PackageAccessRow & { sightSpaceIds: string[]; readSpaceIds: string[] };
+/** The package's row, with the spaces of the caller's reach where it is placed and they hold its `<type>:read`. */
+export type PackageReach = PackageAccessRow & { readSpaceIds: string[] };
 
 type ReachOptions = { source?: ForeignOrgStanding; teamSpacesOnly?: boolean; enters?: string };
 
@@ -333,9 +330,9 @@ export async function assertListedPackageContentRead(
   const accessible = await packageAccessSpaces(c, undefined, enters);
   const readable = spaceIdsWithReach(listed.type, accessible, "read");
   if (readable.length === 0) throw notFound(`Package '${listed.id}' not found`);
-  const grants = isSystemPackageRow(listed)
-    ? readable.length > 0
-    : placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));
+  const grants =
+    isSystemPackageRow(listed) ||
+    placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));
   if (!grants) await assertPackageContentRead(c, listed.id, { enters });
 }
 
@@ -387,16 +384,16 @@ function assertPackageIsReachable(
   placedIn: readonly string[],
   accessible: readonly PackageAccessSpace[],
   level: PackageReachLevel,
-): Pick<PackageReach, "sightSpaceIds" | "readSpaceIds"> {
+): Pick<PackageReach, "readSpaceIds"> {
   const placedAt = (at: PackageReachLevel) =>
     spaceIdsWithReach(pkg.type, accessible, at).filter(
       (id) => isSystemPackageRow(pkg) || placementGrantsRead(pkg, placedIn, new Set([id])),
     );
-  const reached = { sightSpaceIds: placedAt("sight"), readSpaceIds: placedAt("read") };
-  if (!(level === "read" ? reached.readSpaceIds : reached.sightSpaceIds).length) {
+  const readSpaceIds = placedAt("read");
+  if (!(level === "read" ? readSpaceIds : placedAt("sight")).length) {
     throw notFound(`Package '${packageId}' not found`);
   }
-  return reached;
+  return { readSpaceIds };
 }
 
 type PackageAccessRow = Awaited<ReturnType<typeof loadPackageRow>>;

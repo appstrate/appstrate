@@ -618,7 +618,7 @@ describe("an agent this space holds no placement for", () => {
       const got = await codeOf(await call());
       // The package routes answer through their own gates — the space-package
       // door via `assertCatalogPackageAccess`, the detail via
-      // `getPackageForRead` — with the vocabulary of a package rather than of
+      // its content read (`requirePackageContentRead`) — with the vocabulary of a package rather than of
       // an agent. Same status, same opacity.
       const expected =
         name === "putSpacePackage" || name === "getDetail" ? "not_found" : "agent_not_found";

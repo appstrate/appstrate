@@ -2,7 +2,7 @@
 
 import type { Context, Next } from "hono";
 import type { AppEnv } from "../types/index.ts";
-import { getPackage, getPackageForRead } from "../services/package-catalog.ts";
+import { getPackage, getPlacedPackage } from "../services/package-catalog.ts";
 import { isInlineShadowPackageId } from "../services/inline-run.ts";
 import {
   agentExecutionBlock,
@@ -87,7 +87,7 @@ export function requireForkSourceRead() {
  * Middleware: load an agent by route param and set it on context, or 404.
  *
  * The rule is PLACEMENT — the agent is homed in this space, placed in it, or
- * shipped with the deployment ({@link getPackageForRead}) — and nothing
+ * shipped with the deployment ({@link getPlacedPackage}) — and nothing
  * else. An agent placed here and switched OFF is loaded like any other: reading
  * an agent, listing its runs, choosing its model and asking what is blocking it
  * are the acts of somebody about to switch it back on, and a guard that hid the
@@ -103,7 +103,7 @@ export function requireForkSourceRead() {
 export function requireAgent() {
   return markHandler(async (c: Context<AppEnv>, next: Next) => {
     const packageId = `${c.req.param("scope")}/${c.req.param("name")}`;
-    const agent = await getPackageForRead(packageId, c.get("orgId"), c.get("spaceId"));
+    const agent = await getPlacedPackage(packageId, c.get("orgId"), c.get("spaceId"));
     if (!agent) throw agentNotFound(packageId);
     c.set("package", agent);
     return next();
@@ -140,7 +140,7 @@ export function requireAgentOrInlineRun() {
     // there is no placed `@inline/` agent to fall back to.
     const agent = isInlineShadowPackageId(packageId)
       ? await loadReadableShadow(c, packageId)
-      : await getPackageForRead(packageId, orgId, spaceId);
+      : await getPlacedPackage(packageId, orgId, spaceId);
     if (!agent) throw agentNotFound(packageId);
     c.set("package", agent);
     return next();

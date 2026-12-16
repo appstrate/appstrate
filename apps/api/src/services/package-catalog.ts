@@ -197,7 +197,7 @@ export async function getPackage(
  * reached, or a row of the space), or `null`: the loader of the placement doors
  * (`requireAgent()`). A content door reads through `assertPackageContentRead` instead.
  */
-export async function getPackageForRead(
+export async function getPlacedPackage(
   id: string,
   orgId: string,
   spaceId: string,
