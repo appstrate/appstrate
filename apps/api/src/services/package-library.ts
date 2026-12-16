@@ -448,15 +448,17 @@ export async function packageAvailabilityIn(
 /**
  * A package detail's `availability` in the request's space: `null` where the package is not placed
  * there, absent where the caller lacks `<type>:read` there (the grant the library lists to), else
- * {@link packageAvailabilityIn}.
+ * {@link packageAvailabilityIn}. `placedHere`: the placement verdict when the caller already read it.
  */
 export async function detailAvailability(
   c: Context<AppEnv>,
   packageId: string,
   type: PackageType,
+  placedHere?: boolean,
 ): Promise<{ availability?: Awaited<ReturnType<typeof packageAvailabilityIn>> | null }> {
   const spaceId = c.get("spaceId");
-  if (!(await isPackageReadableInSpace(spaceId, packageId))) return { availability: null };
+  const placed = placedHere ?? (await isPackageReadableInSpace(spaceId, packageId));
+  if (!placed) return { availability: null };
   const grant = packagePermission(type, "read");
   if (!callerPermissions(c).has(grant)) return {};
   return { availability: await packageAvailabilityIn(c, packageId, spaceId, grant) };

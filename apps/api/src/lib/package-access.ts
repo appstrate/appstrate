@@ -52,7 +52,7 @@ import {
   unnameableSpace,
   type ReachableSpace,
 } from "./reachable-spaces.ts";
-import { placedSpaceIds } from "../services/package-placement.ts";
+import { placedSpaceIds, placedSpaceIdsByPackage } from "../services/package-placement.ts";
 
 /**
  * The read guard of the agent routes `agents:run` also opens in the request's space: the list
@@ -316,24 +316,45 @@ export async function assertPackageContentRead(
   return assertPackageReachable(c, packageId, packageAccessSpaces, "read", options);
 }
 
+/** A package of a listing, with the placements the listing already read (`spaceIds`). */
+type ListedPackage = { id: string; type: PackageType; source: string; spaceIds: readonly string[] };
+
 /**
- * {@link assertPackageContentRead} for a listing that already holds the package's type and some
- * of its placements (`spaceIds`): answered in memory when one of them grants the read, or when
- * no space grants the type's read at all, so a list costs no query per entry; by the full read
- * otherwise.
+ * {@link assertPackageContentRead} over a listing, as data: the ids of `listed` the caller reads.
+ * The listed placements answer in memory; the placements in the spaces where the caller reads
+ * that the listing did not hold are read in ONE query for the whole list.
  */
-export async function assertListedPackageContentRead(
+export async function listedPackageContentReads(
   c: Context<AppEnv>,
-  listed: { id: string; type: PackageType; source: string; spaceIds: readonly string[] },
+  listed: readonly ListedPackage[],
   enters?: string,
-): Promise<void> {
+): Promise<Set<string>> {
   const accessible = await packageAccessSpaces(c, undefined, enters);
-  const readable = spaceIdsWithReach(listed.type, accessible, "read");
-  if (readable.length === 0) throw notFound(`Package '${listed.id}' not found`);
-  const grants =
-    isSystemPackageRow(listed) ||
-    placementGrantsRead({ homeSpaceId: null }, listed.spaceIds, new Set(readable));
-  if (!grants) await assertPackageContentRead(c, listed.id, { enters });
+  const readableByType = new Map<PackageType, ReadonlySet<string>>();
+  const readableOf = (type: PackageType) => {
+    if (!readableByType.has(type))
+      readableByType.set(type, new Set(spaceIdsWithReach(type, accessible, "read")));
+    return readableByType.get(type)!;
+  };
+  const grants = (pkg: ListedPackage, placedIn: readonly string[]) =>
+    isSystemPackageRow(pkg) ||
+    placementGrantsRead({ homeSpaceId: null }, placedIn, readableOf(pkg.type));
+  const read = new Set<string>();
+  const undecided: ListedPackage[] = [];
+  for (const pkg of listed) {
+    if (!readableOf(pkg.type).size) continue;
+    if (grants(pkg, pkg.spaceIds)) read.add(pkg.id);
+    else undecided.push(pkg);
+  }
+  if (!undecided.length) return read;
+  const within = new Set(undecided.flatMap((pkg) => [...readableOf(pkg.type)]));
+  const placed = await placedSpaceIdsByPackage(
+    c.get("orgId"),
+    undecided.map((pkg) => pkg.id),
+    [...within],
+  );
+  for (const pkg of undecided) if (grants(pkg, placed.get(pkg.id) ?? [])) read.add(pkg.id);
+  return read;
 }
 
 /** {@link assertCatalogPackageAccess} over {@link placementAccessSpaces}: the activation door, which may place. */
@@ -500,14 +521,19 @@ export async function assertPackageMutationAccess(
  * The home rule as a boolean: may the caller write (and so run the draft of)
  * this package? Behind {@link assertDraftSelectorAllowed},
  * {@link assertDependencyDraftOverridesAllowed}, {@link defaultDefinitionSelector} and
- * {@link mayDecideTools}. `false`, never a throw.
+ * {@link mayDecideTools}. `false`, never a throw. `enters`: the space the read addresses, as
+ * {@link packageAccessSpaces} takes it, so a read judges authority from the reach it read with.
  */
-async function holdsPackageWriteAuthority(c: Context<AppEnv>, packageId: string): Promise<boolean> {
+async function holdsPackageWriteAuthority(
+  c: Context<AppEnv>,
+  packageId: string,
+  enters?: string,
+): Promise<boolean> {
   const orgId = c.get("orgId");
   const pkg = await findPackageRow(packageId, orgId);
   if (!pkg) return false;
   if (isSystemPackageRow(pkg) || pkg.orgId !== orgId) return false;
-  const accessible = await packageAccessSpaces(c);
+  const accessible = await packageAccessSpaces(c, undefined, enters);
   return holdsHomeAuthority(pkg, accessible, packagePermission(pkg.type, "write"));
 }
 
@@ -562,9 +588,11 @@ export async function assertDraftSelectorAllowed(
   c: Context<AppEnv>,
   packageId: string,
   selector: string | undefined | null,
+  /** {@link holdsPackageWriteAuthority}'s. */
+  enters?: string,
 ): Promise<void> {
   if (selector?.trim() !== VERSION_SELECTOR_DRAFT) return;
-  if (await holdsPackageWriteAuthority(c, packageId)) return;
+  if (await holdsPackageWriteAuthority(c, packageId, enters)) return;
   throw draftNotWritable(packageId);
 }
 
@@ -591,12 +619,14 @@ export async function assertDraftSelectorAllowed(
 export async function defaultDefinitionSelector(
   c: Context<AppEnv>,
   agent: { id: string; source: string },
+  /** {@link holdsPackageWriteAuthority}'s. */
+  enters?: string,
 ): Promise<{
   selector: typeof VERSION_SELECTOR_DRAFT | typeof VERSION_SELECTOR_PUBLISHED;
   writable: boolean;
 }> {
   if (agent.source === "system") return { selector: VERSION_SELECTOR_PUBLISHED, writable: false };
-  const writable = await holdsPackageWriteAuthority(c, agent.id);
+  const writable = await holdsPackageWriteAuthority(c, agent.id, enters);
   if (writable) return { selector: VERSION_SELECTOR_DRAFT, writable };
   const published = await getLatestVersionId(agent.id);
   return { selector: published ? VERSION_SELECTOR_PUBLISHED : VERSION_SELECTOR_DRAFT, writable };

@@ -27,14 +27,13 @@ import {
   type PackageFileSnapshot,
 } from "./package-files.ts";
 import { withPackageDraftLock } from "./package-locks.ts";
-import {
-  assertListedPackageContentRead,
-  assertPackageContentRead,
-  isPackageReadableInSpace,
-} from "../lib/package-access.ts";
+import { assertPackageContentRead, isPackageReadableInSpace } from "../lib/package-access.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 
 import type { ServedSkillPlacement } from "./space-packages.ts";
+
+/** A skill of a listing, with the caller's content read of it (`listedPackageContentReads`). */
+export type ListedSkill = ServedSkillPlacement & { contentRead: boolean };
 
 const CHAT_TURN = "chat:write";
 
@@ -93,19 +92,21 @@ interface SkillReadAccess {
 async function resolveSkillReadAccess(
   c: Context<AppEnv>,
   space: SkillReadSpace,
-  target: string | ServedSkillPlacement,
+  target: string | ListedSkill,
   definition: SkillDefinitionSelector | undefined,
 ): Promise<SkillReadAccess | null> {
   const packageId = typeof target === "string" ? target : target.id;
   const served = claimedHere(c, space, packageId);
+  if (!served && typeof target !== "string" && !target.contentRead) {
+    throw notFound(`Package '${packageId}' not found`);
+  }
   // The URI's space serves the skill only where it is placed (a listed target was listed there).
   const [placed] = await Promise.all([
     typeof target !== "string" || isPackageReadableInSpace(space.spaceId, target),
     // Then the content read, entering that space (`enterableSpaces`), unless the turn served it.
     served ||
-      (typeof target === "string"
-        ? assertPackageContentRead(c, target, { enters: space.spaceId })
-        : assertListedPackageContentRead(c, target, space.spaceId)),
+      typeof target !== "string" ||
+      assertPackageContentRead(c, target, { enters: space.spaceId }),
   ]);
   if (!placed) return null;
   const pkg =
@@ -125,7 +126,8 @@ async function resolveSkillReadAccess(
       : definition === "draft"
         ? VERSION_SELECTOR_DRAFT
         : "latest";
-  return { pkg, spec: await resolveFileExplorerVersion(c, pkg, explicit) };
+  // The draft's authority is judged from the reach the content read entered.
+  return { pkg, spec: await resolveFileExplorerVersion(c, pkg, explicit, space.spaceId) };
 }
 
 /**
@@ -186,7 +188,7 @@ export type SkillDefinitionSelector = "published" | "draft";
 export async function resolveSkillRead(
   c: Context<AppEnv>,
   space: SkillReadSpace,
-  target: string | ServedSkillPlacement,
+  target: string | ListedSkill,
   definition?: SkillDefinitionSelector,
 ): Promise<SkillRead | null> {
   const access = await resolveSkillReadAccess(c, space, target, definition);

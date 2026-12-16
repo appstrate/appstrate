@@ -15,8 +15,9 @@
  */
 
 import { beforeEach, describe, expect, it } from "bun:test";
+import { orgPackageSettings } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import {
   authHeaders,
@@ -386,5 +387,28 @@ describe("a caller whose roles differ between the spaces placing the agent", () 
     );
     const personal = (await detail(mixed, await personalOf(mixed))).body;
     expect(personal).toMatchObject({ active: false, availability: null });
+  });
+
+  it("serves no input values from a space where the agent is not placed", async () => {
+    const ORG_SECRET = "ORG-LOCKED-SECRET-2689";
+    await db.insert(orgPackageSettings).values({
+      orgId: owner.orgId,
+      packageId: AGENT,
+      inputValues: { api_key: ORG_SECRET, topic: "org" },
+    });
+    const empty = {
+      values: {},
+      locked_fields: [],
+      organization: { values: {} },
+      in_force: { values: {}, sources: {} },
+    };
+    // The runner launches only in the team, which locks `api_key`: the organization's value of it
+    // must not surface through a space that places nothing.
+    for (const member of [runner, viewer]) {
+      const { text, body } = await detail(member, await personalOf(member));
+      expect(body.availability).toBeNull();
+      expect(body.input).toMatchObject(empty);
+      expect(text).not.toContain(ORG_SECRET);
+    }
   });
 });

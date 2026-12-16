@@ -17,7 +17,7 @@ import {
 } from "../services/package-versions.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
 import { isPackageActiveHere } from "../services/space-packages.ts";
-import { inputInForce, readSettingLevels } from "../services/package-settings.ts";
+import { emptyOrgSettings, inputInForce, readSettingLevels } from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
@@ -32,6 +32,7 @@ import {
   defaultDefinitionSelector,
   homeWireForCaller,
   homeWritableForPackages,
+  isPackageReadableInSpace,
   packageAccessSpaces,
   packageDetailSpaces,
   type PackageReach,
@@ -128,12 +129,16 @@ async function buildDependencyGroups(
  * `reach`: the GET's content read (`requirePackageContentRead`, sight level). A mutation echo
  * passes none: its caller just wrote the agent, so it reads the full content.
  *
+ * `placedHere: false`: the agent is not placed in the request's space, which then has no input
+ * projection to serve (RBAC spec §6.8); the organization's level is read through its own door.
+ * A mutation echo passes none and reads the space's levels.
+ *
  * Returns `null` when the agent is not found, so the GET wrapper can map it to a 404 and
  * mutation callers to a 500 (a just-written agent must be re-readable).
  */
 export async function buildAgentDetailDto(
   c: Context<AppEnv>,
-  opts: { itemId?: string; reach?: PackageReach; version?: string } = {},
+  opts: { itemId?: string; reach?: PackageReach; version?: string; placedHere?: boolean } = {},
 ): Promise<PackageDetail | null> {
   const scope = getSpaceScope(c);
   const { orgId, spaceId } = scope;
@@ -199,10 +204,10 @@ export async function buildAgentDetailDto(
     declaredBy: { packageId: agent.id, spaceId },
   });
 
-  const { space: ownSettings, organization: orgSettings } = await readSettingLevels(
-    { orgId, spaceId },
-    agent.id,
-  );
+  const { space: ownSettings, organization: orgSettings } =
+    opts.placedHere === false
+      ? { space: { ...emptyOrgSettings(), locked: [] }, organization: emptyOrgSettings() }
+      : await readSettingLevels({ orgId, spaceId }, agent.id);
   const { values: storedValues, locked: lockedFields } = ownSettings;
   const inForce = inputInForce(ownSettings, orgSettings);
 
@@ -343,13 +348,15 @@ export async function buildAgentDetailDto(
  */
 export async function agentDetailHandler(c: Context<AppEnv>) {
   const itemId = getItemId(c);
+  const placedHere = await isPackageReadableInSpace(c.get("spaceId"), itemId);
   const detail = await buildAgentDetailDto(c, {
     reach: c.get("contentRead"),
     version: c.req.query("version"),
+    placedHere,
   });
   if (!detail) {
     throw notFound(`Agent '${itemId}' not found`);
   }
-  const availability = await detailAvailability(c, itemId, "agent");
+  const availability = await detailAvailability(c, itemId, "agent", placedHere);
   return sendPackageDetail(c, { ...detail, body: { ...detail.body, ...availability } });
 }

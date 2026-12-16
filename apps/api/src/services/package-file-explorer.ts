@@ -70,16 +70,19 @@ export async function findFileExplorerPackage(
  * projection asks the same question from a different query
  * (`buildPackageDetailDto`) and must get it from this function rather than
  * from a second spelling of it.
+ *
+ * `enters`: the space a read addresses (a `skill://` URI's), the reach its content read used.
  */
 export async function resolveFileExplorerVersion(
   c: Context<AppEnv>,
   pkg: Pick<FileExplorerPackage, "id" | "source">,
   explicit: string | undefined,
+  enters?: string,
 ): Promise<string | undefined> {
-  await assertDraftSelectorAllowed(c, pkg.id, explicit);
+  await assertDraftSelectorAllowed(c, pkg.id, explicit, enters);
   if (pkg.source === "system") return undefined;
   if (explicit) return explicit;
-  const { selector } = await defaultDefinitionSelector(c, pkg);
+  const { selector } = await defaultDefinitionSelector(c, pkg, enters);
   return selector === VERSION_SELECTOR_DRAFT ? undefined : "latest";
 }
 

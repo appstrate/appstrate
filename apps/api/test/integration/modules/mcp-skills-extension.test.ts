@@ -235,18 +235,28 @@ describe("skills/list and resources/read", () => {
   });
 
   it.skipIf(process.env.TEST_TIER !== "0")(
-    "keeps the skills/list query count constant for a caller without skills:read",
+    "keeps the skills/list query count constant, whether a listed space grants the read or not",
     async () => {
-      const headers = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
-      const measure = async () => {
-        const list = async () => expect(await listUris(headers)).toEqual([]);
+      const none = await guest({ [owner.defaultSpaceId]: ["mcp:read"] });
+      // Reads the skills active in the default space through B, where they are placed switched off.
+      const viaB = await guest({
+        [owner.defaultSpaceId]: ["mcp:read"],
+        [teamB.id]: ["mcp:read", "skills:read"],
+      });
+      const seed = async (i: number) => {
+        await seedPublishedSkill(`@skillsext/test-${i}`, `test-${i}`, owner.defaultSpaceId);
+        await seedSpacePackage(teamB.id, `@skillsext/test-${i}`, { enabled: false });
+      };
+      const measure = async (headers: Record<string, string>, size: number) => {
+        const list = async () => expect(await listUris(headers)).toHaveLength(size);
         await list();
         return countTestSelects(list);
       };
-      const one = await measure();
-      for (let i = 1; i < 10; i++)
-        await seedPublishedSkill(`@skillsext/test-${i}`, `test-${i}`, owner.defaultSpaceId);
-      expect(await measure()).toBe(one);
+      await seed(0);
+      // TEAM, active in B, and the skill read through its placement in B.
+      const one = [await measure(none, 0), await measure(viaB, 2)];
+      for (let i = 1; i < 10; i++) await seed(i);
+      expect([await measure(none, 0), await measure(viaB, 11)]).toEqual(one);
     },
   );
 
@@ -412,6 +422,25 @@ describe("skills/get on a draft", () => {
     const reader = await guest({ [owner.defaultSpaceId]: ["mcp:read", "skills:read"] });
     const readerList = (await call(reader, "skills/list", meta)).result?.skills as Entry[];
     expect(readerList.filter((e) => e.uri.includes("/skillsext/"))).toEqual([]);
+  });
+
+  it("serves an author the drafts of each space a credential bound to a set reaches", async () => {
+    const token = mintMcpLoopbackToken({
+      userId: owner.user.id,
+      email: owner.user.email,
+      name: owner.user.name,
+      orgId: owner.orgId,
+      orgRole: "owner",
+      permissions: [...new Set([...orgPermissions("owner"), ...presetPermissions("admin")])],
+      spaceIds: [owner.defaultSpaceId, teamB.id],
+    });
+    const bound = { Authorization: `Bearer ${token}`, "X-Org-Id": owner.orgId };
+    // The write authority deciding the draft is judged in the space the URI names, as the read.
+    for (const uri of [draftUri(), `skill://${teamB.id}/skillsext/team@draft/team/SKILL.md`]) {
+      const read = await call(bound, "resources/read", { uri });
+      expect([uri, read.error]).toEqual([uri, undefined]);
+      expect((read.result?.contents as Array<{ text: string }>)[0]!.text).toContain("Draft body");
+    }
   });
 
   it("refuses the draft to a reader who cannot write the package", async () => {
