@@ -6,6 +6,7 @@
  */
 
 import {
+  chatConversationRest,
   orgPrefix,
   parseStudioSpace,
   runRest as runRestOf,
@@ -146,7 +147,7 @@ export const notificationRest = (notificationId: string): StudioRest =>
   `notifications/${encodeURIComponent(notificationId)}`;
 
 export const chatRest = (conversationId?: string): StudioRest =>
-  conversationId ? `chat/${encodeURIComponent(conversationId)}` : "chat";
+  conversationId ? chatConversationRest(conversationId) : "chat";
 
 export type Address =
   | { level: "work"; org: string; space: StudioSpace; rest: string }

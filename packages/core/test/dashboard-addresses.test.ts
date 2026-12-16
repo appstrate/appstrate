@@ -2,6 +2,8 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  chatConversationPath,
+  chatConversationRest,
   ORG_SETTINGS_SECTIONS,
   orgSettingsPath,
   runPath,
@@ -33,6 +35,16 @@ describe("dashboard addresses", () => {
     );
     expect(runPath({ org: "acme", space: "spc_1" }, "@a/b", "run/1")).toBe(
       "/o/acme/s/spc_1/agents/@a/b/runs/run%2F1",
+    );
+  });
+
+  it("names a conversation's page in its origin space or under every space", () => {
+    expect(chatConversationRest("chs/1")).toBe("chat/chs%2F1");
+    expect(chatConversationPath({ org: "org_1", space: "spc_1" }, "chs_1")).toBe(
+      "/o/org_1/s/spc_1/chat/chs_1",
+    );
+    expect(chatConversationPath({ org: "org_1", space: "all" }, "chs/1")).toBe(
+      "/o/org_1/s/all/chat/chs%2F1",
     );
   });
 });

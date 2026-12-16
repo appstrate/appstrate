@@ -24,6 +24,7 @@ import { z } from "zod";
 import { invalidRequest, conflict, forbidden } from "@appstrate/core/api-errors";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { parseFileUri } from "@appstrate/core/file-uri";
+import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { logger } from "./logger.ts";
 import { orderDetailSpaces } from "./space-details.ts";
 import { chatThreadMessagesSchema } from "@appstrate/core/chat-message";
@@ -487,6 +488,20 @@ export async function handleChatStream(
       scope: { spaceId: conv.spaceId, restricted: conv.restricted },
       originSpace,
       restricted: conv.restricted,
+      // The page the dashboard opens it on: in its origin space while the caller acts there,
+      // else under every space. The org id, not the slug: a rename keeps the address working.
+      conversation: chatSessionId
+        ? {
+            id: chatSessionId,
+            url: new URL(
+              chatConversationPath(
+                { org: orgId, space: originSpace?.id ?? ALL_SPACES },
+                chatSessionId,
+              ),
+              deps.publicOrigin,
+            ).href,
+          }
+        : undefined,
       spaces,
       organization,
       permissions,
@@ -534,6 +549,7 @@ export async function handleChatStream(
         detailSpaces,
         originSpace,
         restricted,
+        conversation,
         openCaller,
       }) =>
         buildCallerContextBlock(c, {
@@ -541,6 +557,7 @@ export async function handleChatStream(
           detailSpaces,
           origin: originSpace,
           restricted,
+          conversation,
           user,
           // UI language forwarded by the client; validated/defaulted in the builder.
           locale: c.req.header("X-Chat-Locale"),

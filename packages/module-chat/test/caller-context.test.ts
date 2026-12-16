@@ -549,6 +549,33 @@ describe("formatCallerContext", () => {
       /Current date and time: \d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z \(UTC, rounded to the hour\)/,
     );
   });
+
+  describe("the conversation's address", () => {
+    const ctx = { user: { name: "Ada", email: "ada@acme.com" }, org: { role: "member" } };
+    const conversation = {
+      id: "chs_1",
+      url: "https://app.example.com/o/org_1/s/spc_1/chat/chs_1",
+    };
+
+    it("names the stored conversation, its page and who can open it", () => {
+      const out = contextText(ctx, { ...BASE_OPTS, conversation });
+      expect(out).toContain(
+        "This conversation is `chs_1`; its page is https://app.example.com/o/org_1/s/spc_1/chat/chs_1, which only Ada (ada@acme.com) can open.",
+      );
+    });
+
+    it("says nothing on a turn that persists no conversation", () => {
+      expect(contextText(ctx, BASE_OPTS)).not.toContain("This conversation is");
+    });
+
+    it("keeps the block byte-identical from one turn of the conversation to the next", () => {
+      const at = new Date("2026-06-25T09:05:00.000Z");
+      const later = new Date("2026-06-25T09:50:00.000Z");
+      expect(contextText(ctx, { ...BASE_OPTS, conversation, now: later })).toBe(
+        contextText(ctx, { ...BASE_OPTS, conversation, now: at }),
+      );
+    });
+  });
 });
 
 /** A skills connection that fails the test if the block opens it. */
