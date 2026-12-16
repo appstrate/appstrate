@@ -74,7 +74,7 @@ import {
 } from "../lib/list-query.ts";
 import { setOffsetLinkHeader } from "../lib/pagination-link.ts";
 import { popupHtmlClose, popupHtmlError } from "../lib/oauth-popup-html.ts";
-import { popupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
+import { negotiatePopupLanguage, popupText, type PopupKey } from "../lib/popup-i18n.ts";
 import { serveSpaceConnectionCalls } from "./connection-calls-handler.ts";
 import { normalizeOAuthErrorCode, oauthDiagnosticSuffix } from "../lib/oauth-error-diagnostic.ts";
 import { assertPermission, requirePermission } from "../middleware/require-permission.ts";
@@ -1213,7 +1213,7 @@ export function createIntegrationsRouter() {
     const code = c.req.query("code");
     const state = c.req.query("state");
     const error = c.req.query("error");
-    const language = popupLanguage(c.req.header("accept-language"));
+    const language = negotiatePopupLanguage(c);
     const say = (key: PopupKey) => popupText(language, key);
     if (error) {
       logger.warn("Integration OAuth callback received error", { error });
@@ -1751,7 +1751,7 @@ export function createIntegrationsRouter() {
     // single-use jti + short TTL (the modern default policy already drops the
     // query cross-origin, but `no-referrer` removes the origin too).
     c.header("Referrer-Policy", "no-referrer");
-    const language = popupLanguage(c.req.header("accept-language"));
+    const language = negotiatePopupLanguage(c);
     const say = (key: PopupKey) => popupText(language, key);
     const token = c.req.query("token");
     if (!token)

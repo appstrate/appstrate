@@ -6,6 +6,7 @@
  * refusal code (`apiError.<code>`) has one copy; the Dockerfile ships those two files for it.
  */
 
+import type { Context } from "hono";
 import en from "../../../web/src/locales/en/common.json";
 import fr from "../../../web/src/locales/fr/common.json";
 import { I18N_FALLBACK_LANGUAGE, I18N_SUPPORTED_LANGUAGES } from "../../../web/src/i18n-config.ts";
@@ -29,6 +30,12 @@ export function popupLanguage(acceptLanguage: string | undefined): PopupLanguage
   const supported: readonly string[] = I18N_SUPPORTED_LANGUAGES;
   const match = ranked.find(({ language }) => supported.includes(language ?? ""));
   return (match?.language as PopupLanguage | undefined) ?? I18N_FALLBACK_LANGUAGE;
+}
+
+/** The reader's language for this response, declared in `Vary` so no cache serves it to another reader. */
+export function negotiatePopupLanguage(c: Context): PopupLanguage {
+  c.header("Vary", "Accept-Language", { append: true });
+  return popupLanguage(c.req.header("accept-language"));
 }
 
 /** `key` in `language`, its `{{name}}` placeholders filled from `vars`. */

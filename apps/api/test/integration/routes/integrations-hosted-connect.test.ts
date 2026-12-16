@@ -617,9 +617,12 @@ describe("hosted connect portal — oauth2 dispatch without a client (issues #12
       expect(french).toContain("Vous pouvez fermer cet onglet");
       expect(french).not.toContain("close this tab");
 
-      const english = await (
-        await startConnect(await mintSession(ctx, "@myorg/gsuite", "google"), "de;q=0.5, en-GB")
-      ).text();
+      const englishRes = await startConnect(
+        await mintSession(ctx, "@myorg/gsuite", "google"),
+        "de;q=0.5, en-GB",
+      );
+      expect(englishRes.headers.get("vary")).toMatch(/accept-language/i);
+      const english = await englishRes.text();
       expect(english).toContain('<html lang="en">');
       expect(english).toContain("does not advertise PKCE");
       expect(english).toContain("You can close this tab");
