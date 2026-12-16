@@ -818,20 +818,21 @@ export function ToolsTabSkeleton() {
         <Skeleton className="h-7 w-48" />
         <Skeleton className="mt-1.5 h-4 w-80 max-w-full" />
       </div>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="flex min-w-0 flex-col gap-6">
-          <Skeleton className="h-20 w-full rounded-lg" />
-          <Skeleton className="h-40 w-full rounded-lg" />
-          <div className="flex flex-col gap-3">
-            <Skeleton className="h-8 w-72 max-w-full" />
-            <SkeletonLine className="w-32 text-sm" />
-            <TableBlocks framed={false} />
+      <div className="@container/tools">
+        <div className="grid gap-6 @5xl/tools:grid-cols-[minmax(0,1fr)_18rem]">
+          <div className="flex min-w-0 flex-col gap-6">
+            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-40 w-full rounded-lg" />
+            <div className="flex flex-col gap-3">
+              <Skeleton className="h-8 w-72 max-w-full" />
+              <SkeletonLine className="w-32 text-sm" />
+              <TableBlocks framed={false} />
+            </div>
           </div>
-        </div>
-        <div className="flex flex-col gap-4">
-          <Skeleton className="h-28 w-full rounded-lg" />
-          <Skeleton className="h-24 w-full rounded-lg" />
-          <Skeleton className="h-20 w-full rounded-lg" />
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-24 w-full rounded-lg" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+          </div>
         </div>
       </div>
     </Waiting>

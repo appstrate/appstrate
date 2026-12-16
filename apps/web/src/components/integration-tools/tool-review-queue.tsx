@@ -199,11 +199,14 @@ function RawDefinition({ item }: { item: ReviewItem }) {
 export function ToolReviewDetail({
   item,
   row,
+  scoped,
   nameOf,
 }: {
   item: ReviewItem;
   /** The tab's row of the tool: its scopes. */
   row: Pick<ToolTableRow, "permissions"> | undefined;
+  /** The integration has an OAuth auth: the tool's scopes are shown. */
+  scoped: boolean;
   nameOf: (userId: string) => string | null;
 }) {
   const { t } = useTranslation("agents");
@@ -264,27 +267,29 @@ export function ToolReviewDetail({
           </section>
         </>
       )}
-      <section className="flex flex-col gap-1.5">
-        <h4 className="text-muted-foreground text-xs font-medium">
-          {t("integrationTools.columns.scopes")}
-        </h4>
-        {scopes.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {scopes.map(({ auth, scope }) => (
-              <Badge
-                key={`${auth}:${scope}`}
-                variant="secondary"
-                className="font-mono font-normal"
-                title={`${auth}: ${scope}`}
-              >
-                {scope}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <p className="text-muted-foreground text-sm">{t("integrationTools.review.noScopes")}</p>
-        )}
-      </section>
+      {scoped && (
+        <section className="flex flex-col gap-1.5">
+          <h4 className="text-muted-foreground text-xs font-medium">
+            {t("integrationTools.columns.scopes")}
+          </h4>
+          {scopes.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {scopes.map(({ auth, scope }) => (
+                <Badge
+                  key={`${auth}:${scope}`}
+                  variant="secondary"
+                  className="font-mono font-normal"
+                  title={`${auth}: ${scope}`}
+                >
+                  {scope}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">{t("integrationTools.review.noScopes")}</p>
+          )}
+        </section>
+      )}
       <RawDefinition item={item} />
     </div>
   );
@@ -361,6 +366,7 @@ export function ToolReviewQueue({
   items,
   start,
   rows,
+  scoped,
   writes,
   nameOf,
   onClose,
@@ -370,6 +376,8 @@ export function ToolReviewQueue({
   /** The key of the tool it opens on. */
   start: string;
   rows: ReadonlyMap<string, ToolTableRow>;
+  /** The integration has an OAuth auth: each tool's scopes are shown. */
+  scoped: boolean;
   writes: OrgToolPolicyWrites;
   nameOf: (userId: string) => string | null;
   onClose: () => void;
@@ -468,7 +476,12 @@ export function ToolReviewQueue({
             tabIndex={-1}
             className="max-h-[60vh] min-w-0 overflow-y-auto outline-none"
           >
-            <ToolReviewDetail item={item} row={rows.get(item.name)} nameOf={nameOf} />
+            <ToolReviewDetail
+              item={item}
+              row={rows.get(item.name)}
+              scoped={scoped}
+              nameOf={nameOf}
+            />
           </div>
         </div>
         <div className="flex flex-col gap-3 border-t pt-3">

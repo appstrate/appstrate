@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_APPROVED_FINGERPRINTS_PER_TOOL } from "@appstrate/core/sidecar-types";
+import { toolDefinitionFingerprint } from "@appstrate/mcp-transport";
 import { db } from "@appstrate/db/client";
 import {
   auditEvents,
@@ -62,6 +63,7 @@ const openManifest = (name: string) =>
 interface Detail {
   tool_catalog: {
     name: string;
+    description?: string;
     status: string;
     organization_status: string;
     origin: string;
@@ -90,6 +92,7 @@ interface View {
   blocks: { tool_name: string; level: string }[];
   tools: {
     name: string;
+    description?: string;
     status: string;
     organization_status: string;
     modified: boolean;
@@ -786,6 +789,8 @@ describe("integration tool policy routes", () => {
         status: "pending",
         organization_status: "pending",
         modified: true,
+        // Declared without a description: the server's, as listed.
+        description: "Reads, and mails",
         // Its first definition, approved on its own.
         approval: { approved_by: null },
         block: null,
@@ -804,6 +809,8 @@ describe("integration tool policy routes", () => {
         block: { blocked_by: ctx.user.id, level: "organization" },
       });
       expect(tools.get("gone")).toMatchObject({ status: "missing", approval: null, block: null });
+      expect(tools.get("gone")?.description).toBeUndefined();
+      expect((await catalogEntry("read_file"))?.description).toBe("Reads, and mails");
 
       // A space reads the organization's verdict beside its own, in its catalog and its view.
       expect(await catalogEntry("write_file")).toMatchObject({
@@ -961,16 +968,52 @@ describe("integration tool policy routes", () => {
       ]);
     });
 
-    it("approves nothing already pending when the rule changes: the next listing does", async () => {
-      await listed(tool("write_file"));
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
-      expect((await sendOrg("PUT", "/admission", { tool_admission: "auto" })).status).toBe(200);
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
-      await listed(tool("write_file"));
-      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({
+    it("applies a changed rule to the tools waiting now, as a listing would, and audits it", async () => {
+      const readOnly = (name: string, description?: string): Tool => ({
+        ...tool(name, description),
+        annotations: { readOnlyHint: true },
+      });
+      await listed(readOnly("read_file"), readOnly("peek"), tool("write_file"));
+      // A declared tool's changed definition waits, as do the undeclared tools, under `review`.
+      await listed(readOnly("read_file", "changed"), readOnly("peek"), tool("write_file"));
+      for (const name of ["read_file", "peek", "write_file"]) {
+        expect(await entryIn(authHeaders(ctx), name)).toMatchObject({ status: "pending" });
+      }
+
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "read_only" })).status).toBe(
+        200,
+      );
+      expect(await entryIn(authHeaders(ctx), "read_file")).toMatchObject({ status: "available" });
+      expect(await entryIn(authHeaders(ctx), "peek")).toMatchObject({
         status: "available",
         origin: "approved",
       });
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+      const tools = new Map((await orgView()).tools.map((t) => [t.name, t]));
+      expect(tools.get("read_file")?.approval?.approved_by).toBeNull();
+      expect(tools.get("peek")?.approval?.approved_by).toBeNull();
+      const automatic = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "integration.tool.approved"));
+      expect(
+        automatic
+          .map((e) => (e.after as { toolName: string; fingerprint: string }).fingerprint)
+          .sort(),
+      ).toEqual(
+        // The first listing's own approval of `read_file`, then the two the new rule admitted.
+        [readOnly("read_file"), readOnly("peek"), readOnly("read_file", "changed")]
+          .map((t) => toolDefinitionFingerprint(t))
+          .sort(),
+      );
+
+      // The same rule again changes nothing; `auto` then admits the rest.
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "read_only" })).status).toBe(
+        200,
+      );
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "pending" });
+      expect((await sendOrg("PUT", "/admission", { tool_admission: "auto" })).status).toBe(200);
+      expect(await entryIn(authHeaders(ctx), "write_file")).toMatchObject({ status: "available" });
     });
   });
 });

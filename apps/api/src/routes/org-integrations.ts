@@ -54,6 +54,7 @@ import {
   type OrganizationToolPolicyTarget,
 } from "../services/integration-tool-policy.ts";
 import { setToolAdmission } from "../services/org-package-settings.ts";
+import { admitSnapshotTools } from "../services/integration-tool-admission.ts";
 import {
   auditedScopeSet,
   createScopeSet,
@@ -241,6 +242,8 @@ export function createOrgIntegrationsRouter() {
         before: { toolAdmission: before },
         after: { toolAdmission: body.tool_admission },
       });
+      // The rule also holds for the tools waiting now, not only for the next listing.
+      await admitSnapshotTools({ orgId: target.level.orgId, packageId: target.packageId });
     }
     return c.json({ tool_admission: body.tool_admission });
   });

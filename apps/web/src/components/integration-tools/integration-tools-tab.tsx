@@ -82,8 +82,8 @@ const FILTER_LABEL: Record<ToolFilter | "all", string> = {
 
 export interface IntegrationToolsTabProps {
   packageId: string;
-  /** The integration read in the sheet's space: its manifest, listing summary, wildcard. */
-  detail: IntegrationDetailWire;
+  /** The integration read in the sheet's space: its manifest and its wildcard. */
+  detail: Pick<IntegrationDetailWire, "manifest" | "allow_undeclared_tools">;
   /** The tool policy view ({@link useToolPolicyView}): each tool judged, the decisions, the rule. */
   policy: ToolPolicy;
   /** A remote MCP server: its listing, the review and the rule apply (a local catalog is declared). */
@@ -114,8 +114,8 @@ function ServerStrip({
   const refresh = useToolSnapshotRefresh(packageId);
   const summary = snapshot?.summary;
   return (
-    <div className="flex flex-col gap-3" data-testid="integration-tool-snapshot">
-      <div className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between">
+    <div className="@container/strip flex flex-col gap-3" data-testid="integration-tool-snapshot">
+      <div className="flex flex-col gap-3 rounded-lg border p-4 @xl/strip:flex-row @xl/strip:items-start @xl/strip:justify-between">
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="text-foreground text-sm">
             {!snapshot
@@ -127,32 +127,9 @@ function ServerStrip({
                   })
                 : t("integrationTools.snapshot.never")}
           </p>
-          {summary && (
+          {summary && snapshot?.connectionLabel && (
             <p className="text-muted-foreground text-xs">
-              {[
-                snapshot?.connectionLabel
-                  ? t("integrationTools.strip.connection", { label: snapshot.connectionLabel })
-                  : null,
-                summary.added + summary.modified + summary.missing > 0
-                  ? t("integrationTools.strip.moves", {
-                      list: [
-                        summary.added > 0
-                          ? t("integrationTools.strip.added", { count: summary.added })
-                          : null,
-                        summary.modified > 0
-                          ? t("integrationTools.strip.modified", { count: summary.modified })
-                          : null,
-                        summary.missing > 0
-                          ? t("integrationTools.strip.missing", { count: summary.missing })
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(", "),
-                    })
-                  : t("integrationTools.strip.unchanged"),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {t("integrationTools.strip.connection", { label: snapshot.connectionLabel })}
             </p>
           )}
           {snapshot?.refreshBlock === null && (
@@ -165,7 +142,7 @@ function ServerStrip({
           )}
         </div>
         {snapshot && (
-          <div className="sm:max-w-xs">
+          <div className="shrink-0 @xl/strip:max-w-xs">
             <ServerReadControl
               label={t("integrationTools.snapshot.refresh")}
               blockedBy={snapshot.refreshBlock}
@@ -225,7 +202,11 @@ export function IntegrationToolsTab({
   const policies = edit ? getToolsPolicy(edit.manifest) : null;
   // Enforcement follows the saved package: the draft's wildcard counts once published.
   const open = detail.allow_undeclared_tools;
-  const oauth = snapshot?.oauth ?? false;
+  const oauthAuths = getAuths(asRecord(edit?.manifest ?? detail.manifest)).filter(
+    (auth) => auth.type === "oauth2",
+  );
+  // Only an OAuth auth asks for scopes: without one, no tool has any to show.
+  const oauth = oauthAuths.length > 0;
   const rows: ToolTableRow[] = orgToolRows({
     policy,
     drafted: policies
@@ -258,9 +239,6 @@ export function IntegrationToolsTab({
       ),
     ),
   ];
-  const oauthAuths = getAuths(asRecord(edit?.manifest ?? detail.manifest)).filter(
-    (auth) => auth.type === "oauth2",
-  );
   const requested = requestedScopes(
     rows,
     Object.fromEntries(oauthAuths.map((auth) => [auth.key, auth.requiredScopes])),
@@ -329,14 +307,15 @@ export function IntegrationToolsTab({
   const hasRowMenu = rows.some((row) => rowMenu(row).some((action) => !action.hidden));
 
   return (
-    <div className="flex flex-col gap-6" data-testid="integration-tools-tab">
+    <div className="@container/tools flex flex-col gap-6" data-testid="integration-tools-tab">
       {!decides && <RoleLimitNotice>{t("integrationTools.decideReason")}</RoleLimitNotice>}
       {edit && (
         <Alert variant="info" size="sm" role="note" data-testid="integration-tools-draft-note">
           <AlertDescription>{t("integrationTools.tab.draftNote")}</AlertDescription>
         </Alert>
       )}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      {/* The aside goes beside the tables only where they keep at least ~45rem; above it, under them. */}
+      <div className="grid gap-6 @5xl/tools:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {remote && (
             <ServerStrip
@@ -369,18 +348,25 @@ export function IntegrationToolsTab({
                 {t("integrationTools.review.notice", { count: pending.length })}
               </AlertTitle>
               <AlertDescription>
-                {t("integrationTools.review.noticeDescription", {
-                  list: [
-                    pending.length > changed
-                      ? t("integrationTools.review.noticeNew", { count: pending.length - changed })
-                      : null,
-                    changed > 0
-                      ? t("integrationTools.review.noticeChanged", { count: changed })
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(", "),
-                })}
+                {t(
+                  decides
+                    ? "integrationTools.review.noticeDescription"
+                    : "integrationTools.review.noticeDescriptionReader",
+                  {
+                    list: [
+                      pending.length > changed
+                        ? t("integrationTools.review.noticeNew", {
+                            count: pending.length - changed,
+                          })
+                        : null,
+                      changed > 0
+                        ? t("integrationTools.review.noticeChanged", { count: changed })
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", "),
+                  },
+                )}
               </AlertDescription>
             </Alert>
           )}
@@ -476,6 +462,7 @@ export function IntegrationToolsTab({
                     key={group.kind}
                     kind={group.kind}
                     rows={group.rows as ToolTableRow[]}
+                    scoped={oauth}
                     namesAuth={authKeys.length > 1}
                     nameOf={nameOf}
                     decideReason={decideReason}
@@ -576,6 +563,7 @@ export function IntegrationToolsTab({
           items={queue.items}
           start={queue.start}
           rows={byName}
+          scoped={oauth}
           writes={writes}
           nameOf={nameOf}
           onClose={() => setQueue(null)}

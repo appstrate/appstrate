@@ -366,7 +366,7 @@ export const orgIntegrationsPaths = {
       tags: ["Integrations"],
       summary: "Set the organization's rule for the tools nobody decided on yet",
       description:
-        "Replaces the integration's `tool_admission` rule (see the schema). It decides the listings recorded from then on: a tool already pending stays pending until approved. Audited as `integration.tool_admission.updated`, when the rule changed. " +
+        "Replaces the integration's `tool_admission` rule (see the schema). When the rule changed, it is applied at once to the listings the organization already holds, as a new listing would be: what it now admits among the tools waiting is approved automatically (`approved_by: null`, audited as `integration.tool.approved`), the rest stays pending. Audited as `integration.tool_admission.updated`, when the rule changed. " +
         TOOL_POLICY_WRITE_NOTE,
       parameters: [...packageParams],
       requestBody: {

@@ -48,17 +48,23 @@ const nameOf = (id: string) => (id === "u_1" ? "Alice Martin" : null);
 
 describe("ToolReviewDetail", () => {
   it("shows a changed description as a removed line and an added line", () => {
-    const html = render(<ToolReviewDetail item={changed} row={undefined} nameOf={nameOf} />);
+    const html = render(
+      <ToolReviewDetail item={changed} row={undefined} scoped={false} nameOf={nameOf} />,
+    );
     expect(html).toContain('data-testid="tool-review-description-diff-search"');
     expect(html).toMatch(/line-through[^>]*>.*Search pages</);
     expect(html).toContain("Search pages and blocks");
     expect(html).toContain("Définition modifiée");
     expect(html).toContain("Écriture selon le serveur");
     expect(html).toContain("par Alice Martin");
+    // No OAuth auth: no scopes to show.
+    expect(html).not.toContain("Scopes requis");
   });
 
   it("marks the parameters added, unchanged and removed since the approval", () => {
-    const html = render(<ToolReviewDetail item={changed} row={undefined} nameOf={nameOf} />);
+    const html = render(
+      <ToolReviewDetail item={changed} row={undefined} scoped={false} nameOf={nameOf} />,
+    );
     const change = (name: string) =>
       new RegExp(`data-testid="tool-review-param-${name}"(?: data-change="([a-z]+)")?`).exec(
         html,
@@ -73,6 +79,7 @@ describe("ToolReviewDetail", () => {
       <ToolReviewDetail
         item={fresh}
         row={{ permissions: { oauth: ["pages:read"] } }}
+        scoped
         nameOf={nameOf}
       />,
     );
@@ -81,6 +88,7 @@ describe("ToolReviewDetail", () => {
     expect(html).toContain(">Nouveau<");
     expect(html).toContain("Aucune annotation du serveur");
     expect(html).toContain("Aucun paramètre.");
+    expect(html).toContain("Scopes requis");
     expect(html).toContain("pages:read");
     expect(html).toContain("Voir la définition brute (JSON)");
   });

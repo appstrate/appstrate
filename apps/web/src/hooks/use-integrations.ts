@@ -467,7 +467,8 @@ export function useSetToolAdmission(packageId: string) {
   const mutation = $api.useMutation(
     "put",
     "/api/org-integrations/{scope}/{name}/tool-policy/admission",
-    { onSuccess: () => invalidatePaths(qc, ["/api/org-integrations/{scope}/{name}/tool-policy"]) },
+    // The rule also admits tools waiting now: every view of the tools moves.
+    { onSuccess: () => settleToolPolicyWrite(qc) },
   );
   return {
     isPending: mutation.isPending,

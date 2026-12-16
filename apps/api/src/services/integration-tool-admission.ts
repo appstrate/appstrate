@@ -180,3 +180,17 @@ export async function admitListedTools(params: {
     logger.warn("listed tools not admitted", { orgId, packageId, error: getErrorMessage(err) });
   }
 }
+
+/**
+ * Offers each listing the organization holds of the integration to {@link admitListedTools} again,
+ * one after the other: after its `tool_admission` rule changed, what the rule now admits among the
+ * tools waiting is approved, as the next listing would have.
+ */
+export async function admitSnapshotTools(params: {
+  orgId: string;
+  packageId: string;
+}): Promise<void> {
+  for (const snapshot of await readToolSnapshots(params)) {
+    await admitListedTools({ ...params, tools: snapshot.tools });
+  }
+}

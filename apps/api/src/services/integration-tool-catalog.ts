@@ -376,7 +376,8 @@ interface ResolveEffectiveToolCatalogInput {
 
 /**
  * A listed tool holding an approval is available only at an approved definition; one holding none
- * is available when declared or on an open catalog, pending otherwise. Declared tools first.
+ * is available when declared or on an open catalog, pending otherwise. Declared tools first; a
+ * declared tool the manifest does not describe takes the server's description.
  */
 export function resolveEffectiveToolCatalog(
   input: ResolveEffectiveToolCatalogInput,
@@ -440,7 +441,12 @@ export function resolveEffectiveToolCatalog(
   ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   return [
-    ...declared.map((entry) => judge(entry, "declared")),
+    ...declared.map((entry) =>
+      judge(
+        entry.description ? entry : { ...entry, ...listedDescription(listings.get(entry.name)) },
+        "declared",
+      ),
+    ),
     ...undeclared.map((name) =>
       judge(
         { name, ...listedDescription(listings.get(name)) },
@@ -450,7 +456,7 @@ export function resolveEffectiveToolCatalog(
   ];
 }
 
-/** An undeclared tool's description is the server's: the first listing that carries one. */
+/** The server's description of a tool, from the first listing that carries one: an undeclared tool's, or a declared one's the manifest does not describe. */
 function listedDescription(listed: readonly ToolSnapshotView["tools"][number][] | undefined): {
   description?: string;
 } {

@@ -18,7 +18,7 @@ describe("toolSnapshot", () => {
     expect(toolSnapshot(detail(), null, true)).toBeUndefined();
   });
 
-  it("names the connection the server was listed with, and whether the integration is OAuth", () => {
+  it("names the connection the server was listed with", () => {
     const snapshot = toolSnapshot(
       detail({
         tool_snapshot: {
@@ -29,13 +29,12 @@ describe("toolSnapshot", () => {
           missing: 0,
           modified: 0,
         },
-        auths: [{ type: "oauth2", connections: [{ id: CONNECTION, label: "Compte de Léa" }] }],
+        auths: [{ connections: [{ id: CONNECTION, label: "Compte de Léa" }] }],
       }),
       "available",
       true,
     );
     expect(snapshot?.connectionLabel).toBe("Compte de Léa");
-    expect(snapshot?.oauth).toBe(true);
     expect(toolSnapshot(detail(), "available", true)?.connectionLabel).toBeNull();
   });
 

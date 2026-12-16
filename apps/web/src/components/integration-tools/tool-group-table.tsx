@@ -4,7 +4,8 @@
  * One group of the « Outils » tab (Lecture seule, Écriture, Destructif): its heading with its
  * counts, then a table whose rows carry ONE status and ONE control: the « Autorisé » switch, or
  * « Examiner » for a tool waiting for a decision. A long group shows its first rows and the way to
- * the others.
+ * the others. « Examiner » is the row's only way to the review: the row itself is not a link, so
+ * each tool names one control per deed.
  */
 
 import { useState, type ReactNode } from "react";
@@ -124,6 +125,7 @@ function AuthorizedCell({
 export function ToolGroupTable({
   kind,
   rows,
+  scoped,
   namesAuth,
   nameOf,
   decideReason,
@@ -136,6 +138,8 @@ export function ToolGroupTable({
   kind: ToolKind;
   /** The group's rows the toolbar keeps. */
   rows: ToolTableRow[];
+  /** The integration has an OAuth auth: each tool's scopes are a column. */
+  scoped: boolean;
   namesAuth: boolean;
   nameOf: (userId: string) => string | null;
   decideReason?: string;
@@ -157,13 +161,13 @@ export function ToolGroupTable({
     {
       id: "name",
       header: t("log.tool"),
-      width: 240,
-      narrowWidth: 150,
+      width: 160,
+      narrowWidth: 120,
       elastic: true,
       identity: true,
       cell: (row) => (
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-foreground font-mono text-sm font-medium break-words">
+          <span className="text-foreground truncate font-mono text-sm font-medium" title={row.name}>
             {row.name}
           </span>
           {row.description && (
@@ -177,18 +181,24 @@ export function ToolGroupTable({
         </div>
       ),
     },
-    {
-      id: "scopes",
-      header: t("integrationTools.columns.scopes"),
-      width: 180,
-      narrowWidth: 140,
-      elastic: true,
-      cell: (row) => <ScopesCell row={row} namesAuth={namesAuth} onEditScopes={onEditScopes} />,
-    },
+    ...(scoped
+      ? [
+          {
+            id: "scopes",
+            header: t("integrationTools.columns.scopes"),
+            width: 140,
+            narrowWidth: 110,
+            elastic: true,
+            cell: (row: ToolTableRow) => (
+              <ScopesCell row={row} namesAuth={namesAuth} onEditScopes={onEditScopes} />
+            ),
+          } satisfies DataColumn<ToolTableRow>,
+        ]
+      : []),
     {
       id: "status",
       header: t("packageTools.status"),
-      width: 180,
+      width: 150,
       narrowWidth: 120,
       cell: (row) => {
         const status = orgToolStatusLabel(row, t, nameOf);
@@ -216,7 +226,7 @@ export function ToolGroupTable({
     {
       id: "authorized",
       header: t("integrationTools.columns.authorized"),
-      width: 112,
+      width: 120,
       control: true,
       cell: (row) => (
         <AuthorizedCell
@@ -251,9 +261,6 @@ export function ToolGroupTable({
         columns={columns}
         rows={shown}
         rowKey={(row) => row.name}
-        rowAction={(row) => onReview(row.name)}
-        rowActionable={(row) => row.status === "pending" && !decideReason}
-        rowLabel={(row) => t("integrationTools.review.openTool", { name: row.name })}
       />
       {hidden > 0 && (
         <Button

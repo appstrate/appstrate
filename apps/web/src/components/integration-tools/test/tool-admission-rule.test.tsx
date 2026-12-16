@@ -17,7 +17,7 @@ describe("ToolAdmissionRule", () => {
   it("offers the three rules, the recommended one marked, the one in force checked", () => {
     const html = render(<ToolAdmissionRule value="read_only" open={false} onChange={noop} />);
     expect(html).toContain("Quand le serveur ajoute ou modifie un outil");
-    expect(html).toContain("Vaut pour tous les espaces de l’organisation.");
+    expect(html).toContain("et dès maintenant pour les outils en attente");
     for (const title of [
       "Retenir pour examen",
       "Autoriser les lectures seules",

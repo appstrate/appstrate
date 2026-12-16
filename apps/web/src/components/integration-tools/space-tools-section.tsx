@@ -110,13 +110,16 @@ export function SpaceToolsSection({
     {
       id: "name",
       header: t("log.tool"),
-      width: 240,
-      narrowWidth: 150,
+      width: 160,
+      narrowWidth: 120,
       elastic: true,
       identity: true,
       cell: (entry) => (
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-foreground font-mono text-sm font-medium break-words">
+          <span
+            className="text-foreground truncate font-mono text-sm font-medium"
+            title={entry.name}
+          >
             {entry.name}
           </span>
           {entry.description && (
@@ -133,7 +136,7 @@ export function SpaceToolsSection({
     {
       id: "kind",
       header: t("integrationTools.space.columns.kind"),
-      width: 130,
+      width: 110,
       cell: (entry) =>
         policy ? (
           <span className="text-muted-foreground text-sm">
@@ -144,9 +147,8 @@ export function SpaceToolsSection({
     {
       id: "status",
       header: t("integrationTools.space.columns.status"),
-      width: 220,
-      narrowWidth: 140,
-      elastic: true,
+      width: 170,
+      narrowWidth: 130,
       cell: (entry) => {
         const status = spaceToolStatus(entry, t);
         return (

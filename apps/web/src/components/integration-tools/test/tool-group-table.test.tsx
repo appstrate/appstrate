@@ -28,11 +28,12 @@ const row = (name: string, part: Partial<ToolTableRow> = {}): ToolTableRow => ({
 const names: Record<string, string> = { u_1: "Alice Martin" };
 const nameOf = (id: string) => names[id] ?? null;
 
-function table(rows: ToolTableRow[], extra: { decideReason?: string } = {}) {
+function table(rows: ToolTableRow[], extra: { decideReason?: string; scoped?: boolean } = {}) {
   return render(
     <ToolGroupTable
       kind="read"
       rows={rows}
+      scoped={extra.scoped ?? true}
       namesAuth={false}
       nameOf={nameOf}
       decideReason={extra.decideReason}
@@ -63,9 +64,11 @@ describe("ToolGroupTable", () => {
     expect(switchOf(html, "on")).toContain('aria-label="Autoriser on"');
   });
 
-  it("offers « Examiner » instead of a switch for a tool waiting for a decision", () => {
+  it("offers « Examiner » instead of a switch for a tool waiting for a decision, once", () => {
     const html = table([row("wait", { status: "pending", changed: true })]);
     expect(html).toContain('data-testid="tool-review-open-wait"');
+    // The row is no link: one control carries the name « Examiner wait ».
+    expect(html.match(/Examiner wait/g)).toHaveLength(1);
     expect(html).not.toContain('data-testid="tool-authorized-wait"');
     expect(html).toContain("Définition modifiée");
   });
@@ -85,8 +88,15 @@ describe("ToolGroupTable", () => {
 
   it("flags a callable OAuth tool without a declared scope", () => {
     const html = table([row("bare", { scopesUnknown: true })]);
+    expect(html).toContain(">Scopes requis<");
     expect(html).toContain('data-testid="tool-scopes-undeclared-bare"');
     expect(html).toContain("Non déclaré");
+  });
+
+  it("draws no scopes column for an integration without an OAuth auth", () => {
+    const html = table([row("plain")], { scoped: false });
+    expect(html).not.toContain("Scopes requis");
+    expect(html).toContain('data-testid="tool-authorized-plain"');
   });
 });
 
