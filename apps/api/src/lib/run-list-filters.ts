@@ -210,7 +210,6 @@ const runListQuerySchema = z
     // Checked by `parseListLimit` (anything but 1..100 is a 400).
     limit: z.string().optional(),
     startingAfter: z.string().optional(),
-    // Checked by `parseRunListFields`.
     fields: z.string().optional(),
   })
   .strict();

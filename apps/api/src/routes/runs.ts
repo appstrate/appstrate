@@ -233,7 +233,6 @@ const scopedRunListQuery = z.strictObject({
   startingAfter: z.string().optional(),
   status: z.string().optional(),
   q: z.string().optional(),
-  // Checked by `parseRunListFields`.
   fields: z.string().optional(),
 });
 

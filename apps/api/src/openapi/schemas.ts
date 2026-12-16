@@ -3889,9 +3889,5 @@ export const schemas = {
   ...sseEventSchemas,
 } as const;
 
-/**
- * A run list row: the `Run` properties, but only `id` guaranteed — `?fields=`
- * (`projectFields`) drops every other key on request, and the list reads of
- * `/api/runs`, `/api/orgs/{orgId}/runs`, agents' and schedules' runs share it.
- */
+/** A run list row: `Run`'s properties, only `id` guaranteed, since `?fields=` drops the others. */
 export const runListRowSchema = { ...schemas.Run, required: ["id"] } as const;
