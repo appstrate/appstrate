@@ -15,6 +15,7 @@ describe("popupLanguage", () => {
     expect(popupLanguage("fr;q=0.4, en;q=0.9")).toBe("en");
     expect(popupLanguage("de, en;q=0.5")).toBe("en");
     expect(popupLanguage("en;q=0, fr")).toBe("fr");
+    expect(popupLanguage("*, en;q=0.1")).toBe("en");
   });
 });
 

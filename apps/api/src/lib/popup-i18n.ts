@@ -8,12 +8,12 @@
 
 import en from "../../../web/src/locales/en/common.json";
 import fr from "../../../web/src/locales/fr/common.json";
+import { I18N_FALLBACK_LANGUAGE, I18N_SUPPORTED_LANGUAGES } from "../../../web/src/i18n-config.ts";
 
-export type PopupLanguage = "fr" | "en";
+export type PopupLanguage = (typeof I18N_SUPPORTED_LANGUAGES)[number];
 export type PopupKey = keyof typeof en & keyof typeof fr;
 
-const DEFAULT_LANGUAGE: PopupLanguage = "fr";
-const BUNDLES: Record<PopupLanguage, Record<string, string>> = { fr, en };
+const BUNDLES: Record<PopupLanguage, Record<PopupKey, string>> = { fr, en };
 
 /** The first language of an `Accept-Language` header the pages are written in, by descending `q`; French when none. */
 export function popupLanguage(acceptLanguage: string | undefined): PopupLanguage {
@@ -26,10 +26,9 @@ export function popupLanguage(acceptLanguage: string | undefined): PopupLanguage
     })
     .filter((entry) => entry.q > 0)
     .sort((a, b) => b.q - a.q || a.index - b.index);
-  for (const { language } of ranked) {
-    if (language === "fr" || language === "en") return language;
-  }
-  return DEFAULT_LANGUAGE;
+  const supported: readonly string[] = I18N_SUPPORTED_LANGUAGES;
+  const match = ranked.find(({ language }) => supported.includes(language ?? ""));
+  return (match?.language as PopupLanguage | undefined) ?? I18N_FALLBACK_LANGUAGE;
 }
 
 /** `key` in `language`, its `{{name}}` placeholders filled from `vars`. */
@@ -38,8 +37,5 @@ export function popupText(
   key: PopupKey,
   vars: Record<string, string> = {},
 ): string {
-  return (BUNDLES[language][key] ?? "").replace(
-    /\{\{(\w+)\}\}/g,
-    (_, name: string) => vars[name] ?? "",
-  );
+  return BUNDLES[language][key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => vars[name] ?? "");
 }
