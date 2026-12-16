@@ -7,6 +7,12 @@ import { RUN_PERIODS, type RunPeriod } from "../lib/run-period";
 
 const SCOPES = ["me"] as const;
 const READ_STATES = ["unread"] as const;
+/** Literal keys: the locale scan finds a key only where it is written whole. */
+const PERIOD_LABELS: Record<RunPeriod, string> = {
+  "24h": "runs.period.24h",
+  "7d": "runs.period.7d",
+  "30d": "runs.period.30d",
+};
 
 /**
  * The dimensions a list of several runs offers beside status and search (the runs page, an
@@ -38,7 +44,7 @@ export function useRunFacets(
     label: t("runs.filterPeriod"),
     single: true,
     values: period ? [period] : [],
-    options: RUN_PERIODS.map((value) => ({ value, label: t(`runs.period.${value}`) })),
+    options: RUN_PERIODS.map((value) => ({ value, label: t(PERIOD_LABELS[value]) })),
     onChange: list.setValues("period"),
   };
   const read: FilterSpec = {
