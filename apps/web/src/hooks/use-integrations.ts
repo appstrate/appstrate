@@ -476,11 +476,14 @@ export function useSetToolAdmission(packageId: string) {
     isPending: mutation.isPending,
     /** The rule being written, while it is. */
     pendingValue: mutation.isPending ? mutation.variables?.body.tool_admission : undefined,
-    set: (toolAdmission: ToolAdmission) =>
-      mutation.mutate({
-        params: { path: splitPackageRef(packageId) },
-        body: { tool_admission: toolAdmission },
-      }),
+    set: (toolAdmission: ToolAdmission, onDone?: () => void) =>
+      mutation.mutate(
+        {
+          params: { path: splitPackageRef(packageId) },
+          body: { tool_admission: toolAdmission },
+        },
+        { onSuccess: onDone },
+      ),
   };
 }
 

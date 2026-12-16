@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { FilePlus2, ListPlus, Pencil, Plus, Trash2, Undo2, Wrench } from "lucide-react";
 import { asRecord } from "@appstrate/core/safe-json";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import {
@@ -36,6 +37,8 @@ import {
   reviewItems,
   reviewKey,
   type ReviewItem,
+  TOOL_ADMISSION_KEYS,
+  type ToolAdmission,
   type ToolPolicy,
 } from "../../lib/integration-tool-policy";
 import type { ToolSnapshot } from "../../lib/integration-tool-snapshot";
@@ -43,6 +46,7 @@ import { usePanelListParams } from "../../lib/list-params";
 import { memberLabel } from "../../lib/members";
 import type { MenuAction } from "../../lib/menu-action";
 import {
+  admittedByRule,
   groupRows,
   orgToolRows,
   requestedScopes,
@@ -199,6 +203,12 @@ export function IntegrationToolsTab({
     name: string;
     open: boolean;
   } | null>(null);
+  // A rule that approves tools waiting now, held for its confirmation; kept while the dialog fades out.
+  const [ruleChange, setRuleChange] = useState<{
+    rule: ToolAdmission;
+    admitted: ReturnType<typeof admittedByRule>;
+    open: boolean;
+  } | null>(null);
   // The queue as it stood when it opened, and the tool it opened on.
   const [queue, setQueue] = useState<{ items: ReviewItem[]; start: string } | null>(null);
 
@@ -230,6 +240,12 @@ export function IntegrationToolsTab({
       )
     : [];
   const changed = pending.filter((row) => row.changed).length;
+  // Approvals a stricter rule never withdraws: a change that grants some is confirmed first.
+  const changeRule = (rule: ToolAdmission) => {
+    const admitted = admittedByRule(items, rule);
+    if (admitted.length === 0) admission.set(rule);
+    else setRuleChange({ rule, admitted, open: true });
+  };
   const status = toolStatusFilter(rows, list, t);
   const shown = rows.filter(
     (row) =>
@@ -377,7 +393,7 @@ export function IntegrationToolsTab({
               value={admission.pendingValue ?? policy.tool_admission}
               open={detail.allow_undeclared_tools}
               disabled={!decides || admission.isPending}
-              onChange={admission.set}
+              onChange={changeRule}
             />
           )}
 
@@ -532,6 +548,43 @@ export function IntegrationToolsTab({
           writes[confirm.action](confirm.name, () => setConfirm({ ...confirm, open: false }))
         }
       />
+      <ConfirmModal
+        open={!!ruleChange?.open}
+        onClose={() => setRuleChange((prev) => prev && { ...prev, open: false })}
+        title={
+          ruleChange
+            ? t("integrationTools.rule.confirm.title", { count: ruleChange.admitted.length })
+            : ""
+        }
+        description={
+          ruleChange
+            ? t("integrationTools.rule.confirm.description", {
+                count: ruleChange.admitted.length,
+                rule: t(TOOL_ADMISSION_KEYS[ruleChange.rule].title),
+              })
+            : ""
+        }
+        confirmLabel={t("integrationTools.rule.confirm.submit")}
+        variant="default"
+        isPending={admission.isPending}
+        onConfirm={() =>
+          ruleChange &&
+          admission.set(ruleChange.rule, () => setRuleChange({ ...ruleChange, open: false }))
+        }
+      >
+        {ruleChange && (
+          <ul className="flex flex-col gap-1 text-sm" data-testid="tool-rule-admitted">
+            {ruleChange.admitted.map((tool) => (
+              <li key={tool.name} className="flex items-center gap-2">
+                <code className="font-mono">{tool.name}</code>
+                {tool.kind === "destructive" && (
+                  <Badge variant="destructive">{t("integrationTools.group.destructive")}</Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </ConfirmModal>
       {queue && (
         <ToolReviewQueue
           key={queue.start}

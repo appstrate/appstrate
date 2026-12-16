@@ -13,6 +13,7 @@ import {
   latestApprovals,
   reviewKey,
   type ReviewItem,
+  type ToolAdmission,
   type ToolDefinition,
   type ToolPolicy,
 } from "./integration-tool-policy";
@@ -280,4 +281,24 @@ export function paramRows(
 export function definitionDescription(definition: ToolDefinition | undefined): string | null {
   const description = asRecord(definition).description;
   return typeof description === "string" && description.trim() !== "" ? description : null;
+}
+
+/**
+ * The tools a change to `rule` approves at once, as the platform does: a pending definition it can
+ * read and the rule admits (`auto` any, `read_only` one its server annotates read-only). A tool
+ * listed at several definitions takes the most dangerous kind among those admitted.
+ */
+export function admittedByRule(
+  items: readonly ReviewItem[],
+  rule: ToolAdmission,
+): { name: string; kind: ToolKind }[] {
+  const admitted = new Map<string, ToolKind>();
+  for (const item of items) {
+    if (item.definition === null) continue;
+    const kind = toolKind(item.definition.annotations);
+    if (rule !== "auto" && !(rule === "read_only" && kind === "read")) continue;
+    const kept = admitted.get(item.name);
+    if (!kept || TOOL_KINDS.indexOf(kind) > TOOL_KINDS.indexOf(kept)) admitted.set(item.name, kind);
+  }
+  return [...admitted].map(([name, kind]) => ({ name, kind }));
 }

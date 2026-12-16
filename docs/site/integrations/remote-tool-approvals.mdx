@@ -73,7 +73,7 @@ When a listing is recorded, the platform approves some definitions on its own, f
 | **Authorize read-only tools**     | `read_only`      | A tool its server annotates `readOnlyHint: true`, and not `destructiveHint: true`, is approved on its own. |
 | **Authorize everything**          | `auto`           | Every added or changed tool is approved on its own.                                                        |
 
-The annotations are the server's claims, never verified. Changing the rule applies it at once to the tools waiting now, as a new listing would (each automatic approval audited as `integration.tool.approved`), then to every listing recorded afterwards. A stricter rule withdraws no approval. When a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced; a person's are never withdrawn. A definition too large to keep is never approved.
+The annotations are the server's claims, never verified. Changing the rule applies it at once to the tools waiting now, as a new listing would (each automatic approval audited as `integration.tool.approved`), then to every listing recorded afterwards. A stricter rule withdraws no approval, so on the **Tools** tab a change that approves tools waiting now lists them first, destructive ones flagged, and asks for confirmation. When a tool's definition changes, its automatic approvals at definitions no stored listing still offers are replaced; a person's are never withdrawn. A definition too large to keep is never approved.
 
 On an open catalog (`allow_undeclared_tools: true`) the rule does not apply: the tab says the integration's definition opens its catalog.
 

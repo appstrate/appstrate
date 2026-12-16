@@ -14,29 +14,13 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { FieldLegend, FieldSet } from "@appstrate/ui/components/field";
 import { RadioGroup } from "@appstrate/ui/components/radio-group";
 import { ChoiceTile } from "../app-ui/choice-tile";
-import type { ToolAdmission } from "../../lib/integration-tool-policy";
+import { TOOL_ADMISSION_KEYS, type ToolAdmission } from "../../lib/integration-tool-policy";
 
 const CHOICES = [
   { value: "review", icon: ShieldCheck, recommended: true },
   { value: "read_only", icon: Eye, recommended: false },
   { value: "auto", icon: BookOpenCheck, recommended: false },
 ] as const satisfies readonly { value: ToolAdmission; icon: LucideIcon; recommended: boolean }[];
-
-/** Each choice's title and consequence, spelled out so the locale audit sees every key. */
-const CHOICE_KEYS: Record<ToolAdmission, { title: string; description: string }> = {
-  review: {
-    title: "integrationTools.rule.review.title",
-    description: "integrationTools.rule.review.description",
-  },
-  read_only: {
-    title: "integrationTools.rule.readOnly.title",
-    description: "integrationTools.rule.readOnly.description",
-  },
-  auto: {
-    title: "integrationTools.rule.auto.title",
-    description: "integrationTools.rule.auto.description",
-  },
-};
 
 export function ToolAdmissionRule({
   value,
@@ -91,7 +75,7 @@ export function ToolAdmissionRule({
                 data-testid={`tool-admission-${choice}`}
                 title={
                   <span className="flex flex-wrap items-center gap-2">
-                    {t(CHOICE_KEYS[choice].title)}
+                    {t(TOOL_ADMISSION_KEYS[choice].title)}
                     {recommended && (
                       <Badge variant="secondary" className="font-normal">
                         {t("integrationTools.rule.recommended")}
@@ -99,7 +83,7 @@ export function ToolAdmissionRule({
                     )}
                   </span>
                 }
-                description={t(CHOICE_KEYS[choice].description)}
+                description={t(TOOL_ADMISSION_KEYS[choice].description)}
               />
             ))}
           </RadioGroup>

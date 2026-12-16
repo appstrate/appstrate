@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ReviewItem, ToolPolicy } from "../integration-tool-policy";
 import {
+  admittedByRule,
   afterDecision,
   definitionDescription,
   groupRows,
@@ -299,5 +300,42 @@ describe("paramRows", () => {
     expect(definitionDescription({ description: "Search" })).toBe("Search");
     expect(definitionDescription({ description: "  " })).toBeNull();
     expect(definitionDescription(null)).toBeNull();
+  });
+});
+
+describe("admittedByRule", () => {
+  const item = (name: string, annotations: Record<string, unknown> | null): ReviewItem => ({
+    name,
+    fingerprint: `fp-${name}`,
+    definition: annotations === null ? null : { annotations },
+    approved: null,
+  });
+  const items = [
+    item("get", { readOnlyHint: true }),
+    item("edit", { destructiveHint: false }),
+    item("wipe", {}),
+    item("huge", null),
+  ];
+
+  it("approves nothing under review", () => {
+    expect(admittedByRule(items, "review")).toEqual([]);
+  });
+
+  it("under read_only, approves the readable read-only definitions only", () => {
+    expect(admittedByRule(items, "read_only")).toEqual([{ name: "get", kind: "read" }]);
+  });
+
+  it("under auto, approves every readable definition, never one past the size cap", () => {
+    expect(admittedByRule(items, "auto")).toEqual([
+      { name: "get", kind: "read" },
+      { name: "edit", kind: "write" },
+      { name: "wipe", kind: "destructive" },
+    ]);
+  });
+
+  it("names a tool once, at the most dangerous kind its admitted definitions carry", () => {
+    const twice = [item("get", { readOnlyHint: true }), item("get", {})];
+    expect(admittedByRule(twice, "auto")).toEqual([{ name: "get", kind: "destructive" }]);
+    expect(admittedByRule(twice, "read_only")).toEqual([{ name: "get", kind: "read" }]);
   });
 });

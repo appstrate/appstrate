@@ -15,6 +15,22 @@ export type ToolPolicy =
 /** The organization's rule for the tools nobody decided on yet. */
 export type ToolAdmission = ToolPolicy["tool_admission"];
 
+/** Each rule's title and consequence, spelled out so the locale audit sees every key. */
+export const TOOL_ADMISSION_KEYS: Record<ToolAdmission, { title: string; description: string }> = {
+  review: {
+    title: "integrationTools.rule.review.title",
+    description: "integrationTools.rule.review.description",
+  },
+  read_only: {
+    title: "integrationTools.rule.readOnly.title",
+    description: "integrationTools.rule.readOnly.description",
+  },
+  auto: {
+    title: "integrationTools.rule.auto.title",
+    description: "integrationTools.rule.auto.description",
+  },
+};
+
 /** One entry of an integration's `tool_catalog`: a tool and what the working space can do with it. */
 export type ToolCatalogEntry = NonNullable<
   paths["/api/integrations/{packageId}"]["get"]["responses"]["200"]["content"]["application/json"]["tool_catalog"]
