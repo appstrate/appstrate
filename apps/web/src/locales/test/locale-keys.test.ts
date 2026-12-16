@@ -123,7 +123,16 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-const SOURCES = SOURCE_ROOTS.flatMap((root) => sourceFiles(root));
+/**
+ * The API's session-less popups read `common.json` too (`apps/api/src/lib/popup-i18n.ts`): their
+ * call sites name `connectPopup.*` and `apiError.*` keys the SPA never references.
+ */
+const API_POPUP_SOURCES = [
+  join(REPO_ROOT, "apps/api/src/lib/oauth-popup-html.ts"),
+  join(REPO_ROOT, "apps/api/src/routes/integrations.ts"),
+];
+
+const SOURCES = [...SOURCE_ROOTS.flatMap((root) => sourceFiles(root)), ...API_POPUP_SOURCES];
 
 /** `t("key"` / `t('key'` / `t(`key`` — the opening quote must follow `t(`. */
 const T_CALL = /\bt\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g;
