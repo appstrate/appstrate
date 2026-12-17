@@ -13,6 +13,7 @@ export {
 } from "./signing.ts";
 export {
   buildCloudEventEnvelope,
+  runEventFromEnvelope,
   type CloudEventEnvelope,
   type BuildEnvelopeOptions,
 } from "./cloudevents.ts";
