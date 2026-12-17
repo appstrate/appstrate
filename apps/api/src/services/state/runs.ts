@@ -137,9 +137,8 @@ function safeRunLogData(value: Record<string, unknown> | null) {
   if (value == null) return null;
   let bounded = value;
   try {
-    const bytes = Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
-    bounded = boundRunLogData(value, bytes);
-    if (bounded !== value) logger.warn("Truncated oversized run_logs.data payload", { bytes });
+    bounded = boundRunLogData(value);
+    if (bounded !== value) logger.warn("Truncated oversized run_logs.data payload");
   } catch {
     // Not serialisable (a cycle, a bigint): the schema below refuses it.
   }

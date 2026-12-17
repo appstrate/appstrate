@@ -101,25 +101,25 @@ function jsonBytes(value: unknown): number {
  * Truncation, not refusal: this runs inside event ingestion, after the event's
  * sequence is claimed, where refusing would fail an otherwise valid event.
  *
- * `bytes` is the payload's serialised size when the caller already measured it.
+ * Returns `data` itself when it fits. Throws what `JSON.stringify` throws (a
+ * cycle, a bigint).
  */
-export function boundRunLogData(
-  data: Record<string, unknown>,
-  bytes: number = jsonBytes(data),
-): Record<string, unknown> {
-  if (bytes <= RUN_LOG_DATA_MAX_BYTES) return data;
+export function boundRunLogData(data: Record<string, unknown>): Record<string, unknown> {
+  // Replacing one value changes the serialised object by exactly that value's
+  // difference, so the running total stays the payload's true size.
+  let total = jsonBytes(data);
+  if (total <= RUN_LOG_DATA_MAX_BYTES) return data;
   const bounded: Record<string, unknown> = { ...data };
   const bySize = Object.keys(bounded)
     .map((key) => ({ key, bytes: jsonBytes(bounded[key]) }))
     .sort((a, b) => b.bytes - a.bytes);
-  let total = bytes;
   for (const entry of bySize) {
-    if (total <= RUN_LOG_DATA_MAX_BYTES) break;
+    if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
     const cut = truncateToolResult(bounded[entry.key]);
     total -= entry.bytes - jsonBytes(cut);
     bounded[entry.key] = cut;
   }
-  if (jsonBytes(bounded) <= RUN_LOG_DATA_MAX_BYTES) return bounded;
+  if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
   return truncateToolResult(data, RUN_LOG_DATA_MAX_BYTES) as Record<string, unknown>;
 }
 
