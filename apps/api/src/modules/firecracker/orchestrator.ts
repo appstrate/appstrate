@@ -159,6 +159,8 @@ export const STOP_GRACE_SECONDS = SIGTERM_GRACE_SECONDS + 3;
  * past this bound belongs to a platform that died mid-run.
  */
 const EXIT_REAP_AFTER_MS = 5 * 60_000;
+/** The longest delay one `setTimeout` holds; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * Why a sandbox's microVM was destroyed, logged on every teardown so there
@@ -1379,7 +1381,6 @@ export class FirecrackerOrchestrator {
   // Boot
   // -------------------------------------------------------------------------
 
-  /** The platform URL the sidecar reaches from the guest. */
   /** The one host endpoint guests reach — see {@link GuestPlatformEndpoint}. */
   private guestPlatform(): GuestPlatformEndpoint {
     if (this.platformForward) return { kind: "forward", ...this.platformForward };
@@ -1543,14 +1544,22 @@ export class FirecrackerOrchestrator {
     // platform's own timeout fires first when the platform is alive — this
     // timer only matters when neither can (a wedged guest, a partition).
     // Cleared by destroyVm.
+    // Re-armed past `setTimeout`'s ceiling, which would otherwise fire at once.
     const maxLifetimeSeconds = spec.maxLifetimeSeconds;
-    vm.lifetimeTimer = setTimeout(() => {
-      logger.error("microVM exceeded its hard lifetime ceiling — killing", {
-        runId: spec.id,
-        maxLifetimeSeconds,
-      });
-      void this.killAbnormally(vm, "max-lifetime");
-    }, maxLifetimeSeconds * 1000);
+    const armLifetime = (remainingMs: number): void => {
+      vm.lifetimeTimer = setTimeout(
+        () => {
+          if (remainingMs > MAX_TIMER_MS) return armLifetime(remainingMs - MAX_TIMER_MS);
+          logger.error("microVM exceeded its hard lifetime ceiling — killing", {
+            runId: spec.id,
+            maxLifetimeSeconds,
+          });
+          void this.killAbnormally(vm, "max-lifetime");
+        },
+        Math.min(remainingMs, MAX_TIMER_MS),
+      );
+    };
+    armLifetime(maxLifetimeSeconds * 1000);
     // Fire-and-forget: `Bun.Subprocess.exited` never rejects and the
     // observer only stamps the record and logs.
     void proc.exited.then((code) => {

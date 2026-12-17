@@ -38,10 +38,11 @@ import {
   type UpstreamMeta,
 } from "@appstrate/mcp-transport";
 import {
-  apiCallRequestJsonSchema,
   inlineApiCallRequestJsonSchema,
   inlineApiCallRequestSchema,
   invalidApiCallArguments,
+  workspaceApiCallRequestJsonSchema,
+  workspaceApiCallRequestSchema,
 } from "@appstrate/afps-runtime/resolvers";
 import {
   resolveApiCallFileArgs,
@@ -244,9 +245,10 @@ export interface ApiCallSurface {
   /** `api_upload` is offered beside `api_call`: it reads its file from the workspace. */
   upload: boolean;
   /**
-   * The arguments sent on to the credential side: with a workspace, a
-   * `{ fromFile }` body read through the port and `responseMode` taken off
-   * (its `toFile` returned for {@link shapeApiCallResponse}); without one,
+   * The arguments sent on to the credential side: with a workspace, checked
+   * against the announced schema, every workspace file of the body read
+   * through the port and `responseMode` taken off (its `toFile` returned for
+   * {@link shapeApiCallResponse}); without one,
    * the inline schema's arguments, and a workspace-bound form refused.
    */
   plan(args: Record<string, unknown>, signal?: AbortSignal): Promise<ApiCallFileArgs>;
@@ -261,9 +263,15 @@ export function apiCallSurface(workspace: WorkspacePort | null): ApiCallSurface 
   if (workspace) {
     const files = portFileReader(workspace);
     return {
-      inputSchema: apiCallRequestJsonSchema as Record<string, unknown>,
+      inputSchema: workspaceApiCallRequestJsonSchema as Record<string, unknown>,
       upload: true,
-      plan: (args, signal) => resolveApiCallFileArgs(args, files, signal),
+      plan: (args, signal) => {
+        // The announced schema, strictly: a form it does not offer is refused, never dropped.
+        const parsed = workspaceApiCallRequestSchema.safeParse(args);
+        if (!parsed.success)
+          return Promise.resolve({ error: invalidApiCallArguments(parsed.error) });
+        return resolveApiCallFileArgs(parsed.data as Record<string, unknown>, files, signal);
+      },
     };
   }
   return {

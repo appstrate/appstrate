@@ -269,6 +269,8 @@ services:
         condition: service_completed_successfully
       appstrate-sidecar:
         condition: service_completed_successfully
+      appstrate-mcp-runner-pi:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

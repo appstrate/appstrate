@@ -133,16 +133,27 @@ export async function stopCancelSubscriber(): Promise<void> {
   }
 }
 
-/** Wait for all in-flight runs to complete, up to timeoutMs. Returns true if all drained. */
-export async function waitForInFlight(timeoutMs: number): Promise<boolean> {
-  if (inFlight.size === 0) return true;
-
+/**
+ * Wait for the in-flight runs to complete, up to timeoutMs. Returns true if all drained. The runs
+ * `parked` names (waiting at the closed run gate, which will never start them) are not waited for:
+ * the platform stop finalises them.
+ */
+export async function waitForInFlight(
+  timeoutMs: number,
+  parked: () => readonly string[] = () => [],
+): Promise<boolean> {
+  const running = () => {
+    const skip = new Set(parked());
+    let count = 0;
+    for (const runId of inFlight.keys()) if (!skip.has(runId)) count++;
+    return count;
+  };
   const deadline = Date.now() + timeoutMs;
   const pollInterval = 500;
 
-  while (inFlight.size > 0 && Date.now() < deadline) {
+  while (running() > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollInterval));
   }
 
-  return inFlight.size === 0;
+  return running() === 0;
 }

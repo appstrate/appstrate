@@ -42,6 +42,11 @@ major.
   Updating the API's view alone would list a model three other processes cannot
   format. That is the real obstacle, and step 1 removes it.
 
+- Since #2646 the agent container and the sidecar's model backend are gone: the
+  agent loop runs in the API process and the sidecar makes no model call. Two
+  processes remain, the API and the CLI (`runtime-pi/env.ts` and
+  `pi-messages-backend.ts` no longer exist).
+
 ## Step 1: the dialect rides the wire
 
 The API resolves the record once and hands every consumer what it needs. No

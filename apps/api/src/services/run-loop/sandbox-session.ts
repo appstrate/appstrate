@@ -387,8 +387,11 @@ export async function openSandboxSession(input: OpenSandboxSessionInput): Promis
       sidecar: sidecarLaunchSpec(input, token),
       workspace,
       resources: sandboxResources(input.plan, input.specs),
+      // Whole seconds: a manifest may declare a fractional timeout, and both backends take an integer.
       maxLifetimeSeconds:
-        input.plan.timeout + Math.ceil(input.bootGraceMs / 1000) + SANDBOX_LIFETIME_MARGIN_SECONDS,
+        Math.ceil(input.plan.timeout) +
+        Math.ceil(input.bootGraceMs / 1000) +
+        SANDBOX_LIFETIME_MARGIN_SECONDS,
     });
     controlUrl = handle.controlUrl.replace(/\/+$/, "");
   } catch (err) {

@@ -433,14 +433,17 @@ export function createDockerArchiveBackend(
       const emptied = await putArchive(fileHeader(0), 0, null, undefined);
       if (emptied instanceof Response) await emptied.body?.cancel().catch(() => {});
     };
+    // A body cut short is the failure whatever the engine answered: an engine that read part of
+    // it may answer an error of its own after extracting the part it read.
+    if (bodyCut) {
+      if (res instanceof Response) await res.body?.cancel().catch(() => {});
+      await empty();
+      return { ok: false, failure: "incomplete_body" };
+    }
     if (res instanceof Response && !res.ok) {
       const failure = await failed(res, "write");
       if (failure === "workspace_full") await empty();
       return { ok: false, failure };
-    }
-    if (bodyCut) {
-      await empty();
-      return { ok: false, failure: "incomplete_body" };
     }
     if (!(res instanceof Response)) return { ok: false, ...res };
     await res.body?.cancel().catch(() => {});

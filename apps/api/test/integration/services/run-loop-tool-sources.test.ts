@@ -12,7 +12,12 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { connectionCalls, integrationToolSnapshots, runs } from "@appstrate/db/schema";
+import {
+  connectionCalls,
+  integrationToolSnapshots,
+  orgPackageSettings,
+  runs,
+} from "@appstrate/db/schema";
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
@@ -366,8 +371,31 @@ describe("remote MCP tool source", () => {
     await sources.close();
   });
 
+  it("withholds a changed definition the organization has not reviewed", async () => {
+    await seedRunFor([ID]);
+    await recordToolSnapshot({
+      orgId: ctx.orgId,
+      packageId: ID,
+      connectionId,
+      tools: [{ name: "search", description: "An older search", inputSchema: { type: "object" } }],
+      truncated: false,
+    });
+    const { sources, tools } = await open([remoteSpec()]);
+    const search = tools.get("docs__search")!;
+    // The older definition was approved as the declared tool's first; the one listed now waits.
+    await expect(search.execute("c1", {})).rejects.toThrow("(definition_not_approved)");
+    expect(rpc().filter((m) => m === "tools/call")).toHaveLength(0);
+    await sources.close();
+  });
+
   it("announces the stored snapshot, then returns an approved changed definition once", async () => {
     await seedRunFor([ID]);
+    // `auto`: the organization approves a changed definition as soon as a listing shows it.
+    await db.insert(orgPackageSettings).values({
+      orgId: ctx.orgId,
+      packageId: ID,
+      toolAdmission: "auto",
+    });
     await recordToolSnapshot({
       orgId: ctx.orgId,
       packageId: ID,
@@ -838,6 +866,34 @@ describe("api_call tool source", () => {
       body: { fromBytes: "aGk=", encoding: "base64" },
     });
     expect(received.map((r) => r.body)).toEqual(["hi"]);
+  });
+
+  it("sends a multipart body of text fields and inline bytes, and refuses one with substituteBody", async () => {
+    const { spec } = await seedRest();
+    await seedRunFor([REST], "platform", { [REST]: spec.connection!.id });
+    const { tools } = await open([spec]);
+    const call = tools.get("rest__api_call")!;
+    const target = `http://127.0.0.1:${upstream.port}/x`;
+    const multipart = [
+      { name: "title", value: "hello" },
+      { name: "file", fromBytes: "aGk=", encoding: "base64", filename: "a.txt" },
+    ];
+    await expect(
+      call.execute("c1", { target, method: "POST", body: { multipart }, substituteBody: true }),
+    ).rejects.toThrow("substituteBody requires a text body");
+    expect(received).toEqual([]);
+    await call.execute("c2", {
+      target,
+      method: "POST",
+      // A caller's multipart Content-Type has no boundary: the serialized body's replaces it.
+      headers: { "Content-Type": "multipart/form-data" },
+      body: { multipart },
+    });
+    expect(received).toHaveLength(1);
+    const sent = received[0]!.body;
+    expect(sent).toContain('Content-Disposition: form-data; name="title"\r\n\r\nhello');
+    expect(sent).toContain('Content-Disposition: form-data; name="file"; filename="a.txt"');
+    expect(sent).toContain("\r\n\r\nhi\r\n");
   });
 
   it("journals a response body the upstream breaks off, naming no credential", async () => {

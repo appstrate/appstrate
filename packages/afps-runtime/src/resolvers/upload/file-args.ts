@@ -6,7 +6,8 @@
  * the workspace before the call goes to the side that holds the credential:
  *
  * - `body: { fromFile }` becomes the canonical `{ fromBytes, encoding: "base64" }`,
- *   so the model authors a tiny argument and the bytes never enter its context;
+ *   and so does each `fromFile` part of a `{ multipart }` body, so the model
+ *   authors a tiny argument and the bytes never enter its context;
  * - `responseMode: { toFile }` is taken off the arguments and handed back, for
  *   the result's shaping to write the response body there.
  *
@@ -47,46 +48,80 @@ function formatBytes(bytes: number): string {
   return `${bytes} bytes`;
 }
 
+/** Read one workspace file into memory, refused past `maxBytes`. */
+async function readBodyFile(
+  path: string,
+  maxBytes: number,
+  opts: ResolveApiCallBodyOptions,
+  what: string,
+): Promise<Uint8Array> {
+  const cannotRead = (err: unknown) =>
+    new ApiCallBodyResolveError(
+      `api_call: cannot read ${what} ${JSON.stringify(path)}: ${getErrorMessage(err)}`,
+    );
+  let size: number;
+  try {
+    ({ size } = await opts.files.stat(path, opts.signal));
+  } catch (err) {
+    throw cannotRead(err);
+  }
+  if (size > maxBytes) {
+    throw new ApiCallBodyResolveError(
+      `api_call: ${what} ${JSON.stringify(path)} is ${size} bytes, over the ${formatBytes(maxBytes)} ` +
+        `request-body cap for workspace files on the platform runtime — the bytes cross the ` +
+        `boundary to the credential proxy as base64, so there is no streaming. Use {ns}__api_upload ` +
+        `(resumable) or a dedicated integration for larger payloads.`,
+    );
+  }
+  try {
+    const stream = await opts.files.read(path, { maxBytes, signal: opts.signal });
+    return await readAllBounded(stream, maxBytes, opts.signal);
+  } catch (err) {
+    opts.signal?.throwIfAborted();
+    throw cannotRead(err);
+  }
+}
+
+const toBase64 = (data: Uint8Array) => Buffer.from(data).toString("base64");
+
 /**
- * Resolve a `{ fromFile }` body to `{ fromBytes, encoding: "base64" }`. Every
- * other body shape (string, `fromBytes`, multipart, null) passes through.
+ * Resolve the workspace files of a body: `{ fromFile }` becomes
+ * `{ fromBytes, encoding: "base64" }`, and so does each `fromFile` part of a
+ * `{ multipart }` body (its `filename` defaulting to the file's basename), the
+ * parts' files sharing one cap. Every other body shape passes through.
  */
 export async function resolveApiCallBody(
   body: unknown,
   opts: ResolveApiCallBodyOptions,
 ): Promise<unknown> {
   if (body == null || typeof body !== "object") return body;
-  const fromFile = (body as Record<string, unknown>).fromFile;
-  if (typeof fromFile !== "string") return body;
-
   const maxBytes = opts.maxBytes ?? MAX_REQUEST_BODY_SIZE;
-  const cannotRead = (err: unknown) =>
-    new ApiCallBodyResolveError(
-      `api_call: cannot read body file ${JSON.stringify(fromFile)}: ${getErrorMessage(err)}`,
-    );
-  let size: number;
-  try {
-    ({ size } = await opts.files.stat(fromFile, opts.signal));
-  } catch (err) {
-    throw cannotRead(err);
+  const fromFile = (body as Record<string, unknown>).fromFile;
+  if (typeof fromFile === "string") {
+    const data = await readBodyFile(fromFile, maxBytes, opts, "body file");
+    return { fromBytes: toBase64(data), encoding: "base64" };
   }
-  if (size > maxBytes) {
-    throw new ApiCallBodyResolveError(
-      `api_call: body file ${JSON.stringify(fromFile)} is ${size} bytes, over the ${formatBytes(maxBytes)} ` +
-        `request-body cap for { fromFile } on the platform runtime — the bytes cross the ` +
-        `boundary to the credential proxy as base64, so there is no streaming. Use {ns}__api_upload ` +
-        `(resumable) or a dedicated integration for larger payloads.`,
-    );
+  const parts = (body as Record<string, unknown>).multipart;
+  if (!Array.isArray(parts)) return body;
+  let remaining = maxBytes;
+  const resolved: unknown[] = [];
+  for (const part of parts) {
+    const path = (part as Record<string, unknown> | null)?.fromFile;
+    if (typeof path !== "string") {
+      resolved.push(part);
+      continue;
+    }
+    const data = await readBodyFile(path, remaining, opts, "multipart file");
+    remaining -= data.byteLength;
+    const { fromFile: _path, filename, ...rest } = part as Record<string, unknown>;
+    resolved.push({
+      ...rest,
+      fromBytes: toBase64(data),
+      encoding: "base64",
+      filename: typeof filename === "string" ? filename : (path.split("/").pop() ?? path),
+    });
   }
-  let data: Uint8Array;
-  try {
-    const stream = await opts.files.read(fromFile, { maxBytes, signal: opts.signal });
-    data = await readAllBounded(stream, maxBytes, opts.signal);
-  } catch (err) {
-    opts.signal?.throwIfAborted();
-    throw cannotRead(err);
-  }
-  return { fromBytes: Buffer.from(data).toString("base64"), encoding: "base64" };
+  return { ...(body as Record<string, unknown>), multipart: resolved };
 }
 
 /** An `api_call`'s arguments with their file references resolved, or the error that ends the call. */

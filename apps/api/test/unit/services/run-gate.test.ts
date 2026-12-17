@@ -259,7 +259,7 @@ describe("run gate — bounded wait", () => {
     slot.release();
   });
 
-  it("still bounds a run held by a closed gate", async () => {
+  it("still bounds a run held by a closed gate, which the stop, not capacity, ended", async () => {
     const { gate, finalized } = gateWith(1, 40);
     const running = await gate.acquire("run_a", signal());
     const queued = gate.acquire("run_b", signal());
@@ -267,8 +267,8 @@ describe("run gate — bounded wait", () => {
     gate.close();
     running.release();
 
-    await expect(queued).rejects.toThrow(RUN_CAPACITY_TIMEOUT_ERROR);
-    expect(finalized).toEqual([["run_b", RUN_CAPACITY_TIMEOUT_ERROR]]);
+    await expect(queued).rejects.toThrow(PLATFORM_STOPPED_RUN_ERROR);
+    expect(finalized).toEqual([["run_b", PLATFORM_STOPPED_RUN_ERROR]]);
   });
 });
 

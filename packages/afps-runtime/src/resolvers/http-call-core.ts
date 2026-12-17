@@ -342,20 +342,78 @@ export const apiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(apiCallReques
   target: "draft-7",
 }) as JSONSchema;
 
+/** A multipart body of text fields and inline bytes only: what crosses to the credential side. */
+const inlineMultipartBodySchema = z
+  .object({
+    multipart: z
+      .array(z.union([multipartTextPartSchema, multipartBytesPartSchema]))
+      .min(1)
+      .describe("Compose a multipart/form-data body mixing text fields and inline bytes"),
+  })
+  .strict();
+
+/** An inline multipart body: its text fields and inline-bytes parts. */
+export type InlineMultipartBody = z.infer<typeof inlineMultipartBodySchema>;
+
 /**
- * {@link apiCallRequestSchema} for a caller with no workspace: the body is a string or inline
- * bytes, and no response mode (each of its forms writes or spills to a file). Strict, as its JSON
- * schema announces: a workspace-bound form is refused, never dropped.
+ * {@link apiCallRequestSchema} for a caller with no workspace: the body is a string, inline
+ * bytes or a multipart of text fields and inline bytes, and no response mode (each of its forms
+ * writes or spills to a file). Strict, as its JSON schema announces: a workspace-bound form is
+ * refused, never dropped.
  */
 export const inlineApiCallRequestSchema = apiCallRequestSchema
   .omit({ responseMode: true })
   .extend({
     body: z
-      .union([z.string(), fromBytesBodySchema.strict(), z.null()])
+      .union([z.string(), fromBytesBodySchema.strict(), inlineMultipartBodySchema, z.null()])
       .optional()
-      .describe(`Request body: a string, or ${FROM_BYTES_BODY_RULE}.`),
+      .describe(
+        `Request body: a string, ${FROM_BYTES_BODY_RULE}, ` +
+          "or { multipart: [...] } to compose a multipart/form-data body of text fields and inline bytes.",
+      ),
   })
   .strict();
+
+/**
+ * {@link apiCallRequestSchema} for a loop that reaches its workspace through a port and sends the
+ * call to a credential side holding none: every body form, and `responseMode.toFile` alone (a large
+ * response is kept aside by the platform, so no inline cap is offered). Strict, as its JSON schema
+ * announces.
+ */
+export const workspaceApiCallRequestSchema = apiCallRequestSchema
+  .extend({
+    body: z
+      .union([
+        z.string(),
+        fromFileBodySchema.strict(),
+        fromBytesBodySchema.strict(),
+        multipartBodySchema.strict(),
+        z.null(),
+      ])
+      .optional()
+      .describe(
+        `Request body. ${API_CALL_BODY_FROM_FILE_RULE} Use { fromFile: 'path' } (workspace-relative) for a body in a file, ` +
+          `${FROM_BYTES_BODY_RULE}, ` +
+          "or { multipart: [...] } to compose a multipart/form-data body mixing text fields and workspace files.",
+      ),
+    responseMode: z
+      .object({
+        toFile: z
+          .string()
+          .describe(
+            "Workspace-relative path to stream the response body into (use for binary downloads)",
+          ),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/** {@link workspaceApiCallRequestSchema} as the JSON Schema a tool announces. */
+export const workspaceApiCallRequestJsonSchema: JSONSchema = z.toJSONSchema(
+  workspaceApiCallRequestSchema,
+  { target: "draft-7" },
+) as JSONSchema;
 
 /** What a caller is told of `api_call` arguments its schema refuses. */
 export function invalidApiCallArguments(error: z.ZodError): string {
@@ -1106,6 +1164,52 @@ async function buildMultipartBytes(
   }
   const arrayBuffer = await tempResp.arrayBuffer();
   return { bytes: toArrayBufferUint8(new Uint8Array(arrayBuffer)), contentType };
+}
+
+/**
+ * Serialize an inline multipart body (text fields and inline bytes) to bytes, with the
+ * `Content-Type` carrying its boundary. The total unencoded size is checked against `maxBytes`.
+ */
+export async function serializeInlineMultipart(
+  body: InlineMultipartBody,
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string }> {
+  const fd = new FormData();
+  let totalSize = 0;
+  for (const part of body.multipart) {
+    if ("value" in part) {
+      fd.append(
+        part.name,
+        part.contentType ? new Blob([part.value], { type: part.contentType }) : part.value,
+      );
+      totalSize += Buffer.byteLength(part.value, "utf8");
+    } else {
+      const decoded = decodeBase64Body(part.fromBytes, part.encoding, maxBytes);
+      totalSize += decoded.byteLength;
+      const blob = new Blob([decoded], { type: part.contentType ?? "application/octet-stream" });
+      // An undefined filename would serialize as the literal "undefined".
+      if (part.filename != null) fd.append(part.name, blob, part.filename);
+      else fd.append(part.name, blob);
+    }
+    if (totalSize > maxBytes) {
+      throw new ResolverError(
+        "RESOLVER_BODY_TOO_LARGE",
+        `Multipart body exceeds ${maxBytes} bytes`,
+        {
+          max: maxBytes,
+        },
+      );
+    }
+  }
+  const serialized = new Response(fd);
+  const contentType = serialized.headers.get("content-type");
+  if (!contentType) {
+    throw new ResolverError(
+      "RESOLVER_BODY_INVALID",
+      "Failed to serialize multipart body: missing Content-Type with boundary",
+    );
+  }
+  return { bytes: toArrayBufferUint8(new Uint8Array(await serialized.arrayBuffer())), contentType };
 }
 
 /**

@@ -10,12 +10,20 @@
  */
 
 import { afterEach, describe, it, expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UPSTREAM_META_KEY } from "@appstrate/mcp-transport";
 import type { CallToolResult } from "@appstrate/mcp-transport";
-import { readUpstreamMeta, shapeApiCallResponse } from "../src/api-call-files.ts";
+import { apiCallSurface, readUpstreamMeta, shapeApiCallResponse } from "../src/api-call-files.ts";
 import { localWorkspacePort } from "../src/workspace-port.ts";
 
 /** The shaper over a structural result: the fixtures below carry only the fields it reads. */
@@ -235,5 +243,49 @@ describe("readUpstreamMeta — the parser's own allowlist", () => {
     expect(() =>
       readUpstreamMeta({ content: [], _meta: {} } as unknown as CallToolResult),
     ).toThrow();
+  });
+});
+
+describe("apiCallSurface — a workspace run's arguments", () => {
+  it("reads each multipart file part from the workspace, and keeps text fields as they are", async () => {
+    const root = ws();
+    writeFileSync(join(root, "report.csv"), "a,b\n");
+    const planned = await apiCallSurface(localWorkspacePort(root)).plan({
+      method: "POST",
+      target: "https://x.example/upload",
+      body: {
+        multipart: [
+          { name: "title", value: "hello" },
+          { name: "file", fromFile: "report.csv", contentType: "text/csv" },
+        ],
+      },
+    });
+    expect(planned).toEqual({
+      args: {
+        method: "POST",
+        target: "https://x.example/upload",
+        body: {
+          multipart: [
+            { name: "title", value: "hello" },
+            {
+              name: "file",
+              contentType: "text/csv",
+              fromBytes: Buffer.from("a,b\n").toString("base64"),
+              encoding: "base64",
+              filename: "report.csv",
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("refuses a response mode it does not announce instead of dropping it", async () => {
+    const planned = await apiCallSurface(localWorkspacePort(ws())).plan({
+      method: "GET",
+      target: "https://x.example/a",
+      responseMode: { maxInlineBytes: 600_000 },
+    });
+    expect(planned).toEqual({ error: expect.stringContaining("Invalid api_call arguments") });
   });
 });

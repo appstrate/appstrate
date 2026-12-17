@@ -35,6 +35,7 @@ import { getAppstrateConnectMeta } from "@appstrate/core/integration";
 import { createDecipheriv, randomBytes } from "node:crypto";
 
 import { toCredentialStringMap } from "@appstrate/connect/integration-credentials";
+import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { bounded } from "../../lib/bounded.ts";
 import { signRunToken } from "../../lib/run-token.ts";
@@ -55,7 +56,10 @@ import {
 } from "@appstrate/core/integration";
 import { effectiveMcpServerType } from "@appstrate/core/mcp-server";
 import { runnerEgressFor, type AfpsManifestAuth } from "../integration-manifest-helpers.ts";
-import { assertSandboxBackend, getSandboxBackend } from "../orchestrator/sandbox-backends.ts";
+import {
+  getSandboxBackend,
+  SANDBOX_BACKEND_MISSING_DETAIL,
+} from "../orchestrator/sandbox-backends.ts";
 import { assertRunCapacityReady } from "../orchestrator/agent-runtime-readiness.ts";
 import {
   fetchSidecar,
@@ -397,7 +401,22 @@ class ConnectRunExecutor implements ConnectToolExecutor {
     // phase is done (see `assertRunCapacityReady`), and on an instance with no
     // sandbox backend. An injected backend (tests) is the caller's contract.
     assertRunCapacityReady();
-    if (!this.backend) assertSandboxBackend();
+    if (!this.backend && getSandboxBackend() === null) {
+      // The public `detail` is deliberately generic: `POST /api/integrations/connect/submit` is
+      // the HOSTED end-user form, reachable by someone outside the organization, and the remedy
+      // (`SANDBOX_ADAPTER`) is the operator's deployment configuration. It is logged here instead.
+      logger.warn("Connect login refused: this instance has no sandbox backend", {
+        integrationId: execution.integrationId,
+        remedy: SANDBOX_BACKEND_MISSING_DETAIL,
+      });
+      throw new ApiError({
+        status: 409,
+        code: "sandbox_backend_missing",
+        title: "Conflict",
+        detail:
+          "This connection method is unavailable on this deployment. Contact your administrator.",
+      });
+    }
     const backend = this.backend ?? getSandboxBackend()!;
     // Prefix comes from the grant module so the mint site and the
     // `/internal/*` discriminator can never drift apart.

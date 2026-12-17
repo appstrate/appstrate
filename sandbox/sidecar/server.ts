@@ -99,6 +99,7 @@ function startConnectMode(resultKey: Buffer): ReturnType<typeof createConnectRes
   );
   return createConnectResultApp({
     sidecarAuthToken: env.sidecarAuthToken,
+    ...(env.runId && { runId: env.runId }),
     result,
     // The launcher normally stops the sidecar by id once it read the result; this exit is for
     // a launcher that cannot.

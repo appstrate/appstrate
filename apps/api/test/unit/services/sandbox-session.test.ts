@@ -100,7 +100,12 @@ function open(
   opts: FakeSandboxOptions = {},
   health: Partial<SandboxHealthWatch> = {},
   signal = new AbortController().signal,
-  extra: Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs"> = {},
+  {
+    timeout = 60,
+    ...extra
+  }: Pick<OpenSandboxSessionInput, "workspaceBusyRetryMs"> & {
+    timeout?: number;
+  } = {},
 ): { fake: FakeSandbox; opening: Promise<SandboxSession> } {
   fake = startFakeSandbox({ tools: { [LOCAL]: [{ name: "exec" }] }, ...opts });
   const opening = openSandboxSession({
@@ -109,7 +114,7 @@ function open(
       bundle: bundle(),
       runToken: "run-token",
       proxyUrl: null,
-      timeout: 60,
+      timeout,
       resources: defaultTestAgentResources(),
       llmConfig: { contextWindow: null, maxTokens: null } as AppstrateRunPlan["llmConfig"],
     },
@@ -306,6 +311,12 @@ describe("a sandbox's spawn time", () => {
     }
     return spawns;
   }
+
+  it("asks the backend for a lifetime in whole seconds, under a fractional timeout", async () => {
+    const { fake, opening } = open({}, {}, undefined, { timeout: 90.5 });
+    await opening;
+    expect(fake.starts.map((s) => s.maxLifetimeSeconds)).toEqual([91 + 600]);
+  });
 
   it("is recorded once the sidecar answers", async () => {
     expect(await spawnsDuring(() => open().opening)).toEqual(["ok"]);

@@ -42,7 +42,10 @@ import {
   checkDockerNetworkBudget,
   dockerComposeUp,
   findRunningComposeProject as findRunningComposeProjectImport,
+  dataScriptCommands,
   isDockerAvailable,
+  pendingDataScriptsRefusal,
+  stopAppstrateService,
   waitForAppstrate,
   writeComposeFile,
   writeEnvFile as writeComposeEnv,
@@ -1851,6 +1854,11 @@ async function installDockerTier(
   // regression where someone drops the catch block is caught by the
   // helper's own unit test rather than needing a full install E2E to
   // notice the silent coverage loss.
+  // A release whose one-off data scripts are pending refuses to boot until they run. Its
+  // migrations are applied by then, so the previous version is no fallback: the upgrade keeps the
+  // new configuration, stops the platform and names the scripts to run with this release's image.
+  // Assigned inside the step: typed so the check after it is not narrowed to `null`.
+  let pendingDataScripts = null as string[] | null;
   await runWithRollback(
     dir,
     backedUp,
@@ -1904,11 +1912,18 @@ async function installDockerTier(
       );
 
       // Healthcheck.
-      await withSpinner(
-        "Waiting for Appstrate to become healthy",
-        () => waitForAppstrate(localUrl),
-        "Appstrate is healthy",
-      );
+      try {
+        await withSpinner(
+          "Waiting for Appstrate to become healthy",
+          () => waitForAppstrate(localUrl),
+          "Appstrate is healthy",
+        );
+      } catch (err) {
+        if (mode !== "upgrade") throw err;
+        pendingDataScripts = await pendingDataScriptsRefusal(dir, project.name);
+        if (!pendingDataScripts) throw err;
+        await stopAppstrateService(dir, project.name);
+      }
 
       // Persist the project-name binding on success. Written AFTER the
       // healthcheck so a stack that never came up doesn't leave a
@@ -1927,6 +1942,22 @@ async function installDockerTier(
       if (backedUp.length > 0) await cleanupBackups(dir, backedUp);
     },
   );
+
+  if (pendingDataScripts) {
+    note(
+      `This release refuses to start until its one-off data scripts have run.\n` +
+        `Back up the database first (pg_dump), then from ${dir} run, in order\n` +
+        `(each script once as a dry run, then with --apply):\n\n` +
+        dataScriptCommands(project.name, pendingDataScripts)
+          .map((command) => `  ${command}`)
+          .join("\n") +
+        `\n\nWhat each script changes: scripts/migration/README.md in the release.`,
+      "Data scripts pending",
+    );
+    throw new Error(
+      "Upgrade not finished: the platform is stopped until its data scripts have run (commands above).",
+    );
+  }
 
   // Firecracker post-install (runs AFTER the platform is committed — a
   // runner-install hiccup must never roll back the healthy stack). Same-host

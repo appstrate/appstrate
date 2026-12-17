@@ -3,8 +3,8 @@
 
 /**
  * 0071 — every agent stored before this release declares `@appstrate/sandbox`, required (#2646).
- * Run BEFORE the release first serves (`pg_dump` first; the release adds no migration): it
- * refuses to boot while a manifest below is left (the `0071` entry of
+ * Run after the release's migrations (drizzle `0135`) and before it first serves (`pg_dump`
+ * first): it refuses to boot while a manifest below is left (the `0071` entry of
  * `PENDING_DATA_SCRIPTS`, `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Why, and
  * rollback: scripts/migration/README.md, "0071".
  *

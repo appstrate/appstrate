@@ -25,10 +25,12 @@ import { isPlatformRequestHeader } from "@appstrate/connect/platform-request-hea
 import {
   decodeStrictBase64,
   inlineApiCallRequestSchema,
+  serializeInlineMultipart,
   type CookieJar,
   invalidApiCallArguments,
   templateHost,
 } from "@appstrate/afps-runtime/resolvers";
+import { ResolverError } from "@appstrate/afps-runtime/errors";
 import {
   apiUploadToolDescriptor,
   createApiUploadEngine,
@@ -327,7 +329,10 @@ async function callApi(
   signal: AbortSignal,
 ): Promise<CallToolResult> {
   const integrationId = spec.integrationId;
-  const body = requestBody(args, getCredentialProxyLimits().max_request_bytes);
+  const { value: body, contentType: bodyContentType } = await requestBody(
+    args,
+    getCredentialProxyLimits().max_request_bytes,
+  );
   await assertRunDeclaresIntegration(integrationId, run, run.id);
   const bound = requireRunBoundConnection(
     integrationId,
@@ -364,9 +369,13 @@ async function callApi(
     );
   const headers = Object.fromEntries(
     Object.entries(args.headers ?? {}).filter(
-      ([key]) => !isPlatformRequestHeader(key.toLowerCase()),
+      ([key]) =>
+        !isPlatformRequestHeader(key.toLowerCase()) &&
+        // A serialized multipart body carries its own boundary.
+        !(bodyContentType && key.toLowerCase() === "content-type"),
     ),
   );
+  if (bodyContentType) headers["content-type"] = bodyContentType;
   let result;
   try {
     result = await proxyCall({
@@ -463,22 +472,35 @@ function responseBlock(
 
 /**
  * The request body the proxy sends: a string as is, `fromBytes` decoded as strict base64
- * (RFC 4648 §4), within the credential proxy's request cap.
+ * (RFC 4648 §4), a multipart serialized with its `Content-Type`, within the credential proxy's
+ * request cap.
  */
-function requestBody(args: ApiCallArgs, maxBytes: number): string | Uint8Array | null {
+async function requestBody(
+  args: ApiCallArgs,
+  maxBytes: number,
+): Promise<{ value: string | Uint8Array | null; contentType?: string }> {
   const { body } = args;
-  if (body === undefined || body === null) return null;
+  if (body === undefined || body === null) return { value: null };
+  if (typeof body === "object" && args.substituteBody) {
+    throw new Error(
+      "substituteBody requires a text body — pass body as a string, not { fromBytes } or { multipart }.",
+    );
+  }
+  if (typeof body === "object" && "multipart" in body) {
+    try {
+      const { bytes, contentType } = await serializeInlineMultipart(body, maxBytes);
+      return { value: bytes, contentType };
+    } catch (err) {
+      if (err instanceof ResolverError) throw new Error(err.message, { cause: err });
+      throw err;
+    }
+  }
   let size: number;
   let value: string | Uint8Array;
   if (typeof body === "string") {
     value = body;
     size = new TextEncoder().encode(body).byteLength;
   } else {
-    if (args.substituteBody) {
-      throw new Error(
-        "substituteBody requires a text body — pass body as a string, not { fromBytes }.",
-      );
-    }
     const decoded = decodeStrictBase64(body.fromBytes);
     if (decoded === "invalid") {
       throw new Error(
@@ -491,5 +513,5 @@ function requestBody(args: ApiCallArgs, maxBytes: number): string | Uint8Array |
   if (size > maxBytes) {
     throw new Error(`Request body exceeds CREDENTIAL_PROXY_LIMITS.max_request_bytes (${maxBytes})`);
   }
-  return value;
+  return { value };
 }

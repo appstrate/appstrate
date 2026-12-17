@@ -58,12 +58,6 @@ async function readErrorMessage(res: Response): Promise<string> {
 }
 
 /**
- * A daemon call that did not succeed. `status` is the daemon's answer, or
- * `undefined` when none arrived (unreachable, timed out, connection lost).
- * The message carries no host path, no address and no header value: a
- * failed start becomes the run's error, which its user reads.
- */
-/**
  * The daemon speaks another protocol than this platform: the one fix is to
  * upgrade a side. The address goes to the log; the message can end up in a
  * run's error, so it names the variable, not its value.
@@ -80,6 +74,12 @@ function protocolMismatch(env: RemoteRunnerEnv, daemonProtocol: number): Error {
   );
 }
 
+/**
+ * A daemon call that did not succeed. `status` is the daemon's answer, or
+ * `undefined` when none arrived (unreachable, timed out, connection lost).
+ * The message carries no host path, no address and no header value: a
+ * failed start becomes the run's error, which its user reads.
+ */
 class RunnerCallError extends Error {
   constructor(
     message: string,
@@ -300,12 +300,6 @@ export class RemoteFirecrackerSandboxBackend implements SandboxBackend {
   }
 
   /**
-   * Reclaims the sandboxes whose microVM has already exited — provably
-   * finished, whoever started them. A running microVM is spared: the
-   * runner host may be shared by several platform instances, and one of
-   * them may still own it.
-   */
-  /**
    * The ids of every sandbox the daemon holds, whoever started them —
    * another platform sharing the runner host included — a start still in
    * flight included (its stop waits for the start). Needs no
@@ -321,6 +315,12 @@ export class RemoteFirecrackerSandboxBackend implements SandboxBackend {
     return parsed.data.sandboxes;
   }
 
+  /**
+   * Reclaims the sandboxes whose microVM has already exited — provably
+   * finished, whoever started them. A running microVM is spared: the
+   * runner host may be shared by several platform instances, and one of
+   * them may still own it.
+   */
   async cleanupOrphans(): Promise<SandboxCleanupReport> {
     const res = await this.call(RUNNER_ROUTES.reapSandboxes);
     const parsed = reapResponseSchema.safeParse(await res.json().catch(() => undefined));

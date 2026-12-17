@@ -64,6 +64,26 @@ export const SIDECAR_IDLE_TIMEOUT_SECONDS = 255;
 const REFUSAL_LOG_INTERVAL_MS = 60_000;
 
 /**
+ * The `Host` a sidecar app answers (`control-host.ts`): the DNS-rebinding defence covers the whole
+ * port, `/health` included. Every sidecar HTTP app installs it first; `exempt` names the one path
+ * that applies the predicate itself. Without a `Host` header (an in-process `app.request`), the
+ * URL's host stands for it.
+ */
+export function controlHostMiddleware(
+  runId: string | undefined,
+  exempt?: string,
+): MiddlewareHandler {
+  return async (c, next) => {
+    if (exempt !== undefined && c.req.path === exempt) return next();
+    const host = c.req.header("host") ?? new URL(c.req.url).host;
+    if (!isControlHostAllowed(hostnameOf(host), runId)) {
+      return c.json({ error: "invalid_host", message: "this Host is not the sidecar's" }, 403);
+    }
+    await next();
+  };
+}
+
+/**
  * The deny-by-default token gate: every path but `/health` needs {@link SIDECAR_AUTH_HEADER}
  * matching `expected` ({@link isAuthorizedRequest}). Every sidecar HTTP app installs it
  * before its first route, so a route added later is protected without anyone saying so. A runner
@@ -211,18 +231,9 @@ export function createApp(deps: AppDeps): Hono {
   const { config } = deps;
   const app = new Hono();
 
-  // The `Host` every route answers (`control-host.ts`), checked before anything else: the
-  // DNS-rebinding defence covers the whole port, `/health` included. `/mcp` applies the same
-  // predicate itself, answering in JSON-RPC. Without a `Host` header (an in-process
-  // `app.request`), the URL's host stands for it.
-  app.use("*", async (c, next) => {
-    if (c.req.path === "/mcp") return next();
-    const host = c.req.header("host") ?? new URL(c.req.url).host;
-    if (!isControlHostAllowed(hostnameOf(host), deps.runId)) {
-      return c.json({ error: "invalid_host", message: "this Host is not the sidecar's" }, 403);
-    }
-    await next();
-  });
+  // The `Host` every route answers, checked before anything else. `/mcp` applies the same
+  // predicate itself, answering in JSON-RPC.
+  app.use("*", controlHostMiddleware(deps.runId, "/mcp"));
 
   // DENY BY DEFAULT, with `/health` as the single exemption: a route added to this app later is
   // protected without anyone remembering to say so. `/health` discloses one bit (the process

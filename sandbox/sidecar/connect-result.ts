@@ -13,7 +13,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import type { CredentialBundle } from "@appstrate/connect/connect";
 import type { SidecarConnectResult } from "@appstrate/core/sidecar-types";
-import { parseWaitMs, sidecarAuthMiddleware } from "./app.ts";
+import { controlHostMiddleware, parseWaitMs, sidecarAuthMiddleware } from "./app.ts";
 
 /** Seal the captured bundle: plaintext credentials never leave the sidecar. */
 export function sealConnectBundle(bundle: CredentialBundle, key: Buffer): string {
@@ -24,13 +24,16 @@ export function sealConnectBundle(bundle: CredentialBundle, key: Buffer): string
 }
 
 /**
- * `GET /health` (open) and `GET /connect/result?wait_ms=` behind the sidecar token. The result
+ * `GET /health` (open) and `GET /connect/result?wait_ms=` behind the sidecar token, both behind
+ * the control port's `Host` check. The result
  * route answers `{ sealed }` or `{ error }` once the connect run settled, and `204` when it has
  * not settled within `wait_ms` (poll again). `onResultRead` is called once, on the first answer
  * that carries the result; the route keeps answering it after that.
  */
 export function createConnectResultApp(deps: {
   sidecarAuthToken: string;
+  /** The connect run's id: the sidecar's container name a platform in a container reaches. */
+  runId?: string;
   result: Promise<SidecarConnectResult>;
   onResultRead?: () => void;
 }): Hono {
@@ -40,6 +43,7 @@ export function createConnectResultApp(deps: {
     settled = value;
   });
   const app = new Hono();
+  app.use("*", controlHostMiddleware(deps.runId));
   app.use("*", sidecarAuthMiddleware(deps.sidecarAuthToken));
   app.get("/health", (c) => c.json({ status: "ok" }));
   app.get("/connect/result", async (c) => {

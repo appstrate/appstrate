@@ -338,7 +338,7 @@
   "apiError.missing_integration_connection": "An integration connection is missing or must be chosen before launching.",
   "apiError.model_not_configured": "No model is configured for this agent. Pick one or set the organization's default model.",
   "apiError.run_capacity_starting": "Run execution is still starting up, retry in a few seconds.",
-  "apiError.sandbox_backend_missing": "This agent needs a sandbox (the terminal and files, or another local integration), and this instance has none. An administrator can enable one by setting SANDBOX_ADAPTER in the platform's configuration.",
+  "apiError.sandbox_backend_missing": "This instance has no sandbox, which this action needs (the terminal and files, or a local integration). Contact its administrator.",
   "apiError.model_credential_missing": "This model's key is gone. Choose its models again under Settings › Organization settings › Models.",
   "apiError.model_needs_reconnection": "This model's key must be reconnected.",
   "apiError.model_disabled": "The default model must stay accessible to the organization. First pick another default model, or give access back to this one.",

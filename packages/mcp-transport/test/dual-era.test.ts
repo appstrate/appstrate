@@ -19,7 +19,7 @@ import {
   MODERN_PROTOCOL_VERSION,
 } from "@appstrate/mcp-transport/testing";
 import { UnsupportedProtocolVersionError } from "@modelcontextprotocol/server";
-import { isRequestRejection, serveDualEraPost } from "../../../../src/modules/mcp/dual-era.ts";
+import { isRequestRejection, serveDualEraPost } from "../src/dual-era.ts";
 
 const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const URL_ = "http://mcp.test/mcp";

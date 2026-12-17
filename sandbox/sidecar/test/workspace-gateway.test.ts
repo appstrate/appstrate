@@ -945,6 +945,25 @@ describe("docker-archive backend", () => {
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2);
   });
 
+  it("a body cut while the engine read it is incomplete, and the file emptied, whatever the engine answered", async () => {
+    const { engine, calls } = engineDouble(
+      async (call, stream) => {
+        if (call.method === "HEAD") return new Response(null, { status: 200 });
+        if (!stream) return new Response(null, { status: 200 });
+        // The engine extracts what it read, then answers its own error on the short archive.
+        await new Response(stream).arrayBuffer().catch(() => {});
+        return new Response("unexpected EOF", { status: 500 });
+      },
+      { readBody: false },
+    );
+    const short: WriteBody = { size: 10, stream: new Blob([encode("1234")]).stream() };
+    expect(await createDockerArchiveBackend(holder, engine).write(["f"], short)).toEqual({
+      ok: false,
+      failure: "incomplete_body",
+    });
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2);
+  });
+
   /** The backend listing `root` (the sidecar's mount of the volume), its engine recording calls. */
   const listing = (
     limits: Parameters<typeof mountWorkspaceGateway>[2] = WORKSPACE_GATEWAY_LIMITS,

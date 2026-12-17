@@ -64,7 +64,7 @@ appstrate self-update
 appstrate install --dir ~/appstrate
 ```
 
-Re-running `appstrate install` on an existing directory is an upgrade. It keeps your `.env` values (secrets included, so sessions and stored credentials survive), sets `APPSTRATE_VERSION` to the CLI's version, rewrites `docker-compose.yml`, starts the stack and waits for the health check. It inherits the installed tier, and restores the previous files if a step fails. To move to a specific version, pin it in the install script and let the script run the installer. `APPSTRATE_VERSION` takes the release with or without its `v` (`1.0.0-beta.68` or `v1.0.0-beta.68`). With `--yes`, the script installs and verifies that CLI, then runs `appstrate install --yes` with it, passing on the flags you give after `--`. The installer pins the images to the CLI's own version: the script does not hand `APPSTRATE_VERSION` on to it.
+Re-running `appstrate install` on an existing directory is an upgrade. It keeps your `.env` values (secrets included, so sessions and stored credentials survive), sets `APPSTRATE_VERSION` to the CLI's version, rewrites `docker-compose.yml`, starts the stack and waits for the health check. It inherits the installed tier, and restores the previous files if a step fails, with one exception: when the new release refuses to start because one of its data scripts has not run, its migrations are already applied, so the installer keeps the new files, stops the `appstrate` service and prints the commands that run each script with the new image (a dry run, then `--apply`) and start the stack again. Take a `pg_dump` before you run them. To move to a specific version, pin it in the install script and let the script run the installer. `APPSTRATE_VERSION` takes the release with or without its `v` (`1.0.0-beta.68` or `v1.0.0-beta.68`). With `--yes`, the script installs and verifies that CLI, then runs `appstrate install --yes` with it, passing on the flags you give after `--`. The installer pins the images to the CLI's own version: the script does not hand `APPSTRATE_VERSION` on to it.
 
 ```bash
 curl -fsSL https://get.appstrate.dev | APPSTRATE_VERSION=1.0.0-beta.68 bash -s -- --yes --dir ~/appstrate
@@ -88,7 +88,7 @@ docker compose pull
 docker compose up -d
 ```
 
-If you track the repository's Compose file, diff it against yours before you replace it: a new release can add services, volumes or environment lines. A variable that your file does not forward never reaches the container, and a file from before 1.0.0-beta.65 forwards fewer than the current ones (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
+Some releases change the Compose file itself, and then bumping `APPSTRATE_VERSION` is not enough: the release notes say so under "Operators" (the release that moved the agent loop out of its container, for one, no longer publishes the agent image an earlier file pulls, and reads `SANDBOX_ADAPTER` and `RUNNER_IMAGE_PI`, which an earlier file does not forward). Replace your file with the release's, or diff it against yours before you replace it: a new release can add services, volumes or environment lines. A variable that your file does not forward never reaches the container, and a file from before 1.0.0-beta.65 forwards fewer than the current ones (see [Docker Compose](/self-hosting/docker-compose#compose-forwards-only-what-it-lists)).
 
 </Tab>
 

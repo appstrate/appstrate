@@ -143,7 +143,10 @@ describe("connect-run failures at the route boundary", () => {
       await submitHosted(ctx, { email: "a@b.c", password: "pw" }),
     ]) {
       expect(res.status).toBe(409);
-      expect(((await res.json()) as ProblemBody).code).toBe("sandbox_backend_missing");
+      const body = (await res.json()) as ProblemBody;
+      expect(body.code).toBe("sandbox_backend_missing");
+      // The hosted form is reachable from outside the organization: the remedy is logged only.
+      expect(JSON.stringify(body)).not.toContain("SANDBOX_ADAPTER");
     }
   });
 });

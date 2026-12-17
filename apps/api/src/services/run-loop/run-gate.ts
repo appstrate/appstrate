@@ -185,10 +185,16 @@ export function createRunGate(options: RunGateOptions): RunGate {
           logger.warn("run gate: no capacity within the bound — run failed", {
             runId,
             boundMs,
+            closed,
           });
           await beat.stop();
           waiting.delete(runId);
-          return await cut(runId, signal, RUN_CAPACITY_TIMEOUT_ERROR);
+          // Once the gate closed, the platform is stopping: that, not capacity, ended the wait.
+          return await cut(
+            runId,
+            signal,
+            closed ? PLATFORM_STOPPED_RUN_ERROR : RUN_CAPACITY_TIMEOUT_ERROR,
+          );
         }
         throw err;
       } finally {
@@ -230,6 +236,11 @@ export function closeRunGate(): void {
  */
 export function sealRunGate(): string[] {
   return runGate.seal();
+}
+
+/** The runs waiting at the gate now, oldest first; nothing is sealed. */
+export function runsWaitingAtRunGate(): string[] {
+  return runGate.queuedRuns();
 }
 
 export function runGateStats(): RunGateStats {

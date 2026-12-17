@@ -27,7 +27,7 @@ import {
   finalizeHostedRunsOnStop,
   PLATFORM_STOP_FINALIZE_TIMEOUT_MS,
 } from "../services/run-loop/platform-stop.ts";
-import { closeRunGate } from "../services/run-loop/run-gate.ts";
+import { closeRunGate, runsWaitingAtRunGate } from "../services/run-loop/run-gate.ts";
 import { stopUploadGc } from "../services/uploads.ts";
 import { stopFileGc } from "../services/files.ts";
 import { stopStorageDeletionWorker } from "../services/storage-deletion.ts";
@@ -77,7 +77,8 @@ async function waitForRunsAndProxy(): Promise<void> {
       count: inFlight,
       timeoutMs: SHUTDOWN_TIMEOUT_MS,
     });
-    const drained = await waitForInFlight(SHUTDOWN_TIMEOUT_MS);
+    // A run waiting at the closed gate never starts: the finalisation after the wait takes it.
+    const drained = await waitForInFlight(SHUTDOWN_TIMEOUT_MS, runsWaitingAtRunGate);
     if (!drained) {
       logger.warn("Shutdown timeout reached, forcing exit", {
         remaining: getInFlightCount(),
