@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -30,6 +31,8 @@ const { INITIAL_CONVERSATION_SIDEBAR_STATE, conversationSidebarReducer, openTool
 const { publishLiveConversation, withdrawLiveConversation } =
   await import("@appstrate/module-chat/live-conversation");
 const { ChatTransportProvider } = await import("@appstrate/module-chat/ui");
+const { createChatThread } =
+  await import("../../../../../packages/module-chat/src/ui/chat-thread.ts");
 
 /** The chat's transport, so the conversation's own read is built as the page builds it. */
 const TRANSPORT = {
@@ -65,24 +68,63 @@ const RUNS_PROPS = {
   onSelectFile: noop,
 };
 
-/** The conversation as the server stores it, its assistant turns holding `turns`' parts. */
-function seedConversation(queryClient: QueryClient, turns: unknown[][]) {
+/** A call of the conversation: its `tool_call` part and, once it answered, its response. */
+interface StoredCall {
+  call: Record<string, unknown>;
+  response?: Record<string, unknown>;
+}
+
+/** The transcript of `turns`, each a user message and a reply making its calls; `open`: the last runs. */
+function entriesOf(turns: StoredCall[][], { open = false }: { open?: boolean } = {}) {
+  let id = 0;
+  const next = () => String(++id);
+  return turns.flatMap((calls, i) => {
+    const responses = calls.flatMap(({ response }) => (response ? [response] : []));
+    return [
+      {
+        id: next(),
+        kind: "message",
+        role: "user",
+        parts: [{ type: "text", content: `tour ${i}` }],
+      },
+      { id: next(), kind: "message", role: "assistant", parts: calls.map(({ call }) => call) },
+      ...(responses.length > 0
+        ? [{ id: next(), kind: "message", role: "tool", parts: responses }]
+        : []),
+      ...(open && i === turns.length - 1
+        ? []
+        : [
+            {
+              id: next(),
+              kind: "step",
+              type: "turn_end",
+              level: "info",
+              data: { finish_reason: "stop" },
+            },
+          ]),
+    ];
+  }) as PublicTranscriptEntry[];
+}
+
+/** The conversation as the server stores it: its row, and a transcript of `turns`. */
+function seedConversation(queryClient: QueryClient, turns: StoredCall[][]) {
+  const path = { params: { path: { id: "chs_1" } } };
+  queryClient.setQueryData(["get", "/api/orgs/{orgId}/chat/sessions/{id}", path], {
+    id: "chs_1",
+    title: "Rapport",
+    generating: false,
+    unread: false,
+    updatedAt: "2026-11-26T10:00:00.000Z",
+    createdAt: "2026-11-26T09:00:00.000Z",
+    spaceId: "spc_a",
+    restricted: false,
+    space_ids: ["spc_a"],
+    usage: {},
+    skills: { discovery: true, pins: [] },
+  });
   queryClient.setQueryData(
-    ["get", "/api/orgs/{orgId}/chat/sessions/{id}", { params: { path: { id: "chs_1" } } }],
-    {
-      id: "chs_1",
-      title: "Rapport",
-      generating: false,
-      unread: false,
-      updatedAt: "2026-11-26T10:00:00.000Z",
-      createdAt: "2026-11-26T09:00:00.000Z",
-      spaceId: "spc_a",
-      restricted: false,
-      space_ids: ["spc_a"],
-      usage: {},
-      skills: { discovery: true, pins: [] },
-      messages: turns.map((parts, i) => ({ id: `msg_${i + 1}`, role: "assistant", parts })),
-    },
+    ["get", "/api/orgs/{orgId}/chat/sessions/{id}/transcript", path],
+    entriesOf(turns),
   );
 }
 
@@ -148,8 +190,9 @@ const rowsOf = (html: string) => html.split("aria-expanded=").length - 1;
 const GMAIL = { kind: "integration", id: "@acme/gmail", display_name: "Gmail" };
 
 /**
- * A stored tool part: an action unless `lookup`, ran for `durationMs` when given, presented as the
- * platform stamps it (`integration`: a call that reached Gmail).
+ * A stored call: an action unless `lookup`, ran for `durationMs` when given, presented as the
+ * platform stamps it (`integration`: a call that reached Gmail). `state` is its outcome:
+ * answered, failed, or none yet.
  */
 function toolPart(
   toolCallId: string,
@@ -161,32 +204,38 @@ function toolPart(
     presentation = integration ? { call: "proxied_request", subject: GMAIL } : undefined,
   }: {
     lookup?: boolean;
-    state?: string;
+    state?: "output-available" | "output-error" | "input-available";
     durationMs?: number;
     integration?: boolean;
     presentation?: Record<string, unknown>;
   } = {},
-) {
-  const outcome = {
-    ...(durationMs === undefined ? {} : { durationMs }),
-    ...(presentation ? { presentation } : {}),
+): StoredCall {
+  const call = {
+    type: "tool_call",
+    id: toolCallId,
+    name: integration ? "call_integration_tool" : "invoke_operation",
+    arguments: { operation_id: toolCallId },
+    ...(lookup ? { lookup: true } : {}),
   };
+  if (state === "input-available") return { call };
   return {
-    type: integration ? "tool-call_integration_tool" : "tool-invoke_operation",
-    toolCallId,
-    state,
-    input: { operation_id: toolCallId },
-    ...(state === "output-available" ? { output: { ok: true } } : {}),
-    ...(state === "output-error" ? { errorText: "boom" } : {}),
-    ...(lookup ? { callProviderMetadata: { appstrate: { lookup: true } } } : {}),
-    ...(Object.keys(outcome).length > 0 ? { resultProviderMetadata: { appstrate: outcome } } : {}),
+    call,
+    response: {
+      type: "tool_call_response",
+      id: toolCallId,
+      response: state === "output-error" ? "boom" : { ok: true },
+      is_error: state === "output-error",
+      ...(durationMs === undefined ? {} : { duration_ms: durationMs }),
+      ...(presentation ? { presentation } : {}),
+    },
   };
 }
 
-/** A stored part as a call without outcome stamp: still running, or cut before it resolved. */
-function unstamped(part: ReturnType<typeof toolPart>) {
-  const { resultProviderMetadata: _stamp, ...rest } = part;
-  return rest;
+/** A stored call without outcome stamp: still running, or cut before it resolved. */
+function unstamped({ call, response }: StoredCall): StoredCall {
+  if (!response) return { call };
+  const { presentation: _presentation, duration_ms: _duration, ...rest } = response;
+  return { call, response: rest };
 }
 
 describe("the context panel, closed", () => {
@@ -257,7 +306,7 @@ describe("the context panel, closed", () => {
 describe("the summary, open", () => {
   /** The summary once its conversation holds `parts` and its runs reads answered. */
   function summary(
-    parts: unknown[],
+    parts: StoredCall[],
     runs: unknown[] | ReturnType<typeof list>,
     { active = true, prepare }: { active?: boolean; prepare?: (qc: QueryClient) => void } = {},
   ): string {
@@ -403,7 +452,7 @@ describe("the summary, open", () => {
   });
 
   it("waits for the integrations reached in their place, the calls shown meanwhile", () => {
-    const pending = (parts: unknown[]) =>
+    const pending = (parts: StoredCall[]) =>
       summary(parts, [], {
         prepare: (qc) => qc.removeQueries({ queryKey: integrationsKey, exact: true }),
       });
@@ -467,7 +516,7 @@ describe("the Info tab, open", () => {
 
 describe("the Tools tab, open", () => {
   function tools(
-    turns: unknown[][],
+    turns: StoredCall[][],
     {
       showLookups = false,
       openToolCallId = null,
@@ -613,13 +662,14 @@ describe("the Tools tab, open", () => {
 
   it("reads the open chat's turn in flight: its call without outcome is running", () => {
     publishLiveConversation("chs_1", {
-      messages: [
-        {
-          id: "msg_1",
-          role: "assistant",
-          parts: [toolPart("call_live", { state: "input-available" })],
-        },
-      ] as never,
+      messages: createChatThread()({
+        entries: entriesOf([[toolPart("call_live", { state: "input-available" })]], {
+          open: true,
+        }),
+        live: [],
+        pending: [],
+        running: true,
+      }),
       running: true,
     });
     try {

@@ -37,7 +37,7 @@ import { logger } from "../src/logger.ts";
 import type { ChatPlatformDeps } from "../src/platform-services.ts";
 import type { ChatModelResolution } from "@appstrate/core/chat-contract";
 import type { UsageRejection } from "@appstrate/core/module";
-import type { UIMessage } from "ai";
+import type { SubmittedMessage } from "../src/user-entry.ts";
 import { reachableSpace } from "./reachable-space.ts";
 import { transcriptService } from "./transcript-service.ts";
 
@@ -121,11 +121,16 @@ function fakeDeps(o: DepsOverrides): ChatPlatformDeps {
     recordChatUsage: async () => {},
     checkUsageAllowed: o.checkUsageAllowed,
     transcript: transcriptService,
+    // A refused turn reaches no attachment, no file and no space read.
+    resolveChatAttachment: () => Promise.reject(new Error("no attachment in this test")),
+    readChatAttachment: async () => null,
+    cleanupSessionFiles: async () => {},
+    reachableSpaces: () => Promise.reject(new Error("no space read in this test")),
   } as ChatPlatformDeps;
 }
 
-function userTurn(id: string, text: string): UIMessage {
-  return { id, role: "user", parts: [{ type: "text", text }] } as UIMessage;
+function userTurn(id: string, text: string): SubmittedMessage {
+  return { id, role: "user", parts: [{ type: "text", text }] };
 }
 
 const REJECTION: UsageRejection = {

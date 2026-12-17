@@ -65,7 +65,7 @@ import {
   unwrapToolResult,
 } from "./tool-result.ts";
 
-/** A tool part's props: the part, and what its stored part says (`useStoredResults`). */
+/** A tool part's props: the part, and what its response says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {
   stored?: StoredResult | undefined;
 };
@@ -115,10 +115,9 @@ function RunLaunchLine({
   );
 }
 
-/** A call as its thread line reads it: the assistant-ui part, and what its stored part says. */
+/** A call as its thread line reads it: the assistant-ui part, and what its response says. */
 type LineCall = Parameters<typeof deriveToolPhase>[0] & {
   readonly toolCallId: string;
-  readonly providerMetadata?: unknown;
   readonly stored?: StoredResult | undefined;
 };
 
@@ -310,8 +309,8 @@ export function ImportPackageBreakout(props: ToolPartProps) {
 
 // `run_and_wait` is its own MCP tool (not invoke_operation), outside any activity group, so it
 // draws its own block — the run's line the invoke-operation run-launch branch renders, in the room
-// a group takes (`ACTIVITY_BLOCK_CLASS`). Chat emits the run id as a preliminary result; the line is
-// mounted for the call's whole life.
+// a group takes (`ACTIVITY_BLOCK_CLASS`). The run's id arrives with the call's response; until then
+// the line says the run is starting.
 //
 // A launch refused for a missing connection (409) carries a ready-to-open
 // `connect_url` per actionable integration, so the connect cards render

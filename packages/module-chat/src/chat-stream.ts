@@ -71,6 +71,7 @@ import type { TurnSpaces } from "./pi-chat/mcp-tools.ts";
 import { turnCapabilities } from "./capabilities.ts";
 import { mintTurnId } from "./session-id.ts";
 import { userEntryOf } from "./user-entry.ts";
+import type { ChatTurnAccepted } from "./attachments.ts";
 
 function usageRejectionResponse(rejection: UsageRejection): Response {
   const status = rejection.status ?? 403;
@@ -215,14 +216,6 @@ export function recordTurnUsage(
         logger.warn("chat usage metering failed", { err: String(err) });
       },
     );
-}
-
-/** What the send route answers: the turn started, and where its message was stored. */
-export interface ChatTurnAccepted {
-  turn_id: string;
-  user_entry_id: string;
-  /** The stored file each `upload://` of the message became. */
-  uploads: { uri: string; file: { id: string; spaceId: string } }[];
 }
 
 export async function handleChatStream(

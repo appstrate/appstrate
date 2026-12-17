@@ -73,6 +73,12 @@ export interface UsageSnapshot {
  */
 export const MAX_OUTPUT_REJECTIONS = 5;
 
+/** What a host knows of a tool call when it is made: how it is shown, whether it only looks up. */
+export interface ToolCallStamp {
+  presentation?: ToolPresentation;
+  lookup?: true;
+}
+
 /** What a host keeps of one tool response in place of Pi's raw result. */
 export interface ToolResponseRecord {
   response: unknown;
@@ -92,8 +98,8 @@ export interface TranscriptDriverOptions {
   onUsage?: (snapshot: UsageSnapshot) => void | Promise<void>;
   /** A stop was requested (a cancel, a deadline): an aborted message that follows is no failure. */
   stopRequested?: () => boolean;
-  /** How a call of `toolName` with `args` is shown; stamped on its `tool_call` part. */
-  toolPresentation?: (toolName: string, args: unknown) => ToolPresentation | undefined;
+  /** What a call of `toolName` with `args` is known to be when made; stamped on its `tool_call` part. */
+  toolCallStamp?: (toolName: string, args: unknown) => ToolCallStamp | undefined;
   /** What a tool response records of Pi's `result`. Default: the result itself. */
   toolResponse?: (toolName: string, result: unknown, isError: boolean) => ToolResponseRecord;
   /** Byte budget of one call's arguments and of its response. Default `boundContent`'s. */
@@ -342,14 +348,15 @@ export function createTranscriptDriver(
         }
         case "toolCall": {
           if (!block.id || !block.name) return [];
-          const presentation = options.toolPresentation?.(block.name, block.arguments);
+          const stamp = options.toolCallStamp?.(block.name, block.arguments);
           return [
             {
               type: "tool_call",
               id: block.id,
               name: block.name,
               arguments: boundContent(block.arguments ?? {}, limit),
-              ...(presentation ? { presentation } : {}),
+              ...(stamp?.presentation ? { presentation: stamp.presentation } : {}),
+              ...(stamp?.lookup ? { lookup: true as const } : {}),
             },
           ];
         }

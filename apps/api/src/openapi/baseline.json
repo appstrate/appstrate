@@ -49820,6 +49820,10 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "spaceId": {
+                              "type": "string",
+                              "minLength": 1
                             }
                           },
                           "required": ["type", "uri", "mime_type"],
@@ -49856,7 +49860,7 @@
                               "type": "string",
                               "const": "integration_resumed"
                             },
-                            "package_id": {
+                            "packageId": {
                               "type": "string",
                               "minLength": 1
                             },
@@ -50299,6 +50303,10 @@
                                   "additionalProperties": false
                                 }
                               ]
+                            },
+                            "lookup": {
+                              "type": "boolean",
+                              "const": true
                             }
                           },
                           "required": ["type", "id", "name", "arguments"],

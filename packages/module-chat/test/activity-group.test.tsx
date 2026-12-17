@@ -8,12 +8,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import * as React from "react";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
-import { AssistantRuntimeProvider, ThreadPrimitive } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
+import { ThreadPrimitive } from "@assistant-ui/react";
 import { Collapsible } from "@appstrate/ui/components/collapsible";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { ActivityGroup } from "../src/ui/activity-group.tsx";
@@ -21,51 +20,53 @@ import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.t
 import { ActivityModeContext, type ActivityMode } from "../src/ui/activity-mode.ts";
 import { ThinkingStatus } from "../src/ui/reasoning.tsx";
 import { testHost } from "./test-host.ts";
+import {
+  ThreadRuntime,
+  assistantEntry,
+  threadOf,
+  toolCallPart,
+  toolEntry,
+  toolResponsePart,
+  turnEndEntry,
+  userEntry,
+  type AssistantPartFixture,
+  type ToolResponseFixture,
+} from "./thread-fixture.tsx";
 
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
-type Parts = ChatHelpers["messages"][number]["parts"];
-
-function chat(parts: Parts, status: ChatHelpers["status"]): ChatHelpers {
-  const noop = async () => {};
-  return {
-    id: "chat_1",
-    messages: [
-      { id: "msg_user", role: "user", parts: [{ type: "text", text: "Bonjour" }] },
-      { id: "msg_assistant", role: "assistant", parts },
-    ],
-    status,
-    setMessages: () => {},
-    sendMessage: noop,
-    regenerate: noop,
-    stop: noop,
-    resumeStream: noop,
-    addToolResult: noop,
-    addToolOutput: noop,
-    addToolApprovalResponse: noop,
-    clearError: () => {},
-  };
+/** One piece of the reply: a part of the model's message, with the response to it once landed. */
+interface Piece {
+  part: AssistantPartFixture;
+  response?: ToolResponseFixture;
 }
 
-const lookup = (id: string, done: boolean) =>
-  ({
-    type: "dynamic-tool",
-    toolName: "search",
-    toolCallId: id,
-    input: { query: id },
-    ...(done
-      ? { state: "output-available", output: { results: [] } }
-      : { state: "input-available" }),
-  }) as const;
+/** The turn still runs (`streaming`), or its `turn_end` closed it (`ready`). */
+type Status = "streaming" | "ready";
 
-const answer = { type: "text", text: "Voilà.", state: "done" } as const;
+/** The thread of one turn: the user's message, then the model's `pieces`, in order. */
+function turnEntries(pieces: readonly Piece[], status: Status): PublicTranscriptEntry[] {
+  const entries: PublicTranscriptEntry[] = [userEntry("e_user", "Bonjour")];
+  pieces.forEach(({ part, response }, i) => {
+    entries.push(assistantEntry(`e_a${i}`, [part]));
+    if (response) entries.push(toolEntry(`e_t${i}`, [response]));
+  });
+  if (status === "ready") entries.push(turnEndEntry("e_end"));
+  return entries;
+}
+
+const lookup = (id: string, done: boolean): Piece => ({
+  part: toolCallPart(id, "search", { query: id }),
+  ...(done ? { response: toolResponsePart(id, { results: [] }) } : {}),
+});
+
+const answer: Piece = { part: { type: "text", content: "Voilà." } };
 
 /** What the group keeps in view: the same element in every render. */
 const BREAKOUT = <i data-breakout />;
 
 /** The element tree `ActivityGroup` returns for the group of `indices`. */
 function groupTree(
-  parts: Parts,
-  status: ChatHelpers["status"],
+  pieces: readonly Piece[],
+  status: Status,
   indices: number[],
   { elapsedMs = 0 }: { elapsedMs?: number } = {},
 ): ReactElement<{ children: ReactNode[] }> {
@@ -74,14 +75,15 @@ function groupTree(
     tree = ActivityGroup({ indices, stored: new Map(), children: BREAKOUT });
     return null;
   }
+  const running = status === "streaming";
+  const messages = threadOf(turnEntries(pieces, status), { running });
   function Turn() {
-    const runtime = useAISDKRuntime(chat(parts, status));
     return (
-      <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadRuntime messages={messages} isRunning={running}>
         <ThreadPrimitive.Messages
           components={{ UserMessage: () => null, AssistantMessage: Probe }}
         />
-      </AssistantRuntimeProvider>
+      </ThreadRuntime>
     );
   }
   // The turn's clock counts from the messages' creation (`new Date()`) to `Date.now()`: shifting
@@ -104,7 +106,7 @@ function groupTree(
 /** The root's two children: the line, then the breakout. */
 function slots(tree: ReactElement<{ children: ReactNode[] }>) {
   const [line, breakout] = tree.props.children as [
-    ReactElement<{ lead?: ReactNode }>,
+    ReactElement<{ lead?: ReactNode; children?: ReactNode }>,
     ReactElement<{ value: ActivityMode; children: ReactNode }>,
   ];
   return { line, breakout };
@@ -156,17 +158,13 @@ describe("an activity group's tree over a turn", () => {
   });
 
   it("opens a running group of reasoning alone that will say more, and folds it once settled", () => {
-    const thinking = {
-      type: "reasoning",
-      text: "Je cherche.\nPuis je lis.",
-      state: "streaming",
-    } as const;
+    const thinking: Piece = { part: { type: "reasoning", content: "Je cherche.\nPuis je lis." } };
     setActivityAutoOpenEnabled(true);
     try {
       const live = slots(groupTree([thinking], "streaming", [0])).line;
       expect(live.type).toBe(Collapsible);
       expect(html(live)).toContain('aria-expanded="true"');
-      const done = slots(groupTree([{ ...thinking, state: "done" }, answer], "ready", [0])).line;
+      const done = slots(groupTree([thinking, answer], "ready", [0])).line;
       expect(html(done)).toContain('aria-expanded="false"');
     } finally {
       setActivityAutoOpenEnabled(false);
@@ -191,12 +189,8 @@ describe("an activity group's tree over a turn", () => {
     const failed = groupTree(
       [
         {
-          type: "dynamic-tool",
-          toolName: "search",
-          toolCallId: "s1",
-          input: { query: "s1" },
-          state: "output-error",
-          errorText: "Recherche impossible",
+          part: toolCallPart("s1", "search", { query: "s1" }),
+          response: toolResponsePart("s1", "Recherche impossible", { is_error: true }),
         },
         answer,
       ],

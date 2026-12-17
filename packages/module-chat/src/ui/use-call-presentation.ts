@@ -1,44 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the thread's lines read off a call's stored part, where the context panel reads it:
- * assistant-ui's `tool-call` part drops `resultProviderMetadata` (`@assistant-ui/ai-sdk`), so it
- * is read off the AI SDK message behind it (`getExternalStoreMessages`).
+ * What the thread's lines read off a call's response, where the context panel reads it: the
+ * response part behind each tool-call part (`chat-thread.ts` puts the call and its response on
+ * the part's `artifact`).
  */
 
 import * as React from "react";
-import { getExternalStoreMessages, useAuiState, type ThreadMessage } from "@assistant-ui/react";
-import { isToolUIPart, type UIMessage } from "ai";
-import {
-  readAppstrateToolPartMetadata,
-  type AppstrateToolPartMetadata,
-} from "@appstrate/core/chat-turn-metadata";
+import { useAuiState, type ThreadMessage } from "@assistant-ui/react";
+import type { ToolResponsePart } from "./chat-thread.ts";
 import { outcomeSpaceOf } from "./conversation-scope.ts";
+import { callRecordOf, responseOutcome, type CallOutcome } from "./tool-presentation.ts";
 
-/** A call's outcome stamp, parsed once when its result lands. */
-export type StoredResult = AppstrateToolPartMetadata;
+/** A call's outcome, read once when its response lands. */
+export type StoredResult = CallOutcome;
 
 export type StoredResults = ReadonlyMap<string, StoredResult>;
 
-/** The resolved space rides on the stored part's outcome stamp, success or failure. */
-export function callPartSpaceOf(part: {
-  providerMetadata?: unknown;
-  stored?: StoredResult | undefined;
-}): string | undefined {
-  return outcomeSpaceOf(part.stored, part.providerMetadata);
+/** The resolved space rides on the call's outcome, success or failure. */
+export function callPartSpaceOf(part: { stored?: StoredResult | undefined }): string | undefined {
+  return outcomeSpaceOf(part.stored);
 }
 
-/** The stored parts' `resultProviderMetadata` of the tool calls behind `message`, by call id. */
-export function resultMetadataOf(message: ThreadMessage): Map<string, unknown> {
-  const metadata = new Map<string, unknown>();
-  for (const source of getExternalStoreMessages<UIMessage>(message)) {
-    for (const part of source.parts) {
-      if (isToolUIPart(part) && "resultProviderMetadata" in part) {
-        metadata.set(part.toolCallId, part.resultProviderMetadata);
-      }
-    }
+/** The responses of the tool calls of `message`, by call id. */
+export function responsesOf(message: ThreadMessage): Map<string, ToolResponsePart> {
+  const responses = new Map<string, ToolResponsePart>();
+  for (const part of message.content) {
+    if (part.type !== "tool-call") continue;
+    const response = callRecordOf(part)?.response;
+    if (response) responses.set(part.toolCallId, response);
   }
-  return metadata;
+  return responses;
 }
 
 function sameEntries(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>): boolean {
@@ -48,13 +40,14 @@ function sameEntries(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unk
 }
 
 /**
- * Keeps the last map while its entries are the same objects: the in-flight message is copied on
- * every chunk, its parts' `resultProviderMetadata` is not, and a fresh map would re-render forever.
+ * Keeps the last map while its entries are the same objects: the message in progress is
+ * converted again on every piece, its stored responses are not, and a fresh map would re-render
+ * forever.
  */
-function stableResultMetadataSelector() {
-  let last: ReadonlyMap<string, unknown> = new Map();
+function stableResponsesSelector() {
+  let last: ReadonlyMap<string, ToolResponsePart> = new Map();
   return (s: { message: ThreadMessage }) => {
-    const next = resultMetadataOf(s.message);
+    const next = responsesOf(s.message);
     if (!sameEntries(last, next)) last = next;
     return last;
   };
@@ -62,14 +55,11 @@ function stableResultMetadataSelector() {
 
 /** The current message's stored results, by call id: a new value only when one lands. */
 export function useStoredResults(): StoredResults {
-  const [select] = React.useState(stableResultMetadataSelector);
-  const metadata = useAuiState(select);
+  const [select] = React.useState(stableResponsesSelector);
+  const responses = useAuiState(select);
   return React.useMemo(() => {
     const results = new Map<string, StoredResult>();
-    for (const [id, resultProviderMetadata] of metadata) {
-      const outcome = readAppstrateToolPartMetadata(resultProviderMetadata);
-      if (outcome) results.set(id, outcome);
-    }
+    for (const [id, response] of responses) results.set(id, responseOutcome(response)!);
     return results;
-  }, [metadata]);
+  }, [responses]);
 }

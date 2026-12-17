@@ -12,12 +12,11 @@ import frChat from "../../../apps/web/src/locales/fr/chat.json" with { type: "js
 const retryPrompt = frChat["turn.retryPrompt"];
 
 type ChatBody = {
-  messages: Array<{ role: string; parts: Array<{ type: string; text?: string }> }>;
+  message: { role: string; parts: Array<{ type: string; text?: string }> };
 };
 
-function lastUserText(body: ChatBody): string {
-  const message = body.messages.findLast((m) => m.role === "user");
-  return (message?.parts ?? [])
+function userText(body: ChatBody): string {
+  return body.message.parts
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join("");
@@ -51,7 +50,7 @@ test("retrying a failed turn sends the retry prompt, keeps the draft and throws 
   await retry.click();
 
   await expect.poll(() => bodies.length).toBe(2);
-  expect(lastUserText(bodies[1]!)).toBe(retryPrompt);
+  expect(userText(bodies[1]!)).toBe(retryPrompt);
   await expect(composer).toHaveText("brouillon");
   expect(pageErrors).toEqual([]);
 });

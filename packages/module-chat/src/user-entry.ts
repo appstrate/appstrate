@@ -23,7 +23,7 @@ function resumedPart(message: SubmittedMessage): UserPart | undefined {
   const { packageId, name, icon } = parsed.data;
   return {
     type: "integration_resumed",
-    ...(packageId ? { package_id: packageId } : {}),
+    ...(packageId ? { packageId } : {}),
     ...(name ? { name } : {}),
     ...(icon ? { icon } : {}),
   };
@@ -55,6 +55,7 @@ export async function userEntryOf(
         mime_type: resolved.mime,
         ...(resolved.name ? { name: resolved.name } : {}),
         size: resolved.size,
+        spaceId: resolved.spaceId,
       });
     } else if (part.type === AGENT_PROMPT_PART_TYPE && launch) {
       parts.push({ type: "agent_launch", ...launch });

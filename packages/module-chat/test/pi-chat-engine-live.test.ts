@@ -511,7 +511,7 @@ async function runTurn(
     },
   };
 
-  const usage: ChatUsageRecord[] = [];
+  const usage: Omit<ChatUsageRecord, "credentialId">[] = [];
   const history = turn.history ?? [];
   const prompt = userEntry(String(history.length + 1), turn.text ?? "dis bonjour", turn.files);
   const entries: TranscriptEntryBody[] = [];
@@ -1449,9 +1449,7 @@ describe("runPiChat against a stub provider", () => {
     const binding = createPiProxyModelBinding({
       model: {
         ...orgModel(),
-        modelId: "claude-sonnet-5-5",
         apiShape: "anthropic-messages",
-        providerId: "anthropic",
         pi_provider: "anthropic",
         pi_dialect: piModelDialect(record!),
       },

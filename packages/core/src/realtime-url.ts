@@ -42,3 +42,23 @@ export function realtimeOrgUrl(args: {
   const query = qs.toString();
   return `/api/orgs/${encodeURIComponent(args.orgId)}/realtime${query ? `?${query}` : ""}`;
 }
+
+/**
+ * URL of one transcript's live stream (`/api/realtime/transcript`): a run's (`runId`, with the
+ * space it is read in) or a conversation's (`chatSessionId`, session cookie only), resuming after
+ * the entry `after` the client holds. A role preview travels in the query, as on the other streams.
+ */
+export function realtimeTranscriptUrl(
+  args: (
+    { runId: string; orgId: string; spaceId: string } | { chatSessionId: string; orgId: string }
+  ) & { after?: string | null | undefined; viewAs?: string | null | undefined },
+): string {
+  const qs = new URLSearchParams(
+    "runId" in args
+      ? { runId: args.runId, orgId: args.orgId, spaceId: args.spaceId }
+      : { chat_session_id: args.chatSessionId, orgId: args.orgId },
+  );
+  if (args.after) qs.set("after", args.after);
+  if (args.viewAs) qs.set(VIEW_AS_QUERY, args.viewAs);
+  return `/api/realtime/transcript?${qs.toString()}`;
+}

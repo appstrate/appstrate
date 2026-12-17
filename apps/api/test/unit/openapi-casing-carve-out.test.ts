@@ -168,9 +168,9 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
     within: ["#/components/schemas/TranscriptEntry/"],
   },
   mediaType: {
-    reason: "AI SDK FileUIPart wire field",
+    reason: "the composer's file part (`{ url, mediaType, filename }`) in the message a turn sends",
     within: [
-      "#/paths/~1api~1orgs~1{orgId}~1chat/post/requestBody/content/application~1json/schema/properties/messages/items/properties/parts/items/",
+      "#/paths/~1api~1orgs~1{orgId}~1chat/post/requestBody/content/application~1json/schema/properties/message/properties/parts/items/",
     ],
   },
 };

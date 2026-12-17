@@ -22,7 +22,7 @@ import { render } from "../../test/render.tsx";
 import { ALL_SPACES, parseStudioSpace, runRest, studioPath } from "../../lib/addresses.ts";
 import { ConversationUsage } from "../../modules/chat/conversation-info.tsx";
 import { conversationStats } from "@appstrate/module-chat/conversation-stats";
-import { mergeTurnMetadata } from "@appstrate/core/chat-turn-metadata";
+import { createChatThread } from "../../../../../packages/module-chat/src/ui/chat-thread.ts";
 import chatFr from "../../locales/fr/chat.json";
 import i18n, { i18nReady } from "../../i18n.ts";
 
@@ -305,37 +305,38 @@ describe("chat run line", () => {
 });
 
 describe("conversation sidebar usage", () => {
-  const session = (windowAssumed: boolean) =>
-    ({
-      messages: [
+  const session = { usage: {} } as unknown as Parameters<typeof ConversationUsage>[0]["session"];
+  /** One answered turn, measured against a window the model declared or not. */
+  const messages = (windowAssumed: boolean) =>
+    createChatThread()({
+      entries: [
+        { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "salut" }] },
+        { id: "2", kind: "message", role: "assistant", parts: [{ type: "text", content: "ok" }] },
         {
-          id: "a1",
-          role: "assistant",
-          parts: [{ type: "text", text: "ok" }],
-          metadata: mergeTurnMetadata(undefined, {
-            finishReason: "stop",
-            stepCount: 1,
-            maxSteps: 16,
-            maxStepsReached: false,
-            modelId: "mdl_a",
-            modelLabel: "Model A",
+          id: "3",
+          kind: "step",
+          type: "turn_end",
+          level: "info",
+          data: {
+            finish_reason: "stop",
+            model_id: "mdl_a",
+            model_label: "Model A",
             context: {
               tokens: 64_000,
               window: 128_000,
-              compactAt: 100_000,
-              ...(windowAssumed ? { windowAssumed: true as const } : {}),
+              compact_at: 100_000,
+              ...(windowAssumed ? { window_assumed: true } : {}),
             },
-          }),
+          },
         },
       ],
-      usage: {},
-    }) as unknown as Parameters<typeof ConversationUsage>[0]["session"];
-  const usage = (assumed: boolean) => {
-    const conversation = session(assumed);
-    return (
-      <ConversationUsage session={conversation} stats={conversationStats(conversation.messages)} />
-    );
-  };
+      live: [],
+      pending: [],
+      running: false,
+    });
+  const usage = (assumed: boolean) => (
+    <ConversationUsage session={session} stats={conversationStats(messages(assumed))} />
+  );
 
   it("marks an assumed window with ≈ and says why", async () => {
     await i18nReady;

@@ -2,14 +2,13 @@
 
 /**
  * A conversation's tool calls, for the context panel, in order: pure, like `conversationStats`. It
- * reads the messages the open chat holds (`live-conversation.ts`), the turn in flight included.
- * Two notions of lookup live here, on purpose: the thread folds the calls the engine stamped before
- * they ran ({@link activityGroupOf}), so its lines never move when a result arrives; the panel's
- * count ({@link isPanelLookup}) also takes the reads presented once their result landed.
+ * reads the thread's messages (`chat-thread.ts`), the open chat's (`live-conversation.ts`) with the
+ * turn in flight, or a stored transcript's. Two notions of lookup live here, on purpose: the thread
+ * folds the calls the server stamped a lookup when they were made ({@link activityGroupOf}), so its
+ * lines never move when a result arrives; the panel's count ({@link isPanelLookup}) also takes the
+ * reads presented once their result landed.
  */
 
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { readAppstrateToolPartMetadata } from "@appstrate/core/chat-turn-metadata";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
   deriveToolPhase,
@@ -17,13 +16,19 @@ import {
   outcomePayloadOf,
   unwrapToolResult,
 } from "./tool-result.ts";
-import { callOutcome, callPresentation, presentationMethod } from "./tool-presentation.ts";
-import { callSpaceOf } from "./conversation-scope.ts";
+import { callRecordOf, presentationMethod, responseOutcome } from "./tool-presentation.ts";
+import { outcomeSpaceOf } from "./conversation-scope.ts";
 import { extractRunId } from "./run-events.ts";
 import type { ChatTranslate } from "./runtime-context.ts";
+import type {
+  AssistantThreadMessage,
+  ChatThreadMessage,
+  ToolCallPart,
+  ToolResponsePart,
+} from "./chat-thread.ts";
 
 /** `running` only while the call's turn runs: a call left without an outcome after it failed. */
-export type ConversationToolStatus = "running" | "success" | "error" | "denied";
+export type ConversationToolStatus = "running" | "success" | "error";
 
 export interface ConversationToolCall {
   toolCallId: string;
@@ -35,7 +40,7 @@ export interface ConversationToolCall {
   input: unknown;
   /** The unwrapped result, absent when the call failed without one. */
   output: unknown;
-  /** How the platform presented the call (`callPresentation`), for `showCall`. */
+  /** How the platform presented the call (its response's `presentation`), for `showCall`. */
   presentation?: ToolPresentation;
   status: ConversationToolStatus;
   /** What a failed call says, from its error text or its failure payload. */
@@ -55,18 +60,12 @@ export interface ConversationTools {
   calls: ConversationToolCall[];
 }
 
-type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
-
-/** The engine stamped the call a lookup before it ran (`appstrate.lookup`, `ui-stream-mapper.ts`). */
-function stampedLookup(callMetadata: unknown): boolean {
-  return readAppstrateToolPartMetadata(callMetadata)?.lookup === true;
-}
-
 export interface GroupablePart {
   readonly type: string;
   readonly toolName?: string;
   readonly toolCallId?: string;
-  readonly providerMetadata?: unknown;
+  /** A tool call's transcript parts (`chat-thread.ts`). */
+  readonly artifact?: unknown;
   readonly status?: { readonly type: string } | undefined;
   readonly result?: unknown;
   readonly isError?: boolean | undefined;
@@ -120,9 +119,9 @@ export function activityCounts(
     .join(" · ");
 }
 
-/** The engine stamped the part's call a lookup: counted as a consultation, the others as actions. */
+/** The server stamped the part's call a lookup: counted as a consultation, the others as actions. */
 export function isStampedLookup(part: GroupablePart): boolean {
-  return stampedLookup(part.providerMetadata);
+  return callRecordOf(part)?.call.lookup === true;
 }
 
 /** The message ends in an activity group, whose header then carries the turn's status region. */
@@ -164,85 +163,93 @@ export function runLineHoldsTurnStatus(
 
 /** The panel's lookup, unless it failed: a stamped call, or one presented as a read once its result landed. */
 export function isPanelLookup(
-  callMetadata: unknown,
+  stamped: boolean,
   presentation: ToolPresentation | undefined,
   status: ConversationToolStatus,
 ): boolean {
-  if (status === "error" || status === "denied") return false;
-  if (stampedLookup(callMetadata)) return true;
+  if (status === "error") return false;
+  if (stamped) return true;
   const method = presentationMethod(presentation);
   return method === "GET" || method === "HEAD";
 }
 
-function statusOf(part: ToolPart, turnRuns: boolean): ConversationToolStatus {
-  switch (part.state) {
-    case "output-denied":
-      return "denied";
-    case "output-available":
-      // A preliminary result (a run's progress) is not the call's outcome yet.
-      if (part.preliminary === true) return turnRuns ? "running" : "error";
-      return deriveToolPhase({ status: { type: "complete" }, result: part.output }) === "error"
-        ? "error"
-        : "success";
-    case "output-error":
-      return "error";
-    default:
-      // No outcome yet: running while its turn runs, cut short in a turn that ended.
-      return turnRuns ? "running" : "error";
-  }
+function statusOf(
+  response: ToolResponsePart | undefined,
+  turnRuns: boolean,
+): ConversationToolStatus {
+  // No outcome yet: running while its turn runs, cut short in a turn that ended.
+  if (!response) return turnRuns ? "running" : "error";
+  if (response.is_error) return "error";
+  return deriveToolPhase({ status: { type: "complete" }, result: response.response }) === "error"
+    ? "error"
+    : "success";
 }
 
-/** A turn streams by replacing its last message only: a finished one is derived once. */
+/** A reply settles once: its calls are derived once per state. */
 const byMessage = new WeakMap<
-  UIMessage,
+  AssistantThreadMessage,
   { turn: number; turnRuns: boolean; calls: ConversationToolCall[] }
 >();
 
 const byMessages = new WeakMap<
-  readonly UIMessage[],
+  readonly ChatThreadMessage[],
   { running: boolean; tools: ConversationTools }
 >();
 
-function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): ConversationToolCall[] {
+function toolCall(
+  message: AssistantThreadMessage,
+  turn: number,
+  turnRuns: boolean,
+  call: ToolCallPart,
+  response: ToolResponsePart | undefined,
+): ConversationToolCall {
+  const status = statusOf(response, turnRuns);
+  const outcome = responseOutcome(response);
+  const result = response && !response.is_error ? response.response : undefined;
+  const error =
+    status !== "error"
+      ? undefined
+      : extractErrorMessage(response?.is_error ? response.response : outcomePayloadOf(result));
+  const presentation = outcome?.presentation ?? call.presentation;
+  const spaceId = outcomeSpaceOf(outcome);
+  const runId = response?.run_id ?? (result !== undefined ? extractRunId(result) : undefined);
+  return {
+    toolCallId: call.id,
+    messageId: message.id,
+    turn,
+    toolName: call.name,
+    input: call.arguments,
+    output: result !== undefined ? unwrapToolResult(result) : undefined,
+    ...(presentation ? { presentation } : {}),
+    status,
+    ...(error ? { error } : {}),
+    ...(outcome?.durationMs !== undefined ? { durationMs: outcome.durationMs } : {}),
+    lookup: isPanelLookup(call.lookup === true, presentation, status),
+    ...(spaceId ? { spaceId } : {}),
+    ...(runId ? { runId } : {}),
+  };
+}
+
+function messageCalls(
+  message: AssistantThreadMessage,
+  turn: number,
+  turnRuns: boolean,
+): ConversationToolCall[] {
   const cached = byMessage.get(message);
   if (cached && cached.turn === turn && cached.turnRuns === turnRuns) return cached.calls;
+  const responses = new Map<string, ToolResponsePart>();
+  for (const entry of message.entries) {
+    if (entry.kind === "message" && entry.role === "tool") {
+      for (const part of entry.parts) responses.set(part.id, part);
+    }
+  }
   const calls: ConversationToolCall[] = [];
-  for (const part of message.parts) {
-    if (!isToolUIPart(part)) continue;
-    const toolName = getToolName(part);
-    const output = "output" in part ? unwrapToolResult(part.output) : undefined;
-    const status = statusOf(part, turnRuns);
-    const error =
-      status !== "error"
-        ? undefined
-        : extractErrorMessage(
-            part.state === "output-error"
-              ? part.errorText
-              : outcomePayloadOf("output" in part ? part.output : undefined),
-          );
-    const presentation = callPresentation(part);
-    const durationMs = callOutcome(part)?.durationMs;
-    const runId = "output" in part ? extractRunId(part.output) : undefined;
-    const spaceId = callSpaceOf({
-      providerMetadata: part.callProviderMetadata,
-      resultProviderMetadata:
-        "resultProviderMetadata" in part ? part.resultProviderMetadata : undefined,
-    });
-    calls.push({
-      toolCallId: part.toolCallId,
-      messageId: message.id,
-      turn,
-      toolName,
-      input: part.input,
-      output,
-      ...(presentation ? { presentation } : {}),
-      status,
-      ...(error ? { error } : {}),
-      ...(typeof durationMs === "number" ? { durationMs } : {}),
-      lookup: isPanelLookup(part.callProviderMetadata, presentation, status),
-      ...(spaceId ? { spaceId } : {}),
-      ...(runId ? { runId } : {}),
-    });
+  for (const entry of message.entries) {
+    if (entry.kind !== "message" || entry.role !== "assistant") continue;
+    for (const part of entry.parts) {
+      if (part.type !== "tool_call") continue;
+      calls.push(toolCall(message, turn, turnRuns, part, responses.get(part.id)));
+    }
   }
   byMessage.set(message, { turn, turnRuns, calls });
   return calls;
@@ -250,7 +257,7 @@ function messageCalls(message: UIMessage, turn: number, turnRuns: boolean): Conv
 
 /** The calls of `messages`, in order. `running`: the last message is the turn in flight. */
 export function conversationTools(
-  messages: readonly UIMessage[],
+  messages: readonly ChatThreadMessage[],
   { running = false }: { running?: boolean } = {},
 ): ConversationTools {
   const cached = byMessages.get(messages);

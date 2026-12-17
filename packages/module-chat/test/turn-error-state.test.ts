@@ -1,51 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { bindExternalStoreMessage } from "@assistant-ui/react";
 
 import {
   providedByMembers,
   turnErrorState as turnErrorStateOf,
 } from "../src/ui/turn-error-state.ts";
-import {
-  classifyClientTurnError,
-  clientTurnErrorForCategory,
-  clientTurnErrorFromMarker,
-  clientTurnErrorMarker,
-} from "../src/turn-error.ts";
+import { classifyClientTurnError } from "../src/turn-error.ts";
+import { convertChatMessage, type ChatThreadMessage } from "../src/ui/chat-thread.ts";
+import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 /** Echo the key so a test asserts WHICH sentence was chosen, not its wording. */
 const t = (key: string) => key;
 
 /**
- * `turnErrorState` reads an assistant-ui message. A message with no bound
- * source message falls back to itself, so a plain literal reaches the persisted
- * path — provided it carries what `turnMetadataFromMessage` requires to accept
- * the envelope at all: `metadata.appstrate.turn` with the three step counters.
- * `turn()` supplies those so each test states only the error fields it is about.
+ * `thread`'s last message as `turnErrorState` reads it: the assistant-ui message converted from
+ * it, bound to it as the external store binds it, so `turnEndOf` reaches its `turn_end`.
  */
-const message = (m: Record<string, unknown>) => m as never;
+function lastMessage(thread: readonly ChatThreadMessage[]) {
+  const source = thread[thread.length - 1]!;
+  const message = convertChatMessage(source) as object;
+  bindExternalStoreMessage(message as never, source);
+  return message as never;
+}
 
-const turn = (fields: Record<string, unknown>) => ({
-  metadata: {
-    appstrate: {
-      turn: { stepCount: 1, maxSteps: 30, maxStepsReached: false, ...fields },
-    },
-  },
-});
+/** A reply closed by a `turn_end` carrying `data` (`finish_reason`, `error_*`, `request_id`). */
+const turn = (data: Record<string, unknown>) =>
+  lastMessage(
+    threadOf([userEntry("u1", "hi"), assistantEntry("a1", "…"), turnEndEntry("e1", data)]),
+  );
 
 /**
- * `message.status.error` as assistant-ui actually stores it: the AI-SDK runtime
- * normalizes the thrown error with `toChatError` (`@assistant-ui/ai-sdk`, not
- * exported) into `{ code, message }`. Mirrored here rather than imported; the
- * `code` does not matter here, `turn-error-runtime.test.tsx` drives the real one.
+ * The error a send was refused with before any turn started, as the host's request throws it:
+ * the problem document's `status`, `code` and `requestId`, read structurally (`turnRefusalOf`).
  */
-const assistantError = (message: string) => ({ code: "unknown", message });
+const problem = (body: { status: number; code?: string; requestId?: string; detail?: string }) =>
+  body;
 
-/** A pre-stream refusal: the transport throws the problem+json body verbatim. */
-const problem = (body: Record<string, unknown>) => assistantError(JSON.stringify(body));
-
+/** A message sent from this page whose send was refused with `error`. */
 const failed = (error: unknown) =>
-  message({ status: { type: "incomplete", reason: "error", error } });
+  lastMessage(
+    threadOf([], {
+      pending: [
+        {
+          localId: "l1",
+          parts: [{ type: "text", content: "x" }],
+          userEntryId: null,
+          refusal: error,
+        },
+      ],
+    }),
+  );
 
 /** `turnErrorState`'s third argument: the reader's grants. */
 const member = () => false;
@@ -68,21 +74,21 @@ const credentialsOnly = (p: string) => p === "model-provider-credentials:write";
 
 describe("turnErrorState", () => {
   it("is null for a turn that did not fail", () => {
-    expect(turnErrorState(message({ status: { type: "complete" } }), t, member, true)).toBeNull();
-    expect(turnErrorState(message({}), t, member, true)).toBeNull();
+    expect(turnErrorState(turn({ finish_reason: "stop" }), t, member, true)).toBeNull();
+    const thread = threadOf([userEntry("u1", "hi"), assistantEntry("a1", "…")], { running: true });
+    expect(turnErrorState(lastMessage(thread), t, member, true)).toBeNull();
+    expect(turnErrorState(lastMessage(thread.slice(0, 1)), t, member, true)).toBeNull();
   });
 
   it("localizes the persisted category, which survives reload", () => {
     expect(
       turnErrorState(
-        message(
-          turn({
-            finishReason: "error",
-            errorCategory: "rate_limited",
-            errorRetryable: true,
-            requestId: "req_abc123",
-          }),
-        ),
+        turn({
+          finish_reason: "error",
+          error_category: "rate_limited",
+          error_retryable: true,
+          request_id: "req_abc123",
+        }),
         t,
         member,
         true,
@@ -90,12 +96,18 @@ describe("turnErrorState", () => {
     ).toEqual({ text: "turn.error.rateLimited", retryable: true, requestId: "req_abc123" });
   });
 
-  it("degrades a legacy category-less turn to the generic failure", () => {
-    // Turns persisted before the category existed carried the provider's own
-    // string. It is no longer read, so nothing unclassified reaches the UI.
-    expect(
-      turnErrorState(message(turn({ finishReason: "error", errorText: "boom" })), t, member, true),
-    ).toMatchObject({ text: "turn.error.unknown" });
+  it("degrades a failed turn carrying no category it knows to the generic failure", () => {
+    // Nothing unclassified reaches the UI: neither a provider string the step happens to
+    // carry nor a category this build has no sentence for.
+    for (const data of [
+      { finish_reason: "error", error_text: "boom" },
+      { finish_reason: "error", error_category: "boom" },
+    ]) {
+      expect(turnErrorState(turn(data), t, member, true)).toMatchObject({
+        text: "turn.error.unknown",
+        retryable: true,
+      });
+    }
   });
 
   it("surfaces the cause of a deadline turn that was failing all along", () => {
@@ -104,14 +116,12 @@ describe("turnErrorState", () => {
     // was going nowhere. Retry follows the cause, not the ceiling.
     expect(
       turnErrorState(
-        message(
-          turn({
-            finishReason: "deadline",
-            errorCategory: "upstream_unavailable",
-            errorRetryable: true,
-            requestId: "req_slow1",
-          }),
-        ),
+        turn({
+          finish_reason: "deadline",
+          error_category: "upstream_unavailable",
+          error_retryable: true,
+          request_id: "req_slow1",
+        }),
         t,
         member,
         true,
@@ -122,13 +132,11 @@ describe("turnErrorState", () => {
   it("takes retryable from the cause on a deadline turn, not from the deadline", () => {
     expect(
       turnErrorState(
-        message(
-          turn({
-            finishReason: "deadline",
-            errorCategory: "credential_unavailable",
-            errorRetryable: false,
-          }),
-        ),
+        turn({
+          finish_reason: "deadline",
+          error_category: "credential_unavailable",
+          error_retryable: false,
+        }),
         t,
         member,
         true,
@@ -136,10 +144,10 @@ describe("turnErrorState", () => {
     ).toMatchObject({ text: "turn.error.credentialUnavailableMember", retryable: false });
   });
 
-  it("names a runtime-version refusal the same way, live or reloaded, without a retry", () => {
+  it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a
-    // reconnection link is offered, whichever path the turn is read through.
+    // reconnection link is offered.
     const refusal =
       '400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.280 does not support this model","details":{"error_code":"claude_code_version_too_old"}}}';
     const shown = classifyClientTurnError({ message: refusal });
@@ -148,85 +156,63 @@ describe("turnErrorState", () => {
       retryable: false,
       reason: "runtime_version_too_old",
     });
-    expect(clientTurnErrorFromMarker(clientTurnErrorMarker(shown))).toEqual(shown);
-    const expected = {
-      text: "turn.error.runtimeVersionTooOld",
-      retryable: false,
-      requestId: undefined,
-    };
     expect(
       turnErrorState(
-        message(
-          turn({
-            finishReason: "error",
-            errorCategory: "invalid_request",
-            errorRetryable: false,
-            errorReason: "runtime_version_too_old",
-          }),
-        ),
+        turn({
+          finish_reason: "error",
+          error_category: shown.category,
+          error_retryable: shown.retryable,
+          error_reason: shown.reason,
+        }),
         t,
         manager,
         true,
       ),
-    ).toEqual(expected);
-    expect(
-      turnErrorState(failed(assistantError(clientTurnErrorMarker(shown))), t, manager, true),
-    ).toEqual(expected);
+    ).toEqual({
+      text: "turn.error.runtimeVersionTooOld",
+      retryable: false,
+      requestId: undefined,
+    });
   });
 
   it("keeps the category's sentence for a reason it has no sentence for", () => {
     expect(
       turnErrorState(
-        message(
-          turn({
-            finishReason: "error",
-            errorCategory: "invalid_request",
-            errorRetryable: false,
-            errorReason: "something_else",
-          }),
-        ),
+        turn({
+          finish_reason: "error",
+          error_category: "invalid_request",
+          error_retryable: false,
+          error_reason: "something_else",
+        }),
         t,
         member,
         true,
       ),
     ).toMatchObject({ text: "turn.error.invalidRequest", retryable: false });
-    const marker = clientTurnErrorFromMarker(
-      "appstrate:chat-turn-error:invalid_request+something_else:req_abc123",
-    );
-    expect(marker).toEqual({
-      category: "invalid_request",
-      retryable: false,
-      requestId: "req_abc123",
-    });
   });
 
   it("gives a dead model credential a way out instead of a retry", () => {
-    // Retrying cannot clear a refused key, live (marker) or reloaded (metadata):
-    // whoever may edit the credential gets the link, anyone else an administrator.
-    const persisted = message(
-      turn({
-        finishReason: "error",
-        errorCategory: "credential_unavailable",
-        errorRetryable: false,
-      }),
-    );
-    const live = failed(assistantError("appstrate:chat-turn-error:credential_unavailable"));
-    for (const failure of [persisted, live]) {
-      expect(turnErrorState(failure, t, modelAdmin, true)).toMatchObject({
-        text: "turn.error.credentialUnavailable",
+    // Retrying cannot clear a refused key: whoever may edit the credential gets the link,
+    // anyone else an administrator.
+    const failure = turn({
+      finish_reason: "error",
+      error_category: "credential_unavailable",
+      error_retryable: false,
+    });
+    expect(turnErrorState(failure, t, modelAdmin, true)).toMatchObject({
+      text: "turn.error.credentialUnavailable",
+      retryable: false,
+      action: MODELS,
+    });
+    // "Fix its connection" is not something to tell a reader who cannot: they
+    // get a sentence of their own, not that one with an admin tacked on.
+    for (const reader of [member, credentialsOnly]) {
+      const state = turnErrorState(failure, t, reader, true);
+      expect(state).toMatchObject({
+        text: "turn.error.credentialUnavailableMember",
         retryable: false,
-        action: MODELS,
       });
-      // "Fix its connection" is not something to tell a reader who cannot: they
-      // get a sentence of their own, not that one with an admin tacked on.
-      for (const reader of [member, credentialsOnly]) {
-        const state = turnErrorState(failure, t, reader, true);
-        expect(state).toMatchObject({
-          text: "turn.error.credentialUnavailableMember",
-          retryable: false,
-        });
-        expect(state?.action).toBeUndefined();
-      }
+      expect(state?.action).toBeUndefined();
     }
   });
 
@@ -248,59 +234,39 @@ describe("turnErrorState", () => {
     );
   });
 
-  it("shows the request id of a live failure, from the marker or the refused request", () => {
-    expect(
-      turnErrorState(
-        failed(assistantError("appstrate:chat-turn-error:upstream_unavailable:req_turn1")),
-        t,
-        member,
-        true,
-      ),
-    ).toEqual({ text: "turn.error.upstreamUnavailable", retryable: true, requestId: "req_turn1" });
+  it("shows the request id of a refused send", () => {
     // Every problem document the API answers with carries its request id.
     expect(
       turnErrorState(
-        failed(problem({ status: 429, code: "rate_limited", request_id: "req_429" })),
+        failed(problem({ status: 429, code: "rate_limited", requestId: "req_429" })),
         t,
         member,
         true,
       ),
     ).toMatchObject({ text: "turn.error.rateLimited", requestId: "req_429" });
     expect(
-      turnErrorState(failed(problem({ status: 500, request_id: "req_500" })), t, member, true),
+      turnErrorState(failed(problem({ status: 500, requestId: "req_500" })), t, member, true),
     ).toEqual({ text: "turn.error.unknown", retryable: true, requestId: "req_500" });
+    // Only an id's shape is shown.
+    expect(
+      turnErrorState(failed(problem({ status: 500, requestId: "<b>x</b>" })), t, member, true),
+    ).toEqual({ text: "turn.error.unknown", retryable: true, requestId: undefined });
+  });
+
+  it("degrades a send refused without a status to the generic failure", () => {
+    // A network failure: nothing says what refused it, so a retry may clear it.
+    expect(turnErrorState(failed(new TypeError("Failed to fetch")), t, member, true)).toEqual({
+      text: "turn.error.unknown",
+      retryable: true,
+      requestId: undefined,
+    });
   });
 
   it("adds no sentence to a deadline turn that carried no cause", () => {
     // Nothing failed — the turn simply ran out of clock, and the notice already
     // says so. A generic "generation failed" here would contradict it and read
     // as a second, different verdict on the same turn.
-    expect(turnErrorState(message(turn({ finishReason: "deadline" })), t, member, true)).toBeNull();
-  });
-
-  it("localizes an in-stream failure from its marker", () => {
-    expect(
-      turnErrorState(
-        failed(assistantError("appstrate:chat-turn-error:rate_limited")),
-        t,
-        member,
-        true,
-      ),
-    ).toEqual({
-      text: "turn.error.rateLimited",
-      retryable: true,
-      requestId: undefined,
-    });
-    expect(
-      turnErrorState(
-        failed(
-          assistantError(clientTurnErrorMarker(clientTurnErrorForCategory("upstream_unavailable"))),
-        ),
-        t,
-        member,
-        true,
-      ),
-    ).toMatchObject({ text: "turn.error.upstreamUnavailable", retryable: true });
+    expect(turnErrorState(turn({ finish_reason: "deadline" }), t, member, true)).toBeNull();
   });
 
   it("reads a pre-stream 429 as rate limiting, whatever its code", () => {

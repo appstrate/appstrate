@@ -242,7 +242,6 @@ function buildTurn(
     headers: { authorization: "Bearer loopback", "x-surface": surface },
     // Every file named here is the conversation's own: it names no space.
     organization: inertTurnSpaces([{ id: "spc_1", name: "One", role: "owner", permissions: [] }]),
-    writeChunk: () => {},
     signal,
     turnBudget: { deadlineAt: Date.now() + 10 * 60_000, stepCount: () => 0 },
     fetch: stub.fetch,

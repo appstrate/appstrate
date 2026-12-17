@@ -21,6 +21,8 @@
     "./identity-colors": "./src/identity-colors.ts",
     "./keyset-paging": "./src/keyset-paging.ts",
     "./sse-reconnect": "./src/sse-reconnect.ts",
+    "./transcript/state": "./src/transcript/transcript-state.ts",
+    "./transcript/use-transcript": "./src/transcript/use-transcript.ts",
     "./local-storage": "./src/local-storage.ts",
     "./lucide-names": "./src/lucide-names.ts",
     "./use-copy-to-clipboard": "./src/use-copy-to-clipboard.ts",

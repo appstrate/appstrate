@@ -75,14 +75,16 @@ function toolEnd(
 describe("transcript driver — assistant messages", () => {
   it("settles the parts in content order, with reasoning signature and redaction", () => {
     const { session, messages } = drive({
-      toolPresentation: (name, args) =>
+      toolCallStamp: (name, args) =>
         name === "gmail__api_call"
           ? {
-              call: "proxied_request",
-              method: String((args as { method: string }).method),
-              subject: { kind: "integration", id: "@appstrate/gmail" },
+              presentation: {
+                call: "proxied_request",
+                method: String((args as { method: string }).method),
+                subject: { kind: "integration", id: "@appstrate/gmail" },
+              },
             }
-          : undefined,
+          : { lookup: true },
     });
     session.endMessage({
       model: "claude-test",
@@ -117,7 +119,7 @@ describe("transcript driver — assistant messages", () => {
             subject: { kind: "integration", id: "@appstrate/gmail" },
           },
         },
-        { type: "tool_call", id: "call_2", name: "bash", arguments: { cmd: "ls" } },
+        { type: "tool_call", id: "call_2", name: "bash", arguments: { cmd: "ls" }, lookup: true },
       ],
       finish_reason: "tool_call",
       model: "claude-test",

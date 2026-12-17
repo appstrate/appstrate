@@ -451,6 +451,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
       return Number(prompt.id);
     };
 
+    const lookupTools = mcpTools?.lookupTools;
     driver = createTranscriptDriver(typedSession, {
       onEntry: async (entry, source) => {
         if (closed) return;
@@ -493,6 +494,7 @@ export async function runPiChat(input: PiChatInput): Promise<ChatTurnOutcome> {
         sink.live?.delta(delta);
       },
       stopRequested: () => turnAbort.signal.aborted,
+      toolCallStamp: (toolName) => (lookupTools?.has(toolName) ? { lookup: true } : undefined),
       toolResponse: chatToolResponse,
       requests,
       ...(modelBinding.metering.kind === "inline" ? { cost: modelBinding.metering.cost } : {}),

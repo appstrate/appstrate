@@ -263,6 +263,9 @@ function renderStep(
     case "log":
     case "retry":
       return { stream: "stdout", text: arrow(message ?? step.type) };
+    case "turn_end":
+      // A conversation's turn boundary: a run's end prints at finalize.
+      return null;
   }
 }
 
@@ -299,13 +302,8 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
         // The person typed the launch prompt: echoed back only on request.
         if (verbosity !== "verbose") return;
         for (const part of entry.parts) {
-          writeStdout(
-            dim(
-              part.type === "text"
-                ? hang("› ", part.content, 2)
-                : `› file: ${part.name ?? part.uri}\n`,
-            ),
-          );
+          if (part.type === "text") writeStdout(dim(hang("› ", part.content, 2)));
+          else if (part.type === "file") writeStdout(dim(`› file: ${part.name ?? part.uri}\n`));
         }
         return;
       case "assistant":

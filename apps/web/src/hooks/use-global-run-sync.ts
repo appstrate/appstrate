@@ -35,7 +35,7 @@ import { ALL_SPACES } from "@appstrate/core/dashboard-addresses";
 
 /**
  * Which queries a `chat_session_update` for `sessionId` must refetch: the session list always;
- * the session detail, the integrations it reached and the organization's file list only when keyed
+ * the session detail, its stored transcript, the integrations it reached and the organization's file list only when keyed
  * on this session (a conversation's files span its spaces, so they are read on the organization
  * route). `sessionId` undefined (unparsable frame, reconnect) → all: a missed signal must never
  * leave a stale sidebar.
@@ -49,6 +49,7 @@ export function matchesChatSessionQuery(
   if (method !== "get") return false;
   if (
     path === "/api/orgs/{orgId}/chat/sessions/{id}" ||
+    path === "/api/orgs/{orgId}/chat/sessions/{id}/transcript" ||
     path === "/api/orgs/{orgId}/chat/sessions/{id}/integrations"
   ) {
     return sessionId === undefined || readPathId(init) === sessionId;

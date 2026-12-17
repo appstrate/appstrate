@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A conversation as the chat holds it, for tests: transcript entries built by kind, the thread
+ * messages they group into (`chat-thread.ts`), and an assistant-ui runtime over those messages,
+ * as the chat mounts it.
+ */
+
+import type * as React from "react";
+import { AssistantRuntimeProvider, useExternalStoreRuntime } from "@assistant-ui/react";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  convertChatMessage,
+  createChatThread,
+  type ChatThreadInput,
+  type ChatThreadMessage,
+} from "../src/ui/chat-thread.ts";
+
+type Entry = PublicTranscriptEntry;
+type MessageEntry<R extends string> = Extract<Entry, { kind: "message"; role: R }>;
+export type UserPartFixture = MessageEntry<"user">["parts"][number];
+export type AssistantPartFixture = MessageEntry<"assistant">["parts"][number];
+export type ToolResponseFixture = MessageEntry<"tool">["parts"][number];
+
+export function userEntry(id: string, parts: UserPartFixture[] | string): Entry {
+  return {
+    id,
+    kind: "message",
+    role: "user",
+    parts: typeof parts === "string" ? [{ type: "text", content: parts }] : parts,
+  };
+}
+
+export function assistantEntry(
+  id: string,
+  parts: AssistantPartFixture[] | string,
+  extra: Partial<Omit<MessageEntry<"assistant">, "id" | "kind" | "role" | "parts">> = {},
+): Entry {
+  return {
+    id,
+    kind: "message",
+    role: "assistant",
+    parts: typeof parts === "string" ? [{ type: "text", content: parts }] : parts,
+    ...extra,
+  };
+}
+
+export function toolCallPart(
+  id: string,
+  name: string,
+  args: unknown = {},
+  extra: {
+    lookup?: true;
+    presentation?: Extract<AssistantPartFixture, { type: "tool_call" }>["presentation"];
+  } = {},
+): AssistantPartFixture {
+  return { type: "tool_call", id, name, arguments: args, ...extra };
+}
+
+export function toolResponsePart(
+  id: string,
+  response: unknown,
+  extra: Partial<Omit<ToolResponseFixture, "type" | "id" | "response">> = {},
+): ToolResponseFixture {
+  return { type: "tool_call_response", id, response, is_error: false, ...extra };
+}
+
+export function toolEntry(id: string, parts: ToolResponseFixture[]): Entry {
+  return { id, kind: "message", role: "tool", parts };
+}
+
+export function stepEntry(
+  id: string,
+  type: Extract<Entry, { kind: "step" }>["type"],
+  data: Record<string, unknown> = {},
+  level: Extract<Entry, { kind: "step" }>["level"] = "info",
+): Entry {
+  return { id, kind: "step", type, level, data };
+}
+
+/** The `turn_end` step closing a reply; `data` is merged over a plain `stop`. */
+export function turnEndEntry(id: string, data: Record<string, unknown> = {}): Entry {
+  return stepEntry(id, "turn_end", { finish_reason: "stop", ...data });
+}
+
+/** The thread messages `entries` group into, as the chat builds them. */
+export function threadOf(
+  entries: readonly Entry[],
+  rest: Partial<Omit<ChatThreadInput, "entries">> = {},
+): readonly ChatThreadMessage[] {
+  return createChatThread()({ entries, live: [], pending: [], running: false, ...rest });
+}
+
+/** `children` inside an assistant-ui runtime over `messages`, as the chat mounts its thread. */
+export function ThreadRuntime({
+  messages,
+  isRunning = false,
+  children,
+}: {
+  messages: readonly ChatThreadMessage[];
+  isRunning?: boolean;
+  children: React.ReactNode;
+}) {
+  const runtime = useExternalStoreRuntime({
+    messages,
+    convertMessage: convertChatMessage,
+    isRunning,
+    onNew: async () => {},
+  });
+  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+}

@@ -1,52 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { callSpaceOf, conversationTurnCan } from "../src/ui/conversation-scope.ts";
+import { conversationTurnCan, outcomeSpaceOf } from "../src/ui/conversation-scope.ts";
+import { responseOutcome } from "../src/ui/tool-presentation.ts";
+import { toolResponsePart } from "./thread-fixture.tsx";
 
-describe("callSpaceOf", () => {
-  it("reads the stamp the engine put on the call", () => {
-    expect(callSpaceOf({ providerMetadata: { appstrate: { spaceId: "spc_a" } } })).toBe("spc_a");
+describe("outcomeSpaceOf", () => {
+  const outcome = (extra: Parameters<typeof toolResponsePart>[2]) =>
+    responseOutcome(toolResponsePart("c1", {}, extra));
+
+  it("reads the space the call's response says it acted in", () => {
+    expect(outcomeSpaceOf(outcome({ acted_space_ids: ["spc_a"] }))).toBe("spc_a");
   });
 
-  it("never reads the space the call's arguments name", () => {
-    const named = { args: { operation_id: "x", space_id: "spc_b" } };
-    expect(callSpaceOf(named)).toBeUndefined();
-    expect(callSpaceOf({ ...named, providerMetadata: {} })).toBeUndefined();
+  it("prefers the resolved target, a failure's included", () => {
+    expect(outcomeSpaceOf(outcome({ acted_space_ids: ["spc_caller", "spc_target"] }))).toBe(
+      "spc_target",
+    );
     expect(
-      callSpaceOf({ ...named, providerMetadata: { appstrate: { spaceId: "spc_origin" } } }),
-    ).toBe("spc_origin");
-  });
-
-  it("prefers the resolved target and honors an organization-only receipt", () => {
-    const providerMetadata = { appstrate: { spaceId: "spc_caller" } };
-    expect(
-      callSpaceOf({
-        providerMetadata,
-        resultProviderMetadata: { appstrate: { actedSpaceIds: ["spc_caller", "spc_target"] } },
-      }),
-    ).toBe("spc_target");
-    expect(
-      callSpaceOf({
-        providerMetadata,
-        resultProviderMetadata: { appstrate: { actedSpaceIds: [] } },
-      }),
-    ).toBeUndefined();
-  });
-
-  it("reads the resolved target off the outcome stamp, whatever the result holds", () => {
-    const providerMetadata = { appstrate: { spaceId: "spc_caller" } };
-    expect(
-      callSpaceOf({
-        providerMetadata,
-        resultProviderMetadata: { appstrate: { actedSpaceIds: ["spc_caller", "spc_target"] } },
-      }),
+      outcomeSpaceOf(
+        responseOutcome(
+          toolResponsePart("c1", "forbidden", {
+            is_error: true,
+            acted_space_ids: ["spc_caller", "spc_target"],
+          }),
+        ),
+      ),
     ).toBe("spc_target");
   });
 
-  it("is undefined without a usable stamp", () => {
-    expect(callSpaceOf({})).toBeUndefined();
-    expect(callSpaceOf({ providerMetadata: { appstrate: {} } })).toBeUndefined();
-    expect(callSpaceOf({ providerMetadata: { appstrate: { spaceId: "" } } })).toBeUndefined();
+  it("honors an organization-only receipt", () => {
+    expect(outcomeSpaceOf({ actedSpaceIds: [] })).toBeUndefined();
+  });
+
+  it("is undefined while the call runs, or for a response that names no space", () => {
+    expect(outcomeSpaceOf(undefined)).toBeUndefined();
+    expect(outcomeSpaceOf(outcome({}))).toBeUndefined();
   });
 });
 

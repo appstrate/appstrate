@@ -684,14 +684,12 @@ export function mergeRunFiles(a: readonly ChatRunFile[], b: readonly ChatRunFile
  * An attachment's resolved content: a downloadable stored file, or an inert
  * placeholder.
  *
- * The `@assistant-ui/react-ai-sdk` converter routes user `file` parts OUT of a
- * message's content and exposes them as `message.attachments` instead — the
- * wire URI ends up on the attachment's first content part (the `image` field
- * for an image part, `data` for a file part). Only an `appfile://` URI is
- * downloadable: the content route serves stored files. A just-sent
- * optimistic `upload://` URI (materialized to `appfile://` only in the
- * server-persisted copy) resolves through `resolvedUploads` once the turn's stream
- * named its file; until then, or for anything unparseable, it is inert — the raw
+ * A user message's `file` parts are its `attachments` (`chat-thread.ts`): the URI is on the
+ * attachment's first content part (the `image` field for an image part, `data` for a file
+ * part). Only an `appfile://` URI is downloadable: the content route serves stored files. A
+ * just-sent `upload://` URI (materialized to `appfile://` only in the stored entry) resolves
+ * through `resolvedUploads` once the send's `202` named its file; until then, or for anything
+ * unparseable, it is inert — the raw
  * URI is carried along so the renderer can still resolve a local preview for it
  * (the staged-image cache is keyed by `upload://` URI).
  */
@@ -703,8 +701,8 @@ interface AttachmentContentPart {
   type: string;
   image?: string;
   data?: string;
-  /** The server's stamp on a materialized part (`appstrate.spaceId`: where the file lives). */
-  providerMetadata?: { appstrate?: { spaceId?: unknown } };
+  /** The stored file's space, when its entry named it (`chat-thread.ts`). */
+  spaceId?: string;
 }
 
 export function resolveAttachmentContent(
@@ -715,10 +713,7 @@ export function resolveAttachmentContent(
   const uri = part?.type === "image" ? part.image : part?.type === "file" ? part.data : undefined;
   if (typeof uri !== "string") return { kind: "inert" };
   const id = parseFileUri(uri);
-  if (id) {
-    const spaceId = part?.providerMetadata?.appstrate?.spaceId;
-    return { kind: "file", id, ...(typeof spaceId === "string" ? { spaceId } : {}) };
-  }
+  if (id) return { kind: "file", id, ...(part?.spaceId ? { spaceId: part.spaceId } : {}) };
   const uploaded = resolvedUploads.get(uri);
   return uploaded ? { kind: "file", ...uploaded } : { kind: "inert", uri };
 }

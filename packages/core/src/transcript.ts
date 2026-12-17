@@ -59,6 +59,11 @@ const toolCallPartSchema = z.strictObject({
   name: z.string().min(1),
   arguments: z.unknown(),
   presentation: toolPresentationSchema.optional(),
+  /**
+   * The tool only looks things up (a read, a search): known when the call is made, so a reader
+   * can fold the call among the consultations before its response lands.
+   */
+  lookup: z.literal(true).optional(),
 });
 
 const toolCallResponsePartSchema = z.strictObject({
@@ -83,6 +88,8 @@ const filePartSchema = z.strictObject({
   name: z.string().min(1).optional(),
   /** Bytes, when the file was stored before the entry. */
   size: z.number().int().nonnegative().optional(),
+  /** The space the stored file lives in, which a reader opens it in. */
+  spaceId: z.string().min(1).optional(),
 });
 
 /**
@@ -99,7 +106,7 @@ const agentLaunchPartSchema = z.strictObject({
 /** The integration whose connection resumed the conversation (a connect card's message). */
 const integrationResumedPartSchema = z.strictObject({
   type: z.literal("integration_resumed"),
-  package_id: z.string().min(1).optional(),
+  packageId: z.string().min(1).optional(),
   name: z.string().max(200).optional(),
   icon: z.string().max(2048).optional(),
 });

@@ -88,11 +88,7 @@ function ToolCallStep({
           )}
         </>
       }
-      failure={
-        call.status === "error" || call.status === "denied"
-          ? { label: t(TOOL_STATUS_LABEL[call.status]) }
-          : undefined
-      }
+      failure={call.status === "error" ? { label: t(TOOL_STATUS_LABEL[call.status]) } : undefined}
       open={open}
       onOpenChange={onOpenChange}
     >

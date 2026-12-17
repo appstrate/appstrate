@@ -91,7 +91,6 @@ async function turnTools(
     fetch: stub.fetch,
     headers: {},
     organization: inertTurnSpaces([{ id: "spc_a", name: "A", role: "admin", permissions: [] }]),
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },

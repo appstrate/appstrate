@@ -9281,6 +9281,7 @@ export interface components {
                 mime_type: string;
                 name?: string;
                 size?: number;
+                spaceId?: string;
             } | {
                 /** @constant */
                 type: "agent_launch";
@@ -9290,7 +9291,7 @@ export interface components {
             } | {
                 /** @constant */
                 type: "integration_resumed";
-                package_id?: string;
+                packageId?: string;
                 name?: string;
                 icon?: string;
             })[];
@@ -9408,6 +9409,8 @@ export interface components {
                         icon?: string;
                     };
                 };
+                /** @constant */
+                lookup?: true;
             })[];
             /** @enum {string} */
             finish_reason?: "stop" | "length" | "content_filter" | "tool_call" | "compaction" | "error" | "cancelled";

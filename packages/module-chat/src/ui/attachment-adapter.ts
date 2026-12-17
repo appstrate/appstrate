@@ -9,9 +9,9 @@
  *    personal space is not known yet is refused.
  *  - `send(pending)` — on composer submit, stage the bytes through the host's uploader into the
  *    caller's personal space, whatever space the conversation reads, and return a complete
- *    attachment whose `file` content part carries the `upload://upl_x` URI. react-ai-sdk's
- *    `toCreateMessage` maps the part to an ai-SDK file part (`url: upload://…`); the server then
- *    materializes it into a durable `appfile://` file of the conversation.
+ *    attachment whose `file` content part carries the `upload://upl_x` URI. The send maps it to
+ *    the message's file part (`url: upload://…`, `chat-route.ts`); the server then materializes
+ *    it into a durable `appfile://` file of the conversation.
  *  - `remove()` — no server round-trip (staging only happens in `send`; an
  *    abandoned upload record is swept by the upload GC).
  *

@@ -40,7 +40,7 @@ window.addEventListener("vite:preloadError", (event) => {
 startAuthBootstrap();
 if (sessionExpected()) primeSpaceList(primeOrgList());
 
-// Warm the lazy chat chunk (assistant-ui, AI SDK, react-markdown) in parallel with the
+// Warm the lazy chat chunk (assistant-ui, react-markdown) in parallel with the
 // fetches above. Gated on the same flag as the route in `routes/work.tsx`; the config is injected
 // synchronously by the server.
 if (window.__APP_CONFIG__?.features?.chat) {

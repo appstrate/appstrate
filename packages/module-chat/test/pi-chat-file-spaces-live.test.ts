@@ -17,7 +17,7 @@ import {
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
 import { registerTestPlatformApp } from "../../../apps/api/test/helpers/platform-app.ts";
-import { seedRun } from "../../../apps/api/test/helpers/seed.ts";
+import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
 import { orgPermissions, presetPermissions } from "../../../apps/api/src/lib/permissions.ts";
 import { createFileFromStream } from "../../../apps/api/src/services/files.ts";
 import { ensurePersonalSpaceFor } from "../../../apps/api/src/services/spaces.ts";
@@ -57,7 +57,8 @@ beforeEach(async () => {
 /** A run output of `owner`'s own run in the shared space. */
 async function runOutput(owner: TestContext): Promise<string> {
   const scope = { orgId: colleague.orgId, spaceId: colleague.defaultSpaceId };
-  const run = await seedRun({ ...scope, userId: owner.user.id });
+  const pkg = await seedPackage({ orgId: colleague.orgId });
+  const run = await seedRun({ ...scope, packageId: pkg.id, userId: owner.user.id });
   const { row } = await createFileFromStream(
     scope,
     run.id,
@@ -109,7 +110,6 @@ async function fileTools() {
     url: platformMcpUrl(ORIGIN, caller.orgId),
     headers: { Authorization: `Bearer ${token}`, "x-org-id": caller.orgId },
     organization,
-    writeChunk: () => {},
     fileDelivery: { image: false, pdf: false },
     signal: new AbortController().signal,
     turnBudget: { deadlineAt: Date.now() + 60_000, stepCount: () => 0 },

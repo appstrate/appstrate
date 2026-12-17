@@ -11,6 +11,14 @@ import type { Page } from "@playwright/test";
 import type { components, operations } from "../../../apps/web/src/api/schema.d.ts";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
+import {
+  assistantText,
+  mockTranscript,
+  toolCallEntry,
+  toolResultEntry,
+  turnEnd,
+  userEntry,
+} from "../../helpers/chat-transcript.ts";
 
 // Typed from the generated API types: a contract change breaks the typecheck, not the mock.
 type SessionDetail = operations["getChatSession"]["responses"][200]["content"]["application/json"];
@@ -62,26 +70,18 @@ test("a skill the assistant read is pinned from its chip, and unpinned from the 
       ...((await response.json()) as SessionDetail),
       skill_discovery: true,
       pins,
-      messages: [
-        {
-          id: "load",
-          content: {
-            role: "assistant",
-            parts: [
-              {
-                type: "tool-read_resource",
-                toolCallId: "call_read",
-                state: "output-available",
-                input: { uri },
-                output: { content: [{ type: "text", text: "---\nname: read\n---\nBody" }] },
-              },
-            ],
-          },
-        },
-      ],
     };
     await route.fulfill({ response, json });
   });
+  await mockTranscript(page, orgId, id, [
+    userEntry(1, "Lis la compétence read"),
+    toolCallEntry(2, { id: "call_read", name: "read_resource", arguments: { uri } }),
+    toolResultEntry(3, "call_read", {
+      content: [{ type: "text", text: "---\nname: read\n---\nBody" }],
+    }),
+    assistantText(4, "Lue."),
+    turnEnd(5),
+  ]);
   const patches: unknown[] = [];
   await page.route(`**${chat}/sessions/${id}/skills`, async (route) => {
     const body = route.request().postDataJSON() as SkillsPatch;

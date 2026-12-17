@@ -9,14 +9,22 @@
 import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
-import { callPresentation, showCall, subjectIconSrc } from "../src/ui/tool-presentation.ts";
+import {
+  callRecordOf,
+  responseOutcome,
+  showCall,
+  subjectIconSrc,
+} from "../src/ui/tool-presentation.ts";
 import {
   activityGroupOf,
   endsInActivity,
   endsInRunningStandaloneCall,
   isPanelLookup,
+  isStampedLookup,
   runLineHoldsTurnStatus,
 } from "../src/ui/conversation-tools.ts";
+import type { ToolCallPart } from "../src/ui/chat-thread.ts";
+import { toolCallPart, toolResponsePart } from "./thread-fixture.tsx";
 
 /** The FR bundle's verbs and tags; a key it lacks shows its default value, else the key. */
 const FR: Record<string, string> = {
@@ -62,22 +70,44 @@ const integrationCall = (args: Record<string, unknown>, presentation: ToolPresen
     t,
   );
 
-describe("callPresentation", () => {
-  it("reads the presentation off the result's provider metadata", () => {
-    const presentation = { call: "caller", subject: { kind: "user", id: "u1" } };
-    expect(callPresentation({ resultProviderMetadata: { appstrate: { presentation } } })).toEqual(
-      presentation,
-    );
+describe("callRecordOf", () => {
+  const call = toolCallPart("c1", "get_me") as ToolCallPart;
+  const response = toolResponsePart("c1", { ok: 1 });
+
+  it("reads the transcript parts a thread's tool-call part carries", () => {
+    expect(callRecordOf({ type: "tool-call", artifact: { call, response } })).toEqual({
+      call,
+      response,
+    });
+    expect(callRecordOf({ type: "tool-call", artifact: { call } })).toEqual({ call });
   });
 
-  it("is undefined for a part without one, or a malformed one", () => {
-    expect(callPresentation({ state: "input-available" })).toBeUndefined();
+  it("is undefined for a part that carries none", () => {
+    expect(callRecordOf({ type: "tool-call" })).toBeUndefined();
+    expect(callRecordOf({ type: "tool-call", artifact: "x" })).toBeUndefined();
+    expect(callRecordOf({ type: "tool-call", artifact: { response } })).toBeUndefined();
+    expect(callRecordOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("responseOutcome", () => {
+  it("reads the presentation, the duration and the spaces off the response, a failure's included", () => {
+    const presentation = { call: "caller", subject: { kind: "user", id: "u1" } } as const;
     expect(
-      callPresentation({
-        resultProviderMetadata: { appstrate: { presentation: { title: "List agents" } } },
-      }),
-    ).toBeUndefined();
-    expect(callPresentation(undefined)).toBeUndefined();
+      responseOutcome(
+        toolResponsePart("c1", "403", {
+          is_error: true,
+          presentation,
+          duration_ms: 12,
+          acted_space_ids: ["spc_a"],
+        }),
+      ),
+    ).toEqual({ presentation, durationMs: 12, actedSpaceIds: ["spc_a"] });
+  });
+
+  it("is empty for a response that says none, undefined while there is no response", () => {
+    expect(responseOutcome(toolResponsePart("c1", {}))).toEqual({});
+    expect(responseOutcome(undefined)).toBeUndefined();
   });
 });
 
@@ -301,33 +331,39 @@ describe("showCall — any other tool", () => {
 });
 
 describe("isPanelLookup", () => {
-  const stamped = { appstrate: { lookup: true } };
   const presented = (method: string): ToolPresentation => ({ call: "operation", method });
 
   it("is a call stamped a lookup that has not failed", () => {
     for (const standing of ["running", "success"] as const) {
-      expect(isPanelLookup(stamped, undefined, standing)).toBe(true);
+      expect(isPanelLookup(true, undefined, standing)).toBe(true);
     }
-    expect(isPanelLookup(stamped, undefined, "error")).toBe(false);
-    expect(isPanelLookup(stamped, undefined, "denied")).toBe(false);
+    expect(isPanelLookup(true, undefined, "error")).toBe(false);
   });
 
-  it("is a call presented as a read (GET, HEAD), unless it failed or was denied", () => {
-    expect(isPanelLookup(undefined, presented("GET"), "success")).toBe(true);
-    expect(isPanelLookup(undefined, presented("head"), "success")).toBe(true);
-    expect(isPanelLookup(undefined, presented("GET"), "error")).toBe(false);
-    expect(isPanelLookup(undefined, presented("GET"), "denied")).toBe(false);
+  it("is a call presented as a read (GET, HEAD), unless it failed", () => {
+    expect(isPanelLookup(false, presented("GET"), "success")).toBe(true);
+    expect(isPanelLookup(false, presented("head"), "success")).toBe(true);
+    expect(isPanelLookup(false, presented("GET"), "error")).toBe(false);
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      expect(isPanelLookup(undefined, presented(method), "success")).toBe(false);
+      expect(isPanelLookup(false, presented(method), "success")).toBe(false);
     }
   });
 
   it("is never an unstamped call presented without a read", () => {
-    expect(isPanelLookup(undefined, undefined, "success")).toBe(false);
-    expect(isPanelLookup({ appstrate: { lookup: false } }, presented("POST"), "success")).toBe(
-      false,
-    );
-    expect(isPanelLookup({ appstrate: { spaceId: "spc_a" } }, undefined, "success")).toBe(false);
+    expect(isPanelLookup(false, undefined, "success")).toBe(false);
+    expect(isPanelLookup(false, presented("POST"), "success")).toBe(false);
+  });
+});
+
+describe("isStampedLookup", () => {
+  it("reads the server's stamp off the call behind the part", () => {
+    const part = (extra: { lookup?: true }) => ({
+      type: "tool-call",
+      artifact: { call: toolCallPart("c1", "search", {}, extra) },
+    });
+    expect(isStampedLookup(part({ lookup: true }))).toBe(true);
+    expect(isStampedLookup(part({}))).toBe(false);
+    expect(isStampedLookup({ type: "tool-call", toolName: "search" })).toBe(false);
   });
 });
 
@@ -335,7 +371,7 @@ describe("activityGroupOf", () => {
   const read = {
     type: "tool-call",
     toolName: "search",
-    providerMetadata: { appstrate: { lookup: true } },
+    artifact: { call: toolCallPart("c1", "search", {}, { lookup: true }) },
   };
 
   it("makes reasoning and every tool call one activity group, a lookup or not", () => {

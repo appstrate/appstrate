@@ -754,8 +754,10 @@ export class PiRunner {
           ? { toolResultByteLimit: this.opts.toolResultByteLimit }
           : {}),
         ...(this.opts.onDelta ? { onDelta: this.opts.onDelta } : {}),
-        toolPresentation: (toolName, args) =>
-          presentationOf(session.getToolDefinition(toolName), args),
+        toolCallStamp: (toolName, args) => {
+          const presentation = presentationOf(session.getToolDefinition(toolName), args);
+          return presentation ? { presentation } : undefined;
+        },
         ...(signal ? { stopSignal: signal } : {}),
         // Abort the SDK loop as soon as `output` has settled the run
         // (delivered, or refused too often). `session.abort()` resolves once the agent

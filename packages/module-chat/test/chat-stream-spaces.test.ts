@@ -121,7 +121,7 @@ describe("a turn across the acting set", () => {
       platformMcpSurfaceKey(
         input.platformMcp.url,
         await tokenPermissions(input),
-        input.platformMcp.organization.spaces,
+        reach.filter((grant) => [ctx.defaultSpaceId, spaceB].includes(grant.id)),
       ),
     );
     const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));
@@ -501,7 +501,7 @@ describe("a turn across the acting set", () => {
         platformMcpSurfaceKey(
           input.platformMcp.url,
           await tokenPermissions(input),
-          input.platformMcp.organization.spaces,
+          reach.filter((grant) => grant.id === spaceB),
         ),
       );
       const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, sessionId));

@@ -6,25 +6,40 @@ import { requestAnswering, transportOver } from "./fake-request.ts";
 
 const json = (body: unknown) => () => Response.json(body);
 
-describe("loadHistory decode", () => {
-  it("reconstructs UIMessage[] as { id, ...content } in server order", async () => {
+describe("loadHistory", () => {
+  it("reads the conversation's row, its skills apart: its transcript is read elsewhere", async () => {
     const request = requestAnswering(
       json({
         id: "chs_1",
+        title: "Plan",
+        generating: false,
+        unread: false,
+        updatedAt: "2026-12-01T10:00:00.000Z",
+        createdAt: "2026-12-01T09:00:00.000Z",
+        spaceId: "spc_a",
+        restricted: false,
+        space_ids: ["spc_a"],
+        usage: { input_tokens: 3, output_tokens: 4 },
         skill_discovery: true,
-        skills: [],
-        messages: [
-          { id: "m1", content: { role: "user", parts: [{ type: "text", text: "hi" }] } },
-          { id: "m2", content: { role: "assistant", parts: [{ type: "text", text: "yo" }] } },
-        ],
+        pins: [],
       }),
     );
 
     const loaded = await loadHistory(transportOver(request), "chs_1");
-    expect(loaded?.messages).toEqual([
-      { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
-      { id: "m2", role: "assistant", parts: [{ type: "text", text: "yo" }] },
-    ] as never);
+    expect(loaded).toEqual({
+      id: "chs_1",
+      title: "Plan",
+      generating: false,
+      unread: false,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      createdAt: "2026-12-01T09:00:00.000Z",
+      spaceId: "spc_a",
+      restricted: false,
+      space_ids: ["spc_a"],
+      usage: { input_tokens: 3, output_tokens: 4 },
+      skills: { skillDiscovery: true, pins: [] },
+    });
+    expect(request.calls.map((c) => c.path)).toEqual(["/api/orgs/org_1/chat/sessions/chs_1"]);
   });
 
   it("carries the session's skills as the server reports them: verdict and size per pin", async () => {
@@ -33,9 +48,7 @@ describe("loadHistory decode", () => {
       { id: "@scope/b", status: "over_budget", chars: null },
       { id: "@scope/c", status: null, chars: null },
     ];
-    const request = requestAnswering(
-      json({ id: "chs_1", messages: [], skill_discovery: false, pins }),
-    );
+    const request = requestAnswering(json({ id: "chs_1", skill_discovery: false, pins }));
 
     const loaded = await loadHistory(transportOver(request), "chs_1");
     expect(loaded?.skills).toEqual({ skillDiscovery: false, pins } as never);

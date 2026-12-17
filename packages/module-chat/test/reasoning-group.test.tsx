@@ -9,7 +9,9 @@
  * whole reasoning phase.
  *
  * The whole `Thread` renders, as the chat page mounts it: the seam is the
- * module's public component, not an export made for this file. SSR only, like
+ * module's public component, not an export made for this file. The turn is
+ * built as the chat holds it: the stored transcript entries, and the message the
+ * model is still writing (`live`) while it runs. SSR only, like
  * `turn-error-runtime.test.tsx`: the runtime derives every message status
  * during render. A group is folded until its reader opens it, a click this
  * DOM-less harness cannot drive: the context panel's reveal opens it instead.
@@ -18,8 +20,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AssistantRuntimeProvider, ThreadPrimitive } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
+import { ThreadPrimitive } from "@assistant-ui/react";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
@@ -29,6 +32,18 @@ import { ActivityModeContext } from "../src/ui/activity-mode.ts";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
 import { setActivityAutoOpenEnabled } from "../src/ui/activity-auto-open-store.ts";
+import {
+  ThreadRuntime,
+  assistantEntry,
+  threadOf,
+  toolCallPart,
+  toolEntry,
+  toolResponsePart,
+  turnEndEntry,
+  userEntry,
+  type AssistantPartFixture,
+  type ToolResponseFixture,
+} from "./thread-fixture.tsx";
 
 /** Renders as a reader who follows the turn's activity (off by default): the running group is open. */
 function followed<T>(draw: () => T): T {
@@ -40,8 +55,21 @@ function followed<T>(draw: () => T): T {
   }
 }
 
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
-type Parts = ChatHelpers["messages"][number]["parts"];
+type LivePart = LiveTranscriptMessage["parts"][number];
+
+/**
+ * One piece of the reply. Stored (`part`, with the `response` to a call once it landed), or still
+ * being written (`live`): the message the model streams, which only a running turn holds.
+ */
+type Piece =
+  | { part: AssistantPartFixture; response?: ToolResponseFixture; live?: undefined }
+  | { live: Omit<LivePart, "index">; part?: undefined };
+
+/**
+ * `streaming`: the turn runs. Otherwise its `turn_end` closed it: `ready` (answered), `error`
+ * (failed upstream), `cancelled` (stopped on request); what was being written then is stored.
+ */
+type Status = "streaming" | "ready" | "error" | "cancelled";
 
 /** Its first line is the settled row's title; the rest shows only once the row is opened. */
 const REASONING_TITLE = "Lister les agents.";
@@ -49,26 +77,39 @@ const REASONING_BODY = "Puis les compter un par un.";
 const REASONING = `**${REASONING_TITLE}**\n\n${REASONING_BODY}`;
 const REASONING_AFTER_TOOL = "La liste est vide, je le signale.";
 
-function chat(parts: Parts, status: ChatHelpers["status"], error?: Error): ChatHelpers {
-  const noop = async () => {};
-  return {
-    id: "chat_1",
-    messages: [
-      { id: "msg_user", role: "user", parts: [{ type: "text", text: "Bonjour" }] },
-      { id: "msg_assistant", role: "assistant", parts },
-    ],
-    status,
-    error,
-    setMessages: () => {},
-    sendMessage: noop,
-    regenerate: noop,
-    stop: noop,
-    resumeStream: noop,
-    addToolResult: noop,
-    addToolOutput: noop,
-    addToolApprovalResponse: noop,
-    clearError: () => {},
-  };
+const TURN_END: Record<Exclude<Status, "streaming">, Record<string, unknown>> = {
+  ready: {},
+  error: { finish_reason: "error", error_category: "upstream_unavailable", error_retryable: true },
+  cancelled: { finish_reason: "cancelled" },
+};
+
+/** The thread of one turn: the user's message, then the reply `pieces` make. */
+function turnOf(pieces: readonly Piece[], status: Status) {
+  const running = status === "streaming";
+  const entries: PublicTranscriptEntry[] = [userEntry("e_user", "Bonjour")];
+  const live: LivePart[] = [];
+  pieces.forEach((piece, i) => {
+    if (piece.live && running) {
+      live.push({ ...piece.live, index: live.length });
+      return;
+    }
+    // A turn that ended keeps what was being written: its partial message is stored.
+    const part: AssistantPartFixture = piece.part ?? {
+      type: piece.live.type === "reasoning" ? "reasoning" : "text",
+      content: piece.live.content,
+    };
+    entries.push(assistantEntry(`e_a${i}`, [part]));
+    if (piece.part && piece.response) entries.push(toolEntry(`e_t${i}`, [piece.response]));
+  });
+  if (!running) entries.push(turnEndEntry("e_end", TURN_END[status]));
+  const messages = threadOf(entries, {
+    running,
+    live:
+      live.length > 0
+        ? [{ turn_id: "trn_1", message: "m_live", seq: live.length, parts: live }]
+        : [],
+  });
+  return { messages, running };
 }
 
 // Keys echoed, with the HTTP status appended when the key is given one.
@@ -76,12 +117,12 @@ const host = testHost({
   t: (key, options) => (options?.status === undefined ? key : `${key}:${options.status}`),
 });
 
-function Turn({ helpers }: { helpers: ChatHelpers }) {
-  const runtime = useAISDKRuntime(helpers);
+function Turn({ pieces, status }: { pieces: readonly Piece[]; status: Status }) {
+  const { messages, running } = turnOf(pieces, status);
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
+    <ThreadRuntime messages={messages} isRunning={running}>
       <Thread messageQueue={createMessageQueue()} />
-    </AssistantRuntimeProvider>
+    </ThreadRuntime>
   );
 }
 
@@ -99,18 +140,16 @@ function renderSoloReasoning(streaming = false) {
       </ActivityModeContext>
     );
   }
+  const { messages, running } = streaming
+    ? turnOf([reasoning(REASONING, "streaming")], "streaming")
+    : turnOf([reasoning(REASONING, "done")], "ready");
   function SoloTurn() {
-    const runtime = useAISDKRuntime(
-      streaming
-        ? chat([reasoning(REASONING, "streaming")], "streaming")
-        : chat([reasoning(REASONING, "done")], "ready"),
-    );
     return (
-      <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadRuntime messages={messages} isRunning={running}>
         <ThreadPrimitive.Messages
           components={{ UserMessage: () => null, AssistantMessage: SoloReasoning }}
         />
-      </AssistantRuntimeProvider>
+      </ThreadRuntime>
     );
   }
   return renderToString(
@@ -120,12 +159,12 @@ function renderSoloReasoning(streaming = false) {
   );
 }
 
-function render(parts: Parts, status: ChatHelpers["status"] = "streaming", error?: Error) {
+function render(pieces: readonly Piece[], status: Status = "streaming") {
   return renderToString(
     // The composer below the turn reads the `/` menu's commands.
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={host}>
-        <Turn helpers={chat(parts, status, error)} />
+        <Turn pieces={pieces} status={status} />
       </ChatHostProvider>
     </QueryClientProvider>,
   );
@@ -151,32 +190,31 @@ const callButton = (html: string) =>
 /** The calls' lines the panel locates by their anchor. */
 const callLines = (html: string) => count(html, "data-tool-call-id=");
 
-const reasoning = (text: string, state: "streaming" | "done") =>
-  ({ type: "reasoning", text, state }) as const;
+const reasoning = (text: string, state: "streaming" | "done"): Piece =>
+  state === "streaming"
+    ? { live: { type: "reasoning", content: text } }
+    : { part: { type: "reasoning", content: text } };
 
-/** A call the engine did not stamp a lookup: counted as an action. */
-const pendingToolCall = {
-  type: "dynamic-tool",
-  toolName: "list_agents",
-  toolCallId: "call_1",
-  state: "input-available",
-  input: {},
-} as const;
+const text = (content: string, state: "streaming" | "done"): Piece =>
+  state === "streaming" ? { live: { type: "text", content } } : { part: { type: "text", content } };
+
+/** A call the engine did not stamp a lookup, its response not in yet: counted as an action. */
+const pendingToolCall: Piece = { part: toolCallPart("call_1", "list_agents", {}) };
 
 /** A call the engine stamped a lookup before it ran: counted as a consultation. */
-const lookup = (id: string, query: string, done = true) =>
-  ({
-    type: "dynamic-tool",
-    toolName: "search",
-    toolCallId: id,
-    input: { query },
-    callProviderMetadata: { appstrate: { lookup: true } },
-    ...(done
-      ? { state: "output-available", output: { results: [] } }
-      : { state: "input-available" }),
-  }) as const;
+const lookup = (
+  id: string,
+  query: string,
+  done = true,
+  response: Partial<ToolResponseFixture> = {},
+): Piece => ({
+  part: toolCallPart(id, "search", { query }, { lookup: true }),
+  ...(done
+    ? { response: { ...toolResponsePart(id, { results: [] }), ...response } as ToolResponseFixture }
+    : {}),
+});
 
-const answer = { type: "text", text: "Voici vos agents.", state: "done" } as const;
+const answer = text("Voici vos agents.", "done");
 
 const globals = globalThis as { document?: unknown; CSS?: unknown };
 /** The panel reveals a call: its group opens; this page draws no step, so none takes focus. */
@@ -235,7 +273,7 @@ describe("the reasoning of an assistant turn", () => {
     expect(live).toContain("Question simple.");
     const done = render([
       reasoning("Question simple.\n", "done"),
-      { type: "text", text: "Réponse directe.", state: "streaming" },
+      text("Réponse directe.", "streaming"),
     ]);
     expect(disclosures(done)).toBe(0);
     expect(statusRegions(done)).toBe(0);
@@ -251,10 +289,7 @@ describe("the reasoning of an assistant turn", () => {
   it("settles to its first line, without spark or shimmer, once the answer starts", () => {
     // The streaming answer itself renders empty under SSR (MarkdownText's
     // smoothing drains on the client): the line's settled state is the point.
-    const html = render([
-      reasoning(REASONING, "done"),
-      { type: "text", text: "Voici vos agents.", state: "streaming" },
-    ]);
+    const html = render([reasoning(REASONING, "done"), text("Voici vos agents.", "streaming")]);
     // Settled, the line reads the reasoning's first line, without its markdown.
     expect(html).toContain(REASONING_TITLE);
     expect(html).not.toContain(`**${REASONING_TITLE}`);
@@ -288,11 +323,7 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("stops the spark on a turn that failed mid-reasoning", () => {
-    const html = render(
-      [reasoning(REASONING, "streaming")],
-      "error",
-      new Error("appstrate:chat-turn-error:upstream_unavailable"),
-    );
+    const html = render([reasoning(REASONING, "streaming")], "error");
     expect(html).toContain(REASONING_TITLE);
     expect(html).not.toContain("shimmer-text");
     expect(statusRegions(html)).toBe(0);
@@ -300,8 +331,8 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("stops the spark on a turn stopped mid-reasoning", () => {
-    // `stop()` aborts the stream: the part never reaches `done`, the chat is ready.
-    const html = render([reasoning(REASONING, "streaming")], "ready");
+    // A stop ends the turn as `cancelled`: the reasoning it cut is stored as written.
+    const html = render([reasoning(REASONING, "streaming")], "cancelled");
     expect(html).toContain(REASONING_TITLE);
     expect(html).not.toContain("shimmer-text");
     expect(statusRegions(html)).toBe(0);
@@ -327,13 +358,13 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("moves the spark to the run's header when the message ends on a running run, the loading line drawing nothing", () => {
-    const run = {
-      type: "dynamic-tool",
-      toolName: "run_and_wait",
-      toolCallId: "call_run",
-      state: "input-available",
-      input: { kind: "agent", scope: "@acme", name: "digest" },
-    } as const;
+    const run: Piece = {
+      part: toolCallPart("call_run", "run_and_wait", {
+        kind: "agent",
+        scope: "@acme",
+        name: "digest",
+      }),
+    };
     const html = render([run]);
     // One status region: the run header's, ahead of its trigger; never the loading line's too.
     expect(statusRegions(html)).toBe(1);
@@ -342,14 +373,14 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("gives the spark back to the loading line once the run's call settles", () => {
-    const run = {
-      type: "dynamic-tool",
-      toolName: "run_and_wait",
-      toolCallId: "call_run",
-      state: "output-available",
-      input: { kind: "agent", scope: "@acme", name: "digest" },
-      output: { ok: true },
-    } as const;
+    const run: Piece = {
+      part: toolCallPart("call_run", "run_and_wait", {
+        kind: "agent",
+        scope: "@acme",
+        name: "digest",
+      }),
+      response: toolResponsePart("call_run", { ok: true }),
+    };
     const html = render([run]);
     expect(statusRegions(html)).toBe(1);
     expect(html).toContain("reasoning.running");
@@ -402,12 +433,9 @@ describe("the reasoning of an assistant turn", () => {
   });
 
   it("folds the group's one call into a disclosure counting it, its detail not in the thread", () => {
-    const counted = {
-      ...lookup("s1", "issues"),
-      resultProviderMetadata: {
-        appstrate: { presentation: { call: "search", count: 3, items: [] } },
-      },
-    };
+    const counted = lookup("s1", "issues", true, {
+      presentation: { call: "search", count: 3, items: [] },
+    });
     const html = render([counted, answer], "ready");
     // One disclosure, folded: its steps are not mounted.
     expect(disclosures(html)).toBe(1);
@@ -535,7 +563,10 @@ describe("a settled group's line", () => {
   });
 
   it("counts consultations and actions apart", () => {
-    const done = { ...pendingToolCall, state: "output-available", output: { agents: [] } } as const;
+    const done: Piece = {
+      part: toolCallPart("call_1", "list_agents", {}),
+      response: toolResponsePart("call_1", { agents: [] }),
+    };
     const trigger = groupTrigger(render([lookup("s1", "issues"), done, answer], "ready"));
     expect(trigger.indexOf("tool.actions.done")).toBeGreaterThan(
       trigger.indexOf("tool.reads.done"),
@@ -561,15 +592,10 @@ describe("a settled group's line", () => {
   });
 });
 
-const failedCall = (output: unknown) =>
-  ({
-    type: "dynamic-tool",
-    toolName: "list_agents",
-    toolCallId: "call_failed",
-    state: "output-available",
-    input: {},
-    output,
-  }) as const;
+const failedCall = (output: unknown): Piece => ({
+  part: toolCallPart("call_failed", "list_agents", {}),
+  response: toolResponsePart("call_failed", output),
+});
 
 describe("a failed tool call, softened and never hidden", () => {
   const failed = [failedCall({ status: 404, error: "Agent introuvable" }), answer];
@@ -621,7 +647,7 @@ describe("a failed tool call, softened and never hidden", () => {
   it("shows the failure on the line while the turn still runs", () => {
     const html = render([
       lookup("s1", "issues"),
-      { ...lookup("s2", "agents"), output: { status: 500, error: "boom" } },
+      lookup("s2", "agents", true, { response: { status: 500, error: "boom" } }),
       lookup("s3", "runs", false),
     ]);
     const trigger = groupTrigger(html);

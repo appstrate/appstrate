@@ -127,12 +127,12 @@ async function runTurn(options: { abort?: AbortController; history?: TranscriptE
   const usage: ChatUsageRecord[] = [];
   const slot = acquirePiChatSlot();
   expect(slot).not.toBeNull();
-  const prompt = {
+  const prompt: PiChatInput["prompt"] = {
     id: "1",
     kind: "message",
     role: "user",
     parts: [{ type: "text", content: "dis bonjour" }],
-  } as const;
+  };
   try {
     const outcome = await runPiChat({
       slot: slot!,

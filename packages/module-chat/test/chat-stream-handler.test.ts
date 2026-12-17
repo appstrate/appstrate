@@ -14,7 +14,7 @@ import { chatSessions, chatSessionSpaces, files, uploads } from "@appstrate/db/s
 import { uploadStream } from "@appstrate/db/storage";
 import type { ChatAttachmentRequest, ChatUsageRecord } from "@appstrate/core/chat-contract";
 import { createUpload } from "../../../apps/api/src/services/uploads.ts";
-import { seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
+import { seedPackage, seedRun, seedSpace } from "../../../apps/api/test/helpers/seed.ts";
 import type { TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import {
   createFileFromStream,
@@ -394,7 +394,8 @@ describe("handleChatStream", () => {
 
   it("takes an earlier turn's files from its stored entry", async () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    const run = await seedRun({ ...scope, userId: ctx.user.id });
+    const pkg = await seedPackage({ orgId: ctx.orgId });
+    const run = await seedRun({ ...scope, packageId: pkg.id, userId: ctx.user.id });
     const { row } = await createFileFromStream(
       scope,
       run.id,
@@ -551,7 +552,8 @@ describe("handleChatStream", () => {
 
     // A file the conversation holds names no space; another file of the same space names it.
     expect(await input.platformMcp.organization.fileSpace(earlier.uri)).toBeUndefined();
-    const run = await seedRun({ ...personalScope, userId: ctx.user.id });
+    const pkg = await seedPackage({ orgId: ctx.orgId });
+    const run = await seedRun({ ...personalScope, packageId: pkg.id, userId: ctx.user.id });
     const { row: output } = await createFileFromStream(
       personalScope,
       run.id,
@@ -800,6 +802,7 @@ describe("handleChatStream", () => {
             inputTokens: 3,
             outputTokens: 5,
             cost: null,
+            durationMs: 0,
           });
           return engine(input);
         },

@@ -51,7 +51,7 @@ interface SessionDto {
   title: string | null;
 }
 
-function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
+async function orgCall(ctx: TestContext, path: string, init: RequestInit = {}): Promise<Response> {
   return app.request(`/api/orgs/${ctx.orgId}/chat${path}`, {
     ...init,
     headers: { ...orgOnlyHeaders(ctx), ...JSON_HEADERS },

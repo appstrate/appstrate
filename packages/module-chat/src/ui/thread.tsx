@@ -26,6 +26,7 @@ import {
   ArrowDownIcon,
   CheckIcon,
   CopyIcon,
+  InfoIcon,
   ListPlusIcon,
   PencilIcon,
   RotateCcwIcon,
@@ -34,7 +35,6 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { turnLimitReached } from "@appstrate/core/chat-turn-metadata";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
@@ -69,7 +69,8 @@ import {
 import { actsIn, useChatHost, useChatTransport } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
-import { providedByMembers, sourceMessage, turnErrorState } from "./turn-error-state.ts";
+import { providedByMembers, turnErrorState } from "./turn-error-state.ts";
+import { NOTICE_PART_NAME, type NoticeData } from "./chat-thread.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -872,14 +873,25 @@ function TurnModelBadge() {
   );
 }
 
-function TurnLimitNotice() {
+const NOTICE_TEXT_KEY: Record<NoticeData["kind"], string> = {
+  compaction: "turn.notice.compaction",
+  deadline: "turn.notice.deadline",
+  reprompt: "turn.stepLimitReached",
+  warning: "turn.notice.warning",
+  error: "turn.notice.recovered",
+  cancelled: "turn.notice.cancelled",
+};
+
+/** A step of the turn the reader is told about, where it happened (`chat-thread.ts`). */
+function TurnNotice({ data }: { data: NoticeData }) {
   const { t } = useChatHost();
-  const reached = useAuiState((s) => turnLimitReached(sourceMessage(s.message)));
-  if (!reached) return null;
+  const Icon =
+    data.kind === "compaction" || data.kind === "cancelled" ? InfoIcon : AlertTriangleIcon;
   return (
-    <div className="text-muted-foreground mt-3 flex items-center gap-2 text-xs" role="status">
-      <AlertTriangleIcon className="size-3.5 shrink-0" />
-      <span>{t("turn.stepLimitReached")}</span>
+    <div className="text-muted-foreground my-2 flex items-center gap-2 text-xs" role="status">
+      <Icon className="size-3.5 shrink-0" />
+      {/* The platform writes a deadline's sentence in French, the UI's default language. */}
+      <span>{data.text ?? t(NOTICE_TEXT_KEY[data.kind])}</span>
     </div>
   );
 }
@@ -1017,6 +1029,10 @@ function AssistantParts() {
             return <ReasoningText />;
           case "tool-call":
             return <ToolPart {...part} stored={stored.get(part.toolCallId)} />;
+          case "data":
+            return part.name === NOTICE_PART_NAME ? (
+              <TurnNotice data={part.data as NoticeData} />
+            ) : null;
           // While the message runs and its last part is neither text nor reasoning.
           case "indicator":
             return <LoadingLine />;
@@ -1033,7 +1049,6 @@ function AssistantMessage() {
     <MessagePrimitive.Root className="group flex w-full max-w-(--thread-max-width) flex-col py-2">
       <div className={ASSISTANT_MESSAGE_CLASS}>
         <AssistantParts />
-        <TurnLimitNotice />
         <MessageError />
       </div>
       <div className={ACTION_ROW_CLASS}>

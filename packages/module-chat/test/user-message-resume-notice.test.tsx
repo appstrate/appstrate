@@ -7,47 +7,27 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToString } from "react-dom/server";
-import { AssistantRuntimeProvider, ThreadPrimitive } from "@assistant-ui/react";
-import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
+import { ThreadPrimitive } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { resumeInstruction } from "../src/ui/auth-offer.ts";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { UserMessage } from "../src/ui/thread.tsx";
 import { testHost } from "./test-host.ts";
+import { ThreadRuntime, threadOf, userEntry, type UserPartFixture } from "./thread-fixture.tsx";
 
-type ChatHelpers = Parameters<typeof useAISDKRuntime>[0];
-
-const noop = async () => {};
-
-function Thread({ text, metadata }: { text: string; metadata?: unknown }) {
-  const runtime = useAISDKRuntime({
-    id: "chat_1",
-    messages: [{ id: "m1", role: "user", parts: [{ type: "text", text }], metadata }],
-    status: "ready",
-    error: undefined,
-    setMessages: () => {},
-    sendMessage: noop,
-    regenerate: noop,
-    stop: noop,
-    resumeStream: noop,
-    addToolResult: noop,
-    addToolOutput: noop,
-    addToolApprovalResponse: noop,
-    clearError: () => {},
-  } satisfies ChatHelpers);
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage: () => null }} />
-    </AssistantRuntimeProvider>
-  );
-}
-
-function render(text: string, resume?: unknown): string {
+function render(
+  text: string,
+  resume?: Omit<Extract<UserPartFixture, { type: "integration_resumed" }>, "type">,
+): string {
+  const parts: UserPartFixture[] = [{ type: "text", content: text }];
+  if (resume) parts.push({ type: "integration_resumed", ...resume });
   return renderToString(
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={testHost()}>
-        <Thread text={text} metadata={resume ? { appstrate: { resume } } : undefined} />
+        <ThreadRuntime messages={threadOf([userEntry("m1", parts)])}>
+          <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage: () => null }} />
+        </ThreadRuntime>
       </ChatHostProvider>
     </QueryClientProvider>,
   );
@@ -72,5 +52,12 @@ describe("the resume turn of a completed connection", () => {
     const html = render(INSTRUCTION, { packageId: "@acme/notes" });
     expect(html).toContain("notes");
     expect(html).not.toContain(INSTRUCTION);
+  });
+
+  it("is the user's bubble, instruction shown, when the message resumes nothing", () => {
+    // Guards the assertions above: the harness does render a plain message's text.
+    const html = render("Bonjour");
+    expect(html).toContain("Bonjour");
+    expect(html).not.toContain("connect.resumed");
   });
 });

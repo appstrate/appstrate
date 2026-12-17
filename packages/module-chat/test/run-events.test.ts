@@ -319,17 +319,12 @@ describe("run-events helpers", () => {
       kind: "file",
       id: "file_efgh5678",
     });
-
-    // The server's stamp names the space the file lives in: its download reads there.
+    // The stored entry names the file's space: the chip opens it there.
     expect(
       resolveAttachmentContent([
-        {
-          type: "file",
-          data: "appfile://file_abcd1234",
-          providerMetadata: { appstrate: { size: 3, spaceId: "spc_b" } },
-        },
+        { type: "file", data: "appfile://file_efgh5678", spaceId: "spc_personal" },
       ]),
-    ).toEqual({ kind: "file", id: "file_abcd1234", spaceId: "spc_b" });
+    ).toEqual({ kind: "file", id: "file_efgh5678", spaceId: "spc_personal" });
 
     // Just-sent optimistic upload:// (not yet materialized to appfile://) →
     // inert, but the raw URI is kept so the staged-image cache can be probed.

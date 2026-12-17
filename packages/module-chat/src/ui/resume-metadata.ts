@@ -5,35 +5,38 @@ import {
   type AppstrateResumeMetadata,
 } from "@appstrate/core/chat-turn-metadata";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import { sourceMessage } from "./turn-error-state.ts";
+import { chatSourceOf, type UserPart } from "./chat-thread.ts";
 
-/** A raw `appstrate.resume` value as the resume it is; `null` when it is none. */
+type ResumedPart = Extract<UserPart, { type: "integration_resumed" }>;
+
+/** An `integration_resumed` part as the resume it names; `null` when it is none. */
 export function parseResume(raw: unknown): AppstrateResumeMetadata | null {
-  const parsed = appstrateResumeSchema.safeParse(raw);
+  const part = asRecordOrNull(raw);
+  if (part?.type !== "integration_resumed") return null;
+  const parsed = appstrateResumeSchema.safeParse({
+    ...(part.packageId !== undefined ? { packageId: part.packageId } : {}),
+    ...(part.name !== undefined ? { name: part.name } : {}),
+    ...(part.icon !== undefined ? { icon: part.icon } : {}),
+  });
   return parsed.success ? parsed.data : null;
 }
 
 /**
- * The raw `metadata.appstrate.resume` of a user message, read off the AI SDK message behind a
- * thread message (assistant-ui keeps only its own metadata shape). Reference-stable, for state
- * selectors.
+ * The `integration_resumed` part of a user message (the turn a connect card sent), read off the
+ * thread message behind it. Reference-stable, for state selectors.
  */
-export function rawResumeOf(message: unknown): unknown {
-  const record = asRecordOrNull(sourceMessage(message));
-  if (record?.role !== "user") return undefined;
-  return asRecordOrNull(asRecordOrNull(record.metadata)?.appstrate)?.resume;
+export function rawResumeOf(message: unknown): ResumedPart | undefined {
+  const source = chatSourceOf(message);
+  if (source?.role !== "user") return undefined;
+  return source.parts.find((part): part is ResumedPart => part.type === "integration_resumed");
 }
 
-/**
- * A send lifts assistant-ui's `metadata.custom.appstrate` to the AI SDK message's
- * `metadata.appstrate`; the message's metadata is `{ appstrate? }`, never a `custom` bag.
- */
-export function withAppstrateMetadata<M>(message: M): M {
-  const metadata = (message as { metadata?: { custom?: { appstrate?: unknown } } } | undefined)
-    ?.metadata;
-  const appstrate = metadata?.custom?.appstrate;
+/** The resume a connect card's message carries, as the part its stored entry holds. */
+export function resumedPartOf(resume: AppstrateResumeMetadata): ResumedPart {
   return {
-    ...(message as object),
-    metadata: appstrate === undefined ? {} : { appstrate },
-  } as M;
+    type: "integration_resumed",
+    ...(resume.packageId ? { packageId: resume.packageId } : {}),
+    ...(resume.name ? { name: resume.name } : {}),
+    ...(resume.icon ? { icon: resume.icon } : {}),
+  };
 }
