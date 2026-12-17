@@ -47,6 +47,7 @@ import {
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
 import { drainAudits } from "../../../../services/audit.ts";
 import { OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
+import { RUNNER_PROTOCOL_HEADERS } from "../../../../../test/helpers/runner-protocol.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -275,7 +276,12 @@ describe("mcp org-wide connection", () => {
       },
       prompt: "Summarize the request.",
     };
-    const missing = await call("invoke_operation", { operation_id, body: { source } });
+    const runner = RUNNER_PROTOCOL_HEADERS;
+    const missing = await call("invoke_operation", {
+      operation_id,
+      headers: runner,
+      body: { source },
+    });
     expect(payload(missing).data.accepted).toEqual([gestion.id]);
 
     const personal = await seedSpace({
@@ -288,7 +294,9 @@ describe("mcp org-wide connection", () => {
       [{ source }, personal.id],
       [{ source, spaceId: gestion.id }, gestion.id],
     ] as const) {
-      const result = payload(await call("invoke_operation", { operation_id, body }));
+      const result = payload(
+        await call("invoke_operation", { operation_id, headers: runner, body }),
+      );
       expect(result.data.status).toBe(201);
       expect(result.data.space).toMatchObject({ id: expectedId });
       const [created] = await db
@@ -300,9 +308,16 @@ describe("mcp org-wide connection", () => {
 
     const registry = await call("invoke_operation", {
       operation_id,
+      headers: runner,
       body: { source: { kind: "registry", packageId: `@${orgSlug}/existing` } },
     });
     expect(payload(registry).data.code).toBe("missing_argument");
+
+    const unstated = payload(
+      await call("invoke_operation", { operation_id, body: { source, spaceId: gestion.id } }),
+    );
+    expect(unstated.data.status).toBe(400);
+    expect(unstated.data.body).toMatchObject({ code: "runner_protocol_mismatch" });
   });
 
   /** The caller's personal space, and an api_key integration homed and active there. */
