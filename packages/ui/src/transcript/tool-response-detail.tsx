@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A tool call's detail, in the card's dialog and in the context panel; an empty section is left
- * out. `t` is passed: the context panel is drawn outside the chat's host.
+ * A tool call's detail: what it was given, what it answered, its failure, its metadata; an empty
+ * section is left out. Drawn under a call's line, in the chat's context panel and in the Journal.
  */
 
-import type { ChatTranslate } from "./runtime-context.ts";
+import type * as React from "react";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { JsonView } from "./json-view.tsx";
+import { useTranscriptText } from "./transcript-text.ts";
 
 function hasContent(value: unknown): boolean {
   if (value === undefined || value === null || value === "") return false;
@@ -26,39 +27,38 @@ function DetailSection({ title, children }: { title: string; children: React.Rea
   );
 }
 
-function JsonSection({ title, value, t }: { title: string; value: unknown; t: ChatTranslate }) {
+function JsonSection({ title, value }: { title: string; value: unknown }) {
   if (!hasContent(value)) return null;
   return (
     <DetailSection title={title}>
-      <JsonView value={value} copyLabel={t("common:btn.copy")} />
+      <JsonView value={value} />
     </DetailSection>
   );
 }
 
-export function ToolCallDetail({
-  t,
+export function ToolResponseDetail({
   input,
   output,
   error,
   metadata,
 }: {
-  t: ChatTranslate;
   input: unknown;
   /** Unwrapped (`unwrapMcpResult`). */
   output: unknown;
   error?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
 }) {
+  const { t } = useTranscriptText();
   return (
     <div className="flex flex-col gap-4">
-      <JsonSection title={t("tool.detail.input")} value={input} t={t} />
-      <JsonSection title={t("tool.detail.output")} value={output} t={t} />
+      <JsonSection title={t("tool.detail.input")} value={input} />
+      <JsonSection title={t("tool.detail.output")} value={output} />
       {error ? (
         <DetailSection title={t("tool.detail.error")}>
           <p className="text-destructive text-xs break-words whitespace-pre-wrap">{error}</p>
         </DetailSection>
       ) : null}
-      <JsonSection title={t("tool.detail.metadata")} value={metadata} t={t} />
+      <JsonSection title={t("tool.detail.metadata")} value={metadata} />
     </div>
   );
 }

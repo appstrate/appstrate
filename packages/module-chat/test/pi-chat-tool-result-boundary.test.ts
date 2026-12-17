@@ -26,7 +26,7 @@ import {
 } from "../src/pi-chat/mcp-tools.ts";
 import { splitConnectPayload } from "../src/connect-offer.ts";
 import { extractRunId, extractRunStatus } from "../src/ui/run-events.ts";
-import { deriveToolPhase } from "../src/ui/tool-result.ts";
+import { deriveToolPhase } from "@appstrate/ui/transcript/tool-result";
 
 const NOW = 1_800_000_000_000;
 

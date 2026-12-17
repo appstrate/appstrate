@@ -33,8 +33,8 @@ import {
   ActivityId,
   ActivityLine,
   ActivityTrigger,
-} from "./activity-line.tsx";
-import { CallLine, CallName } from "./call-step.tsx";
+} from "@appstrate/ui/transcript/activity-line";
+import { CallLine, CallName } from "@appstrate/ui/transcript/call-step";
 import {
   extractAgentLabel,
   extractRunFiles,
@@ -54,7 +54,7 @@ import {
   type CreatedPackage,
 } from "./package-created.ts";
 import { connectPackageIdOf, isConnectOperation } from "../connect-offer.ts";
-import { showCall } from "./tool-presentation.ts";
+import { showCall } from "@appstrate/ui/transcript/tool-presentation";
 import { isCallInProgress } from "./turn-status.ts";
 import { callPartSpaceOf, type StoredResult } from "./use-call-presentation.ts";
 import { SubjectGlyph, SubjectStack } from "./subject-glyph.tsx";
@@ -63,7 +63,7 @@ import {
   httpStatusOf,
   outcomePayloadOf,
   unwrapToolResult,
-} from "./tool-result.ts";
+} from "@appstrate/ui/transcript/tool-result";
 
 /** A tool part's props: the part, and what its response says (`useStoredResults`). */
 export type ToolPartProps = ToolCallMessagePartProps<Record<string, unknown>, unknown> & {

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The journal marker left when the chosen model no longer loaded and the org default
-// served instead (`recordModelFallback`, `apps/api/src/services/run-context-builder.ts`).
+// The warning step left when the chosen model no longer loaded and the org default served
+// instead (`modelFallbackSteps`, `apps/api/src/services/run-context-builder.ts`).
 
-const MODEL_FALLBACK_EVENT = "model_fallback";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+
+const MODEL_FALLBACK_CODE = "model_fallback";
 
 export interface RunModelFallback {
   /** What was asked for: an organization model id, free text on the wire. */
@@ -12,15 +15,18 @@ export interface RunModelFallback {
   model: string;
 }
 
-/** The first `model_fallback` row of a run's logs, or null (a run writes at most one). */
+/** The run's `model_fallback` warning step, or null (a run writes at most one). */
 export function findModelFallback(
-  logs: ReadonlyArray<{ event?: string | null; data?: unknown }> | undefined,
+  entries: readonly PublicTranscriptEntry[] | undefined,
 ): RunModelFallback | null {
-  const row = logs?.find((log) => log.event === MODEL_FALLBACK_EVENT);
-  const data = row?.data;
-  if (!data || typeof data !== "object") return null;
-  const { pinnedModelId, model } = data as Record<string, unknown>;
-  return typeof pinnedModelId === "string" && typeof model === "string"
-    ? { pinnedModelId, model }
-    : null;
+  for (const entry of entries ?? []) {
+    if (entry.kind !== "step" || entry.type !== "warning") continue;
+    const data = asRecordOrNull(entry.data);
+    if (data?.code !== MODEL_FALLBACK_CODE) continue;
+    const { pinned_model_id: pinnedModelId, model } = data;
+    return typeof pinnedModelId === "string" && typeof model === "string"
+      ? { pinnedModelId, model }
+      : null;
+  }
+  return null;
 }

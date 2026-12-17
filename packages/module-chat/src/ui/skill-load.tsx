@@ -24,7 +24,7 @@ import {
 import { DirectiveChip } from "./directive-chip.tsx";
 import { useChatHost } from "./runtime-context.ts";
 import type { ToolPartProps } from "./tool-uis.tsx";
-import { deriveToolPhase } from "./tool-result.ts";
+import { deriveToolPhase } from "@appstrate/ui/transcript/tool-result";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { useConversationSkillsContext } from "./use-conversation-skills.ts";
 

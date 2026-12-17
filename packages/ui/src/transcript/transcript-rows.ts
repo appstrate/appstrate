@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What a transcript draws, line by line: pure, no React. {@link transcriptItems} turns the stored
+ * entries and the messages in progress into items (a message's text, a reasoning, a tool call with
+ * its response, a step); {@link transcriptBlocks} folds them by the one rule the chat and the run
+ * Journal share:
+ *
+ * - reasoning and tool calls that follow one another are one activity ({@link ActivityBlock}),
+ *   which a text, a user message or a step ends; a standalone call (a run's line) stays alone;
+ * - two or more consecutive steps of level info or debug are one group (« 3 étapes système »); a
+ *   warning or an error stays in view, a line of its own;
+ * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
+ *   footer, never a line.
+ *
+ * A filter or a search in force folds nothing: the reader is looking for lines.
+ */
+
+import type { PresentationSubject, ToolPresentation } from "@appstrate/core/mcp-presentation";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+import type { LiveTranscriptMessage } from "./transcript-state.ts";
+import {
+  deriveToolPhase,
+  extractErrorMessage,
+  outcomePayloadOf,
+  unwrapToolResult,
+} from "./tool-result.ts";
+import {
+  presentationSubject,
+  showCall,
+  type ToolCallPart,
+  type ToolResponsePart,
+} from "./tool-presentation.ts";
+import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
+import type { TranscriptTranslate } from "./transcript-text.ts";
+
+type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
+export type UserPart = Extract<MessageEntry, { role: "user" }>["parts"][number];
+export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
+
+/** A text a user or the model wrote: a run of consecutive text parts, or a user's message. */
+export interface MessageItem {
+  kind: "message";
+  id: string;
+  /** The stored entry; `null` while the model writes it. */
+  entryId: string | null;
+  role: "user" | "assistant";
+  parts: readonly UserPart[];
+  live: boolean;
+}
+
+export interface ReasoningItem {
+  kind: "reasoning";
+  id: string;
+  entryId: string | null;
+  content: string;
+  /** The provider withheld it. */
+  redacted: boolean;
+  live: boolean;
+}
+
+/** `interrupted`: no response came and none will (its transcript stopped growing). */
+export type ToolCallState = "running" | "success" | "error" | "interrupted";
+
+export interface ToolCallItem {
+  kind: "tool";
+  /** `tool:<call id>`, the same while the model writes the call and once it is stored. */
+  id: string;
+  entryId: string | null;
+  /** The tool message holding its response. */
+  responseEntryId: string | null;
+  callId: string;
+  name: string;
+  arguments: unknown;
+  /** Its response's, else its call's. */
+  presentation?: ToolPresentation;
+  /** The server stamped it a lookup when it was made. */
+  lookup: boolean;
+  response?: ToolResponsePart;
+  state: ToolCallState;
+  live: boolean;
+}
+
+export interface StepItem {
+  kind: "step";
+  id: string;
+  entryId: string;
+  step: StepEntry;
+}
+
+export type TranscriptItem = MessageItem | ReasoningItem | ToolCallItem | StepItem;
+
+/** Reasoning and tool calls between two texts. */
+export interface ActivityBlock {
+  kind: "activity";
+  id: string;
+  items: readonly (ReasoningItem | ToolCallItem)[];
+}
+
+/** Consecutive steps of level info or debug. */
+export interface StepsBlock {
+  kind: "steps";
+  id: string;
+  items: readonly StepItem[];
+}
+
+export type TranscriptBlock = TranscriptItem | ActivityBlock | StepsBlock;
+
+/**
+ * Tools whose call is a line of its own, never a step of an activity: the line is the call's
+ * whole display (a run's progress).
+ */
+const STANDALONE_TOOLS: ReadonlySet<string> = new Set(["run_and_wait"]);
+
+function isStandaloneTool(name: string): boolean {
+  return STANDALONE_TOOLS.has(name);
+}
+
+function callState(response: ToolResponsePart | undefined, running: boolean): ToolCallState {
+  if (!response) return running ? "running" : "interrupted";
+  if (response.is_error) return "error";
+  return deriveToolPhase({ status: { type: "complete" }, result: response.response }) === "error"
+    ? "error"
+    : "success";
+}
+
+/** Raw JSON streamed so far, read once it parses; the raw text until then. */
+function partialArguments(content: string): unknown {
+  if (!content) return {};
+  try {
+    return JSON.parse(content) as unknown;
+  } catch {
+    return content;
+  }
+}
+
+/**
+ * The items of a transcript, in order: the stored entries, then the messages in progress.
+ * `running`: the transcript still grows, so a call without its response is still running.
+ */
+export function transcriptItems(
+  entries: readonly PublicTranscriptEntry[],
+  live: readonly LiveTranscriptMessage[],
+  { running }: { running: boolean },
+): TranscriptItem[] {
+  const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
+  const calls = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind !== "message") continue;
+    if (entry.role === "tool") {
+      for (const part of entry.parts) responses.set(part.id, { part, entryId: entry.id });
+    } else if (entry.role === "assistant") {
+      for (const part of entry.parts) if (part.type === "tool_call") calls.add(part.id);
+    }
+  }
+
+  const items: TranscriptItem[] = [];
+  const toolItem = (
+    call: Pick<ToolCallPart, "id" | "name" | "arguments" | "presentation" | "lookup">,
+    entryId: string | null,
+    isLive: boolean,
+  ): ToolCallItem => {
+    const answered = responses.get(call.id);
+    const presentation = answered?.part.presentation ?? call.presentation;
+    return {
+      kind: "tool",
+      id: `tool:${call.id}`,
+      entryId,
+      responseEntryId: answered?.entryId ?? null,
+      callId: call.id,
+      name: call.name,
+      arguments: call.arguments,
+      ...(presentation ? { presentation } : {}),
+      lookup: call.lookup === true,
+      ...(answered ? { response: answered.part } : {}),
+      state: callState(answered?.part, running),
+      live: isLive,
+    };
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === "step") {
+      if (entry.type !== "turn_end") {
+        items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
+      }
+      continue;
+    }
+    switch (entry.role) {
+      case "user":
+        items.push({
+          kind: "message",
+          id: entry.id,
+          entryId: entry.id,
+          role: "user",
+          parts: entry.parts,
+          live: false,
+        });
+        break;
+      case "assistant": {
+        let text: { item: MessageItem; parts: UserPart[] } | null = null;
+        entry.parts.forEach((part, index) => {
+          if (part.type !== "text") text = null;
+          switch (part.type) {
+            case "text": {
+              if (!part.content) return;
+              if (text) {
+                text.parts.push(part);
+                return;
+              }
+              const parts: UserPart[] = [part];
+              const item: MessageItem = {
+                kind: "message",
+                id: `${entry.id}:${index}`,
+                entryId: entry.id,
+                role: "assistant",
+                parts,
+                live: false,
+              };
+              text = { item, parts };
+              items.push(item);
+              return;
+            }
+            case "reasoning":
+              if (!part.content && !part.redacted) return;
+              items.push({
+                kind: "reasoning",
+                id: `${entry.id}:${index}`,
+                entryId: entry.id,
+                content: part.content,
+                redacted: part.redacted === true,
+                live: false,
+              });
+              return;
+            case "tool_call":
+              items.push(toolItem(part, entry.id, false));
+              return;
+          }
+        });
+        break;
+      }
+      case "tool":
+        // A response is drawn with its call; one whose call is not held stands alone.
+        for (const part of entry.parts) {
+          if (calls.has(part.id)) continue;
+          items.push(
+            toolItem({ id: part.id, name: part.id, arguments: undefined }, entry.id, false),
+          );
+        }
+        break;
+    }
+  }
+
+  const held = new Set(items.map((item) => item.id));
+  for (const message of live) {
+    for (const part of message.parts) {
+      const id = `live:${message.message}:${part.index}`;
+      switch (part.type) {
+        case "text":
+          if (!part.content) break;
+          items.push({
+            kind: "message",
+            id,
+            entryId: null,
+            role: "assistant",
+            parts: [{ type: "text", content: part.content }],
+            live: true,
+          });
+          break;
+        case "reasoning":
+          items.push({
+            kind: "reasoning",
+            id,
+            entryId: null,
+            content: part.content,
+            redacted: false,
+            live: true,
+          });
+          break;
+        case "tool_call": {
+          if (part.id && held.has(`tool:${part.id}`)) break;
+          const item = toolItem(
+            {
+              id: part.id ?? id,
+              name: part.name ?? "",
+              arguments: partialArguments(part.content),
+            },
+            null,
+            true,
+          );
+          items.push({ ...item, id: part.id ? item.id : id, state: "running" });
+          break;
+        }
+      }
+    }
+  }
+  return items;
+}
+
+/** A step folds among its neighbours unless it warns or fails. */
+function foldable(item: TranscriptItem): item is StepItem {
+  return item.kind === "step" && (item.step.level === "info" || item.step.level === "debug");
+}
+
+function inActivity(item: TranscriptItem): item is ReasoningItem | ToolCallItem {
+  return item.kind === "reasoning" || (item.kind === "tool" && !isStandaloneTool(item.name));
+}
+
+/** `items` folded into activities and step groups (the module's rule); `fold: false` keeps them flat. */
+export function transcriptBlocks(
+  items: readonly TranscriptItem[],
+  { fold }: { fold: boolean },
+): TranscriptBlock[] {
+  if (!fold) return [...items];
+  const blocks: TranscriptBlock[] = [];
+  let index = 0;
+  while (index < items.length) {
+    const item = items[index]!;
+    if (inActivity(item)) {
+      const run: (ReasoningItem | ToolCallItem)[] = [];
+      while (index < items.length && inActivity(items[index]!)) {
+        run.push(items[index] as ReasoningItem | ToolCallItem);
+        index += 1;
+      }
+      blocks.push({ kind: "activity", id: `activity:${run[0]!.id}`, items: run });
+      continue;
+    }
+    if (foldable(item)) {
+      const run: StepItem[] = [];
+      while (index < items.length && foldable(items[index]!)) {
+        run.push(items[index] as StepItem);
+        index += 1;
+      }
+      if (run.length >= 2) blocks.push({ kind: "steps", id: `steps:${run[0]!.id}`, items: run });
+      else blocks.push(...run);
+      continue;
+    }
+    blocks.push(item);
+    index += 1;
+  }
+  return blocks;
+}
+
+/** The items a block holds: itself for an item. */
+function blockItems(block: TranscriptBlock): readonly TranscriptItem[] {
+  return block.kind === "activity" || block.kind === "steps" ? block.items : [block];
+}
+
+/** The item stands for entry `entryId`: its own, or a call's response. */
+export function itemHoldsEntry(item: TranscriptItem, entryId: string): boolean {
+  return item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId);
+}
+
+/** The index of the block holding entry `entryId`, or -1. */
+export function blockIndexOfEntry(blocks: readonly TranscriptBlock[], entryId: string): number {
+  return blocks.findIndex((block) =>
+    blockItems(block).some((item) => itemHoldsEntry(item, entryId)),
+  );
+}
+
+/**
+ * The blocks drawn open. A block is as the reader set it (`open`); left alone, it is open while it
+ * is the last block of a transcript still growing, and while it holds the entry a link names.
+ */
+export function openBlocks(
+  blocks: readonly TranscriptBlock[],
+  state: {
+    open: Readonly<Record<string, boolean>>;
+    running: boolean;
+    focusEntryId?: string | null | undefined;
+  },
+): Set<string> {
+  const tail = blocks[blocks.length - 1];
+  const ids = new Set<string>();
+  for (const block of blocks) {
+    if (block.kind !== "activity" && block.kind !== "steps") continue;
+    const open =
+      state.open[block.id] ??
+      ((state.running && block === tail) ||
+        (!!state.focusEntryId &&
+          block.items.some((item) => itemHoldsEntry(item, state.focusEntryId!))));
+    if (open) ids.add(block.id);
+  }
+  return ids;
+}
+
+/** What an activity's line reads off its items. */
+export interface ActivityFacts {
+  calls: number;
+  /** Calls the server stamped lookups when they were made: counted as consultations. */
+  lookups: number;
+  actions: number;
+  failed: number;
+  /** Each run of consecutive reasoning items is one step. */
+  reasoningRuns: number;
+  /** An activity of reasoning alone: its first line, and whether its text says more. */
+  title: string;
+  saysMore: boolean;
+  /** What its calls acted on, in order. */
+  subjects: PresentationSubject[];
+}
+
+export function activityFacts(items: readonly (ReasoningItem | ToolCallItem)[]): ActivityFacts {
+  let reasoningRuns = 0;
+  let inRun = false;
+  const calls: ToolCallItem[] = [];
+  const reasoning: string[] = [];
+  for (const item of items) {
+    const isReasoning = item.kind === "reasoning";
+    if (isReasoning && !inRun) reasoningRuns += 1;
+    inRun = isReasoning;
+    if (item.kind === "tool") calls.push(item);
+    else reasoning.push(item.content);
+  }
+  const lookups = calls.filter((call) => call.lookup).length;
+  const alone = calls.length === 0;
+  let title = "";
+  if (alone) {
+    for (const text of reasoning) {
+      title = reasoningTitle(text);
+      if (title) break;
+    }
+  }
+  return {
+    calls: calls.length,
+    lookups,
+    actions: calls.length - lookups,
+    failed: calls.filter((call) => call.state === "error" || call.state === "interrupted").length,
+    reasoningRuns,
+    title,
+    saysMore: alone && reasoningSaysMore(reasoning.join("\n")),
+    subjects: calls.flatMap((call) => {
+      const subject = presentationSubject(call.presentation);
+      return subject ? [subject] : [];
+    }),
+  };
+}
+
+/**
+ * Tool calls counted as an activity's line and the chat's context panel say them:
+ * « 3 consultations · 1 action », a zero part left out.
+ */
+export function activityCounts(
+  t: TranscriptTranslate,
+  { lookups, actions }: { lookups: number; actions: number },
+): string {
+  return [
+    lookups > 0 ? t("tool.reads.done", { count: lookups }) : null,
+    actions > 0 ? t("tool.actions.done", { count: actions }) : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+}
+
+/** What a call's detail shows: its unwrapped output, and what its failure says. */
+export function toolCallOutcome(item: ToolCallItem): { output: unknown; error?: string } {
+  const response = item.response;
+  if (!response) return { output: undefined };
+  const result = response.is_error ? undefined : response.response;
+  const error =
+    item.state === "error"
+      ? extractErrorMessage(response.is_error ? response.response : outcomePayloadOf(result))
+      : undefined;
+  return {
+    output: result === undefined ? undefined : unwrapToolResult(result),
+    ...(error ? { error } : {}),
+  };
+}
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/** The label of each step type; a type this reader does not know reads as a system step. */
+const STEP_LABEL_KEYS: Record<string, string> = {
+  compaction: "transcript.step.compaction",
+  warning: "transcript.step.warning",
+  error: "transcript.step.error",
+  retry: "transcript.step.retry",
+  deadline: "transcript.step.deadline",
+  reprompt: "transcript.step.reprompt",
+  output: "transcript.step.output",
+  file_published: "transcript.step.file_published",
+  log: "transcript.step.log",
+  runtime_ready: "transcript.step.runtime_ready",
+};
+
+/**
+ * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
+ * warning's or an error's message, a published file's name); an error leads with its category.
+ */
+export function stepText(
+  step: StepEntry,
+  t: TranscriptTranslate,
+): { label: string; detail?: string } {
+  const label = t(STEP_LABEL_KEYS[step.type] ?? "transcript.step.other");
+  const data = asRecordOrNull(step.data) ?? {};
+  let detail: string | undefined;
+  switch (step.type) {
+    case "file_published":
+      detail = stringOf(data.name) ?? stringOf(data.uri);
+      break;
+    case "error": {
+      const category = stringOf(data.error_category) ?? stringOf(data.code);
+      const message = stringOf(data.message);
+      detail = category && message ? `${category} · ${message}` : (message ?? category);
+      break;
+    }
+    case "compaction":
+    case "output":
+    case "runtime_ready":
+      detail = undefined;
+      break;
+    default:
+      detail = stringOf(data.message) ?? stringOf(data.code);
+  }
+  return detail ? { label, detail } : { label };
+}
+
+/** An item's level: a failed or interrupted call is an error, a step has its own. */
+function itemLevel(item: TranscriptItem): "info" | "warn" | "error" {
+  if (item.kind === "tool") {
+    return item.state === "error" || item.state === "interrupted" ? "error" : "info";
+  }
+  if (item.kind === "step") {
+    if (item.step.level === "error") return "error";
+    if (item.step.level === "warn") return "warn";
+  }
+  return "info";
+}
+
+export const TRANSCRIPT_FILTERS = ["messages", "tools", "steps", "warnings", "errors"] as const;
+export type TranscriptFilter = (typeof TRANSCRIPT_FILTERS)[number];
+
+function matchesFilter(item: TranscriptItem, filter: TranscriptFilter): boolean {
+  switch (filter) {
+    case "messages":
+      return item.kind === "message" || item.kind === "reasoning";
+    case "tools":
+      return item.kind === "tool";
+    case "steps":
+      return item.kind === "step";
+    case "warnings":
+      return itemLevel(item) === "warn";
+    case "errors":
+      return itemLevel(item) === "error";
+  }
+}
+
+function jsonOf(value: unknown): string {
+  if (value === undefined) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return String(value);
+  }
+}
+
+function userPartText(part: UserPart): string {
+  switch (part.type) {
+    case "text":
+      return part.content;
+    case "file":
+      return part.name ?? part.uri;
+    case "agent_launch":
+      return part.title;
+    case "integration_resumed":
+      return part.name ?? part.packageId ?? "";
+  }
+}
+
+/** How a call is named on its line and in a search. */
+export function toolCallText(item: ToolCallItem, t: TranscriptTranslate) {
+  return showCall(
+    { toolName: item.name, args: item.arguments, presentation: item.presentation },
+    t,
+  );
+}
+
+/** What a search reads of an item: its text, a call by every name it goes by, a step's data. */
+function itemSearchText(item: TranscriptItem, t: TranscriptTranslate): string {
+  switch (item.kind) {
+    case "message":
+      return item.parts.map(userPartText).join(" ");
+    case "reasoning":
+      return item.content;
+    case "tool": {
+      const shown = toolCallText(item, t);
+      const { error } = toolCallOutcome(item);
+      return [item.name, shown.label, shown.idText, jsonOf(item.arguments), error]
+        .filter(Boolean)
+        .join(" ");
+    }
+    case "step": {
+      const { label, detail } = stepText(item.step, t);
+      return [item.step.type, label, detail, jsonOf(item.step.data)].filter(Boolean).join(" ");
+    }
+  }
+}
+
+/** The items a filter set and a search keep, in order; an empty set and query keep every item. */
+export function filterTranscriptItems(
+  items: readonly TranscriptItem[],
+  {
+    filters,
+    query,
+    locale,
+    t,
+  }: {
+    filters: readonly TranscriptFilter[];
+    /** Trimmed and lower-cased in `locale`. */
+    query: string;
+    locale: string;
+    t: TranscriptTranslate;
+  },
+): TranscriptItem[] {
+  return items.filter(
+    (item) =>
+      (filters.length === 0 || filters.some((filter) => matchesFilter(item, filter))) &&
+      (!query || itemSearchText(item, t).toLocaleLowerCase(locale).includes(query)),
+  );
+}
+
+/** How many items each filter would keep: the run's overview counts them. */
+export function transcriptCounts(
+  items: readonly TranscriptItem[],
+): Record<TranscriptFilter, number> {
+  const counts: Record<TranscriptFilter, number> = {
+    messages: 0,
+    tools: 0,
+    steps: 0,
+    warnings: 0,
+    errors: 0,
+  };
+  for (const item of items) {
+    for (const filter of TRANSCRIPT_FILTERS) if (matchesFilter(item, filter)) counts[filter] += 1;
+  }
+  return counts;
+}
+
+/** The transcript as plain text, one item per paragraph: what « copy » puts on the clipboard. */
+export function transcriptAsText(items: readonly TranscriptItem[], t: TranscriptTranslate): string {
+  return items.map((item) => itemAsText(item, t)).join("\n\n");
+}
+
+/** One item as plain text. */
+export function itemAsText(item: TranscriptItem, t: TranscriptTranslate): string {
+  switch (item.kind) {
+    case "message":
+      return `[${item.role}] ${item.parts.map(userPartText).join("\n")}`;
+    case "reasoning":
+      return `[reasoning] ${item.redacted ? t("transcript.reasoning.redacted") : item.content}`;
+    case "tool": {
+      const shown = toolCallText(item, t);
+      const { output, error } = toolCallOutcome(item);
+      const head = `[tool:${item.state}] ${shown.label}${shown.idText ? ` ${shown.idText}` : ""}`;
+      const args = item.arguments === undefined ? "" : `\n  ${jsonOf(item.arguments)}`;
+      const result = error
+        ? `\n  → ${error}`
+        : output === undefined
+          ? ""
+          : `\n  → ${jsonOf(output)}`;
+      return head + args + result;
+    }
+    case "step": {
+      const { label, detail } = stepText(item.step, t);
+      return `[${item.step.type}] ${label}${detail ? ` · ${detail}` : ""}`;
+    }
+  }
+}

@@ -429,7 +429,7 @@ only the open tab's panel.
    **A run served by another model than the one chosen** is told after the launch, never as
    a band (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's
    overview (the chosen model, the one that served, a link to the agent's model setting),
-   read off the `model_fallback` row of the journal the page already holds.
+   read off the `model_fallback` warning step of the transcript the page already holds.
 6. **Configuration** (a schedule's « Paramètres »): `AgentDetailSplit`
    (`components/agent-detail/agent-detail-split.tsx`) with a `SectionRail`
    (`components/settings/section-rail.tsx`, one `RailLink` per section, a lock
@@ -1154,7 +1154,9 @@ surface that picks a model uses this component.
   `package-editor/content-editor.tsx` for typed text (it owns its text from mount,
   push new text by remounting with a `key`), `DraftDiffView` for a diff.
 - **Read-only data**: `JsonView` (collapsible tree with copy), `Markdown`
-  (`components/markdown.tsx`, lazy), `LogViewer` for a run's journal.
+  (`components/markdown.tsx`, lazy), `TranscriptView` (`@appstrate/ui/transcript/transcript-view`)
+  for a run's journal: plain props over transcript blocks, virtualised, its words read from
+  `TranscriptTextContext` (the `chat` namespace's `tool.*` and `transcript.*` keys).
 
 ## 13. Chat
 
@@ -1245,10 +1247,10 @@ unsaved conversation, the access alone. Tools lists the
 calls as the open chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-tools`, `live-conversation`), named as their cards
 name them (`tool-presentation.ts`), lookups behind a switch the panel keeps. Each call is
-drawn with the thread's own step line (`CallLine`, `@appstrate/module-chat/call-step`, which
+drawn with the thread's own step line (`CallLine`, `@appstrate/ui/transcript/call-step`, which
 the thread's `ThreadCallLine` draws too), here a disclosure (`CallStep`): the bare 16px icon in
 the line's muted tone, label, id, chevron, a failure said by the small red cross named by its
-outcome (its message in the detail only), and the call's detail (`tool-call-detail`) opening
+outcome (its message in the detail only), and the call's detail (`ToolResponseDetail`, `@appstrate/ui/transcript/tool-response-detail`) opening
 inline under it, led by « Voir dans le fil ». Each turn's heading counts its calls with the group
 line's own words (`activityCounts`); a call opened from the thread or the Summary opens on its line
 of Tools, in view, listed even when it is a lookup the switch hides. Runs draws each run on two

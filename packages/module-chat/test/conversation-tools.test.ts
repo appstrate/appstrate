@@ -10,7 +10,7 @@ import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { createChatThread } from "../src/ui/chat-thread.ts";
 import { conversationTools, isPanelLookup } from "../src/ui/conversation-tools.ts";
-import { presentationSubject } from "../src/ui/tool-presentation.ts";
+import { presentationSubject } from "@appstrate/ui/transcript/tool-presentation";
 import {
   assistantEntry,
   threadOf,

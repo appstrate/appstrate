@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActivityIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ACTIVE_RUN_STATUSES, type AgentListItem, type EnrichedRun } from "@appstrate/shared-types";
-import { ACTIVITY_CONTENT_CLASS } from "@appstrate/module-chat/activity-line";
+import { ACTIVITY_CONTENT_CLASS } from "@appstrate/ui/transcript/activity-line";
 import { RunLine } from "@appstrate/module-chat/run-line";
 import { runOutcomeText, visibleLogEntries } from "@appstrate/module-chat/run-events";
 import { runReadAccess, useRunLogStream } from "@appstrate/module-chat/run-log-stream";

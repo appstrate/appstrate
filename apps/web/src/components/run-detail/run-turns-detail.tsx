@@ -13,7 +13,7 @@ import {
 } from "@appstrate/ui/components/table";
 import { formatWindowPercent, fractionOfWindow } from "@appstrate/ui/context-window";
 import { readRunContext } from "../run-context";
-import type { RunTurnRow } from "../log-utils";
+import type { RunTurnRow } from "../../lib/run-transcript-facts";
 import { formatNumber } from "../../lib/format-number";
 
 /**

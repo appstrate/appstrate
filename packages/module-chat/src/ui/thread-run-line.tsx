@@ -49,9 +49,9 @@ import {
 } from "./run-events.ts";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { FileAttachment } from "./file-attachment.tsx";
-import type { ToolPhase } from "./tool-result.ts";
+import type { ToolPhase } from "@appstrate/ui/transcript/tool-result";
 import { AgentGlyph } from "./agent-glyph.tsx";
-import { GlyphStack } from "./subject-glyph.tsx";
+import { GlyphStack } from "@appstrate/ui/transcript/subject-glyph";
 import { ThinkingStatus } from "./reasoning.tsx";
 import { useKnownAgent } from "./use-chat-commands.ts";
 import {
@@ -62,8 +62,8 @@ import {
   ActivityRail,
   ActivityTrigger,
   FailedGlyph,
-} from "./activity-line.tsx";
-import { CallLine, CallName } from "./call-step.tsx";
+} from "@appstrate/ui/transcript/activity-line";
+import { CallLine, CallName } from "@appstrate/ui/transcript/call-step";
 
 /** What sits under the header, outside the disclosure, on the column's edge. */
 const UNDER_HEADER_CLASS = "pb-1.5";

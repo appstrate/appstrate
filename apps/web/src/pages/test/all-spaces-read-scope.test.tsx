@@ -97,11 +97,10 @@ describe("a run's page under « Tous les espaces »", () => {
     const queryClient = memberSpaceClient(SPACES);
     renderRunPage(queryClient);
     expect(queryClient.getQueryCache().findAll({ queryKey: ["run"] })).toEqual([]);
-    expect(queryClient.getQueryCache().findAll({ queryKey: ["run-logs"] })).toEqual([]);
     expect(queryClient.getQueryCache().findAll({ queryKey: ORG_RUN })).toHaveLength(1);
   });
 
-  it("reads the run, its logs and its memory in the run's own space, named on each request", async () => {
+  it("reads the run and its memory in the run's own space, named on each request", async () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(ORG_RUN, { id: "run_1", spaceId: "spc_b" });
     renderRunPage(queryClient);
@@ -109,11 +108,7 @@ describe("a run's page under « Tous les espaces »", () => {
     const runQuery = queryClient
       .getQueryCache()
       .find({ queryKey: runKeys.detail("org_1", "spc_b", "run_1") });
-    const logsQuery = queryClient
-      .getQueryCache()
-      .find({ queryKey: runKeys.logs("org_1", "spc_b", "run_1") });
     expect(runQuery).toBeDefined();
-    expect(logsQuery).toBeDefined();
     // Nothing is keyed on another space.
     const inActing = queryClient
       .getQueryCache()
@@ -126,7 +121,6 @@ describe("a run's page under « Tous les espaces »", () => {
     });
     const fetchOf = (query: { queryKey: readonly unknown[]; options: object }) =>
       queryClient.fetchQuery({ ...query.options, queryKey: query.queryKey });
-    await fetchOf(logsQuery!);
     await fetchOf(runQuery!);
     const memory = queryClient
       .getQueryCache()
@@ -139,7 +133,6 @@ describe("a run's page under « Tous les espaces »", () => {
       get.mock.calls as [string, { params?: { header?: Record<string, string | undefined> } }][]
     ).map(([path, init]) => [path, init.params?.header?.["X-Space-Id"]]);
     expect(spaces).toEqual([
-      ["/api/runs/{id}/logs", "spc_b"],
       ["/api/runs/{id}", "spc_b"],
       ["/api/agents/{scope}/{name}/persistence", "spc_b"],
     ]);

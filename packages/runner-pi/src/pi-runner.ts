@@ -401,7 +401,7 @@ export function derivePiCompactionSettings(
  *   2000 chars is well past any real provider error.
  * - `UPSTREAM_SUMMARY_MAX_CHARS` bounds the HUMAN copy appended to
  *   `RunError.message` — a tenth of the archival budget, because that channel
- *   is ONE line of a log-viewer row and the `runs.error` text column, not an
+ *   is ONE line of a Journal entry and the `runs.error` text column, not an
  *   archive. The full-length copy always remains in `context.upstream.message`,
  *   so tightening this loses nothing.
  */
@@ -410,11 +410,10 @@ const UPSTREAM_SUMMARY_MAX_CHARS = UPSTREAM_MESSAGE_MAX_CHARS / 10;
 
 /**
  * Collapse a provider failure string to ONE bounded line for the human
- * channel. The collapse is not cosmetic: the log viewer renders a row's
- * message with `whitespace-pre-wrap` (apps/web/src/components/log-viewer.tsx),
- * so an embedded newline becomes a real line break — a multi-line JSON error
- * body would turn one log row into forty — and the viewer's copy/export path
- * joins entries by line, which a multi-line message would desynchronise.
+ * channel. The collapse is not cosmetic: the Journal's copy and search read a
+ * step as one line (`itemAsText`, packages/ui/src/transcript/transcript-rows.ts),
+ * so a multi-line JSON error body would desynchronise a copy that joins
+ * entries by line.
  * Collapsing runs of whitespace (not just newlines) also strips the indentation
  * of a pretty-printed JSON body, which is what makes 200 chars enough to carry
  * the meaningful part. Collapse BEFORE slicing so the cap counts visible

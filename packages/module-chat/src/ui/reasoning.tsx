@@ -37,7 +37,7 @@ import {
   ActivityLabel,
   ActivityLine,
   ActivityTrigger,
-} from "./activity-line.tsx";
+} from "@appstrate/ui/transcript/activity-line";
 import { useActivityMode } from "./activity-mode.ts";
 
 /** One full loop of the spark (each diagonal swaps twice), in ms (`.spark` in styles.css). */

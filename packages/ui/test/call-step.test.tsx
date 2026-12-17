@@ -8,8 +8,8 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CallLine, CallName, CallStep } from "../src/ui/call-step.tsx";
-import { activityCounts } from "../src/ui/conversation-tools.ts";
+import { CallLine, CallName, CallStep } from "../src/transcript/call-step.tsx";
+import { activityCounts } from "../src/transcript/transcript-rows.ts";
 
 const t = (key: string, params?: Record<string, string | number>) =>
   params?.count === undefined ? key : `${key}:${params.count}`;

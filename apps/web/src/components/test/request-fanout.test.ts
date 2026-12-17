@@ -373,8 +373,5 @@ describe("run cache reconciliation on reconnect", () => {
       );
       expect(covered).toBe(true);
     }
-    // The run-detail page appends live frames into the log cache; refetching
-    // it would drop the per-turn breadcrumbs it holds.
-    expect(reconciled.some((key) => key.startsWith('["run-logs"'))).toBe(false);
   });
 });

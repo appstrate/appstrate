@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import type { ThreadMessage } from "@assistant-ui/react";
 import { convertChatMessage } from "../src/ui/chat-thread.ts";
 import { callPartSpaceOf, responsesOf } from "../src/ui/use-call-presentation.ts";
-import { responseOutcome } from "../src/ui/tool-presentation.ts";
+import { responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
 import {
   assistantEntry,
   threadOf,

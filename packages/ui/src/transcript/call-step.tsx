@@ -10,11 +10,7 @@
  */
 
 import * as React from "react";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@appstrate/ui/components/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import {
   ACTIVITY_CONTENT_CLASS,
   ACTIVITY_DETAIL_CLASS,

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ActivityLine, ActivityRail } from "../src/ui/activity-line.tsx";
+import { ActivityLine, ActivityRail } from "../src/transcript/activity-line.tsx";
 
 describe("ActivityLine entry", () => {
   it("does not animate the rows a rail appears with", () => {

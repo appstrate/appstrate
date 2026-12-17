@@ -34,24 +34,15 @@ import {
 } from "@appstrate/ui/components/collapsible";
 import { useChatHost, type ChatTranslate } from "./runtime-context.ts";
 import { SubjectStack } from "./subject-glyph.tsx";
-import {
-  activityCounts,
-  callsAt,
-  isStampedLookup,
-  type GroupablePart,
-} from "./conversation-tools.ts";
+import { activityCounts } from "@appstrate/ui/transcript/rows";
+import { callsAt, isStampedLookup, type GroupablePart } from "./conversation-tools.ts";
 import { ThinkingStatus } from "./reasoning.tsx";
 import { useTurnClock } from "./use-turn-clock.ts";
-import {
-  isCallInProgress,
-  reasoningSaysMore,
-  reasoningTitle,
-  reasoningTitleAt,
-  showStep,
-} from "./turn-status.ts";
-import { deriveToolPhase } from "./tool-result.ts";
+import { isCallInProgress, reasoningTitleAt, showStep } from "./turn-status.ts";
+import { reasoningSaysMore, reasoningTitle } from "@appstrate/ui/transcript/reasoning-title";
+import { deriveToolPhase } from "@appstrate/ui/transcript/tool-result";
 import type { StoredResults } from "./use-call-presentation.ts";
-import { presentationSubject } from "./tool-presentation.ts";
+import { presentationSubject } from "@appstrate/ui/transcript/tool-presentation";
 import { forgetRevealedToolCalls, useRevealedToolCalls } from "./reveal-tool-call.ts";
 import { useActivityAutoOpenEnabled } from "./activity-auto-open-store.ts";
 import {
@@ -63,7 +54,7 @@ import {
   ActivityLine,
   ActivityRail,
   ActivityTrigger,
-} from "./activity-line.tsx";
+} from "@appstrate/ui/transcript/activity-line";
 import { ActivityModeContext, type ActivityMode } from "./activity-mode.ts";
 
 /** A thread part as the header reads it. */

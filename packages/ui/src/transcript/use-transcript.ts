@@ -34,13 +34,13 @@ export interface TranscriptSource {
 /** `missing`: the owner does not exist for the caller. `error`: a page could not be read. */
 export type TranscriptStatus = "loading" | "ready" | "missing" | "error";
 
-export interface TranscriptView extends TranscriptState {
+export interface TranscriptReading extends TranscriptState {
   status: TranscriptStatus;
   /** The failure behind `error`. */
   error: unknown;
 }
 
-interface Snapshot extends TranscriptView {
+interface Snapshot extends TranscriptReading {
   key: string | null;
 }
 
@@ -71,7 +71,7 @@ function createTranscriptStore() {
 }
 
 /** Follows `source` while mounted; `null` follows nothing. */
-export function useTranscript(source: TranscriptSource | null): TranscriptView {
+export function useTranscript(source: TranscriptSource | null): TranscriptReading {
   const [store] = useState(createTranscriptStore);
   const sourceRef = useRef(source);
   useEffect(() => {

@@ -11,7 +11,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
 import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
-import type { RunTurnRow } from "../../log-utils.ts";
+import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { render } from "../../../test/render.tsx";
 import { makeRun } from "../../../test/run-fixture.ts";
 import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
@@ -28,9 +28,9 @@ function overview(
     <RunSnapshotInspector
       run={run}
       turns={turns}
-      logs={[]}
+      journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
       structuredOutput={null}
-      logsLoading={false}
+      journalLoading={false}
       memoryChangeCount={0}
       memoryLoading={false}
       modelFallback={null}

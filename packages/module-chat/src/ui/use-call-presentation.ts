@@ -10,7 +10,8 @@ import * as React from "react";
 import { useAuiState, type ThreadMessage } from "@assistant-ui/react";
 import type { ToolResponsePart } from "./chat-thread.ts";
 import { outcomeSpaceOf } from "./conversation-scope.ts";
-import { callRecordOf, responseOutcome, type CallOutcome } from "./tool-presentation.ts";
+import { responseOutcome, type CallOutcome } from "@appstrate/ui/transcript/tool-presentation";
+import { callRecordOf } from "./chat-thread.ts";
 
 /** A call's outcome, read once when its response lands. */
 export type StoredResult = CallOutcome;

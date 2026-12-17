@@ -90,7 +90,7 @@ import {
   LINKED_SUMMARY_FIELD,
   linkedResultSummary,
   type LinkedResultSummary,
-} from "../ui/tool-result.ts";
+} from "@appstrate/ui/transcript/tool-result";
 
 const RUN_AND_WAIT_TOOL = "run_and_wait";
 

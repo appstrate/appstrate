@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How a tool call is shown, in the thread and in the context panel alike ({@link showCall}): from
+ * How a tool call is shown, in the chat, its context panel and the run Journal ({@link showCall}): from
  * the presentation the platform stamps on its result (`@appstrate/core/mcp-presentation`), else
  * its own name and what its arguments name.
  */
@@ -20,10 +20,19 @@ import {
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { CallRecord, ToolResponsePart } from "./chat-thread.ts";
 import { type PresentationSubject, type ToolPresentation } from "@appstrate/core/mcp-presentation";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import type { ChatTranslate } from "./runtime-context.ts";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import type { TranscriptTranslate } from "./transcript-text.ts";
+
+type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
+/** A tool call as its assistant message records it. */
+export type ToolCallPart = Extract<MessageEntry["parts"][number], { type: "tool_call" }>;
+/** A tool call's response, as its tool message records it. */
+export type ToolResponsePart = Extract<
+  MessageEntry["parts"][number],
+  { type: "tool_call_response" }
+>;
 
 export interface ShownCall {
   /** Drawn unless `subject` is. */
@@ -85,14 +94,6 @@ export interface CallOutcome {
   actedSpaceIds?: readonly string[];
 }
 
-/** The transcript parts behind a thread's tool-call part (its `artifact`, `chat-thread.ts`). */
-export function callRecordOf(part: object | undefined): CallRecord | undefined {
-  const artifact = part && "artifact" in part ? part.artifact : undefined;
-  return artifact && typeof artifact === "object" && "call" in artifact
-    ? (artifact as CallRecord)
-    : undefined;
-}
-
 export function responseOutcome(response: ToolResponsePart | undefined): CallOutcome | undefined {
   if (!response) return undefined;
   return {
@@ -120,7 +121,7 @@ function methodIcon(method: string): LucideIcon | undefined {
   }
 }
 
-function verbOf(method: string, t: ChatTranslate): string {
+function verbOf(method: string, t: TranscriptTranslate): string {
   return t(`tool.verb.${method}`, { defaultValue: method });
 }
 
@@ -170,7 +171,7 @@ function targetPath(request: unknown): string | undefined {
  */
 export function showCall(
   call: { toolName: string; args: unknown; presentation?: ToolPresentation | undefined },
-  t: ChatTranslate,
+  t: TranscriptTranslate,
 ): ShownCall {
   const own = ownTarget(call.toolName, call.args);
   const ownLabel = t(`tool.name.${call.toolName}`, { defaultValue: call.toolName });

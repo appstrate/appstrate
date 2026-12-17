@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import {
+  blockIndexOfEntry,
+  transcriptBlocks,
+  transcriptItems,
+} from "../src/transcript/transcript-rows.ts";
+import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
+import { TranscriptView } from "../src/transcript/transcript-view.tsx";
+
+const entries: PublicTranscriptEntry[] = [
+  { id: "1", kind: "message", role: "user", parts: [{ type: "text", content: "Summarize" }] },
+  {
+    id: "2",
+    kind: "message",
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "c1", name: "search", arguments: { q: "x" } }],
+  },
+  {
+    id: "3",
+    kind: "message",
+    role: "tool",
+    parts: [{ type: "tool_call_response", id: "c1", response: "boom", is_error: true }],
+  },
+  { id: "4", kind: "step", type: "runtime_ready", level: "info", data: {} },
+  { id: "5", kind: "step", type: "log", level: "info", data: { message: "hello" } },
+  { id: "6", kind: "step", type: "error", level: "error", data: { message: "quota" } },
+  { id: "7", kind: "message", role: "assistant", parts: [{ type: "text", content: "Done." }] },
+];
+
+const t = (key: string, params?: Record<string, string | number>) =>
+  params?.count === undefined ? key : `${key}:${params.count}`;
+
+function render(props: Partial<Parameters<typeof TranscriptView>[0]> = {}, fold = true) {
+  const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), { fold });
+  return renderToStaticMarkup(
+    <TranscriptTextContext value={{ t, locale: "en" }}>
+      <TranscriptView
+        blocks={blocks}
+        open={{}}
+        onOpenChange={() => {}}
+        running={false}
+        aria-label="Journal"
+        {...props}
+      />
+    </TranscriptTextContext>,
+  );
+}
+
+describe("TranscriptView", () => {
+  it("draws messages, a failed activity, a folded group of system steps and an error", () => {
+    const html = render();
+    expect(html).toContain('role="log"');
+    expect(html).toContain("Summarize");
+    expect(html).toContain("Done.");
+    expect(html).toContain("tool.actions.done:1");
+    expect(html).toContain("tool.reads.failed:1");
+    expect(html).toContain("transcript.steps:2");
+    expect(html).toContain("transcript.step.error");
+    expect(html).toContain("quota");
+    // Folded: the group's lines are not drawn until it opens.
+    expect(html).not.toContain("hello");
+  });
+
+  it("opens the block holding the linked entry and marks its line", () => {
+    const html = render({ focusEntryId: "5" });
+    expect(html).toContain("hello");
+    expect(html).toContain('data-entry-id="5"');
+    expect(html).toContain("bg-accent/60");
+  });
+
+  it("draws every line flat when nothing folds, with each line's actions", () => {
+    const html = render({ itemActions: (item) => <button>{`inspect ${item.id}`}</button> }, false);
+    expect(html).toContain("hello");
+    expect(html).toContain("inspect 5");
+    expect(html).toContain("inspect tool:c1");
+  });
+
+  it("finds the block of an entry, a response by its call's block", () => {
+    const blocks = transcriptBlocks(transcriptItems(entries, [], { running: false }), {
+      fold: true,
+    });
+    expect(blockIndexOfEntry(blocks, "3")).toBe(blockIndexOfEntry(blocks, "2"));
+    expect(blockIndexOfEntry(blocks, "nope")).toBe(-1);
+  });
+});

@@ -10,7 +10,7 @@ import type {
   ConversationToolCall,
   ConversationTools,
 } from "@appstrate/module-chat/conversation-tools";
-import { ActivityId, ActivityLead, FailedGlyph } from "@appstrate/module-chat/activity-line";
+import { ActivityId, ActivityLead, FailedGlyph } from "@appstrate/ui/transcript/activity-line";
 import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";

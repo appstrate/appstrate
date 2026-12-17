@@ -1,7 +1,7 @@
 {
   "name": "@appstrate/ui",
   "version": "1.0.1",
-  "description": "Shared React UI components for Appstrate surfaces \u2014 schema-driven forms, upload widget, RJSF templates",
+  "description": "Shared React UI components for Appstrate surfaces — schema-driven forms, upload widget, RJSF templates",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -23,6 +23,13 @@
     "./sse-reconnect": "./src/sse-reconnect.ts",
     "./transcript/state": "./src/transcript/transcript-state.ts",
     "./transcript/use-transcript": "./src/transcript/use-transcript.ts",
+    "./transcript/run-transcript": "./src/transcript/run-transcript.ts",
+    "./transcript/rows": "./src/transcript/transcript-rows.ts",
+    "./transcript/reasoning-title": "./src/transcript/reasoning-title.ts",
+    "./transcript/tool-presentation": "./src/transcript/tool-presentation.ts",
+    "./transcript/tool-result": "./src/transcript/tool-result.ts",
+    "./transcript/transcript-text": "./src/transcript/transcript-text.ts",
+    "./transcript/*": "./src/transcript/*.tsx",
     "./local-storage": "./src/local-storage.ts",
     "./lucide-names": "./src/lucide-names.ts",
     "./use-copy-to-clipboard": "./src/use-copy-to-clipboard.ts",
@@ -45,6 +52,7 @@
     "@rjsf/core": "^6",
     "@rjsf/utils": "^6",
     "@rjsf/validator-ajv8": "^6",
+    "@tanstack/react-virtual": "^3",
     "lucide-react": ">=0.400.0",
     "react": "^19",
     "react-dom": "^19",
@@ -60,7 +68,8 @@
     "@types/react-dom": "^19.3.0",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "@tanstack/react-virtual": "^3.14.34"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

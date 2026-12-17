@@ -10,11 +10,11 @@ import { describe, it, expect } from "bun:test";
 import { BookOpenIcon, EyeIcon, FileTextIcon, PlugIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import type { ToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
-  callRecordOf,
   responseOutcome,
   showCall,
   subjectIconSrc,
-} from "../src/ui/tool-presentation.ts";
+} from "@appstrate/ui/transcript/tool-presentation";
+import { callRecordOf } from "../src/ui/chat-thread.ts";
 import {
   activityGroupOf,
   endsInActivity,

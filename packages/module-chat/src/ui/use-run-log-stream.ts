@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Follow a launched run's logs in the chat: fetch the persisted history once,
- * then tail new lines live over the run's SSE stream. Drives `ThreadRunLine`.
+ * Follow a launched run in the chat: read its transcript's `log` and
+ * `file_published` steps once, then its status live over the run's SSE stream.
+ * Drives `ThreadRunLine`.
  *
  * Three sources, merged (they overlap):
- *  1. `GET /api/runs/:id/logs` — the persisted history, so a panel that mounts
+ *  1. `GET /api/runs/:id/transcript` — the persisted steps, so a panel that mounts
  *     late (reopened conversation, or a `run_and_wait` whose run already
  *     finished) still shows everything.
  *  2. `GET /api/realtime/runs/:id` (`followSseStream`) — the run's status while
  *     it is in flight (it carries no log line any more: a run's progress is its
  *     transcript). Closed as soon as the run goes terminal.
  *  3. `GET /api/files?runId=…&purpose=agent_output` — the AUTHORITATIVE list of
- *     what the run produced, read once the run is terminal. The log history is
- *     read in 1000-row pages up to a page cap, and the end-of-run publication frames
+ *     what the run produced, read once the run is terminal. The transcript is
+ *     read in 1000-entry pages up to a page cap, and the end-of-run publication frames
  *     are the last rows a run writes, so a chatty run pushes exactly those
  *     frames out of the window; the same happens to a reopened conversation
  *     whose logs have since been pruned. The frames stay the live incremental
@@ -217,11 +218,12 @@ export function useRunLogStream(
       setLogs((prev) => mergeLogs(prev, incoming));
     };
 
-    /** One page of `/logs`, or undefined on any failure. */
-    const fetchLogPage = async (since: number | undefined): Promise<unknown | undefined> => {
+    /** One page of the run's transcript, or undefined on any failure. */
+    const fetchLogPage = async (after: string | undefined): Promise<unknown | undefined> => {
       try {
-        const qs = since === undefined ? "limit=1000" : `limit=1000&since=${since}`;
-        const res = await request(`/api/runs/${encodeURIComponent(runId)}/logs?${qs}`);
+        const qs =
+          after === undefined ? "limit=1000" : `limit=1000&after=${encodeURIComponent(after)}`;
+        const res = await request(`/api/runs/${encodeURIComponent(runId)}/transcript?${qs}`);
         if (cancelled) return undefined;
         return await res.json();
       } catch {

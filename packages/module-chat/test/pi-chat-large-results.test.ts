@@ -25,7 +25,7 @@ import {
   extractErrorMessage,
   httpStatusOf,
   outcomePayloadOf,
-} from "../src/ui/tool-result.ts";
+} from "@appstrate/ui/transcript/tool-result";
 import { stubPlatformMcp } from "./pi-turn.ts";
 import { inertTurnSpaces } from "./turn-spaces.ts";
 

@@ -5,8 +5,8 @@
  *
  * When the assistant launches a run — via `invoke_operation(runAgent|runInline)`
  * or the bundled `run_and_wait` tool — the result carries the created run's
- * `id`. The run line reads that id, fetches the persisted log history once
- * (`GET /api/runs/:id/logs`), then follows the run's status over its SSE
+ * `id`. The run line reads that id, reads the run's transcript steps once
+ * (`GET /api/runs/:id/transcript`), then follows the run's status over its SSE
  * stream (`GET /api/realtime/runs/:id`). These helpers parse and merge those
  * sources so the React layer (`use-run-log-stream.ts`,
  * `thread-run-line.tsx`) stays a thin shell.
@@ -124,23 +124,30 @@ export function isRunLaunchOp(opId: string | undefined): opId is RunLaunchOp {
 }
 
 /**
- * Minimal log-line shape of the `GET /runs/:id/logs` list rows. `level` is open-coded rather
- * than enum'd so a future level can't drop a line; `data` may be a record, the literal
- * `"[payload too large]"`, or absent.
+ * A line of the run's thread line: a `log` or `file_published` step of the run's transcript,
+ * keyed by its entry id. `event` is `"log"` or {@link PUBLISHED_FILE_LOG_EVENT}.
  */
-const runLogLineSchema = z.object({
-  id: z.number(),
-  level: z.string().nullable().optional(),
-  type: z.string().nullable().optional(),
-  event: z.string().nullable().optional(),
-  message: z.string().nullable().optional(),
-  data: z
-    .union([z.record(z.string(), z.unknown()), z.string()])
-    .nullable()
-    .optional(),
-  createdAt: z.string().nullable().optional(),
+export interface RunLogLine {
+  id: number;
+  level?: string | null;
+  event?: string | null;
+  message?: string | null;
+  data?: Record<string, unknown> | string | null;
+}
+
+/** A transcript step, narrowed to what the line reads; any other entry is skipped. */
+const transcriptStepSchema = z.object({
+  id: z.string(),
+  kind: z.literal("step"),
+  type: z.string(),
+  level: z.string(),
+  data: z.record(z.string(), z.unknown()).optional(),
 });
-export type RunLogLine = z.infer<typeof runLogLineSchema>;
+
+const LINE_EVENT_OF_STEP: Record<string, string> = {
+  log: "log",
+  file_published: PUBLISHED_FILE_LOG_EVENT,
+};
 
 /** Minimal `run_update` SSE frame — only the lifecycle fields the panel reads. */
 const runUpdateLiteSchema = z.object({
@@ -229,43 +236,64 @@ export function parseRunResource(body: unknown): RunUpdateLite | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/**
- * Parse the `GET /runs/:id/logs` list envelope (`{ object:"list", data, … }`)
- * into log lines, dropping any malformed row rather than failing the batch.
- */
-export function parseLogListResponse(body: unknown): RunLogLine[] {
-  const data = asRecordOrNull(body)?.data;
-  if (!Array.isArray(data)) return [];
-  const out: RunLogLine[] = [];
-  for (const row of data) {
-    const parsed = runLogLineSchema.safeParse(row);
-    if (parsed.success) out.push(parsed.data);
-  }
-  return out;
+/** One page of `GET /api/runs/{id}/transcript`, as the lines the run line reads. */
+interface TranscriptLinePage {
+  lines: RunLogLine[];
+  /** The page's last entry id, the next page's `after`, whatever kind it was. */
+  lastId: string | undefined;
+  hasMore: boolean;
 }
 
-/** Same page ceiling as the web's `useRunLogs`: ~20k rows against pathological runs. */
+/**
+ * Read a transcript page (`{ object: "list", data, hasMore }`) into lines, dropping any row
+ * that is not a step the line draws rather than failing the batch.
+ */
+export function parseTranscriptLinePage(body: unknown): TranscriptLinePage {
+  const record = asRecordOrNull(body);
+  const data = Array.isArray(record?.data) ? record.data : [];
+  const lines: RunLogLine[] = [];
+  let lastId: string | undefined;
+  for (const row of data) {
+    const id = asRecordOrNull(row)?.id;
+    if (typeof id === "string") lastId = id;
+    const step = transcriptStepSchema.safeParse(row);
+    if (!step.success) continue;
+    const event = LINE_EVENT_OF_STEP[step.data.type];
+    const numericId = Number(step.data.id);
+    if (!event || !Number.isSafeInteger(numericId)) continue;
+    const message = step.data.data?.message;
+    lines.push({
+      id: numericId,
+      level: step.data.level,
+      event,
+      ...(typeof message === "string" ? { message } : {}),
+      ...(step.data.data ? { data: step.data.data } : {}),
+    });
+  }
+  return { lines, lastId, hasMore: record?.hasMore === true };
+}
+
+/** Page ceiling against pathological runs: ~20k entries. */
 export const RUN_LOG_PAGE_CAP = 20;
 
 /**
- * Walk the run's log pages (`hasMore` + `since=<last id>`) to the end so the
- * tail (final output) is never cut off by the page size. `fetchPage` returns
- * the parsed envelope body, or undefined on any failure. Each page is handed to
- * `onPage` as it lands. Resolves "failed" if any page failed, else "ok".
+ * Walk the run's transcript pages (`hasMore` + `after=<last entry id>`) to the end so the
+ * tail (final output) is never cut off by the page size. `fetchPage` returns the parsed
+ * envelope body, or undefined on any failure. Each page's lines are handed to `onPage` as it
+ * lands. Resolves "failed" if any page failed, else "ok".
  */
 export async function readRunLogPages(
-  fetchPage: (since: number | undefined) => Promise<unknown | undefined>,
+  fetchPage: (after: string | undefined) => Promise<unknown | undefined>,
   onPage: (lines: RunLogLine[]) => void,
 ): Promise<"ok" | "failed"> {
-  let since: number | undefined;
+  let after: string | undefined;
   for (let page = 0; page < RUN_LOG_PAGE_CAP; page++) {
-    const body = await fetchPage(since);
+    const body = await fetchPage(after);
     if (body === undefined) return "failed";
-    const lines = parseLogListResponse(body);
+    const { lines, lastId, hasMore } = parseTranscriptLinePage(body);
     onPage(lines);
-    const last = lines[lines.length - 1];
-    if (asRecordOrNull(body)?.hasMore !== true || !last) return "ok";
-    since = last.id;
+    if (!hasMore || !lastId) return "ok";
+    after = lastId;
   }
   return "ok";
 }

@@ -11,7 +11,7 @@
 
 import * as React from "react";
 import { ChevronRightIcon, XIcon } from "lucide-react";
-import { cn } from "@appstrate/ui/cn";
+import { cn } from "../cn.ts";
 
 /**
  * The room around a line that stands in the message's flow (the loading line, a group).

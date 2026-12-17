@@ -197,12 +197,12 @@ describe("run read isolation between members", () => {
     headers: Record<string, string>,
     runId: string,
   ): Promise<Record<string, number>> {
-    const [detail, logs, cancel] = await Promise.all([
+    const [detail, transcript, cancel] = await Promise.all([
       app.request(`/api/runs/${runId}`, { headers }),
-      app.request(`/api/runs/${runId}/logs`, { headers }),
+      app.request(`/api/runs/${runId}/transcript`, { headers }),
       app.request(`/api/runs/${runId}/cancel`, { method: "POST", headers }),
     ]);
-    return { detail: detail.status, logs: logs.status, cancel: cancel.status };
+    return { detail: detail.status, transcript: transcript.status, cancel: cancel.status };
   }
 
   it("lists a member their own runs — manual and scheduled — and nobody else's", async () => {
@@ -310,7 +310,7 @@ describe("run read isolation between members", () => {
     expect(await countersFor(owner)).toEqual({ running_runs: 1, last_run_number: 7 });
   });
 
-  it("404s detail, logs and cancel on every run a member does not own", async () => {
+  it("404s detail, transcript and cancel on every run a member does not own", async () => {
     for (const [label, runId] of [
       ["colleague", runB],
       ["end-user", runEndUser],
@@ -318,7 +318,7 @@ describe("run read isolation between members", () => {
     ] as const) {
       const statuses = await statusesFor(authHeaders(operatorA), runId);
       expect(`${label}: ${JSON.stringify(statuses)}`).toBe(
-        `${label}: ${JSON.stringify({ detail: 404, logs: 404, cancel: 404 })}`,
+        `${label}: ${JSON.stringify({ detail: 404, transcript: 404, cancel: 404 })}`,
       );
     }
   });
@@ -407,8 +407,8 @@ describe("run read isolation between members", () => {
     const headers = authHeaders(operatorA);
     const detail = await app.request(`/api/runs/${runA}`, { headers });
     expect(detail.status).toBe(200);
-    const logs = await app.request(`/api/runs/${runA}/logs`, { headers });
-    expect(logs.status).toBe(200);
+    const transcript = await app.request(`/api/runs/${runA}/transcript`, { headers });
+    expect(transcript.status).toBe(200);
     // The run is terminal, so cancel refuses on STATE (409), not on visibility.
     const cancel = await app.request(`/api/runs/${runA}/cancel`, { method: "POST", headers });
     expect(cancel.status).toBe(409);

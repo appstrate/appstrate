@@ -7,7 +7,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 import { actsIn, useChatHost, type ChatHost } from "./runtime-context.ts";
-import type { CallOutcome } from "./tool-presentation.ts";
+import type { CallOutcome } from "@appstrate/ui/transcript/tool-presentation";
 
 export interface ConversationScope {
   /**

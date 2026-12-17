@@ -30,7 +30,7 @@ import {
   useExternalStoreRuntime,
   type AppendMessage,
 } from "@assistant-ui/react";
-import { useTranscript, type TranscriptView } from "@appstrate/ui/transcript/use-transcript";
+import { useTranscript, type TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
@@ -619,7 +619,7 @@ function ConversationNotFound({
 
 /** The reply to the send accepted as `userEntryId` has not ended yet. */
 function awaitsReply(
-  entries: TranscriptView["entries"],
+  entries: TranscriptReading["entries"],
   userEntryId: string | null,
 ): userEntryId is string {
   if (userEntryId === null) return false;
@@ -630,7 +630,7 @@ function awaitsReply(
 }
 
 /** The transcript ends on a turn no `turn_end` closed. */
-function endsOpen(entries: TranscriptView["entries"]): boolean {
+function endsOpen(entries: TranscriptReading["entries"]): boolean {
   const last = entries[entries.length - 1];
   return last !== undefined && !(last.kind === "step" && last.type === "turn_end");
 }
@@ -650,7 +650,7 @@ function ConversationInner({
   getCreation,
 }: Omit<ConversationProps, "canWrite" | "storedSpaceId" | "storedRestricted"> & {
   composerTools: React.ReactNode;
-  transcript: TranscriptView;
+  transcript: TranscriptReading;
   /** The first send of a new conversation was accepted: the server holds it now. */
   onCreated: () => void;
   /** The skills a first turn creates the conversation with. */

@@ -664,7 +664,7 @@ Representative limits, all read from the route registrations:
 | `PUT /api/uploads` (signed upload sink)                                                     | 60/minute                                               | Per IP              |
 | `POST /api/auth/bootstrap/redeem`                                                           | 5/minute                                                | Per IP              |
 | `POST /api/models/test` · `/api/model-provider-credentials/test` · `/api/proxies/{id}/test` | 5/minute                                                | Per user or API key |
-| `GET /api/runs/{id}/logs` · `GET /api/files/{id}/content`                                   | 120/minute                                              | Per user or API key |
+| `GET /api/runs/{id}/transcript` · `GET /api/files/{id}/content`                             | 120/minute                                              | Per user or API key |
 
 The two limits in parentheses are the schema defaults; both are operator-tunable through the `INLINE_RUN_LIMITS` / `PLATFORM_RUN_LIMITS` JSON env vars (`apps/api/src/services/run-limits.ts`).
 

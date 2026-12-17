@@ -3,13 +3,12 @@
 import { useId } from "react";
 import { WrenchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  activityCounts,
-  type ConversationToolCall,
-} from "@appstrate/module-chat/conversation-tools";
-import { subjectIconSrc, type ShownCall } from "@appstrate/module-chat/tool-presentation";
-import { ToolCallDetail } from "@appstrate/module-chat/tool-call-detail";
-import { CallStep } from "@appstrate/module-chat/call-step";
+import type { ConversationToolCall } from "@appstrate/module-chat/conversation-tools";
+import { activityCounts } from "@appstrate/ui/transcript/rows";
+import { subjectIconSrc, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
+import { ToolResponseDetail } from "@appstrate/ui/transcript/tool-response-detail";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import { CallStep } from "@appstrate/ui/transcript/call-step";
 import { cn } from "@appstrate/ui/cn";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
@@ -70,7 +69,7 @@ function ToolCallStep({
   onOpenChange: (open: boolean) => void;
   onShowInThread: () => void;
 }) {
-  const { t } = useTranslation("chat");
+  const { t, i18n } = useTranslation("chat");
   const chatT = useChatTranslate();
   const openItem = useOpenItem(open);
   return (
@@ -98,16 +97,17 @@ function ToolCallStep({
         missedLabel={t("context.tools.notInThread")}
         onShowInThread={onShowInThread}
       />
-      <ToolCallDetail
-        t={chatT}
-        input={call.input}
-        output={call.output}
-        error={call.error}
-        metadata={{
-          tool_call_id: call.toolCallId,
-          ...(call.durationMs === undefined ? {} : { duration_ms: call.durationMs }),
-        }}
-      />
+      <TranscriptTextContext value={{ t: chatT, locale: i18n.language }}>
+        <ToolResponseDetail
+          input={call.input}
+          output={call.output}
+          error={call.error}
+          metadata={{
+            tool_call_id: call.toolCallId,
+            ...(call.durationMs === undefined ? {} : { duration_ms: call.durationMs }),
+          }}
+        />
+      </TranscriptTextContext>
     </CallStep>
   );
 }

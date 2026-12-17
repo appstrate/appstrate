@@ -12,7 +12,7 @@
  * Three flavours covered here:
  *   - `setCursorLinkHeader` — Stripe-style `startingAfter` / `endingBefore`
  *                             (e.g. `/api/end-users`)
- *   - `setSinceLinkHeader`  — `since` sequence (e.g. `/api/runs/{id}/logs`)
+ *   - `setSinceLinkHeader`  — id sequence (e.g. `/api/runs/{id}/transcript`, cursor `after`)
  *   - `setOffsetLinkHeader` — `limit` + `offset` (e.g. `/api/runs`)
  * The two cursor flavours wrap `@appstrate/core/pagination-link` (shared
  * with module routers) and root the link on `APP_URL`.
@@ -41,9 +41,8 @@ export function setCursorLinkHeader(args: WithoutOrigin<typeof setCoreCursorLink
 }
 
 /**
- * Set RFC 5988 `Link` header for `?since=<id>`-cursor responses (e.g.
- * `/api/runs/{id}/logs`), rooted on `APP_URL`. Other query params (`level`,
- * `limit`, …) are carried forward.
+ * Set RFC 5988 `Link` header for id-cursor responses (e.g. `/api/runs/{id}/transcript`, cursor
+ * `after`), rooted on `APP_URL`. Other query params (`limit`, …) are carried forward.
  */
 export function setSinceLinkHeader(args: WithoutOrigin<typeof setCoreSinceLinkHeader>): void {
   setCoreSinceLinkHeader({ ...args, publicOrigin: getPublicAppOrigin() });

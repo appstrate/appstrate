@@ -34,6 +34,14 @@ export interface CallRecord {
   response?: ToolResponsePart;
 }
 
+/** The transcript parts behind a thread's tool-call part (its `artifact`). */
+export function callRecordOf(part: object | undefined): CallRecord | undefined {
+  const artifact = part && "artifact" in part ? part.artifact : undefined;
+  return artifact && typeof artifact === "object" && "call" in artifact
+    ? (artifact as CallRecord)
+    : undefined;
+}
+
 export interface UserThreadMessage {
   id: string;
   role: "user";

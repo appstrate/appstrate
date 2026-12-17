@@ -2,7 +2,11 @@
 
 import { describe, it, expect } from "bun:test";
 import { turnBudgetNoteBlock } from "@appstrate/core/chat-turn-metadata";
-import { deriveToolPhase, extractErrorMessage, httpStatusOf } from "../src/ui/tool-result.ts";
+import {
+  deriveToolPhase,
+  extractErrorMessage,
+  httpStatusOf,
+} from "../src/transcript/tool-result.ts";
 
 describe("unwrapMcpResult through deriveToolPhase", () => {
   const budgetNote = "[turn budget] 7m44s left in this turn, step 1/16.";

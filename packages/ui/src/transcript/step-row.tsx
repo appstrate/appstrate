@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import * as React from "react";
+import {
+  AlertTriangleIcon,
+  CircleAlertIcon,
+  ClockIcon,
+  FileOutputIcon,
+  FileUpIcon,
+  InfoIcon,
+  ListCollapseIcon,
+  RefreshCwIcon,
+  RepeatIcon,
+  RocketIcon,
+  ScrollTextIcon,
+  SettingsIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { cn } from "../cn.ts";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
+import {
+  ACTIVITY_BLOCK_CLASS,
+  ACTIVITY_CONTENT_CLASS,
+  ActivityChevron,
+  ActivityId,
+  ActivityLabel,
+  ActivityLine,
+  ActivityRail,
+  ActivityTrigger,
+} from "./activity-line.tsx";
+import { stepText, type StepItem, type StepsBlock } from "./transcript-rows.ts";
+import { useTranscriptText } from "./transcript-text.ts";
+
+const STEP_ICONS: Record<string, LucideIcon> = {
+  compaction: ListCollapseIcon,
+  warning: AlertTriangleIcon,
+  error: CircleAlertIcon,
+  retry: RefreshCwIcon,
+  deadline: ClockIcon,
+  reprompt: RepeatIcon,
+  output: FileOutputIcon,
+  file_published: FileUpIcon,
+  log: ScrollTextIcon,
+  runtime_ready: RocketIcon,
+};
+
+/** A system step on its line: its label, what it says, in the colour of its level. */
+export function StepRow({ item }: { item: StepItem }) {
+  const { t } = useTranscriptText();
+  const { label, detail } = stepText(item.step, t);
+  const level = item.step.level;
+  const Icon =
+    STEP_ICONS[item.step.type] ??
+    (level === "error" ? CircleAlertIcon : level === "warn" ? AlertTriangleIcon : InfoIcon);
+  return (
+    <ActivityLine
+      lead={<Icon aria-hidden />}
+      className={cn(
+        level === "error" && "text-destructive",
+        level === "warn" && "text-amber-600 dark:text-amber-500",
+      )}
+    >
+      <ActivityLabel className="shrink-0">{label}</ActivityLabel>
+      {detail ? <span className="min-w-0 truncate text-xs">{detail}</span> : null}
+    </ActivityLine>
+  );
+}
+
+/** Consecutive system steps under one line, « 3 étapes système », their lines on a rail once open. */
+export function StepsGroup({
+  block,
+  open,
+  onOpenChange,
+  renderItem,
+}: {
+  block: StepsBlock;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  renderItem: (item: StepItem) => React.ReactNode;
+}) {
+  const { t } = useTranscriptText();
+  const types = [...new Set(block.items.map((item) => stepText(item.step, t).label))];
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange} className={ACTIVITY_BLOCK_CLASS}>
+      <ActivityLine lead={<SettingsIcon aria-hidden />}>
+        <CollapsibleTrigger render={<ActivityTrigger />}>
+          <ActivityLabel>{t("transcript.steps", { count: block.items.length })}</ActivityLabel>
+          <ActivityChevron />
+        </CollapsibleTrigger>
+        <ActivityId>{types.join(" · ")}</ActivityId>
+      </ActivityLine>
+      <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
+        <ActivityRail>
+          {block.items.map((item) => (
+            <React.Fragment key={item.id}>{renderItem(item)}</React.Fragment>
+          ))}
+        </ActivityRail>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}

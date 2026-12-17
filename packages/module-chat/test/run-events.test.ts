@@ -17,7 +17,7 @@ import {
   mergeLogs,
   mergeRunFiles,
   orgSpaceFromHeaders,
-  parseLogListResponse,
+  parseTranscriptLinePage,
   parseRunResource,
   parseRunUpdateFrame,
   producedFilesFromFileList,
@@ -197,28 +197,52 @@ describe("run-events helpers", () => {
     expect(parseRunResource(null)).toBeUndefined();
   });
 
-  it("parses, merges, and filters log rows", () => {
-    const logs = parseLogListResponse({
-      data: [
-        { id: 2, event: "progress", message: "hidden" },
-        { id: 1, event: "log", message: "first" },
-        { id: 3, event: "log", data: { step: 2 } },
-        { id: 4, event: "log", level: "error", message: "Gmail refused the token" },
-        { id: 5, event: "log", level: "warn", message: "slow" },
-        { message: "bad" },
-      ],
+  it("reads a transcript page's log and file steps, then merges and filters them", () => {
+    const step = (id: string, type: string, level: string, data?: Record<string, unknown>) => ({
+      id,
+      kind: "step",
+      type,
+      level,
+      ...(data ? { data } : {}),
     });
-    expect(logs.map((l) => l.id)).toEqual([2, 1, 3, 4, 5]);
+    const page = parseTranscriptLinePage({
+      object: "list",
+      data: [
+        step("1", "log", "info", { message: "first" }),
+        step("2", "runtime_ready", "info"),
+        { id: "3", kind: "message", role: "assistant", parts: [] },
+        step("4", "log", "error", { message: "Gmail refused the token" }),
+        step("5", "file_published", "info", { file_id: "fil_1", uri: "file://a", name: "a.md" }),
+        step("6", "log", "warn", { message: "slow" }),
+        step("7", "log", "info", { step: 2 }),
+        { message: "bad" },
+        step("8", "turn_end", "info"),
+      ],
+      hasMore: true,
+    });
+    expect(page.hasMore).toBe(true);
+    // The cursor is the last entry of the page, whatever its kind.
+    expect(page.lastId).toBe("8");
+    const logs = page.lines;
+    expect(logs.map((l) => [l.id, l.event])).toEqual([
+      [1, "log"],
+      [4, "log"],
+      [5, "file"],
+      [6, "log"],
+      [7, "log"],
+    ]);
 
     const merged = mergeLogs([{ id: 1, message: "old" }], [{ id: 1, message: "new" }, { id: 2 }]);
     expect(merged).toEqual([{ id: 1, message: "new" }, { id: 2 }]);
 
-    expect(visibleLogEntries(logs as RunLogLine[])).toEqual([
+    expect(visibleLogEntries(logs)).toEqual([
       { id: 1, text: "first", error: false },
-      { id: 3, text: '{"step":2}', error: false },
       { id: 4, text: "Gmail refused the token", error: true },
-      { id: 5, text: "slow", error: false },
+      { id: 6, text: "slow", error: false },
+      { id: 7, text: '{"step":2}', error: false },
     ]);
+    expect(publishedFilesFromLogs(logs)).toEqual([{ id: "fil_1", uri: "file://a", name: "a.md" }]);
+    expect(parseTranscriptLinePage(null)).toEqual({ lines: [], lastId: undefined, hasMore: false });
   });
 
   it("extracts published files from the persisted run_and_wait result", () => {
@@ -803,32 +827,30 @@ describe("retired `document` wire shapes", () => {
 });
 
 describe("readRunLogPages", () => {
-  const row = (id: number) => ({
-    id,
-    runId: "run_1",
-    type: "progress",
-    event: "x",
-    message: `m${id}`,
-    data: null,
-    createdAt: "2026-01-01T00:00:00Z",
+  const entry = (id: number) => ({
+    id: String(id),
+    kind: "step",
+    type: "log",
+    level: "info",
+    data: { message: `m${id}` },
   });
 
-  it("follows the since cursor until hasMore is false", async () => {
-    const sinces: Array<number | undefined> = [];
+  it("follows the after cursor until hasMore is false", async () => {
+    const cursors: Array<string | undefined> = [];
     const got: number[] = [];
     const pages = [
-      { data: [row(1), row(2)], hasMore: true },
-      { data: [row(3)], hasMore: false },
+      { data: [entry(1), entry(2)], hasMore: true },
+      { data: [entry(3)], hasMore: false },
     ];
     const res = await readRunLogPages(
-      async (since) => {
-        sinces.push(since);
-        return pages[sinces.length - 1];
+      async (after) => {
+        cursors.push(after);
+        return pages[cursors.length - 1];
       },
       (lines) => got.push(...lines.map((l) => l.id)),
     );
     expect(res).toBe("ok");
-    expect(sinces).toEqual([undefined, 2]);
+    expect(cursors).toEqual([undefined, "2"]);
     expect(got).toEqual([1, 2, 3]);
   });
 
@@ -841,7 +863,7 @@ describe("readRunLogPages", () => {
     ).toBe("failed");
     let calls = 0;
     await readRunLogPages(
-      async () => ({ data: [row(++calls)], hasMore: true }),
+      async () => ({ data: [entry(++calls)], hasMore: true }),
       () => {},
     );
     expect(calls).toBe(RUN_LOG_PAGE_CAP);

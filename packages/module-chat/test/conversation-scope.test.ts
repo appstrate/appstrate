@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { conversationTurnCan, outcomeSpaceOf } from "../src/ui/conversation-scope.ts";
-import { responseOutcome } from "../src/ui/tool-presentation.ts";
+import { responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
 import { toolResponsePart } from "./thread-fixture.tsx";
 
 describe("outcomeSpaceOf", () => {

@@ -8,7 +8,7 @@ import {
   type ConversationToolCall,
   type ConversationToolStatus,
 } from "@appstrate/module-chat/conversation-tools";
-import { showCall, type ShownCall } from "@appstrate/module-chat/tool-presentation";
+import { showCall, type ShownCall } from "@appstrate/ui/transcript/tool-presentation";
 import { useChatTranslate } from "./use-chat-runtime";
 
 /**

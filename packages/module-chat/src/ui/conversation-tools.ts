@@ -15,11 +15,11 @@ import {
   extractErrorMessage,
   outcomePayloadOf,
   unwrapToolResult,
-} from "./tool-result.ts";
-import { callRecordOf, presentationMethod, responseOutcome } from "./tool-presentation.ts";
+} from "@appstrate/ui/transcript/tool-result";
+import { presentationMethod, responseOutcome } from "@appstrate/ui/transcript/tool-presentation";
+import { callRecordOf } from "./chat-thread.ts";
 import { outcomeSpaceOf } from "./conversation-scope.ts";
 import { extractRunId } from "./run-events.ts";
-import type { ChatTranslate } from "./runtime-context.ts";
 import type {
   AssistantThreadMessage,
   ChatThreadMessage,
@@ -101,22 +101,6 @@ export function callsAt<P extends GroupablePart>(
     const part = parts[i];
     return part?.type === "tool-call" && part.toolCallId ? [part] : [];
   });
-}
-
-/**
- * Tool calls counted as the thread's group header and the context panel's turn heading say them:
- * « 3 consultations · 1 action », a zero part left out.
- */
-export function activityCounts(
-  t: ChatTranslate,
-  { lookups, actions }: { lookups: number; actions: number },
-): string {
-  return [
-    lookups > 0 ? t("tool.reads.done", { count: lookups }) : null,
-    actions > 0 ? t("tool.actions.done", { count: actions }) : null,
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" · ");
 }
 
 /** The server stamped the part's call a lookup: counted as a consultation, the others as actions. */

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useRunTranscript,
+  type RunTranscriptPageReader,
+} from "@appstrate/ui/transcript/run-transcript";
+import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
+import { client } from "../api/client";
+import { ApiError } from "../api/errors";
+import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
+import { publishedFileCount, publishedFilesWatcher } from "../lib/run-transcript-facts";
+import { scopeHeader } from "../lib/scoping-headers";
+import { useViewAsHeader } from "../stores/view-as-store";
+import { useCurrentOrgId } from "./use-scope";
+
+/** A page of a run's transcript through the typed client; a run the reader cannot see is `null`. */
+export const readRunTranscriptPage: RunTranscriptPageReader = async (runId, query, scope) => {
+  try {
+    const { data } = await client.GET("/api/runs/{id}/transcript", {
+      params: {
+        path: { id: runId },
+        query: { ...(query.after ? { after: query.after } : {}), limit: query.limit },
+        header: scopeHeader(scope),
+      },
+    });
+    return data ?? null;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+};
+
+/** Run `runId`'s transcript, read in `spaceId` (the run's own space), live while mounted. */
+export function useRunTranscriptIn(
+  runId: string | null | undefined,
+  spaceId: string | null | undefined,
+): TranscriptReading {
+  const orgId = useCurrentOrgId();
+  const viewAs = useViewAsHeader();
+  return useRunTranscript(orgId && spaceId && runId ? runId : null, {
+    orgId: orgId ?? "",
+    spaceId: spaceId ?? "",
+    viewAs,
+    readPage: readRunTranscriptPage,
+  });
+}
+
+/**
+ * Re-reads what a published file moves (the file lists, the run's file counts, the organization's
+ * storage use) each time the transcript gains a `file_published` step after it was first read.
+ */
+export function useRefreshOnPublishedFiles(
+  transcript: TranscriptReading,
+  runId: string | undefined,
+  spaceId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
+  const [watch] = useState(publishedFilesWatcher);
+  const count = publishedFileCount(transcript.entries);
+  const ready = transcript.status === "ready";
+  useEffect(() => {
+    if (!ready || !watch(count)) return;
+    void invalidatePaths(qc, ["/api/files"]);
+    void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
+    void invalidateOrgDetail(qc);
+  }, [count, ready, watch, qc, orgId, spaceId, runId]);
+}

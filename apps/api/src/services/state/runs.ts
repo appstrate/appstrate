@@ -28,7 +28,6 @@ import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   runs,
-  runLogs,
   packages,
   packageVersions,
   profiles,
@@ -1989,55 +1988,6 @@ export async function getRunFull(
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
   };
-}
-
-/**
- * Org-scoped run log read. Entries come back in insertion order (`id ASC`),
- * the only order any caller has ever wanted.
- *
- * `sinceId` returns rows with `id > sinceId`, the cursor used by the CLI's
- * polling loop in `runRemote`. Append-only `id` (BIGSERIAL) makes this a
- * stable monotonic cursor: callers track the last id they rendered and pass
- * it back, so each poll's payload size is bounded by the rows produced since
- * the previous poll instead of the run's full history.
- *
- * `minLevel` filters by minimum severity using the fixed `run_logs.level`
- * domain (`debug < info < warn < error`): `minLevel: "info"` returns
- * info/warn/error rows and skips the debug breadcrumbs. Implemented as an
- * `IN (...)` filter so the check constraint's domain stays the single
- * source of truth — no numeric severity column needed.
- *
- * Org-scoped by design — `run_logs` has no `spaceId` column, and
- * the object-args shape is the module-facing public contract. Space-scoped
- * callers must verify run ownership via `getRun(scope, runId)` first.
- */
-export const RUN_LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
-type RunLogLevel = (typeof RUN_LOG_LEVELS)[number];
-
-export async function listRunLogs(args: {
-  runId: string;
-  orgId: string;
-  /**
-   * Page-size cap — ALWAYS applied. Defaults to 1000 when omitted so no
-   * caller can accidentally pull an unbounded log history; page with
-   * `sinceId` for longer runs.
-   */
-  limit?: number;
-  sinceId?: number;
-  minLevel?: RunLogLevel;
-}) {
-  const { runId, orgId, limit = 1000, sinceId, minLevel } = args;
-  const filters = [eq(runLogs.runId, runId), eq(runLogs.orgId, orgId)];
-  if (sinceId !== undefined) filters.push(gt(runLogs.id, sinceId));
-  if (minLevel !== undefined && minLevel !== "debug") {
-    filters.push(inArray(runLogs.level, RUN_LOG_LEVELS.slice(RUN_LOG_LEVELS.indexOf(minLevel))));
-  }
-  return await db
-    .select()
-    .from(runLogs)
-    .where(and(...filters))
-    .orderBy(runLogs.id)
-    .limit(limit);
 }
 
 /**

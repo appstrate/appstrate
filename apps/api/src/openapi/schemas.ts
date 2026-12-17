@@ -2210,28 +2210,6 @@ export const schemas = {
       },
     },
   },
-  RunLog: {
-    type: "object",
-    required: ["id", "runId", "type", "level", "createdAt"],
-    properties: {
-      id: { type: "integer", format: "int64" },
-      runId: { type: "string" },
-      orgId: { type: "string" },
-      type: { type: "string" },
-      level: {
-        type: "string",
-        enum: ["debug", "info", "warn", "error"],
-        description: "Log severity level. Non-admin users only receive info, warn, and error logs.",
-      },
-      // `event` / `message` / `data` are nullable columns on `run_logs`
-      // (no NOT NULL) — a breadcrumb may carry only a message, only structured
-      // data, or only an event kind. Mirror that on the wire.
-      event: { type: ["string", "null"] },
-      message: { type: ["string", "null"] },
-      data: { type: ["object", "null"] },
-      createdAt: { type: "string", format: "date-time" },
-    },
-  },
   Schedule: {
     type: "object",
     // Every schedule response routes through `toSchedule` + `enrichSchedules`

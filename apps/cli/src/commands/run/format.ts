@@ -5,8 +5,7 @@
  * transcript, rendered by the human console sink.
  *
  * Kept separate from `sink.ts` so the verbosity / truncation logic can
- * be unit-tested in isolation and stays at structural parity with the
- * web log viewer (`apps/web/src/components/log-utils.ts → formatToolArgs`).
+ * be unit-tested in isolation.
  *
  * Two distinct concerns live here:
  *
@@ -66,7 +65,7 @@ export function formatToolPresentation(presentation: ToolPresentation): string {
   }
 }
 
-/** Compact arg preview length (matches `apps/web/src/components/log-utils.ts`). */
+/** Compact arg preview length. */
 export const ARGS_PREVIEW_CHARS = 200;
 /** Default result preview length — first line, short, screen-friendly. */
 export const RESULT_PREVIEW_CHARS = 100;

@@ -3,12 +3,12 @@
 import { z } from "zod";
 import { parseIcon } from "./appearance.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
-import type { ModelErrorCategory, ModelErrorReason } from "./model-error.ts";
+import type { ModelErrorCategory } from "./model-error.ts";
 
 /**
  * The chat surface's name for {@link ModelErrorCategory} — an ALIAS, not a
  * second vocabulary. It stays because the values are persisted under this name
- * (`AppstrateTurnMetadata.errorCategory`, on immutable chat messages) and
+ * (on immutable chat messages) and
  * because out-of-tree readers import it; the rules that produce them live in
  * `./model-error.ts`, shared with the run surface.
  */
@@ -161,89 +161,6 @@ export function formatTurnBudgetNote(input: { remainingMs: number; stepsUsed: nu
   );
 }
 
-export interface AppstrateTurnMetadata {
-  finishReason?: ChatTurnFinishReason;
-  /**
-   * Stable, provider-neutral class for retry UI + telemetry.
-   *
-   * OPTIONAL because it is stamped only on a turn that actually carried an
-   * error: `buildPiTurnMetadata` (`pi-chat/pi-turn-closure.ts`) derives it from
-   * the classified `ClientTurnError`, and the ordinary turn — the one that
-   * simply finished — has none. So a reader indexing a table by this field must
-   * carry a default for the common case, not for a historical one; the client
-   * degrades a category-less turn to `unknown` rather than rendering raw
-   * upstream text.
-   */
-  errorCategory?: ChatTurnErrorCategory;
-  /** Whether retrying later may succeed without changing the request. */
-  errorRetryable?: boolean;
-  /**
-   * The structured cause the provider named, beside {@link errorCategory}
-   * (`ModelErrorReason`, `./model-error.ts`). Stamped only when the failure
-   * named a known one; it picks the sentence and never changes the category
-   * nor `errorRetryable`. Unvalidated JSONB: a reader meeting a value it has no
-   * sentence for falls back to the category's sentence.
-   */
-  errorReason?: ModelErrorReason;
-  /** Public platform request id when the upstream envelope exposed one. */
-  requestId?: string;
-  stepCount: number;
-  maxSteps: number;
-  toolStepBudget?: number;
-  toolStepBudgetReached?: boolean;
-  maxStepsReached: boolean;
-  lastToolName?: string;
-  /**
-   * Which model answered: `modelId` is the org-model preset id (it may dangle
-   * once that model is gone), `modelLabel` the display name frozen at write
-   * time. A turn the engine did not close carries neither. It badges the
-   * message and pre-selects the conversation's model, but is never fed back to
-   * the engine: the history projection stamps `HISTORY_MODEL_SENTINEL` so Pi's
-   * `isSameModel` fails; a real id there would break replay across a model switch.
-   */
-  modelId?: string;
-  modelLabel?: string;
-  /**
-   * Name, frozen at write time, of the model connection that served the turn; absent when
-   * none did and for a built-in or aliased model.
-   */
-  connectionLabel?: string;
-  /** The context of the turn's last settled model call; absent when no call settled. */
-  context?: AppstrateTurnContext;
-  /**
-   * The summary the engine made during this turn, absent when it made none. Beside `context`, not
-   * in it: a turn that summarized and then failed before any call settled still carries it.
-   */
-  summary?: AppstrateTurnSummary;
-}
-
-/** The context a turn's last settled model call carried, never summed over the turn's calls. */
-export interface AppstrateTurnContext {
-  /** Pi's `calculateContextTokens` of that call (input, output and cache together). */
-  tokens: number;
-  /** Window the engine ran the turn against, its fallback included. */
-  window: number;
-  /** Size past which the engine summarizes the history (`window - reserveTokens`). */
-  compactAt: number;
-  /** The model declares no window: `window` is the engine's fallback, not a known size. */
-  windowAssumed?: true;
-}
-
-/**
- * A summary of the history and where the history kept beside it starts. Later turns on the same
- * branch replay the summary, then the history from `keptFrom`, instead of the whole history.
- */
-export interface AppstrateTurnSummary {
-  text: string;
-  /**
-   * The first message kept: a branch message id and the rank, within that message's projection
-   * into engine messages, of the first one kept (an assistant message projects one per step).
-   */
-  keptFrom: { messageId: string; offset: number };
-  /** Context size the engine measured before summarizing. */
-  tokensBefore: number;
-}
-
 /**
  * The integration a user message resumes the conversation after (sent once a connect card's
  * connection lands). The thread draws it as a discreet "connected" line; the text part carries the
@@ -265,14 +182,6 @@ export const appstrateResumeSchema = z.strictObject({
 });
 
 export type AppstrateResumeMetadata = z.infer<typeof appstrateResumeSchema>;
-
-export interface ChatMessageMetadata {
-  appstrate?: {
-    turn?: AppstrateTurnMetadata;
-    resume?: AppstrateResumeMetadata;
-  };
-  [key: string]: unknown;
-}
 
 /**
  * What the chat stamps on an AI SDK tool part under `providerMetadata.appstrate`, persisted in
@@ -296,7 +205,7 @@ const appstrateToolPartMetadataSchema = z.object({
   actedSpaceIds: z.array(z.string()).optional().catch(undefined),
 });
 
-export type AppstrateToolPartMetadata = z.infer<typeof appstrateToolPartMetadataSchema>;
+type AppstrateToolPartMetadata = z.infer<typeof appstrateToolPartMetadataSchema>;
 
 /** The `appstrate` entry of a tool part's provider metadata; `undefined` when absent or not an object. */
 export function readAppstrateToolPartMetadata(
@@ -309,56 +218,4 @@ export function readAppstrateToolPartMetadata(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-export function mergeTurnMetadata(
-  existing: unknown,
-  turn: AppstrateTurnMetadata,
-): ChatMessageMetadata {
-  const root = isRecord(existing) ? existing : {};
-  const appstrate = isRecord(root.appstrate) ? root.appstrate : {};
-  return {
-    ...root,
-    appstrate: {
-      ...appstrate,
-      turn,
-    },
-  };
-}
-
-export function turnMetadataFromMessage(message: unknown): AppstrateTurnMetadata | null {
-  if (!isRecord(message)) return null;
-  const metadata = isRecord(message.metadata) ? message.metadata : null;
-  const appstrate = metadata && isRecord(metadata.appstrate) ? metadata.appstrate : null;
-  const turn = appstrate && isRecord(appstrate.turn) ? appstrate.turn : null;
-  if (!turn) return null;
-  // The shape gate is the three step counters. It used to also require an
-  // `engine` string, which was the only reader that field ever had — the check
-  // existed because the field existed. Rows written before the chat unified on
-  // one engine still carry it; an unread extra key decodes fine, so nothing had
-  // to be rewritten or deleted when it went away.
-  if (typeof turn.stepCount !== "number") return null;
-  if (typeof turn.maxSteps !== "number") return null;
-  if (typeof turn.maxStepsReached !== "boolean") return null;
-  return turn as unknown as AppstrateTurnMetadata;
-}
-
-/**
- * Did this turn stop because it ran out of budget?
- *
- * One field answers it. `maxStepsReached` is what the single writer sets
- * (`pi-turn-closure.ts`, from `input.stepCapReached`) and it is the SHAPE GATE
- * above — every historical writer emitted it, which is why the gate can require
- * it.
- *
- * This used to read `maxStepsReached || toolStepBudgetReached`, for rows
- * written before the chat unified on one engine. The second arm reached less
- * than it appeared to: the gate already rejects a turn carrying
- * `toolStepBudgetReached` alone, so the only rows it could speak for were those
- * carrying both with `maxStepsReached: false`. Those were folded by
- * `scripts/migration/0006-chat-turn-step-cap-fold.sql`, and the read is one
- * form again (`docs/NO_TRANSITIONAL_CODE.md` §1).
- */
-export function turnLimitReached(message: unknown): boolean {
-  return Boolean(turnMetadataFromMessage(message)?.maxStepsReached);
 }

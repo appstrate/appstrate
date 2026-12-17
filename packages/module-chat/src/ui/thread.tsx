@@ -53,7 +53,7 @@ import {
 } from "./tool-uis.tsx";
 import { SkillReadBreakout } from "./skill-load.tsx";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
-import { ActivityLabel, ActivityLine } from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import {
   getSelectedModelSendsImages,

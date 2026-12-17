@@ -6,9 +6,9 @@
  * field table, and guarantees every field is present.
  */
 
-import { CopyButton } from "@appstrate/ui/components/copy-button";
+import { CopyButton } from "../components/copy-button.tsx";
 
-export function JsonView({ value, copyLabel }: { value: unknown; copyLabel: string }) {
+export function JsonView({ value, copyLabel }: { value: unknown; copyLabel?: string }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   return (
     <div className="relative">
