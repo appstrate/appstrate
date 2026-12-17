@@ -8,6 +8,7 @@ import type { RunEvent } from "@afps-spec/types";
 import type { TerminalRunResult } from "../types/run-result.ts";
 import { buildCloudEventEnvelope } from "../events/cloudevents.ts";
 import { sign } from "../events/signing.ts";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "../events/runner-protocol.ts";
 import {
   formatTraceparent,
   nextTraceContext,
@@ -81,6 +82,7 @@ export interface HttpSinkOptions {
  * webhook-timestamp: <unix-sec>
  * webhook-signature: v1,<hmac-sha256-base64>
  * Content-Type: application/cloudevents+json
+ * Appstrate-Runner-Protocol: <RUNNER_PROTOCOL_VERSION>
  * ```
  *
  * Transient failures (network error, 5xx, 429) are retried with
@@ -173,6 +175,7 @@ export class HttpSink implements EventSink {
           headers: {
             ...headers,
             "Content-Type": "application/cloudevents+json",
+            [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
             traceparent,
           },
           body,

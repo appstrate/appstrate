@@ -27,6 +27,7 @@ import {
 import { localIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders } from "../../helpers/auth.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const AGENT = "@skillwarn/agent";
@@ -226,7 +227,11 @@ describe("skill_scripts_need_sandbox at the launch doors", () => {
     await seedPublishedAgent();
     const res = await app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      headers: {
+        ...authHeaders(ctx),
+        ...RUNNER_PROTOCOL_HEADERS,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
         source: { kind: "registry", packageId: AGENT, stage: "published", spec: "1.0.0" },
         spaceId: ctx.defaultSpaceId,
@@ -241,7 +246,11 @@ describe("skill_scripts_need_sandbox at the launch doors", () => {
     await seedSkill({ "scripts/go.sh": "echo go" });
     const res = await app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      headers: {
+        ...authHeaders(ctx),
+        ...RUNNER_PROTOCOL_HEADERS,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
         source: { kind: "inline", manifest, prompt: "Do the task." },
         spaceId: ctx.defaultSpaceId,

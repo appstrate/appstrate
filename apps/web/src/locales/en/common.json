@@ -353,6 +353,7 @@
   "apiError.quota_exceeded": "Usage refused by the organization's billing: {{message}}",
   "apiError.subscription_blocked": "Usage refused by the organization's billing: {{message}}",
   "apiError.run_in_progress": "Runs are still in progress. Wait for them to finish or cancel them.",
+  "apiError.runner_protocol_mismatch": "This runner speaks another run protocol version than the platform. Update the CLI with `appstrate self-update`.",
   "apiError.not_cancellable": "This run can no longer be cancelled.",
   "apiError.rerun_agent_mismatch": "This run belongs to another agent: it cannot be rerun here.",
   "apiError.rerun_inline_input_unavailable": "A file of the original run was not kept: {{message}}",

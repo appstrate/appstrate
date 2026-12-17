@@ -30,7 +30,11 @@
  * lockstep after a shared network blip.
  */
 
-import { signFresh } from "@appstrate/afps-runtime/events";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  signFresh,
+} from "@appstrate/afps-runtime/events";
 import { formatLogLine } from "@appstrate/core/log-line";
 
 export interface StartSinkHeartbeatOptions {
@@ -159,7 +163,11 @@ export function startSinkHeartbeat(opts: StartSinkHeartbeatOptions): SinkHeartbe
       const res = await fetchImpl(opts.url, {
         redirect: "manual",
         method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
+        },
         body,
         signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(attemptTimeoutMs)]),
       });

@@ -17,6 +17,7 @@
  *
  * On failure this throws {@link ApiError} with one of the codes:
  *   - 400 `missing_run_id`
+ *   - 400 `runner_protocol_mismatch` (a remote run's runner, `lib/runner-protocol.ts`)
  *   - 404 `not_found`
  *   - 409 `message_replayed`      (call guard only — see below)
  *   - 410 `run_sink_closed` | `run_sink_expired`
@@ -45,6 +46,7 @@ import type { AppEnv } from "../types/index.ts";
 import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { getCache } from "../infra/index.ts";
 import { assertRunSinkAuthBudget, recordRunSinkAuthFailure } from "./rate-limit.ts";
+import { assertRunnerProtocol } from "../lib/runner-protocol.ts";
 import { EncryptionKeyUnavailableError } from "../lib/stored-credential.ts";
 import {
   assertSinkOpen,
@@ -109,6 +111,10 @@ function makeRunSignatureGuard(opts: { exposeWebhookId?: boolean; consumeMsgId?:
       if (!(err instanceof EncryptionKeyUnavailableError)) await recordRunSinkAuthFailure(c);
       throw err;
     }
+
+    // An authenticated caller, so outside the failure budget: a remote run's
+    // runner must still speak this platform's event protocol.
+    if (c.get("run")?.runOrigin === "remote") assertRunnerProtocol(c);
 
     await next();
   });

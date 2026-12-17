@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import { startSinkHeartbeat } from "../src/sink-heartbeat.ts";
 
 function collectingFetch(): {
@@ -68,6 +69,7 @@ describe("startSinkHeartbeat", () => {
       expect(call.headers["webhook-id"]).toBeDefined();
       expect(call.headers["webhook-timestamp"]).toBeDefined();
       expect(call.headers["webhook-signature"]).toMatch(/^v1,/);
+      expect(call.headers[RUNNER_PROTOCOL_HEADER]).toBe(RUNNER_PROTOCOL_VERSION);
     }
   });
 

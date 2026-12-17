@@ -16,6 +16,14 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
+import {
+  buildCloudEventEnvelope,
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  signFresh,
+} from "@appstrate/afps-runtime/events";
+import { encrypt } from "@appstrate/connect";
 import { countTestSelects, truncateAll, db } from "../../helpers/db.ts";
 import {
   addOrgMember,
@@ -143,7 +151,11 @@ describe("POST /api/runs/remote — kind: registry", () => {
   async function post(body: unknown) {
     return app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      headers: {
+        ...authHeaders(ctx),
+        "Content-Type": "application/json",
+        ...RUNNER_PROTOCOL_HEADERS,
+      },
       body: JSON.stringify(body),
     });
   }
@@ -373,6 +385,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
       "X-Org-Id": ctx.orgId,
       "X-Space-Id": ctx.defaultSpaceId,
       "Content-Type": "application/json",
+      ...RUNNER_PROTOCOL_HEADERS,
     };
 
     const refused = await app.request("/api/runs/remote", {
@@ -1405,5 +1418,97 @@ describe("POST /api/runs/remote — kind: registry", () => {
     });
     // Drift hint is observational only — the run still succeeds.
     expect(res.status).toBe(201);
+  });
+});
+
+describe("POST /api/runs/remote — runner protocol version", () => {
+  let ctx: TestContext;
+  const launchBody = () =>
+    JSON.stringify({
+      source: { kind: "registry", packageId: "@acme/briefing", stage: "published", spec: "1.2.3" },
+      spaceId: ctx.defaultSpaceId,
+      input: {},
+    });
+  const launch = (protocol: Record<string, string>) =>
+    app.request("/api/runs/remote", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json", ...protocol },
+      body: launchBody(),
+    });
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "acme" });
+    await seedPublishedAgent(ctx, "1.2.3");
+  });
+
+  it("refuses a launch without the header, naming the update, and creates no run", async () => {
+    const problem = await expectProblem(await launch({}), 400, {
+      code: "runner_protocol_mismatch",
+      param: RUNNER_PROTOCOL_HEADER,
+    });
+    expect(problem.detail).toContain("appstrate self-update");
+    expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
+  });
+
+  it("refuses a launch speaking another version, and creates no run", async () => {
+    const other = String(Number(RUNNER_PROTOCOL_VERSION) + 1);
+    const problem = await expectProblem(await launch({ [RUNNER_PROTOCOL_HEADER]: other }), 400, {
+      code: "runner_protocol_mismatch",
+    });
+    expect(problem.detail).toContain(`runner protocol ${other}`);
+    expect(await db.select({ id: runs.id }).from(runs)).toEqual([]);
+  });
+
+  it("creates the run for this platform's version", async () => {
+    expect((await launch({ ...RUNNER_PROTOCOL_HEADERS })).status).toBe(201);
+    expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(1);
+  });
+
+  it("refuses a remote run's sink call without the header, a platform run's never", async () => {
+    const created = (await (await launch({ ...RUNNER_PROTOCOL_HEADERS })).json()) as {
+      id: string;
+      secret: string;
+    };
+    const post = async (runId: string, secret: string, protocol: Record<string, string>) => {
+      const body = JSON.stringify(
+        buildCloudEventEnvelope({
+          event: { type: "appstrate.progress", runId, timestamp: Date.now(), message: "hi" },
+          sequence: 1,
+          id: `msg_${crypto.randomUUID()}`,
+        }),
+      );
+      const signed = signFresh({ body, secret });
+      return app.request(`/api/runs/${runId}/events`, {
+        method: "POST",
+        headers: { ...signed, "Content-Type": "application/cloudevents+json", ...protocol },
+        body,
+      });
+    };
+
+    await expectProblem(await post(created.id, created.secret, {}), 400, {
+      code: "runner_protocol_mismatch",
+    });
+    expect((await post(created.id, created.secret, { ...RUNNER_PROTOCOL_HEADERS })).status).toBe(
+      200,
+    );
+
+    // A platform-executed run is bound by the image version contract instead.
+    const platformSecret = "p".repeat(43);
+    const [platformRun] = await db
+      .insert(runs)
+      .values({
+        id: `run_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        packageId: "@acme/briefing",
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        status: "running",
+        runOrigin: "platform",
+        sinkSecretEncrypted: encrypt(platformSecret),
+        sinkExpiresAt: new Date(Date.now() + 3_600_000),
+        startedAt: new Date(),
+      })
+      .returning({ id: runs.id });
+    expect((await post(platformRun!.id, platformSecret, {})).status).toBe(200);
   });
 });

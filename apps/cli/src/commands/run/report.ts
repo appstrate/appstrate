@@ -25,6 +25,7 @@
  *                           when telemetry is down.
  */
 
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION } from "@appstrate/afps-runtime/events";
 import { HttpSink, runServiceUrl, sameOriginRunUrl } from "@appstrate/afps-runtime/sinks";
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
 import { parseScopedName } from "@appstrate/core/naming";
@@ -150,6 +151,9 @@ export async function startReportSession(
     // so the middleware requires `X-Space-Id` explicitly. Missing this
     // rejects every remote run with "Space context required".
     "X-Space-Id": ctx.spaceId,
+    // The event protocol this CLI's runner speaks: the platform refuses the
+    // launch when it expects another one (`runner_protocol_mismatch`).
+    [RUNNER_PROTOCOL_HEADER]: RUNNER_PROTOCOL_VERSION,
   };
   if (ctx.orgId) headers["X-Org-Id"] = ctx.orgId;
 

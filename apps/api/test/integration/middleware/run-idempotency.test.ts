@@ -6,6 +6,7 @@ import { runs } from "@appstrate/db/schema";
 import { db } from "@appstrate/db/client";
 import { assertDbCount } from "../../helpers/assertions.ts";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
@@ -105,7 +106,8 @@ describe("run replay respects current permissions on the real test application",
     ]) {
       const crossRoute = await app.request(alternate, {
         method: "POST",
-        headers: { ...authHeaders(owner), "Idempotency-Key": key },
+        // The protocol header lets `/api/runs/remote` reach its idempotency check.
+        headers: { ...authHeaders(owner), "Idempotency-Key": key, ...RUNNER_PROTOCOL_HEADERS },
         body: "{}",
       });
       expect(crossRoute.status).toBe(422);

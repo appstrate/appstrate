@@ -38,6 +38,7 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll, db } from "../../helpers/db.ts";
 import {
   createTestContext,
@@ -2283,7 +2284,7 @@ describe("POST /api/credential-proxy/proxy — a remote run lends what it bound 
       };
       const launched = await app.request("/api/runs/remote", {
         method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: { ...headers, "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS },
         body: JSON.stringify({
           source: { kind: "registry", packageId: AGENT, stage: "published", spec: "1.0.0" },
           spaceId,

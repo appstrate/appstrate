@@ -223,6 +223,7 @@ If you hit any of the following, stop and surface the issue to the human instead
 - `404 Space '<id>' not found in this organization` — stale space pin from a previous org. Run `appstrate space switch` under the current org.
 - `404 not found` on an operationId that `openapi list` shows — the instance version is older than the CLI. Ask the human to upgrade.
 - `This CLI is not registered on the target instance` — version incompatibility; do not patch around it.
+- `400 runner_protocol_mismatch` from `appstrate run` — the CLI reports runs in another protocol version than the instance. Ask the human to run `appstrate self-update`; if the CLI is already current, the instance is older than the CLI and must be upgraded.
 
 ## Pointers
 

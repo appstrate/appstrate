@@ -68,8 +68,13 @@ export interface BuildEnvelopeOptions {
   nowMs?: number;
 }
 
-/** RunEvent envelope fields that are NOT part of the CloudEvent data payload. */
-const ENVELOPE_KEYS = new Set<string>(["type", "timestamp", "runId", "toolCallId"]);
+/**
+ * RunEvent fields the envelope carries as attributes, and only those: `type` →
+ * `type`, `runId` → `source`, `timestamp` → `time`. Every other field rides
+ * `data` unchanged — a field with no attribute would otherwise be lost on the
+ * way, and the HTTP path would disagree with the in-process one.
+ */
+const ENVELOPE_KEYS = new Set<string>(["type", "timestamp", "runId"]);
 
 export function buildCloudEventEnvelope(opts: BuildEnvelopeOptions): CloudEventEnvelope {
   const { event, sequence, id } = opts;
@@ -90,4 +95,20 @@ export function buildCloudEventEnvelope(opts: BuildEnvelopeOptions): CloudEventE
     data,
     sequence,
   };
+}
+
+/**
+ * The inverse of {@link buildCloudEventEnvelope}: the RunEvent an envelope
+ * carries. `data` is spread FIRST and the envelope attributes applied LAST, so
+ * a runner-controlled `data` can never override the CloudEvent `type` (the
+ * dispatch discriminant), the `time`, or the `runId` — which the receiver
+ * passes in from what it authenticated, never from the envelope's `source`.
+ */
+export function runEventFromEnvelope(envelope: CloudEventEnvelope, runId: string): RunEvent {
+  return {
+    ...envelope.data,
+    type: envelope.type,
+    runId,
+    timestamp: Date.parse(envelope.time),
+  } as RunEvent;
 }

@@ -586,6 +586,19 @@ describe("buildLogEntries — the integration a call reached", () => {
     expect(toolEntry(entries).detail).toBe("q: bug");
   });
 
+  it("summarises truncated arguments by their preview, keeping the whole marker", () => {
+    const marker = {
+      __truncated: true,
+      reason: "size",
+      bytes: 40_000,
+      limit: 2048,
+      preview: '{"path":"big.txt","content":"aaaa…(truncated, 40000 bytes)',
+    };
+    const { entries } = buildLogEntries([start({ args: marker })]);
+    expect(toolEntry(entries).detail).toBe(marker.preview);
+    expect(toolEntry(entries).args).toEqual(marker);
+  });
+
   it("lists the integrations reached, once each, in order of first call", () => {
     const platform = { id: "@appstrate/platform", tool: "note" };
     const { entries } = buildLogEntries([
