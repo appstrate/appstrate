@@ -122,7 +122,7 @@ curl "https://your-instance/api/runs/run_0194.../logs?level=info&limit=500" \
   -H "Authorization: Bearer apst_your_key"
 ```
 
-The response is a list envelope. `since=<id>` returns entries with a greater id and is the cursor for tailing. `level` is a minimum severity (`debug`, `info`, `warn`, `error`). `limit` defaults to 1000 and, when more follow, a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. Tool results inside log data are truncated at write time (2048 bytes by default).
+The response is a list envelope. `since=<id>` returns entries with a greater id and is the cursor for tailing. `level` is a minimum severity (`debug`, `info`, `warn`, `error`). `limit` defaults to 1000 and, when more follow, a `Link: rel="next"` header points at the next page. The route is limited to 120 requests per minute. A tool call's arguments and its result inside log data are each truncated at write time (2048 bytes by default), with a marker saying how large they were. Any entry's data is capped at 32 KiB: a larger one keeps its fields, with its largest values cut the same way.
 
 ## The run page
 

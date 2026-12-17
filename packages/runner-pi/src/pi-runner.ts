@@ -298,7 +298,10 @@ export interface PiRunnerOptions {
   modelCompaction?: boolean;
   /** {@link model}'s window is `DEFAULT_CONTEXT_WINDOW`, the launcher declared none: turns say so. */
   contextWindowAssumed?: true;
-  /** Per-tool-result byte cap on the event sink. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`. */
+  /**
+   * Per-tool-call byte cap on the event sink, applied to a call's arguments and
+   * to its result. Default `DEFAULT_TOOL_RESULT_BYTE_LIMIT`.
+   */
   toolResultByteLimit?: number;
 }
 
@@ -1769,7 +1772,9 @@ export function installSessionBridge(
             { runId, timestamp: Date.now() },
             {
               tool: e.toolName,
-              args: e.args,
+              // Same cap and marker as the result: an argument (a file to write)
+              // is as unbounded as a result, and the platform stores one row each.
+              args: truncateToolResult(e.args, options.toolResultByteLimit),
               ...(e.toolCallId !== undefined ? { toolCallId: e.toolCallId } : {}),
               ...(integration !== undefined ? { integration } : {}),
             },

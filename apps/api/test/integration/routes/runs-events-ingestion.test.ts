@@ -787,6 +787,27 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     });
     expect(docLogs[0]!.data).not.toHaveProperty("presentation");
   });
+
+  it("stores an over-32 KiB progress row cut with a marker, never with data NULL", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    const content = "a".repeat(40 * 1024);
+    const envelope = buildEnvelope(
+      runId,
+      "appstrate.progress",
+      { message: "Tool: write", data: { tool: "write", toolCallId: "c1", args: { content } } },
+      1,
+    );
+    const res = await postEvent(runId, envelope);
+    expect(res.status).toBe(200);
+
+    const [row] = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    expect(row?.message).toBe("Tool: write");
+    expect(row?.data).toMatchObject({
+      tool: "write",
+      toolCallId: "c1",
+      args: { __truncated: true, reason: "size" },
+    });
+  });
 });
 
 describe("POST /api/runs/:id/events/finalize — complete result persistence", () => {

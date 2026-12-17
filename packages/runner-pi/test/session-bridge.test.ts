@@ -400,6 +400,29 @@ describe("installSessionBridge — tool_execution_start", () => {
     const ev = sink.events[0] as unknown as { data: { toolCallId?: string } };
     expect(ev.data.toolCallId).toBe("call_xyz789");
   });
+
+  it("cuts oversized arguments by the tool-result rule, under the same cap", () => {
+    const sink = createInternalCapture();
+    const session = createFakeSession();
+    installSessionBridge(session, sink, RUN_ID, { toolResultByteLimit: 4096 });
+
+    const args = { path: "big.txt", content: "a".repeat(40 * 1024) };
+    session.emit({ type: "tool_execution_start", toolName: "write", toolCallId: "c1", args });
+
+    const ev = sink.events[0] as unknown as { data: { args: unknown; toolCallId?: string } };
+    expect(ev.data.args).toEqual(truncateToolResult(args, 4096));
+    expect(ev.data.args).toMatchObject({ __truncated: true, reason: "size", limit: 4096 });
+    expect(ev.data.toolCallId).toBe("c1");
+  });
+
+  it("passes small arguments through untouched", () => {
+    const sink = createInternalCapture();
+    const session = createFakeSession();
+    installSessionBridge(session, sink, RUN_ID);
+    const args = { path: "/tmp/x" };
+    session.emit({ type: "tool_execution_start", toolName: "read", args });
+    expect((sink.events[0] as unknown as { data: { args: unknown } }).data.args).toBe(args);
+  });
 });
 
 describe("installSessionBridge — integration identity", () => {
