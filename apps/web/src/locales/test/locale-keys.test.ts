@@ -276,6 +276,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "files:type.", // components/document-columns.tsx, components/file-artifact.tsx — t(`type.${mimeKind(…)}`)
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
+  "agents:serverRead.blockedIn.", // components/integration-editor/server-read-control.tsx — the reasons naming the space
   "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
   "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
   "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)

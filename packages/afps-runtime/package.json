@@ -72,8 +72,8 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0"
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {

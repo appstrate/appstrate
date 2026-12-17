@@ -39,7 +39,7 @@
     "@aws-sdk/lib-storage": "^3.1185.0",
     "@aws-sdk/s3-request-presigner": "^3.1185.0",
     "@electric-sql/pglite": "^0.6.1",
-    "better-auth": "1.7.29",
+    "better-auth": "1.7.30",
     "drizzle-orm": "^0.45.4",
     "nodemailer": "^10.6.3",
     "postgres": "^4.2.0",
