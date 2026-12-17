@@ -70,7 +70,11 @@ import { synthesiseFinalize } from "../services/run-event-ingestion.ts";
 import { recordAuditFromContext, recordAuditsFromContext } from "../services/audit.ts";
 import { currentTraceparent, telemetryTrustsIncomingTrace } from "@appstrate/core/telemetry";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
-import { parseGlobalRunListQuery, parseRunListFilters } from "../lib/run-list-filters.ts";
+import {
+  parseGlobalRunListQuery,
+  parseRunListFields,
+  parseRunListFilters,
+} from "../lib/run-list-filters.ts";
 import { parseWaitQuery, waitForRunTerminal } from "../services/run-wait.ts";
 import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
@@ -229,6 +233,7 @@ const scopedRunListQuery = z.strictObject({
   startingAfter: z.string().optional(),
   status: z.string().optional(),
   q: z.string().optional(),
+  fields: z.string().optional(),
 });
 
 /** Agent and schedule histories read the same visible runs and expose the same pagination. */
@@ -241,6 +246,7 @@ export async function respondScopedRunList(
   const result = await list(getSpaceScope(c), id, {
     limit: parseListLimit(c, { defaultLimit: 20 }),
     ...parseRunListFilters(query),
+    fields: parseRunListFields(c),
     startingAfter: query.startingAfter || undefined,
     actor: getActor(c),
     visibility: runVisibilityFilter(c),

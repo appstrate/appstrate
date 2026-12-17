@@ -10,7 +10,7 @@ import { PackageSpaces } from "../package-spaces";
 import { SkeletonLine } from "../skeleton-line";
 import { usePackageListCrumb } from "../../hooks/use-package-list-crumb";
 
-interface PackageDetailBarDetail {
+export interface PackageDetailBarDetail {
   id: string;
   displayName: string;
   source: string;

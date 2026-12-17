@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { latestMemoryDate } from "../agent-overview";
+import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../agent-overview";
 
 describe("latestMemoryDate", () => {
   it("is undefined with nothing written", () => {
@@ -27,5 +27,21 @@ describe("latestMemoryDate", () => {
         [{ createdAt: "2026-02-01T09:00:00Z" }],
       ),
     ).toBe("2026-02-01T09:00:00Z");
+  });
+});
+
+describe("counterQuery", () => {
+  it("opens the runs tab on its own filter alone, whatever narrowed it before", () => {
+    const left = new URLSearchParams(Object.values(AGENT_RUN_PARAMS).map((name) => [name, "x"]));
+    left.set("tab", "kept");
+    expect(counterQuery(`?${left}`, "#runs", [AGENT_RUN_PARAMS.status, "running"]).toString()).toBe(
+      "tab=kept&agentRunStatus=running",
+    );
+  });
+
+  it("leaves the runs tab's filters alone when it opens the memory tab", () => {
+    expect(counterQuery("?agentRunRead=unread&agentMemory=archive", "#memory").toString()).toBe(
+      "agentRunRead=unread",
+    );
   });
 });

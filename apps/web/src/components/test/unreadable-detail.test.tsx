@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A detail page its read space cannot read: out of « Tous les espaces », or for a failure that is
- * no refusal, it says so. Under `/s/all` the address names no space: a run's page, already read in
- * the space the organization found holding it, says it is unavailable in none of the reader's
- * spaces; a package's page waits for the look-up across spaces and rereads the package in the next
+ * A detail page its read space cannot read. An agent's or a skill's content answers alike from
+ * every space the reader enters, so a refusal names no space, in one space as under `/s/all`.
+ * Otherwise, out of « Tous les espaces », or for a failure that is no refusal, it says so. Under
+ * `/s/all` the address names no space: a run's page, already read in the space the organization
+ * found holding it, says it is unavailable in none of the reader's spaces; an integration's page,
+ * the view of one space holding it, waits for the look-up across spaces and rereads it in the next
  * space holding it (the page's pick, drawing its skeleton meanwhile: the pick is an effect), the
  * address unchanged. Which space is `nextReadSpace`'s (`lib/across-spaces.ts`).
  */
@@ -28,36 +30,38 @@ await i18nModule.default.changeLanguage("fr");
 const i18n = i18nModule.default;
 
 const ORG_ID = "org_1";
-const GRANTS = ["runs:read", "agents:read"];
+const GRANTS = ["runs:read", "agents:read", "integrations:read"];
 const SPACES = [testSpace("spc_hidden", GRANTS), testSpace("spc_other", GRANTS)];
 const PENDING = "PAGE-SKELETON";
 const refused = new ApiError("not_found", "not here", 404);
 
-const AGENT_REST = "agents/@acme/a" as const;
-/** The agent's page under « Tous les espaces », where a pick is filed. */
-const AGENT_ALL = studioPath({ org: "acme", space: ALL_SPACES }, AGENT_REST);
+const INTEGRATION_REST = "integrations/@acme/a" as const;
+/** The integration's page under « Tous les espaces », where a pick is filed. */
+const INTEGRATION_ALL = studioPath({ org: "acme", space: ALL_SPACES }, INTEGRATION_REST);
 
 function detail(options: {
   overview: boolean;
-  agent?: { version?: boolean };
+  kind?: "run" | "agent" | "integration";
   error?: unknown;
   seed?: (qc: QueryClient) => void;
   picked?: string;
 }): string {
+  const kind = options.kind ?? "run";
   const queryClient = memberSpaceClient(SPACES);
   // A look-up seeded as failed stays failed: no retry on mount.
   queryClient.setDefaultOptions({ queries: { retryOnMount: false } });
   options.seed?.(queryClient);
   const error = options.error === undefined ? refused : options.error;
   return renderInSpace(
-    options.agent ? (
+    kind === "integration" ? (
       <UnreadableDetail
-        kind="agent"
+        kind="integration"
         id="@acme/a"
-        version={options.agent.version}
         error={error}
         pending={<span>{PENDING}</span>}
       />
+    ) : kind === "agent" ? (
+      <UnreadableDetail kind="agent" id="@acme/a" error={error} />
     ) : (
       <UnreadableDetail kind="run" id="run_1" error={error} />
     ),
@@ -65,9 +69,11 @@ function detail(options: {
       spanning: options.overview,
       spaceId: "spc_hidden",
       queryClient,
-      rest: options.agent ? AGENT_REST : "agents/@acme/a/runs/run_1",
+      rest: kind === "integration" ? INTEGRATION_REST : "agents/@acme/a/runs/run_1",
       search: "?journalFilter=tools",
-      readFallback: options.picked ? { pathname: AGENT_ALL, spaceId: options.picked } : undefined,
+      readFallback: options.picked
+        ? { pathname: INTEGRATION_ALL, spaceId: options.picked }
+        : undefined,
     },
   );
 }
@@ -77,7 +83,7 @@ const HINT_HERE = () => i18n.t("common:error.resourceUnavailableHint");
 const HINT_ACROSS = () => i18n.t("common:error.resourceUnavailableHintAcross");
 
 const placements =
-  (readable: boolean, currentPlaced = true) =>
+  (currentPlaced = true) =>
   (qc: QueryClient) => {
     qc.setQueryData(
       $api.queryOptions("get", "/api/packages/{scope}/{name}/home", {
@@ -88,7 +94,7 @@ const placements =
       }).queryKey,
       {
         id: "@acme/a",
-        type: "agent",
+        type: "integration",
         read_space_ids: currentPlaced ? ["spc_other", "spc_hidden"] : ["spc_other"],
       },
     );
@@ -98,12 +104,8 @@ const placements =
       }).queryKey,
       {
         data: [
-          { ...SPACES[0], permissions: ["agents:run"], shows_studio: true },
-          {
-            ...SPACES[1],
-            permissions: [readable ? "agents:read" : "agents:run"],
-            shows_studio: true,
-          },
+          { ...SPACES[0], permissions: GRANTS, shows_studio: true },
+          { ...SPACES[1], permissions: GRANTS, shows_studio: true },
         ],
       },
     );
@@ -131,25 +133,32 @@ describe("UnreadableDetail", () => {
     expect(html).not.toContain(PENDING);
   });
 
-  it("waits for a package's look-up across spaces with the page's own skeleton", () => {
-    expect(detail({ overview: true, agent: {} })).toContain(PENDING);
+  it("says an agent refused unavailable in none of the reader's spaces, in one space too", () => {
+    // Its content reads the same from every space: no other space would answer.
+    for (const overview of [false, true]) {
+      const html = detail({ overview, kind: "agent" });
+      expect(html).toContain(UNAVAILABLE());
+      expect(html).toContain(HINT_ACROSS());
+      expect(html).not.toContain(HINT_HERE());
+      expect(html).not.toContain(PENDING);
+    }
   });
 
-  it("looks a package read as nothing (a 404 answered `null`) up across spaces", () => {
-    expect(detail({ overview: true, agent: {}, error: null })).toContain(PENDING);
+  it("waits for an integration's look-up across spaces with the page's own skeleton", () => {
+    expect(detail({ overview: true, kind: "integration" })).toContain(PENDING);
   });
 
-  it("rereads the package under `all` in the next space holding it, never drawing a blank page", () => {
+  it("looks an integration read as nothing (a 404 answered `null`) up across spaces", () => {
+    expect(detail({ overview: true, kind: "integration", error: null })).toContain(PENDING);
+  });
+
+  it("rereads the integration under `all` in the next space holding it, never drawing a blank page", () => {
     // The address stays `/s/all/…`: the page's pick moves its read space, its skeleton drawn meanwhile.
-    expect(detail({ overview: true, agent: {}, seed: placements(false, false) })).toContain(
+    expect(detail({ overview: true, kind: "integration", seed: placements(false) })).toContain(
       PENDING,
     );
-    // The home lookup ranks the other placement first. A summary-only read in the
-    // current space must not skip a historical version that is readable there.
-    expect(detail({ overview: true, agent: { version: true }, seed: placements(true) })).toContain(
-      PENDING,
-    );
-    expect(detail({ overview: true, agent: { version: true }, seed: placements(false) })).toContain(
+    // The current space is the last one holding it: none left to try.
+    expect(detail({ overview: true, kind: "integration", seed: placements(true) })).toContain(
       HINT_ACROSS(),
     );
   });
@@ -157,8 +166,8 @@ describe("UnreadableDetail", () => {
   it("says unavailable when the space already picked was not followed by the read space", () => {
     const html = detail({
       overview: true,
-      agent: {},
-      seed: placements(false, false),
+      kind: "integration",
+      seed: placements(false),
       picked: "spc_other",
     });
     expect(html).toContain(HINT_ACROSS());

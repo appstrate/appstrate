@@ -111,10 +111,11 @@ interface SessionManagerLike {
   appendCompaction(summary: string, firstKeptEntryId: string | null, tokensBefore: number): string;
   getEntry(id: string): { timestamp: string } | undefined;
   getSessionFile(): string | undefined;
+  getSessionId(): string;
 }
 
 interface SessionManagerFactory<T extends SessionManagerLike> {
-  inMemory(cwd?: string): T;
+  inMemory(cwd?: string, options?: { id?: string }): T;
 }
 
 type AssistantMessage = Extract<Message, { role: "assistant" }>;
@@ -497,6 +498,17 @@ export function buildStructuredPiTurn(
 }
 
 /**
+ * Pi forwards the session id as the provider's prompt-cache key: stable across a conversation's turns,
+ * hashed (the chat id is client-chosen) and org-scoped.
+ */
+export function piChatSessionId(orgId: string, chatSessionId: string): string {
+  return new Bun.CryptoHasher("sha256")
+    .update(`${orgId}:${chatSessionId}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
  * Reconstruct a disposable Pi session without creating a second durable history, and map each
  * entry it appended to the branch message it came from.
  *
@@ -507,8 +519,9 @@ export function buildStructuredPiTurn(
 export function reconstructPiSession<T extends SessionManagerLike>(
   SessionManager: SessionManagerFactory<T>,
   turn: Pick<StructuredPiTurn, "history" | "origins" | "summary">,
+  sessionId?: string,
 ): { session: T; origins: Map<string, MessageOrigin> } {
-  const session = SessionManager.inMemory(PI_CHAT_CWD);
+  const session = SessionManager.inMemory(PI_CHAT_CWD, sessionId ? { id: sessionId } : undefined);
   const origins = new Map<string, MessageOrigin>();
   const append = (message: Message, index: number) => {
     origins.set(session.appendMessage(message), turn.origins[index]!);

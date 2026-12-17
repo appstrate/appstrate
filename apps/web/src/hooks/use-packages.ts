@@ -10,14 +10,15 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { $api, client, type components } from "../api/client";
 import { downloadOrToast } from "../lib/blob-download";
-import { APPROVED_TOOLS_HEADER, warnApprovedTools } from "../lib/export-approved-tools";
 import { splitPackageRef } from "../lib/package-paths";
 import { scopeHeader } from "../lib/scoping-headers";
 import { generatedKeyPackage, keepPreviousWithin } from "../lib/query-state";
-import { useListScope, useOrgScope, useSpaceReadScope } from "./use-org-scope";
+import { useListScope, useOrgScope } from "./use-org-scope";
 import { usePermissions } from "./use-permissions";
 import { invalidateClientConnections, invalidateIntegrationQueries } from "./use-integrations";
 import { usePackageActSpaceOf } from "./use-library";
+import { useSpaces } from "./use-spaces";
+import { spacesWhere } from "../lib/space-lists";
 import { packagePermission, packageSightPermissions } from "@appstrate/core/permissions";
 import { ApiError } from "../api/errors";
 import {
@@ -45,7 +46,7 @@ import { useOrgPath, useCurrentSpaceId, useCurrentOrgId } from "./use-scope";
 // The package and agent lists keep LEGACY query keys (["packages", ...], ["agents", ...]): the run SSE
 // patcher and the mutations reach them by name. The version reads are typed.
 
-// Each read gates ITSELF on its route's permission: a custom role may omit it, and the server would refuse.
+// A list gates ITSELF on its route's permission in the space it reads: a custom role may omit it.
 function useCanReadPackages(type: PackageType): boolean {
   const { can } = usePermissions();
   return can(packagePermission(type, "read"));
@@ -54,6 +55,16 @@ function useCanReadPackages(type: PackageType): boolean {
 function useCanSeePackage(type: PackageType): boolean {
   const { can } = usePermissions();
   return packageSightPermissions(type).some(can);
+}
+
+/**
+ * A content read (detail, versions) answers from any space where the package is placed (RBAC §6.8),
+ * so it needs one of `permissions` in SOME space the reader holds a role in. A necessary condition
+ * only: whether the package is placed there is the server's to answer.
+ */
+export function useHoldsInSomeSpace(permissions: readonly string[]): boolean {
+  const { data: spaces } = useSpaces();
+  return spacesWhere(spaces, (can) => permissions.some(can)).length > 0;
 }
 
 // --- Packages — one factory over the package types ---
@@ -122,7 +133,7 @@ async function fetchPackageDetail(
   type: PackageType,
   packageId: string,
   version?: string,
-  /** The space to read FROM when not the current one (a package is readable only where placed); the middleware leaves a caller-set header alone. */
+  /** The space to read FROM when not the current one: its per-space fields (`active`, `availability`) answer for it; the middleware leaves a caller-set header alone. */
   spaceId?: string,
 ): Promise<Versioned<AgentDetail | OrgPackageItemDetail>> {
   const path = splitPackageRef(packageId);
@@ -241,11 +252,11 @@ function usePackageDetail<T extends PackageType>(
 ) {
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  const canSee = useCanSeePackage(type);
+  const seesSomewhere = useHoldsInSomeSpace(packageSightPermissions(type));
 
   return useQuery({
     ...packageDetailQueryOptions(type, { orgId, spaceId }, id!, opts?.version),
-    enabled: canSee && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
+    enabled: seesSomewhere && !!orgId && !!spaceId && !!id && (opts?.enabled ?? true),
   });
 }
 
@@ -382,19 +393,14 @@ export function useAgentBundleExport(scope: string | undefined, name: string | u
   return useCallback(
     async (version?: string, spaceId?: string) => {
       if (!scope || !name) return;
-      let approvedTools: string | null = null;
       await downloadOrToast(
-        async () => {
-          const result = await client.GET("/api/agents/{scope}/{name}/bundle", {
+        () =>
+          client.GET("/api/agents/{scope}/{name}/bundle", {
             params: { path: { scope, name }, query: { version }, header: scopeHeader({ spaceId }) },
             parseAs: "blob",
-          });
-          approvedTools = result.response.headers.get(APPROVED_TOOLS_HEADER);
-          return result;
-        },
+          }),
         `${stripScope(scope)}-${name}.afps-bundle`,
       );
-      warnApprovedTools(approvedTools);
     },
     [scope, name],
   );
@@ -408,7 +414,7 @@ export function useVersionDetail(
   version: string | undefined,
 ) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/{version}`,
@@ -420,7 +426,7 @@ export function useVersionDetail(
     },
     {
       select: (data): VersionDetailResponse => data,
-      enabled: canRead && scope.enabled && !!packageId && !!version,
+      enabled: readsSomewhere && scope.enabled && !!packageId && !!version,
       // Another version of the same package keeps the page drawn while it loads.
       placeholderData: keepPreviousWithin(
         packageId && version ? packageId : undefined,
@@ -435,14 +441,15 @@ export function usePackageVersions(
   packageId: string | undefined,
   spaceId?: string,
 ) {
-  const scope = useSpaceReadScope(packagePermission(type, "read"), spaceId);
+  const scope = useOrgScope(spaceId);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions`,
     { params: { header: scope.header, path: splitPackageRef(packageId ?? "") } },
     {
       select: (e): VersionListItem[] => e.data,
-      enabled: scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }
@@ -546,7 +553,7 @@ export function useRestoreVersion(type: PackageType, packageId: string) {
 
 export function useVersionInfo(type: PackageType, packageId: string | undefined) {
   const scope = useOrgScope();
-  const canRead = useCanReadPackages(type);
+  const readsSomewhere = useHoldsInSomeSpace([packagePermission(type, "read")]);
   return $api.useQuery(
     "get",
     `/api/packages/${PACKAGE_TYPE_ROUTE_SEGMENT[type]}/{scope}/{name}/versions/info`,
@@ -556,7 +563,7 @@ export function useVersionInfo(type: PackageType, packageId: string | undefined)
         latest_published_version: data.latest_published_version ?? null,
         active_version: data.active_version ?? null,
       }),
-      enabled: canRead && scope.enabled && !!packageId,
+      enabled: readsSomewhere && scope.enabled && !!packageId,
     },
   );
 }

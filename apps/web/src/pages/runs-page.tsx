@@ -12,22 +12,21 @@ import { useListParams } from "../lib/list-params";
 import { RunList } from "../components/run-list";
 import { PageActionsMenu } from "../components/page-actions-menu";
 import { useFirstRunsPage, type RunKindFilter } from "../hooks/use-paginated-runs";
-import { usePermissions } from "../hooks/use-permissions";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
+import { useRunFacets } from "../hooks/use-run-facets";
+import { useAgentFilter } from "../hooks/use-agent-filter";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useSpaceFilter } from "../hooks/use-space-filter";
 import { showsTeamEmpty } from "../lib/space-filter";
 
 /**
- * Filters live in the URL (a filtered list is a link) and each takes SEVERAL
- * values. Kind and scope are narrower on the wire: squaring that with the
- * checkboxes is this file's job, so a tick means a tick on every menu.
+ * Filters live in the URL (a filtered list is a link). Kind takes one value on the wire: squaring
+ * that with its checkboxes is this file's job, so a tick means a tick on every menu.
  */
 const KINDS = ["package", "inline"] as const;
-const SCOPES = ["me"] as const;
 
 /** The query parameters this screen filters on, and nothing else. */
-const FILTER_PARAMS = ["user", "kind", "status", "q", "space"] as const;
+const FILTER_PARAMS = ["user", "agent", "kind", "status", "period", "read", "q", "space"] as const;
 
 /** `?status=failed,timeout` — the wire shape the endpoint takes. */
 export function RunsPage() {
@@ -53,31 +52,16 @@ export function RunsPage() {
   const markAllRead = useMarkAllRunsRead();
   const list = useListParams(FILTER_PARAMS);
   const searchPlaceholder = useSearchPlaceholder(t("common:nav.runs"));
-  const { can } = usePermissions();
-  // Without `runs:read-all` the list is already "mine": no scope filter. Across spaces, each
-  // row follows its own space: "mine" narrows as soon as one of them shows others' runs.
-  const canSeeEveryRun = spanning
-    ? shownSpaces.some((space) => space.permissions.includes("runs:read-all"))
-    : can("runs:read-all");
 
-  const scopes = list.values("user", SCOPES);
   const kinds = list.values("kind", KINDS);
   const { statuses, filter: statusFilter } = useRunStatusFilter(list);
+  const facets = useRunFacets(list, spanning ? shownSpaces : null);
+  const agentFilter = useAgentFilter(list, { label: t("runs.filterAgent"), spanning });
   const search = list.search;
 
   const filters: FilterSpec[] = [
     ...(spaceFilter.filter ? [spaceFilter.filter] : []),
-    ...(canSeeEveryRun
-      ? [
-          {
-            id: "user",
-            label: t("runs.filterScope"),
-            values: scopes,
-            options: [{ value: "me", label: t("runs.filterMine") }],
-            onChange: list.setValues("user"),
-          },
-        ]
-      : []),
+    ...(agentFilter.filter ? [agentFilter.filter] : []),
     {
       id: "kind",
       label: t("runs.filterKind"),
@@ -89,17 +73,17 @@ export function RunsPage() {
       onChange: list.setValues("kind"),
     },
     statusFilter,
+    ...facets.filters,
   ];
 
-  // The endpoint takes ONE kind, so "both ticked" is "no kind parameter" (same
-  // for scope); the ticks themselves stay as ticked.
+  // The endpoint takes ONE kind, so "both ticked" is "no kind parameter"; the ticks themselves
+  // stay as ticked.
   const kind: RunKindFilter | undefined = kinds.length === 1 ? kinds[0] : undefined;
   const filtered = Boolean(search) || readerFiltered(filters);
   const teamEmpty = showsTeamEmpty({
     readerFiltered: filtered,
     hiddenCount,
   });
-  const user = canSeeEveryRun && scopes.includes("me") ? "me" : undefined;
 
   return (
     <div>
@@ -123,9 +107,12 @@ export function RunsPage() {
       />
 
       <RunList
-        user={user}
+        user={facets.user}
+        agent={agentFilter.agent}
         kind={kind}
         status={statuses}
+        period={facets.period}
+        unread={facets.unread}
         spanning={spanning}
         spaces={spaceFilter.runs}
         search={search}

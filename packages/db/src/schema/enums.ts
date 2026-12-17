@@ -62,6 +62,14 @@ export type PackageType = (typeof packageTypeValues)[number];
 export const RUN_SIZES = ["s", "m", "l", "xl"] as const;
 export type RunSize = (typeof RUN_SIZES)[number];
 
+/**
+ * What a recorded listing approves on its own among the tools of an integration's closed remote
+ * catalog that hold no approval at the definition listed (`org_package_settings.tool_admission`):
+ * `review` nothing (a declared tool's first definition excepted), `auto` every one.
+ */
+export const TOOL_ADMISSIONS = ["review", "auto"] as const;
+export type ToolAdmission = (typeof TOOL_ADMISSIONS)[number];
+
 export const packageSourceValues = ["local", "system"] as const;
 export const packageSourceEnum = pgEnum("package_source", packageSourceValues);
 

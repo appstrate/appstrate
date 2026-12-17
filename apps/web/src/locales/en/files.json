@@ -24,6 +24,7 @@
   "type.file": "File",
   "filter.agent_output": "Agent outputs",
   "filter.user_upload": "Uploads",
+  "filter.producedBy": "Produced by",
   "purpose.agent_output": "Agent output",
   "purpose.user_upload": "Upload",
   "row.open": "Open",

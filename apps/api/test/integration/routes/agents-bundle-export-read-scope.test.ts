@@ -327,10 +327,9 @@ describe("GET /api/agents/:scope/:name/bundle — dependency read scope", () => 
   // ── The regression that would hurt most: the run path is untouched
 
   it("still resolves the same draft dependency on the RUN path", async () => {
-    // Unplaced in the calling space: no installation AND no home there, which
-    // is what makes the `/files` 404 at the end of this test the space boundary.
-    // The home moves to a space of its own rather than away — an organization's
-    // package always has one (`packages_org_package_has_home`).
+    // Unplaced in the calling space: no installation and no home there. The home
+    // moves to a space of its own rather than away — an organization's package
+    // always has one (`packages_org_package_has_home`).
     const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
     await db.delete(spacePackages).where(eq(spacePackages.packageId, SKILL_ID));
     await db.update(packages).set({ homeSpaceId: elsewhere.id }).where(eq(packages.id, SKILL_ID));
@@ -357,27 +356,13 @@ describe("GET /api/agents/:scope/:name/bundle — dependency read scope", () => 
     expect(skill).toBeDefined();
     expect(new TextDecoder().decode(skill!.files.get("SKILL.md"))).toContain(SKILL_SECRET);
 
-    // The skill row and its bytes plainly exist (asserted above), so this 404
-    // is the space-install boundary and nothing else — the run reached bytes the
-    // file explorer refuses to show. That asymmetry is the run path's own rule,
-    // deliberately left alone.
-    //
-    // The route is at the packages router ROOT (`/api/packages/{scope}/{name}/
-    // files`) — there is NO per-type segment, because its RBAC resource comes
-    // from the row, not the path. A `/skills/` in the middle makes
-    // `SCOPED_PACKAGE_ROUTE` fail to match and Hono 404s before any handler
-    // runs, which is indistinguishable from the 404 being asserted. Hence the
-    // positive control first: the same URL shape, for a package that IS
-    // installed, must reach the handler.
-    const installed = await app.request(`/api/packages/${AGENT_ID}/files`, {
-      headers: authHeaders(ctx),
-    });
-    expect(installed.status).toBe(200);
-
+    // The file explorer is a content read (RBAC spec §6.8): it answers from the
+    // skill's home, where the caller reads skills, whatever the calling space.
+    // The route is at the packages router ROOT — no per-type segment.
     const res = await app.request(`/api/packages/${SKILL_ID}/files`, {
       headers: authHeaders(ctx),
     });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(200);
   });
 });
 

@@ -24,6 +24,7 @@ import { RunWithOptionsModal } from "../run-with-options-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
 import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
+import { offHere } from "../../lib/package-availability";
 import { useViewPackageEntry } from "./use-view-package-entry";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, spacesDeed, type SpaceDeed } from "../space-deed";
@@ -57,6 +58,7 @@ const NO_SPACES: readonly string[] = [];
  * its sheet. With a space selected every deed acts there. In « Tous les espaces » the space is
  * asked at click: a step before the run-options and schedule dialogs, a field in the confirmation
  * of a deletion; « Activer » / « Désactiver » give way to « Gérer l'accès » (the sheet's « Accès »).
+ * Off here, « Activer » is the page's band's (`PackageOffHereAlert`), not the menu's.
  * The menu is available once the agent detail has loaded.
  */
 export function useAgentActions(packageId: string) {
@@ -82,7 +84,7 @@ export function useAgentActions(packageId: string) {
   const workingSpaceId = useCurrentSpaceId();
   const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
 
-  const placement = usePlacementDeeds(packageId);
+  const placement = usePlacementDeeds(packageId, detail ? offHere(detail) : null);
 
   const agentName = detail?.display_name ?? packageId;
   const runSpace = useAgentSpaceAction(packageId, "agents:run", spaceIds, {

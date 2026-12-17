@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the detail page of a switched-off agent says, and to whom.
+ * What the detail page of an agent switched off, or not placed, in the working space says, and to
+ * whom.
  *
  * The page opens in full for such an agent — reading and configuring a package
  * is not running it, so every read route answers 200 and only the execution
@@ -21,7 +22,8 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
-const { AgentInactiveAlert } = await import("../package-detail/agent-inactive-alert.tsx");
+const { PackageOffHereAlert } = await import("../package-detail/package-off-here-alert.tsx");
+const { offHere } = await import("../../lib/package-availability.ts");
 const { $api } = await import("../../api/client.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const i18nModule = await import("../../i18n.ts");
@@ -35,7 +37,11 @@ const SPACE_ID = "spc_a";
 type Verdict = "allowed" | "not_shareable" | "forbidden";
 
 /** The banner in Atelier, whose library row carries `verdict`; across spaces when `overview`. */
-function renderAlert(verdict: Verdict, overview = false): string {
+function renderAlert(
+  verdict: Verdict,
+  overview = false,
+  off: "inactive" | "unplaced" = "inactive",
+): string {
   const queryClient = memberSpaceClient([
     testSpace(SPACE_ID, ["agents:read"]),
     testSpace("spc_b", ["agents:read"]),
@@ -63,7 +69,7 @@ function renderAlert(verdict: Verdict, overview = false): string {
       },
     },
   );
-  return renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive />, {
+  return renderInSpace(<PackageOffHereAlert packageId="@acme/worker" off={off} />, {
     spanning: overview,
     queryClient,
     spaceId: SPACE_ID,
@@ -95,10 +101,28 @@ describe("the switched-off banner", () => {
   });
 });
 
+describe("the banner of an agent not placed in the working space", () => {
+  it("says it is not in this space and offers the same switch", () => {
+    // Its content reads from another of the reader's spaces; this one never placed it.
+    const html = renderAlert("allowed", false, "unplaced");
+    expect(html).toContain(i18n.t("detail.unplacedHere", { ns: "agents" }));
+    expect(html).not.toContain(i18n.t("detail.deactivatedHere", { ns: "agents" }));
+    expect(hasActivateButton(html)).toBe(true);
+  });
+});
+
+describe("offHere", () => {
+  it("reads the detail's projection of the working space", () => {
+    expect(offHere({ active: false, availability: null })).toBe("unplaced");
+    expect(offHere({ active: false })).toBe("inactive");
+    expect(offHere({ active: true })).toBeNull();
+  });
+});
+
 describe("the banner of an agent that runs", () => {
   it("draws nothing, keeping its mount for the question « Activer » opened", () => {
     const queryClient = memberSpaceClient([testSpace(SPACE_ID, ["agents:read"])]);
-    const html = renderInSpace(<AgentInactiveAlert packageId="@acme/worker" inactive={false} />, {
+    const html = renderInSpace(<PackageOffHereAlert packageId="@acme/worker" off={null} />, {
       spanning: false,
       queryClient,
       spaceId: SPACE_ID,

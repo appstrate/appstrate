@@ -144,6 +144,7 @@ const runListQueryParameters = [
   },
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
+  { $ref: "#/components/parameters/RunFields" },
   {
     name: "unread",
     in: "query",
@@ -574,6 +575,7 @@ const canonicalRunsPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
+        { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
         "200": runListPage,

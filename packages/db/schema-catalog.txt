@@ -229,7 +229,6 @@ column integration_tool_approvals.fingerprint text not null
 column integration_tool_approvals.id uuid not null default gen_random_uuid()
 column integration_tool_approvals.org_id uuid not null
 column integration_tool_approvals.package_id text not null
-column integration_tool_approvals.space_id text
 column integration_tool_approvals.tool_name text not null
 column integration_tool_blocks.blocked_at timestamp with time zone not null default now()
 column integration_tool_blocks.blocked_by text
@@ -507,6 +506,7 @@ column org_package_settings.org_id uuid not null
 column org_package_settings.package_id text not null
 column org_package_settings.proxy_id text
 column org_package_settings.run_size text
+column org_package_settings.tool_admission text
 column org_package_settings.updated_at timestamp with time zone not null default now()
 column org_proxies.created_at timestamp with time zone not null default now()
 column org_proxies.created_by text
@@ -929,8 +929,7 @@ constraint integration_tool_approvals integration_tool_approvals_approved_by_use
 constraint integration_tool_approvals integration_tool_approvals_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
 constraint integration_tool_approvals integration_tool_approvals_pkey PRIMARY KEY (id)
-constraint integration_tool_approvals integration_tool_approvals_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
-constraint integration_tool_approvals uq_integration_tool_approvals UNIQUE NULLS NOT DISTINCT (org_id, space_id, package_id, tool_name, fingerprint)
+constraint integration_tool_approvals uq_integration_tool_approvals UNIQUE (org_id, package_id, tool_name, fingerprint)
 constraint integration_tool_blocks integration_tool_blocks_blocked_by_user_id_fk FOREIGN KEY (blocked_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint integration_tool_blocks integration_tool_blocks_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint integration_tool_blocks integration_tool_blocks_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
@@ -1052,6 +1051,7 @@ constraint org_package_settings org_package_settings_org_id_organizations_id_fk 
 constraint org_package_settings org_package_settings_org_id_package_id_pk PRIMARY KEY (org_id, package_id)
 constraint org_package_settings org_package_settings_package_id_packages_id_fk FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
 constraint org_package_settings org_package_settings_run_size_valid CHECK (((run_size IS NULL) OR (run_size = ANY (ARRAY['s'::text, 'm'::text, 'l'::text, 'xl'::text]))))
+constraint org_package_settings org_package_settings_tool_admission_valid CHECK (((tool_admission IS NULL) OR (tool_admission = ANY (ARRAY['review'::text, 'auto'::text]))))
 constraint org_proxies org_proxies_created_by_user_id_fk FOREIGN KEY (created_by) REFERENCES "user"(id) ON DELETE SET NULL
 constraint org_proxies org_proxies_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint org_proxies org_proxies_pkey PRIMARY KEY (id)
@@ -1470,7 +1470,7 @@ index CREATE UNIQUE INDEX uq_files_id_org_id ON public.files USING btree (id, or
 index CREATE UNIQUE INDEX uq_files_run_output_dedup ON public.files USING btree (run_id, sha256, name) WHERE (purpose = 'agent_output'::file_purpose)
 index CREATE UNIQUE INDEX uq_integration_conn_id_org_id ON public.integration_connections USING btree (id, org_id)
 index CREATE UNIQUE INDEX uq_integration_scope_sets_name ON public.integration_scope_sets USING btree (org_id, package_id, auth_key, name)
-index CREATE UNIQUE INDEX uq_integration_tool_approvals ON public.integration_tool_approvals USING btree (org_id, space_id, package_id, tool_name, fingerprint) NULLS NOT DISTINCT
+index CREATE UNIQUE INDEX uq_integration_tool_approvals ON public.integration_tool_approvals USING btree (org_id, package_id, tool_name, fingerprint)
 index CREATE UNIQUE INDEX uq_integration_tool_blocks ON public.integration_tool_blocks USING btree (org_id, space_id, package_id, tool_name) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_integration_tool_snapshots_target ON public.integration_tool_snapshots USING btree (org_id, package_id, connection_id) NULLS NOT DISTINCT
 index CREATE UNIQUE INDEX uq_ioc_id_org_id ON public.integration_oauth_clients USING btree (id, org_id)
@@ -1481,7 +1481,7 @@ index CREATE UNIQUE INDEX uq_notifications_connection_requested_unread ON public
 index CREATE UNIQUE INDEX uq_notifications_credential_dead_unread ON public.notifications USING btree (recipient_type, recipient_id, ((payload ->> 'connection_id'::text))) WHERE ((type = 'credential_needs_reconnection'::text) AND (read_at IS NULL))
 index CREATE UNIQUE INDEX uq_notifications_run_recipient_type ON public.notifications USING btree (run_id, recipient_type, recipient_id, type) WHERE (run_id IS NOT NULL)
 index CREATE UNIQUE INDEX uq_notifications_scopes_requested_unread ON public.notifications USING btree (recipient_type, recipient_id, ((payload ->> 'connection_id'::text))) WHERE ((type = 'connection_scopes_requested'::text) AND (read_at IS NULL))
-index CREATE UNIQUE INDEX uq_notifications_tools_review_unread ON public.notifications USING btree (space_id, recipient_type, recipient_id, ((payload ->> 'packageId'::text))) WHERE ((type = 'integration_tools_review'::text) AND (read_at IS NULL))
+index CREATE UNIQUE INDEX uq_notifications_tools_review_unread ON public.notifications USING btree (recipient_type, recipient_id, ((payload ->> 'packageId'::text))) WHERE ((type = 'integration_tools_review'::text) AND (read_at IS NULL))
 index CREATE UNIQUE INDEX uq_oauth_client_resources_pair ON public.oauth_client_resources USING btree (client_id, resource_id)
 index CREATE UNIQUE INDEX uq_org_invitations_pending ON public.org_invitations USING btree (org_id, email) WHERE (status = 'pending'::invitation_status)
 index CREATE UNIQUE INDEX uq_org_models_config_model ON public.org_models USING btree (config_id, model_id) WHERE (aliased = false)

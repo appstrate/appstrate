@@ -24,6 +24,7 @@
   "type.file": "Fichier",
   "filter.agent_output": "Produits par les agents",
   "filter.user_upload": "Importés",
+  "filter.producedBy": "Produit par",
   "purpose.agent_output": "Sortie d'agent",
   "purpose.user_upload": "Importé",
   "row.open": "Ouvrir",

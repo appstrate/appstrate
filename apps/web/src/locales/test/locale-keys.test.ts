@@ -123,7 +123,16 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-const SOURCES = SOURCE_ROOTS.flatMap((root) => sourceFiles(root));
+/**
+ * The API's session-less popups read `common.json` too (`apps/api/src/lib/popup-i18n.ts`): their
+ * call sites name `connectPopup.*` and `apiError.*` keys the SPA never references.
+ */
+const API_POPUP_SOURCES = [
+  join(REPO_ROOT, "apps/api/src/lib/oauth-popup-html.ts"),
+  join(REPO_ROOT, "apps/api/src/routes/integrations.ts"),
+];
+
+const SOURCES = [...SOURCE_ROOTS.flatMap((root) => sourceFiles(root)), ...API_POPUP_SOURCES];
 
 /** `t("key"` / `t('key'` / `t(`key`` — the opening quote must follow `t(`. */
 const T_CALL = /\bt\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/g;
@@ -254,7 +263,6 @@ describe("t() keys", () => {
  * alone. Kept alphabetical.
  */
 const DYNAMIC_KEY_PREFIXES = [
-  "agents:integrationWizard.tools.mode.", // components/integration-wizard/tools-step.tsx — t(`…mode.${option.value}.label`)
   "apiError.", // lib/mutation-error.ts — refusalMessage(), one key per server refusal code
   "chat:skills.load.live.", // packages/module-chat/src/ui/skill-load.tsx — one live line per load state
   "chat:skills.state.refused.", // packages/module-chat/src/ui/skills-picker.tsx — one per refusal
@@ -267,6 +275,7 @@ const DYNAMIC_KEY_PREFIXES = [
   "files:type.", // components/document-columns.tsx, components/file-artifact.tsx — t(`type.${mimeKind(…)}`)
   "agents:integrationEditor.discover.warning.", // components/integration-editor/discovery-warnings.tsx — one key per warning code
   "agents:serverRead.blocked.", // components/integration-editor/server-read-control.tsx — one per block reason
+  "agents:serverRead.blockedIn.", // components/integration-editor/server-read-control.tsx — the reasons naming the space
   "integration.admin.creation.", // components/integration-detail/access-rules-section.tsx
   "integration.admin.default.connection.", // components/integration-detail/integration-default-section.tsx — forced / default
   "integration.admin.usage.", // components/integration-detail/integration-default-section.tsx — t(`integration.admin.usage.${mode}Help`)

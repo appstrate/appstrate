@@ -7,6 +7,7 @@
 
 import { and, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import type { DbOrTx } from "../lib/db-helpers.ts";
 import { integrationToolSnapshots, type ToolSnapshotEntry } from "@appstrate/db/schema";
 
 export interface ToolSnapshot {
@@ -17,14 +18,21 @@ export interface ToolSnapshot {
 }
 
 /**
- * The snapshots of the integration in the org: of the targets `connectionIds` names (a
- * connection's, or `null` for the shared one), or of every target when it is absent.
+ * The snapshots of the integration in the org: of the targets `connectionIds` names, or of every
+ * target when it is absent.
  */
-export async function readToolSnapshots(input: {
-  orgId: string;
-  packageId: string;
-  connectionIds?: readonly (string | null)[];
-}): Promise<ToolSnapshot[]> {
+export async function readToolSnapshots(
+  input: {
+    orgId: string;
+    packageId: string;
+    /**
+     * A connection's target, or `null` for the shared one. Named beside connections, the shared
+     * target stands in for them only when none of them has a snapshot.
+     */
+    connectionIds?: readonly (string | null)[];
+  },
+  executor: DbOrTx = db,
+): Promise<ToolSnapshot[]> {
   const { connectionIds } = input;
   let targets: SQL | undefined;
   if (connectionIds !== undefined) {
@@ -37,7 +45,7 @@ export async function readToolSnapshots(input: {
     );
     if (!targets) return [];
   }
-  return db
+  const snapshots = await executor
     .select({
       connectionId: integrationToolSnapshots.connectionId,
       listedAt: integrationToolSnapshots.listedAt,
@@ -52,4 +60,7 @@ export async function readToolSnapshots(input: {
         targets,
       ),
     );
+  if (connectionIds === undefined) return snapshots;
+  const ofConnections = snapshots.filter((s) => s.connectionId !== null);
+  return ofConnections.length > 0 ? ofConnections : snapshots;
 }

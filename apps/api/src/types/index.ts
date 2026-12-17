@@ -39,6 +39,8 @@ export type AppEnv = {
     user: { id: string; email: string; name: string };
     endUser?: import("@appstrate/core/module").EndUserContext;
     package: LoadedPackage;
+    /** Set by the content-read gates (`requirePackageContentRead`, `requireForkSourceRead`). */
+    contentRead: import("../lib/package-access.ts").PackageReach;
     orgId: string;
     orgSlug: string;
     orgName: string;

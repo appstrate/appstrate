@@ -95,7 +95,6 @@ import {
   ownRowInSpace,
   ownUsableInSpace,
   sharedInto,
-  usableByAnyUserInSpace,
   usableByItsOwnerIn,
   usableInSpace,
   type ConnectionCaller,
@@ -133,7 +132,6 @@ import {
   displayAccountId,
   allowsUndeclaredTools,
   isUnauthenticatedIntegration,
-  isConnectionOptional,
   declaredConnectionRequirement,
   partitionScopesByAuthCatalog,
   readDefaultTools,
@@ -457,6 +455,8 @@ type ConnectionSelectionContext = {
   spaceDefaults?: Record<string, DefaultState>;
   /** The tool the call runs, when it names one: the selection then serves it (`proxyRequirement`). */
   tool?: string;
+  /** A read of the server that calls no tool (`IntegrationRequirement.serverRead`). */
+  serverRead?: boolean;
   /** How the caller names a connection; the header when omitted. */
   naming?: ConnectionNaming;
 } & ProxySelectionPath;
@@ -568,7 +568,12 @@ export async function selectConnection(
   }
 
   const { resolved, errors, servedWithoutConnection } = resolveConnections({
-    requirements: [proxyRequirement(packageId, manifest, context.tool)],
+    requirements: [
+      {
+        ...proxyRequirement(packageId, manifest, context.tool),
+        ...(context.serverRead ? { serverRead: true } : {}),
+      },
+    ],
     accessibleConnections: rows,
     pins: [],
     spaceDefaults: defaults,
@@ -786,26 +791,6 @@ export async function listReachableConnections(
       context.principal && meConnectionAuthorityFilter(context.principal),
     ),
   );
-}
-
-/**
- * Of `userIds`, those whose usable connections in `spaceId` include `connectionId`: everyone when
- * it is shared into the space, else its owner when the space lets the owner bind it. One query.
- */
-export async function usersReachingConnection(
-  spaceId: string,
-  connectionId: string,
-  userIds: readonly string[],
-): Promise<string[]> {
-  if (userIds.length === 0) return [];
-  const [row] = await db
-    .select({ userId: integrationConnections.userId, shared: sql<boolean>`${sharedInto(spaceId)}` })
-    .from(integrationConnections)
-    .where(
-      and(eq(integrationConnections.id, connectionId), usableByAnyUserInSpace(spaceId, userIds)),
-    );
-  if (!row) return [];
-  return row.shared ? [...userIds] : userIds.filter((id) => id === row.userId);
 }
 
 function loadSelectableRows(where: SQL | undefined) {
@@ -3352,16 +3337,15 @@ function summariseToolSnapshot(
 
 /**
  * The snapshot targets that judge a space's tool catalog: the one shared target of an
- * unauthenticated integration, otherwise the caller's listed connections, plus the shared target
- * when the connection is optional (a listing without a credential writes it).
+ * unauthenticated integration, otherwise the caller's listed connections, else the shared target
+ * (a listing read without a credential; `readToolSnapshots` applies the "else").
  */
 export function toolSnapshotConnectionIds(
   manifest: IntegrationManifest,
   connections: readonly { id: string }[],
 ): (string | null)[] {
   if (isUnauthenticatedIntegration(manifest)) return [null];
-  const ids = connections.map((c) => c.id);
-  return isConnectionOptional(manifest) ? [null, ...ids] : ids;
+  return [null, ...connections.map((c) => c.id)];
 }
 
 /** Marketplace detail view: the manifest and the per-auth status for the calling actor. */

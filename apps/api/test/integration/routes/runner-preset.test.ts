@@ -14,7 +14,9 @@
  * value stored behind a locked field, which is the editor's to set and the
  * launcher's neither to set nor to read (issue #1338).
  *
- * Everything else under `/api/agents/*` and `/api/packages/*` keeps its
+ * The other CONTENT doors (versions, files, a skill's detail) ask the read in a
+ * space where the package is placed and answer a runner the 404 of an absent id
+ * (#2689). Everything else under `/api/agents/*` and `/api/packages/*` keeps its
  * `agents:read` / `agents:write` / `skills:read` guard and answers a runner
  * 403 — including the import route, which is the "a runner cannot break my
  * skills" guarantee.
@@ -276,29 +278,29 @@ describe("runner preset", () => {
     expect(asOperator.skills.total).toBe(1);
   });
 
-  it("403s every other agent and package read", async () => {
+  it("404s every other content door and 403s every other agent and package read", async () => {
     const denied = [
-      // The packages-router agent surfaces: listing, versions, the file explorer.
-      { label: "packages agent list", path: "/api/packages/agents" },
-      { label: "versions", path: `${AGENT_DETAIL_PATH}/versions` },
-      { label: "versions info", path: `${AGENT_DETAIL_PATH}/versions/info` },
-      { label: "bundle export", path: `/api/agents/${AGENT_PATH}/bundle` },
-      { label: "files", path: `/api/packages/${AGENT_PATH}/files` },
+      // The content doors: no space where the package is placed grants the read.
+      { label: "versions", status: 404, path: `${AGENT_DETAIL_PATH}/versions` },
+      { label: "versions info", status: 404, path: `${AGENT_DETAIL_PATH}/versions/info` },
+      { label: "files", status: 404, path: `/api/packages/${AGENT_PATH}/files` },
       {
         label: "file content",
+        status: 404,
         path: `/api/packages/${AGENT_PATH}/files/content?path=prompt.md`,
       },
-      // The agent's config surfaces the run form does not read.
-      { label: "proxy", path: `/api/agents/${AGENT_PATH}/proxy` },
-      { label: "run size", path: `/api/agents/${AGENT_PATH}/run-size` },
-      // Other package types entirely.
-      { label: "skills", path: "/api/packages/skills" },
-      { label: "skill detail", path: `/api/packages/skills/${SKILL_ID}` },
+      { label: "skill detail", status: 404, path: `/api/packages/skills/${SKILL_ID}` },
+      // The listings, the execution export and the config surfaces the run form does not read.
+      { label: "packages agent list", status: 403, path: "/api/packages/agents" },
+      { label: "bundle export", status: 403, path: `/api/agents/${AGENT_PATH}/bundle` },
+      { label: "proxy", status: 403, path: `/api/agents/${AGENT_PATH}/proxy` },
+      { label: "run size", status: 403, path: `/api/agents/${AGENT_PATH}/run-size` },
+      { label: "skills", status: 403, path: "/api/packages/skills" },
     ];
 
     for (const route of denied) {
       const res = await app.request(route.path, { headers: authHeaders(runner) });
-      expect(`${route.label}: ${res.status}`).toBe(`${route.label}: 403`);
+      expect(`${route.label}: ${res.status}`).toBe(`${route.label}: ${route.status}`);
       expect(await res.text()).not.toContain("Do not reveal this prompt");
     }
   });
@@ -825,9 +827,10 @@ describe("runner preset", () => {
     // The previewing owner, unpreviewed, still reads everything.
     expect(await agentDetail(owner)).toHaveProperty("prompt");
 
+    // The persona reads agents nowhere the agent is placed: the content door's 404.
     const versions = await app.request(`${AGENT_DETAIL_PATH}/versions`, {
       headers: authHeaders(owner, view),
     });
-    expect(versions.status).toBe(403);
+    expect(versions.status).toBe(404);
   });
 });

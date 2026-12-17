@@ -4,7 +4,7 @@
  * A read that crosses into ANOTHER organization is answered by the caller's
  * standing THERE (RBAC spec §6.9).
  *
- * `packageAccessSpaces` and `assertCatalogPackageRead` both default their org
+ * `packageAccessSpaces` and `assertPackageContentRead` both default their org
  * to the one the request is scoped to. A fork is the one read that crosses, and
  * it has to name the other organization — at which point the role becomes the
  * load-bearing half: `callerOrgRole` falls back to `c.get("orgRole")` when an
@@ -25,7 +25,7 @@ import type { Context } from "hono";
 import { eq } from "drizzle-orm";
 import { spaceMembers } from "@appstrate/db/schema";
 import { ApiError } from "@appstrate/core/api-errors";
-import { assertCatalogPackageRead, packageAccessSpaces } from "../../../src/lib/package-access.ts";
+import { assertPackageContentRead, packageAccessSpaces } from "../../../src/lib/package-access.ts";
 import type { AppEnv } from "../../../src/types/index.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -90,9 +90,8 @@ beforeEach(async () => {
 
 describe("the standing that reaches a foreign organization is the role held THERE", () => {
   it("hides a package homed in a private space of the source org from a plain member", async () => {
-    const refused = await assertCatalogPackageRead(caller(), AGENT, {
-      orgId: source.orgId,
-      orgRole: "member",
+    const refused = await assertPackageContentRead(caller(), AGENT, {
+      source: { orgId: source.orgId, orgRole: "member" },
     }).then(
       () => null,
       (err: unknown) => err,
@@ -105,9 +104,8 @@ describe("the standing that reaches a foreign organization is the role held THER
     // The POSITIVE control of the pair. Nothing about the caller changed — only
     // the role inside the standing — so this passing while the case above fails
     // is what proves the role is read rather than replaced by the current org's.
-    const pkg = await assertCatalogPackageRead(caller(), AGENT, {
-      orgId: source.orgId,
-      orgRole: "admin",
+    const pkg = await assertPackageContentRead(caller(), AGENT, {
+      source: { orgId: source.orgId, orgRole: "admin" },
     });
     expect(pkg.id).toBe(AGENT);
   });
@@ -127,7 +125,7 @@ describe("the fork route reads the source org under that same standing", () => {
   it("404s on a package homed in a source-org space the caller cannot reach", async () => {
     // End to end, because the chain is what a future caller would break:
     // `assertForkSourceAccess` reads the membership, and hands the standing to
-    // both `packageAccessSpaces` and `assertCatalogPackageRead`. A break
+    // both `packageAccessSpaces` and `assertPackageContentRead`. A break
     // anywhere in it surfaces here as the fork getting PAST the gate — it then
     // answers `400 invalid_request` on the missing published version, which is
     // a different refusal and a failure of this test.

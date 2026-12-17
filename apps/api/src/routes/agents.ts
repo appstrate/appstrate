@@ -42,8 +42,6 @@ import { ApiError, forbidden, invalidRequest, notFound } from "../lib/errors.ts"
 import { readJsonBody } from "@appstrate/core/request-body";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { getSpaceScope } from "../lib/scope.ts";
-import { serializeStringListOfLists } from "@appstrate/core/structured-fields";
-import { selectedApprovedTools } from "../services/integration-tool-policy.ts";
 import { callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { loadSchedule } from "../services/scheduler.ts";
 import { resolveAgentConnectionReadiness } from "../services/integration-pins-service.ts";
@@ -795,7 +793,6 @@ export function createAgentsRouter() {
       // between bundle download and run creation).
       let versionLabel: string;
       let bytes: Uint8Array;
-      let approvedTools: [integrationId: string, tool: string][];
       try {
         let bundle;
         if (useDraft) {
@@ -835,10 +832,6 @@ export function createAgentsRouter() {
         // serialised, so this route is not a looser door to the same content
         // the package file explorer and `download` guard.
         await requireBundleDependencyReadPermissions(c, bundle, { orgId, accessible });
-        approvedTools = await selectedApprovedTools(
-          scope,
-          bundle.packages.get(bundle.root)!.manifest,
-        );
         // Serialization stays inside the try: `writeBundleToBuffer` re-validates
         // the assembled map and raises the same `BundleError` family, so leaving
         // it outside would keep that throw on the untyped path.
@@ -889,13 +882,6 @@ export function createAgentsRouter() {
           "Content-Disposition": `attachment; filename="${safeName}.afps-bundle.zip"`,
           "X-Bundle-Integrity": wireIntegrity,
           "X-Bundle-Version": versionLabel,
-          // Tools that run here only because this space approved them: the archive does not carry
-          // that approval, so the importer is told which ones to review. A header, not archive
-          // metadata: it depends on this space, and the archive stays byte-identical per version.
-          // An RFC 9651 List of Inner Lists `("@scope/name" "tool")`.
-          ...(approvedTools.length > 0
-            ? { "Appstrate-Space-Approved-Tools": serializeStringListOfLists(approvedTools) }
-            : {}),
         },
       });
     },

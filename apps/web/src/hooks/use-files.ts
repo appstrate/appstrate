@@ -72,6 +72,8 @@ export function useFiles(filters: FileListFilters = {}) {
 export function useFilesPaged(
   filters: Pick<FileListFilters, "search" | "purpose" | "runId" | "limit"> & {
     spanning?: boolean;
+    /** The files the runs of this agent (`@scope/name`) produced. */
+    packageId?: string;
   } = {},
 ) {
   const spanning = !!filters.spanning;
@@ -81,6 +83,7 @@ export function useFilesPaged(
   const query = {
     purpose: filters.purpose,
     runId: filters.runId,
+    packageId: filters.packageId,
     q: filters.search || undefined,
     limit: filters.limit ?? 25,
   };
@@ -94,7 +97,7 @@ export function useFilesPaged(
       fetchFilePage(scope.acrossOrgId, { ...query, startingAfter: pageParam }, header, signal),
     ...keysetPaging,
     enabled: scope.enabled,
-    // The previous result stays on screen while a new search or purpose loads.
+    // The previous result stays on screen while a new search, purpose or agent loads.
     meta: { filesScope },
     placeholderData: (previous, previousQuery) =>
       previousQuery?.meta?.filesScope === filesScope ? previous : undefined,

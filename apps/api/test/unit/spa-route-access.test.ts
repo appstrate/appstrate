@@ -23,6 +23,12 @@ const HANDLER_GUARDED: Record<string, string> = {
   getWebhook: "the row's level picks webhooks vs org-webhooks (`loadWebhookForAction`)",
 };
 
+/**
+ * Content doors (`requirePackageContentRead`): no guard asks the request's space; the gate asks
+ * the ceiling's read in a space where the package is placed, so the ceiling requirement is the guard.
+ */
+const CONTENT_DOORS: ReadonlySet<string> = new Set(["getAgentPackage", "getSkill"]);
+
 const operations = new Map(getPlatformOperations().operations.map((op) => [op.operationId, op]));
 
 const featuresOf = (mods: Iterable<AppstrateModule | undefined>) =>
@@ -66,9 +72,13 @@ describe("SPA route declarations ↔ API guards", () => {
       for (const operationId of route.operations) {
         const op = operations.get(operationId);
         expect({ operationId, served: op !== undefined }).toEqual({ operationId, served: true });
-        const { requirements, targetSpaceRequirements } = op!.requirement;
+        const { requirements, targetSpaceRequirements, ceilingRequirements } = op!.requirement;
         // The SPA's current space is the one a re-scoped path names.
-        const guards = [...requirements, ...targetSpaceRequirements];
+        const spaceGuards = [...requirements, ...targetSpaceRequirements];
+        if (CONTENT_DOORS.has(operationId)) {
+          expect({ operationId, spaceGuards }).toEqual({ operationId, spaceGuards: [] });
+        }
+        const guards = CONTENT_DOORS.has(operationId) ? [...ceilingRequirements] : spaceGuards;
         if (operationId in HANDLER_GUARDED) {
           expect({ operationId, guards }).toEqual({ operationId, guards: [] });
           continue;

@@ -55,12 +55,34 @@ export async function placedSpaceIds(
   packageId: string,
   executor: DbOrTx = db,
 ): Promise<string[]> {
+  return (
+    (await placedSpaceIdsByPackage(orgId, [packageId], undefined, executor)).get(packageId) ?? []
+  );
+}
+
+/** {@link placedSpaceIds} of several packages in one query, among `within` when given. */
+export async function placedSpaceIdsByPackage(
+  orgId: string,
+  packageIds: readonly string[],
+  within?: readonly string[],
+  executor: DbOrTx = db,
+): Promise<Map<string, string[]>> {
+  const placed = new Map<string, string[]>();
+  if (!packageIds.length || within?.length === 0) return placed;
   const rows = await executor
-    .select({ id: spaces.id })
+    .select({ packageId: packages.id, spaceId: spaces.id })
     .from(spaces)
-    .innerJoin(packages, eq(packages.id, packageId))
-    .where(and(eq(spaces.orgId, orgId), placedSql(spaces.id)));
-  return rows.map((row) => row.id);
+    .innerJoin(packages, inArray(packages.id, [...packageIds]))
+    .where(
+      and(
+        eq(spaces.orgId, orgId),
+        within ? inArray(spaces.id, [...within]) : undefined,
+        placedSql(spaces.id),
+      ),
+    );
+  for (const row of rows)
+    placed.set(row.packageId, [...(placed.get(row.packageId) ?? []), row.spaceId]);
+  return placed;
 }
 
 /** Placed (a row that is not a decision) in a space other than `exceptSpaceId`, or offered? Then the sweeper re-homes it. */

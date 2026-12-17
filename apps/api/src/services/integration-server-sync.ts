@@ -75,6 +75,7 @@ export async function syncIntegrationFromServer(input: {
   // Read only for an authenticated integration, which has a reach.
   const reach = unauthenticated ? "own" : input.proxyReach();
   // The URL is the chosen connection's rendering (AFPS §7.12); the draft's manifest decides it.
+  // A server read: with no connection in reach, read without a credential.
   const { connectionId, url, access } = await resolveRemoteConnection(
     {
       scope,
@@ -83,6 +84,7 @@ export async function syncIntegrationFromServer(input: {
       reach,
       connectOffers: null,
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
+      serverRead: true,
     },
     loaded.manifest,
   ).catch((err: unknown) => {

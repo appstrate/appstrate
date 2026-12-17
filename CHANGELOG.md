@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Upgrade and client changes
+
+- A package's content (the detail `GET /api/packages/{agents|skills|integrations}/{scope}/{name}`, its versions, `…/files`, `…/files/content`, `…/{version}/download`, a fork's source, the organization-level settings) is read wherever the caller holds the type's `read` in a space where the package is placed, whatever `X-Space-Id` names: a `viewer` of a team reads its agents from any space they reach. A caller with no such read gets `404`, as for an unknown id, so a `runner` without `agents:read` now gets `404` instead of `403` on the version and file routes, while the agent detail answers them its summary from any space when they hold `agents:run` where the agent is placed. `403` remains for a credential whose scopes lack the type's read (on the file, download and fork routes, any package read). A credential pinned to one space, or the chat's bearer, reads from the space it entered. The file routes answer `Vary: X-Org-Id` without `X-Space-Id` (#2689).
+- **BREAKING**: `availability` on `AgentDetail` and `OrgPackageItemDetail` is nullable: `null` when the package is not placed in the space the detail was read from, where `AgentDetail.active` is `false`, and absent where it is placed but the caller lacks the type's `read` there; where it is not placed, `AgentDetail.input` carries no value (`values`, `organization.values`, `in_force`) and no `locked_fields` (#2689).
+
 ## [1.0.0-beta.76] - 2026-12-15
 
 ### Operators
@@ -120,6 +125,7 @@ Upgrading applies drizzle `0126` to `0131`. `0128` is one-way: once it has appli
 - **BREAKING**: deleting a scope set a connection request still waits on answers `409 scope_set_in_use`, listing the requests. The audit actions of connection requests are named `integration.connection_request.created`, `.cancelled` and `.declined`.
 - **BREAKING**: a connection request recipient's answer is stored: `fulfilled_at` is set when one of their connections covers the request and stays set if that connection later dies. `GET /api/connection-requests/received` filters in SQL and takes `limit` / `offset`.
 - `DELETE /api/integrations/{packageId}/tool-policy/approvals/{toolName}/{fingerprint}` (and its organization twin) withdraws one approved definition of a tool.
+- `GET /api/org-integrations/{scope}/{name}/tool-policy/space-blocks` lists each tool the team spaces the caller sees (with `integrations:read`) block on their own, with those spaces (who blocked it, when, and `can_reset`); `POST …/tool-policy/space-blocks/{toolName}/reset` (`space_ids`) lifts the named spaces' own block, refused whole as the other resets of the organization level (#2695).
 - **BREAKING**: `POST /api/model-configs` takes `providerId` (it took `provider_id`); `ModelConfig.provider_id` is `providerId` and `accepts[]` is `{ providerId, displayName, authMode }`; the provider registry's `config_provider_id` is `configProviderId`, `fields` filter included (`docs/CASING_CONVENTIONS.md` 4e).
 - A model connection gains `suspended_at`, `suspended_by` and `serving_rank` (its place among the connections of its side that serve now). Connections created at the same instant are tried in id order. A run keeps the label of the model connection it launched with (`model_connection_label`), whatever happens to the connection later.
 - The sidecar's POSTs to the platform's internal routes share one retry rule: a transport error or a `5xx` is retried after a jittered backoff, a `429` is final (its window outlasts every caller's budget). The tools-observed report no longer retries a `429` and caps each attempt at 3 s; the call journal now pauses before its one retry.

@@ -9,8 +9,8 @@ interface ReadSpaceState {
 }
 
 /**
- * The space a package's page of « Tous les espaces » reads in after its first one could not read
- * it (`UnreadableDetail`): not persisted, read on that page only.
+ * The space an integration's page of « Tous les espaces » reads in after its first one could not
+ * read it (`UnreadableDetail`): not persisted, read on that page only.
  */
 export const readSpaceStore = createStore<ReadSpaceState>()((set) => ({
   pathname: null,
