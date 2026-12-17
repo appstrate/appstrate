@@ -62,6 +62,20 @@ export const SANDBOX_DECLARATION = {
 };
 
 /**
+ * What `scripts/migration/0074-unified-transcript.ts` selects, which it imports: the `0074` entry
+ * counts exactly what the script converts and deletes. Deleted with that entry.
+ */
+export const UNIFIED_TRANSCRIPT = {
+  /**
+   * Over `chat_sessions s`: a conversation the chat stored as `chat_messages` that holds no
+   * transcript entry yet. One that cannot be converted keeps no entry, so it stays counted until
+   * fixed by hand.
+   */
+  unconverted: sql`(EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id)
+    AND NOT EXISTS (SELECT 1 FROM transcript_entries t WHERE t.chat_session_id = s.id))`,
+};
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. Deleting an entry and its test case is the whole removal
  * (`docs/NO_TRANSITIONAL_CODE.md` §4).
@@ -121,6 +135,24 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
     removeWhen:
       "the release after the one that ships `0071`: delete this entry, `SANDBOX_DECLARATION`, " +
       "their test case and the script.",
+  },
+  {
+    script: "scripts/migration/0074-unified-transcript.ts",
+    opens: { migration: "0138" },
+    // The conversations `0074` converts and the run log rows it deletes (`UNIFIED_TRANSCRIPT`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT ((SELECT count(*) FROM chat_sessions s WHERE ${UNIFIED_TRANSCRIPT.unconverted})
+          + (SELECT count(*) FROM run_logs))::int AS pending`,
+      ),
+    consequence:
+      "Conversations not converted to the transcript, or run logs not deleted (migrations 0137 " +
+      "and 0138 applied, `0074` not). Until it runs, a conversation stored before this release " +
+      "opens empty, its next turn starts with no memory of it, and its read state points nowhere.",
+    removeWhen:
+      "the release after the one that ships `0074`: delete this entry, `UNIFIED_TRANSCRIPT`, " +
+      "their test case and the script, and drop `chat_messages` and `run_logs`.",
   },
 ];
 
