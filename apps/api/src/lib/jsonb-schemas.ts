@@ -16,7 +16,7 @@
 
 import { z } from "zod";
 import { withByteCap } from "@appstrate/core/safe-json";
-import { truncateToolResult } from "@appstrate/afps-runtime/runner";
+import { boundContent } from "@appstrate/core/bounded-content";
 
 const KB = 1024;
 
@@ -91,7 +91,7 @@ function jsonBytes(value: unknown): number {
 /**
  * Fit a `run_logs.data` payload under {@link runLogDataSchema}'s cap instead of
  * losing it. A row over the cap keeps every key; its largest values are cut, in
- * turn, by the runner's own tool-result rule (`truncateToolResult`: a string
+ * turn, by the transcript's bounding rule (`boundContent`: a string
  * keeps its head and a `…(truncated, N bytes)` suffix, anything else becomes the
  * `{ __truncated, reason, bytes, limit, preview }` marker) until the row fits.
  * Keeping the keys keeps what a reader pairs and labels rows by (`tool`,
@@ -115,12 +115,12 @@ export function boundRunLogData(data: Record<string, unknown>): Record<string, u
     .sort((a, b) => b.bytes - a.bytes);
   for (const entry of bySize) {
     if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
-    const cut = truncateToolResult(bounded[entry.key]);
+    const cut = boundContent(bounded[entry.key]);
     total -= entry.bytes - jsonBytes(cut);
     bounded[entry.key] = cut;
   }
   if (total <= RUN_LOG_DATA_MAX_BYTES) return bounded;
-  return truncateToolResult(data, RUN_LOG_DATA_MAX_BYTES) as Record<string, unknown>;
+  return boundContent(data, RUN_LOG_DATA_MAX_BYTES) as Record<string, unknown>;
 }
 
 /**

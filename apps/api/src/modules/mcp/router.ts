@@ -78,6 +78,7 @@ import { registerProtectedResourceFamily } from "../../lib/protected-resources.t
 import { recordAuditFromContext, trackAudit } from "../../services/audit.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { dispatchInProcess } from "../../lib/platform-app.ts";
+import { dispatchOrigin, type DispatchPin } from "../../lib/internal-dispatch.ts";
 import { ceilingAllows } from "../../lib/permissions.ts";
 import { followRunLogs } from "../../services/realtime-access.ts";
 import type { RunLogEvent } from "@appstrate/shared-types";
@@ -708,10 +709,14 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
     // space per request, `callerReachableSpaces`), the org-path routes included.
     authHeaders.set("x-space-id", scope.spaceId);
     const spansSpaces = orgSpaces !== undefined && c.get("credentialSpaceIds") === undefined;
+    // An in-process caller's launch origin (a chat tool call) reaches every route a tool re-enters.
+    const launchOrigin = dispatchOrigin(c);
+    const send = (request: Request, pin?: DispatchPin) =>
+      dispatchInProcess(request, { pin, origin: launchOrigin });
     const dispatch: Dispatch = spansSpaces
-      ? dispatchInProcess
+      ? (request) => send(request)
       : (request) =>
-          dispatchInProcess(request, {
+          send(request, {
             spaceId: scope.spaceId,
             ...(orgSpaces === undefined ? { endpoint: { orgId: org } } : {}),
           });
@@ -819,7 +824,7 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       fileAccess: () => requestFileAccess(c),
       orgSpaces: orgSpaces && {
         ...orgSpaces,
-        dispatchIn: spaceDispatcher(orgSpaces, dispatchInProcess, !spansSpaces),
+        dispatchIn: spaceDispatcher(orgSpaces, send, !spansSpaces),
       },
       // `search`, `describe` and `read` reach skills through the Skills extension's own reader.
       skills,

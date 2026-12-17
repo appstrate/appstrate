@@ -67,7 +67,7 @@ async function launchedRun(ctx: TestContext, chatSessionId: string): Promise<str
     spaceId: ctx.defaultSpaceId,
     userId: ctx.user.id,
     status: "success",
-    chatSessionId,
+    originChatSessionId: chatSessionId,
   });
   return run.id;
 }

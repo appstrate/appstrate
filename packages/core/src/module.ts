@@ -1451,6 +1451,21 @@ export interface ReachedSpaces {
   orgPermissions: string[];
 }
 
+/**
+ * What launched a run through an in-process dispatch: a chat conversation's tool call, or a run's.
+ * Stored on the runs it creates (`runs.origin_*`). It travels beside the request, never in it, so
+ * no HTTP caller can claim one.
+ */
+export type LaunchOrigin =
+  | { chatSessionId: string; toolCallId: string | null }
+  | { runId: string; toolCallId: string | null };
+
+/** Server-side context of one {@link PlatformServices.inProcess} dispatch. */
+export interface InProcessDispatchOptions {
+  /** Recorded on every run the dispatched request, or a request it dispatches in turn, creates. */
+  origin?: LaunchOrigin;
+}
+
 export interface PlatformServices {
   /**
    * Structured JSON logger — the platform's OWN pino instance, so module output
@@ -1554,7 +1569,7 @@ export interface PlatformServices {
    * headers on the `Request` exactly as they would for the loopback fetch.
    */
   inProcess: {
-    dispatch(request: Request): Promise<Response>;
+    dispatch(request: Request, options?: InProcessDispatchOptions): Promise<Response>;
   };
   /**
    * Resolve the chosen chat model row to its real upstream binding for one chat

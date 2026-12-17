@@ -5,9 +5,11 @@
  * open for the whole run, every exchange through the credential proxy's core on the run's bound
  * connection (or the egress guard when the integration authenticates nothing), the same path a
  * call outside a run takes (`credential-proxy/remote-tools.ts`). Each operation exchange is
- * journaled as a connection call of the run.
+ * journaled as a connection call of the run. This instance's own MCP endpoint is served
+ * in-process, a run it launches recording this run and the model's tool call (`own-mcp-endpoint.ts`).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -37,6 +39,9 @@ import {
 } from "../../run-integration-access.ts";
 import { connectionOf, RUN_LOOP_AUTH_METHOD, type ApiCallRun } from "./api-source.ts";
 import { exposeSpecTools, upstreamTool, type SpecExposure, type UpstreamTool } from "./exposure.ts";
+
+/** The model's tool call an exchange belongs to: what a run it launches records as its origin. */
+const toolCallOfExchange = new AsyncLocalStorage<string | null>();
 
 interface RemoteMcpRun extends ApiCallRun {
   runOrigin: string;
@@ -126,6 +131,10 @@ export function remoteMcpToolSource(input: {
           deadline,
           connectionId: spec.connection.id,
           run: platformRunSelection({ ...scope, runId: run.id, integrationId }),
+          launchOrigin: () => ({
+            runId: run.id,
+            toolCallId: toolCallOfExchange.getStore() ?? null,
+          }),
         })
       : directMcpOperation({
           ...base,
@@ -247,16 +256,18 @@ export function remoteMcpToolSource(input: {
     announced: announcedFromSnapshot ?? [],
     announcedFromSnapshot,
     ready,
-    call: async (name, args, signal) => {
+    call: async (name, args, signal, toolCallId) => {
       await ready;
       const upstream = listed?.upstreamNames.get(name);
       if (!session || !upstream) throw new Error(`Tool '${name}' is not served`);
       const { operation, client } = await current();
       try {
         return await operation.guard(
-          client!.callTool(
-            { name: upstream, arguments: args },
-            { signal: AbortSignal.any([operation.signal, ...(signal ? [signal] : [])]) },
+          toolCallOfExchange.run(toolCallId ?? null, () =>
+            client!.callTool(
+              { name: upstream, arguments: args },
+              { signal: AbortSignal.any([operation.signal, ...(signal ? [signal] : [])]) },
+            ),
           ),
         );
       } catch (err) {

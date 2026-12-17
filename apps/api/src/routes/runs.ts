@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { z } from "zod";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -489,6 +490,7 @@ export function createRunsRouter() {
           dependencyOverrides: dependencyOverrides ?? null,
           spaceId: c.get("spaceId"),
           apiKeyId: c.get("apiKeyId") ?? undefined,
+          launchOrigin: dispatchOrigin(c),
           launchOverrides,
           traceparent: runTraceparent(c),
           runnerName: runner.name,
@@ -801,6 +803,7 @@ export function createRunsRouter() {
           preflight: effectivePreflight,
           parsed,
           apiKeyId: c.get("apiKeyId") ?? undefined,
+          launchOrigin: dispatchOrigin(c),
           traceparent: runTraceparent(c),
         });
         // Pipeline launched — the run now owns its workspace teardown.

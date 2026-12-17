@@ -47,7 +47,7 @@ export async function listSessionIntegrations(
           db
             .select({ id: runs.id })
             .from(runs)
-            .where(and(eq(runs.orgId, orgId), eq(runs.chatSessionId, sessionId))),
+            .where(and(eq(runs.orgId, orgId), eq(runs.originChatSessionId, sessionId))),
         ),
       ),
     )

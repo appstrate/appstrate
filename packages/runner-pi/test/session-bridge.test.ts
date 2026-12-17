@@ -15,7 +15,6 @@ import {
   derivePiCompactionSettings,
   installSessionBridge,
   MAX_OUTPUT_REJECTIONS,
-  truncateToolResult,
   type BridgeableSession,
   type InternalSink,
 } from "../src/pi-runner.ts";
@@ -27,6 +26,7 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { ModelCost } from "@appstrate/core/module";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import { ASSISTANT_MESSAGE_PROGRESS_EVENT } from "@appstrate/afps-runtime/runner";
+import { boundContent } from "@appstrate/core/bounded-content";
 
 const RUN_ID = "run_bridge_test";
 
@@ -411,7 +411,7 @@ describe("installSessionBridge — tool_execution_start", () => {
     session.emit({ type: "tool_execution_start", toolName: "write", toolCallId: "c1", args });
 
     const ev = sink.events[0] as unknown as { data: { args: unknown; toolCallId?: string } };
-    expect(ev.data.args).toEqual(truncateToolResult(args, 4096));
+    expect(ev.data.args).toEqual(boundContent(args, 4096));
     expect(ev.data.args).toMatchObject({ __truncated: true, reason: "size", limit: 4096 });
     expect(ev.data.toolCallId).toBe("c1");
   });
@@ -677,88 +677,7 @@ describe("installSessionBridge — tool_execution_end", () => {
   });
 });
 
-describe("truncateToolResult", () => {
-  it("returns null/undefined verbatim", () => {
-    expect(truncateToolResult(null)).toBe(null);
-    expect(truncateToolResult(undefined)).toBe(undefined);
-  });
-
-  it("returns primitives verbatim regardless of size", () => {
-    expect(truncateToolResult(42)).toBe(42);
-    expect(truncateToolResult(true)).toBe(true);
-    expect(truncateToolResult(false)).toBe(false);
-  });
-
-  it("returns short strings unchanged", () => {
-    expect(truncateToolResult("hello")).toBe("hello");
-  });
-
-  it("truncates strings exceeding the byte limit with a marker", () => {
-    const out = truncateToolResult("a".repeat(3000)) as string;
-    expect(out.length).toBeLessThan(3000);
-    expect(out).toContain("(truncated, 3000 bytes)");
-  });
-
-  it("respects a custom byte limit", () => {
-    const out = truncateToolResult("hello world", 5) as string;
-    expect(out).toContain("(truncated, ");
-    // Boundary safety: content before the marker must be ≤ limit bytes.
-    const head = out.split("…")[0];
-    expect(Buffer.byteLength(head!, "utf8")).toBeLessThanOrEqual(5);
-  });
-
-  it("never produces invalid UTF-8 when truncating multibyte strings", () => {
-    // 3-byte UTF-8 chars repeated past the limit — the truncator must
-    // step back to a code-point boundary.
-    const s = "日".repeat(2000);
-    const out = truncateToolResult(s, 100) as string;
-    expect(() => new TextEncoder().encode(out)).not.toThrow();
-    // Round-trip via Buffer to check no replacement chars.
-    const head = out.split("…")[0]!;
-    expect(head.length).toBeGreaterThan(0);
-    // Each character must be the original 3-byte ideograph.
-    for (const ch of head) expect(ch).toBe("日");
-  });
-
-  it("returns small objects unchanged", () => {
-    const obj = { a: 1, b: "two" };
-    expect(truncateToolResult(obj)).toBe(obj);
-  });
-
-  it("returns a structured marker for oversized objects", () => {
-    const big = { data: "x".repeat(3000) };
-    const out = truncateToolResult(big) as Record<string, unknown>;
-    expect(out.__truncated).toBe(true);
-    expect(out.reason).toBe("size");
-    expect(typeof out.bytes).toBe("number");
-    expect((out.bytes as number) > 2048).toBe(true);
-    expect(out.limit).toBe(2048);
-    expect(typeof out.preview).toBe("string");
-  });
-
-  it("returns a structured marker for non-serialisable inputs", () => {
-    const circ: Record<string, unknown> = {};
-    circ.self = circ;
-    expect(truncateToolResult(circ)).toEqual({
-      __truncated: true,
-      reason: "non_serialisable",
-    });
-  });
-
-  it("reads no process env: the cap is the caller's argument", () => {
-    const original = process.env.TOOL_RESULT_BYTE_LIMIT;
-    process.env.TOOL_RESULT_BYTE_LIMIT = "8192";
-    try {
-      const out = truncateToolResult({ data: "x".repeat(3000) }) as Record<string, unknown>;
-      expect(out.limit).toBe(2048);
-      const s = "a".repeat(3000);
-      expect(truncateToolResult(s, 8192)).toBe(s);
-    } finally {
-      if (original === undefined) delete process.env.TOOL_RESULT_BYTE_LIMIT;
-      else process.env.TOOL_RESULT_BYTE_LIMIT = original;
-    }
-  });
-
+describe("installSessionBridge — tool result budget", () => {
   it("the bridge truncates against its toolResultByteLimit option", () => {
     const sink = createInternalCapture();
     const session = createFakeSession();

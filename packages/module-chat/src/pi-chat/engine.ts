@@ -427,7 +427,6 @@ function streamPiChat(
                 deadlineAt: turnDeadlineAt,
                 stepCount: () => mapper.stepCount(),
                 chatSessionId: input.chatSessionId,
-                orgId: input.orgId,
               },
             }),
             (ms) => (timings.mcpHandshakeMs = ms),

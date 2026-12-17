@@ -65,8 +65,9 @@ function buildPlatformServices(): PlatformServices {
       settledFrontier: getSettledFrontierId,
     },
     inProcess: {
-      // In-process self-dispatch through the full platform middleware chain.
-      dispatch: dispatchInProcess,
+      // In-process self-dispatch through the full platform middleware chain. A module states an
+      // origin, never a space pin.
+      dispatch: (request, options) => dispatchInProcess(request, { origin: options?.origin }),
     },
     // Chat seam — the chat module resolves a subscription model's real binding +
     // fresh token (credential resolution stays server-side), meters each turn,

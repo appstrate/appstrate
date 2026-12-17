@@ -36,18 +36,20 @@ function fakeSource(
 ) {
   const ready = deferred<readonly ToolSourceDefinition[]>();
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const callIds: Array<string | undefined> = [];
   const source: ToolSource = {
     integrationId: overrides.integrationId ?? "@acme/docs",
     required: overrides.required ?? false,
     ...(overrides.connection ? { connection: overrides.connection } : {}),
     announced,
     ready: ready.promise,
-    call: async (name, args): Promise<CallToolResult> => {
+    call: async (name, args, _signal, toolCallId): Promise<CallToolResult> => {
       calls.push({ name, args });
+      callIds.push(toolCallId);
       return { content: [{ type: "text", text: `ran ${name}` }] };
     },
   };
-  return { source, ready, calls };
+  return { source, ready, calls, callIds };
 }
 
 /** Registers the factories of `sources`; returns the tools and what the host observed. */
@@ -92,6 +94,21 @@ describe("toolSourceFactories", () => {
     ready.resolve([def("docs__search"), def("docs__extra")]);
     await source.ready;
     expect([...tools.keys()]).toEqual(["docs__search"]);
+  });
+
+  it("hands the source the model's call id, through a connection selector too", async () => {
+    const single = fakeSource([def("docs__search")]);
+    single.ready.resolve([def("docs__search")]);
+    await host([single.source]).tools.get("docs__search")!.execute("call_single", {});
+    expect(single.callIds).toEqual(["call_single"]);
+
+    const a = fakeSource([def("docs__read")], { connection: { label: "work", accountId: null } });
+    const b = fakeSource([def("docs__read")], { connection: { label: "home", accountId: null } });
+    a.ready.resolve([def("docs__read")]);
+    b.ready.resolve([def("docs__read")]);
+    const { tools } = host([a.source, b.source]);
+    await tools.get("docs__read")!.execute("call_selected", { connection: "home" });
+    expect(b.callIds).toEqual(["call_selected"]);
   });
 
   it("waits for readiness before calling, then calls the source", async () => {

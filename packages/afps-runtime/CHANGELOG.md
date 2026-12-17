@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `buildCloudEventEnvelope` keeps a run event's top-level `toolCallId` in `data`: only `type`, `runId` and `timestamp`, which the envelope carries as attributes, are taken out. Its inverse, `runEventFromEnvelope`, is exported from the events subpath, and the platform ingestion uses it (#2713).
 - The sinks subpath exports `sameOriginRunUrl`, `appendUrlPath` and `runServiceUrl` for resolving delegated run endpoints and their file paths.
 - Removed the private workspace reducer-sink wrapper. `foldEvent` and `reduceEvents` retain the incremental and replay contracts.
+- **BREAKING** — `truncateToolResult` and `DEFAULT_TOOL_RESULT_BYTE_LIMIT` are removed from the runner subpath. The rule moved to `@appstrate/core/bounded-content` (`boundContent`, `DEFAULT_TOOL_RESULT_BYTE_LIMIT`), unchanged, so a run's tool events and a chat or run transcript are bounded by one implementation.
 
 ### Added — the integration tool on tool events (#2233)
 

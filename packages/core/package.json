@@ -115,7 +115,9 @@
     "./mcp-spaces": "./src/mcp-spaces.ts",
     "./me-context": "./src/me-context.ts",
     "./realtime-url": "./src/realtime-url.ts",
-    "./model-selectable": "./src/model-selectable.ts"
+    "./model-selectable": "./src/model-selectable.ts",
+    "./bounded-content": "./src/bounded-content.ts",
+    "./transcript": "./src/transcript.ts"
   },
   "dependencies": {
     "@afps-spec/schema": "^0.14.0",

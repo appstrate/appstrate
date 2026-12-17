@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, it, expect } from "bun:test";
+import {
+  boundTranscriptEntry,
+  publicTranscriptEntrySchema,
+  toPublicTranscriptEntry,
+  transcriptEntryBody,
+  transcriptEntryBodySchema,
+  TRANSCRIPT_VERSION,
+  type TranscriptEntry,
+  type TranscriptEntryBody,
+} from "../src/transcript.ts";
+
+const assistant: TranscriptEntryBody = {
+  kind: "message",
+  role: "assistant",
+  parts: [
+    { type: "reasoning", content: "Let me look.", signature: "sig_opaque" },
+    { type: "text", content: "Looking it up." },
+    {
+      type: "tool_call",
+      id: "call_1",
+      name: "invoke_operation",
+      arguments: { agent: "@acme/report" },
+      presentation: {
+        call: "operation",
+        method: "POST",
+        subject: { kind: "agent", id: "@acme/report" },
+      },
+    },
+  ],
+  finish_reason: "tool_call",
+  model: "claude-sonnet",
+  usage: { input_tokens: 10, output_tokens: 5 },
+};
+
+const toolResponse: TranscriptEntryBody = {
+  kind: "message",
+  role: "tool",
+  parts: [
+    {
+      type: "tool_call_response",
+      id: "call_1",
+      response: { status: "success" },
+      is_error: false,
+      duration_ms: 1200,
+      acted_space_ids: ["spc_1"],
+      run_id: "run_1",
+    },
+  ],
+};
+
+const parse = (value: unknown) => transcriptEntryBodySchema.safeParse(value);
+
+describe("transcriptEntryBodySchema", () => {
+  it("is version 1", () => {
+    expect(TRANSCRIPT_VERSION).toBe(1);
+  });
+
+  it("accepts each kind of entry", () => {
+    expect(parse(assistant).success).toBe(true);
+    expect(parse(toolResponse).success).toBe(true);
+    expect(
+      parse({
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "text", content: "Fais le rapport" },
+          { type: "file", uri: "appfile://file_abc", mime_type: "application/pdf", name: "a.pdf" },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      parse({ kind: "step", type: "reprompt", level: "info", data: { reason: "output" } }).success,
+    ).toBe(true);
+    expect(
+      parse({
+        kind: "message",
+        role: "assistant",
+        parts: [{ type: "reasoning", content: "", redacted: true, signature: "enc" }],
+        finish_reason: "cancelled",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses a part its role cannot carry", () => {
+    expect(
+      parse({ kind: "message", role: "user", parts: [{ type: "reasoning", content: "x" }] })
+        .success,
+    ).toBe(false);
+    expect(
+      parse({ kind: "message", role: "tool", parts: [{ type: "text", content: "x" }] }).success,
+    ).toBe(false);
+    expect(parse({ ...assistant, parts: [toolResponse.parts[0]] }).success).toBe(false);
+  });
+
+  it("refuses unknown fields, step types, levels and finish reasons", () => {
+    expect(parse({ ...assistant, extra: 1 }).success).toBe(false);
+    expect(parse({ ...assistant, finish_reason: "tool_calls" }).success).toBe(false);
+    expect(parse({ kind: "step", type: "turn", level: "info", data: {} }).success).toBe(false);
+    expect(parse({ kind: "step", type: "log", level: "notice", data: {} }).success).toBe(false);
+  });
+
+  it("refuses a file that is not a platform reference", () => {
+    expect(
+      parse({
+        kind: "message",
+        role: "user",
+        parts: [{ type: "file", uri: "https://example.com/a.pdf", mime_type: "application/pdf" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("refuses empty user and tool messages, and an entry with a position", () => {
+    expect(parse({ kind: "message", role: "user", parts: [] }).success).toBe(false);
+    expect(parse({ kind: "message", role: "tool", parts: [] }).success).toBe(false);
+    expect(parse({ ...toolResponse, id: "42" }).success).toBe(false);
+  });
+
+  it("refuses malformed usage", () => {
+    expect(parse({ ...assistant, usage: { input_tokens: -1 } }).success).toBe(false);
+  });
+});
+
+describe("toPublicTranscriptEntry", () => {
+  it("strips every reasoning signature and keeps the rest", () => {
+    const entry: TranscriptEntry = {
+      ...assistant,
+      id: "7",
+      parts: [
+        ...(assistant.kind === "message" ? assistant.parts : []),
+        { type: "reasoning", content: "", redacted: true, signature: "enc" },
+      ],
+    } as TranscriptEntry;
+    const served = toPublicTranscriptEntry(entry);
+    expect(JSON.stringify(served)).not.toContain("sig_opaque");
+    expect(JSON.stringify(served)).not.toContain('"signature"');
+    expect(publicTranscriptEntrySchema.safeParse(served).success).toBe(true);
+    expect(served).toMatchObject({ id: "7", finish_reason: "tool_call" });
+  });
+
+  it("refuses a signature in the public schema", () => {
+    expect(publicTranscriptEntrySchema.safeParse({ ...assistant, id: "7" }).success).toBe(false);
+  });
+
+  it("serves other entries as they are", () => {
+    const entry = { ...toolResponse, id: "8" } as TranscriptEntry;
+    expect(toPublicTranscriptEntry(entry)).toBe(entry);
+  });
+});
+
+describe("transcriptEntryBody", () => {
+  it("drops the position only", () => {
+    const body = transcriptEntryBody({ ...toolResponse, id: "9" } as TranscriptEntry);
+    expect(body).toEqual(toolResponse);
+    expect(parse(body).success).toBe(true);
+  });
+});
+
+describe("boundTranscriptEntry", () => {
+  const long = "é".repeat(100); // 200 bytes
+
+  it("bounds every part and keeps the structure", () => {
+    const bounded = boundTranscriptEntry(
+      {
+        kind: "message",
+        role: "assistant",
+        parts: [
+          { type: "reasoning", content: long, signature: "sig" },
+          { type: "text", content: long },
+          { type: "tool_call", id: "c", name: "t", arguments: { q: "x".repeat(500) } },
+        ],
+      },
+      64,
+    );
+    expect(parse(bounded).success).toBe(true);
+    if (bounded.kind !== "message" || bounded.role !== "assistant") throw new Error("shape");
+    const [reasoning, text, call] = bounded.parts;
+    const textHead = (text as { content: string }).content.split("…")[0]!;
+    expect(Buffer.byteLength(textHead)).toBeLessThanOrEqual(64);
+    expect(reasoning).toEqual({
+      type: "reasoning",
+      content: expect.stringContaining("…(truncated, 200 bytes)"),
+    });
+    expect(text).toMatchObject({
+      type: "text",
+      content: expect.stringContaining("…(truncated, 200 bytes)"),
+    });
+    expect(call).toMatchObject({
+      type: "tool_call",
+      id: "c",
+      arguments: { __truncated: true, limit: 64 },
+    });
+  });
+
+  it("keeps a reasoning signature when the content fits", () => {
+    const entry = assistant;
+    expect(boundTranscriptEntry(entry, 10_000)).toEqual(entry);
+  });
+
+  it("bounds tool responses, user text and step data values, key by key", () => {
+    const tool = boundTranscriptEntry(
+      {
+        ...toolResponse,
+        parts: [{ type: "tool_call_response", id: "c", response: "y".repeat(300), is_error: true }],
+      },
+      32,
+    );
+    expect(tool).toMatchObject({
+      parts: [
+        { id: "c", is_error: true, response: expect.stringContaining("truncated, 300 bytes") },
+      ],
+    });
+
+    const user = boundTranscriptEntry(
+      { kind: "message", role: "user", parts: [{ type: "text", content: long }] },
+      16,
+    );
+    expect(user).toMatchObject({
+      parts: [{ type: "text", content: expect.stringContaining("truncated") }],
+    });
+
+    const step = boundTranscriptEntry(
+      { kind: "step", type: "log", level: "info", data: { message: "z".repeat(300), short: 1 } },
+      32,
+    );
+    expect(step).toMatchObject({
+      kind: "step",
+      data: { short: 1, message: expect.stringContaining("truncated") },
+    });
+    expect(parse(step).success).toBe(true);
+  });
+});

@@ -11,17 +11,13 @@
  * The fix is a MESSAGE, not a change of ownership: `files.run_id` and
  * `files.chat_session_id` are an exclusive container pair
  * (`chk_files_single_container`), so there is no re-parenting a run's
- * deliverable into the conversation. This module therefore does two things:
- *
- *  1. {@link stampChatSessionOnRun} — at launch, record WHICH chat session
- *     started the run, on the first-class `runs.chat_session_id` relationship.
- *     Written by the chat itself rather than accepted
- *     from a request header, so the link can only ever exist for a run the chat
- *     genuinely launched — a header would have made "write a message into a chat
- *     session" reachable from the public run routes.
- *  2. {@link reconcileChatRun} — on the terminal `onRunStatusChange` event, if
- *     that session has no live turn, post a notice naming the run and its
- *     published files.
+ * deliverable into the conversation. It reads which conversation launched the
+ * run from `runs.origin_chat_session_id`, which the platform writes at creation
+ * from the server-side origin of the chat's in-process dispatch (never from a
+ * request, so "write a message into a chat session" is not reachable from the
+ * public run routes), and {@link reconcileChatRun}, on the terminal
+ * `onRunStatusChange` event, posts a notice naming the run and its published
+ * files when that session has no live turn.
  *
  * Liveness is `chat_sessions.active_stream_id IS NULL`. That column is the
  * platform's existing single source of truth for "a turn is generating" (the
@@ -134,33 +130,6 @@ export function runNoticeText(input: {
 }
 
 /**
- * Record the launching chat session on a just-created run. The dedicated
- * relationship column keeps conversation context queryable and cannot clobber
- * unrelated run metadata. The write is scoped by `org_id` as well as `id`.
- *
- * Best-effort: a failure here costs the reconciliation notice for this one run,
- * and must never fail the `run_and_wait` tool call that just succeeded.
- */
-export async function stampChatSessionOnRun(
-  runId: string,
-  orgId: string,
-  chatSessionId: string,
-): Promise<void> {
-  try {
-    await db
-      .update(runs)
-      .set({ chatSessionId })
-      .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)));
-  } catch (err) {
-    logger.warn("chat: failed to link run to its chat session", {
-      runId,
-      chatSessionId,
-      err: String(err),
-    });
-  }
-}
-
-/**
  * Post the reconciliation notice for a terminal run, when it is owed. Returns
  * true only when a notice was actually written — every other outcome is a
  * deliberate skip:
@@ -174,7 +143,7 @@ export async function stampChatSessionOnRun(
 export async function reconcileChatRun(input: { runId: string; orgId: string }): Promise<boolean> {
   const [run] = await db
     .select({
-      chatSessionId: runs.chatSessionId,
+      chatSessionId: runs.originChatSessionId,
       packageId: runs.packageId,
       status: runs.status,
       spaceId: runs.spaceId,

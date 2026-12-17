@@ -126,8 +126,14 @@ export type McpToolCallPlan =
     }
   | { error: string };
 
+/** {@link AppstrateMcpClient.callTool}, told which of the model's calls it serves. */
+type ForwardedCallTool = (
+  args: Parameters<AppstrateMcpClient["callTool"]>[0],
+  options?: Parameters<AppstrateMcpClient["callTool"]>[1] & { toolCallId?: string },
+) => Promise<CallToolResult>;
+
 export interface McpToolForwardOptions {
-  mcp: Pick<AppstrateMcpClient, "callTool" | "readResource">;
+  mcp: { callTool: ForwardedCallTool } & Pick<AppstrateMcpClient, "readResource">;
   /** The descriptor the model sees; its host-stamped integration tool is recorded. */
   tool: Tool;
   /** The name called on the server. Default: `tool.name`. */
@@ -172,7 +178,7 @@ export function mcpToolForwardFactory(opts: McpToolForwardOptions): ExtensionFac
           // notification: a long call that reports progress is kept alive within Pi's `signal`.
           const result = await mcp.callTool(
             { name: opts.upstreamName ?? tool.name, arguments: call.args },
-            { ...(signal ? { signal } : {}), onProgress: () => {} },
+            { ...(signal ? { signal } : {}), onProgress: () => {}, toolCallId },
           );
           return { call, result: assistantVisibleMcpResult(result) };
         })().catch((err: unknown) => {

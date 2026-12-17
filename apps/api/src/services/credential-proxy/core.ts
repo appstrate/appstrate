@@ -167,7 +167,10 @@ type ProxyCallInput = {
   /** Cancels the upstream exchange (each hop, and the 401 replay). */
   signal?: AbortSignal;
 
-  /** Transport override (tests): keeps every per-hop guard, disables the address pin. */
+  /**
+   * Transport override (tests, and a run's exchange with this instance's own MCP endpoint, served
+   * in-process): keeps every per-hop guard, disables the address pin.
+   */
   fetch?: typeof fetch;
   resolveHost?: HostResolver;
 } & ProxyCallPath;

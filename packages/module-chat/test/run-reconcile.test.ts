@@ -10,8 +10,8 @@
  * single-writer persistence path as every other chat message.
  *
  * What is asserted here:
- *   - the launching session is recorded on `runs.chat_session_id` without
- *     clobbering unrelated run metadata;
+ *   - the launching session (`runs.origin_chat_session_id`) is detached when
+ *     its conversation is deleted;
  *   - the notice is posted exactly ONCE, even on a replayed terminal event;
  *   - nothing is posted while a turn is live on that session (that turn is the
  *     writer, and it is the one reporting the result);
@@ -26,15 +26,7 @@ import { chatMessages, chatSessions, files, runs } from "@appstrate/db/schema";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import { createTestContext, type TestContext } from "../../../apps/api/test/helpers/auth.ts";
 import { seedPackage, seedRun } from "../../../apps/api/test/helpers/seed.ts";
-import {
-  reconcileChatRun,
-  runNoticeMessageId,
-  runNoticeText,
-  stampChatSessionOnRun,
-} from "../src/run-reconcile.ts";
-import { runAndWaitStepsWithinTurnBudget } from "../src/run-budget.ts";
-import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
-import type { RunAndWaitStep } from "@appstrate/core/run-and-wait-client";
+import { reconcileChatRun, runNoticeMessageId, runNoticeText } from "../src/run-reconcile.ts";
 
 describe("orphaned chat run reconciliation", () => {
   let ctx: TestContext;
@@ -59,18 +51,14 @@ describe("orphaned chat run reconciliation", () => {
     return id;
   }
 
-  async function createRun(
-    chatSessionId: string | null,
-    metadata: Record<string, unknown> | null = null,
-  ) {
+  async function createRun(chatSessionId: string | null) {
     const run = await seedRun({
       packageId,
       orgId: ctx.orgId,
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       status: "success",
-      ...(chatSessionId ? { chatSessionId } : {}),
-      ...(metadata ? { metadata } : {}),
+      ...(chatSessionId ? { originChatSessionId: chatSessionId } : {}),
     });
     return run.id;
   }
@@ -116,21 +104,6 @@ describe("orphaned chat run reconciliation", () => {
     return row!;
   }
 
-  it("records the launching session without clobbering run metadata", async () => {
-    const sessionId = await createSession();
-    const runId = await createRun(null, { degraded_integrations: ["@acme/gmail"] });
-
-    await stampChatSessionOnRun(runId, ctx.orgId, sessionId);
-
-    const [row] = await db
-      .select({ chatSessionId: runs.chatSessionId, metadata: runs.metadata })
-      .from(runs)
-      .where(eq(runs.id, runId))
-      .limit(1);
-    expect(row?.chatSessionId).toBe(sessionId);
-    expect(row?.metadata).toEqual({ degraded_integrations: ["@acme/gmail"] });
-  });
-
   it("links the notice into the run's space", async () => {
     const session = await createSession();
     const run = await createRun(session);
@@ -150,7 +123,7 @@ describe("orphaned chat run reconciliation", () => {
     await db.delete(chatSessions).where(eq(chatSessions.id, sessionId));
 
     const [row] = await db
-      .select({ id: runs.id, chatSessionId: runs.chatSessionId })
+      .select({ id: runs.id, chatSessionId: runs.originChatSessionId })
       .from(runs)
       .where(eq(runs.id, runId))
       .limit(1);
@@ -273,94 +246,6 @@ describe("run notice text", () => {
     });
     expect(text).not.toContain("/agents/");
     expect(text).toContain("`run_abc`");
-  });
-});
-
-describe("run_and_wait links the launched run to its session", () => {
-  const NOW = 1_800_000_000_000;
-  const clientOpts = {
-    origin: "https://test.local",
-    headers: {},
-    fetch: (async () => {
-      throw new Error("must not reach the platform");
-    }) as unknown as typeof fetch,
-  };
-
-  async function* twoSteps(): AsyncGenerator<RunAndWaitStep> {
-    yield { payload: { id: "run_linked", status: "pending", done: false } };
-    yield { payload: { id: "run_linked", status: "success", done: true } };
-  }
-
-  it("stamps once, off the preliminary step (before the run can finish)", async () => {
-    const links: Array<[string, string, string]> = [];
-    const steps: RunAndWaitStep[] = [];
-    for await (const step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
-          chatSessionId: "chs_1",
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId, orgId, chatSessionId) => {
-        links.push([runId, orgId, chatSessionId]);
-      },
-    )) {
-      steps.push(step);
-      // Recorded on the FIRST step, not only at the end.
-      if (steps.length === 1) expect(links).toEqual([["run_linked", "org_1", "chs_1"]]);
-    }
-    expect(links).toEqual([["run_linked", "org_1", "chs_1"]]);
-  });
-
-  it("stamps nothing for an ephemeral turn (no session to report into)", async () => {
-    const links: string[] = [];
-    for await (const _step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + CHAT_TURN_DEADLINE_MS,
-          chatSessionId: null,
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId) => {
-        links.push(runId);
-      },
-    )) {
-      void _step;
-    }
-    expect(links).toEqual([]);
-  });
-
-  it("stamps nothing when the budget refused the launch (no run exists)", async () => {
-    const links: string[] = [];
-    for await (const _step of runAndWaitStepsWithinTurnBudget(
-      { kind: "inline", manifest: {}, prompt: "go" },
-      {
-        ...clientOpts,
-        budget: {
-          turnDeadlineAt: NOW + 1_000,
-          chatSessionId: "chs_1",
-          orgId: "org_1",
-          now: () => NOW,
-        },
-      },
-      twoSteps as never,
-      async (runId) => {
-        links.push(runId);
-      },
-    )) {
-      void _step;
-    }
-    expect(links).toEqual([]);
   });
 });
 

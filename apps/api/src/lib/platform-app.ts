@@ -14,7 +14,7 @@ import type { AppEnv } from "../types/index.ts";
 import { buildOpenApiSpec } from "../openapi/index.ts";
 import { deriveRouteRequirements, type RouteRequirement } from "./route-requirements.ts";
 import { operationSpaceScope, type OperationSpaceScope } from "./operation-space.ts";
-import { dispatchPinEnv, type DispatchPin } from "./internal-dispatch.ts";
+import { dispatchEnv, type DispatchContext } from "./internal-dispatch.ts";
 import {
   getModuleOpenApiPaths,
   getModuleOpenApiComponentSchemas,
@@ -111,10 +111,13 @@ function getRegistered(use: string): { app: Hono<AppEnv>; operations: PlatformOp
  * Re-enter the fully-wired platform app in-process (no socket hop). `app.fetch`
  * returns `Response | Promise<Response>`; the async wrapper normalizes it to the
  * `Promise<Response>` callers (the `inProcess` service, the MCP router) expect.
- * `pin` confines the call to one space (`dispatchPin`).
+ * `context` rides beside the request: a space pin (`dispatchPin`), a launch origin (`dispatchOrigin`).
  */
-export function dispatchInProcess(request: Request, pin?: DispatchPin): Promise<Response> {
-  const env = pin === undefined ? undefined : dispatchPinEnv(pin);
+export function dispatchInProcess(
+  request: Request,
+  context: DispatchContext = {},
+): Promise<Response> {
+  const env = dispatchEnv(context);
   return Promise.resolve(getRegistered("in-process dispatch").app.fetch(request, env));
 }
 

@@ -9,7 +9,6 @@ export {
   zeroTokenUsage,
   type ReduceOptions,
 } from "./reducer.ts";
-export { truncateToolResult, DEFAULT_TOOL_RESULT_BYTE_LIMIT } from "./tool-result.ts";
 export { classifyTokenPricing, type TokenCost, type TokenPricingStatus } from "./token-cost.ts";
 export {
   buildProgress,

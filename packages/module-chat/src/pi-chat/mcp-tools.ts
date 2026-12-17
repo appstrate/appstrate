@@ -20,6 +20,7 @@
  * `skill://` URI) through `resources/read`.
  */
 
+import { withChatToolCall } from "../launch-origin.ts";
 import type { InlineRunModel } from "@appstrate/core/run-and-wait-client";
 import {
   ACTIVE_SPACES_META_KEY,
@@ -320,12 +321,10 @@ export interface PiTurnBudget {
   /** Model calls completed so far in the turn (`PiChatUiStreamMapper.stepCount`). */
   stepCount: () => number;
   /**
-   * Trace attribution, and the link stamped on every run this turn launches so
-   * an orphaned run can still report back (C3). Null on an ephemeral turn.
+   * Trace attribution, and the origin of every run this turn launches, so an orphaned run can
+   * still report back (C3). Null on an ephemeral turn.
    */
   chatSessionId?: string | null;
-  /** Owning organization — scopes the orphan-run link write. */
-  orgId?: string;
   /** Clock seam (tests inject a fixed now). */
   now?: () => number;
 }
@@ -659,6 +658,7 @@ function platformToolSource(
   tools: readonly Tool[],
   getClient: () => Promise<AppstrateMcpClient>,
   turnSignal: AbortSignal,
+  chatSessionId: string | null | undefined,
 ): { source: ToolSource; received: (args: object) => CallToolResult | undefined } {
   const upstream = new Map(tools.map((tool) => [stripMcpToolPrefix(tool.name), tool]));
   const announced = [...upstream].map(([name, tool]) => ({
@@ -672,12 +672,15 @@ function platformToolSource(
       required: false,
       announced,
       ready: Promise.resolve(announced),
-      async call(name, args, signal) {
+      async call(name, args, signal, toolCallId) {
         const callSignal = signal ?? turnSignal;
         const client = await untilAborted(getClient(), callSignal);
-        const result = await client.callTool(
-          { name: upstream.get(name)!.name, arguments: args },
-          { signal: callSignal },
+        // A run the call launches records it as its origin.
+        const result = await withChatToolCall(chatSessionId, toolCallId, () =>
+          client.callTool(
+            { name: upstream.get(name)!.name, arguments: args },
+            { signal: callSignal },
+          ),
         );
         receivedByCall.set(args, result);
         return result;
@@ -700,7 +703,12 @@ function platformToolFactories(
   getClient: () => Promise<AppstrateMcpClient>,
   opts: BuildPlatformMcpToolsOptions,
 ): ExtensionFactory[] {
-  const { source, received } = platformToolSource(tools, getClient, opts.signal);
+  const { source, received } = platformToolSource(
+    tools,
+    getClient,
+    opts.signal,
+    opts.turnBudget.chatSessionId,
+  );
   const schemas = new Map(source.announced.map((d) => [d.descriptor.name, d.descriptor]));
   const factories = toolSourceFactories<PiToolResult>([source], {
     loopId: opts.largeResults.id,
@@ -1120,7 +1128,11 @@ function makeRunAndWaitExtension(
         for await (const step of runAndWaitStepsWithinTurnBudget(args, {
           origin: ctx.origin,
           headers: { ...ctx.headers, "x-space-id": target.id },
-          fetch: ctx.fetch,
+          // The launch records this call as the run's origin.
+          fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+            withChatToolCall(ctx.turnBudget.chatSessionId, toolCallId, () =>
+              ctx.fetch(input, init),
+            )) as typeof fetch,
           signal: execSignal ?? ctx.signal,
           // The chat holds the connect capability itself — the link goes to a
           // card, never to the model. See `RUN_CONNECT_OFFERS_HEADER` in
@@ -1130,7 +1142,6 @@ function makeRunAndWaitExtension(
           budget: {
             turnDeadlineAt: ctx.turnBudget.deadlineAt,
             chatSessionId: ctx.turnBudget.chatSessionId,
-            ...(ctx.turnBudget.orgId ? { orgId: ctx.turnBudget.orgId } : {}),
             ...(ctx.turnBudget.now ? { now: ctx.turnBudget.now } : {}),
           },
         })) {

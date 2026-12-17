@@ -156,7 +156,7 @@ export interface RawLog {
 
 /**
  * The runner cuts oversized tool arguments into `{ __truncated, reason, bytes, limit, preview }`
- * (`truncateToolResult`, `@appstrate/afps-runtime`): the summary reads the preview, which ends
+ * (`boundContent`, `@appstrate/core/bounded-content`): the summary reads the preview, which ends
  * with its own `…(truncated, N bytes)` marker once cut, instead of the marker's bookkeeping keys.
  */
 function truncatedPreview(args: unknown): string | undefined {

@@ -71,7 +71,6 @@ import {
   emptyRunResult,
   finalizeThrownFailure,
   foldEvent,
-  truncateToolResult,
   zeroTokenUsage,
   type RunError,
   type RunOptions,
@@ -80,6 +79,7 @@ import {
   type TokenUsage,
 } from "@appstrate/afps-runtime/runner";
 import { formatLogLine } from "@appstrate/core/log-line";
+import { boundContent } from "@appstrate/core/bounded-content";
 
 /**
  * Pi model configuration. Mirrors the Pi SDK's `Model<Api>` shape so
@@ -1467,11 +1467,6 @@ interface PiToolExecutionEndEvent {
 }
 type PiSubscribedEvent = { type: string } & Record<string, unknown>;
 
-// Tool-result truncation (byte-aware) lives in `@appstrate/afps-runtime/runner` (imported above for the bridge's
-// own use). Re-exported here for this package's existing test imports + public
-// surface.
-export { truncateToolResult };
-
 /**
  * True when a settled assistant turn's `stopReason` represents a terminal
  * failure — `"error"` (provider/stream failure, incl. overflow, which the
@@ -1873,7 +1868,7 @@ export function installSessionBridge(
               tool: e.toolName,
               // Same cap and marker as the result: an argument (a file to write)
               // is as unbounded as a result, and the platform stores one row each.
-              args: truncateToolResult(e.args, options.toolResultByteLimit),
+              args: boundContent(e.args, options.toolResultByteLimit),
               ...(e.toolCallId !== undefined ? { toolCallId: e.toolCallId } : {}),
               ...(integration !== undefined ? { integration } : {}),
             },
@@ -1904,7 +1899,7 @@ export function installSessionBridge(
             { runId, timestamp: Date.now() },
             {
               tool,
-              result: truncateToolResult(e.result, options.toolResultByteLimit),
+              result: boundContent(e.result, options.toolResultByteLimit),
               isError: e.isError === true,
               ...(e.toolCallId !== undefined ? { toolCallId: e.toolCallId } : {}),
               ...(startedAt !== undefined ? { durationMs: Date.now() - startedAt } : {}),

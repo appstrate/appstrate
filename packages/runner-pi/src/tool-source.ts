@@ -47,8 +47,16 @@ export interface ToolSource {
   readonly announced: readonly ToolSourceDefinition[];
   /** Started with the loop: the definitions the source really serves. */
   readonly ready: Promise<readonly ToolSourceDefinition[]>;
-  /** Calls the tool exposed as `name`. A failure throws a message safe to show the model. */
-  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult>;
+  /**
+   * Calls the tool exposed as `name`, for the model's call `toolCallId`. A failure throws a message
+   * safe to show the model.
+   */
+  call(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    toolCallId?: string,
+  ): Promise<CallToolResult>;
 }
 
 /** Whether a definition that differs from the announced one may be called. */
@@ -159,7 +167,7 @@ function routeTool<R extends PiToolResult>(
 ): ExtensionFactory {
   return forwardTool(route.definition.descriptor, opts, {
     selector: false,
-    call: (name, args, signal) => route.source.call(name, args, signal),
+    call: (name, args, signal, toolCallId) => route.source.call(name, args, signal, toolCallId),
     route: () => route,
   });
 }
@@ -180,9 +188,9 @@ function selectorTool<R extends PiToolResult>(
   };
   return forwardTool(descriptor, opts, {
     selector: true,
-    call: (name, args, signal) => {
+    call: (name, args, signal, toolCallId) => {
       const { [CONNECTION_PARAM]: _selected, ...rest } = args;
-      return select(args)!.source.call(name, rest, signal);
+      return select(args)!.source.call(name, rest, signal, toolCallId);
     },
     route: (args) => {
       const route = select(args);
@@ -209,7 +217,7 @@ function forwardTool<R extends PiToolResult>(
   return mcpToolForwardFactory({
     mcp: {
       callTool: (params, options) =>
-        dispatch.call(params.name, params.arguments ?? {}, options?.signal),
+        dispatch.call(params.name, params.arguments ?? {}, options?.signal, options?.toolCallId),
       readResource: () => Promise.reject(new Error("a tool source serves no resource")),
     } as McpToolForwardOptions["mcp"],
     tool: descriptor,

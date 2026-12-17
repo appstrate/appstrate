@@ -102,7 +102,7 @@ export function unwrapMcpContent(value: unknown): string | null {
 
 /**
  * Detect the bridge's truncation marker — emitted by
- * `truncateToolResult` in `@appstrate/runner-pi` when a tool result
+ * `boundContent` in `@appstrate/core/bounded-content` when a tool result
  * exceeds the wire-transport ceiling. The marker is a structured
  * payload (`{ __truncated: true, bytes, limit, preview, reason }`)
  * intentionally serialisable so platform/web consumers can render it

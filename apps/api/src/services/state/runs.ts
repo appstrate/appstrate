@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import {
   eq,
   and,
@@ -225,6 +226,9 @@ const enrichedRunColumns = {
   dependencyOverrides: runs.dependencyOverrides,
   resolvedConnections: runs.resolvedConnections,
   integrationsUnbound: runs.integrationsUnbound,
+  originRunId: runs.originRunId,
+  originChatSessionId: runs.originChatSessionId,
+  originToolCallId: runs.originToolCallId,
 } as const;
 
 /** Row shape produced by `enrichedRunColumns` — a strict subset of a `runs` row. */
@@ -362,6 +366,9 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     modelCredentialId: row.modelCredentialId,
     connection_overrides: row.connectionOverrides,
     dependency_overrides: row.dependencyOverrides,
+    origin_run_id: row.originRunId,
+    origin_chat_session_id: row.originChatSessionId,
+    origin_tool_call_id: row.originToolCallId,
   };
 }
 
@@ -729,6 +736,17 @@ interface CreateRunParams {
   runSize?: RunSize | null;
   /** The member whose own credential pays the run: see `runs.payer_user_id`. */
   payerUserId?: string | null;
+  /** What launched the run in-process: `runs.origin_*`. */
+  launchOrigin?: LaunchOrigin | undefined;
+}
+
+/** The `runs.origin_*` values of a launch; all NULL when nothing in-process launched it. */
+function launchOriginColumns(origin: LaunchOrigin | undefined) {
+  return {
+    originRunId: origin && "runId" in origin ? origin.runId : null,
+    originChatSessionId: origin && "chatSessionId" in origin ? origin.chatSessionId : null,
+    originToolCallId: origin?.toolCallId ?? null,
+  };
 }
 
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
@@ -857,6 +875,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       modelConnectionLabel: params.modelConnectionLabel ?? null,
       runSize: params.runSize ?? null,
       payerUserId: params.payerUserId ?? null,
+      ...launchOriginColumns(params.launchOrigin),
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
         : {}),
@@ -1917,7 +1936,7 @@ export async function listGlobalRuns(
   // Same: an id outside the reach matches nothing the reach allows.
   if (spaceIds) conditions.push(inArray(runs.spaceId, spaceIds));
   if (chatSessionId) {
-    conditions.push(eq(runs.chatSessionId, chatSessionId));
+    conditions.push(eq(runs.originChatSessionId, chatSessionId));
     conditions.push(
       actor?.type === "user"
         ? exists(

@@ -14,6 +14,7 @@
  * catalog queries. Collisions are prevented by the 128-bit UUID payload.
  */
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
@@ -377,13 +378,25 @@ export async function triggerInlineRun(params: {
   /** Parsed run input (file fields resolved) from `parseRequestInput`. */
   parsed: ParsedInput;
   apiKeyId?: string;
+  /** What launched the run in-process (`dispatchOrigin`). */
+  launchOrigin?: LaunchOrigin;
   /** W3C `traceparent` of the spawning request — the parent of the run's execution span. */
   traceparent?: string;
 }): Promise<{ runId: string; packageId: string }> {
   // Before the shadow package below: nothing may be written while run capacity is starting.
   assertRunCapacityReady();
-  const { orgId, spaceId, actor, payerUserId, runId, preflight, parsed, apiKeyId, traceparent } =
-    params;
+  const {
+    orgId,
+    spaceId,
+    actor,
+    payerUserId,
+    runId,
+    preflight,
+    parsed,
+    apiKeyId,
+    launchOrigin,
+    traceparent,
+  } = params;
   const { manifest, prompt, modelIdOverride, proxyIdOverride, launchOverrides } = preflight;
 
   // `parseRequestInput` already collapses an effectively-empty input to
@@ -432,6 +445,7 @@ export async function triggerInlineRun(params: {
       proxyIds: proxyIdOverride ? [proxyIdOverride] : [],
       spaceId,
       apiKeyId,
+      launchOrigin,
       launchOverrides,
       traceparent,
       // The preflight's own memo, already seeded with the PINNED integration

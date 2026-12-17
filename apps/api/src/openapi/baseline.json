@@ -2902,6 +2902,9 @@
                   "modelCredentialId": "mpc_8h2k4m6n",
                   "connection_overrides": null,
                   "dependency_overrides": null,
+                  "origin_run_id": null,
+                  "origin_chat_session_id": null,
+                  "origin_tool_call_id": null,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -3409,6 +3412,9 @@
                   "modelCredentialId": "mpc_8h2k4m6n",
                   "connection_overrides": null,
                   "dependency_overrides": null,
+                  "origin_run_id": null,
+                  "origin_chat_session_id": null,
+                  "origin_tool_call_id": null,
                   "user_name": null,
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4324,6 +4330,9 @@
                   "modelCredentialId": null,
                   "connection_overrides": null,
                   "dependency_overrides": null,
+                  "origin_run_id": null,
+                  "origin_chat_session_id": null,
+                  "origin_tool_call_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4490,6 +4499,9 @@
                   "modelCredentialId": null,
                   "connection_overrides": null,
                   "dependency_overrides": null,
+                  "origin_run_id": null,
+                  "origin_chat_session_id": null,
+                  "origin_tool_call_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -4738,6 +4750,9 @@
                   "modelCredentialId": null,
                   "connection_overrides": null,
                   "dependency_overrides": null,
+                  "origin_run_id": null,
+                  "origin_chat_session_id": null,
+                  "origin_tool_call_id": null,
                   "user_name": "Pierre",
                   "end_user_name": null,
                   "api_key_name": null,
@@ -43953,20 +43968,20 @@
       "RunnerProtocol": {
         "name": "Appstrate-Runner-Protocol",
         "in": "header",
-        "required": true,
-        "description": "The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: update the CLI with `appstrate self-update`.",
         "schema": {
           "type": "string"
-        }
+        },
+        "required": true,
+        "description": "The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: update the CLI with `appstrate self-update`."
       },
       "RunnerProtocolSink": {
         "name": "Appstrate-Runner-Protocol",
         "in": "header",
-        "required": false,
-        "description": "The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes.",
         "schema": {
           "type": "string"
-        }
+        },
+        "required": false,
+        "description": "The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes."
       },
       "IdempotencyKey": {
         "name": "Idempotency-Key",
@@ -46168,6 +46183,9 @@
           "modelCredentialId",
           "connection_overrides",
           "dependency_overrides",
+          "origin_run_id",
+          "origin_chat_session_id",
+          "origin_tool_call_id",
           "user_name",
           "end_user_name",
           "api_key_name",
@@ -46505,6 +46523,18 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "origin_run_id": {
+            "type": ["string", "null"],
+            "description": "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+          },
+          "origin_chat_session_id": {
+            "type": ["string", "null"],
+            "description": "The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`."
+          },
+          "origin_tool_call_id": {
+            "type": ["string", "null"],
+            "description": "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin."
           },
           "connections_used": {
             "type": ["array", "null"],
@@ -49923,6 +49953,18 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "origin_run_id": {
+            "type": ["string", "null"],
+            "description": "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller."
+          },
+          "origin_chat_session_id": {
+            "type": ["string", "null"],
+            "description": "The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`."
+          },
+          "origin_tool_call_id": {
+            "type": ["string", "null"],
+            "description": "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin."
           },
           "connections_used": {
             "type": ["array", "null"],

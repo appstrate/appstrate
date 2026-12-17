@@ -1850,6 +1850,9 @@ export const schemas = {
       "modelCredentialId",
       "connection_overrides",
       "dependency_overrides",
+      "origin_run_id",
+      "origin_chat_session_id",
+      "origin_tool_call_id",
       "user_name",
       "end_user_name",
       "api_key_name",
@@ -2140,6 +2143,21 @@ export const schemas = {
         description:
           'Per-run dependency version overrides. Flat map: `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`. A `"draft"` value means the run consumed a dependency\'s mutable working copy — so it is NOT reproducible from `version_ref` alone. Null when the run resolved the manifest pins verbatim against published versions.',
         additionalProperties: { type: "string" },
+      },
+      origin_run_id: {
+        type: ["string", "null"],
+        description:
+          "The run whose call to this platform's MCP server launched this run. At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+      },
+      origin_chat_session_id: {
+        type: ["string", "null"],
+        description:
+          "The chat conversation whose tool call launched this run. Null when the conversation is deleted, and see `origin_run_id`.",
+      },
+      origin_tool_call_id: {
+        type: ["string", "null"],
+        description:
+          "The tool call, in the run or conversation of the origin, that launched this run. Set only beside an origin.",
       },
       connections_used: {
         type: ["array", "null"],

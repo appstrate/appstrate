@@ -5,6 +5,7 @@
  * Used by both the POST /run route and the scheduler's triggerScheduledRun.
  */
 
+import type { LaunchOrigin } from "@appstrate/core/module";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import { logger } from "../lib/logger.ts";
 import {
@@ -144,6 +145,8 @@ interface RunPipelineParams {
   spaceId: string;
   /** API key ID that triggered the run (if auth via API key). */
   apiKeyId?: string;
+  /** What launched the run in-process (`dispatchOrigin`); absent for every HTTP caller. */
+  launchOrigin?: LaunchOrigin;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`, persisted on
@@ -684,6 +687,7 @@ export async function prepareAndExecuteRun(params: RunPipelineParams): Promise<v
         generationConfig,
         generationConfigOverride: params.generationConfigOverride ?? null,
         apiKeyId,
+        launchOrigin: params.launchOrigin,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         dependencyOverrides: params.dependencyOverrides ?? null,
