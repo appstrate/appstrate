@@ -38,7 +38,12 @@ import {
   type IntegrationRef,
 } from "@appstrate/afps-runtime/resolvers";
 import { UNAVAILABLE_INTEGRATION_REASONS, type Bundle } from "@appstrate/afps-runtime/bundle";
-import { signFresh, type SignedEnvelopeHeaders } from "@appstrate/afps-runtime/events";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  signFresh,
+  type SignedEnvelopeHeaders,
+} from "@appstrate/afps-runtime/events";
 import { renderUrlTemplate } from "@appstrate/afps-shared/connection-variables";
 import { guardedFetchChain, SsrfBlockedError } from "@appstrate/afps-shared/guarded-fetch";
 import {
@@ -381,5 +386,7 @@ function signed(
   if (typeof init?.body !== "string") return init;
   const headers = new Headers(init.headers);
   for (const [name, value] of Object.entries(signRequest(init.body))) headers.set(name, value);
+  // Only the run's own MCP server signs: it is a sink call of the run.
+  headers.set(RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION);
   return { ...init, headers };
 }

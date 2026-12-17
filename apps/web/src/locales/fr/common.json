@@ -352,6 +352,7 @@
   "apiError.quota_exceeded": "Utilisation refusée par la facturation de l'organisation : {{message}}",
   "apiError.subscription_blocked": "Utilisation refusée par la facturation de l'organisation : {{message}}",
   "apiError.run_in_progress": "Des runs sont encore en cours. Attendez leur fin ou annulez-les.",
+  "apiError.runner_protocol_mismatch": "Ce runner parle une autre version du protocole d'exécution que la plateforme. Mettez à jour la CLI avec « appstrate self-update ».",
   "apiError.not_cancellable": "Ce run ne peut plus être annulé.",
   "apiError.rerun_agent_mismatch": "Ce run appartient à un autre agent : il ne peut pas être relancé ici.",
   "apiError.rerun_inline_input_unavailable": "Un fichier du run d'origine n'a pas été conservé : {{message}}",

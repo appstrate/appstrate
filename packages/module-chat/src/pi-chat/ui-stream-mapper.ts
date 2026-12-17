@@ -206,10 +206,17 @@ export class PiChatUiStreamMapper {
       case "message_end":
         this.captureMessageEnd(e.message);
         return [{ type: "finish-step" }];
-      // A run that fails OUTSIDE the assistant stream (tool exception, context
-      // overflow — pi-agent-core's `handleRunFailure`) never emits a
-      // `message_end`: the errored assistant message only rides `turn_end` /
-      // `agent_end`. Capture it there too, or the turn would end silently.
+      // A run that fails OUTSIDE the assistant stream (a tool or context
+      // transform throwing — pi-agent-core's `Agent.handleRunFailure`) still
+      // settles its failure message: on the pinned Pi it emits `message_start`,
+      // `message_end`, `turn_end`, `agent_end` in that order, so
+      // `captureMessageEnd` above has already recorded it, and a stream that
+      // fails inside the loop also ends its message before `turn_end`. Reading
+      // the message again here is an idempotent second capture, so a turn
+      // never ends silently even if an engine skipped that `message_end`. The
+      // run bridge (`installSessionBridge`, `@appstrate/runner-pi`) has no such
+      // second reading: its `session-bridge.test.ts` pins the sequence against
+      // the real `Agent`.
       case "turn_end":
         this.captureFailure(e.message);
         return [];
@@ -227,9 +234,8 @@ export class PiChatUiStreamMapper {
         // and the runner's terminal verdict is documented as "derived from the
         // LAST assistant turn … a transient error the agent recovered from
         // before a later clean turn" returns undefined (`getTerminalError` in
-        // `@appstrate/runner-pi`). It also keeps the reason this branch exists:
-        // a `handleRunFailure` message that never got a `message_end` is the
-        // only assistant entry in its list, so it is still captured.
+        // `@appstrate/runner-pi`). The failure message `handleRunFailure` emits
+        // is the only assistant entry in its list, so it is read here too.
         this.captureFailure(lastAssistantMessage(e.messages ?? []));
         return [];
       case "compaction_end": {

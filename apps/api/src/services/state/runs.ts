@@ -61,7 +61,7 @@ import { type Actor, actorFilter } from "../../lib/actor.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import { runLogDataSchema } from "../../lib/jsonb-schemas.ts";
+import { boundRunLogData, runLogDataSchema } from "../../lib/jsonb-schemas.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -128,13 +128,21 @@ export function runAgentIdentity(row: {
 }
 
 /**
- * Run-log writes are high-volume and best-effort — a malformed `data`
- * payload should not fail the surrounding event ingestion. Drop the
- * `data` field on validation failure and log the reason.
+ * Run-log writes are high-volume and best-effort — a `data` payload should not
+ * fail the surrounding event ingestion. An oversized one is cut to fit with a
+ * visible marker ({@link boundRunLogData}), never dropped for its size; only a
+ * payload that is not JSON at all is dropped, with the reason logged.
  */
 function safeRunLogData(value: Record<string, unknown> | null) {
   if (value == null) return null;
-  const result = runLogDataSchema.safeParse(value);
+  let bounded = value;
+  try {
+    bounded = boundRunLogData(value);
+    if (bounded !== value) logger.warn("Truncated oversized run_logs.data payload");
+  } catch {
+    // Not serialisable (a cycle, a bigint): the schema below refuses it.
+  }
+  const result = runLogDataSchema.safeParse(bounded);
   if (!result.success) {
     logger.warn("Dropped invalid run_logs.data payload", {
       reason: result.error.issues[0]?.message,

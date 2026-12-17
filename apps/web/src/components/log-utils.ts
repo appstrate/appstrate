@@ -154,7 +154,21 @@ export interface RawLog {
   createdAt?: Date | string | null;
 }
 
+/**
+ * The runner cuts oversized tool arguments into `{ __truncated, reason, bytes, limit, preview }`
+ * (`truncateToolResult`, `@appstrate/afps-runtime`): the summary reads the preview, which ends
+ * with its own `…(truncated, N bytes)` marker once cut, instead of the marker's bookkeeping keys.
+ */
+function truncatedPreview(args: unknown): string | undefined {
+  const marker = asRecordOrNull(args);
+  return marker?.["__truncated"] === true && typeof marker["preview"] === "string"
+    ? marker["preview"]
+    : undefined;
+}
+
 function formatToolArgs(args: unknown): string {
+  const preview = truncatedPreview(args);
+  if (preview !== undefined) return preview;
   if (!args || typeof args !== "object" || Array.isArray(args)) {
     return args === undefined ? "" : jsonText(args).slice(0, 200);
   }

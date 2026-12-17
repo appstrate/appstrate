@@ -28,6 +28,13 @@ export function packageIdFilterParameter(rows: string, empty: "page" | "list") {
   };
 }
 
+/** `Appstrate-Runner-Protocol`: required on a remote run's launch, read on its sink calls. */
+const runnerProtocolHeader = {
+  name: "Appstrate-Runner-Protocol",
+  in: "header" as const,
+  schema: { type: "string" },
+};
+
 export const parameters = {
   Offset: {
     name: "offset",
@@ -137,6 +144,21 @@ export const parameters = {
     description:
       "API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version.",
     schema: { type: "string" },
+  },
+  RunnerProtocol: {
+    ...runnerProtocolHeader,
+    required: true,
+    description:
+      "The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any " +
+      "value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: " +
+      "update the CLI with `appstrate self-update`.",
+  },
+  RunnerProtocolSink: {
+    ...runnerProtocolHeader,
+    required: false,
+    description:
+      "The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this " +
+      "platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes.",
   },
   IdempotencyKey: {
     name: "Idempotency-Key",

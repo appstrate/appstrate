@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packages, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
@@ -78,7 +79,7 @@ describe("inline dependency authorization", () => {
   it("rejects remote inline admission before creating a shadow or sink", async () => {
     const response = await app.request("/api/runs/remote", {
       method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
+      headers: { ...headers, "Content-Type": "application/json", ...RUNNER_PROTOCOL_HEADERS },
       body: JSON.stringify({ source: { kind: "inline", ...body() }, spaceId: ctx.defaultSpaceId }),
     });
     expect(response.status, await response.clone().text()).toBe(404);

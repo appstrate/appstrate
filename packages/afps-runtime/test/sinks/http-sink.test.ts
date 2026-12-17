@@ -4,6 +4,10 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import { HttpSink, runServiceUrl, sinkSiblingUrl } from "../../src/sinks/http-sink.ts";
 import { verify } from "../../src/events/signing.ts";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+} from "../../src/events/runner-protocol.ts";
 import type { RunEvent } from "@afps-spec/types";
 import type { TerminalRunResult } from "../../src/types/run-result.ts";
 
@@ -100,6 +104,7 @@ describe("HttpSink", () => {
     expect(req.headers["content-type"]).toBe("application/cloudevents+json");
     expect(req.headers["webhook-id"]).toBe("id_0001");
     expect(req.headers["webhook-timestamp"]).toBe("1714000000");
+    expect(req.headers[RUNNER_PROTOCOL_HEADER.toLowerCase()]).toBe(RUNNER_PROTOCOL_VERSION);
 
     const verified = verify({
       msgId: req.headers["webhook-id"]!,
@@ -174,6 +179,7 @@ describe("HttpSink", () => {
     expect(server.received).toHaveLength(1);
     const req = server.received[0]!;
     expect(req.url).toBe("/events/finalize");
+    expect(req.headers[RUNNER_PROTOCOL_HEADER.toLowerCase()]).toBe(RUNNER_PROTOCOL_VERSION);
     expect(JSON.parse(req.body)).toEqual(SAMPLE_RESULT);
   });
 

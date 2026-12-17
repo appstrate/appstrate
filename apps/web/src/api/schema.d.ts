@@ -5580,6 +5580,8 @@ export interface paths {
          * Create a remote-backed run (caller executes the agent)
          * @description Create a run whose agent process runs on the caller's host (CLI, GitHub Action, self-hosted runner) instead of inside a platform container. Returns ephemeral HMAC-signed sink credentials the caller plugs into `HttpSink` to stream `RunEvent`s back via `POST /api/runs/{id}/events`. The secret is returned exactly once and is never retrievable afterwards. Status lifecycle (`pending` → `running` → terminal) flows through the signed-event ingestion routes. Matches the quota/rate-limit gates of classic runs: `per_org_global_rate_per_min` and `max_concurrent_per_org` both apply.
          *
+         *     The runner states the event protocol it speaks in `Appstrate-Runner-Protocol`, on this request and on every call to the run's sink (events, finalize, heartbeat, run MCP server); a missing or different version is refused with `400 runner_protocol_mismatch`, here before any run is created. The fix is `appstrate self-update`.
+         *
          *     A remote runner addresses one connection per integration (its `api_call` tool carries no connection argument), so a run whose connection cascade binds several connections to an integration is refused with `409 missing_integration_connection` carrying one `remote_binds_one_connection` item per such integration (`field: integrations.<id>`): name one in `connection_overrides` or pick one with a member pin (a set an admin pin or an enforced org default imposes is bound whole and no override or member pin narrows it: only an admin changes it), or run the agent on the platform.
          *
          *     **Permission:** `agents:run`; an `inline` source (a manifest the body carries) also requires `agents:write`. A caller missing either half is refused an `inline` source with `403 inline_run_not_allowed_in_space` (carrying `active_in_spaces`), the same refusal as `POST /api/runs/inline`; a `registry` source asks `agents:run` alone and keeps the plain `403 forbidden`. Caller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.
@@ -5750,7 +5752,7 @@ export interface paths {
         };
         /**
          * Get run logs
-         * @description Get persisted log entries for a run, wrapped in the standard list envelope `{ object: "list", data, hasMore }`. Pass `?since=<id>` to receive only entries with `id > since` — the cursor used by the CLI's polling tail to bound per-poll payload growth, and the pagination cursor when combined with `?limit=`. Pass `?level=` to filter by minimum severity (`level=info` skips debug breadcrumbs). `limit` defaults to 1000 when omitted — the response is never unbounded; when more entries follow, `hasMore` is `true` and an RFC 5988 `Link: <…?since=<lastId>>; rel="next"` response header points at the next page. `id` is a monotonic int64 (one sequence across all runs, so consecutive entries of a run are not contiguous); invalid `since`/`level`/`limit` values fall back to the default rather than 400 so a stale cursor never breaks a polling tail. Rate-limited to 120/min per identity. Note: tool-result payloads inside `data` are truncated at write time by the runner (default 2048 bytes, operator-tunable via `TOOL_RESULT_BYTE_LIMIT`) — entries already persisted truncated cannot be recovered by this endpoint.
+         * @description Get persisted log entries for a run, wrapped in the standard list envelope `{ object: "list", data, hasMore }`. Pass `?since=<id>` to receive only entries with `id > since` — the cursor used by the CLI's polling tail to bound per-poll payload growth, and the pagination cursor when combined with `?limit=`. Pass `?level=` to filter by minimum severity (`level=info` skips debug breadcrumbs). `limit` defaults to 1000 when omitted — the response is never unbounded; when more entries follow, `hasMore` is `true` and an RFC 5988 `Link: <…?since=<lastId>>; rel="next"` response header points at the next page. `id` is a monotonic int64 (one sequence across all runs, so consecutive entries of a run are not contiguous); invalid `since`/`level`/`limit` values fall back to the default rather than 400 so a stale cursor never breaks a polling tail. Rate-limited to 120/min per identity. Note: tool-call arguments and results inside `data` are truncated at write time by the runner (default 2048 bytes each, operator-tunable via `TOOL_RESULT_BYTE_LIMIT`), and a `data` payload over 32 KiB is cut by the same rule, largest values first, with a truncation marker — entries already persisted truncated cannot be recovered by this endpoint.
          */
         get: operations["getRunLogs"];
         put?: never;
@@ -9759,6 +9761,10 @@ export interface components {
         AppstrateUser: string;
         /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
         AppstrateVersion: string;
+        /** @description The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: update the CLI with `appstrate self-update`. */
+        RunnerProtocol: string;
+        /** @description The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes. */
+        RunnerProtocolSink: string;
         /** @description Unique key for idempotent requests (max 255 chars). Prevents duplicate resource creation on retries. Scoped to the organization, the space and the authenticated caller — the member or end-user, the API key or OAuth client, the auth method — so the same key sent by another caller is a new request, never a replay. Only a request that executed — a 2xx — is stored, for 24 hours. A repeat by the same caller with the same method, URL and body re-serves that response with `Idempotent-Replayed: true`: current permissions are checked again, a run is re-read under current visibility, and its `warnings` items carry no bearer connect link (`connect_url`, `expiresAt`, `packageId`). A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again, so a `409 missing_integration_connection` retried after connecting launches the run. While a response is stored, the same key with a different method, URL or body is `422 idempotency_conflict`; a concurrent duplicate is `409 idempotency_in_progress`. This operation honours the header because it declares this parameter — operations that do not declare it refuse the header with `400 idempotency_not_supported` rather than silently ignoring it (see the “Idempotency” section of the API description). */
         IdempotencyKey: string;
         /** @description Opt-in: when set to `1` and the actor holds `integrations:connect`, each actor-actionable item of a 409 `missing_integration_connection`, each such item of a launch response's `warnings`, each such item of a `/api/credential-proxy/tools/call` connection-selection 409, and each such `refusal` of a `not_ready` entry of `GET /api/credential-proxy/tools` also carries a ready-to-open `connect_url` (a single-use bearer link that connects AS the actor). Set only by clients that render the connect card or hand the link to that human. An `Idempotency-Key` replay returns the `warnings` without it. */
@@ -32408,13 +32414,15 @@ export interface operations {
     createRemoteRun: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
                 /** @description Unique key for idempotent requests (max 255 chars). Prevents duplicate resource creation on retries. Scoped to the organization, the space and the authenticated caller — the member or end-user, the API key or OAuth client, the auth method — so the same key sent by another caller is a new request, never a replay. Only a request that executed — a 2xx — is stored, for 24 hours. A repeat by the same caller with the same method, URL and body re-serves that response with `Idempotent-Replayed: true`: current permissions are checked again, a run is re-read under current visibility, and its `warnings` items carry no bearer connect link (`connect_url`, `expiresAt`, `packageId`). A refusal (4xx) or failure (5xx) is never stored: the key is released and a retry is judged again, so a `409 missing_integration_connection` retried after connecting launches the run. While a response is stored, the same key with a different method, URL or body is `422 idempotency_conflict`; a concurrent duplicate is `409 idempotency_in_progress`. This operation honours the header because it declares this parameter — operations that do not declare it refuse the header with `400 idempotency_not_supported` rather than silently ignoring it (see the “Idempotency” section of the API description). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The run event protocol the runner speaks (`RUNNER_PROTOCOL_VERSION`, `@appstrate/afps-runtime/events`). Any value but this platform's, or none, is refused with `400 runner_protocol_mismatch` before anything is written: update the CLI with `appstrate self-update`. */
+                "Appstrate-Runner-Protocol": components["parameters"]["RunnerProtocol"];
             };
             path?: never;
             cookie?: never;
@@ -32819,6 +32827,8 @@ export interface operations {
                 "webhook-timestamp": string;
                 /** @description `v1,<base64 hmac-sha256>`. Space-separated lists supported for rotation. */
                 "webhook-signature": string;
+                /** @description The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes. */
+                "Appstrate-Runner-Protocol"?: components["parameters"]["RunnerProtocolSink"];
             };
             path: {
                 id: string;
@@ -32897,6 +32907,8 @@ export interface operations {
                 "webhook-id": string;
                 "webhook-timestamp": string;
                 "webhook-signature": string;
+                /** @description The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes. */
+                "Appstrate-Runner-Protocol"?: components["parameters"]["RunnerProtocolSink"];
             };
             path: {
                 id: string;
@@ -33000,6 +33012,8 @@ export interface operations {
                 "webhook-id": string;
                 "webhook-timestamp": string;
                 "webhook-signature": string;
+                /** @description The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes. */
+                "Appstrate-Runner-Protocol"?: components["parameters"]["RunnerProtocolSink"];
             };
             path: {
                 id: string;
@@ -33022,6 +33036,15 @@ export interface operations {
                         /** @constant */
                         ok: true;
                     };
+                };
+            };
+            /** @description `runner_protocol_mismatch` — a remote run's runner sent no `Appstrate-Runner-Protocol`, or not this platform's. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
             /** @description `missing_signature_headers` | `invalid_signature` | `invalid_timestamp` | `timestamp_out_of_tolerance` */
@@ -33387,6 +33410,8 @@ export interface operations {
                 "webhook-id": string;
                 "webhook-timestamp": string;
                 "webhook-signature": string;
+                /** @description The run event protocol the runner speaks. Required for a remote run (`run_origin: remote`): any value but this platform's, or none, is refused with `400 runner_protocol_mismatch`. Not read for a run the platform executes. */
+                "Appstrate-Runner-Protocol"?: components["parameters"]["RunnerProtocolSink"];
             };
             path: {
                 id: string;

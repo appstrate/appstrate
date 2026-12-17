@@ -16,6 +16,7 @@ import {
   installSessionBridge,
   MAX_OUTPUT_REJECTIONS,
   truncateToolResult,
+  type BridgeableSession,
   type InternalSink,
 } from "../src/pi-runner.ts";
 import { piTokenCostUsd, usageCostUsd } from "../src/pi-model.ts";
@@ -399,6 +400,29 @@ describe("installSessionBridge — tool_execution_start", () => {
 
     const ev = sink.events[0] as unknown as { data: { toolCallId?: string } };
     expect(ev.data.toolCallId).toBe("call_xyz789");
+  });
+
+  it("cuts oversized arguments by the tool-result rule, under the same cap", () => {
+    const sink = createInternalCapture();
+    const session = createFakeSession();
+    installSessionBridge(session, sink, RUN_ID, { toolResultByteLimit: 4096 });
+
+    const args = { path: "big.txt", content: "a".repeat(40 * 1024) };
+    session.emit({ type: "tool_execution_start", toolName: "write", toolCallId: "c1", args });
+
+    const ev = sink.events[0] as unknown as { data: { args: unknown; toolCallId?: string } };
+    expect(ev.data.args).toEqual(truncateToolResult(args, 4096));
+    expect(ev.data.args).toMatchObject({ __truncated: true, reason: "size", limit: 4096 });
+    expect(ev.data.toolCallId).toBe("c1");
+  });
+
+  it("passes small arguments through untouched", () => {
+    const sink = createInternalCapture();
+    const session = createFakeSession();
+    installSessionBridge(session, sink, RUN_ID);
+    const args = { path: "/tmp/x" };
+    session.emit({ type: "tool_execution_start", toolName: "read", args });
+    expect((sink.events[0] as unknown as { data: { args: unknown } }).data.args).toBe(args);
   });
 });
 
@@ -1725,5 +1749,63 @@ describe("installSessionBridge — per-turn context breadcrumb", () => {
       settleTurn(session, { input: 1, output: 1 });
       expect(turns(sink)[0]?.contextWindowAssumed).toBe(assumed ? true : undefined);
     }
+  });
+});
+
+/**
+ * The bridge has no `turn_end` case: it records a terminal error only from the
+ * assistant `message_end` whose message it reads back from `state.messages`. A
+ * run failing OUTSIDE the assistant stream (a context transform or tool layer
+ * throwing) is settled by pi-agent-core's `Agent.handleRunFailure`, which on the
+ * pinned Pi emits `message_start`, `message_end`, `turn_end`, `agent_end` for a
+ * synthetic failure message and appends it to `state.messages` at
+ * `message_end`. Driven here through the REAL `Agent` that the pinned
+ * `pi-coding-agent` resolves, so a Pi bump that stops emitting that
+ * `message_end` turns this red instead of letting such runs end without their
+ * error.
+ */
+describe("installSessionBridge — a failure outside the assistant stream (real Pi Agent)", () => {
+  async function loadPinnedAgent(): Promise<
+    new (options: Record<string, unknown>) => BridgeableSession & {
+      subscribe(cb: (event: unknown) => void): () => void;
+      prompt(message: string): Promise<void>;
+    }
+  > {
+    const codingAgent = Bun.resolveSync("@earendil-works/pi-coding-agent", import.meta.dir);
+    const agentCore = Bun.resolveSync("@earendil-works/pi-agent-core", codingAgent);
+    return ((await import(agentCore)) as { Agent: never }).Agent;
+  }
+
+  it("records the terminal error from the event sequence handleRunFailure emits", async () => {
+    const Agent = await loadPinnedAgent();
+    const agent = new Agent({
+      initialState: {
+        model: { api: "openai-completions", provider: "test", id: "test-model" },
+        systemPrompt: "",
+        tools: [],
+        messages: [],
+      },
+      transformContext: async () => {
+        throw new Error("context transform exploded");
+      },
+      streamFn: () => {
+        throw new Error("the model must not be reached");
+      },
+    });
+
+    const seen: string[] = [];
+    agent.subscribe((event) => {
+      seen.push((event as { type: string }).type);
+    });
+    const sink = createInternalCapture();
+    const bridge = installSessionBridge(agent, sink, RUN_ID);
+
+    await agent.prompt("hello");
+
+    // The exact tail `handleRunFailure` emits on the pinned Pi.
+    expect(seen.slice(-4)).toEqual(["message_start", "message_end", "turn_end", "agent_end"]);
+    expect(bridge.getTerminalError()?.message).toBe("context transform exploded");
+    const errors = sink.events.filter((e) => e.type === "appstrate.error");
+    expect(errors.map((e) => e.message)).toEqual(["context transform exploded"]);
   });
 });

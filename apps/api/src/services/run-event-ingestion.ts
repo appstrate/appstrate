@@ -27,7 +27,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
 import { TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
-import { type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
   emptyRunResult,
@@ -250,7 +250,7 @@ async function ingestInner(
   run: RunSinkContext,
   envelope: CloudEventEnvelope,
 ): Promise<IngestOutcome> {
-  const event = envelopeToRunEvent(envelope, run.id);
+  const event = runEventFromEnvelope(envelope, run.id);
   const sequence = envelope.sequence;
 
   // 2. Fast path: contiguous sequence.
@@ -899,21 +899,6 @@ async function readLastKnownUsage(runId: string): Promise<TokenUsage | null> {
 // ---------------------------------------------------------------------------
 // Internal
 // ---------------------------------------------------------------------------
-
-function envelopeToRunEvent(envelope: CloudEventEnvelope, runId: string): RunEvent {
-  // The envelope's `data` field carries the event's non-metadata properties
-  // (`toolCallId` etc. — copied through untouched). Spread it FIRST so the
-  // trusted envelope metadata (`type`, `runId`, `timestamp`) is applied LAST
-  // and always wins: `data` is runner-controlled and must never be able to
-  // override the authenticated `runId` (server-supplied), the CloudEvent
-  // `type` (the dispatch discriminant), or the envelope `time`.
-  return {
-    ...envelope.data,
-    type: envelope.type,
-    runId,
-    timestamp: Date.parse(envelope.time),
-  } as RunEvent;
-}
 
 /**
  * Result of a sequence-claim attempt:

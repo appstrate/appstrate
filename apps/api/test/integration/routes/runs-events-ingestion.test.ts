@@ -35,6 +35,7 @@ import { and } from "drizzle-orm";
 import { encrypt } from "@appstrate/connect";
 import { sign } from "@appstrate/afps-runtime/events";
 import { getTestApp } from "../../helpers/app.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
@@ -75,6 +76,7 @@ function signedHeaders(secret: string, body: string) {
     "webhook-id": headers["webhook-id"],
     "webhook-timestamp": headers["webhook-timestamp"],
     "webhook-signature": headers["webhook-signature"],
+    ...RUNNER_PROTOCOL_HEADERS,
   };
 }
 
@@ -786,6 +788,27 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       size: 1234,
     });
     expect(docLogs[0]!.data).not.toHaveProperty("presentation");
+  });
+
+  it("stores an over-32 KiB progress row cut with a marker, never with data NULL", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    const content = "a".repeat(40 * 1024);
+    const envelope = buildEnvelope(
+      runId,
+      "appstrate.progress",
+      { message: "Tool: write", data: { tool: "write", toolCallId: "c1", args: { content } } },
+      1,
+    );
+    const res = await postEvent(runId, envelope);
+    expect(res.status).toBe(200);
+
+    const [row] = await db.select().from(runLogs).where(eq(runLogs.runId, runId));
+    expect(row?.message).toBe("Tool: write");
+    expect(row?.data).toMatchObject({
+      tool: "write",
+      toolCallId: "c1",
+      args: { __truncated: true, reason: "size" },
+    });
   });
 });
 
